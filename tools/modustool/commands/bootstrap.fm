@@ -469,9 +469,9 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	_ = sb_append_str(&cwd_sh_b, sh_dir)
 	_ = sb_append_str(&cwd_sh_b, "\" && cd \"")
 	_ = sb_append_str(&cwd_sh_b, tc.formula_source)
-	_ = sb_append_str(&cwd_sh_b, "\" && sh bootstrap/seed/linux/bootstrap.sh \"$OUT\"")
+	_ = sb_append_str(&cwd_sh_b, "\" && sh bootstrap/linux/bootstrap.sh \"$OUT\"")
 	seed_args := [2]string{"-c", strings.to_string(&cwd_sh_b)}
-	if !run_stage_tool(arena, "sh", seed_args[:], "Formula zero-C seed -> stage1") do return EXIT_FAILURE
+	if !run_stage_tool(arena, "sh", seed_args[:], "Formula zero-C seed -> stages/bootstrap") do return EXIT_FAILURE
 
 	src_driver_dir, _ := join_path(arena, tc.formula_source, "src/driver")
 	fm_lib_dir, _ := join_path(arena, tc.formula_source, "library")
@@ -480,16 +480,16 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	_ = sb_append_str(&fm_lib_coll_b, fm_lib_dir)
 	fm_lib_coll := strings.to_string(&fm_lib_coll_b)
 
-	stage1_bin, _ := join_path(arena, sh_dir, "stage1")
+	stage1_bin, _ := join_path(arena, sh_dir, "stages/bootstrap")
 	stage2_bin, _ := join_path(arena, sh_dir, "stage2")
 	stage3_bin, _ := join_path(arena, sh_dir, "stage3_release")
 	stage4_bin, _ := join_path(arena, sh_dir, "stage4_release")
 
 	s2_args := [8]string{"--threads", "1", "--collection", fm_lib_coll, "build", src_driver_dir, "-o", stage2_bin}
 	if !run_stage_tool(arena, stage1_bin, s2_args[:], "Formula stage1 -> stage2") do return EXIT_FAILURE
-	s3_args := [7]string{"--collection", fm_lib_coll, "--release", "build", src_driver_dir, "-o", stage3_bin}
+	s3_args := [7]string{"build", src_driver_dir, "-o", stage3_bin, "--release", "--collection", fm_lib_coll}
 	if !run_stage_tool(arena, stage2_bin, s3_args[:], "Formula stage2 -> stage3_release") do return EXIT_FAILURE
-	s4_args := [7]string{"--collection", fm_lib_coll, "--release", "build", src_driver_dir, "-o", stage4_bin}
+	s4_args := [7]string{"build", src_driver_dir, "-o", stage4_bin, "--release", "--collection", fm_lib_coll}
 	if !run_stage_tool(arena, stage3_bin, s4_args[:], "Formula stage3 -> stage4_release") do return EXIT_FAILURE
 
 	h_s1, sz_s1, _ := file_blake3_full(arena, stage1_bin)

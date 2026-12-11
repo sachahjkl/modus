@@ -1,0 +1,42 @@
+#module dynlib
+
+#import "std:sys/windows"
+#import "std:text/utf16"
+
+// Loads the DLL at path into the current process using Win32 `LoadLibraryW`.
+// The global_symbols flag is ignored on Windows.
+load_library :: proc(path: string, global_symbols: bool = false, allocator: Allocator = context.allocator, location := #caller_location) -> (library: Library, did_load: bool) {
+	_ = global_symbols
+	if len(path) == 0 do return nil, false
+	scratch: utf16.Scratch
+	path_utf16, encode_err := utf16.scratch_encode(&scratch, path, allocator, location)
+	if encode_err != .None do return nil, false
+	defer utf16.scratch_release(&scratch, location)
+	handle := windows.LoadLibraryW(windows.wstring(raw_data(path_utf16)))
+	if handle == nil do return nil, false
+	return Library(rawptr(handle)), true
+}
+
+// Unloads a previously loaded DLL handle via Win32 `FreeLibrary`.
+unload_library :: proc(library: Library) -> (did_unload: bool) {
+	if library == nil do return false
+	return bool(windows.FreeLibrary(windows.HMODULE(rawptr(library))))
+}
+
+// Resolves symbol inside library via Win32 `GetProcAddress`, returning its address and whether it was found.
+symbol_address :: proc(library: Library, symbol: string) -> (ptr: rawptr, found: bool) {
+	if library == nil || len(symbol) == 0 || len(symbol) >= 1024 do return nil, false
+	stack_buffer: [1024]u8
+	for index in 0 ..< len(symbol) {
+		stack_buffer[index] = symbol[index]
+	}
+	stack_buffer[len(symbol)] = 0
+	resolved := windows.GetProcAddress(windows.Handle(rawptr(library)), cstring(&stack_buffer[0]))
+	if resolved == nil do return nil, false
+	return resolved, true
+}
+
+// Returns an empty error string on Windows (query `windows.GetLastError()` for the Win32 error code).
+last_error :: proc() -> string {
+	return ""
+}

@@ -1,0 +1,10 @@
+#+build !linux !windows
+#module http
+
+net :: #import "std:net/address"
+
+@(private)
+resolve_host_os :: proc(host: string) -> (address: net.Ip_Address, ok: bool) {
+	_ = host
+	return {}, false
+}

@@ -1,0 +1,719 @@
+#module os
+
+#import "std:io"
+#import "std:memory"
+#import "std:strings"
+#import "std:sys/windows"
+#import "std:temporal"
+#import "std:text/utf16"
+
+@(private)
+windows_error_to_error :: proc "contextless" (code: u32) -> Error {
+	if code == windows.ERROR_SUCCESS do return .None
+	if code == windows.ERROR_FILE_NOT_FOUND || code == windows.ERROR_PATH_NOT_FOUND do return .Not_Found
+	if code == windows.ERROR_ACCESS_DENIED || code == windows.ERROR_PRIVILEGE_NOT_HELD do return .Permission_Denied
+	if code == windows.ERROR_ALREADY_EXISTS || code == windows.ERROR_FILE_EXISTS do return .Already_Exists
+	if code == windows.ERROR_INVALID_PARAMETER || code == windows.ERROR_NOT_A_REPARSE_POINT do return .Invalid_Argument
+	if code == windows.ERROR_INVALID_HANDLE do return .Invalid_File
+	if code == windows.ERROR_HANDLE_EOF do return .EOF
+	if code == windows.ERROR_BROKEN_PIPE || code == windows.ERROR_NO_DATA do return .Broken_Pipe
+	if code == windows.ERROR_NOT_ENOUGH_MEMORY || code == windows.ERROR_OUTOFMEMORY do return .Out_Of_Memory
+	return .IO_Error
+}
+
+// The units of text and a NUL for a call of Windows: in the stack of scratch, or in `context.temp_allocator` (the heap
+// allocator when the context has none) for a longer text; release them with `utf16.scratch_release`. With
+// normalize_separators, each `/` becomes `\`. An empty text is refused, and so is a text that holds a NUL, which
+// Windows would read cut at the NUL. A WTF-8 surrogate gives its unit back (src/md/features/utf16.md).
+@(private)
+windows_utf16_encode :: proc(scratch: ^utf16.Scratch, text: string, normalize_separators: bool = true) -> (units: windows.wstring, err: Error) {
+	if len(text) == 0 || strings.index_byte(text, 0) >= 0 do return nil, .Invalid_Argument
+	allocator := context.temp_allocator
+	if allocator.procedure == nil do allocator = heap_allocator()
+	encoded, encode_error := utf16.scratch_encode(scratch, text, allocator)
+	if encode_error != .None do return nil, allocator_error_to_os_error(encode_error)
+	if normalize_separators {
+		for index in 0 ..< len(encoded) {
+			if encoded[index] == '/' do encoded[index] = '\\'
+		}
+	}
+	return windows.wstring(raw_data(encoded)), .None
+}
+
+// The UTF-8 of units that Windows gave, each unpaired surrogate as WTF-8 (`utf16.Unpaired.Keep`): the text encodes back
+// to the same units, so a name that Windows gives opens again.
+@(private)
+windows_utf16_decode :: proc(units: []u16, allocator: Allocator, location: Source_Place) -> (text: string, err: Error) {
+	decoded, decode_error := utf16.decode_alloc(units, .Keep, allocator, location)
+	return decoded, allocator_error_to_os_error(decode_error)
+}
+
+// The UTF-8 of the NUL-terminated units that Windows gave, as `windows_utf16_decode` makes it.
+@(private)
+windows_utf16_decode_terminated :: proc(units: [^]u16, allocator: Allocator, location: Source_Place) -> (text: string, err: Error) {
+	if units == nil do return "", .Invalid_Argument
+	return windows_utf16_decode(units[:utf16.terminated_length(units)], allocator, location)
+}
+
+@(private)
+windows_resolve_handle :: proc(file: File) -> (handle: windows.Handle, ok: bool) {
+	switch file.kind {
+	case .Closed, .Null:
+		return nil, false
+	case .Stdin:
+		h := windows.standard_handle(windows.STD_INPUT_HANDLE)
+		return h, windows.handle_valid(h)
+	case .Stdout:
+		h := windows.standard_handle(windows.STD_OUTPUT_HANDLE)
+		return h, windows.handle_valid(h)
+	case .Stderr:
+		h := windows.standard_handle(windows.STD_ERROR_HANDLE)
+		return h, windows.handle_valid(h)
+	case .Handle:
+		return file.handle, windows.handle_valid(file.handle)
+	}
+	return nil, false
+}
+
+@(private)
+windows_filetime_to_time :: proc "contextless" (low: u32, high: u32) -> temporal.Instant {
+	WINDOWS_TO_UNIX_EPOCH_TICKS :: i128(11644473600) * 10_000_000
+	ticks := i128((u64(high) << 32) | u64(low))
+	return temporal.instant_from_unix_nanoseconds((ticks - WINDOWS_TO_UNIX_EPOCH_TICKS) * 100)
+}
+
+@(private)
+platform_file_open :: proc(path: string, flags: File_Flags, perm: Permissions) -> (file: File, err: Error) {
+	_ = perm
+	has_read := .Read in flags
+	has_write := .Write in flags
+	if !has_read && !has_write do has_read = true
+
+	scratch: utf16.Scratch
+	path_utf16, path_err := windows_utf16_encode(&scratch, path, true)
+	if path_err != .None do return File{}, path_err
+	defer utf16.scratch_release(&scratch)
+
+	desired_access: u32 = 0
+	if has_read do desired_access |= windows.GENERIC_READ
+	if has_write do desired_access |= windows.GENERIC_WRITE
+
+	creation_disposition := windows.OPEN_EXISTING
+	if (.Create in flags) && (.Excl in flags) {
+		creation_disposition = windows.CREATE_NEW
+	} else if (.Create in flags) && (.Trunc in flags) {
+		creation_disposition = windows.CREATE_ALWAYS
+	} else if .Create in flags {
+		creation_disposition = windows.OPEN_ALWAYS
+	} else if .Trunc in flags {
+		creation_disposition = windows.TRUNCATE_EXISTING
+	}
+
+	share_mode := windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
+	win_handle, opened := windows.file_open(path_utf16, desired_access, share_mode, creation_disposition, windows.FILE_ATTRIBUTE_NORMAL)
+	if !opened do return File{}, windows_error_to_error(windows.last_error())
+
+	if .Inheritable in flags {
+		_ = windows.handle_set_inheritable(win_handle, true)
+	}
+	if .Append in flags {
+		_, _ = windows.file_seek(win_handle, 0, windows.FILE_END)
+	}
+	return File{descriptor = -1, handle = win_handle, kind = .Handle}, .None
+}
+
+@(private)
+platform_file_close :: proc(file: File) -> Error {
+	if !windows.handle_valid(file.handle) do return .Invalid_File
+	if !windows.file_close(file.handle) do return windows_error_to_error(windows.last_error())
+	return .None
+}
+
+@(private)
+platform_file_read :: proc(file: File, buf: []u8) -> (n: int, err: Error) {
+	handle, ok := windows_resolve_handle(file)
+	if !ok do return 0, .Invalid_File
+	count, read_ok := windows.read_bytes(handle, buf)
+	if !read_ok {
+		last := windows.last_error()
+		if last == windows.ERROR_BROKEN_PIPE || last == windows.ERROR_HANDLE_EOF {
+			return 0, .EOF
+		}
+		return 0, windows_error_to_error(last)
+	}
+	if count == 0 do return 0, .EOF
+	return int(count), .None
+}
+
+@(private)
+platform_file_write :: proc(file: File, data: []u8) -> (n: int, err: Error) {
+	handle, ok := windows_resolve_handle(file)
+	if !ok do return 0, .Invalid_File
+	count, write_ok := windows.write_bytes(handle, data)
+	if !write_ok do return 0, windows_error_to_error(windows.last_error())
+	return int(count), .None
+}
+
+@(private)
+platform_file_read_at :: proc(file: File, buf: []u8, offset: i64) -> (n: int, err: Error) {
+	handle, ok := windows_resolve_handle(file)
+	if !ok do return 0, .Invalid_File
+	saved_position, save_ok := windows.file_seek(handle, 0, windows.FILE_CURRENT)
+	if !save_ok do return 0, windows_error_to_error(windows.last_error())
+	_, seek_ok := windows.file_seek(handle, offset, windows.FILE_BEGIN)
+	if !seek_ok do return 0, windows_error_to_error(windows.last_error())
+	count, read_ok := windows.read_bytes(handle, buf)
+	last := windows.last_error()
+	_, _ = windows.file_seek(handle, saved_position, windows.FILE_BEGIN)
+	if !read_ok {
+		if last == windows.ERROR_BROKEN_PIPE || last == windows.ERROR_HANDLE_EOF do return 0, .EOF
+		return 0, windows_error_to_error(last)
+	}
+	if count == 0 do return 0, .EOF
+	return int(count), .None
+}
+
+@(private)
+platform_file_write_at :: proc(file: File, data: []u8, offset: i64) -> (n: int, err: Error) {
+	handle, ok := windows_resolve_handle(file)
+	if !ok do return 0, .Invalid_File
+	saved_position, save_ok := windows.file_seek(handle, 0, windows.FILE_CURRENT)
+	if !save_ok do return 0, windows_error_to_error(windows.last_error())
+	_, seek_ok := windows.file_seek(handle, offset, windows.FILE_BEGIN)
+	if !seek_ok do return 0, windows_error_to_error(windows.last_error())
+	total := 0
+	write_err := Error.None
+	for total < len(data) {
+		count, write_ok := windows.write_bytes(handle, data[total:])
+		if !write_ok || count == 0 {
+			write_err = windows_error_to_error(windows.last_error())
+			if write_err == .None do write_err = .IO_Error
+			break
+		}
+		total += int(count)
+	}
+	_, _ = windows.file_seek(handle, saved_position, windows.FILE_BEGIN)
+	return total, write_err
+}
+
+@(private)
+platform_file_seek :: proc(file: File, offset: i64, whence: io.Seek_From) -> (pos: i64, err: Error) {
+	handle, ok := windows_resolve_handle(file)
+	if !ok do return 0, .Invalid_File
+	method := windows.FILE_BEGIN
+	switch whence {
+	case .Start:
+		method = windows.FILE_BEGIN
+	case .Current:
+		method = windows.FILE_CURRENT
+	case .End:
+		method = windows.FILE_END
+	case:
+		return 0, .Invalid_Argument
+	}
+	new_pos, seek_ok := windows.file_seek(handle, offset, method)
+	if !seek_ok do return 0, windows_error_to_error(windows.last_error())
+	return new_pos, .None
+}
+
+@(private)
+platform_file_flush :: proc(file: File) -> Error {
+	handle, ok := windows_resolve_handle(file)
+	if !ok do return .Invalid_File
+	if !bool(windows.FlushFileBuffers(handle)) {
+		last := windows.last_error()
+		// Pipes and console handles return ERROR_INVALID_HANDLE/ERROR_INVALID_FUNCTION on FlushFileBuffers.
+		if last == windows.ERROR_INVALID_HANDLE || last == windows.ERROR_INVALID_FUNCTION do return .None
+		return windows_error_to_error(last)
+	}
+	return .None
+}
+
+@(private)
+platform_file_sync :: proc(file: File) -> Error {
+	handle, ok := windows_resolve_handle(file)
+	if !ok do return .Invalid_File
+	if !bool(windows.FlushFileBuffers(handle)) do return windows_error_to_error(windows.last_error())
+	return .None
+}
+
+@(private)
+platform_file_truncate :: proc(file: File, length: i64) -> Error {
+	handle, ok := windows_resolve_handle(file)
+	if !ok do return .Invalid_File
+	if !windows.file_truncate(handle, length) do return windows_error_to_error(windows.last_error())
+	return .None
+}
+
+@(private)
+platform_file_size :: proc(file: File) -> (size: i64, err: Error) {
+	handle, ok := windows_resolve_handle(file)
+	if !ok do return 0, .Invalid_File
+	length, size_ok := windows.file_size(handle)
+	if !size_ok || length < 0 do return 0, windows_error_to_error(windows.last_error())
+	return length, .None
+}
+
+@(private)
+platform_file_size_path :: proc(path: string) -> (size: i64, err: Error) {
+	scratch: utf16.Scratch
+	path_utf16, path_err := windows_utf16_encode(&scratch, path, true)
+	if path_err != .None do return 0, path_err
+	defer utf16.scratch_release(&scratch)
+
+	attrs := windows.file_attributes(path_utf16)
+	if attrs == windows.INVALID_FILE_ATTRIBUTES do return 0, windows_error_to_error(windows.last_error())
+	if (attrs & windows.FILE_ATTRIBUTE_DIRECTORY) != 0 do return 0, .Invalid_File
+
+	handle, opened := windows.file_open(
+		path_utf16,
+		windows.GENERIC_READ,
+		windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE,
+		windows.OPEN_EXISTING,
+		windows.FILE_ATTRIBUTE_NORMAL,
+	)
+	if !opened do return 0, windows_error_to_error(windows.last_error())
+	defer _ = windows.file_close(handle)
+
+	length, size_ok := windows.file_size(handle)
+	if !size_ok || length < 0 do return 0, windows_error_to_error(windows.last_error())
+	return length, .None
+}
+
+@(private)
+platform_file_fd :: proc "contextless" (file: File) -> uintptr {
+	handle: windows.Handle = nil
+	switch file.kind {
+	case .Closed, .Null:
+		return ~uintptr(0)
+	case .Handle:
+		handle = file.handle
+	case .Stdin:
+		handle = windows.GetStdHandle(windows.STD_INPUT_HANDLE)
+	case .Stdout:
+		handle = windows.GetStdHandle(windows.STD_OUTPUT_HANDLE)
+	case .Stderr:
+		handle = windows.GetStdHandle(windows.STD_ERROR_HANDLE)
+	}
+	if handle == nil || handle == windows.INVALID_HANDLE_VALUE do return ~uintptr(0)
+	return uintptr(handle)
+}
+
+@(private)
+platform_fstat :: proc(file: File, allocator: Allocator, location: Source_Place) -> (info: File_Info, err: Error) {
+	_ = allocator
+	_ = location
+	handle, ok := windows_resolve_handle(file)
+	if !ok do return {}, .Invalid_File
+	length, size_ok := windows.file_size(handle)
+	if !size_ok do return {}, windows_error_to_error(windows.last_error())
+	return File_Info{
+		size = length,
+		type = .Regular,
+		mode = Permissions_Default_File,
+	}, .None
+}
+
+@(private)
+platform_pipe :: proc() -> (read_file: File, write_file: File, err: Error) {
+	read_handle, write_handle, ok := windows.pipe_create(false)
+	if !ok do return File{}, File{}, windows_error_to_error(windows.last_error())
+	return File{descriptor = -1, handle = read_handle, kind = .Handle}, File{descriptor = -1, handle = write_handle, kind = .Handle}, .None
+}
+
+@(private)
+platform_remove :: proc(path: string) -> Error {
+	scratch: utf16.Scratch
+	path_utf16, path_err := windows_utf16_encode(&scratch, path, true)
+	if path_err != .None do return path_err
+	defer utf16.scratch_release(&scratch)
+
+	if windows.file_delete(path_utf16) do return .None
+	if windows.directory_remove(path_utf16) do return .None
+	return windows_error_to_error(windows.last_error())
+}
+
+@(private)
+windows_remove_all_directory :: proc(directory_path: string, depth: int) -> Error {
+	if depth > 128 do return .IO_Error
+
+	pattern_builder := strings.builder_make(len(directory_path) + 2, heap_allocator())
+	defer strings.destroy(&pattern_builder)
+	if _, err := strings.write(&pattern_builder, directory_path); err != .None do return .Out_Of_Memory
+	if len(directory_path) > 0 && !os_is_any_separator(directory_path[len(directory_path) - 1]) {
+		if strings.builder_write_byte(&pattern_builder, '\\') != .None do return .Out_Of_Memory
+	}
+	if strings.builder_write_byte(&pattern_builder, '*') != .None do return .Out_Of_Memory
+
+	pattern_scratch: utf16.Scratch
+	pattern_utf16, pat_err := windows_utf16_encode(&pattern_scratch, strings.to_string(&pattern_builder), true)
+	if pat_err != .None do return pat_err
+	defer utf16.scratch_release(&pattern_scratch)
+
+	for {
+		find_data: windows.Find_Data_W
+		find_handle, found := windows.find_first_file(pattern_utf16, &find_data)
+		if !found {
+			last := windows.last_error()
+			if last == windows.ERROR_FILE_NOT_FOUND || last == windows.ERROR_NO_MORE_FILES do break
+			return windows_error_to_error(last)
+		}
+		removed_any := false
+		reopen := false
+		for {
+			is_dot := find_data.file_name[0] == '.' && find_data.file_name[1] == 0
+			is_dot_dot := find_data.file_name[0] == '.' && find_data.file_name[1] == '.' && find_data.file_name[2] == 0
+			if !is_dot && !is_dot_dot {
+				child_name, dec_err := windows_utf16_decode_terminated(&find_data.file_name[0], heap_allocator(), #location())
+				if dec_err != .None {
+					_ = windows.find_close(find_handle)
+					return dec_err
+				}
+				child_builder := strings.builder_make(len(directory_path) + 1 + len(child_name), heap_allocator())
+				child_write_ok := true
+				if _, err := strings.write(&child_builder, directory_path); err != .None do child_write_ok = false
+				if child_write_ok && len(directory_path) > 0 && !os_is_any_separator(directory_path[len(directory_path) - 1]) {
+					if strings.builder_write_byte(&child_builder, '\\') != .None do child_write_ok = false
+				}
+				if child_write_ok {
+					if _, err := strings.write(&child_builder, child_name); err != .None do child_write_ok = false
+				}
+				memory.free(child_name, heap_allocator())
+				if !child_write_ok {
+					strings.destroy(&child_builder)
+					_ = windows.find_close(find_handle)
+					return .Out_Of_Memory
+				}
+				child_path := strings.to_string(&child_builder)
+
+				child_is_dir := (find_data.file_attributes & windows.FILE_ATTRIBUTE_DIRECTORY) != 0
+				is_reparse := (find_data.file_attributes & windows.FILE_ATTRIBUTE_REPARSE_POINT) != 0
+				if child_is_dir && !is_reparse {
+					_ = windows.find_close(find_handle)
+					sub_err := windows_remove_all_directory(child_path, depth + 1)
+					strings.destroy(&child_builder)
+					if sub_err != .None do return sub_err
+					removed_any = true
+					reopen = true
+					break
+				}
+				child_scratch: utf16.Scratch
+				child_utf16, cw_err := windows_utf16_encode(&child_scratch, child_path, true)
+				strings.destroy(&child_builder)
+				if cw_err != .None {
+					_ = windows.find_close(find_handle)
+					return cw_err
+				}
+				del_ok := windows.directory_remove(child_utf16) if child_is_dir else windows.file_delete(child_utf16)
+				del_last := windows.last_error()
+				utf16.scratch_release(&child_scratch)
+				if !del_ok {
+					_ = windows.find_close(find_handle)
+					return windows_error_to_error(del_last)
+				}
+				removed_any = true
+			}
+			if !windows.find_next_file(find_handle, &find_data) do break
+		}
+		if !reopen {
+			_ = windows.find_close(find_handle)
+		}
+		if !removed_any do break
+	}
+
+	dir_scratch: utf16.Scratch
+	directory_utf16, dir_err := windows_utf16_encode(&dir_scratch, directory_path, true)
+	if dir_err != .None do return dir_err
+	defer utf16.scratch_release(&dir_scratch)
+
+	if !windows.directory_remove(directory_utf16) do return windows_error_to_error(windows.last_error())
+	return .None
+}
+
+@(private)
+platform_remove_all :: proc(path: string) -> Error {
+	scratch: utf16.Scratch
+	path_utf16, path_err := windows_utf16_encode(&scratch, path, true)
+	if path_err != .None do return path_err
+	defer utf16.scratch_release(&scratch)
+
+	attributes := windows.file_attributes(path_utf16)
+	if attributes == windows.INVALID_FILE_ATTRIBUTES do return windows_error_to_error(windows.last_error())
+	if (attributes & windows.FILE_ATTRIBUTE_DIRECTORY) == 0 {
+		if !windows.file_delete(path_utf16) do return windows_error_to_error(windows.last_error())
+		return .None
+	}
+	if (attributes & windows.FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+		if !windows.directory_remove(path_utf16) do return windows_error_to_error(windows.last_error())
+		return .None
+	}
+	return windows_remove_all_directory(path, 0)
+}
+
+@(private)
+platform_rename :: proc(old_path: string, new_path: string) -> Error {
+	old_scratch: utf16.Scratch
+	old_utf16, old_err := windows_utf16_encode(&old_scratch, old_path, true)
+	if old_err != .None do return old_err
+	defer utf16.scratch_release(&old_scratch)
+
+	new_scratch: utf16.Scratch
+	new_utf16, new_err := windows_utf16_encode(&new_scratch, new_path, true)
+	if new_err != .None do return new_err
+	defer utf16.scratch_release(&new_scratch)
+
+	if !windows.file_rename(old_utf16, new_utf16, windows.MOVEFILE_REPLACE_EXISTING) {
+		return windows_error_to_error(windows.last_error())
+	}
+	return .None
+}
+
+@(private)
+platform_chmod :: proc(path: string, perm: Permissions) -> Error {
+	_ = perm
+	if !platform_exists(path) do return .Not_Found
+	return .None
+}
+
+@(private)
+WINDOWS_MAXIMUM_REPARSE_DATA_BUFFER_SIZE :: 16384
+
+@(private)
+windows_read_u16_le :: proc "contextless" (data: []u8, offset: int) -> u16 {
+	return u16(data[offset]) | (u16(data[offset + 1]) << 8)
+}
+
+@(private)
+windows_read_u32_le :: proc "contextless" (data: []u8, offset: int) -> u32 {
+	return u32(data[offset]) |
+		(u32(data[offset + 1]) << 8) |
+		(u32(data[offset + 2]) << 16) |
+		(u32(data[offset + 3]) << 24)
+}
+
+@(private)
+windows_symlink_target_is_dir :: proc(old_name: string, old_utf16: windows.wstring, new_name: string) -> bool {
+	if os_path_is_absolute(old_name) {
+		attrs := windows.file_attributes(old_utf16)
+		return attrs != windows.INVALID_FILE_ATTRIBUTES && (attrs & windows.FILE_ATTRIBUTE_DIRECTORY) != 0
+	}
+	last_sep := -1
+	for index := len(new_name) - 1; index >= 0; index -= 1 {
+		if os_is_any_separator(new_name[index]) {
+			last_sep = index
+			break
+		}
+	}
+	if last_sep < 0 {
+		attrs := windows.file_attributes(old_utf16)
+		return attrs != windows.INVALID_FILE_ATTRIBUTES && (attrs & windows.FILE_ATTRIBUTE_DIRECTORY) != 0
+	}
+	resolved := strings.builder_make(last_sep + 1 + len(old_name), heap_allocator())
+	defer strings.destroy(&resolved)
+	if _, err := strings.builder_write_string(&resolved, new_name[:last_sep + 1]); err != .None do return false
+	if _, err := strings.builder_write_string(&resolved, old_name); err != .None do return false
+	probe_scratch: utf16.Scratch
+	probe_utf16, probe_err := windows_utf16_encode(&probe_scratch, strings.to_string(&resolved), true)
+	if probe_err != .None do return false
+	defer utf16.scratch_release(&probe_scratch)
+	attrs := windows.file_attributes(probe_utf16)
+	return attrs != windows.INVALID_FILE_ATTRIBUTES && (attrs & windows.FILE_ATTRIBUTE_DIRECTORY) != 0
+}
+
+@(private)
+platform_symlink :: proc(old_name: string, new_name: string) -> Error {
+	old_scratch: utf16.Scratch
+	old_utf16, old_err := windows_utf16_encode(&old_scratch, old_name, true)
+	if old_err != .None do return old_err
+	defer utf16.scratch_release(&old_scratch)
+
+	new_scratch: utf16.Scratch
+	new_utf16, new_err := windows_utf16_encode(&new_scratch, new_name, true)
+	if new_err != .None do return new_err
+	defer utf16.scratch_release(&new_scratch)
+
+	flags := u32(0)
+	if windows_symlink_target_is_dir(old_name, old_utf16, new_name) {
+		flags |= windows.SYMBOLIC_LINK_FLAG_DIRECTORY
+	}
+
+	if bool(windows.CreateSymbolicLinkW(new_utf16, old_utf16, flags | windows.SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+		return .None
+	}
+	last := windows.last_error()
+	if last == windows.ERROR_INVALID_PARAMETER {
+		if bool(windows.CreateSymbolicLinkW(new_utf16, old_utf16, flags)) {
+			return .None
+		}
+		last = windows.last_error()
+	}
+	return windows_error_to_error(last)
+}
+
+@(private)
+platform_read_link :: proc(path: string, allocator: Allocator, location: Source_Place) -> (target: string, err: Error) {
+	scratch: utf16.Scratch
+	path_utf16, path_err := windows_utf16_encode(&scratch, path, true)
+	if path_err != .None do return "", path_err
+	defer utf16.scratch_release(&scratch)
+
+	share_mode := windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
+	open_flags := windows.FILE_FLAG_OPEN_REPARSE_POINT | windows.FILE_FLAG_BACKUP_SEMANTICS
+	handle, opened := windows.file_open(path_utf16, 0, share_mode, windows.OPEN_EXISTING, open_flags)
+	if !opened do return "", windows_error_to_error(windows.last_error())
+	defer _ = windows.file_close(handle)
+
+	// Allocate the 16 KiB REPARSE_DATA_BUFFER on the heap to avoid >4 KiB stack frames on Win64.
+	raw_buf, alloc_err := memory.allocate_bytes_non_zeroed(WINDOWS_MAXIMUM_REPARSE_DATA_BUFFER_SIZE, 4, heap_allocator())
+	if alloc_err != .None do return "", .Out_Of_Memory
+	defer memory.free(raw_buf, heap_allocator())
+
+	bytes_returned: windows.DWORD = 0
+	if !bool(windows.DeviceIoControl(
+		handle,
+		windows.FSCTL_GET_REPARSE_POINT,
+		nil,
+		0,
+		raw_data(raw_buf),
+		u32(len(raw_buf)),
+		&bytes_returned,
+		nil,
+	)) {
+		return "", windows_error_to_error(windows.last_error())
+	}
+
+	total := int(bytes_returned)
+	if total < 16 do return "", .IO_Error
+
+	reparse_tag := windows_read_u32_le(raw_buf, 0)
+	sub_offset := int(windows_read_u16_le(raw_buf, 8))
+	sub_length := int(windows_read_u16_le(raw_buf, 10))
+	print_offset := int(windows_read_u16_le(raw_buf, 12))
+	print_length := int(windows_read_u16_le(raw_buf, 14))
+
+	path_buffer_offset := 0
+	if reparse_tag == windows.IO_REPARSE_TAG_SYMLINK {
+		if total < 20 do return "", .IO_Error
+		path_buffer_offset = 20
+	} else if reparse_tag == windows.IO_REPARSE_TAG_MOUNT_POINT {
+		path_buffer_offset = 16
+	} else {
+		return "", .Invalid_Argument
+	}
+
+	name_offset := print_offset
+	name_length := print_length
+	is_substitute := false
+	if name_length == 0 {
+		name_offset = sub_offset
+		name_length = sub_length
+		is_substitute = true
+	}
+	if (name_offset & 1) != 0 || (name_length & 1) != 0 do return "", .IO_Error
+	start_byte := path_buffer_offset + name_offset
+	if start_byte < path_buffer_offset || start_byte + name_length > total do return "", .IO_Error
+
+	units := ([^]u16)(&raw_buf[start_byte])
+	unit_count := name_length / 2
+	if is_substitute && unit_count >= 4 && units[0] == '\\' && units[1] == '?' && units[2] == '?' && units[3] == '\\' {
+		if unit_count >= 8 && units[4] == 'U' && units[5] == 'N' && units[6] == 'C' && units[7] == '\\' {
+			units[6] = '\\'
+			units = ([^]u16)(&raw_buf[start_byte + 12])
+			unit_count -= 6
+		} else if unit_count >= 6 && units[5] == ':' {
+			units = ([^]u16)(&raw_buf[start_byte + 8])
+			unit_count -= 4
+		}
+	}
+	return windows_utf16_decode(units[:unit_count], allocator, location)
+}
+
+@(private)
+platform_exists :: proc(path: string) -> bool {
+	scratch: utf16.Scratch
+	path_utf16, path_err := windows_utf16_encode(&scratch, path, true)
+	if path_err != .None do return false
+	defer utf16.scratch_release(&scratch)
+	return windows.file_attributes(path_utf16) != windows.INVALID_FILE_ATTRIBUTES
+}
+
+@(private)
+platform_is_dir :: proc(path: string) -> bool {
+	scratch: utf16.Scratch
+	path_utf16, path_err := windows_utf16_encode(&scratch, path, true)
+	if path_err != .None do return false
+	defer utf16.scratch_release(&scratch)
+	attrs := windows.file_attributes(path_utf16)
+	return attrs != windows.INVALID_FILE_ATTRIBUTES && (attrs & windows.FILE_ATTRIBUTE_DIRECTORY) != 0
+}
+
+@(private)
+platform_is_file :: proc(path: string) -> bool {
+	scratch: utf16.Scratch
+	path_utf16, path_err := windows_utf16_encode(&scratch, path, true)
+	if path_err != .None do return false
+	defer utf16.scratch_release(&scratch)
+	attrs := windows.file_attributes(path_utf16)
+	return attrs != windows.INVALID_FILE_ATTRIBUTES && (attrs & windows.FILE_ATTRIBUTE_DIRECTORY) == 0
+}
+
+@(private)
+platform_stat :: proc(path: string, allocator: Allocator, follow_links: bool, location: Source_Place) -> (info: File_Info, err: Error) {
+	_ = follow_links
+	scratch: utf16.Scratch
+	path_utf16, path_err := windows_utf16_encode(&scratch, path, true)
+	if path_err != .None do return {}, path_err
+	defer utf16.scratch_release(&scratch)
+
+	attrs := windows.file_attributes(path_utf16)
+	if attrs == windows.INVALID_FILE_ATTRIBUTES do return {}, windows_error_to_error(windows.last_error())
+
+	find_data: windows.Find_Data_W
+	find_handle, found := windows.find_first_file(path_utf16, &find_data)
+	size: i64 = 0
+	mod_time: temporal.Instant
+	acc_time: temporal.Instant
+	cre_time: temporal.Instant
+	if found {
+		_ = windows.find_close(find_handle)
+		size = i64((u64(find_data.file_size_high) << 32) | u64(find_data.file_size_low))
+		mod_time = windows_filetime_to_time(find_data.last_write_low, find_data.last_write_high)
+		acc_time = windows_filetime_to_time(find_data.last_access_low, find_data.last_access_high)
+		cre_time = windows_filetime_to_time(find_data.creation_time_low, find_data.creation_time_high)
+	}
+	entry_is_dir := (attrs & windows.FILE_ATTRIBUTE_DIRECTORY) != 0
+	is_reparse := (attrs & windows.FILE_ATTRIBUTE_REPARSE_POINT) != 0
+	kind := File_Type.Regular
+	if is_reparse {
+		kind = .Symlink
+	} else if entry_is_dir {
+		kind = .Directory
+	}
+	base := os_base_name(path)
+	name_str := base
+	full_str := path
+	if allocator.procedure != nil {
+		if len(base) > 0 {
+			cloned_name, name_err := strings.clone(base, allocator, location)
+			if name_err != .None do return {}, allocator_error_to_os_error(name_err)
+			name_str = cloned_name
+		}
+		cloned_full, full_err := strings.clone(path, allocator, location)
+		if full_err != .None {
+			if len(base) > 0 do memory.free(name_str, allocator, location)
+			return {}, allocator_error_to_os_error(full_err)
+		}
+		full_str = cloned_full
+	}
+	return File_Info{
+		name              = name_str,
+		fullpath          = full_str,
+		size              = size,
+		is_dir            = entry_is_dir,
+		type              = kind,
+		mode              = Permissions_Default_Directory if entry_is_dir else Permissions_Default_File,
+		modification_time = mod_time,
+		access_time       = acc_time,
+		creation_time     = cre_time,
+	}, .None
+}

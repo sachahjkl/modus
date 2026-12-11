@@ -1,0 +1,480 @@
+#module command_line
+
+#import "std:collections"
+#import "std:io"
+#import "std:strings"
+#import "std:term/style"
+
+// ============================================================================
+// The completion scripts
+// ============================================================================
+
+// The shells that `write_completion` writes a script for.
+Shell :: enum u8 {
+	Bash,
+	Zsh,
+	Fish,
+	Powershell,
+}
+
+// The options of each command that the completion lists.
+@(private)
+Completion_Command :: struct {
+	name:    string,
+	summary: string,
+	options: []Option,
+}
+
+@(private)
+Script :: struct {
+	output: style.Output,
+}
+
+@(private)
+emit :: proc(script: ^Script, texts: ..string) {
+	for text in texts do style.output_write(&script.output, text)
+}
+
+// Writes text with each byte of `special` after a backslash, and each `'` in the form of `quote`.
+@(private)
+emit_escaped :: proc(script: ^Script, text: string, special: string, quote: string) {
+	start := 0
+	for index in 0 ..< len(text) {
+		byte_value := text[index]
+		if byte_value == '\'' {
+			emit(script, text[start:index], quote)
+			start = index + 1
+		} else if strings.contains_byte(special, byte_value) {
+			emit(script, text[start:index], "\\")
+			start = index
+		}
+	}
+	emit(script, text[start:])
+}
+
+@(private)
+short_flag :: proc(option: Option, storage: ^[2]u8) -> string {
+	if option.flag.short == 0 do return ""
+	storage[0] = '-'
+	storage[1] = option.flag.short
+	return transmute(string)storage[:]
+}
+
+@(private)
+completed :: proc "contextless" (option: Option) -> bool {
+	return !option.positional && !option.flag.hidden
+}
+
+@(private)
+first_argument :: proc "contextless" (options: []Option) -> (option: Option, found: bool) {
+	for candidate in options {
+		if candidate.positional do return candidate, true
+	}
+	return {}, false
+}
+
+// Writes the completion script of shell for the program, from its records: the commands with their summaries, the
+// global flags and the flags of each command, the values of each choice, and files for the paths.
+write_completion :: proc(globals: ^$Globals, commands: ^$Commands, program: Program, shell: Shell, writer: io.Writer, allocator: Allocator, location := #caller_location) -> io.Error {
+	global_table := collections.array_make(Option, 8, allocator, location)
+	counter := 0
+	entries := collections.array_make(Command_Entry, 16, allocator, location)
+	if !describe(globals, &global_table, &counter, allocator, location) || !command_entries(Commands, &entries, allocator, location) do return .Out_Of_Memory
+	list := collections.array_make(Completion_Command, 16, allocator, location)
+	for entry, index in collections.to_slice(&entries) {
+		if entry.note.hidden do continue
+		table := collections.array_make(Option, 16, allocator, location)
+		if !describe_command(commands, index, &table, allocator, location) do return .Out_Of_Memory
+		_ = collections.append(&list, Completion_Command{name = entry.name, summary = entry.note.summary, options = collections.to_slice(&table)}, location)
+	}
+	script := Script{output = style.Output{writer = writer}}
+	global_options := collections.to_slice(&global_table)
+	command_list := collections.to_slice(&list)
+	switch shell {
+	case .Bash:
+		write_bash(&script, program.name, global_options, command_list)
+	case .Zsh:
+		write_zsh(&script, program.name, global_options, command_list)
+	case .Fish:
+		write_fish(&script, program.name, global_options, command_list)
+	case .Powershell:
+		write_powershell(&script, program.name, global_options, command_list)
+	}
+	return script.output.error
+}
+
+@(private)
+bash_flags :: proc(script: ^Script, options: []Option) {
+	storage: [2]u8
+	for option in options {
+		if !completed(option) do continue
+		short := short_flag(option, &storage)
+		if len(short) > 0 do emit(script, " ", short)
+		emit(script, " ", option.long)
+	}
+}
+
+@(private)
+bash_value_cases :: proc(script: ^Script, prefix: string, options: []Option) {
+	storage: [2]u8
+	for option in options {
+		if !completed(option) || option.kind == .Switch do continue
+		short := short_flag(option, &storage)
+		emit(script, "\t\t", prefix, ":", option.long)
+		if len(short) > 0 do emit(script, " | ", prefix, ":", short)
+		emit(script, ") ")
+		if option.kind == .Choice {
+			emit(script, "COMPREPLY=($(compgen -W \"")
+			for value, value_index in option.values {
+				if value_index > 0 do emit(script, " ")
+				emit(script, value)
+			}
+			emit(script, "\" -- \"$current\"))")
+		} else if option.kind == .Text || option.kind == .Text_List {
+			emit(script, "COMPREPLY=($(compgen -f -- \"$current\"))")
+		} else {
+			emit(script, "COMPREPLY=()")
+		}
+		emit(script, "; return ;;\n")
+	}
+}
+
+@(private)
+write_bash :: proc(script: ^Script, name: string, globals: []Option, commands: []Completion_Command) {
+	emit(script, "# The completion of ", name, " for bash. Load it with: source <(", name, " completion bash)\n")
+	emit(script, "_", name, "_complete() {\n")
+	emit(script, "\tlocal current=${COMP_WORDS[COMP_CWORD]}\n")
+	emit(script, "\tlocal previous=${COMP_WORDS[COMP_CWORD-1]}\n")
+	emit(script, "\tlocal command=\"\" index\n")
+	emit(script, "\tfor ((index = 1; index < COMP_CWORD; index++)); do\n")
+	emit(script, "\t\tcase ${COMP_WORDS[index]} in\n")
+	first := true
+	storage: [2]u8
+	for option in globals {
+		if option.positional || option.kind == .Switch do continue
+		emit(script, "\t\t\t" if first else " | ", option.long)
+		short := short_flag(option, &storage)
+		if len(short) > 0 do emit(script, " | ", short)
+		first = false
+	}
+	if !first do emit(script, ") ((index++)) ;;\n")
+	emit(script, "\t\t\t-*) ;;\n")
+	emit(script, "\t\t\t*) command=${COMP_WORDS[index]}; break ;;\n")
+	emit(script, "\t\tesac\n")
+	emit(script, "\tdone\n")
+	emit(script, "\tcase \"$command:$previous\" in\n")
+	bash_value_cases(script, "*", globals)
+	for command in commands do bash_value_cases(script, command.name, command.options)
+	emit(script, "\tesac\n")
+	emit(script, "\tcase $command in\n")
+	emit(script, "\t\t\"\") COMPREPLY=($(compgen -W \"")
+	for command, index in commands {
+		if index > 0 do emit(script, " ")
+		emit(script, command.name)
+	}
+	bash_flags(script, globals)
+	emit(script, " --help --version\" -- \"$current\")) ;;\n")
+	for command in commands {
+		emit(script, "\t\t", command.name, ")\n")
+		emit(script, "\t\t\tif [[ $current == -* ]]; then\n")
+		emit(script, "\t\t\t\tCOMPREPLY=($(compgen -W \"")
+		emit(script, "--help")
+		bash_flags(script, command.options)
+		bash_flags(script, globals)
+		emit(script, "\" -- \"$current\"))\n")
+		emit(script, "\t\t\telse\n")
+		argument, has_argument := first_argument(command.options)
+		if has_argument && argument.kind == .Choice {
+			emit(script, "\t\t\t\tCOMPREPLY=($(compgen -W \"")
+			for value, value_index in argument.values {
+				if value_index > 0 do emit(script, " ")
+				emit(script, value)
+			}
+			emit(script, "\" -- \"$current\"))\n")
+		} else if has_argument {
+			emit(script, "\t\t\t\tCOMPREPLY=($(compgen -f -- \"$current\"))\n")
+		} else {
+			emit(script, "\t\t\t\tCOMPREPLY=()\n")
+		}
+		emit(script, "\t\t\tfi ;;\n")
+	}
+	emit(script, "\tesac\n")
+	emit(script, "}\n")
+	emit(script, "complete -o filenames -F _", name, "_complete ", name, "\n")
+}
+
+@(private)
+zsh_flag :: proc(script: ^Script, option: Option) {
+	storage: [2]u8
+	short := short_flag(option, &storage)
+	emit(script, "\t\t'")
+	if len(short) > 0 do emit(script, "(", short, " ", option.long, ")'{", short, ",", option.long, "}'")
+	else do emit(script, option.long)
+	if len(option.flag.help) > 0 {
+		emit(script, "[")
+		emit_escaped(script, option.flag.help, "[]:\\", "'\\''")
+		emit(script, "]")
+	}
+	switch option.kind {
+	case .Switch:
+	case .Choice:
+		emit(script, ":", option.name, ":(")
+		for value, value_index in option.values {
+			if value_index > 0 do emit(script, " ")
+			emit(script, value)
+		}
+		emit(script, ")")
+	case .Text, .Text_List:
+		emit(script, ":", option.name, ":_files")
+	case .Integer, .Pair_List:
+		emit(script, ":", option.name, ": ")
+	}
+	emit(script, "'\n")
+}
+
+@(private)
+write_zsh :: proc(script: ^Script, name: string, globals: []Option, commands: []Completion_Command) {
+	emit(script, "#compdef ", name, "\n")
+	emit(script, "# The completion of ", name, " for zsh. Load it with: source <(", name, " completion zsh)\n")
+	emit(script, "_", name, "() {\n")
+	emit(script, "\tlocal context state state_descr line\n")
+	emit(script, "\ttypeset -A opt_args\n")
+	emit(script, "\tlocal -a commands global_flags\n")
+	emit(script, "\tcommands=(\n")
+	for command in commands {
+		emit(script, "\t\t'", command.name, ":")
+		emit_escaped(script, command.summary, "", "'\\''")
+		emit(script, "'\n")
+	}
+	emit(script, "\t)\n")
+	emit(script, "\tglobal_flags=(\n")
+	for option in globals {
+		if completed(option) do zsh_flag(script, option)
+	}
+	emit(script, "\t)\n")
+	emit(script, "\t_arguments -C $global_flags '1:command:->command' '*::argument:->argument'\n")
+	emit(script, "\tcase $state in\n")
+	emit(script, "\t\tcommand) _describe -t commands command commands ;;\n")
+	emit(script, "\t\targument)\n")
+	emit(script, "\t\t\tcase $words[1] in\n")
+	for command in commands {
+		emit(script, "\t\t\t\t", command.name, ")\n")
+		emit(script, "\t\t\t\t\tlocal -a flags\n")
+		emit(script, "\t\t\t\t\tflags=(\n")
+		for option in command.options {
+			if completed(option) do zsh_flag(script, option)
+		}
+		position := 1
+		for option in command.options {
+			if !option.positional do continue
+			if option.kind == .Text_List {
+				emit(script, "\t\t'*:", option.argument.value_name, ":_files'\n")
+				continue
+			}
+			number_storage: [20]u8
+			number := number_text_into(position, number_storage[:])
+			emit(script, "\t\t'", number, ":", option.argument.value_name, ":")
+			if option.kind == .Choice {
+				emit(script, "(")
+				for value, value_index in option.values {
+					if value_index > 0 do emit(script, " ")
+					emit(script, value)
+				}
+				emit(script, ")")
+			} else {
+				emit(script, "_files")
+			}
+			emit(script, "'\n")
+			position += 1
+		}
+		emit(script, "\t\t\t\t\t)\n")
+		emit(script, "\t\t\t\t\t_arguments $global_flags $flags ;;\n")
+	}
+	emit(script, "\t\t\tesac ;;\n")
+	emit(script, "\tesac\n")
+	emit(script, "}\n")
+	emit(script, "compdef _", name, " ", name, "\n")
+}
+
+@(private)
+number_text_into :: proc "contextless" (value: int, storage: []u8) -> string {
+	digits := 0
+	remaining := value
+	for {
+		digits += 1
+		remaining /= 10
+		if remaining == 0 do break
+	}
+	remaining = value
+	for index := digits - 1; index >= 0; index -= 1 {
+		storage[index] = u8('0' + remaining % 10)
+		remaining /= 10
+	}
+	return transmute(string)storage[:digits]
+}
+
+@(private)
+fish_flag :: proc(script: ^Script, name: string, condition: string, option: Option) {
+	emit(script, "complete -c ", name)
+	if len(condition) > 0 do emit(script, " -n '__fish_seen_subcommand_from ", condition, "'")
+	if option.flag.short != 0 {
+		storage := [1]u8{option.flag.short}
+		emit(script, " -s ", transmute(string)storage[:])
+	}
+	emit(script, " -l ", option.long[2:])
+	switch option.kind {
+	case .Switch:
+	case .Choice:
+		emit(script, " -x -a '")
+		for value, value_index in option.values {
+			if value_index > 0 do emit(script, " ")
+			emit(script, value)
+		}
+		emit(script, "'")
+	case .Text, .Text_List:
+		emit(script, " -r -F")
+	case .Integer, .Pair_List:
+		emit(script, " -x")
+	}
+	if len(option.flag.help) > 0 {
+		emit(script, " -d '")
+		emit_escaped(script, option.flag.help, "\\", "\\'")
+		emit(script, "'")
+	}
+	emit(script, "\n")
+}
+
+@(private)
+write_fish :: proc(script: ^Script, name: string, globals: []Option, commands: []Completion_Command) {
+	emit(script, "# The completion of ", name, " for fish. Load it with: ", name, " completion fish | source\n")
+	emit(script, "complete -c ", name, " -f\n")
+	for command in commands {
+		emit(script, "complete -c ", name, " -n __fish_use_subcommand -a ", command.name, " -d '")
+		emit_escaped(script, command.summary, "\\", "\\'")
+		emit(script, "'\n")
+	}
+	for option in globals {
+		if completed(option) do fish_flag(script, name, "", option)
+	}
+	for command in commands {
+		for option in command.options {
+			if completed(option) do fish_flag(script, name, command.name, option)
+		}
+		argument, has_argument := first_argument(command.options)
+		if !has_argument do continue
+		emit(script, "complete -c ", name, " -n '__fish_seen_subcommand_from ", command.name, "'")
+		if argument.kind == .Choice {
+			emit(script, " -x -a '")
+			for value, value_index in argument.values {
+				if value_index > 0 do emit(script, " ")
+				emit(script, value)
+			}
+			emit(script, "'\n")
+		} else {
+			emit(script, " -F\n")
+		}
+	}
+}
+
+// Writes `, '-o', '--out'` for each flag of options.
+@(private)
+powershell_list :: proc(script: ^Script, options: []Option) {
+	storage: [2]u8
+	for option in options {
+		if !completed(option) do continue
+		short := short_flag(option, &storage)
+		if len(short) > 0 do emit(script, ", '", short, "'")
+		emit(script, ", '", option.long, "'")
+	}
+}
+
+@(private)
+powershell_values :: proc(script: ^Script, prefix: string, options: []Option) {
+	storage: [2]u8
+	for option in options {
+		if !completed(option) || option.kind != .Choice do continue
+		names := [2]string{option.long, short_flag(option, &storage)}
+		for flag_name in names {
+			if len(flag_name) == 0 do continue
+			emit(script, "\t\t'", prefix, flag_name, "' = @(")
+			for value, value_index in option.values {
+				emit(script, "" if value_index == 0 else ", ", "'", value, "'")
+			}
+			emit(script, ")\n")
+		}
+	}
+}
+
+@(private)
+write_powershell :: proc(script: ^Script, name: string, globals: []Option, commands: []Completion_Command) {
+	emit(script, "# The completion of ", name, " for PowerShell. Load it with: ", name, " completion powershell | Out-String | Invoke-Expression\n")
+	emit(script, "Register-ArgumentCompleter -Native -CommandName ", name, " -ScriptBlock {\n")
+	emit(script, "\tparam($wordToComplete, $commandAst, $cursorPosition)\n")
+	emit(script, "\t$commands = @(")
+	for command, index in commands {
+		emit(script, "" if index == 0 else ", ", "'", command.name, "'")
+	}
+	emit(script, ")\n")
+	emit(script, "\t$globalFlags = @('--help', '--version'")
+	powershell_list(script, globals)
+	emit(script, ")\n")
+	emit(script, "\t$globalValueFlags = @(")
+	first := true
+	for option in globals {
+		if option.positional || option.kind == .Switch do continue
+		emit(script, "" if first else ", ", "'", option.long, "'")
+		first = false
+	}
+	emit(script, ")\n")
+	emit(script, "\t$flags = @{\n")
+	for command in commands {
+		emit(script, "\t\t'", command.name, "' = @('--help'")
+		powershell_list(script, command.options)
+		emit(script, ")\n")
+	}
+	emit(script, "\t}\n")
+	emit(script, "\t$values = @{\n")
+	powershell_values(script, "", globals)
+	for command in commands {
+		storage: [64]u8
+		prefix_length := min(len(command.name), len(storage) - 1)
+		copy(storage[:], command.name[:prefix_length])
+		storage[prefix_length] = ' '
+		powershell_values(script, transmute(string)storage[:prefix_length + 1], command.options)
+	}
+	emit(script, "\t}\n")
+	emit(script, "\t$arguments = @{\n")
+	for command in commands {
+		argument, has_argument := first_argument(command.options)
+		if !has_argument || argument.kind != .Choice do continue
+		emit(script, "\t\t'", command.name, "' = @(")
+		for value, value_index in argument.values {
+			emit(script, "" if value_index == 0 else ", ", "'", value, "'")
+		}
+		emit(script, ")\n")
+	}
+	emit(script, "\t}\n")
+	emit(script, "\t$words = @($commandAst.CommandElements | Select-Object -Skip 1 | ForEach-Object { $_.ToString() })\n")
+	emit(script, "\tif ($wordToComplete -ne '' -and $words.Count -gt 0) { $words = @($words | Select-Object -SkipLast 1) }\n")
+	emit(script, "\t$command = ''\n")
+	emit(script, "\t$skip = $false\n")
+	emit(script, "\tforeach ($word in $words) {\n")
+	emit(script, "\t\tif ($skip) { $skip = $false; continue }\n")
+	emit(script, "\t\tif ($globalValueFlags -contains $word) { $skip = $true; continue }\n")
+	emit(script, "\t\tif ($word.StartsWith('-')) { continue }\n")
+	emit(script, "\t\t$command = $word\n")
+	emit(script, "\t\tbreak\n")
+	emit(script, "\t}\n")
+	emit(script, "\t$previous = if ($words.Count -gt 0) { $words[-1] } else { '' }\n")
+	emit(script, "\t$candidates = $null\n")
+	emit(script, "\tif ($values.ContainsKey($previous)) { $candidates = $values[$previous] }\n")
+	emit(script, "\telseif ($command -ne '' -and $values.ContainsKey(\"$command $previous\")) { $candidates = $values[\"$command $previous\"] }\n")
+	emit(script, "\telseif ($command -eq '') { $candidates = $commands + $globalFlags }\n")
+	emit(script, "\telseif ($wordToComplete.StartsWith('-')) { $candidates = $flags[$command] + $globalFlags }\n")
+	emit(script, "\telseif ($arguments.ContainsKey($command)) { $candidates = $arguments[$command] }\n")
+	emit(script, "\tif ($null -eq $candidates) { return }\n")
+	emit(script, "\t$candidates | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n")
+	emit(script, "\t\t[System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n")
+	emit(script, "\t}\n")
+	emit(script, "}\n")
+}

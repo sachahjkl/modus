@@ -1,0 +1,68 @@
+#module os
+
+#import "std:memory"
+
+// Allocates size bytes of zero-initialized read-write virtual memory from the OS.
+memory_allocate :: proc(size: int) -> (bytes: []u8, ok: bool) {
+	return platform_memory_allocate(size)
+}
+
+// Releases a memory region previously returned by `memory_allocate`.
+memory_free :: proc(bytes: []u8) -> bool {
+	return platform_memory_free(bytes)
+}
+
+// Reserves `size` bytes of address space as an arena that gets its pages as it grows. Linux backs a page when it is
+// first touched; Windows commits the next chunk when an allocation passes the committed end, and nothing before the
+// first allocation. A reservation costs no
+// memory, so a caller reserves for its worst case instead of guessing a limit that the machine can commit.
+arena_reserve :: proc(size: int) -> (arena: memory.Arena, ok: bool) {
+	if size <= 0 do return memory.Arena{}, false
+	return platform_arena_reserve(size)
+}
+
+// Releases the address space of an arena from `arena_reserve`. Each copy of the arena is invalid after it; an empty arena
+// releases nothing.
+arena_release :: proc(arena: memory.Arena) {
+	if raw_data(arena.buffer) == nil do return
+	platform_arena_release(arena)
+}
+
+// Gives the pages of an arena from `arena_reserve` above its used part back to the system, which gives zero pages when
+// they are touched again. A reset only moves the cursor and leaves them dirty, so each later allocation zeroes its whole
+// range, even the part that its user never touches: a second compiler `Program` in one arena zeroed 1.3 GB of tables
+// that it barely used. An arena on a fixed buffer is returned as it is.
+arena_discard :: proc(arena: memory.Arena) -> memory.Arena {
+	if raw_data(arena.buffer) == nil || arena.reserved == 0 do return arena
+	return platform_arena_discard(arena)
+}
+
+// Reserves `size` bytes of inaccessible virtual address space without committing physical memory.
+vmem_reserve :: proc(size: uint) -> (memory_slice: []u8, err: Error) {
+	if size == 0 do return nil, .Invalid_Argument
+	return platform_vmem_reserve(size)
+}
+
+// Commits `size` bytes of previously reserved virtual memory at `ptr` with read-write access.
+vmem_commit :: proc(ptr: rawptr, size: uint) -> Error {
+	if ptr == nil || size == 0 do return .Invalid_Argument
+	return platform_vmem_commit(ptr, size)
+}
+
+// Decommits `size` bytes of virtual memory at `ptr`, releasing backing physical pages while keeping the address range reserved.
+vmem_decommit :: proc(ptr: rawptr, size: uint) -> Error {
+	if ptr == nil || size == 0 do return .Invalid_Argument
+	return platform_vmem_decommit(ptr, size)
+}
+
+// Releases a reserved virtual memory region previously obtained from `vmem_reserve`.
+vmem_release :: proc(ptr: rawptr, size: uint) {
+	if ptr == nil do return
+	platform_vmem_release(ptr, size)
+}
+
+// Updates page protection flags on `size` bytes starting at `ptr`.
+vmem_protect :: proc(ptr: rawptr, size: uint, read: bool, write: bool, exec: bool) -> Error {
+	if ptr == nil || size == 0 do return .Invalid_Argument
+	return platform_vmem_protect(ptr, size, read, write, exec)
+}

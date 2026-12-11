@@ -1,0 +1,597 @@
+#module tls
+
+// Freestanding TLS 1.2 (RFC 5246) AEAD ECDHE client support: PRF (P_SHA256 and
+// P_SHA384), AEAD record layer (RFC 5288 AES-128/256-GCM and RFC 7905
+// ChaCha20-Poly1305), Extended Master Secret (RFC 7627), and RFC 8446 Section
+// 4.1.3 downgrade detection. Zero heap allocation, zero OS imports.
+
+byte_codec :: #import "std:bytes"
+#import "std:crypto"
+#import "std:crypto/aes"
+#import "std:crypto/chacha20poly1305"
+#import "std:crypto/ed25519"
+#import "std:crypto/hmac"
+#import "std:crypto/p256"
+#import "std:crypto/p384"
+#import "std:crypto/rsa"
+#import "std:crypto/x25519"
+
+// RFC 8446 Section 4.1.3 downgrade sentinel placed in the last 8 bytes of ServerHello.random
+// when a TLS 1.3-capable server negotiates TLS 1.2 or lower.
+@(private)
+TLS13_DOWNGRADE_SENTINEL_12 :: [8]u8{0x44, 0x4F, 0x57, 0x4E, 0x47, 0x52, 0x44, 0x01}
+@(private)
+TLS13_DOWNGRADE_SENTINEL_11 :: [8]u8{0x44, 0x4F, 0x57, 0x4E, 0x47, 0x52, 0x44, 0x00}
+
+@(private)
+tls12_suite_is_supported :: proc "contextless" (suite: Cipher_Suite) -> bool {
+	#partial switch suite {
+	case .Tls_Ecdhe_Ecdsa_With_Aes_128_Gcm_Sha256,
+	     .Tls_Ecdhe_Rsa_With_Aes_128_Gcm_Sha256,
+	     .Tls_Ecdhe_Ecdsa_With_Aes_256_Gcm_Sha384,
+	     .Tls_Ecdhe_Rsa_With_Aes_256_Gcm_Sha384,
+	     .Tls_Ecdhe_Rsa_With_Chacha20_Poly1305_Sha256,
+	     .Tls_Ecdhe_Ecdsa_With_Chacha20_Poly1305_Sha256:
+		return true
+	}
+	return false
+}
+
+@(private)
+tls12_suite_uses_sha384 :: proc "contextless" (suite: Cipher_Suite) -> bool {
+	return suite == .Tls_Ecdhe_Ecdsa_With_Aes_256_Gcm_Sha384 || suite == .Tls_Ecdhe_Rsa_With_Aes_256_Gcm_Sha384
+}
+
+@(private)
+tls12_suite_is_chacha :: proc "contextless" (suite: Cipher_Suite) -> bool {
+	return suite == .Tls_Ecdhe_Rsa_With_Chacha20_Poly1305_Sha256 || suite == .Tls_Ecdhe_Ecdsa_With_Chacha20_Poly1305_Sha256
+}
+
+@(private)
+tls12_suite_is_rsa :: proc "contextless" (suite: Cipher_Suite) -> bool {
+	return suite == .Tls_Ecdhe_Rsa_With_Aes_128_Gcm_Sha256 ||
+	       suite == .Tls_Ecdhe_Rsa_With_Aes_256_Gcm_Sha384 ||
+	       suite == .Tls_Ecdhe_Rsa_With_Chacha20_Poly1305_Sha256
+}
+
+@(private)
+tls12_suite_key_length :: proc "contextless" (suite: Cipher_Suite) -> int {
+	if suite == .Tls_Ecdhe_Ecdsa_With_Aes_128_Gcm_Sha256 || suite == .Tls_Ecdhe_Rsa_With_Aes_128_Gcm_Sha256 do return 16
+	if tls12_suite_is_supported(suite) do return 32
+	return 0
+}
+
+// Computes the RFC 5246 Section 5 TLS 1.2 PRF (P_SHA256 or P_SHA384) into output.
+tls12_prf :: proc "contextless" (
+	output:     []u8,
+	secret:     []u8,
+	label:      string,
+	seed:       []u8,
+	use_sha384: bool = false,
+) {
+	if len(output) == 0 do return
+	hlen := 48 if use_sha384 else 32
+	a: [48]u8
+	block: [48]u8
+	defer {
+		#secure a = {}
+		#secure block = {}
+	}
+
+	// A(1) = HMAC_hash(secret, label || seed)
+	if use_sha384 {
+		st := hmac.init_384(secret)
+		hmac.update_384(&st, transmute([]u8)label)
+		hmac.update_384(&st, seed)
+		d := hmac.final_384(&st)
+		for i in 0 ..< 48 do a[i] = d[i]
+		#secure d = {}
+	} else {
+		st := hmac.init(secret)
+		hmac.update(&st, transmute([]u8)label)
+		hmac.update(&st, seed)
+		d := hmac.final(&st)
+		for i in 0 ..< 32 do a[i] = d[i]
+		#secure d = {}
+	}
+
+	written := 0
+	for written < len(output) {
+		if use_sha384 {
+			st := hmac.init_384(secret)
+			hmac.update_384(&st, a[:48])
+			hmac.update_384(&st, transmute([]u8)label)
+			hmac.update_384(&st, seed)
+			d := hmac.final_384(&st)
+			for i in 0 ..< 48 do block[i] = d[i]
+			#secure d = {}
+		} else {
+			st := hmac.init(secret)
+			hmac.update(&st, a[:32])
+			hmac.update(&st, transmute([]u8)label)
+			hmac.update(&st, seed)
+			d := hmac.final(&st)
+			for i in 0 ..< 32 do block[i] = d[i]
+			#secure d = {}
+		}
+
+		take := len(output) - written
+		if take > hlen do take = hlen
+		for i in 0 ..< take do output[written + i] = block[i]
+		written += take
+
+		if written < len(output) {
+			if use_sha384 {
+				d := hmac.mac_384(secret, a[:48])
+				for i in 0 ..< 48 do a[i] = d[i]
+				#secure d = {}
+			} else {
+				d := hmac.mac(secret, a[:32])
+				for i in 0 ..< 32 do a[i] = d[i]
+				#secure d = {}
+			}
+		}
+	}
+}
+
+// Encrypts one TLS 1.2 AEAD record (RFC 5288 AES-GCM or RFC 7905 ChaCha20-Poly1305).
+@(private)
+tls12_record_encrypt :: proc "contextless" (
+	output:       []u8,
+	keys:         ^Traffic_Keys,
+	content_type: Content_Type,
+	plaintext:    []u8,
+) -> (written: []u8, err: Tls_Error) {
+	if keys == nil || !keys.active do return nil, .Invalid_Argument
+	if len(plaintext) > MAX_PLAINTEXT_SIZE do return nil, .Record_Overflow
+	if keys.sequence_number == ~u64(0) do return nil, .Invalid_Record
+
+	is_chacha := tls12_suite_is_chacha(keys.cipher_suite)
+	explicit_len := 0 if is_chacha else 8
+	payload_len := explicit_len + len(plaintext) + AUTH_TAG_SIZE
+	total := RECORD_HEADER_SIZE + payload_len
+	if len(output) < total do return nil, .Buffer_Too_Small
+
+	// Outer TLS 1.2 record header.
+	output[0] = u8(content_type)
+	byte_codec.unchecked_put_u16_be(output[1:], u16(Protocol_Version.Tls_1_2))
+	byte_codec.unchecked_put_u16_be(output[3:], u16(payload_len))
+
+	// 13-byte TLS 1.2 AEAD AAD: seq_num(8) || type(1) || version(2) || plaintext_len(2)
+	aad: [13]u8
+	byte_codec.unchecked_put_u64_be(aad[0:], keys.sequence_number)
+	aad[8] = u8(content_type)
+	aad[9] = 0x03
+	aad[10] = 0x03
+	byte_codec.unchecked_put_u16_be(aad[11:], u16(len(plaintext)))
+
+	nonce: [12]u8
+	defer {
+		#secure nonce = {}
+	}
+	if is_chacha {
+		nonce = record_build_nonce(keys.iv, keys.sequence_number)
+	} else {
+		for i in 0 ..< 4 do nonce[i] = keys.iv[i]
+		byte_codec.unchecked_put_u64_be(nonce[4:], keys.sequence_number)
+		byte_codec.unchecked_put_u64_be(output[RECORD_HEADER_SIZE:], keys.sequence_number)
+	}
+
+	ct_slice := output[RECORD_HEADER_SIZE + explicit_len : RECORD_HEADER_SIZE + explicit_len + len(plaintext)]
+	tag: [16]u8
+	seal_ok := false
+	key_len := tls12_suite_key_length(keys.cipher_suite)
+
+	if is_chacha {
+		ck: chacha20poly1305.Key
+		for i in 0 ..< 32 do ck[i] = keys.key[i]
+		t, e := chacha20poly1305.seal(ct_slice, ck, nonce, aad[:], plaintext)
+		tag = t
+		seal_ok = e == .None
+		#secure ck = {}
+	} else if key_len == 16 {
+		ak: aes.Key_128
+		for i in 0 ..< 16 do ak[i] = keys.key[i]
+		t, e := aes.gcm_seal_128(ct_slice, ak, nonce, aad[:], plaintext)
+		tag = t
+		seal_ok = e == .None
+		#secure ak = {}
+	} else if key_len == 32 {
+		ak: aes.Key_256
+		for i in 0 ..< 32 do ak[i] = keys.key[i]
+		t, e := aes.gcm_seal_256(ct_slice, ak, nonce, aad[:], plaintext)
+		tag = t
+		seal_ok = e == .None
+		#secure ak = {}
+	} else {
+		return nil, .Unsupported_Cipher_Suite
+	}
+	if !seal_ok do return nil, .Invalid_Record
+
+	tag_off := RECORD_HEADER_SIZE + explicit_len + len(plaintext)
+	for i in 0 ..< AUTH_TAG_SIZE do output[tag_off + i] = tag[i]
+	keys.sequence_number += 1
+	return output[:total], .None
+}
+
+// Decrypts one TLS 1.2 AEAD record (RFC 5288 AES-GCM or RFC 7905 ChaCha20-Poly1305).
+@(private)
+tls12_record_decrypt :: proc "contextless" (
+	output_plaintext: []u8,
+	keys:             ^Traffic_Keys,
+	wire:             []u8,
+) -> (plaintext: []u8, outer_type: Content_Type, consumed: int, err: Tls_Error) {
+	if keys == nil || !keys.active do return nil, .Invalid, 0, .Invalid_Argument
+	total, peek_err := record_peek_length(wire)
+	if peek_err != .None do return nil, .Invalid, 0, peek_err
+	if keys.sequence_number == ~u64(0) do return nil, .Invalid, 0, .Invalid_Record
+
+	outer_type = Content_Type(wire[0])
+	is_chacha := tls12_suite_is_chacha(keys.cipher_suite)
+	explicit_len := 0 if is_chacha else 8
+	payload_len := total - RECORD_HEADER_SIZE
+	if payload_len < explicit_len + AUTH_TAG_SIZE do return nil, .Invalid, total, .Decode_Error
+	pt_len := payload_len - explicit_len - AUTH_TAG_SIZE
+	if pt_len > MAX_PLAINTEXT_SIZE do return nil, .Invalid, total, .Record_Overflow
+	if len(output_plaintext) < pt_len do return nil, .Invalid, total, .Buffer_Too_Small
+
+	aad: [13]u8
+	byte_codec.unchecked_put_u64_be(aad[0:], keys.sequence_number)
+	aad[8] = u8(outer_type)
+	aad[9] = wire[1]
+	aad[10] = wire[2]
+	byte_codec.unchecked_put_u16_be(aad[11:], u16(pt_len))
+
+	nonce: [12]u8
+	defer {
+		#secure nonce = {}
+	}
+	if is_chacha {
+		nonce = record_build_nonce(keys.iv, keys.sequence_number)
+	} else {
+		for i in 0 ..< 4 do nonce[i] = keys.iv[i]
+		for i in 0 ..< 8 do nonce[4 + i] = wire[RECORD_HEADER_SIZE + i]
+	}
+
+	ct_start := RECORD_HEADER_SIZE + explicit_len
+	ciphertext := wire[ct_start : ct_start + pt_len]
+	expected_tag: [16]u8
+	for i in 0 ..< AUTH_TAG_SIZE do expected_tag[i] = wire[ct_start + pt_len + i]
+
+	open_ok := false
+	key_len := tls12_suite_key_length(keys.cipher_suite)
+	if is_chacha {
+		ck: chacha20poly1305.Key
+		for i in 0 ..< 32 do ck[i] = keys.key[i]
+		open_ok = chacha20poly1305.open(output_plaintext[:pt_len], ck, nonce, aad[:], ciphertext, expected_tag) == .None
+		#secure ck = {}
+	} else if key_len == 16 {
+		ak: aes.Key_128
+		for i in 0 ..< 16 do ak[i] = keys.key[i]
+		open_ok = aes.gcm_open_128(output_plaintext[:pt_len], ak, nonce, aad[:], ciphertext, expected_tag) == .None
+		#secure ak = {}
+	} else if key_len == 32 {
+		ak: aes.Key_256
+		for i in 0 ..< 32 do ak[i] = keys.key[i]
+		open_ok = aes.gcm_open_256(output_plaintext[:pt_len], ak, nonce, aad[:], ciphertext, expected_tag) == .None
+		#secure ak = {}
+	} else {
+		return nil, .Invalid, total, .Unsupported_Cipher_Suite
+	}
+	if !open_ok do return nil, .Invalid, total, .Bad_Record_Mac
+
+	keys.sequence_number += 1
+	return output_plaintext[:pt_len], outer_type, total, .None
+}
+
+// Handles TLS 1.2 Certificate message (RFC 5246 Section 7.4.2): 3-byte total list length
+// followed by [3-byte cert length || DER bytes] entries (no context byte, no per-entry extensions).
+@(private)
+client_handle_tls12_certificate :: proc "contextless" (state: ^Client_State, msg: []u8) -> Tls_Error {
+	if len(msg) < 4 + 3 do return .Decode_Error
+	body := msg[4:]
+	list_len := read_u24_be(body, 0)
+	if 3 + list_len != len(body) || list_len < 4 do return .Bad_Certificate
+
+	chain_ders: [MAX_CHAIN_CERTIFICATES][]u8
+	chain_count := 0
+	cursor := 3
+	list_end := 3 + list_len
+	for cursor < list_end {
+		if cursor + 3 > list_end do return .Decode_Error
+		cert_len := read_u24_be(body, cursor)
+		cursor += 3
+		if cert_len == 0 || cursor + cert_len > list_end do return .Decode_Error
+		if chain_count < MAX_CHAIN_CERTIFICATES {
+			chain_ders[chain_count] = body[cursor : cursor + cert_len]
+			chain_count += 1
+		}
+		cursor += cert_len
+	}
+	if chain_count == 0 do return .Bad_Certificate
+
+	leaf, p_err := x509_parse(chain_ders[0])
+	if p_err != .None || leaf.public_key_kind == .Unknown do return .Bad_Certificate
+
+	// Enforce key-type consistency with the negotiated TLS 1.2 cipher suite.
+	if tls12_suite_is_rsa(state.negotiated_cipher_suite) {
+		if leaf.public_key_kind != .Rsa do return .Bad_Certificate
+	} else {
+		if leaf.public_key_kind != .Ecdsa_P256 && leaf.public_key_kind != .Ecdsa_P384 && leaf.public_key_kind != .Ed25519 {
+			return .Bad_Certificate
+		}
+	}
+
+	host := transmute(string)state.server_name[:state.server_name_length] if state.server_name_length > 0 else ""
+	if state.verify_peer {
+		chain_err := x509_verify_chain(chain_ders[:chain_count], state.trust_roots, host, state.current_unix_time)
+		if chain_err != .None do return chain_err
+	} else if state.verify_server_hostname && len(host) > 0 {
+		if !x509_matches_hostname(&leaf, host) do return .Bad_Certificate
+	}
+
+	state.peer_key_kind = leaf.public_key_kind
+	switch leaf.public_key_kind {
+	case .Ed25519:
+		state.peer_ed25519_public_key = leaf.ed25519_public_key
+	case .Ecdsa_P256, .Ecdsa_P384:
+		if len(leaf.public_key_bytes) > len(state.peer_ec_public_key) do return .Bad_Certificate
+		for i in 0 ..< len(leaf.public_key_bytes) do state.peer_ec_public_key[i] = leaf.public_key_bytes[i]
+		state.peer_ec_public_key_len = len(leaf.public_key_bytes)
+	case .Rsa:
+		mlen := len(leaf.rsa_public_key.modulus)
+		if mlen == 0 || mlen > len(state.peer_rsa_modulus) do return .Bad_Certificate
+		for i in 0 ..< mlen do state.peer_rsa_modulus[i] = leaf.rsa_public_key.modulus[i]
+		state.peer_rsa_modulus_len = mlen
+		state.peer_rsa_exponent = leaf.rsa_public_key.exponent
+	case .Unknown:
+		return .Bad_Certificate
+	}
+	state.has_peer_public_key = true
+	transcript_update(&state.transcript, msg)
+	state.phase = .Wait_Server_Key_Exchange
+	return .None
+}
+
+// Handles TLS 1.2 ServerKeyExchange (RFC 4492 / RFC 8422 ECDHE named_curve + digitally-signed params).
+@(private)
+client_handle_tls12_server_key_exchange :: proc "contextless" (state: ^Client_State, msg: []u8) -> Tls_Error {
+	if !state.has_peer_public_key do return .Bad_Certificate
+	if len(msg) < 4 + 4 + 4 do return .Decode_Error
+	body := msg[4:]
+
+	// ECParameters: curve_type(1) == 3 (named_curve) || named_curve(2) || pub_len(1) || pub_bytes
+	if body[0] != 3 do return .Unsupported_Group
+	group := Named_Group(byte_codec.unchecked_get_u16_be(body[1:]))
+	pub_len := int(body[3])
+	params_len := 4 + pub_len
+	if params_len + 4 > len(body) do return .Decode_Error
+	if group == .X25519 {
+		if pub_len != 32 do return .Decode_Error
+	} else if group == .Secp256r1 {
+		if pub_len != p256.PUBLIC_KEY_SIZE || body[4] != 0x04 do return .Decode_Error
+	} else {
+		return .Unsupported_Group
+	}
+
+	scheme := Signature_Scheme(byte_codec.unchecked_get_u16_be(body[params_len:]))
+	sig_len := int(byte_codec.unchecked_get_u16_be(body[params_len + 2:]))
+	if params_len + 4 + sig_len != len(body) || sig_len == 0 do return .Decode_Error
+	sig_bytes := body[params_len + 4 : params_len + 4 + sig_len]
+
+	// Signed content: client_random(32) || server_random(32) || server_ecdh_params
+	if 64 + params_len > 256 do return .Decode_Error
+	signed_buf: [256]u8
+	for i in 0 ..< 32 do signed_buf[i] = state.client_random[i]
+	for i in 0 ..< 32 do signed_buf[32 + i] = state.tls12_server_random[i]
+	for i in 0 ..< params_len do signed_buf[64 + i] = body[i]
+	signed := signed_buf[:64 + params_len]
+
+	verified := false
+	#partial switch scheme {
+	case .Ed25519:
+		if state.peer_key_kind != .Ed25519 do return .Unsupported_Signature
+		if sig_len != ed25519.SIGNATURE_SIZE do return .Decode_Error
+		sig: ed25519.Signature
+		for i in 0 ..< 64 do sig[i] = sig_bytes[i]
+		verified = ed25519.verify(state.peer_ed25519_public_key, signed, sig)
+	case .Ecdsa_Secp256r1_Sha256:
+		if state.peer_key_kind != .Ecdsa_P256 do return .Unsupported_Signature
+		verified = p256.verify_der(state.peer_ec_public_key[:state.peer_ec_public_key_len], signed, sig_bytes)
+	case .Ecdsa_Secp384r1_Sha384:
+		if state.peer_key_kind != .Ecdsa_P384 do return .Unsupported_Signature
+		verified = p384.verify_der(state.peer_ec_public_key[:state.peer_ec_public_key_len], signed, sig_bytes)
+	case .Rsa_Pkcs1_Sha256:
+		if state.peer_key_kind != .Rsa do return .Unsupported_Signature
+		key := rsa.Public_Key{modulus = state.peer_rsa_modulus[:state.peer_rsa_modulus_len], exponent = state.peer_rsa_exponent}
+		verified = rsa.verify_pkcs1_v15(key, .Sha256, signed, sig_bytes)
+	case .Rsa_Pkcs1_Sha384:
+		if state.peer_key_kind != .Rsa do return .Unsupported_Signature
+		key := rsa.Public_Key{modulus = state.peer_rsa_modulus[:state.peer_rsa_modulus_len], exponent = state.peer_rsa_exponent}
+		verified = rsa.verify_pkcs1_v15(key, .Sha384, signed, sig_bytes)
+	case .Rsa_Pkcs1_Sha512:
+		if state.peer_key_kind != .Rsa do return .Unsupported_Signature
+		key := rsa.Public_Key{modulus = state.peer_rsa_modulus[:state.peer_rsa_modulus_len], exponent = state.peer_rsa_exponent}
+		verified = rsa.verify_pkcs1_v15(key, .Sha512, signed, sig_bytes)
+	case .Rsa_Pss_Rsae_Sha256, .Rsa_Pss_Pss_Sha256:
+		if state.peer_key_kind != .Rsa do return .Unsupported_Signature
+		key := rsa.Public_Key{modulus = state.peer_rsa_modulus[:state.peer_rsa_modulus_len], exponent = state.peer_rsa_exponent}
+		verified = rsa.verify_pss(key, .Sha256, signed, sig_bytes)
+	case .Rsa_Pss_Rsae_Sha384, .Rsa_Pss_Pss_Sha384:
+		if state.peer_key_kind != .Rsa do return .Unsupported_Signature
+		key := rsa.Public_Key{modulus = state.peer_rsa_modulus[:state.peer_rsa_modulus_len], exponent = state.peer_rsa_exponent}
+		verified = rsa.verify_pss(key, .Sha384, signed, sig_bytes)
+	case .Rsa_Pss_Rsae_Sha512, .Rsa_Pss_Pss_Sha512:
+		if state.peer_key_kind != .Rsa do return .Unsupported_Signature
+		key := rsa.Public_Key{modulus = state.peer_rsa_modulus[:state.peer_rsa_modulus_len], exponent = state.peer_rsa_exponent}
+		verified = rsa.verify_pss(key, .Sha512, signed, sig_bytes)
+	case:
+		return .Unsupported_Signature
+	}
+	if !verified do return .Certificate_Verify_Failed
+
+	state.selected_group = group
+	for i in 0 ..< pub_len do state.tls12_peer_ecdhe_pub[i] = body[4 + i]
+	state.tls12_peer_ecdhe_pub_len = pub_len
+	transcript_update(&state.transcript, msg)
+	state.phase = .Wait_Server_Hello_Done
+	return .None
+}
+
+// Handles TLS 1.2 ServerHelloDone: computes ECDHE shared secret, derives master_secret
+// and AEAD traffic keys, and emits [optional empty Certificate] || ClientKeyExchange ||
+// ChangeCipherSpec || encrypted Finished into `response_out`.
+@(private)
+client_handle_tls12_server_hello_done :: proc "contextless" (
+	state:        ^Client_State,
+	msg:          []u8,
+	response_out: []u8,
+) -> (response: []u8, err: Tls_Error) {
+	if len(msg) != 4 do return nil, .Decode_Error
+	transcript_update(&state.transcript, msg)
+
+	// 1. Compute ECDHE pre-master secret and client public key bytes.
+	pre_master: [32]u8
+	defer {
+		#secure pre_master = {}
+	}
+	client_pub_buf: [65]u8
+	client_pub_len := 0
+	if state.selected_group == .X25519 {
+		peer_x: x25519.Key
+		for i in 0 ..< 32 do peer_x[i] = state.tls12_peer_ecdhe_pub[i]
+		ss, ok := x25519.scalar_mult(state.ephemeral_private, peer_x)
+		crypto.wipe_value(&state.ephemeral_private)
+		crypto.wipe_value(&state.ephemeral_p256_private)
+		if !ok do return nil, .Handshake_Failure
+		pre_master = ss
+		#secure ss = {}
+		for i in 0 ..< 32 do client_pub_buf[i] = state.ephemeral_public[i]
+		client_pub_len = 32
+	} else if state.selected_group == .Secp256r1 {
+		if !state.has_p256_key {
+			pub, pok := p256.public_key(state.ephemeral_p256_private)
+			if !pok do return nil, .Handshake_Failure
+			state.ephemeral_p256_public = pub
+			state.has_p256_key = true
+		}
+		ss, ok := p256.ecdh(state.ephemeral_p256_private, state.tls12_peer_ecdhe_pub[:state.tls12_peer_ecdhe_pub_len])
+		crypto.wipe_value(&state.ephemeral_private)
+		crypto.wipe_value(&state.ephemeral_p256_private)
+		if !ok do return nil, .Handshake_Failure
+		pre_master = ss
+		#secure ss = {}
+		for i in 0 ..< 65 do client_pub_buf[i] = state.ephemeral_p256_public[i]
+		client_pub_len = 65
+	} else {
+		return nil, .Unsupported_Group
+	}
+
+	out_cursor := 0
+	// 2. If server sent CertificateRequest, send empty TLS 1.2 Certificate message.
+	if state.client_cert_requested {
+		empty_cert := [7]u8{u8(Handshake_Type.Certificate), 0, 0, 3, 0, 0, 0}
+		transcript_update(&state.transcript, empty_cert[:])
+		rec, r_err := record_write_plaintext(response_out[out_cursor:], .Handshake, .Tls_1_2, empty_cert[:])
+		if r_err != .None do return nil, r_err
+		out_cursor += len(rec)
+	}
+
+	// 3. Emit ClientKeyExchange (type 16: 1-byte pubkey len || pubkey).
+	cke_msg: [72]u8
+	cke_msg[0] = u8(Handshake_Type.Client_Key_Exchange)
+	write_u24_be(cke_msg[:], 1, 1 + client_pub_len)
+	cke_msg[4] = u8(client_pub_len)
+	for i in 0 ..< client_pub_len do cke_msg[5 + i] = client_pub_buf[i]
+	cke_slice := cke_msg[:5 + client_pub_len]
+	transcript_update(&state.transcript, cke_slice)
+	cke_rec, cke_err := record_write_plaintext(response_out[out_cursor:], .Handshake, .Tls_1_2, cke_slice)
+	if cke_err != .None do return nil, cke_err
+	out_cursor += len(cke_rec)
+
+	// 4. Derive 48-byte master_secret (RFC 7627 EMS or RFC 5246 standard).
+	use_sha384 := tls12_suite_uses_sha384(state.negotiated_cipher_suite)
+	hlen := 48 if use_sha384 else 32
+	if state.tls12_extended_master_secret {
+		session_hash, _ := transcript_finish_copy(&state.transcript, use_sha384)
+		tls12_prf(state.tls12_master_secret[:], pre_master[:], "extended master secret", session_hash[:hlen], use_sha384)
+	} else {
+		randoms: [64]u8
+		for i in 0 ..< 32 do randoms[i] = state.client_random[i]
+		for i in 0 ..< 32 do randoms[32 + i] = state.tls12_server_random[i]
+		tls12_prf(state.tls12_master_secret[:], pre_master[:], "master secret", randoms[:], use_sha384)
+	}
+
+	// 5. Derive client & server write keys and IVs via key_block = PRF(master, "key expansion", server_random || client_random).
+	key_len := tls12_suite_key_length(state.negotiated_cipher_suite)
+	iv_len := 12 if tls12_suite_is_chacha(state.negotiated_cipher_suite) else 4
+	kb_len := 2 * key_len + 2 * iv_len
+	key_block: [96]u8
+	defer {
+		#secure key_block = {}
+	}
+	rev_randoms: [64]u8
+	for i in 0 ..< 32 do rev_randoms[i] = state.tls12_server_random[i]
+	for i in 0 ..< 32 do rev_randoms[32 + i] = state.client_random[i]
+	tls12_prf(key_block[:kb_len], state.tls12_master_secret[:], "key expansion", rev_randoms[:], use_sha384)
+
+	state.write_keys = Traffic_Keys{
+		cipher_suite = state.negotiated_cipher_suite,
+		active       = true,
+		is_tls_1_2   = true,
+	}
+	state.tls12_pending_read_keys = Traffic_Keys{
+		cipher_suite = state.negotiated_cipher_suite,
+		active       = true,
+		is_tls_1_2   = true,
+	}
+	off := 0
+	for i in 0 ..< key_len do state.write_keys.key[i] = key_block[off + i]
+	off += key_len
+	for i in 0 ..< key_len do state.tls12_pending_read_keys.key[i] = key_block[off + i]
+	off += key_len
+	for i in 0 ..< iv_len do state.write_keys.iv[i] = key_block[off + i]
+	off += iv_len
+	for i in 0 ..< iv_len do state.tls12_pending_read_keys.iv[i] = key_block[off + i]
+
+	// 6. Emit plaintext ChangeCipherSpec record (0x14 0x03 0x03 0x00 0x01 0x01).
+	ccs := [1]u8{0x01}
+	ccs_rec, ccs_err := record_write_plaintext(response_out[out_cursor:], .Change_Cipher_Spec, .Tls_1_2, ccs[:])
+	if ccs_err != .None do return nil, ccs_err
+	out_cursor += len(ccs_rec)
+
+	// 7. Compute 12-byte client Finished verify_data and emit encrypted Finished record.
+	tr_hash, _ := transcript_finish_copy(&state.transcript, use_sha384)
+	fin_msg: [16]u8
+	fin_msg[0] = u8(Handshake_Type.Finished)
+	write_u24_be(fin_msg[:], 1, 12)
+	tls12_prf(fin_msg[4:16], state.tls12_master_secret[:], "client finished", tr_hash[:hlen], use_sha384)
+	transcript_update(&state.transcript, fin_msg[:])
+
+	fin_rec, fin_err := tls12_record_encrypt(response_out[out_cursor:], &state.write_keys, .Handshake, fin_msg[:])
+	if fin_err != .None do return nil, fin_err
+	out_cursor += len(fin_rec)
+
+	state.phase = .Wait_Server_Change_Cipher_Spec
+	return response_out[:out_cursor], .None
+}
+
+// Handles TLS 1.2 Server Finished (decrypted after server ChangeCipherSpec).
+@(private)
+client_handle_tls12_server_finished :: proc "contextless" (state: ^Client_State, msg: []u8) -> Tls_Error {
+	if len(msg) != 16 do return .Decode_Error
+	use_sha384 := tls12_suite_uses_sha384(state.negotiated_cipher_suite)
+	hlen := 48 if use_sha384 else 32
+	tr_hash, _ := transcript_finish_copy(&state.transcript, use_sha384)
+	expected: [12]u8
+	defer {
+		#secure expected = {}
+	}
+	tls12_prf(expected[:], state.tls12_master_secret[:], "server finished", tr_hash[:hlen], use_sha384)
+	if !crypto.constant_time_equal(msg[4:16], expected[:]) {
+		return .Finished_Verify_Failed
+	}
+	transcript_update(&state.transcript, msg)
+	state.phase = .Connected
+	return .None
+}

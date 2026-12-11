@@ -1,0 +1,124 @@
+#module image
+
+// Freestanding RGBA8 image core (`Image`, `Image_Header`, `Image_Error`,
+// `image_byte_size`, `image_make`, `image_pixel_get`, `image_pixel_set`,
+// `image_validate`) with zero OS imports. Format codecs live in dedicated
+// submodules (`std:media/image/png`, `std:media/image/qoi`,
+// `std:media/image/bmp`, `std:media/image/ppm`, and `std:media/image/jpeg`).
+// Works identically in `#run`, Linux, Windows, UEFI, and Modus.
+//
+// ```formula
+// #module example
+//
+// #import "std:media/image"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	backing: [4096]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	img, err := image.image_make(4, 4, alloc)
+// 	assert(err == .None)
+// 	defer image.image_destroy(&img, alloc)
+// 	assert(image.image_pixel_set(&img, 1, 2, 10, 20, 30, 255))
+// 	r, g, b, a, ok := image.image_pixel_get(&img, 1, 2)
+// 	assert(ok && r == 10 && g == 20 && b == 30 && a == 255)
+// 	size, valid_err := image.image_validate(img)
+// 	assert(valid_err == .None && size == 64)
+// 	return 0
+// }
+// ```
+
+#import "std:memory"
+
+// Maximum width or height accepted by image allocators and codecs.
+MAX_IMAGE_DIMENSION :: 65536
+
+// Maximum RGBA8 pixel buffer byte size accepted without rejecting hostile headers (256 MiB).
+MAX_IMAGE_BYTES :: 256 * 1024 * 1024
+
+// Uncompressed RGBA8 image stored row-major with 4 bytes per pixel (red, green, blue, alpha).
+Image :: struct {
+	width:  int,  // horizontal pixel count
+	height: int,  // vertical pixel count
+	pixels: []u8, // tightly packed RGBA8 bytes (`width * height * 4`)
+}
+
+// Decoded image metadata returned by header parsers (`qoi.decode_header`, `png.decode_header`, `jpeg.decode_header`).
+Image_Header :: struct {
+	width:     int, // horizontal pixel count
+	height:    int, // vertical pixel count
+	channels:  u8,  // source sample count per pixel (1, 2, 3, or 4)
+	bit_depth: u8,  // bits per sample (1, 2, 4, 8, or 16)
+}
+
+// Closed error enumeration returned by `image_make` and all image format codecs.
+Image_Error :: enum u8 {
+	None               = 0,
+	Invalid_Argument   = 1,
+	Invalid_Dimensions = 2,
+	Invalid_Signature  = 3,
+	Invalid_Header     = 4,
+	Invalid_Data       = 5,
+	Invalid_Checksum   = 6,
+	Unsupported_Format = 7,
+	Truncated_Input    = 8,
+	Out_Of_Memory      = 9,
+}
+
+// Computes the exact RGBA8 byte size for `width` by `height` with overflow checking.
+image_byte_size :: proc "contextless" (width: int, height: int) -> (byte_count: int, ok: bool) {
+	if width <= 0 || height <= 0 do return 0, false
+	if width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION do return 0, false
+	max_pixels := MAX_IMAGE_BYTES / 4
+	if width > max_pixels / height do return 0, false
+	return width * height * 4, true
+}
+
+// Validates dimensions and backing slice capacity of `img`, returning its required byte count.
+image_validate :: proc "contextless" (img: Image) -> (byte_count: int, error: Image_Error) {
+	size, valid := image_byte_size(img.width, img.height)
+	if !valid do return 0, .Invalid_Dimensions
+	if len(img.pixels) < size do return 0, .Invalid_Argument
+	return size, .None
+}
+
+// Allocates a zero-initialized RGBA8 `Image` of `width` by `height` using `allocator`.
+image_make :: proc(width: int, height: int, allocator: Allocator = context.allocator, location := #caller_location) -> (img: Image, error: Image_Error) {
+	if allocator.procedure == nil do return Image{}, .Invalid_Argument
+	byte_count, valid_size := image_byte_size(width, height)
+	if !valid_size do return Image{}, .Invalid_Dimensions
+	pixels, alloc_err := memory.allocate_bytes(byte_count, 4, allocator, location)
+	if alloc_err != .None {
+		if alloc_err == .Invalid_Argument do return Image{}, .Invalid_Argument
+		return Image{}, .Out_Of_Memory
+	}
+	return Image{width = width, height = height, pixels = pixels}, .None
+}
+
+// Releases the pixel storage of `img` through `allocator` and resets `img` to empty.
+image_destroy :: proc(img: ^Image, allocator: Allocator = context.allocator, location := #caller_location) {
+	if img == nil do return
+	memory.free_slice(img.pixels, allocator, location)
+	img^ = Image{}
+}
+
+// Reads the RGBA8 channels at `(x, y)` inside `img`.
+image_pixel_get :: proc "contextless" (img: ^Image, x: int, y: int) -> (red: u8, green: u8, blue: u8, alpha: u8, ok: bool) {
+	if img == nil || x < 0 || y < 0 || x >= img.width || y >= img.height do return 0, 0, 0, 0, false
+	offset := (y * img.width + x) * 4
+	if offset < 0 || offset + 4 > len(img.pixels) do return 0, 0, 0, 0, false
+	return img.pixels[offset], img.pixels[offset + 1], img.pixels[offset + 2], img.pixels[offset + 3], true
+}
+
+// Writes the RGBA8 channels at `(x, y)` inside `img`.
+image_pixel_set :: proc "contextless" (img: ^Image, x: int, y: int, red: u8, green: u8, blue: u8, alpha: u8) -> bool {
+	if img == nil || x < 0 || y < 0 || x >= img.width || y >= img.height do return false
+	offset := (y * img.width + x) * 4
+	if offset < 0 || offset + 4 > len(img.pixels) do return false
+	img.pixels[offset] = red
+	img.pixels[offset + 1] = green
+	img.pixels[offset + 2] = blue
+	img.pixels[offset + 3] = alpha
+	return true
+}

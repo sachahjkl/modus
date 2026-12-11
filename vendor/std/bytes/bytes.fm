@@ -1,0 +1,731 @@
+#module bytes
+
+// Freestanding, zero-copy, bounds-checked binary reading and writing
+// (`Byte_Reader`, `Byte_Writer`), explicit-endian integer and IEEE 754 float
+// codecs (`Byte_Order`, `get_*`, `put_*`, `unchecked_*`), ULEB128/SLEB128 and
+// ZigZag varint codecs, and byte-slice utilities. Zero OS imports; works
+// identically in `#run`, Linux, Windows, UEFI, and Modus.
+//
+// ```formula
+// #module example
+//
+// #import "std:bytes"
+//
+// main :: proc() -> int {
+// 	packet: [32]u8
+// 	writer := bytes.writer_make(packet[:])
+// 	assert(bytes.write_u32_be(&writer, 0x12345678))
+// 	assert(bytes.write_f32_le(&writer, -3.5))
+// 	assert(bytes.write_sleb128(&writer, -300))
+//
+// 	reader := bytes.reader_make(bytes.writer_written(&writer))
+// 	header, ok_header := bytes.read_u32_be(&reader)
+// 	weight, ok_weight := bytes.read_f32_le(&reader)
+// 	delta, ok_delta := bytes.read_sleb128(&reader)
+// 	assert(ok_header && header == 0x12345678)
+// 	assert(ok_weight && weight == f32(-3.5))
+// 	assert(ok_delta && delta == -300)
+// 	return 0
+// }
+// ```
+
+#import "std:memory"
+
+// Maximum encoded byte length of a 64-bit ULEB128, SLEB128, or ZigZag varint.
+MAX_VARINT_BYTES :: 10
+
+// ============================================================================
+// ULEB128, SLEB128, and ZigZag Varints
+// ============================================================================
+
+// Encodes a signed 64-bit integer into an unsigned 64-bit ZigZag value (0 -> 0, -1 -> 1, 1 -> 2, -2 -> 3).
+zigzag_encode :: proc "contextless" (value: i64) -> u64 {
+	sign_mask := u64(0)
+	if value < 0 do sign_mask = ~u64(0)
+	return (u64(value) << 1) ~ sign_mask
+}
+
+// Decodes an unsigned 64-bit ZigZag value back into its signed 64-bit integer.
+zigzag_decode :: proc "contextless" (encoded: u64) -> i64 {
+	mask := u64(0) - (encoded & 1)
+	return i64((encoded >> 1) ~ mask)
+}
+
+// Returns the exact encoded ULEB128 byte length (1..10) of value.
+uleb128_encoded_length :: proc "contextless" (value: u64) -> int {
+	remaining := value
+	count := 1
+	for remaining >= 0x80 {
+		remaining >>= 7
+		count += 1
+	}
+	return count
+}
+
+// Encodes an unsigned 64-bit integer as ULEB128 into destination.
+// Returns `0, false` without modifying destination when space is insufficient.
+uleb128_encode :: proc "contextless" (destination: []u8, value: u64) -> (written: int, ok: bool) {
+	required := uleb128_encoded_length(value)
+	if len(destination) < required do return 0, false
+	current := value
+	index := 0
+	for {
+		chunk := u8(current & 0x7F)
+		current >>= 7
+		if current != 0 {
+			destination[index] = chunk | 0x80
+			index += 1
+		} else {
+			destination[index] = chunk
+			index += 1
+			break
+		}
+	}
+	return index, true
+}
+
+// Decodes an unsigned 64-bit ULEB128 varint from the front of source.
+// Rejects empty/truncated buffers and encodings exceeding 64 bits.
+uleb128_decode :: proc "contextless" (source: []u8) -> (value: u64, consumed: int, ok: bool) {
+	if len(source) == 0 do return 0, 0, false
+	accumulator := u64(0)
+	shift := u64(0)
+	for index in 0 ..< MAX_VARINT_BYTES {
+		if index >= len(source) do return 0, 0, false
+		byte_value := source[index]
+		// The 10th byte can carry only bit 63 (0 or 1) with continuation bit clear.
+		if index == MAX_VARINT_BYTES - 1 && byte_value > 1 do return 0, 0, false
+		accumulator |= u64(byte_value & 0x7F) << shift
+		if (byte_value & 0x80) == 0 {
+			return accumulator, index + 1, true
+		}
+		shift += 7
+	}
+	return 0, 0, false
+}
+
+// Returns the exact encoded two's-complement SLEB128 byte length (1..10) of value.
+sleb128_encoded_length :: proc "contextless" (value: i64) -> int {
+	current := value
+	count := 0
+	for {
+		chunk := u8(current & 0x7F)
+		current >>= 7
+		count += 1
+		sign_bit := (chunk & 0x40) != 0
+		if (current == 0 && !sign_bit) || (current == -1 && sign_bit) {
+			break
+		}
+	}
+	return count
+}
+
+// Encodes a signed 64-bit integer as two's-complement SLEB128 into destination.
+// Returns `0, false` without modifying destination when space is insufficient.
+sleb128_encode :: proc "contextless" (destination: []u8, value: i64) -> (written: int, ok: bool) {
+	required := sleb128_encoded_length(value)
+	if len(destination) < required do return 0, false
+	current := value
+	index := 0
+	for {
+		chunk := u8(current & 0x7F)
+		current >>= 7
+		sign_bit := (chunk & 0x40) != 0
+		if (current == 0 && !sign_bit) || (current == -1 && sign_bit) {
+			destination[index] = chunk
+			index += 1
+			break
+		}
+		destination[index] = chunk | 0x80
+		index += 1
+	}
+	return index, true
+}
+
+// Decodes a signed 64-bit two's-complement SLEB128 varint from the front of source.
+// Rejects empty/truncated buffers and encodings exceeding 64-bit signed range.
+sleb128_decode :: proc "contextless" (source: []u8) -> (value: i64, consumed: int, ok: bool) {
+	if len(source) == 0 do return 0, 0, false
+	accumulator := u64(0)
+	shift := u64(0)
+	for index in 0 ..< MAX_VARINT_BYTES {
+		if index >= len(source) do return 0, 0, false
+		byte_value := source[index]
+		if index == MAX_VARINT_BYTES - 1 {
+			// The 10th byte carries bit 63 and 6 sign-extension bits; continuation bit must be clear.
+			if byte_value != 0x00 && byte_value != 0x7F do return 0, 0, false
+			accumulator |= u64(byte_value & 0x01) << 63
+			return transmute(i64)accumulator, MAX_VARINT_BYTES, true
+		}
+		accumulator |= u64(byte_value & 0x7F) << shift
+		shift += 7
+		if (byte_value & 0x80) == 0 {
+			if (byte_value & 0x40) != 0 {
+				accumulator |= (~u64(0)) << shift
+			}
+			return transmute(i64)accumulator, index + 1, true
+		}
+	}
+	return 0, 0, false
+}
+
+// Returns the exact encoded ZigZag + ULEB128 byte length (1..10) of value.
+zigzag_varint_encoded_length :: proc "contextless" (value: i64) -> int {
+	return uleb128_encoded_length(zigzag_encode(value))
+}
+
+// Encodes a signed 64-bit integer using ZigZag + ULEB128 into destination.
+zigzag_varint_encode :: proc "contextless" (destination: []u8, value: i64) -> (written: int, ok: bool) {
+	return uleb128_encode(destination, zigzag_encode(value))
+}
+
+// Decodes a ZigZag + ULEB128 signed 64-bit integer from the front of source.
+zigzag_varint_decode :: proc "contextless" (source: []u8) -> (value: i64, consumed: int, ok: bool) {
+	raw, used, decoded := uleb128_decode(source)
+	if !decoded do return 0, 0, false
+	return zigzag_decode(raw), used, true
+}
+
+// ============================================================================
+// Bounds-Checked Explicit-Endian Binary Cursors
+// ============================================================================
+
+// Zero-copy bounds-checked cursor reading from a caller-owned byte slice.
+// Zero value is valid and empty.
+Byte_Reader :: struct {
+	data:     []u8,
+	position: int,
+}
+
+// Zero-copy bounds-checked cursor writing into a caller-owned byte slice.
+// Zero value is valid and empty.
+Byte_Writer :: struct {
+	data:     []u8,
+	position: int,
+}
+
+// Creates a `Byte_Reader` positioned at the start of data.
+reader_make :: proc "contextless" (data: []u8) -> Byte_Reader {
+	return Byte_Reader{data = data, position = 0}
+}
+
+// Returns the number of unread bytes remaining in reader.
+reader_remaining :: proc "contextless" (reader: ^Byte_Reader) -> int {
+	if reader == nil || reader.position < 0 || reader.position >= len(reader.data) do return 0
+	return len(reader.data) - reader.position
+}
+
+// Returns a slice view of the unread tail of reader without advancing position.
+reader_remaining_slice :: proc "contextless" (reader: ^Byte_Reader) -> []u8 {
+	if reader == nil || reader.position < 0 || reader.position >= len(reader.data) do return nil
+	return reader.data[reader.position:]
+}
+
+// Advances reader by count bytes without copying.
+reader_skip :: proc "contextless" (reader: ^Byte_Reader, count: int) -> bool {
+	if reader == nil || count < 0 || reader.position < 0 || count > len(reader.data) - reader.position {
+		return false
+	}
+	reader.position += count
+	return true
+}
+
+// Reads a single unsigned byte from reader.
+read_u8 :: proc "contextless" (reader: ^Byte_Reader) -> (value: u8, ok: bool) {
+	if reader == nil || reader.position < 0 || reader.position + 1 > len(reader.data) do return 0, false
+	result := reader.data[reader.position]
+	reader.position += 1
+	return result, true
+}
+
+// Reads a single signed byte from reader.
+read_i8 :: proc "contextless" (reader: ^Byte_Reader) -> (value: i8, ok: bool) {
+	raw, read_ok := read_u8(reader)
+	if !read_ok do return 0, false
+	return transmute(i8)raw, true
+}
+
+// Reads a little-endian 16-bit unsigned integer from reader.
+read_u16_le :: proc "contextless" (reader: ^Byte_Reader) -> (value: u16, ok: bool) {
+	if reader == nil || reader.position < 0 || reader.position + 2 > len(reader.data) do return 0, false
+	offset := reader.position
+	result := u16(read(reader.data[offset : offset + 2], u16le))
+	reader.position = offset + 2
+	return result, true
+}
+
+// Reads a big-endian 16-bit unsigned integer from reader.
+read_u16_be :: proc "contextless" (reader: ^Byte_Reader) -> (value: u16, ok: bool) {
+	if reader == nil || reader.position < 0 || reader.position + 2 > len(reader.data) do return 0, false
+	offset := reader.position
+	result := u16(read(reader.data[offset : offset + 2], u16be))
+	reader.position = offset + 2
+	return result, true
+}
+
+// Reads a little-endian 16-bit signed integer from reader.
+read_i16_le :: proc "contextless" (reader: ^Byte_Reader) -> (value: i16, ok: bool) {
+	raw, read_ok := read_u16_le(reader)
+	if !read_ok do return 0, false
+	return transmute(i16)raw, true
+}
+
+// Reads a big-endian 16-bit signed integer from reader.
+read_i16_be :: proc "contextless" (reader: ^Byte_Reader) -> (value: i16, ok: bool) {
+	raw, read_ok := read_u16_be(reader)
+	if !read_ok do return 0, false
+	return transmute(i16)raw, true
+}
+
+// Reads a little-endian 32-bit unsigned integer from reader.
+read_u32_le :: proc "contextless" (reader: ^Byte_Reader) -> (value: u32, ok: bool) {
+	if reader == nil || reader.position < 0 || reader.position + 4 > len(reader.data) do return 0, false
+	offset := reader.position
+	result := u32(read(reader.data[offset : offset + 4], u32le))
+	reader.position = offset + 4
+	return result, true
+}
+
+// Reads a big-endian 32-bit unsigned integer from reader.
+read_u32_be :: proc "contextless" (reader: ^Byte_Reader) -> (value: u32, ok: bool) {
+	if reader == nil || reader.position < 0 || reader.position + 4 > len(reader.data) do return 0, false
+	offset := reader.position
+	result := u32(read(reader.data[offset : offset + 4], u32be))
+	reader.position = offset + 4
+	return result, true
+}
+
+// Reads a little-endian 32-bit signed integer from reader.
+read_i32_le :: proc "contextless" (reader: ^Byte_Reader) -> (value: i32, ok: bool) {
+	raw, read_ok := read_u32_le(reader)
+	if !read_ok do return 0, false
+	return transmute(i32)raw, true
+}
+
+// Reads a big-endian 32-bit signed integer from reader.
+read_i32_be :: proc "contextless" (reader: ^Byte_Reader) -> (value: i32, ok: bool) {
+	raw, read_ok := read_u32_be(reader)
+	if !read_ok do return 0, false
+	return transmute(i32)raw, true
+}
+
+// Reads a little-endian 64-bit unsigned integer from reader.
+read_u64_le :: proc "contextless" (reader: ^Byte_Reader) -> (value: u64, ok: bool) {
+	if reader == nil || reader.position < 0 || reader.position + 8 > len(reader.data) do return 0, false
+	offset := reader.position
+	result := u64(read(reader.data[offset : offset + 8], u64le))
+	reader.position = offset + 8
+	return result, true
+}
+
+// Reads a big-endian 64-bit unsigned integer from reader.
+read_u64_be :: proc "contextless" (reader: ^Byte_Reader) -> (value: u64, ok: bool) {
+	if reader == nil || reader.position < 0 || reader.position + 8 > len(reader.data) do return 0, false
+	offset := reader.position
+	result := u64(read(reader.data[offset : offset + 8], u64be))
+	reader.position = offset + 8
+	return result, true
+}
+
+// Reads a little-endian 64-bit signed integer from reader.
+read_i64_le :: proc "contextless" (reader: ^Byte_Reader) -> (value: i64, ok: bool) {
+	raw, read_ok := read_u64_le(reader)
+	if !read_ok do return 0, false
+	return transmute(i64)raw, true
+}
+
+// Reads a big-endian 64-bit signed integer from reader.
+read_i64_be :: proc "contextless" (reader: ^Byte_Reader) -> (value: i64, ok: bool) {
+	raw, read_ok := read_u64_be(reader)
+	if !read_ok do return 0, false
+	return transmute(i64)raw, true
+}
+
+// Reads a little-endian IEEE 754 32-bit float from reader.
+read_f32_le :: proc "contextless" (reader: ^Byte_Reader) -> (value: f32, ok: bool) {
+	raw, read_ok := read_u32_le(reader)
+	if !read_ok do return 0, false
+	return transmute(f32)raw, true
+}
+
+// Reads a big-endian IEEE 754 32-bit float from reader.
+read_f32_be :: proc "contextless" (reader: ^Byte_Reader) -> (value: f32, ok: bool) {
+	raw, read_ok := read_u32_be(reader)
+	if !read_ok do return 0, false
+	return transmute(f32)raw, true
+}
+
+// Reads a little-endian IEEE 754 64-bit float from reader.
+read_f64_le :: proc "contextless" (reader: ^Byte_Reader) -> (value: f64, ok: bool) {
+	raw, read_ok := read_u64_le(reader)
+	if !read_ok do return 0, false
+	return transmute(f64)raw, true
+}
+
+// Reads a big-endian IEEE 754 64-bit float from reader.
+read_f64_be :: proc "contextless" (reader: ^Byte_Reader) -> (value: f64, ok: bool) {
+	raw, read_ok := read_u64_be(reader)
+	if !read_ok do return 0, false
+	return transmute(f64)raw, true
+}
+
+// Returns a zero-copy subslice of count bytes from reader.
+read_bytes :: proc "contextless" (reader: ^Byte_Reader, count: int) -> (slice: []u8, ok: bool) {
+	if reader == nil || count < 0 || reader.position < 0 || count > len(reader.data) - reader.position {
+		return nil, false
+	}
+	start := reader.position
+	reader.position = start + count
+	return reader.data[start : start + count], true
+}
+
+// Reads an unsigned 64-bit ULEB128 varint from reader without advancing position on error.
+read_uleb128 :: proc "contextless" (reader: ^Byte_Reader) -> (value: u64, ok: bool) {
+	if reader == nil || reader.position < 0 || reader.position >= len(reader.data) do return 0, false
+	decoded, consumed, decode_ok := uleb128_decode(reader.data[reader.position:])
+	if !decode_ok do return 0, false
+	reader.position += consumed
+	return decoded, true
+}
+
+// Reads a signed 64-bit two's-complement SLEB128 varint from reader without advancing position on error.
+read_sleb128 :: proc "contextless" (reader: ^Byte_Reader) -> (value: i64, ok: bool) {
+	if reader == nil || reader.position < 0 || reader.position >= len(reader.data) do return 0, false
+	decoded, consumed, decode_ok := sleb128_decode(reader.data[reader.position:])
+	if !decode_ok do return 0, false
+	reader.position += consumed
+	return decoded, true
+}
+
+// Reads a ZigZag-encoded ULEB128 signed 64-bit varint from reader without advancing position on error.
+read_zigzag_varint :: proc "contextless" (reader: ^Byte_Reader) -> (value: i64, ok: bool) {
+	if reader == nil || reader.position < 0 || reader.position >= len(reader.data) do return 0, false
+	decoded, consumed, decode_ok := zigzag_varint_decode(reader.data[reader.position:])
+	if !decode_ok do return 0, false
+	reader.position += consumed
+	return decoded, true
+}
+
+// Creates a `Byte_Writer` positioned at the start of data.
+writer_make :: proc "contextless" (data: []u8) -> Byte_Writer {
+	return Byte_Writer{data = data, position = 0}
+}
+
+// Returns the number of writable bytes remaining in writer.
+writer_remaining :: proc "contextless" (writer: ^Byte_Writer) -> int {
+	if writer == nil || writer.position < 0 || writer.position >= len(writer.data) do return 0
+	return len(writer.data) - writer.position
+}
+
+// Returns the slice of bytes written so far into writer.
+writer_written :: proc "contextless" (writer: ^Byte_Writer) -> []u8 {
+	if writer == nil || writer.position <= 0 do return nil
+	return writer.data[:writer.position]
+}
+
+// Writes a single unsigned byte into writer.
+write_u8 :: proc "contextless" (writer: ^Byte_Writer, value: u8) -> bool {
+	if writer == nil || writer.position < 0 || writer.position + 1 > len(writer.data) do return false
+	writer.data[writer.position] = value
+	writer.position += 1
+	return true
+}
+
+// Writes a single signed byte into writer.
+write_i8 :: proc "contextless" (writer: ^Byte_Writer, value: i8) -> bool {
+	return write_u8(writer, transmute(u8)value)
+}
+
+// Writes a little-endian 16-bit unsigned integer into writer.
+write_u16_le :: proc "contextless" (writer: ^Byte_Writer, value: u16) -> bool {
+	if writer == nil || writer.position < 0 || writer.position + 2 > len(writer.data) do return false
+	offset := writer.position
+	write(writer.data[offset : offset + 2], u16le(value))
+	writer.position = offset + 2
+	return true
+}
+
+// Writes a big-endian 16-bit unsigned integer into writer.
+write_u16_be :: proc "contextless" (writer: ^Byte_Writer, value: u16) -> bool {
+	if writer == nil || writer.position < 0 || writer.position + 2 > len(writer.data) do return false
+	offset := writer.position
+	write(writer.data[offset : offset + 2], u16be(value))
+	writer.position = offset + 2
+	return true
+}
+
+// Writes a little-endian 16-bit signed integer into writer.
+write_i16_le :: proc "contextless" (writer: ^Byte_Writer, value: i16) -> bool {
+	return write_u16_le(writer, transmute(u16)value)
+}
+
+// Writes a big-endian 16-bit signed integer into writer.
+write_i16_be :: proc "contextless" (writer: ^Byte_Writer, value: i16) -> bool {
+	return write_u16_be(writer, transmute(u16)value)
+}
+
+// Writes a little-endian 32-bit unsigned integer into writer.
+write_u32_le :: proc "contextless" (writer: ^Byte_Writer, value: u32) -> bool {
+	if writer == nil || writer.position < 0 || writer.position + 4 > len(writer.data) do return false
+	offset := writer.position
+	write(writer.data[offset : offset + 4], u32le(value))
+	writer.position = offset + 4
+	return true
+}
+
+// Writes a big-endian 32-bit unsigned integer into writer.
+write_u32_be :: proc "contextless" (writer: ^Byte_Writer, value: u32) -> bool {
+	if writer == nil || writer.position < 0 || writer.position + 4 > len(writer.data) do return false
+	offset := writer.position
+	write(writer.data[offset : offset + 4], u32be(value))
+	writer.position = offset + 4
+	return true
+}
+
+// Writes a little-endian 32-bit signed integer into writer.
+write_i32_le :: proc "contextless" (writer: ^Byte_Writer, value: i32) -> bool {
+	return write_u32_le(writer, transmute(u32)value)
+}
+
+// Writes a big-endian 32-bit signed integer into writer.
+write_i32_be :: proc "contextless" (writer: ^Byte_Writer, value: i32) -> bool {
+	return write_u32_be(writer, transmute(u32)value)
+}
+
+// Writes a little-endian 64-bit unsigned integer into writer.
+write_u64_le :: proc "contextless" (writer: ^Byte_Writer, value: u64) -> bool {
+	if writer == nil || writer.position < 0 || writer.position + 8 > len(writer.data) do return false
+	offset := writer.position
+	write(writer.data[offset : offset + 8], u64le(value))
+	writer.position = offset + 8
+	return true
+}
+
+// Writes a big-endian 64-bit unsigned integer into writer.
+write_u64_be :: proc "contextless" (writer: ^Byte_Writer, value: u64) -> bool {
+	if writer == nil || writer.position < 0 || writer.position + 8 > len(writer.data) do return false
+	offset := writer.position
+	write(writer.data[offset : offset + 8], u64be(value))
+	writer.position = offset + 8
+	return true
+}
+
+// Writes a little-endian 64-bit signed integer into writer.
+write_i64_le :: proc "contextless" (writer: ^Byte_Writer, value: i64) -> bool {
+	return write_u64_le(writer, transmute(u64)value)
+}
+
+// Writes a big-endian 64-bit signed integer into writer.
+write_i64_be :: proc "contextless" (writer: ^Byte_Writer, value: i64) -> bool {
+	return write_u64_be(writer, transmute(u64)value)
+}
+
+// Writes a little-endian IEEE 754 32-bit float into writer.
+write_f32_le :: proc "contextless" (writer: ^Byte_Writer, value: f32) -> bool {
+	return write_u32_le(writer, transmute(u32)value)
+}
+
+// Writes a big-endian IEEE 754 32-bit float into writer.
+write_f32_be :: proc "contextless" (writer: ^Byte_Writer, value: f32) -> bool {
+	return write_u32_be(writer, transmute(u32)value)
+}
+
+// Writes a little-endian IEEE 754 64-bit float into writer.
+write_f64_le :: proc "contextless" (writer: ^Byte_Writer, value: f64) -> bool {
+	return write_u64_le(writer, transmute(u64)value)
+}
+
+// Writes a big-endian IEEE 754 64-bit float into writer.
+write_f64_be :: proc "contextless" (writer: ^Byte_Writer, value: f64) -> bool {
+	return write_u64_be(writer, transmute(u64)value)
+}
+
+// Copies source bytes into writer if sufficient space remains.
+write_bytes :: proc "contextless" (writer: ^Byte_Writer, source: []u8) -> bool {
+	if writer == nil || writer.position < 0 || len(source) > len(writer.data) - writer.position do return false
+	if len(source) == 0 do return true
+	_ = memory.bytes_copy(writer.data[writer.position : writer.position + len(source)], source)
+	writer.position += len(source)
+	return true
+}
+
+// Writes an unsigned 64-bit ULEB128 varint into writer without advancing position on overflow.
+write_uleb128 :: proc "contextless" (writer: ^Byte_Writer, value: u64) -> bool {
+	if writer == nil || writer.position < 0 || writer.position > len(writer.data) do return false
+	written, encode_ok := uleb128_encode(writer.data[writer.position:], value)
+	if !encode_ok do return false
+	writer.position += written
+	return true
+}
+
+// Writes a signed 64-bit two's-complement SLEB128 varint into writer without advancing position on overflow.
+write_sleb128 :: proc "contextless" (writer: ^Byte_Writer, value: i64) -> bool {
+	if writer == nil || writer.position < 0 || writer.position > len(writer.data) do return false
+	written, encode_ok := sleb128_encode(writer.data[writer.position:], value)
+	if !encode_ok do return false
+	writer.position += written
+	return true
+}
+
+// Writes a ZigZag-encoded ULEB128 signed 64-bit varint into writer without advancing position on overflow.
+write_zigzag_varint :: proc "contextless" (writer: ^Byte_Writer, value: i64) -> bool {
+	if writer == nil || writer.position < 0 || writer.position > len(writer.data) do return false
+	written, encode_ok := zigzag_varint_encode(writer.data[writer.position:], value)
+	if !encode_ok do return false
+	writer.position += written
+	return true
+}
+
+// Encodes a fixed-width integer or IEEE 754 float (`u16`, `u32`, `u64`, `i16`, `i32`, `i64`, `f32`, or `f64`) into data using `Byte_Order`.
+put :: proc{
+	put_u16,
+	put_u32,
+	put_u64,
+	put_i16,
+	put_i32,
+	put_i64,
+	put_f32,
+	put_f64,
+}
+
+// ============================================================================
+// Byte-Slice Utilities
+// ============================================================================
+
+// Reports whether left and right have identical lengths and byte contents.
+equal :: proc "contextless" (left: []u8, right: []u8) -> bool {
+	return memory.bytes_equal(left, right)
+}
+
+// Lexicographically compares left and right, returning -1, 0, or 1.
+compare :: proc "contextless" (left: []u8, right: []u8) -> int {
+	return memory.bytes_compare(left, right)
+}
+
+// Reports whether data begins with prefix.
+has_prefix :: proc "contextless" (data: []u8, prefix: []u8) -> bool {
+	if len(prefix) > len(data) do return false
+	return memory.bytes_equal(data[:len(prefix)], prefix)
+}
+
+// Reports whether data ends with suffix.
+has_suffix :: proc "contextless" (data: []u8, suffix: []u8) -> bool {
+	if len(suffix) > len(data) do return false
+	return memory.bytes_equal(data[len(data) - len(suffix):], suffix)
+}
+
+// Returns the index of the first occurrence of target in data, or -1 if absent.
+index_byte :: proc "contextless" (data: []u8, target: u8) -> int {
+	for offset in 0 ..< len(data) {
+		if data[offset] == target do return offset
+	}
+	return -1
+}
+
+// Returns the index of the last occurrence of target in data, or -1 if absent.
+last_index_byte :: proc "contextless" (data: []u8, target: u8) -> int {
+	offset := len(data) - 1
+	for offset >= 0 {
+		if data[offset] == target do return offset
+		offset -= 1
+	}
+	return -1
+}
+
+// Returns the index of the first occurrence of needle in data, or -1 if absent.
+// Returns 0 when needle is empty.
+index :: proc "contextless" (data: []u8, needle: []u8) -> int {
+	if len(needle) == 0 do return 0
+	if len(needle) > len(data) do return -1
+	if len(needle) == 1 do return index_byte(data, needle[0])
+	first := needle[0]
+	limit := len(data) - len(needle)
+	offset := 0
+	for offset <= limit {
+		if data[offset] == first && memory.bytes_equal(data[offset : offset + len(needle)], needle) {
+			return offset
+		}
+		offset += 1
+	}
+	return -1
+}
+
+// Reports whether needle occurs anywhere in data.
+contains :: proc "contextless" (data: []u8, needle: []u8) -> bool {
+	return index(data, needle) >= 0
+}
+
+// Returns data without a single leading prefix, or data unchanged when absent.
+trim_prefix :: proc "contextless" (data: []u8, prefix: []u8) -> []u8 {
+	if !has_prefix(data, prefix) do return data
+	return data[len(prefix):]
+}
+
+// Returns data without a single trailing suffix, or data unchanged when absent.
+trim_suffix :: proc "contextless" (data: []u8, suffix: []u8) -> []u8 {
+	if !has_suffix(data, suffix) do return data
+	return data[:len(data) - len(suffix)]
+}
+
+// Splits data at the first occurrence of separator into slices before and after it.
+// Returns `data, nil, false` when separator is empty or absent.
+split_once :: proc "contextless" (data: []u8, separator: []u8) -> (before: []u8, after: []u8, found: bool) {
+	if len(separator) == 0 do return data, nil, false
+	position := index(data, separator)
+	if position < 0 do return data, nil, false
+	return data[:position], data[position + len(separator):], true
+}
+
+// Allocates a byte-for-byte copy of source using allocator.
+@(require_results)
+clone :: proc(source: []u8, allocator: Allocator = context.allocator, location := #caller_location) -> (result: []u8, err: memory.Allocator_Error) {
+	if len(source) == 0 do return nil, .None
+	destination, alloc_err := memory.make_slice_non_zeroed(u8, len(source), allocator, location)
+	if alloc_err != .None do return nil, alloc_err
+	_ = memory.bytes_copy(destination, source)
+	return destination, .None
+}
+
+// Concatenates all byte slices in parts into a newly allocated byte slice using allocator.
+@(require_results)
+concat :: proc(parts: [][]u8, allocator: Allocator = context.allocator, location := #caller_location) -> (result: []u8, err: memory.Allocator_Error) {
+	max_int := int(0x7FFF_FFFF_FFFF_FFFF)
+	total := 0
+	for part in parts {
+		if len(part) > max_int - total do return nil, .Out_Of_Memory
+		total += len(part)
+	}
+	if total == 0 do return nil, .None
+	destination, alloc_err := memory.make_slice_non_zeroed(u8, total, allocator, location)
+	if alloc_err != .None do return nil, alloc_err
+	offset := 0
+	for part in parts {
+		if len(part) > 0 {
+			_ = memory.bytes_copy(destination[offset : offset + len(part)], part)
+			offset += len(part)
+		}
+	}
+	return destination, .None
+}
+
+// Allocates a byte slice consisting of count consecutive copies of source using allocator.
+@(require_results)
+repeat :: proc(source: []u8, count: int, allocator: Allocator = context.allocator, location := #caller_location) -> (result: []u8, err: memory.Allocator_Error) {
+	if count < 0 do return nil, .Invalid_Argument
+	if count == 0 || len(source) == 0 do return nil, .None
+	max_int := int(0x7FFF_FFFF_FFFF_FFFF)
+	if len(source) > max_int / count do return nil, .Out_Of_Memory
+	total := len(source) * count
+	destination, alloc_err := memory.make_slice_non_zeroed(u8, total, allocator, location)
+	if alloc_err != .None do return nil, alloc_err
+	if len(source) == 1 {
+		memory.bytes_fill(destination, source[0])
+		return destination, .None
+	}
+	offset := 0
+	for _ in 0 ..< count {
+		_ = memory.bytes_copy(destination[offset : offset + len(source)], source)
+		offset += len(source)
+	}
+	return destination, .None
+}

@@ -1,0 +1,382 @@
+#module gpt
+
+// Freestanding zero-heap UEFI GUID Partition Table (GPT) layout planner,
+// Protective MBR + Primary/Backup GPT encoder, and fail-closed IEEE CRC32
+// validator. Uses `std:bytes` and `std:hash.crc32` with zero OS imports.
+
+#import "std:bytes"
+#import "std:hash"
+
+SECTOR_SIZE              :: 512
+ALIGNMENT_SECTORS        :: u64(2048) // 1 MiB alignment
+HEADER_SIZE              :: u32(92)
+HEADER_REVISION          :: u32(0x00010000)
+ENTRY_COUNT              :: 128
+ENTRY_SIZE               :: 128
+ARRAY_BYTES              :: ENTRY_COUNT * ENTRY_SIZE // 16384 bytes (32 sectors)
+ARRAY_SECTORS            :: u64(ARRAY_BYTES / SECTOR_SIZE)
+HEAD_SECTORS             :: u64(1 + 1 + ARRAY_SECTORS) // LBA 0 (MBR) + LBA 1 (GPT) + LBAs 2..33 (array)
+TAIL_SECTORS             :: u64(ARRAY_SECTORS + 1)     // Backup array + Backup header
+HEAD_BYTES               :: int(HEAD_SECTORS) * SECTOR_SIZE
+TAIL_BYTES               :: int(TAIL_SECTORS) * SECTOR_SIZE
+MAX_PLANNED_PARTITIONS   :: 16
+MAX_NAME_UNITS           :: 36
+
+// Mixed-endian UEFI GUID (16 bytes).
+Guid :: [16]u8
+
+// Packs a standard UUID/GUID in UEFI mixed-endian byte order.
+guid_make :: proc "contextless" (data1: u32, data2: u16, data3: u16, data4: [8]u8) -> Guid {
+	result: Guid
+	bytes.unchecked_put_u32_le(result[0:4], data1)
+	bytes.unchecked_put_u16_le(result[4:6], data2)
+	bytes.unchecked_put_u16_le(result[6:8], data3)
+	for index in 0 ..< 8 {
+		result[8 + index] = data4[index]
+	}
+	return result
+}
+
+// Reports whether all 16 bytes of `guid` are zero.
+guid_is_zero :: proc "contextless" (guid: Guid) -> bool {
+	for value in guid {
+		if value != 0 do return false
+	}
+	return true
+}
+
+// Standard UEFI EFI System Partition type GUID (`C12A7328-F81F-11D2-BA4B-00A0C93EB93B`).
+GUID_EFI_SYSTEM :: Guid{
+	0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11,
+	0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xB9, 0x3B,
+}
+
+// Standard Linux filesystem data partition type GUID (`0FC63DAF-8483-4772-8E79-3D69D8477DE4`).
+GUID_LINUX_FILESYSTEM :: Guid{
+	0xAF, 0x3D, 0xC6, 0x0F, 0x83, 0x84, 0x72, 0x47,
+	0x8E, 0x79, 0x3D, 0x69, 0xD8, 0x47, 0x7D, 0xE4,
+}
+
+// Standard Microsoft Basic Data partition type GUID (`EBD0A0A2-B9E5-4433-87C0-68B6B72699C7`).
+GUID_BASIC_DATA :: Guid{
+	0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44,
+	0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7,
+}
+
+// Input specification for one partition in `plan_layout`.
+// Set `sectors = 0` on at most one entry to claim the remaining usable space.
+Partition_Spec :: struct {
+	type_guid:   Guid,
+	unique_guid: Guid,
+	sectors:     u64,
+	attributes:  u64,
+	name:        string,
+}
+
+// Resolved 1 MiB-aligned GPT partition entry.
+Partition_Entry :: struct {
+	type_guid:   Guid,
+	unique_guid: Guid,
+	first_lba:   u64,
+	last_lba:    u64,
+	attributes:  u64,
+	name_utf16:  [MAX_NAME_UNITS]u16,
+	name_length: int,
+}
+
+// Deterministic planned GPT layout for a disk of `total_sectors` 512-byte sectors.
+Disk_Layout :: struct {
+	total_sectors:   u64,
+	disk_guid:       Guid,
+	first_usable:    u64,
+	last_usable:     u64,
+	partition_count: int,
+	partitions:      [MAX_PLANNED_PARTITIONS]Partition_Entry,
+}
+
+// Closed error set for GPT planning, writing, and validation.
+Error :: enum u8 {
+	None                          = 0,
+	Disk_Too_Small                = 1,
+	Too_Many_Partitions           = 2,
+	Multiple_Flexible_Partitions  = 3,
+	Empty_Partition_Type          = 4,
+	Buffer_Too_Small              = 5,
+	Bad_Protective_Mbr            = 6,
+	Bad_Primary_Signature         = 7,
+	Bad_Primary_Header_Size       = 8,
+	Bad_Primary_Header_Crc        = 9,
+	Bad_Primary_Header_Lba        = 10,
+	Bad_Primary_Array_Crc         = 11,
+	Bad_Backup_Signature          = 12,
+	Bad_Backup_Header_Size        = 13,
+	Bad_Backup_Header_Crc         = 14,
+	Bad_Backup_Header_Lba         = 15,
+	Bad_Backup_Array_Crc          = 16,
+	Backup_Array_Mismatch         = 17,
+	Partition_Out_Of_Bounds       = 18,
+	Partition_Overlap             = 19,
+}
+
+@(private)
+align_up_lba :: proc "contextless" (lba: u64) -> u64 {
+	rem := lba % ALIGNMENT_SECTORS
+	if rem == 0 do return lba
+	return lba + (ALIGNMENT_SECTORS - rem)
+}
+
+// Plans a deterministic 1 MiB-aligned GPT partition layout for `total_sectors`.
+plan_layout :: proc "contextless" (total_sectors: u64, disk_guid: Guid, specs: []Partition_Spec) -> (layout: Disk_Layout, err: Error) {
+	if len(specs) > MAX_PLANNED_PARTITIONS do return {}, .Too_Many_Partitions
+	if total_sectors < ALIGNMENT_SECTORS + TAIL_SECTORS + 1 do return {}, .Disk_Too_Small
+
+	first_usable := HEAD_SECTORS
+	last_usable := total_sectors - TAIL_SECTORS - 1
+	if last_usable < ALIGNMENT_SECTORS do return {}, .Disk_Too_Small
+
+	flexible_index := -1
+	fixed_tail_sectors := u64(0)
+	for spec, index in specs {
+		if guid_is_zero(spec.type_guid) do return {}, .Empty_Partition_Type
+		if spec.sectors == 0 {
+			if flexible_index >= 0 do return {}, .Multiple_Flexible_Partitions
+			flexible_index = index
+		} else if flexible_index >= 0 {
+			fixed_tail_sectors += align_up_lba(spec.sectors)
+		}
+	}
+
+	layout.total_sectors = total_sectors
+	layout.disk_guid = disk_guid
+	layout.first_usable = first_usable
+	layout.last_usable = last_usable
+	layout.partition_count = len(specs)
+
+	cursor := ALIGNMENT_SECTORS
+	for spec, index in specs {
+		start_lba := align_up_lba(cursor)
+		if start_lba > last_usable do return {}, .Disk_Too_Small
+
+		end_lba: u64
+		if spec.sectors == 0 {
+			if fixed_tail_sectors > last_usable - start_lba + 1 do return {}, .Disk_Too_Small
+			end_lba = last_usable - fixed_tail_sectors
+			if end_lba < start_lba do return {}, .Disk_Too_Small
+		} else {
+			if spec.sectors - 1 > last_usable - start_lba do return {}, .Disk_Too_Small
+			end_lba = start_lba + spec.sectors - 1
+		}
+
+		entry: Partition_Entry
+		entry.type_guid = spec.type_guid
+		entry.unique_guid = spec.unique_guid
+		entry.first_lba = start_lba
+		entry.last_lba = end_lba
+		entry.attributes = spec.attributes
+		name_limit := len(spec.name)
+		if name_limit > MAX_NAME_UNITS do name_limit = MAX_NAME_UNITS
+		for char_index in 0 ..< name_limit {
+			entry.name_utf16[char_index] = u16(spec.name[char_index])
+		}
+		entry.name_length = name_limit
+
+		layout.partitions[index] = entry
+		cursor = end_lba + 1
+	}
+	return layout, .None
+}
+
+@(private)
+write_protective_mbr :: proc "contextless" (sector: []u8, total_sectors: u64) {
+	for index in 0 ..< SECTOR_SIZE do sector[index] = 0
+	// Partition entry 0 at offset 446: type 0xEE covering LBAs 1 .. min(total-1, 0xFFFFFFFF).
+	entry := sector[446:462]
+	entry[0] = 0x00
+	entry[1] = 0x00
+	entry[2] = 0x02
+	entry[3] = 0x00
+	entry[4] = 0xEE
+	entry[5] = 0xFF
+	entry[6] = 0xFF
+	entry[7] = 0xFF
+	bytes.unchecked_put_u32_le(entry[8:12], 1)
+	span := total_sectors - 1
+	if span > 0xFFFF_FFFF do span = 0xFFFF_FFFF
+	bytes.unchecked_put_u32_le(entry[12:16], u32(span))
+	sector[510] = 0x55
+	sector[511] = 0xAA
+}
+
+@(private)
+write_partition_array :: proc "contextless" (array: []u8, layout: Disk_Layout) {
+	for index in 0 ..< ARRAY_BYTES do array[index] = 0
+	for index in 0 ..< layout.partition_count {
+		part := layout.partitions[index]
+		slot := array[index * ENTRY_SIZE : (index + 1) * ENTRY_SIZE]
+		for b in 0 ..< 16 {
+			slot[b] = part.type_guid[b]
+			slot[16 + b] = part.unique_guid[b]
+		}
+		bytes.unchecked_put_u64_le(slot[32:40], part.first_lba)
+		bytes.unchecked_put_u64_le(slot[40:48], part.last_lba)
+		bytes.unchecked_put_u64_le(slot[48:56], part.attributes)
+		for char_index in 0 ..< part.name_length {
+			off := 56 + char_index * 2
+			bytes.unchecked_put_u16_le(slot[off : off + 2], part.name_utf16[char_index])
+		}
+	}
+}
+
+@(private)
+write_gpt_header :: proc "contextless" (
+	sector: []u8,
+	layout: Disk_Layout,
+	my_lba: u64,
+	alternate_lba: u64,
+	entries_lba: u64,
+	entries_crc: u32,
+) {
+	for index in 0 ..< SECTOR_SIZE do sector[index] = 0
+	sig := "EFI PART"
+	for index in 0 ..< 8 do sector[index] = sig[index]
+	bytes.unchecked_put_u32_le(sector[8:12], HEADER_REVISION)
+	bytes.unchecked_put_u32_le(sector[12:16], HEADER_SIZE)
+	bytes.unchecked_put_u32_le(sector[16:20], 0)
+	bytes.unchecked_put_u32_le(sector[20:24], 0)
+	bytes.unchecked_put_u64_le(sector[24:32], my_lba)
+	bytes.unchecked_put_u64_le(sector[32:40], alternate_lba)
+	bytes.unchecked_put_u64_le(sector[40:48], layout.first_usable)
+	bytes.unchecked_put_u64_le(sector[48:56], layout.last_usable)
+	for b in 0 ..< 16 do sector[56 + b] = layout.disk_guid[b]
+	bytes.unchecked_put_u64_le(sector[72:80], entries_lba)
+	bytes.unchecked_put_u32_le(sector[80:84], ENTRY_COUNT)
+	bytes.unchecked_put_u32_le(sector[84:88], ENTRY_SIZE)
+	bytes.unchecked_put_u32_le(sector[88:92], entries_crc)
+	header_crc := hash.crc32(sector[:int(HEADER_SIZE)])
+	bytes.unchecked_put_u32_le(sector[16:20], header_crc)
+}
+
+// Writes the 34-sector head (MBR + Primary GPT + Primary array) and 33-sector
+// tail (Backup array + Backup GPT) into caller-provided buffers.
+write_table_regions :: proc "contextless" (head: []u8, tail: []u8, layout: Disk_Layout) -> Error {
+	if len(head) < HEAD_BYTES || len(tail) < TAIL_BYTES do return .Buffer_Too_Small
+	if layout.total_sectors < HEAD_SECTORS + TAIL_SECTORS do return .Disk_Too_Small
+
+	write_protective_mbr(head[0:SECTOR_SIZE], layout.total_sectors)
+	primary_array := head[2 * SECTOR_SIZE : 2 * SECTOR_SIZE + ARRAY_BYTES]
+	write_partition_array(primary_array, layout)
+	entries_crc := hash.crc32(primary_array)
+
+	backup_array := tail[0:ARRAY_BYTES]
+	for index in 0 ..< ARRAY_BYTES do backup_array[index] = primary_array[index]
+
+	backup_header_lba := layout.total_sectors - 1
+	backup_array_lba := layout.total_sectors - TAIL_SECTORS
+	write_gpt_header(head[SECTOR_SIZE : 2 * SECTOR_SIZE], layout, 1, backup_header_lba, 2, entries_crc)
+	write_gpt_header(tail[ARRAY_BYTES : ARRAY_BYTES + SECTOR_SIZE], layout, backup_header_lba, 1, backup_array_lba, entries_crc)
+	return .None
+}
+
+// Writes Protective MBR, Primary GPT, and Backup GPT into an in-memory disk slice.
+write_tables :: proc "contextless" (disk: []u8, layout: Disk_Layout) -> Error {
+	total_bytes := int(layout.total_sectors) * SECTOR_SIZE
+	if len(disk) < total_bytes || total_bytes < HEAD_BYTES + TAIL_BYTES do return .Buffer_Too_Small
+	return write_table_regions(disk[:HEAD_BYTES], disk[total_bytes - TAIL_BYTES : total_bytes], layout)
+}
+
+@(private)
+header_crc_valid :: proc "contextless" (sector: []u8) -> bool {
+	stored := bytes.unchecked_get_u32_le(sector[16:20])
+	copy_buf: [92]u8
+	for index in 0 ..< 92 do copy_buf[index] = sector[index]
+	copy_buf[16] = 0
+	copy_buf[17] = 0
+	copy_buf[18] = 0
+	copy_buf[19] = 0
+	return hash.crc32(copy_buf[:]) == stored
+}
+
+// Validates the 34-sector head and 33-sector tail regions fail-closed.
+validate_regions :: proc "contextless" (head: []u8, tail: []u8, total_sectors: u64) -> Error {
+	if len(head) < HEAD_BYTES || len(tail) < TAIL_BYTES do return .Buffer_Too_Small
+	if total_sectors < HEAD_SECTORS + TAIL_SECTORS do return .Disk_Too_Small
+
+	// Check Protective MBR signature and 0xEE partition type.
+	if head[510] != 0x55 || head[511] != 0xAA || head[446 + 4] != 0xEE {
+		return .Bad_Protective_Mbr
+	}
+
+	primary := head[SECTOR_SIZE : 2 * SECTOR_SIZE]
+	primary_array := head[2 * SECTOR_SIZE : 2 * SECTOR_SIZE + ARRAY_BYTES]
+	backup_array := tail[0:ARRAY_BYTES]
+	backup := tail[ARRAY_BYTES : ARRAY_BYTES + SECTOR_SIZE]
+
+	sig := "EFI PART"
+	for index in 0 ..< 8 {
+		if primary[index] != sig[index] do return .Bad_Primary_Signature
+	}
+	if bytes.unchecked_get_u32_le(primary[12:16]) != HEADER_SIZE do return .Bad_Primary_Header_Size
+	if !header_crc_valid(primary) do return .Bad_Primary_Header_Crc
+
+	backup_lba := total_sectors - 1
+	if bytes.unchecked_get_u64_le(primary[24:32]) != 1 || bytes.unchecked_get_u64_le(primary[32:40]) != backup_lba {
+		return .Bad_Primary_Header_Lba
+	}
+	primary_array_crc := bytes.unchecked_get_u32_le(primary[88:92])
+	if hash.crc32(primary_array) != primary_array_crc do return .Bad_Primary_Array_Crc
+
+	for index in 0 ..< 8 {
+		if backup[index] != sig[index] do return .Bad_Backup_Signature
+	}
+	if bytes.unchecked_get_u32_le(backup[12:16]) != HEADER_SIZE do return .Bad_Backup_Header_Size
+	if !header_crc_valid(backup) do return .Bad_Backup_Header_Crc
+	if bytes.unchecked_get_u64_le(backup[24:32]) != backup_lba || bytes.unchecked_get_u64_le(backup[32:40]) != 1 {
+		return .Bad_Backup_Header_Lba
+	}
+	backup_array_crc := bytes.unchecked_get_u32_le(backup[88:92])
+	if hash.crc32(backup_array) != backup_array_crc do return .Bad_Backup_Array_Crc
+
+	for index in 0 ..< ARRAY_BYTES {
+		if primary_array[index] != backup_array[index] do return .Backup_Array_Mismatch
+	}
+
+	first_usable := bytes.unchecked_get_u64_le(primary[40:48])
+	last_usable := bytes.unchecked_get_u64_le(primary[48:56])
+	if first_usable < HEAD_SECTORS || last_usable >= total_sectors - TAIL_SECTORS || first_usable > last_usable {
+		return .Partition_Out_Of_Bounds
+	}
+
+	// Verify active partition bounds and pairwise non-overlap.
+	active_first: [ENTRY_COUNT]u64
+	active_last: [ENTRY_COUNT]u64
+	active_count := 0
+	for index in 0 ..< ENTRY_COUNT {
+		slot := primary_array[index * ENTRY_SIZE : (index + 1) * ENTRY_SIZE]
+		type_guid: Guid
+		for b in 0 ..< 16 do type_guid[b] = slot[b]
+		if guid_is_zero(type_guid) do continue
+		first_lba := bytes.unchecked_get_u64_le(slot[32:40])
+		last_lba := bytes.unchecked_get_u64_le(slot[40:48])
+		if first_lba < first_usable || last_lba > last_usable || first_lba > last_lba {
+			return .Partition_Out_Of_Bounds
+		}
+		for prev in 0 ..< active_count {
+			if first_lba <= active_last[prev] && active_first[prev] <= last_lba {
+				return .Partition_Overlap
+			}
+		}
+		active_first[active_count] = first_lba
+		active_last[active_count] = last_lba
+		active_count += 1
+	}
+	return .None
+}
+
+// Validates an in-memory GPT disk slice fail-closed.
+validate :: proc "contextless" (disk: []u8) -> Error {
+	if len(disk) < HEAD_BYTES + TAIL_BYTES || (len(disk) % SECTOR_SIZE) != 0 {
+		return .Buffer_Too_Small
+	}
+	total_sectors := u64(len(disk) / SECTOR_SIZE)
+	return validate_regions(disk[:HEAD_BYTES], disk[len(disk) - TAIL_BYTES:], total_sectors)
+}

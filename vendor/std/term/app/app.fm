@@ -1,0 +1,182 @@
+#module app
+
+// The loop of an interactive program: a model of the program, an update
+// that takes a message and a view that writes the model
+// (src/md/features/terminal.md, "The loop of an interactive program"). The
+// library reads the keys, the ticks and the width, and draws the view in
+// place at the bottom of the terminal.
+//
+// ```formula
+// #module example
+//
+// #import "std:io"
+// #import "std:strings"
+// #import "std:term"
+// #import "std:term/app"
+//
+// Counter :: struct {
+// 	count: int,
+// }
+//
+// update :: proc(model: ^Counter, message: app.Message) -> app.Command {
+// 	if message.kind != .Key || message.key.kind != .Character do return .Continue
+// 	switch message.key.character {
+// 	case '+': model.count += 1
+// 	case 'q': return .Quit
+// 	}
+// 	return .Continue
+// }
+//
+// view :: proc(model: ^Counter, capabilities: term.Capabilities, writer: io.Writer) {
+// 	_, _ = io.write_string(writer, "count ")
+// 	_, _ = io.write_string(writer, "2" if model.count == 2 else "?")
+// }
+//
+// main :: proc() -> int {
+// 	// \`app.run\` reads the keys of the terminal; \`app.drive\` takes them from a reader, as a test does.
+// 	model: Counter
+// 	keys := "++q"
+// 	reader := io.slice_reader_make(transmute([]u8)keys)
+// 	buffer: [512]u8
+// 	output := strings.builder_from_bytes(buffer[:])
+// 	capabilities := term.Capabilities{terminal = true, width = 80}
+// 	err := app.drive(&model, update, view, io.slice_reader_to_reader(&reader), strings.builder_to_writer(&output), capabilities)
+// 	assert(err == .None && model.count == 2)
+// 	return 0
+// }
+// ```
+
+#import "std:io"
+#import "std:os"
+#import "std:strings"
+#import "std:temporal"
+#import "std:term"
+#import "std:term/widgets"
+
+// What a message carries.
+Message_Kind :: enum u8 {
+	Key    = 0,
+	Tick   = 1,
+	Resize = 2,
+}
+
+// What happened: a key, a tick of the clock, or a new width of the terminal.
+Message :: struct {
+	kind:    Message_Kind,
+	key:     widgets.Key,       // a `.Key`
+	elapsed: temporal.Duration, // the time since the start of the run, for each message
+	width:   int,               // a `.Resize`: the new count of columns
+}
+
+// What the loop does after an update.
+Command :: enum u8 {
+	Continue = 0,
+	Quit     = 1,
+}
+
+// Why a run ended with no `.Quit`.
+Error :: enum u8 {
+	None         = 0,
+	No_Terminal  = 1, // the standard input or the standard error is no terminal: nothing ran
+	Input_Failed = 2, // a read failed, or the input ended
+}
+
+// How a run goes.
+Options :: struct {
+	tick_period: temporal.Duration, // a tick each period with no key; 0 for no tick
+}
+
+// The bytes of one read of the keys: a key sends fewer.
+@(private = "file")
+KEY_BYTES :: 64
+
+// Runs the program on the terminal: draws view, then gives update each key, tick and new width and draws again, until
+// update returns `.Quit`. It needs the standard input and the standard error to be terminals; it holds raw mode and
+// hides the cursor while it runs. The last view stays, then a newline.
+run :: proc(model: ^$Model, update: proc(model: ^Model, message: Message) -> Command, view: proc(model: ^Model, capabilities: term.Capabilities, writer: io.Writer), options: Options = {}, location := #caller_location) -> Error {
+	if !os.stream_is_terminal(.Input) || !os.stream_is_terminal(.Error) do return .No_Terminal
+	capabilities := term.detect(.Error)
+	if !capabilities.terminal do return .No_Terminal
+	if !term.raw_begin() do return .No_Terminal
+	defer term.raw_end()
+	term.cursor_hide(.Error)
+	defer term.cursor_show(.Error)
+	input := os.stdin
+	output := os.stderr
+	return loop(model, update, view, os.file_to_reader(&input), os.file_to_writer(&output), capabilities, options.tick_period, true, location)
+}
+
+// Runs the program with keys from reader and its view on writer, a terminal with capabilities, with no tick and a
+// fixed width, until update returns `.Quit` or the keys end: the form of a test.
+drive :: proc(model: ^$Model, update: proc(model: ^Model, message: Message) -> Command, view: proc(model: ^Model, capabilities: term.Capabilities, writer: io.Writer), reader: io.Reader, writer: io.Writer, capabilities: term.Capabilities, location := #caller_location) -> Error {
+	return loop(model, update, view, reader, writer, capabilities, 0, false, location)
+}
+
+// Writes the view of model into text and draws it in place.
+@(private = "file")
+draw :: proc(model: ^$Model, view: proc(model: ^Model, capabilities: term.Capabilities, writer: io.Writer), text: ^strings.Builder, inline: ^term.Inline_View, capabilities: term.Capabilities, writer: io.Writer, location: Source_Place) {
+	strings.clear(text)
+	view(model, capabilities, strings.builder_to_writer(text))
+	term.inline_view_draw(inline, strings.to_string(text), capabilities, writer, location = location)
+}
+
+@(private = "file")
+loop :: proc(model: ^$Model, update: proc(model: ^Model, message: Message) -> Command, view: proc(model: ^Model, capabilities: term.Capabilities, writer: io.Writer), reader: io.Reader, writer: io.Writer, capabilities: term.Capabilities, tick_period: temporal.Duration, on_terminal: bool, location: Source_Place) -> Error {
+	text := strings.builder_make(0, context.allocator, location)
+	defer strings.destroy(&text, location)
+	inline := term.inline_view_make(context.allocator, location)
+	defer term.inline_view_destroy(&inline, location)
+	capabilities := capabilities
+	started := temporal.monotonic_now()
+	draw(model, view, &text, &inline, capabilities, writer, location)
+	result := Error.Input_Failed
+	keys: [KEY_BYTES]u8
+	read_end := 0
+	offset := 0
+	next_tick := tick_period
+	for {
+		message := Message{}
+		if offset >= read_end {
+			if tick_period > 0 {
+				elapsed := temporal.monotonic_since(started)
+				if !term.raw_wait(next_tick - elapsed) {
+					message = Message{kind = .Tick}
+					next_tick += tick_period
+					// A run that fell behind takes one tick, not each one it missed.
+					now := temporal.monotonic_since(started)
+					if next_tick <= now do next_tick = now + tick_period
+				}
+			}
+			if message.kind != .Tick {
+				count, read_error := io.read(reader, keys[:])
+				if read_error != .None || count <= 0 do break
+				read_end = count
+				offset = 0
+			}
+		}
+		if message.kind != .Tick {
+			key, used := widgets.key_decode(keys[offset:read_end])
+			offset += max(used, 1)
+			message = Message{kind = .Key, key = key}
+		}
+		message.elapsed = temporal.monotonic_since(started)
+		if on_terminal {
+			width := term.terminal_width(.Error)
+			if width > 0 && width != capabilities.width {
+				capabilities.width = width
+				if update(model, Message{kind = .Resize, width = width, elapsed = message.elapsed}) == .Quit {
+					result = .None
+					break
+				}
+			}
+		}
+		command := update(model, message)
+		draw(model, view, &text, &inline, capabilities, writer, location)
+		if command == .Quit {
+			result = .None
+			break
+		}
+	}
+	_, _ = io.write_string(writer, "\n")
+	return result
+}

@@ -1,0 +1,2103 @@
+#module math
+
+// Freestanding turns-first trigonometry, scalar math, bit manipulation,
+// geometric algebra rotors (`Rotor2`, `Rotor3`), 2D/3D/4D vectors, column-major
+// `Matrix4`, and axis-aligned bounding boxes (`Aabb2`, `Aabb3`). Zero OS
+// dependencies; works identically in `#run`, Linux, Windows, UEFI, and Modus.
+//
+// ```formula
+// #module example
+//
+// #import "std:math"
+//
+// main :: proc() -> int {
+// 	assert(math.clamp(15, 0, 10) == 10)
+// 	assert(math.next_power_of_two(17) == 32)
+// 	assert(math.population_count(u64(0xF0F0)) == 8)
+// 	assert(math.sine(math.QUARTER_TURN) == 1.0)
+// 	assert(math.cosine(math.HALF_TURN) == -1.0)
+// 	rotor := math.rotor3_from_axis_turns(math.Vector3{0.0, 0.0, 1.0}, math.QUARTER_TURN)
+// 	rotated := math.rotor3_rotate_vector3(rotor, math.Vector3{1.0, 0.0, 0.0})
+// 	assert(math.absolute(rotated.x) < 1e-12 && math.absolute(rotated.y - 1.0) < 1e-12)
+// 	box := math.aabb2_expand(math.aabb2_from_point(math.Vector2{1.0, 2.0}), math.Vector2{5.0, 6.0})
+// 	assert(math.aabb2_contains(box, math.Vector2{3.0, 4.0}))
+// 	return 0
+// }
+// ```
+
+#import "base:intrinsics"
+
+// Angle measured in full revolutions (1.0 = full circle, 0.25 = right angle).
+Turns :: distinct f64
+
+// Quarter of a full revolution (90 degrees).
+QUARTER_TURN :: Turns(0.25)
+
+// Half of a full revolution (180 degrees).
+HALF_TURN :: Turns(0.5)
+
+// One full revolution (360 degrees).
+FULL_TURN :: Turns(1.0)
+
+// Ratio of a circle's circumference to its diameter.
+PI :: f64(3.14159265358979323846)
+
+// Full circle in radians (2 * PI).
+TAU :: f64(6.28318530717958647692)
+
+// Half of PI (90 degrees in radians).
+HALF_PI :: f64(1.57079632679489661923)
+
+// Euler's number (base of the natural logarithm).
+E :: f64(2.71828182845904523536028747135266250)
+
+// Natural logarithm of 2.
+LN2 :: f64(0.693147180559945309417232121458176568)
+
+// Natural logarithm of 10.
+LN10 :: f64(2.30258509299404568401799145468436421)
+
+// Square root of 2 (untyped so it adapts to both f32 and f64 expressions).
+SQRT_TWO :: 1.414213562373095048801688724209698079
+
+// Largest finite 32-bit IEEE 754 floating-point value.
+F32_MAX :: f32(3.40282346638528859811704183484516925e+38)
+
+// Most negative finite 32-bit IEEE 754 floating-point value.
+F32_MIN :: f32(-3.40282346638528859811704183484516925e+38)
+
+// Machine epsilon for 32-bit IEEE 754 floating-point values (2^-23).
+F32_EPSILON :: f32(1.1920928955078125e-7)
+
+// Largest finite 64-bit IEEE 754 floating-point value.
+F64_MAX :: f64(1.79769313486231570814527423731704357e+308)
+
+// Most negative finite 64-bit IEEE 754 floating-point value.
+F64_MIN :: f64(-1.79769313486231570814527423731704357e+308)
+
+// Machine epsilon for 64-bit IEEE 754 floating-point values (2^-52).
+F64_EPSILON :: f64(2.220446049250313080847263336181640625e-16)
+
+// Returns the smaller of left and right.
+minimum :: proc "contextless" (left: $T, right: T) -> T {
+	if left < right do return left
+	return right
+}
+
+// Returns the larger of left and right.
+maximum :: proc "contextless" (left: $T, right: T) -> T {
+	if left > right do return left
+	return right
+}
+
+// Clamps value to the inclusive range [low, high].
+clamp :: proc "contextless" (value: $T, low: T, high: T) -> T {
+	if value < low do return low
+	if value > high do return high
+	return value
+}
+
+// Returns the absolute value of value.
+absolute :: proc "contextless" (value: $T) -> T {
+	if value < 0 do return -value
+	return value
+}
+
+// Returns the largest integer value less than or equal to value.
+floor_f64 :: proc "contextless" (value: f64) -> f64 {
+	// IEEE 754 doubles at or above 2^52 have no fractional bits.
+	if value >= 4503599627370496.0 || value <= -4503599627370496.0 do return value
+	truncated := f64(i64(value))
+	if value < truncated do return truncated - 1.0
+	return truncated
+}
+
+// Returns the smallest integer value greater than or equal to value.
+ceiling_f64 :: proc "contextless" (value: f64) -> f64 {
+	if value >= 4503599627370496.0 || value <= -4503599627370496.0 do return value
+	truncated := f64(i64(value))
+	if value > truncated do return truncated + 1.0
+	return truncated
+}
+
+// Linearly interpolates between start and end by factor (f32 or f64).
+lerp :: proc "contextless" (start: $T, end: T, factor: T) -> T {
+	return start + (end - start) * factor
+}
+
+// Remaps value from [source_start, source_end] to [target_start, target_end].
+remap :: proc "contextless" (value: f64, source_start: f64, source_end: f64, target_start: f64, target_end: f64) -> f64 {
+	span := source_end - source_start
+	if span == 0.0 do return target_start
+	return lerp(target_start, target_end, (value - source_start) / span)
+}
+
+// Evaluates Hermite cubic smooth interpolation between edge_low and edge_high.
+smooth_step :: proc "contextless" (edge_low: f64, edge_high: f64, value: f64) -> f64 {
+	span := edge_high - edge_low
+	if span == 0.0 {
+		if value < edge_low do return 0.0
+		return 1.0
+	}
+	factor := clamp((value - edge_low) / span, 0.0, 1.0)
+	return factor * factor * (3.0 - 2.0 * factor)
+}
+
+// Evaluates Ken Perlin's quintic smoother interpolation between edge_low and edge_high.
+smoother_step :: proc "contextless" (edge_low: f64, edge_high: f64, value: f64) -> f64 {
+	span := edge_high - edge_low
+	if span == 0.0 {
+		if value < edge_low do return 0.0
+		return 1.0
+	}
+	factor := clamp((value - edge_low) / span, 0.0, 1.0)
+	return factor * factor * factor * (factor * (factor * 6.0 - 15.0) + 10.0)
+}
+
+// Returns the square root of 64-bit float value.
+square_root_f64 :: proc "contextless" (value: f64) -> f64 {
+	return intrinsics.sqrt(value)
+}
+
+// Returns the square root of 32-bit float value.
+square_root_f32 :: proc "contextless" (value: f32) -> f32 {
+	return intrinsics.sqrt(value)
+}
+
+// Returns the square root of value (`f32` or `f64`).
+square_root :: proc{square_root_f64, square_root_f32}
+
+// Returns the number of 1-bits in value.
+population_count :: proc "contextless" (value: u64) -> u64 {
+	return intrinsics.count_ones(value)
+}
+
+// Returns the number of leading zero bits in value (64 when value is 0).
+leading_zeros :: proc "contextless" (value: u64) -> u64 {
+	return intrinsics.count_leading_zeros(value)
+}
+
+// Returns the number of trailing zero bits in value (64 when value is 0).
+trailing_zeros :: proc "contextless" (value: u64) -> u64 {
+	return intrinsics.count_trailing_zeros(value)
+}
+
+// Returns the smallest power of two greater than or equal to value (or 1 when value <= 1).
+next_power_of_two :: proc "contextless" (value: u64) -> u64 {
+	if value <= 1 do return 1
+	return u64(1) << (64 - leading_zeros(value - 1))
+}
+
+// Converts radians to turns at foreign-math or protocol boundaries.
+turns_from_radians :: proc "contextless" (radians: f64) -> Turns {
+	return Turns(radians / TAU)
+}
+
+// Converts turns to radians at foreign-math or protocol boundaries.
+turns_to_radians :: proc "contextless" (angle: Turns) -> f64 {
+	return f64(angle) * TAU
+}
+
+// Converts degrees to turns at foreign-math or protocol boundaries.
+turns_from_degrees :: proc "contextless" (degrees: f64) -> Turns {
+	return Turns(degrees / 360.0)
+}
+
+// Converts turns to degrees at foreign-math or protocol boundaries.
+turns_to_degrees :: proc "contextless" (angle: Turns) -> f64 {
+	return f64(angle) * 360.0
+}
+
+// Wraps angle into the canonical half-open interval [0.0, 1.0).
+wrap_turns :: proc "contextless" (angle: Turns) -> Turns {
+	raw := f64(angle)
+	fraction := raw - floor_f64(raw)
+	if fraction >= 1.0 || fraction < 0.0 do fraction = 0.0
+	return Turns(fraction)
+}
+
+// Returns the signed shortest turn delta in (-0.5, 0.5] from start angle to target angle.
+shortest_turn_delta :: proc "contextless" (from: Turns, to: Turns) -> Turns {
+	difference := f64(wrap_turns(Turns(f64(to) - f64(from))))
+	if difference > 0.5 do difference -= 1.0
+	return Turns(difference)
+}
+
+// Linearly interpolates between two turn angles along the shortest arc, wrapped into [0.0, 1.0).
+lerp_turns :: proc "contextless" (start: Turns, end: Turns, factor: f64) -> Turns {
+	delta := shortest_turn_delta(start, end)
+	return wrap_turns(Turns(f64(start) + f64(delta) * factor))
+}
+
+// Evaluates sin(radians) accurately for radians in [0, PI / 4].
+sine_polynomial_eighth :: proc "contextless" (radians: f64) -> f64 {
+	squared := radians * radians
+	polynomial := f64(1.0 / 355687428096000.0)
+	polynomial = polynomial * squared - f64(1.0 / 1307674368000.0)
+	polynomial = polynomial * squared + f64(1.0 / 6227020800.0)
+	polynomial = polynomial * squared - f64(1.0 / 39916800.0)
+	polynomial = polynomial * squared + f64(1.0 / 362880.0)
+	polynomial = polynomial * squared - f64(1.0 / 5040.0)
+	polynomial = polynomial * squared + f64(1.0 / 120.0)
+	polynomial = polynomial * squared - f64(1.0 / 6.0)
+	polynomial = polynomial * squared + f64(1.0)
+	return radians * polynomial
+}
+
+// Evaluates cos(radians) accurately for radians in [0, PI / 4].
+cosine_polynomial_eighth :: proc "contextless" (radians: f64) -> f64 {
+	squared := radians * radians
+	polynomial := f64(1.0 / 20922789888000.0)
+	polynomial = polynomial * squared - f64(1.0 / 87178291200.0)
+	polynomial = polynomial * squared + f64(1.0 / 479001600.0)
+	polynomial = polynomial * squared - f64(1.0 / 3628800.0)
+	polynomial = polynomial * squared + f64(1.0 / 40320.0)
+	polynomial = polynomial * squared - f64(1.0 / 720.0)
+	polynomial = polynomial * squared + f64(1.0 / 24.0)
+	polynomial = polynomial * squared - f64(0.5)
+	polynomial = polynomial * squared + f64(1.0)
+	return polynomial
+}
+
+// Computes both sine and cosine of angle (in turns) with exact quarter-turn reduction.
+// Cardinal turns (0.0, 0.25, 0.5, 0.75) produce exact 0.0, 1.0, and -1.0 values.
+sine_cosine :: proc "contextless" (angle: Turns) -> (sine_value: f64, cosine_value: f64) {
+	fraction := f64(wrap_turns(angle))
+	// Scaling by 4 is exact in binary floating point and isolates each quadrant.
+	scaled := fraction * 4.0
+	quadrant := int(scaled)
+	local_quarter := scaled - f64(quadrant)
+
+	quarter_sine := 0.0
+	quarter_cosine := 1.0
+	if local_quarter != 0.0 {
+		if local_quarter <= 0.5 {
+			radians := local_quarter * HALF_PI
+			quarter_sine = sine_polynomial_eighth(radians)
+			quarter_cosine = cosine_polynomial_eighth(radians)
+		} else {
+			radians := (1.0 - local_quarter) * HALF_PI
+			quarter_sine = cosine_polynomial_eighth(radians)
+			quarter_cosine = sine_polynomial_eighth(radians)
+		}
+	}
+
+	if quadrant == 0 do return quarter_sine, quarter_cosine
+	if quadrant == 1 do return quarter_cosine, -quarter_sine
+	if quadrant == 2 do return -quarter_sine, -quarter_cosine
+	return -quarter_cosine, quarter_sine
+}
+
+// Computes sine of angle (in turns) with exact quarter-turn values.
+sine :: proc "contextless" (angle: Turns) -> f64 {
+	sine_value, _ := sine_cosine(angle)
+	return sine_value
+}
+
+// Computes cosine of angle (in turns) with exact quarter-turn values.
+cosine :: proc "contextless" (angle: Turns) -> f64 {
+	_, cosine_value := sine_cosine(angle)
+	return cosine_value
+}
+
+// Computes tangent of angle (in turns).
+tangent :: proc "contextless" (angle: Turns) -> f64 {
+	sine_value, cosine_value := sine_cosine(angle)
+	return sine_value / cosine_value
+}
+
+// Evaluates atan(value) in radians for |value| <= tan(PI / 12) (~0.268).
+arc_tangent_small_radians :: proc "contextless" (value: f64) -> f64 {
+	squared := value * value
+	polynomial := f64(1.0 / 25.0)
+	polynomial = -polynomial * squared + f64(1.0 / 23.0)
+	polynomial = -polynomial * squared + f64(1.0 / 21.0)
+	polynomial = -polynomial * squared + f64(1.0 / 19.0)
+	polynomial = -polynomial * squared + f64(1.0 / 17.0)
+	polynomial = -polynomial * squared + f64(1.0 / 15.0)
+	polynomial = -polynomial * squared + f64(1.0 / 13.0)
+	polynomial = -polynomial * squared + f64(1.0 / 11.0)
+	polynomial = -polynomial * squared + f64(1.0 / 9.0)
+	polynomial = -polynomial * squared + f64(1.0 / 7.0)
+	polynomial = -polynomial * squared + f64(1.0 / 5.0)
+	polynomial = -polynomial * squared + f64(1.0 / 3.0)
+	polynomial = -polynomial * squared + f64(1.0)
+	return value * polynomial
+}
+
+// Evaluates atan(ratio) in turns for ratio in [0.0, 1.0].
+arc_tangent_unit_turns :: proc "contextless" (ratio: f64) -> f64 {
+	if ratio == 0.0 do return 0.0
+	if ratio == 1.0 do return 0.125
+	// tan(PI / 12) = 2 - sqrt(3) splits [0, 1] into two intervals with |reduced| <= 0.268.
+	tangent_twelfth :: f64(0.26794919243112270647)
+	square_root_three :: f64(1.73205080756887729353)
+	if ratio <= tangent_twelfth {
+		return arc_tangent_small_radians(ratio) / TAU
+	}
+	reduced := (ratio * square_root_three - 1.0) / (square_root_three + ratio)
+	return (1.0 / 12.0) + arc_tangent_small_radians(reduced) / TAU
+}
+
+// Computes the signed two-argument arc tangent of (y, x) in turns within (-0.5, 0.5].
+arc_tangent_2 :: proc "contextless" (y: f64, x: f64) -> Turns {
+	if x == 0.0 && y == 0.0 do return Turns(0.0)
+	if x == 0.0 {
+		if y > 0.0 do return QUARTER_TURN
+		return Turns(-0.25)
+	}
+	if y == 0.0 {
+		if x > 0.0 do return Turns(0.0)
+		return HALF_TURN
+	}
+
+	absolute_x := absolute(x)
+	absolute_y := absolute(y)
+	angle := 0.0
+	if absolute_y == absolute_x {
+		angle = 0.125
+	} else if absolute_y < absolute_x {
+		angle = arc_tangent_unit_turns(absolute_y / absolute_x)
+	} else {
+		angle = 0.25 - arc_tangent_unit_turns(absolute_x / absolute_y)
+	}
+
+	if x < 0.0 do angle = 0.5 - angle
+	if y < 0.0 do angle = -angle
+	return Turns(angle)
+}
+
+// Two-component 64-bit floating-point vector.
+Vector2 :: struct {
+	x: f64,
+	y: f64,
+}
+
+// Three-component 64-bit floating-point vector.
+Vector3 :: struct {
+	x: f64,
+	y: f64,
+	z: f64,
+}
+
+// Four-component 64-bit floating-point vector.
+Vector4 :: struct {
+	x: f64,
+	y: f64,
+	z: f64,
+	w: f64,
+}
+
+// 2D geometric algebra rotor (scalar + xy * e12) representing a planar rotation.
+Rotor2 :: struct {
+	scalar: f64,
+	xy:     f64,
+}
+
+// 3D geometric algebra rotor (scalar + yz * e23 + zx * e31 + xy * e12).
+Rotor3 :: struct {
+	scalar: f64,
+	yz:     f64,
+	zx:     f64,
+	xy:     f64,
+}
+
+// Column-major 4x4 matrix stored as four `Vector4` columns.
+Matrix4 :: struct {
+	columns: [4]Vector4,
+}
+
+// 2D axis-aligned bounding box defined by inclusive minimum and maximum corners.
+Aabb2 :: struct {
+	minimum: Vector2,
+	maximum: Vector2,
+}
+
+// 3D axis-aligned bounding box defined by inclusive minimum and maximum corners.
+Aabb3 :: struct {
+	minimum: Vector3,
+	maximum: Vector3,
+}
+
+// Adds two `Vector2` values component-wise.
+vector2_add :: proc "contextless" (left: Vector2, right: Vector2) -> Vector2 {
+	return Vector2{left.x + right.x, left.y + right.y}
+}
+
+// Subtracts right from left component-wise.
+vector2_subtract :: proc "contextless" (left: Vector2, right: Vector2) -> Vector2 {
+	return Vector2{left.x - right.x, left.y - right.y}
+}
+
+// Scales vector by scalar.
+vector2_scale :: proc "contextless" (vector: Vector2, scalar: f64) -> Vector2 {
+	return Vector2{vector.x * scalar, vector.y * scalar}
+}
+
+// Returns the dot product of left and right.
+vector2_dot :: proc "contextless" (left: Vector2, right: Vector2) -> f64 {
+	return left.x * right.x + left.y * right.y
+}
+
+// Returns the Euclidean length of vector.
+vector2_length :: proc "contextless" (vector: Vector2) -> f64 {
+	return square_root(vector2_dot(vector, vector))
+}
+
+// Returns the unit-length direction of vector, or zero when length is zero.
+vector2_normalize :: proc "contextless" (vector: Vector2) -> Vector2 {
+	length := vector2_length(vector)
+	if length == 0.0 do return Vector2{}
+	return vector2_scale(vector, 1.0 / length)
+}
+
+// Adds two `Vector3` values component-wise.
+vector3_add :: proc "contextless" (left: Vector3, right: Vector3) -> Vector3 {
+	return Vector3{left.x + right.x, left.y + right.y, left.z + right.z}
+}
+
+// Subtracts right from left component-wise.
+vector3_subtract :: proc "contextless" (left: Vector3, right: Vector3) -> Vector3 {
+	return Vector3{left.x - right.x, left.y - right.y, left.z - right.z}
+}
+
+// Scales vector by scalar.
+vector3_scale :: proc "contextless" (vector: Vector3, scalar: f64) -> Vector3 {
+	return Vector3{vector.x * scalar, vector.y * scalar, vector.z * scalar}
+}
+
+// Returns the dot product of left and right.
+vector3_dot :: proc "contextless" (left: Vector3, right: Vector3) -> f64 {
+	return left.x * right.x + left.y * right.y + left.z * right.z
+}
+
+// Returns the 3D cross product of left and right.
+vector3_cross :: proc "contextless" (left: Vector3, right: Vector3) -> Vector3 {
+	return Vector3{
+		x = left.y * right.z - left.z * right.y,
+		y = left.z * right.x - left.x * right.z,
+		z = left.x * right.y - left.y * right.x,
+	}
+}
+
+// Returns the Euclidean length of vector.
+vector3_length :: proc "contextless" (vector: Vector3) -> f64 {
+	return square_root(vector3_dot(vector, vector))
+}
+
+// Returns the unit-length direction of vector, or zero when length is zero.
+vector3_normalize :: proc "contextless" (vector: Vector3) -> Vector3 {
+	length := vector3_length(vector)
+	if length == 0.0 do return Vector3{}
+	return vector3_scale(vector, 1.0 / length)
+}
+
+// Returns the dot product of two `Vector4` values.
+vector4_dot :: proc "contextless" (left: Vector4, right: Vector4) -> f64 {
+	return left.x * right.x + left.y * right.y + left.z * right.z + left.w * right.w
+}
+
+// Returns the identity 2D rotor (zero rotation).
+rotor2_identity :: proc "contextless" () -> Rotor2 {
+	return Rotor2{scalar = 1.0, xy = 0.0}
+}
+
+// Constructs a 2D counter-clockwise rotation rotor from angle in turns.
+rotor2_from_turns :: proc "contextless" (angle: Turns) -> Rotor2 {
+	half_sine, half_cosine := sine_cosine(Turns(f64(angle) * 0.5))
+	return Rotor2{scalar = half_cosine, xy = -half_sine}
+}
+
+// Multiplies two 2D rotors so left is applied after right.
+rotor2_multiply :: proc "contextless" (left: Rotor2, right: Rotor2) -> Rotor2 {
+	return Rotor2{
+		scalar = left.scalar * right.scalar - left.xy * right.xy,
+		xy     = left.scalar * right.xy + left.xy * right.scalar,
+	}
+}
+
+// Normalizes a 2D rotor to unit magnitude, returning identity when degenerate.
+rotor2_normalize :: proc "contextless" (rotor: Rotor2) -> Rotor2 {
+	magnitude := square_root(rotor.scalar * rotor.scalar + rotor.xy * rotor.xy)
+	if magnitude == 0.0 do return rotor2_identity()
+	inverse := 1.0 / magnitude
+	return Rotor2{scalar = rotor.scalar * inverse, xy = rotor.xy * inverse}
+}
+
+// Rotates a 2D vector by rotor using the sandwich product R * vector * reverse(R).
+rotor2_rotate_vector2 :: proc "contextless" (rotor: Rotor2, vector: Vector2) -> Vector2 {
+	cosine_value := rotor.scalar * rotor.scalar - rotor.xy * rotor.xy
+	sine_value := -2.0 * rotor.scalar * rotor.xy
+	return Vector2{
+		x = cosine_value * vector.x - sine_value * vector.y,
+		y = sine_value * vector.x + cosine_value * vector.y,
+	}
+}
+
+// Returns the identity 3D rotor (zero rotation).
+rotor3_identity :: proc "contextless" () -> Rotor3 {
+	return Rotor3{scalar = 1.0}
+}
+
+// Constructs a right-handed 3D rotor around axis by angle in turns.
+rotor3_from_axis_turns :: proc "contextless" (axis: Vector3, angle: Turns) -> Rotor3 {
+	unit_axis := vector3_normalize(axis)
+	if unit_axis.x == 0.0 && unit_axis.y == 0.0 && unit_axis.z == 0.0 do return rotor3_identity()
+	half_sine, half_cosine := sine_cosine(Turns(f64(angle) * 0.5))
+	return Rotor3{
+		scalar = half_cosine,
+		yz     = -half_sine * unit_axis.x,
+		zx     = -half_sine * unit_axis.y,
+		xy     = -half_sine * unit_axis.z,
+	}
+}
+
+// Multiplies two 3D rotors so left is applied after right.
+rotor3_multiply :: proc "contextless" (left: Rotor3, right: Rotor3) -> Rotor3 {
+	return Rotor3{
+		scalar = left.scalar * right.scalar - left.yz * right.yz - left.zx * right.zx - left.xy * right.xy,
+		yz     = left.scalar * right.yz + left.yz * right.scalar - left.zx * right.xy + left.xy * right.zx,
+		zx     = left.scalar * right.zx + left.zx * right.scalar - left.xy * right.yz + left.yz * right.xy,
+		xy     = left.scalar * right.xy + left.xy * right.scalar - left.yz * right.zx + left.zx * right.yz,
+	}
+}
+
+// Normalizes a 3D rotor to unit magnitude, returning identity when degenerate.
+rotor3_normalize :: proc "contextless" (rotor: Rotor3) -> Rotor3 {
+	magnitude := square_root(
+		rotor.scalar * rotor.scalar +
+		rotor.yz * rotor.yz +
+		rotor.zx * rotor.zx +
+		rotor.xy * rotor.xy,
+	)
+	if magnitude == 0.0 do return rotor3_identity()
+	inverse := 1.0 / magnitude
+	return Rotor3{
+		scalar = rotor.scalar * inverse,
+		yz     = rotor.yz * inverse,
+		zx     = rotor.zx * inverse,
+		xy     = rotor.xy * inverse,
+	}
+}
+
+// Rotates a 3D vector by unit rotor using the sandwich product R * vector * reverse(R).
+rotor3_rotate_vector3 :: proc "contextless" (rotor: Rotor3, vector: Vector3) -> Vector3 {
+	bivector_axis := Vector3{-rotor.yz, -rotor.zx, -rotor.xy}
+	twice_cross := vector3_scale(vector3_cross(bivector_axis, vector), 2.0)
+	scaled_cross := vector3_scale(twice_cross, rotor.scalar)
+	second_cross := vector3_cross(bivector_axis, twice_cross)
+	return vector3_add(vector, vector3_add(scaled_cross, second_cross))
+}
+
+// Spherically interpolates between two 3D rotors along the shortest rotation arc.
+rotor3_slerp :: proc "contextless" (start: Rotor3, end: Rotor3, factor: f64) -> Rotor3 {
+	first := rotor3_normalize(start)
+	second := rotor3_normalize(end)
+	dot_product :=
+		first.scalar * second.scalar +
+		first.yz * second.yz +
+		first.zx * second.zx +
+		first.xy * second.xy
+	if dot_product < 0.0 {
+		dot_product = -dot_product
+		second = Rotor3{
+			scalar = -second.scalar,
+			yz     = -second.yz,
+			zx     = -second.zx,
+			xy     = -second.xy,
+		}
+	}
+	if dot_product > 0.999999 {
+		inverse_factor := 1.0 - factor
+		return rotor3_normalize(Rotor3{
+			scalar = first.scalar * inverse_factor + second.scalar * factor,
+			yz     = first.yz * inverse_factor + second.yz * factor,
+			zx     = first.zx * inverse_factor + second.zx * factor,
+			xy     = first.xy * inverse_factor + second.xy * factor,
+		})
+	}
+	clamped_dot := clamp(dot_product, -1.0, 1.0)
+	sine_half := square_root(1.0 - clamped_dot * clamped_dot)
+	angle := arc_tangent_2(sine_half, clamped_dot)
+	weight_first := sine(Turns((1.0 - factor) * f64(angle))) / sine_half
+	weight_second := sine(Turns(factor * f64(angle))) / sine_half
+	return rotor3_normalize(Rotor3{
+		scalar = first.scalar * weight_first + second.scalar * weight_second,
+		yz     = first.yz * weight_first + second.yz * weight_second,
+		zx     = first.zx * weight_first + second.zx * weight_second,
+		xy     = first.xy * weight_first + second.xy * weight_second,
+	})
+}
+
+// Converts a 3D rotor to an equivalent column-major 4x4 rotation matrix.
+rotor3_to_matrix4 :: proc "contextless" (rotor: Rotor3) -> Matrix4 {
+	unit := rotor3_normalize(rotor)
+	basis_x := rotor3_rotate_vector3(unit, Vector3{1.0, 0.0, 0.0})
+	basis_y := rotor3_rotate_vector3(unit, Vector3{0.0, 1.0, 0.0})
+	basis_z := rotor3_rotate_vector3(unit, Vector3{0.0, 0.0, 1.0})
+	return Matrix4{
+		columns = [4]Vector4{
+			{basis_x.x, basis_x.y, basis_x.z, 0.0},
+			{basis_y.x, basis_y.y, basis_y.z, 0.0},
+			{basis_z.x, basis_z.y, basis_z.z, 0.0},
+			{0.0, 0.0, 0.0, 1.0},
+		},
+	}
+}
+
+// Returns the 4x4 identity `Matrix4`.
+matrix4_identity :: proc "contextless" () -> Matrix4 {
+	return Matrix4{
+		columns = [4]Vector4{
+			{1.0, 0.0, 0.0, 0.0},
+			{0.0, 1.0, 0.0, 0.0},
+			{0.0, 0.0, 1.0, 0.0},
+			{0.0, 0.0, 0.0, 1.0},
+		},
+	}
+}
+
+// Returns a 4x4 translation `Matrix4` by offset.
+matrix4_translate :: proc "contextless" (offset: Vector3) -> Matrix4 {
+	result := matrix4_identity()
+	result.columns[3] = Vector4{offset.x, offset.y, offset.z, 1.0}
+	return result
+}
+
+// Returns a 4x4 scale `Matrix4` by factors.
+matrix4_scale :: proc "contextless" (factors: Vector3) -> Matrix4 {
+	return Matrix4{
+		columns = [4]Vector4{
+			{factors.x, 0.0, 0.0, 0.0},
+			{0.0, factors.y, 0.0, 0.0},
+			{0.0, 0.0, factors.z, 0.0},
+			{0.0, 0.0, 0.0, 1.0},
+		},
+	}
+}
+
+// Returns a right-handed 4x4 rotation matrix around the X axis by angle in turns.
+matrix4_rotate_x :: proc "contextless" (angle: Turns) -> Matrix4 {
+	sine_value, cosine_value := sine_cosine(angle)
+	return Matrix4{
+		columns = [4]Vector4{
+			{1.0, 0.0, 0.0, 0.0},
+			{0.0, cosine_value, sine_value, 0.0},
+			{0.0, -sine_value, cosine_value, 0.0},
+			{0.0, 0.0, 0.0, 1.0},
+		},
+	}
+}
+
+// Returns a right-handed 4x4 rotation matrix around the Y axis by angle in turns.
+matrix4_rotate_y :: proc "contextless" (angle: Turns) -> Matrix4 {
+	sine_value, cosine_value := sine_cosine(angle)
+	return Matrix4{
+		columns = [4]Vector4{
+			{cosine_value, 0.0, -sine_value, 0.0},
+			{0.0, 1.0, 0.0, 0.0},
+			{sine_value, 0.0, cosine_value, 0.0},
+			{0.0, 0.0, 0.0, 1.0},
+		},
+	}
+}
+
+// Returns a right-handed 4x4 rotation matrix around the Z axis by angle in turns.
+matrix4_rotate_z :: proc "contextless" (angle: Turns) -> Matrix4 {
+	sine_value, cosine_value := sine_cosine(angle)
+	return Matrix4{
+		columns = [4]Vector4{
+			{cosine_value, sine_value, 0.0, 0.0},
+			{-sine_value, cosine_value, 0.0, 0.0},
+			{0.0, 0.0, 1.0, 0.0},
+			{0.0, 0.0, 0.0, 1.0},
+		},
+	}
+}
+
+// Returns the transpose of matrix.
+matrix4_transpose :: proc "contextless" (matrix: Matrix4) -> Matrix4 {
+	column0 := matrix.columns[0]
+	column1 := matrix.columns[1]
+	column2 := matrix.columns[2]
+	column3 := matrix.columns[3]
+	return Matrix4{
+		columns = [4]Vector4{
+			{column0.x, column1.x, column2.x, column3.x},
+			{column0.y, column1.y, column2.y, column3.y},
+			{column0.z, column1.z, column2.z, column3.z},
+			{column0.w, column1.w, column2.w, column3.w},
+		},
+	}
+}
+
+// Returns a right-handed perspective projection matrix mapping camera -Z in
+// [near, far] to clip depth [0.0, 1.0]. field_of_view is vertical FOV in turns.
+matrix4_perspective :: proc "contextless" (field_of_view: Turns, aspect: f64, near: f64, far: f64) -> Matrix4 {
+	half_tangent := tangent(Turns(f64(field_of_view) * 0.5))
+	if half_tangent == 0.0 || aspect == 0.0 || near == far do return matrix4_identity()
+	focal_length := 1.0 / half_tangent
+	depth_span := near - far
+	return Matrix4{
+		columns = [4]Vector4{
+			{focal_length / aspect, 0.0, 0.0, 0.0},
+			{0.0, focal_length, 0.0, 0.0},
+			{0.0, 0.0, far / depth_span, -1.0},
+			{0.0, 0.0, (near * far) / depth_span, 0.0},
+		},
+	}
+}
+
+// Returns a right-handed camera view matrix looking from eye toward target with up hint.
+matrix4_look_at :: proc "contextless" (eye: Vector3, target: Vector3, up: Vector3) -> Matrix4 {
+	forward := vector3_normalize(vector3_subtract(target, eye))
+	right := vector3_normalize(vector3_cross(forward, up))
+	camera_up := vector3_cross(right, forward)
+	return Matrix4{
+		columns = [4]Vector4{
+			{right.x, camera_up.x, -forward.x, 0.0},
+			{right.y, camera_up.y, -forward.y, 0.0},
+			{right.z, camera_up.z, -forward.z, 0.0},
+			{-vector3_dot(right, eye), -vector3_dot(camera_up, eye), vector3_dot(forward, eye), 1.0},
+		},
+	}
+}
+
+// Multiplies matrix by column vector.
+matrix4_multiply_vector4 :: proc "contextless" (matrix: Matrix4, vector: Vector4) -> Vector4 {
+	column0 := matrix.columns[0]
+	column1 := matrix.columns[1]
+	column2 := matrix.columns[2]
+	column3 := matrix.columns[3]
+	return Vector4{
+		x = column0.x * vector.x + column1.x * vector.y + column2.x * vector.z + column3.x * vector.w,
+		y = column0.y * vector.x + column1.y * vector.y + column2.y * vector.z + column3.y * vector.w,
+		z = column0.z * vector.x + column1.z * vector.y + column2.z * vector.z + column3.z * vector.w,
+		w = column0.w * vector.x + column1.w * vector.y + column2.w * vector.z + column3.w * vector.w,
+	}
+}
+
+// Multiplies two `Matrix4` matrices (left * right).
+matrix4_multiply :: proc "contextless" (left: Matrix4, right: Matrix4) -> Matrix4 {
+	result: Matrix4
+	for column in 0 ..< 4 {
+		result.columns[column] = matrix4_multiply_vector4(left, right.columns[column])
+	}
+	return result
+}
+
+// Creates a zero-extent `Aabb2` enclosing a single point.
+aabb2_from_point :: proc "contextless" (point: Vector2) -> Aabb2 {
+	return Aabb2{minimum = point, maximum = point}
+}
+
+// Returns the smallest `Aabb2` enclosing both box and point.
+aabb2_expand :: proc "contextless" (box: Aabb2, point: Vector2) -> Aabb2 {
+	return Aabb2{
+		minimum = Vector2{minimum(box.minimum.x, point.x), minimum(box.minimum.y, point.y)},
+		maximum = Vector2{maximum(box.maximum.x, point.x), maximum(box.maximum.y, point.y)},
+	}
+}
+
+// Returns the smallest `Aabb2` enclosing both left and right.
+aabb2_merge :: proc "contextless" (left: Aabb2, right: Aabb2) -> Aabb2 {
+	return Aabb2{
+		minimum = Vector2{minimum(left.minimum.x, right.minimum.x), minimum(left.minimum.y, right.minimum.y)},
+		maximum = Vector2{maximum(left.maximum.x, right.maximum.x), maximum(left.maximum.y, right.maximum.y)},
+	}
+}
+
+// Reports whether two `Aabb2` boxes overlap (inclusive of shared edges).
+aabb2_intersects :: proc "contextless" (left: Aabb2, right: Aabb2) -> bool {
+	if left.maximum.x < right.minimum.x || left.minimum.x > right.maximum.x do return false
+	if left.maximum.y < right.minimum.y || left.minimum.y > right.maximum.y do return false
+	return true
+}
+
+// Reports whether point lies inside or on the boundary of box.
+aabb2_contains :: proc "contextless" (box: Aabb2, point: Vector2) -> bool {
+	return point.x >= box.minimum.x && point.x <= box.maximum.x &&
+		point.y >= box.minimum.y && point.y <= box.maximum.y
+}
+
+// Returns the midpoint of box.
+aabb2_center :: proc "contextless" (box: Aabb2) -> Vector2 {
+	return Vector2{(box.minimum.x + box.maximum.x) * 0.5, (box.minimum.y + box.maximum.y) * 0.5}
+}
+
+// Returns the full width and height (maximum - minimum) of box.
+aabb2_extents :: proc "contextless" (box: Aabb2) -> Vector2 {
+	return vector2_subtract(box.maximum, box.minimum)
+}
+
+// Creates a zero-extent `Aabb3` enclosing a single point.
+aabb3_from_point :: proc "contextless" (point: Vector3) -> Aabb3 {
+	return Aabb3{minimum = point, maximum = point}
+}
+
+// Returns the smallest `Aabb3` enclosing both box and point.
+aabb3_expand :: proc "contextless" (box: Aabb3, point: Vector3) -> Aabb3 {
+	return Aabb3{
+		minimum = Vector3{
+			minimum(box.minimum.x, point.x),
+			minimum(box.minimum.y, point.y),
+			minimum(box.minimum.z, point.z),
+		},
+		maximum = Vector3{
+			maximum(box.maximum.x, point.x),
+			maximum(box.maximum.y, point.y),
+			maximum(box.maximum.z, point.z),
+		},
+	}
+}
+
+// Returns the smallest `Aabb3` enclosing both left and right.
+aabb3_merge :: proc "contextless" (left: Aabb3, right: Aabb3) -> Aabb3 {
+	return Aabb3{
+		minimum = Vector3{
+			minimum(left.minimum.x, right.minimum.x),
+			minimum(left.minimum.y, right.minimum.y),
+			minimum(left.minimum.z, right.minimum.z),
+		},
+		maximum = Vector3{
+			maximum(left.maximum.x, right.maximum.x),
+			maximum(left.maximum.y, right.maximum.y),
+			maximum(left.maximum.z, right.maximum.z),
+		},
+	}
+}
+
+// Reports whether two `Aabb3` boxes overlap (inclusive of shared faces).
+aabb3_intersects :: proc "contextless" (left: Aabb3, right: Aabb3) -> bool {
+	if left.maximum.x < right.minimum.x || left.minimum.x > right.maximum.x do return false
+	if left.maximum.y < right.minimum.y || left.minimum.y > right.maximum.y do return false
+	if left.maximum.z < right.minimum.z || left.minimum.z > right.maximum.z do return false
+	return true
+}
+
+// Reports whether point lies inside or on the boundary of box.
+aabb3_contains :: proc "contextless" (box: Aabb3, point: Vector3) -> bool {
+	return point.x >= box.minimum.x && point.x <= box.maximum.x &&
+		point.y >= box.minimum.y && point.y <= box.maximum.y &&
+		point.z >= box.minimum.z && point.z <= box.maximum.z
+}
+
+// Returns the midpoint of box.
+aabb3_center :: proc "contextless" (box: Aabb3) -> Vector3 {
+	return Vector3{
+		(box.minimum.x + box.maximum.x) * 0.5,
+		(box.minimum.y + box.maximum.y) * 0.5,
+		(box.minimum.z + box.maximum.z) * 0.5,
+	}
+}
+
+// Returns the full width, height, and depth (maximum - minimum) of box.
+aabb3_extents :: proc "contextless" (box: Aabb3) -> Vector3 {
+	return vector3_subtract(box.maximum, box.minimum)
+}
+
+// Overloaded vector addition for `Vector2` and `Vector3`.
+add :: proc{vector2_add, vector3_add}
+
+// Overloaded vector subtraction for `Vector2` and `Vector3`.
+subtract :: proc{vector2_subtract, vector3_subtract}
+
+// Overloaded scalar multiplication for `Vector2` and `Vector3`.
+scale :: proc{vector2_scale, vector3_scale}
+
+// Overloaded dot product for `Vector2`, `Vector3`, and `Vector4`.
+dot :: proc{vector2_dot, vector3_dot, vector4_dot}
+
+// Overloaded Euclidean length for `Vector2` and `Vector3`.
+length :: proc{vector2_length, vector3_length}
+
+// Overloaded unit normalization for `Vector2`, `Vector3`, `Rotor2`, and `Rotor3`.
+normalize :: proc{vector2_normalize, vector3_normalize, rotor2_normalize, rotor3_normalize}
+
+// Overloaded composition/multiplication for `Rotor2`, `Rotor3`, `Matrix4`, and `Matrix4 * Vector4`.
+multiply :: proc{rotor2_multiply, rotor3_multiply, matrix4_multiply, matrix4_multiply_vector4}
+
+// Overloaded vector rotation for `Rotor2` (`Vector2`) and `Rotor3` (`Vector3`).
+rotate :: proc{rotor2_rotate_vector2, rotor3_rotate_vector3}
+
+// Overloaded single-point bounding box constructor for `Vector2` (`Aabb2`) and `Vector3` (`Aabb3`).
+aabb_from_point :: proc{aabb2_from_point, aabb3_from_point}
+
+// Overloaded bounding box expansion for `Aabb2` and `Aabb3`.
+aabb_expand :: proc{aabb2_expand, aabb3_expand}
+
+// Overloaded bounding box merge for `Aabb2` and `Aabb3`.
+aabb_merge :: proc{aabb2_merge, aabb3_merge}
+
+// Overloaded overlap test for `Aabb2` and `Aabb3`.
+aabb_intersects :: proc{aabb2_intersects, aabb3_intersects}
+
+// Overloaded point containment test for `Aabb2` and `Aabb3`.
+aabb_contains :: proc{aabb2_contains, aabb3_contains}
+
+// Overloaded midpoint query for `Aabb2` and `Aabb3`.
+aabb_center :: proc{aabb2_center, aabb3_center}
+
+// Overloaded size query for `Aabb2` and `Aabb3`.
+aabb_extents :: proc{aabb2_extents, aabb3_extents}
+
+// ============================================================================
+// Floating-Point Classification, Rounding, Transcendentals, and Bit Operations
+// ============================================================================
+
+@(private)
+NAN_F32_BITS :: u32(0x7FC0_0000)
+
+@(private)
+POS_INF_F32_BITS :: u32(0x7F80_0000)
+
+@(private)
+NEG_INF_F32_BITS :: u32(0xFF80_0000)
+
+@(private)
+NAN_F64_BITS :: u64(0x7FF8_0000_0000_0000)
+
+@(private)
+POS_INF_F64_BITS :: u64(0x7FF0_0000_0000_0000)
+
+@(private)
+NEG_INF_F64_BITS :: u64(0xFFF0_0000_0000_0000)
+
+// Returns positive infinity when sign >= 0, or negative infinity when sign < 0, as f32.
+inf_f32 :: proc "contextless" (sign: int) -> f32 {
+	if sign < 0 do return transmute(f32)NEG_INF_F32_BITS
+	return transmute(f32)POS_INF_F32_BITS
+}
+
+// Returns positive infinity when sign >= 0, or negative infinity when sign < 0, as f64.
+inf_f64 :: proc "contextless" (sign: int) -> f64 {
+	if sign < 0 do return transmute(f64)NEG_INF_F64_BITS
+	return transmute(f64)POS_INF_F64_BITS
+}
+
+// Returns a quiet 32-bit IEEE 754 not-a-number value.
+nan_f32 :: proc "contextless" () -> f32 {
+	return transmute(f32)NAN_F32_BITS
+}
+
+// Returns a quiet 64-bit IEEE 754 not-a-number value.
+nan_f64 :: proc "contextless" () -> f64 {
+	return transmute(f64)NAN_F64_BITS
+}
+
+// Positive 32-bit IEEE 754 infinity.
+INF_F32 :: f32(1e38 * 10.0)
+
+// Negative 32-bit IEEE 754 infinity.
+NEG_INF_F32 :: -INF_F32
+
+// Quiet 32-bit IEEE 754 not-a-number value.
+NAN_F32 :: -(INF_F32 - INF_F32)
+
+// Positive 64-bit IEEE 754 infinity.
+INF_F64 :: f64(1e308) * f64(10.0)
+
+// Negative 64-bit IEEE 754 infinity.
+NEG_INF_F64 :: -INF_F64
+
+// Quiet 64-bit IEEE 754 not-a-number value.
+NAN_F64 :: -(INF_F64 - INF_F64)
+
+// IEEE 754 binary16 half-precision floating-point storage type.
+Float16 :: distinct u16
+
+// Converts a 32-bit IEEE 754 float to IEEE 754 binary16 using round-to-nearest-even.
+f32_to_f16 :: proc "contextless" (value: f32) -> Float16 {
+	raw_bits := transmute(u32)value
+	sign := u16((raw_bits >> 16) & 0x8000)
+	exponent := int((raw_bits >> 23) & 0xFF)
+	mantissa := raw_bits & 0x007F_FFFF
+
+	if exponent == 0xFF {
+		if mantissa == 0 do return Float16(sign | 0x7C00)
+		return Float16(sign | 0x7C00 | 0x0200 | u16(mantissa >> 13))
+	}
+	if exponent == 0 {
+		return Float16(sign)
+	}
+
+	unbiased := exponent - 127
+	if unbiased > 15 {
+		return Float16(sign | 0x7C00)
+	}
+	if unbiased >= -14 {
+		half_exponent := u32(unbiased + 15)
+		half_mantissa := mantissa >> 13
+		remainder := mantissa & 0x1FFF
+		if remainder > 0x1000 || (remainder == 0x1000 && (half_mantissa & 1) != 0) {
+			half_mantissa += 1
+			if half_mantissa == 0x0400 {
+				half_mantissa = 0
+				half_exponent += 1
+				if half_exponent >= 31 do return Float16(sign | 0x7C00)
+			}
+		}
+		return Float16(sign | u16(half_exponent << 10) | u16(half_mantissa))
+	}
+
+	shift := u32(-14 - unbiased)
+	if shift > 11 do return Float16(sign)
+	significand := mantissa | 0x0080_0000
+	total_shift := 13 + shift
+	half_mantissa := significand >> total_shift
+	halfway := u32(1) << (total_shift - 1)
+	remainder := significand & ((u32(1) << total_shift) - 1)
+	if remainder > halfway || (remainder == halfway && (half_mantissa & 1) != 0) {
+		half_mantissa += 1
+	}
+	return Float16(sign | u16(half_mantissa))
+}
+
+// Converts an IEEE 754 binary16 value to a 32-bit IEEE 754 float.
+f16_to_f32 :: proc "contextless" (half: Float16) -> f32 {
+	raw := u16(half)
+	sign := u32(raw & 0x8000) << 16
+	exponent := u32((raw >> 10) & 0x1F)
+	mantissa := u32(raw & 0x03FF)
+
+	if exponent == 0 {
+		if mantissa == 0 do return transmute(f32)sign
+		float_exponent := u32(113)
+		normalized := mantissa
+		for (normalized & 0x0400) == 0 {
+			normalized <<= 1
+			float_exponent -= 1
+		}
+		normalized &= 0x03FF
+		return transmute(f32)(sign | (float_exponent << 23) | (normalized << 13))
+	}
+	if exponent == 0x1F {
+		if mantissa == 0 do return transmute(f32)(sign | 0x7F80_0000)
+		return transmute(f32)(sign | 0x7FC0_0000 | (mantissa << 13))
+	}
+	float_exponent := exponent + 112
+	return transmute(f32)(sign | (float_exponent << 23) | (mantissa << 13))
+}
+
+@(private)
+LN2_HI :: f64(0.693147180369123816490)
+
+@(private)
+LN2_LO :: f64(1.90821492927058770002e-10)
+
+@(private)
+INV_LN2 :: f64(1.44269504088896340736)
+
+@(private)
+INV_LN10 :: f64(0.434294481903251827651)
+
+// Reports whether value is a floating-point not-a-number value (f32 or f64).
+is_nan :: proc "contextless" (value: $T) -> bool {
+	#if T == f32 {
+		bits := transmute(u32)value
+		return ((bits >> 23) & 0xFF) == 0xFF && (bits & 0x007F_FFFF) != 0
+	} else {
+		bits := transmute(u64)f64(value)
+		return ((bits >> 52) & 0x7FF) == 0x7FF && (bits & 0x000F_FFFF_FFFF_FFFF) != 0
+	}
+}
+
+// Reports whether 32-bit float value is infinity matching sign (>0: +Inf, <0: -Inf, 0: either).
+is_inf_f32 :: proc "contextless" (value: f32, sign: int = 0) -> bool {
+	bits := transmute(u32)value
+	if sign > 0 do return bits == POS_INF_F32_BITS
+	if sign < 0 do return bits == NEG_INF_F32_BITS
+	return (bits & 0x7FFF_FFFF) == POS_INF_F32_BITS
+}
+
+// Reports whether 64-bit float value is infinity matching sign (>0: +Inf, <0: -Inf, 0: either).
+is_inf_f64 :: proc "contextless" (value: f64, sign: int = 0) -> bool {
+	bits := transmute(u64)value
+	if sign > 0 do return bits == POS_INF_F64_BITS
+	if sign < 0 do return bits == NEG_INF_F64_BITS
+	return (bits & 0x7FFF_FFFF_FFFF_FFFF) == POS_INF_F64_BITS
+}
+
+// Reports whether value is infinity matching sign (>0: +Inf, <0: -Inf, 0: either) for f32 or f64.
+is_inf :: proc "contextless" (value: $T, sign: int = 0) -> bool {
+	#if T == f32 {
+		return is_inf_f32(value, sign)
+	} else {
+		return is_inf_f64(f64(value), sign)
+	}
+}
+
+// Reports whether the IEEE 754 sign bit of 32-bit float value is set (true for negative values and -0.0).
+sign_bit_f32 :: proc "contextless" (value: f32) -> bool {
+	return (transmute(u32)value >> 31) != 0
+}
+
+// Reports whether the IEEE 754 sign bit of 64-bit float value is set (true for negative values and -0.0).
+sign_bit_f64 :: proc "contextless" (value: f64) -> bool {
+	return (transmute(u64)value >> 63) != 0
+}
+
+// Reports whether the IEEE 754 sign bit of value (`f32` or `f64`) is set.
+sign_bit :: proc{sign_bit_f32, sign_bit_f64}
+
+// Returns a 32-bit float with the magnitude of magnitude and the sign bit of sign.
+copy_sign_f32 :: proc "contextless" (magnitude: f32, sign: f32) -> f32 {
+	mag_bits := transmute(u32)magnitude & 0x7FFF_FFFF
+	sign_bits := transmute(u32)sign & 0x8000_0000
+	return transmute(f32)(mag_bits | sign_bits)
+}
+
+// Returns a 64-bit float with the magnitude of magnitude and the sign bit of sign.
+copy_sign_f64 :: proc "contextless" (magnitude: f64, sign: f64) -> f64 {
+	mag_bits := transmute(u64)magnitude & 0x7FFF_FFFF_FFFF_FFFF
+	sign_bits := transmute(u64)sign & 0x8000_0000_0000_0000
+	return transmute(f64)(mag_bits | sign_bits)
+}
+
+// Returns a float with the magnitude of magnitude and the sign bit of sign (`f32` or `f64`).
+copy_sign :: proc{copy_sign_f32, copy_sign_f64}
+
+// Rounds value toward zero by discarding its fractional part.
+truncate_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) || is_inf(value) || value >= 4503599627370496.0 || value <= -4503599627370496.0 do return value
+	return f64(i64(value))
+}
+
+// Rounds 32-bit float value toward zero by discarding its fractional part.
+truncate_f32 :: proc "contextless" (value: f32) -> f32 {
+	return f32(truncate_f64(f64(value)))
+}
+
+// Returns the largest integer value less than or equal to 32-bit float value.
+floor_f32 :: proc "contextless" (value: f32) -> f32 {
+	return f32(floor_f64(f64(value)))
+}
+
+// Returns the smallest integer value greater than or equal to 32-bit float value.
+ceiling_f32 :: proc "contextless" (value: f32) -> f32 {
+	return f32(ceiling_f64(f64(value)))
+}
+
+// Rounds value to the nearest integer, rounding halfway cases away from zero.
+round_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) || is_inf(value) || value >= 4503599627370496.0 || value <= -4503599627370496.0 do return value
+	if value >= 0.0 do return floor_f64(value + 0.5)
+	return ceiling_f64(value - 0.5)
+}
+
+// Rounds 32-bit float value to the nearest integer, rounding halfway cases away from zero.
+round_f32 :: proc "contextless" (value: f32) -> f32 {
+	return f32(round_f64(f64(value)))
+}
+
+// Computes both sine and cosine of radians.
+sincos_f64 :: proc "contextless" (radians: f64) -> (sine_value: f64, cosine_value: f64) {
+	if is_nan(radians) || is_inf(radians) {
+		nan_value := transmute(f64)NAN_F64_BITS
+		return nan_value, nan_value
+	}
+	return sine_cosine(turns_from_radians(radians))
+}
+
+// Computes both sine and cosine of 32-bit float radians.
+sincos_f32 :: proc "contextless" (radians: f32) -> (sine_value: f32, cosine_value: f32) {
+	sine_result, cosine_result := sincos_f64(f64(radians))
+	return f32(sine_result), f32(cosine_result)
+}
+
+// Computes the sine of radians.
+sin_f64 :: proc "contextless" (radians: f64) -> f64 {
+	sine_value, _ := sincos_f64(radians)
+	return sine_value
+}
+
+// Computes the sine of 32-bit float radians.
+sin_f32 :: proc "contextless" (radians: f32) -> f32 {
+	return f32(sin_f64(f64(radians)))
+}
+
+// Computes the cosine of radians.
+cos_f64 :: proc "contextless" (radians: f64) -> f64 {
+	_, cosine_value := sincos_f64(radians)
+	return cosine_value
+}
+
+// Computes the cosine of 32-bit float radians.
+cos_f32 :: proc "contextless" (radians: f32) -> f32 {
+	return f32(cos_f64(f64(radians)))
+}
+
+// Computes the tangent of radians.
+tan_f64 :: proc "contextless" (radians: f64) -> f64 {
+	sine_value, cosine_value := sincos_f64(radians)
+	return sine_value / cosine_value
+}
+
+// Computes the tangent of 32-bit float radians.
+tan_f32 :: proc "contextless" (radians: f32) -> f32 {
+	return f32(tan_f64(f64(radians)))
+}
+
+// Computes the principal arc tangent of value in radians within [-PI/2, PI/2].
+atan_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) do return value
+	if is_inf(value) {
+		if value < 0.0 do return -HALF_PI
+		return HALF_PI
+	}
+	return turns_to_radians(arc_tangent_2(value, 1.0))
+}
+
+// Computes the principal arc tangent of 32-bit float value in radians within [-PI/2, PI/2].
+atan_f32 :: proc "contextless" (value: f32) -> f32 {
+	return f32(atan_f64(f64(value)))
+}
+
+// Computes the signed two-argument arc tangent of (y, x) in radians within (-PI, PI].
+atan2_f64 :: proc "contextless" (y: f64, x: f64) -> f64 {
+	if is_nan(y) || is_nan(x) do return transmute(f64)NAN_F64_BITS
+	return turns_to_radians(arc_tangent_2(y, x))
+}
+
+// Computes the principal arc sine of value in radians within [-PI/2, PI/2].
+asin_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) || value < -1.0 || value > 1.0 do return transmute(f64)NAN_F64_BITS
+	if value == 1.0 do return HALF_PI
+	if value == -1.0 do return -HALF_PI
+	return atan2_f64(value, square_root_f64(1.0 - value * value))
+}
+
+// Computes the principal arc sine of 32-bit float value in radians within [-PI/2, PI/2].
+asin_f32 :: proc "contextless" (value: f32) -> f32 {
+	return f32(asin_f64(f64(value)))
+}
+
+// Computes the principal arc cosine of value in radians within [0, PI].
+acos_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) || value < -1.0 || value > 1.0 do return transmute(f64)NAN_F64_BITS
+	return atan2_f64(square_root_f64(1.0 - value * value), value)
+}
+
+// Computes the principal arc cosine of 32-bit float value in radians within [0, PI].
+acos_f32 :: proc "contextless" (value: f32) -> f32 {
+	return f32(acos_f64(f64(value)))
+}
+
+// Multiplies 64-bit float value by 2^exponent.
+scale_power_of_two_f64 :: proc "contextless" (value: f64, exponent: i64) -> f64 {
+	if is_nan(value) || is_inf_f64(value) || value == 0.0 || exponent == 0 do return value
+	if exponent > 2098 do return copy_sign_f64(transmute(f64)POS_INF_F64_BITS, value)
+	if exponent < -2098 do return copy_sign_f64(0.0, value)
+	result := value
+	remaining := exponent
+	for remaining > 1023 {
+		result *= transmute(f64)(u64(1023 + 1023) << 52)
+		remaining -= 1023
+	}
+	for remaining < -1022 {
+		result *= transmute(f64)(u64(1023 - 1022) << 52)
+		remaining += 1022
+	}
+	scale := transmute(f64)(u64(remaining + 1023) << 52)
+	return result * scale
+}
+
+// Multiplies 32-bit float value by 2^exponent.
+scale_power_of_two_f32 :: proc "contextless" (value: f32, exponent: i64) -> f32 {
+	if is_nan(value) || is_inf_f32(value) || value == 0.0 || exponent == 0 do return value
+	if exponent > 278 do return copy_sign_f32(transmute(f32)POS_INF_F32_BITS, value)
+	if exponent < -278 do return copy_sign_f32(0.0, value)
+	return f32(scale_power_of_two_f64(f64(value), exponent))
+}
+
+// Multiplies value by 2^exponent (`f32` or `f64`).
+scale_power_of_two :: proc{scale_power_of_two_f64, scale_power_of_two_f32}
+
+// Computes the base-e exponential of value.
+exp_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) do return value
+	if value > 709.782712893384 do return transmute(f64)POS_INF_F64_BITS
+	if value < -745.1332191019412 do return 0.0
+	if value == 0.0 do return 1.0
+
+	k_float := round_f64(value * INV_LN2)
+	k := i64(k_float)
+	reduced := (value - k_float * LN2_HI) - k_float * LN2_LO
+
+	// Degree-13 Taylor polynomial for exp(reduced) on |reduced| <= ln(2)/2.
+	poly := f64(1.0 / 6227020800.0)
+	poly = poly * reduced + f64(1.0 / 479001600.0)
+	poly = poly * reduced + f64(1.0 / 39916800.0)
+	poly = poly * reduced + f64(1.0 / 3628800.0)
+	poly = poly * reduced + f64(1.0 / 362880.0)
+	poly = poly * reduced + f64(1.0 / 40320.0)
+	poly = poly * reduced + f64(1.0 / 5040.0)
+	poly = poly * reduced + f64(1.0 / 720.0)
+	poly = poly * reduced + f64(1.0 / 120.0)
+	poly = poly * reduced + f64(1.0 / 24.0)
+	poly = poly * reduced + f64(1.0 / 6.0)
+	poly = poly * reduced + f64(0.5)
+	poly = poly * reduced + f64(1.0)
+	poly = poly * reduced + f64(1.0)
+
+	return scale_power_of_two_f64(poly, k)
+}
+
+// Computes the natural logarithm (base e) of value.
+log_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) || value < 0.0 do return transmute(f64)NAN_F64_BITS
+	if value == 0.0 do return transmute(f64)NEG_INF_F64_BITS
+	if is_inf(value) do return value
+	if value == 1.0 do return 0.0
+
+	normalized := value
+	exponent := i64(0)
+	bits := transmute(u64)normalized
+	raw_exp := i64((bits >> 52) & 0x7FF)
+	if raw_exp == 0 {
+		// Normalize subnormal inputs by scaling up by 2^52.
+		normalized *= 4503599627370496.0
+		exponent -= 52
+		bits = transmute(u64)normalized
+		raw_exp = i64((bits >> 52) & 0x7FF)
+	}
+	exponent += raw_exp - 1023
+	mantissa_bits := (bits & 0x000F_FFFF_FFFF_FFFF) | (u64(1023) << 52)
+	mantissa := transmute(f64)mantissa_bits
+
+	// Center mantissa around 1.0 in [sqrt(2)/2, sqrt(2)] so |t| <= 0.1716.
+	if mantissa > 1.4142135623730951 {
+		mantissa *= 0.5
+		exponent += 1
+	}
+
+	t := (mantissa - 1.0) / (mantissa + 1.0)
+	t2 := t * t
+	poly := f64(1.0 / 19.0)
+	poly = poly * t2 + f64(1.0 / 17.0)
+	poly = poly * t2 + f64(1.0 / 15.0)
+	poly = poly * t2 + f64(1.0 / 13.0)
+	poly = poly * t2 + f64(1.0 / 11.0)
+	poly = poly * t2 + f64(1.0 / 9.0)
+	poly = poly * t2 + f64(1.0 / 7.0)
+	poly = poly * t2 + f64(1.0 / 5.0)
+	poly = poly * t2 + f64(1.0 / 3.0)
+	poly = poly * t2 + f64(1.0)
+	ln_mantissa := 2.0 * t * poly
+
+	exp_f := f64(exponent)
+	return (exp_f * LN2_LO + ln_mantissa) + exp_f * LN2_HI
+}
+
+// Computes the base-2 logarithm of value.
+log2_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) || value < 0.0 do return transmute(f64)NAN_F64_BITS
+	if value == 0.0 do return transmute(f64)NEG_INF_F64_BITS
+	if is_inf(value) do return value
+	bits := transmute(u64)value
+	if (bits & 0x000F_FFFF_FFFF_FFFF) == 0 && ((bits >> 52) & 0x7FF) != 0 {
+		return f64(i64((bits >> 52) & 0x7FF) - 1023)
+	}
+	return log_f64(value) * INV_LN2
+}
+
+// Computes the base-10 logarithm of value.
+log10_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) || value < 0.0 do return transmute(f64)NAN_F64_BITS
+	if value == 0.0 do return transmute(f64)NEG_INF_F64_BITS
+	if is_inf(value) do return value
+	return log_f64(value) * INV_LN10
+}
+
+// Raises base to the power of exponent.
+pow_f64 :: proc "contextless" (base: f64, exponent: f64) -> f64 {
+	if exponent == 0.0 || base == 1.0 do return 1.0
+	if is_nan(base) || is_nan(exponent) do return transmute(f64)NAN_F64_BITS
+	if exponent == 1.0 do return base
+	if base == 0.0 {
+		if exponent > 0.0 do return 0.0
+		return transmute(f64)POS_INF_F64_BITS
+	}
+	// Exact binary exponentiation for moderate integer exponents avoids exp/log ULP drift
+	// (e.g. `pow(1024, 3) == 1073741824.0` exact).
+	if !is_inf(exponent) && truncate_f64(exponent) == exponent && absolute(exponent) <= 1024.0 {
+		exp_i := i64(exponent)
+		neg_exp := exp_i < 0
+		n := u64(-exp_i) if neg_exp else u64(exp_i)
+		result := f64(1.0)
+		factor := base
+		for n > 0 {
+			if (n & 1) != 0 do result *= factor
+			n >>= 1
+			if n > 0 do factor *= factor
+		}
+		if neg_exp do return 1.0 / result
+		return result
+	}
+	if base < 0.0 {
+		trunc_exp := truncate_f64(exponent)
+		if trunc_exp != exponent do return transmute(f64)NAN_F64_BITS
+		magnitude := exp_f64(exponent * log_f64(-base))
+		// Odd integer exponents preserve the negative sign.
+		if !is_inf(exponent) && absolute(exponent) < 4503599627370496.0 && (i64(trunc_exp) & 1) != 0 {
+			return -magnitude
+		}
+		return magnitude
+	}
+	return exp_f64(exponent * log_f64(base))
+}
+
+// Raises base to the power of exponent for 32-bit floats.
+pow_f32 :: proc "contextless" (base: f32, exponent: f32) -> f32 {
+	return f32(pow_f64(f64(base), f64(exponent)))
+}
+
+// Computes the real cube root of 64-bit float value, preserving sign, ±0, ±Inf, and NaN.
+cbrt_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) || is_inf(value) || value == 0.0 do return value
+	negative := value < 0.0
+	x := -value if negative else value
+
+	bits := transmute(u64)x
+	raw_exp := i64((bits >> 52) & 0x7FF)
+	exponent := i64(0)
+	if raw_exp == 0 {
+		// Normalize subnormal inputs by scaling by 2^54 (multiple of 3).
+		x *= 18014398509481984.0
+		exponent -= 54
+		bits = transmute(u64)x
+		raw_exp = i64((bits >> 52) & 0x7FF)
+	}
+	exponent += raw_exp - 1023
+
+	// Euclidean division by 3 so remainder lies in {0, 1, 2} and mantissa lies in [1, 8).
+	quotient := exponent / 3
+	remainder := exponent % 3
+	if remainder < 0 {
+		quotient -= 1
+		remainder += 3
+	}
+
+	mantissa := transmute(f64)((bits & 0x000F_FFFF_FFFF_FFFF) | (u64(1023) << 52))
+	if remainder == 1 {
+		mantissa *= 2.0
+	} else if remainder == 2 {
+		mantissa *= 4.0
+	}
+
+	// Bit-level initial estimate on [1, 8), exact at endpoints 1 and 8.
+	m_bits := transmute(u64)mantissa
+	y := transmute(f64)(m_bits / 3 + u64(0x2AA0_0000_0000_0000))
+
+	// Two Halley steps followed by two Newton-Raphson steps converge to full 53-bit precision.
+	for _ in 0 ..< 2 {
+		y3 := y * y * y
+		y = y * (y3 + 2.0 * mantissa) / (2.0 * y3 + mantissa)
+	}
+	for _ in 0 ..< 2 {
+		y = (2.0 * y + mantissa / (y * y)) / 3.0
+	}
+
+	result := scale_power_of_two_f64(y, quotient)
+	if negative do return -result
+	return result
+}
+
+// Computes the real cube root of 32-bit float value, preserving sign, ±0, ±Inf, and NaN.
+cbrt_f32 :: proc "contextless" (value: f32) -> f32 {
+	return f32(cbrt_f64(f64(value)))
+}
+
+// Computes the real cube root of value (`f32` or `f64`).
+cbrt :: proc{cbrt_f32, cbrt_f64}
+
+// Computes the signed two-argument arc tangent of (y, x) in radians for 32-bit floats.
+atan2_f32 :: proc "contextless" (y: f32, x: f32) -> f32 {
+	return f32(atan2_f64(f64(y), f64(x)))
+}
+
+// Computes the Euclidean norm sqrt(x*x + y*y) without intermediate overflow or underflow for 64-bit floats.
+hypot_f64 :: proc "contextless" (x: f64, y: f64) -> f64 {
+	if is_inf(x) || is_inf(y) do return transmute(f64)POS_INF_F64_BITS
+	if is_nan(x) || is_nan(y) do return transmute(f64)NAN_F64_BITS
+	ax := absolute(x)
+	ay := absolute(y)
+	max_v := maximum(ax, ay)
+	min_v := minimum(ax, ay)
+	if max_v == 0.0 do return 0.0
+	ratio := min_v / max_v
+	return max_v * square_root(1.0 + ratio * ratio)
+}
+
+// Computes the Euclidean norm sqrt(x*x + y*y) without intermediate overflow or underflow for 32-bit floats.
+hypot_f32 :: proc "contextless" (x: f32, y: f32) -> f32 {
+	if is_inf(x) || is_inf(y) do return transmute(f32)POS_INF_F32_BITS
+	if is_nan(x) || is_nan(y) do return transmute(f32)NAN_F32_BITS
+	ax := absolute(x)
+	ay := absolute(y)
+	max_v := maximum(ax, ay)
+	min_v := minimum(ax, ay)
+	if max_v == 0.0 do return 0.0
+	ratio := min_v / max_v
+	return max_v * square_root_f32(1.0 + ratio * ratio)
+}
+
+// Rotates the 32 bits of value left by shift bit positions (modulo 32).
+rotate_left_u32 :: proc "contextless" (value: u32, shift: u32) -> u32 {
+	amount := shift & 31
+	if amount == 0 do return value
+	return (value << amount) | (value >> (32 - amount))
+}
+
+// Rotates the 32 bits of value right by shift bit positions (modulo 32).
+rotate_right_u32 :: proc "contextless" (value: u32, shift: u32) -> u32 {
+	amount := shift & 31
+	if amount == 0 do return value
+	return (value >> amount) | (value << (32 - amount))
+}
+
+// Rotates the 64 bits of value left by shift bit positions (modulo 64).
+rotate_left_u64 :: proc "contextless" (value: u64, shift: u64) -> u64 {
+	amount := shift & 63
+	if amount == 0 do return value
+	return (value << amount) | (value >> (64 - amount))
+}
+
+// Rotates the 64 bits of value right by shift bit positions (modulo 64).
+rotate_right_u64 :: proc "contextless" (value: u64, shift: u64) -> u64 {
+	amount := shift & 63
+	if amount == 0 do return value
+	return (value >> amount) | (value << (64 - amount))
+}
+
+// Rotates the bits of an unsigned integer (`u32` or `u64`) left by shift bit positions.
+rotate_left :: proc{rotate_left_u32, rotate_left_u64}
+
+// Rotates the bits of an unsigned integer (`u32` or `u64`) right by shift bit positions.
+rotate_right :: proc{rotate_right_u32, rotate_right_u64}
+
+// Reverses the bit order of a 32-bit unsigned integer.
+bit_reverse_u32 :: proc "contextless" (value: u32) -> u32 {
+	result := ((value & 0x5555_5555) << 1) | ((value >> 1) & 0x5555_5555)
+	result = ((result & 0x3333_3333) << 2) | ((result >> 2) & 0x3333_3333)
+	result = ((result & 0x0F0F_0F0F) << 4) | ((result >> 4) & 0x0F0F_0F0F)
+	result = ((result & 0x00FF_00FF) << 8) | ((result >> 8) & 0x00FF_00FF)
+	return (result << 16) | (result >> 16)
+}
+
+// Reverses the bit order of a 64-bit unsigned integer.
+bit_reverse_u64 :: proc "contextless" (value: u64) -> u64 {
+	result := ((value & 0x5555_5555_5555_5555) << 1) | ((value >> 1) & 0x5555_5555_5555_5555)
+	result = ((result & 0x3333_3333_3333_3333) << 2) | ((result >> 2) & 0x3333_3333_3333_3333)
+	result = ((result & 0x0F0F_0F0F_0F0F_0F0F) << 4) | ((result >> 4) & 0x0F0F_0F0F_0F0F_0F0F)
+	result = ((result & 0x00FF_00FF_00FF_00FF) << 8) | ((result >> 8) & 0x00FF_00FF_00FF_00FF)
+	result = ((result & 0x0000_FFFF_0000_FFFF) << 16) | ((result >> 16) & 0x0000_FFFF_0000_FFFF)
+	return (result << 32) | (result >> 32)
+}
+
+// ============================================================================
+// Polymorphic Floating-Point and Bit-Reversal Wrappers
+// ============================================================================
+
+// Returns the largest integer value less than or equal to value (f32 or f64).
+floor :: proc "contextless" (value: $T) -> T {
+	#if T == f32 {
+		return floor_f32(value)
+	} else {
+		return T(floor_f64(f64(value)))
+	}
+}
+
+// Returns the smallest integer value greater than or equal to value (f32 or f64).
+ceiling :: proc "contextless" (value: $T) -> T {
+	#if T == f32 {
+		return ceiling_f32(value)
+	} else {
+		return T(ceiling_f64(f64(value)))
+	}
+}
+
+// Rounds value to the nearest integer, rounding halfway cases away from zero (f32 or f64).
+round :: proc "contextless" (value: $T) -> T {
+	#if T == f32 {
+		return round_f32(value)
+	} else {
+		return T(round_f64(f64(value)))
+	}
+}
+
+// Rounds value toward zero by discarding its fractional part (f32 or f64).
+truncate :: proc "contextless" (value: $T) -> T {
+	#if T == f32 {
+		return truncate_f32(value)
+	} else {
+		return T(truncate_f64(f64(value)))
+	}
+}
+
+// Returns the square root of value (f32 or f64).
+sqrt :: proc "contextless" (value: $T) -> T {
+	#if T == f32 {
+		return square_root_f32(value)
+	} else {
+		return T(square_root_f64(f64(value)))
+	}
+}
+
+// Computes the Euclidean norm sqrt(x*x + y*y) without intermediate overflow or underflow (`f32` or `f64`).
+hypot :: proc{hypot_f32, hypot_f64}
+
+// Computes the Gauss error function erf(x) = (2/sqrt(pi)) * integral_0^x exp(-t^2) dt for 64-bit floats
+// to < 1e-15 accuracy, preserving odd symmetry, ±0, ±Inf -> ±1, and NaN.
+erf_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) || value == 0.0 do return value
+	negative := value < 0.0
+	ax := -value if negative else value
+	result: f64
+	if ax >= 6.0 {
+		result = 1.0
+	} else if ax <= 2.2 {
+		// Kummer series (all positive terms, zero catastrophic cancellation):
+		// erf(x) = (2 / sqrt(pi)) * exp(-x^2) * x * sum_{n>=0} (2*x^2)^n / (2n + 1)!!
+		TWO_OVER_SQRT_PI :: f64(1.12837916709551257389615890312154517)
+		two_x2 := 2.0 * ax * ax
+		term := 1.0
+		total := 1.0
+		for n in 1 ..< 50 {
+			term *= two_x2 / f64(2 * n + 1)
+			total += term
+			if term <= total * 1e-17 do break
+		}
+		hi := truncate_f64(ax * 16.0) / 16.0
+		lo := ax - hi
+		ex := exp_f64(-hi * hi) * exp_f64(-(hi + ax) * lo)
+		result = TWO_OVER_SQRT_PI * ex * ax * total
+	} else {
+		// Laplace continued fraction for erfc(x) (strictly positive coefficients on ax > 2.2).
+		ONE_OVER_SQRT_PI :: f64(0.56418958354775628694807945156077259)
+		cf := 0.0
+		for k := 32; k >= 1; k -= 1 {
+			cf = (0.5 * f64(k)) / (ax + cf)
+		}
+		hi := truncate_f64(ax * 16.0) / 16.0
+		lo := ax - hi
+		ex := exp_f64(-hi * hi) * exp_f64(-(hi + ax) * lo)
+		erfc_value := (ONE_OVER_SQRT_PI * ex) / (ax + cf)
+		result = 1.0 - erfc_value
+	}
+	if negative do return -result
+	return result
+}
+
+// Computes the Gauss error function erf(x) for 32-bit floats, preserving odd symmetry, ±0, ±Inf -> ±1, and NaN.
+erf_f32 :: proc "contextless" (value: f32) -> f32 {
+	if is_nan(value) || value == 0.0 do return value
+	return f32(erf_f64(f64(value)))
+}
+
+// Computes the Gauss error function erf(x) (`f32` or `f64`).
+erf :: proc{erf_f32, erf_f64}
+
+// Computes both sine and cosine of radians (`f64` or `f32`).
+sincos :: proc{sincos_f64, sincos_f32}
+
+// Computes the sine of radians (`f64` or `f32`).
+sin :: proc{sin_f64, sin_f32}
+
+// Computes the cosine of radians (`f64` or `f32`).
+cos :: proc{cos_f64, cos_f32}
+
+// Computes the tangent of radians (`f64` or `f32`).
+tan :: proc{tan_f64, tan_f32}
+
+// Computes the principal arc tangent of value in radians (`f64` or `f32`).
+atan :: proc{atan_f64, atan_f32}
+
+// Computes the signed two-argument arc tangent of (y, x) in radians (`f64` or `f32`).
+atan2 :: proc{atan2_f64, atan2_f32}
+
+// Computes the principal arc sine of value in radians (`f64` or `f32`).
+asin :: proc{asin_f64, asin_f32}
+
+// Computes the principal arc cosine of value in radians (`f64` or `f32`).
+acos :: proc{acos_f64, acos_f32}
+
+// Multiplies 64-bit float value by 2^exponent.
+ldexp_f64 :: proc "contextless" (value: f64, exponent: int) -> f64 {
+	if is_nan(value) || is_inf_f64(value) || value == 0.0 || exponent == 0 do return value
+	if exponent > 2098 do return copy_sign_f64(transmute(f64)POS_INF_F64_BITS, value)
+	if exponent < -2098 do return copy_sign_f64(0.0, value)
+	return scale_power_of_two_f64(value, i64(exponent))
+}
+
+// Multiplies 32-bit float value by 2^exponent.
+ldexp_f32 :: proc "contextless" (value: f32, exponent: int) -> f32 {
+	if is_nan(value) || is_inf_f32(value) || value == 0.0 || exponent == 0 do return value
+	return f32(ldexp_f64(f64(value), exponent))
+}
+
+// Multiplies value by 2^exponent (`f32` or `f64`).
+ldexp :: proc{ldexp_f32, ldexp_f64}
+
+// Computes the base-e exponential of 32-bit float value.
+exp_f32 :: proc "contextless" (value: f32) -> f32 {
+	return f32(exp_f64(f64(value)))
+}
+
+// Computes exp(value) - 1 accurately near zero for 64-bit floats.
+expm1_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) || value == 0.0 do return value
+	if value > 709.782712893384 do return transmute(f64)POS_INF_F64_BITS
+	if value < -37.0 do return -1.0
+	if value >= -0.5 && value <= 0.5 {
+		// Horner evaluation of (exp(x) - 1) / x on |x| <= 0.5 avoids cancellation.
+		poly := f64(1.0 / 1307674368000.0)
+		poly = poly * value + f64(1.0 / 87178291200.0)
+		poly = poly * value + f64(1.0 / 6227020800.0)
+		poly = poly * value + f64(1.0 / 479001600.0)
+		poly = poly * value + f64(1.0 / 39916800.0)
+		poly = poly * value + f64(1.0 / 3628800.0)
+		poly = poly * value + f64(1.0 / 362880.0)
+		poly = poly * value + f64(1.0 / 40320.0)
+		poly = poly * value + f64(1.0 / 5040.0)
+		poly = poly * value + f64(1.0 / 720.0)
+		poly = poly * value + f64(1.0 / 120.0)
+		poly = poly * value + f64(1.0 / 24.0)
+		poly = poly * value + f64(1.0 / 6.0)
+		poly = poly * value + f64(0.5)
+		poly = poly * value + f64(1.0)
+		return value * poly
+	}
+	return exp_f64(value) - 1.0
+}
+
+// Computes exp(value) - 1 accurately near zero for 32-bit floats.
+expm1_f32 :: proc "contextless" (value: f32) -> f32 {
+	if is_nan(value) || value == 0.0 do return value
+	return f32(expm1_f64(f64(value)))
+}
+
+// Computes exp(value) - 1 accurately near zero (`f32` or `f64`).
+expm1 :: proc{expm1_f32, expm1_f64}
+
+// Computes the base-e exponential of value (`f32` or `f64`).
+exp :: proc{exp_f32, exp_f64}
+
+// Computes the natural logarithm (base e) of 32-bit float value.
+log_f32 :: proc "contextless" (value: f32) -> f32 {
+	return f32(log_f64(f64(value)))
+}
+
+// Computes the natural logarithm (base e) of 64-bit float value.
+ln_f64 :: proc "contextless" (value: f64) -> f64 {
+	return log_f64(value)
+}
+
+// Computes the natural logarithm (base e) of 32-bit float value.
+ln_f32 :: proc "contextless" (value: f32) -> f32 {
+	return log_f32(value)
+}
+
+// Computes the natural logarithm (base e) of value (`f32` or `f64`).
+log :: proc{log_f32, log_f64}
+
+// Computes the natural logarithm (base e) of value (`f32` or `f64`).
+ln :: proc{ln_f32, ln_f64}
+
+// Computes ln(1 + value) accurately near zero for 64-bit floats.
+log1p_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) || value < -1.0 do return transmute(f64)NAN_F64_BITS
+	if value == -1.0 do return transmute(f64)NEG_INF_F64_BITS
+	if is_inf_f64(value) do return value
+	if value == 0.0 do return value
+	if value >= -0.25 && value <= 0.25 {
+		// ln(1 + x) = 2 * atanh(x / (2 + x)) avoids cancellation for |x| <= 0.25.
+		t := value / (2.0 + value)
+		t2 := t * t
+		poly := f64(1.0 / 19.0)
+		poly = poly * t2 + f64(1.0 / 17.0)
+		poly = poly * t2 + f64(1.0 / 15.0)
+		poly = poly * t2 + f64(1.0 / 13.0)
+		poly = poly * t2 + f64(1.0 / 11.0)
+		poly = poly * t2 + f64(1.0 / 9.0)
+		poly = poly * t2 + f64(1.0 / 7.0)
+		poly = poly * t2 + f64(1.0 / 5.0)
+		poly = poly * t2 + f64(1.0 / 3.0)
+		poly = poly * t2 + f64(1.0)
+		return 2.0 * t * poly
+	}
+	u := 1.0 + value
+	if u == value do return log_f64(value)
+	correction := 1.0 - (u - value) if value >= 1.0 else value - (u - 1.0)
+	return log_f64(u) + correction / u
+}
+
+// Computes ln(1 + value) accurately near zero for 32-bit floats.
+log1p_f32 :: proc "contextless" (value: f32) -> f32 {
+	if is_nan(value) || value == 0.0 do return value
+	return f32(log1p_f64(f64(value)))
+}
+
+// Computes ln(1 + value) accurately near zero (`f32` or `f64`).
+log1p :: proc{log1p_f32, log1p_f64}
+
+// Computes the base-2 logarithm of 32-bit float value.
+log2_f32 :: proc "contextless" (value: f32) -> f32 {
+	return f32(log2_f64(f64(value)))
+}
+
+// Computes the base-2 logarithm of value (`f32` or `f64`).
+log2 :: proc{log2_f32, log2_f64}
+
+// Computes the base-10 logarithm of 32-bit float value.
+log10_f32 :: proc "contextless" (value: f32) -> f32 {
+	return f32(log10_f64(f64(value)))
+}
+
+// Computes the base-10 logarithm of value (`f32` or `f64`).
+log10 :: proc{log10_f32, log10_f64}
+
+// Computes the hyperbolic sine of 64-bit float value.
+sinh_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) || is_inf_f64(value) || value == 0.0 do return value
+	ax := absolute(value)
+	result: f64
+	if ax < 22.0 {
+		t := expm1_f64(ax)
+		result = 0.5 * (t + t / (t + 1.0))
+	} else if ax < 709.782712893384 {
+		result = 0.5 * exp_f64(ax)
+	} else if ax <= 710.4758600739439 {
+		half_exp := exp_f64(0.5 * ax)
+		result = 0.5 * half_exp * half_exp
+	} else {
+		result = transmute(f64)POS_INF_F64_BITS
+	}
+	if value < 0.0 do return -result
+	return result
+}
+
+// Computes the hyperbolic sine of 32-bit float value.
+sinh_f32 :: proc "contextless" (value: f32) -> f32 {
+	if is_nan(value) || is_inf_f32(value) || value == 0.0 do return value
+	return f32(sinh_f64(f64(value)))
+}
+
+// Computes the hyperbolic sine of value (`f32` or `f64`).
+sinh :: proc{sinh_f32, sinh_f64}
+
+// Computes the hyperbolic cosine of 64-bit float value.
+cosh_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) do return value
+	if is_inf_f64(value) do return transmute(f64)POS_INF_F64_BITS
+	ax := absolute(value)
+	if ax == 0.0 do return 1.0
+	if ax < 22.0 {
+		e := exp_f64(ax)
+		return 0.5 * (e + 1.0 / e)
+	}
+	if ax < 709.782712893384 do return 0.5 * exp_f64(ax)
+	if ax <= 710.4758600739439 {
+		half_exp := exp_f64(0.5 * ax)
+		return 0.5 * half_exp * half_exp
+	}
+	return transmute(f64)POS_INF_F64_BITS
+}
+
+// Computes the hyperbolic cosine of 32-bit float value.
+cosh_f32 :: proc "contextless" (value: f32) -> f32 {
+	if is_nan(value) do return value
+	return f32(cosh_f64(f64(value)))
+}
+
+// Computes the hyperbolic cosine of value (`f32` or `f64`).
+cosh :: proc{cosh_f32, cosh_f64}
+
+// Computes the hyperbolic tangent of 64-bit float value.
+tanh_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) || value == 0.0 do return value
+	ax := absolute(value)
+	if ax >= 22.0 {
+		return -1.0 if value < 0.0 else 1.0
+	}
+	t := expm1_f64(2.0 * ax)
+	result := t / (t + 2.0)
+	if value < 0.0 do return -result
+	return result
+}
+
+// Computes the hyperbolic tangent of 32-bit float value.
+tanh_f32 :: proc "contextless" (value: f32) -> f32 {
+	if is_nan(value) || value == 0.0 do return value
+	return f32(tanh_f64(f64(value)))
+}
+
+// Computes the hyperbolic tangent of value (`f32` or `f64`).
+tanh :: proc{tanh_f32, tanh_f64}
+
+// Computes the inverse hyperbolic sine of 64-bit float value.
+asinh_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) || is_inf_f64(value) || value == 0.0 do return value
+	ax := absolute(value)
+	result: f64
+	if ax < 1.4901161193847656e-8 {
+		result = ax
+	} else if ax >= 268435456.0 {
+		result = log_f64(ax) + LN2
+	} else if ax < 2.0 {
+		result = log1p_f64(ax + (ax * ax) / (1.0 + square_root(1.0 + ax * ax)))
+	} else {
+		result = log_f64(ax + square_root(ax * ax + 1.0))
+	}
+	if value < 0.0 do return -result
+	return result
+}
+
+// Computes the inverse hyperbolic sine of 32-bit float value.
+asinh_f32 :: proc "contextless" (value: f32) -> f32 {
+	if is_nan(value) || is_inf_f32(value) || value == 0.0 do return value
+	return f32(asinh_f64(f64(value)))
+}
+
+// Computes the inverse hyperbolic sine of value (`f32` or `f64`).
+asinh :: proc{asinh_f32, asinh_f64}
+
+// Computes the inverse hyperbolic cosine of 64-bit float value for value >= 1.
+acosh_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) || value < 1.0 do return transmute(f64)NAN_F64_BITS
+	if value == 1.0 do return 0.0
+	if is_inf_f64(value) do return value
+	if value >= 268435456.0 do return log_f64(value) + LN2
+	if value < 2.0 {
+		t := value - 1.0
+		return log1p_f64(t + square_root(2.0 * t + t * t))
+	}
+	return log_f64(value + square_root(value * value - 1.0))
+}
+
+// Computes the inverse hyperbolic cosine of 32-bit float value for value >= 1.
+acosh_f32 :: proc "contextless" (value: f32) -> f32 {
+	return f32(acosh_f64(f64(value)))
+}
+
+// Computes the inverse hyperbolic cosine of value (`f32` or `f64`).
+acosh :: proc{acosh_f32, acosh_f64}
+
+// Computes the inverse hyperbolic tangent of 64-bit float value for |value| <= 1.
+atanh_f64 :: proc "contextless" (value: f64) -> f64 {
+	if is_nan(value) || value == 0.0 do return value
+	ax := absolute(value)
+	if ax > 1.0 do return transmute(f64)NAN_F64_BITS
+	if ax == 1.0 do return copy_sign_f64(transmute(f64)POS_INF_F64_BITS, value)
+	result := 0.5 * log1p_f64((2.0 * ax) / (1.0 - ax))
+	if value < 0.0 do return -result
+	return result
+}
+
+// Computes the inverse hyperbolic tangent of 32-bit float value for |value| <= 1.
+atanh_f32 :: proc "contextless" (value: f32) -> f32 {
+	if is_nan(value) || value == 0.0 do return value
+	return f32(atanh_f64(f64(value)))
+}
+
+// Computes the inverse hyperbolic tangent of value (`f32` or `f64`).
+atanh :: proc{atanh_f32, atanh_f64}
+
+// Raises base to the power of exponent (`f32` or `f64`).
+pow :: proc{pow_f32, pow_f64}
+
+// Computes the IEEE 754 floating-point remainder `x - trunc(x / y) * y` for 64-bit floats.
+mod_f64 :: proc "contextless" (x: f64, y: f64) -> f64 {
+	if is_nan(x) || is_nan(y) || is_inf(x) || y == 0.0 do return transmute(f64)NAN_F64_BITS
+	if is_inf(y) || x == 0.0 do return x
+	abs_x := -x if x < 0.0 else x
+	abs_y := -y if y < 0.0 else y
+	if abs_x < abs_y do return x
+	if abs_x == abs_y do return -0.0 if x < 0.0 else 0.0
+	quotient := truncate_f64(x / y)
+	if !is_inf(quotient) && quotient < 4503599627370496.0 && quotient > -4503599627370496.0 {
+		return x - quotient * y
+	}
+	// Exact binary long-division fallback for huge |x / y| where quotient exceeds 53-bit precision.
+	x_bits := transmute(u64)abs_x
+	y_bits := transmute(u64)abs_y
+	x_exp := i32((x_bits >> 52) & 0x7FF)
+	y_exp := i32((y_bits >> 52) & 0x7FF)
+	x_sig := x_bits & 0x000F_FFFF_FFFF_FFFF
+	y_sig := y_bits & 0x000F_FFFF_FFFF_FFFF
+	if x_exp == 0 {
+		for (x_sig & 0x0010_0000_0000_0000) == 0 {
+			x_sig <<= 1
+			x_exp -= 1
+		}
+		x_exp += 1
+	} else {
+		x_sig |= 0x0010_0000_0000_0000
+	}
+	if y_exp == 0 {
+		for (y_sig & 0x0010_0000_0000_0000) == 0 {
+			y_sig <<= 1
+			y_exp -= 1
+		}
+		y_exp += 1
+	} else {
+		y_sig |= 0x0010_0000_0000_0000
+	}
+	steps := x_exp - y_exp
+	for steps > 0 {
+		if x_sig >= y_sig do x_sig -= y_sig
+		if x_sig == 0 do return -0.0 if x < 0.0 else 0.0
+		x_sig <<= 1
+		steps -= 1
+	}
+	if x_sig >= y_sig do x_sig -= y_sig
+	if x_sig == 0 do return -0.0 if x < 0.0 else 0.0
+	out_exp := y_exp
+	for (x_sig & 0x0010_0000_0000_0000) == 0 {
+		x_sig <<= 1
+		out_exp -= 1
+	}
+	out_bits: u64
+	if out_exp <= 0 {
+		shift := u32(1 - out_exp)
+		if shift >= 64 {
+			out_bits = 0
+		} else {
+			out_bits = x_sig >> shift
+		}
+	} else {
+		out_bits = (u64(out_exp) << 52) | (x_sig & 0x000F_FFFF_FFFF_FFFF)
+	}
+	if x < 0.0 do out_bits |= u64(1) << 63
+	return transmute(f64)out_bits
+}
+
+// Computes the IEEE 754 floating-point remainder `x - trunc(x / y) * y` for 32-bit floats.
+mod_f32 :: proc "contextless" (x: f32, y: f32) -> f32 {
+	return f32(mod_f64(f64(x), f64(y)))
+}
+
+// Computes the IEEE 754 floating-point remainder `x - trunc(x / y) * y` for `f32` or `f64`.
+mod :: proc{mod_f32, mod_f64}
+
+// Reverses the bit order of an unsigned integer (u8, u16, u32, or u64).
+bit_reverse :: proc "contextless" (value: $T) -> T {
+	#if T == u8 {
+		return u8(bit_reverse_u32(u32(value)) >> 24)
+	} else #if T == u16 {
+		return u16(bit_reverse_u32(u32(value)) >> 16)
+	} else #if T == u32 {
+		return bit_reverse_u32(value)
+	} else {
+		return T(bit_reverse_u64(u64(value)))
+	}
+}
+
+// Converts every element of a fixed-size array values to the requested target type.
+array_cast :: proc "contextless" (values: [$Count]$Source, $Target: typeid) -> [Count]Target {
+	result: [Count]Target
+	for index in 0 ..< Count {
+		result[index] = Target(values[index])
+	}
+	return result
+}

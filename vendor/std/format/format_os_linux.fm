@@ -1,0 +1,17 @@
+#module format
+
+#import "std:sys/linux"
+
+@(private)
+write_console_bytes :: proc(is_error: bool, data: []u8) {
+	if len(data) == 0 do return
+	descriptor := linux.STDOUT
+	if is_error do descriptor = linux.STDERR
+	offset := 0
+	for offset < len(data) {
+		status := linux.write_bytes(descriptor, data[offset:])
+		if status == linux.EINTR do continue
+		if status <= 0 do break
+		offset += int(status)
+	}
+}

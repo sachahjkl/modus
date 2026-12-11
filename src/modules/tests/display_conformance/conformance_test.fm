@@ -3,7 +3,7 @@
 #import "std:testing"
 #import "modus:contract/draw_record"
 #import "modus:contract/module"
-#import "modus:contract/module_file_writer"
+module_file_writer :: #import "std:binary/modus"
 #import "modus:contract/role_contract"
 #import "modus:contract/scale_factor"
 

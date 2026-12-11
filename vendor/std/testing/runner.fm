@@ -1,0 +1,112 @@
+#module testing
+
+// The loop of a test executable: `formula test` and `formula build --test` build a harness that lists the `@(test)`
+// procedures of a file as `Test_Case` values and returns `run_tests` from its entry.
+
+#import "std:format"
+#import "std:os"
+#import "std:strings"
+
+// One `@(test)` procedure as the harness lists it.
+Test_Case :: struct {
+	name:  string,
+	// The reason of `@(test, fault = "why")`: the test shows a known fault of the compiler, so it must fail.
+	fault: string,
+	run:   proc(state: ^T),
+}
+
+// The environment variable that selects tests: a test runs when its name holds the text. In a child process of
+// `expect_trap`, the text is the whole name of the one test to run.
+TEST_FILTER_VARIABLE :: "FORMULA_TEST_FILTER"
+
+// The environment variable that makes the executable a child process of `expect_trap`: the number of the call of
+// `expect_trap` in the test, from 1, whose body the child runs.
+TEST_TRAP_VARIABLE :: "FORMULA_TEST_TRAP"
+
+// The state of the running test. A global keeps the frame of the entry small for any count of tests.
+@(private)
+current_state: T
+
+// Runs each test of `tests` that the environment variable FORMULA_TEST_FILTER selects, then returns the exit code of the executable: 0 when
+// each test passed. Each failed check prints `FAIL name: message (file:line)` on the standard error as it happens; `quiet` leaves out the
+// line `PASS p FAIL f TOTAL t`.
+run_tests :: proc(tests: []Test_Case, quiet: bool = false) -> int {
+	heap := os.heap_allocator()
+	base := context
+	base.allocator = heap
+	base.temp_allocator = os.temp_allocator()
+	base.assertion_failed = report_assertion
+	filter, has_filter := os.lookup_env(TEST_FILTER_VARIABLE, heap)
+	if trap_text, is_child := os.lookup_env(TEST_TRAP_VARIABLE, heap); is_child {
+		push_context base {
+			trap_child_main(tests, filter, trap_text)
+		}
+		return TRAP_EXIT_NO_TEST
+	}
+	passed := 0
+	failed := 0
+	buffer: [512]u8
+	for index in 0 ..< len(tests) {
+		test := tests[index]
+		if has_filter && len(filter) > 0 && !strings.contains(test.name, filter) do continue
+		current_state = {}
+		current_state.name = test.name
+		// A known fault must fail; its failures are expected, so only its summary line prints.
+		if len(test.fault) == 0 do current_state.report_failure = print_failure
+		push_context base {
+			test.run(&current_state)
+			run_cleanups(&current_state)
+		}
+		if len(test.fault) > 0 {
+			// A known fault must show: the test fails, and a pass means that the attribute must go.
+			if current_state.failed > 0 {
+				passed += 1
+				line, _ := format.to_buffer(buffer[:], "known fault: {}: {}\n", test.name, test.fault)
+				_ = os.write_standard_output(line)
+			} else {
+				failed += 1
+				line, _ := format.to_buffer(buffer[:], "FAIL {}: the fault is fixed: remove its fault attribute\n", test.name)
+				_ = os.write_standard_error(line)
+			}
+			continue
+		}
+		if current_state.failed > 0 {
+			failed += 1
+		} else {
+			passed += 1
+		}
+	}
+	if !quiet {
+		summary, _ := format.to_buffer(buffer[:], "PASS {} FAIL {} TOTAL {}\n", passed, failed, passed + failed)
+		_ = os.write_standard_output(summary)
+	}
+	return 0 if failed == 0 else 1
+}
+
+// Prints one failed check of a test as it happens: `FAIL name: message (file:line)`.
+@(private)
+print_failure :: proc(state: ^T) {
+	buffer: [768]u8
+	line: string
+	if len(state.last_message) > 0 {
+		line, _ = format.to_buffer(buffer[:], "FAIL {}: {} ({}:{})\n", state.name, state.last_message, state.last_file, state.last_line)
+	} else {
+		line, _ = format.to_buffer(buffer[:], "FAIL {} ({}:{})\n", state.name, state.last_file, state.last_line)
+	}
+	_ = os.write_standard_error(line)
+}
+
+// The handler of the context while a test runs: it prints the failed check, then the trap ends the executable.
+@(private)
+report_assertion :: proc "contextless" (message: string, place: Source_Place) {
+	push_context() {
+		buffer: [512]u8
+		line: string
+		if len(place.procedure) > 0 {
+			line, _ = format.to_buffer(buffer[:], "ASSERTION FAILED ({}:{} in {}): {}\n", place.file, place.line, place.procedure, message)
+		} else {
+			line, _ = format.to_buffer(buffer[:], "ASSERTION FAILED ({}:{}): {}\n", place.file, place.line, message)
+		}
+		_ = os.write_standard_error(line)
+	}
+}

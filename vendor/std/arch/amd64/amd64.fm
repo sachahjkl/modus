@@ -1,0 +1,1789 @@
+#module amd64
+
+// The encoder of amd64 machine code: the numbers of the registers, the condition codes, the prefixes and the opcodes, one
+// procedure for each form of an instruction that writes its bytes into a `Byte_Buffer`, and the assembler of the body
+// of an `#asm` procedure. It knows no compiler: the amd64 selection of formula writes its code with it, and any program
+// can write machine code with it. Each procedure writes the shortest encoding of its form: no REX prefix when no
+// register needs one, a displacement of one byte when it fits, the VEX prefix of two bytes when the registers allow it.
+// A register is its number in the encoding (`RAX` to `R15`, and 0 to 15 for the vector registers).
+//
+// ```formula
+// #module example
+//
+// #import "std:arch/amd64"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	storage: [256]u8
+// 	arena := memory.arena_make(storage[:])
+// 	buffer, ok := amd64.buffer_make(64, memory.arena_allocator(&arena))
+// 	assert(ok)
+// 	amd64.emit_mov_immediate(&buffer, amd64.RAX, 42) // mov eax, 42
+// 	amd64.emit_add_immediate(&buffer, amd64.R12, 8) // add r12, 8
+// 	amd64.emit_ret(&buffer)
+// 	expected := [?]u8{0xB8, 42, 0, 0, 0, 0x49, 0x83, 0xC4, 8, 0xC3}
+// 	assert(buffer.length == len(expected))
+// 	for byte, index in expected do assert(buffer.data[index] == byte)
+// 	return 0
+// }
+// ```
+
+#import "base:intrinsics"
+#import "std:memory"
+
+// The numbers of the general registers in the encoding. A procedure that takes a register writes its low three bits
+// into the ModRM or SIB byte and its fourth bit into the REX or VEX prefix.
+RAX :: u8(0) // the accumulator: the result of a call, the dividend of a division
+RCX :: u8(1) // the count of a shift and of `rep`
+RDX :: u8(2) // the high half of a product and of a division
+RBX :: u8(3) // a general register
+RSP :: u8(4) // the stack pointer; as a base it needs a SIB byte
+RBP :: u8(5) // the frame pointer; as a base it needs a displacement
+RSI :: u8(6) // the source of a string instruction
+RDI :: u8(7) // the destination of a string instruction
+R8  :: u8(8) // a general register
+R9  :: u8(9) // a general register
+R10 :: u8(10) // a general register
+R11 :: u8(11) // a general register
+R12 :: u8(12) // a general register; as a base it needs a SIB byte
+R13 :: u8(13) // a general register; as a base it needs a displacement
+R14 :: u8(14) // a general register
+R15 :: u8(15) // a general register
+NO_REGISTER :: u8(0xFF) // no register: a value in memory, or a choice not made yet
+
+// x86-64 condition code suffixes (for SETcc 0F 90+cc and Jcc 0F 80+cc).
+CC_E  :: u8(0x04) // ==
+CC_NE :: u8(0x05) // !=
+CC_B  :: u8(0x02) // <  unsigned
+CC_AE :: u8(0x03) // >= unsigned
+CC_BE :: u8(0x06) // <= unsigned
+CC_A  :: u8(0x07) // >  unsigned
+CC_L  :: u8(0x0C) // <  signed
+CC_GE :: u8(0x0D) // >= signed
+CC_LE :: u8(0x0E) // <= signed
+CC_G  :: u8(0x0F) // >  signed
+CC_P  :: u8(0x0A) // parity (unordered NaN)
+CC_NP :: u8(0x0B) // not parity (ordered)
+
+// The numbers of the vector registers 0 and 1, which the emit procedures of vectors take as any number from 0 to 15
+// (31 with EVEX).
+XMM0 :: u8(0)
+XMM1 :: u8(1) // the vector register 1
+
+// The least capacity of a `Byte_Buffer`, in bytes.
+BYTE_BUFFER_MINIMUM_CAPACITY :: u32(256)
+
+// A growable buffer of bytes: the code that the encoder writes. It grows by doubling, into new memory of its allocator;
+// after a failed growth `overflowed` is true and each later write is lost.
+Byte_Buffer :: struct {
+	allocator:  Allocator,
+	location:   Source_Place,
+	data:       [^]u8,
+	length:     u32,
+	capacity:   u32,
+	overflowed: bool,
+}
+
+// A buffer of at least `initial_capacity` bytes. Its bytes are not zeroed.
+buffer_make :: proc(initial_capacity: u32, allocator: Allocator = context.allocator, location := #caller_location) -> (buffer: Byte_Buffer, ok: bool) {
+	capacity := initial_capacity
+	if capacity < BYTE_BUFFER_MINIMUM_CAPACITY do capacity = BYTE_BUFFER_MINIMUM_CAPACITY
+	bytes, error := memory.allocate_bytes_non_zeroed(int(capacity), 8, allocator, location)
+	if error != .None do return Byte_Buffer{}, false
+	return Byte_Buffer{allocator = allocator, location = location, data = raw_data(bytes), length = 0, capacity = capacity}, true
+}
+
+@(private = "file", cold, force_no_inline)
+buffer_grow_at :: proc(buffer: ^Byte_Buffer, extra: u32, location: Source_Place) -> bool {
+	new_capacity := buffer.capacity
+	for new_capacity < buffer.length + extra {
+		new_capacity *= 2
+	}
+	bytes, error := memory.allocate_bytes_non_zeroed(int(new_capacity), 8, buffer.allocator, location)
+	if error != .None {
+		buffer.overflowed = true
+		return false
+	}
+	if buffer.length > 0 {
+		_ = memory.bytes_copy(bytes[:buffer.length], buffer.data[:buffer.length])
+	}
+	buffer.data = raw_data(bytes)
+	buffer.capacity = new_capacity
+	return true
+}
+
+// Doubles the capacity of `buffer` until `extra` more bytes fit, and copies its bytes there. False when the allocator
+// fails: `buffer` keeps its bytes and is marked `overflowed`.
+// Uses the caller location recorded by `buffer_make` so high-frequency `emit_*` encoders pay zero argument setup.
+@(cold)
+buffer_grow :: proc(buffer: ^Byte_Buffer, extra: u32) -> bool {
+	return buffer_grow_at(buffer, extra, buffer.location)
+}
+
+// True when `extra` more bytes fit in `buffer`, after it grows if it must.
+buffer_reserve :: proc(buffer: ^Byte_Buffer, extra: u32, location := #caller_location) -> bool {
+	if #likely(buffer.length + extra <= buffer.capacity) do return true
+	return buffer_grow_at(buffer, extra, location)
+}
+
+// Writes the bytes of `source` at the end of `buffer`.
+buffer_append_bytes :: proc(buffer: #no_alias ^Byte_Buffer, source: #no_alias []u8, location := #caller_location) #no_bounds_check {
+	length := u32(len(source))
+	if length == 0 do return
+	if #unlikely(!buffer_reserve(buffer, length, location)) do return
+	_ = memory.bytes_copy(buffer.data[buffer.length : buffer.length + length], source)
+	buffer.length += length
+}
+
+// Writes `count` zero bytes at the end of `buffer`.
+buffer_append_zeros :: proc(buffer: ^Byte_Buffer, count: u32, location := #caller_location) #no_bounds_check {
+	if count == 0 do return
+	if #unlikely(!buffer_reserve(buffer, count, location)) do return
+	destination := buffer.data[buffer.length : buffer.length + count]
+	i := u32(0)
+	for i + 8 <= count {
+		intrinsics.unaligned_store((^u64)(&destination[i]), 0)
+		i += 8
+	}
+	for i < count {
+		destination[i] = 0
+		i += 1
+	}
+	buffer.length += count
+}
+
+// Writes one byte at the end of `buffer`.
+emit_u8 :: proc(buffer: ^Byte_Buffer, value: u8) #no_bounds_check {
+	length := buffer.length
+	if #unlikely(length >= buffer.capacity) {
+		if !buffer_grow(buffer, 1) do return
+	}
+	buffer.data[length] = value
+	buffer.length = length + 1
+}
+
+// Writes a 16-bit value at the end of `buffer`, in little-endian order, as each value of this module.
+emit_u16 :: proc(buffer: ^Byte_Buffer, value: u16) #no_bounds_check {
+	length := buffer.length
+	if #unlikely(length + 2 > buffer.capacity) {
+		if !buffer_grow(buffer, 2) do return
+	}
+	intrinsics.unaligned_store((^u16)(&buffer.data[length]), value)
+	buffer.length = length + 2
+}
+
+// Writes a 32-bit value at the end of `buffer`.
+emit_u32 :: proc(buffer: ^Byte_Buffer, value: u32) #no_bounds_check {
+	length := buffer.length
+	if #unlikely(length + 4 > buffer.capacity) {
+		if !buffer_grow(buffer, 4) do return
+	}
+	intrinsics.unaligned_store((^u32)(&buffer.data[length]), value)
+	buffer.length = length + 4
+}
+
+// Writes a signed 32-bit value at the end of `buffer`: a displacement or an immediate.
+emit_i32 :: proc(buffer: ^Byte_Buffer, value: i32) #no_bounds_check {
+	length := buffer.length
+	if #unlikely(length + 4 > buffer.capacity) {
+		if !buffer_grow(buffer, 4) do return
+	}
+	intrinsics.unaligned_store((^u32)(&buffer.data[length]), u32(value))
+	buffer.length = length + 4
+}
+
+// Writes a 64-bit value at the end of `buffer`.
+emit_u64 :: proc(buffer: ^Byte_Buffer, value: u64) #no_bounds_check {
+	length := buffer.length
+	if #unlikely(length + 8 > buffer.capacity) {
+		if !buffer_grow(buffer, 8) do return
+	}
+	intrinsics.unaligned_store((^u64)(&buffer.data[length]), value)
+	buffer.length = length + 8
+}
+
+// Writes a 32-bit value at `offset` of `buffer`, over bytes that it already holds.
+patch_u32 :: proc(buffer: ^Byte_Buffer, offset: u32, value: u32) #no_bounds_check {
+	intrinsics.unaligned_store((^u32)(&buffer.data[offset]), value)
+}
+
+// Writes a 64-bit value at `offset` of `buffer`, over bytes that it already holds.
+patch_u64 :: proc(buffer: ^Byte_Buffer, offset: u32, value: u64) #no_bounds_check {
+	intrinsics.unaligned_store((^u64)(&buffer.data[offset]), value)
+}
+
+// Writes the REX prefix of the fields `w`, `r`, `x` and `b`, when one is needed: `w` is the width of 64 bits, and
+// `r`, `x` and `b` are the registers of the ModRM field `reg`, of the SIB index and of the base, of which the prefix
+// keeps the fourth bit.
+emit_rex :: proc(buffer: ^Byte_Buffer, w: bool, r: u8, x: u8, b: u8) #no_bounds_check {
+	rex := REX_BASE
+	if w do rex |= REX_BIT_W
+	if (r & 8) != 0 do rex |= REX_BIT_R
+	if (x & 8) != 0 do rex |= REX_BIT_X
+	if (b & 8) != 0 do rex |= REX_BIT_B
+	if rex != REX_BASE || w {
+		length := buffer.length
+		if #unlikely(length >= buffer.capacity) {
+			if !buffer_grow(buffer, 1) do return
+		}
+		buffer.data[length] = rex
+		buffer.length = length + 1
+	}
+}
+
+// Writes the REX prefix even when it holds no bit: an operand of one byte in `sil`, `dil`, `spl` or `bpl` needs it.
+emit_rex_force :: proc(buffer: ^Byte_Buffer, w: bool, r: u8, x: u8, b: u8) #no_bounds_check {
+	rex := REX_BASE
+	if w do rex |= REX_BIT_W
+	if (r & 8) != 0 do rex |= REX_BIT_R
+	if (x & 8) != 0 do rex |= REX_BIT_X
+	if (b & 8) != 0 do rex |= REX_BIT_B
+	length := buffer.length
+	if #unlikely(length >= buffer.capacity) {
+		if !buffer_grow(buffer, 1) do return
+	}
+	buffer.data[length] = rex
+	buffer.length = length + 1
+}
+
+// Writes the ModRM byte: the mode `mod`, the register or the opcode extension `register`, and the operand `rm`.
+emit_modrm :: proc(buffer: ^Byte_Buffer, mod: u8, register: u8, rm: u8) #no_bounds_check {
+	length := buffer.length
+	if #unlikely(length >= buffer.capacity) {
+		if !buffer_grow(buffer, 1) do return
+	}
+	buffer.data[length] = (mod << 6) | ((register & 7) << 3) | (rm & 7)
+	buffer.length = length + 1
+}
+
+// Emits ModRM + SIB (when needed for RSP/R12) + minimal disp0/disp8/disp32 for `[base + displacement]`.
+emit_memory_operand :: proc(buffer: ^Byte_Buffer, register: u8, base: u8, displacement: i32) #no_bounds_check {
+	length := buffer.length
+	if #unlikely(length + 6 > buffer.capacity) {
+		if !buffer_grow(buffer, 6) do return
+	}
+	if displacement == 0 && (base & 7) != 5 {
+		buffer.data[length] = ((register & 7) << 3) | (base & 7)
+		length += 1
+		if (base & 7) == 4 {
+			buffer.data[length] = SIB_RSP_BASE
+			length += 1
+		}
+		buffer.length = length
+		return
+	}
+	if i64(displacement) >= DISP8_MIN && i64(displacement) <= DISP8_MAX {
+		buffer.data[length] = MODRM_DISP8 | ((register & 7) << 3) | (base & 7)
+		length += 1
+		if (base & 7) == 4 {
+			buffer.data[length] = SIB_RSP_BASE
+			length += 1
+		}
+		buffer.data[length] = u8(i8(displacement))
+		buffer.length = length + 1
+		return
+	}
+	buffer.data[length] = MODRM_DISP32 | ((register & 7) << 3) | (base & 7)
+	length += 1
+	if (base & 7) == 4 {
+		// RSP/R12 requires SIB byte 0x24
+		buffer.data[length] = SIB_RSP_BASE
+		length += 1
+	}
+	intrinsics.unaligned_store((^u32)(&buffer.data[length]), u32(displacement))
+	buffer.length = length + 4
+}
+
+// Emits ModRM + SIB + minimal disp0/disp8/disp32 for `[base + index*(1<<scale_shift) + displacement]`.
+// `index` is no `RSP`: the index field 4 with no REX.X names no index. `R12`, with REX.X, is an index.
+emit_memory_operand_indexed :: proc(buffer: ^Byte_Buffer, register: u8, base: u8, index: u8, scale_shift: u8, displacement: i32) #no_bounds_check {
+	length := buffer.length
+	if #unlikely(length + 6 > buffer.capacity) {
+		if !buffer_grow(buffer, 6) do return
+	}
+	sib := (scale_shift << 6) | ((index & 7) << 3) | (base & 7)
+	if displacement == 0 && (base & 7) != 5 {
+		buffer.data[length] = ((register & 7) << 3) | 4
+		buffer.data[length + 1] = sib
+		buffer.length = length + 2
+		return
+	}
+	if i64(displacement) >= DISP8_MIN && i64(displacement) <= DISP8_MAX {
+		buffer.data[length] = MODRM_DISP8 | ((register & 7) << 3) | 4
+		buffer.data[length + 1] = sib
+		buffer.data[length + 2] = u8(i8(displacement))
+		buffer.length = length + 3
+		return
+	}
+	buffer.data[length] = MODRM_DISP32 | ((register & 7) << 3) | 4
+	buffer.data[length + 1] = sib
+	intrinsics.unaligned_store((^u32)(&buffer.data[length + 2]), u32(displacement))
+	buffer.length = length + 6
+}
+
+// lea destination, [base + index*(1<<scale_shift) + displacement]
+emit_lea_indexed :: proc(buffer: ^Byte_Buffer, destination: u8, base: u8, index: u8, scale_shift: u8, displacement: i32) {
+	emit_rex(buffer, true, destination, index, base)
+	emit_u8(buffer, OPCODE_LEA)
+	emit_memory_operand_indexed(buffer, destination, base, index, scale_shift, displacement)
+}
+
+// Loads 1/2/4/8-byte scalar from `[base + index*(1<<scale_shift) + displacement]` into `destination`.
+emit_load_indexed :: proc(buffer: ^Byte_Buffer, destination: u8, base: u8, index: u8, scale_shift: u8, displacement: i32, size: u32, is_signed: bool) {
+	if size == 8 {
+		emit_rex(buffer, true, destination, index, base)
+		emit_u8(buffer, OPCODE_MOV_R_RM)
+		emit_memory_operand_indexed(buffer, destination, base, index, scale_shift, displacement)
+	} else if size == 4 {
+		if is_signed {
+			emit_rex(buffer, true, destination, index, base)
+			emit_u8(buffer, OPCODE_MOVSXD)
+			emit_memory_operand_indexed(buffer, destination, base, index, scale_shift, displacement)
+		} else {
+			emit_rex(buffer, false, destination, index, base)
+			emit_u8(buffer, OPCODE_MOV_R_RM)
+			emit_memory_operand_indexed(buffer, destination, base, index, scale_shift, displacement)
+		}
+	} else if size == 2 {
+		if is_signed {
+			emit_rex(buffer, true, destination, index, base)
+			emit_u8(buffer, OPCODE_ESCAPE)
+			emit_u8(buffer, OPCODE_0F_MOVSX16)
+			emit_memory_operand_indexed(buffer, destination, base, index, scale_shift, displacement)
+		} else {
+			emit_rex(buffer, false, destination, index, base)
+			emit_u8(buffer, OPCODE_ESCAPE)
+			emit_u8(buffer, OPCODE_0F_MOVZX16)
+			emit_memory_operand_indexed(buffer, destination, base, index, scale_shift, displacement)
+		}
+	} else {
+		if is_signed {
+			emit_rex(buffer, true, destination, index, base)
+			emit_u8(buffer, OPCODE_ESCAPE)
+			emit_u8(buffer, OPCODE_0F_MOVSX8)
+			emit_memory_operand_indexed(buffer, destination, base, index, scale_shift, displacement)
+		} else {
+			emit_rex(buffer, false, destination, index, base)
+			emit_u8(buffer, OPCODE_ESCAPE)
+			emit_u8(buffer, OPCODE_0F_MOVZX8)
+			emit_memory_operand_indexed(buffer, destination, base, index, scale_shift, displacement)
+		}
+	}
+}
+
+// Stores 1/2/4/8-byte scalar from `source` into `[base + index*(1<<scale_shift) + displacement]`.
+emit_store_indexed :: proc(buffer: ^Byte_Buffer, base: u8, index: u8, scale_shift: u8, displacement: i32, source: u8, size: u32) {
+	if size == 8 {
+		emit_rex(buffer, true, source, index, base)
+		emit_u8(buffer, OPCODE_MOV_RM_R)
+		emit_memory_operand_indexed(buffer, source, base, index, scale_shift, displacement)
+	} else if size == 4 {
+		emit_rex(buffer, false, source, index, base)
+		emit_u8(buffer, OPCODE_MOV_RM_R)
+		emit_memory_operand_indexed(buffer, source, base, index, scale_shift, displacement)
+	} else if size == 2 {
+		emit_u8(buffer, PREFIX_OPERAND_SIZE)
+		emit_rex(buffer, false, source, index, base)
+		emit_u8(buffer, OPCODE_MOV_RM_R)
+		emit_memory_operand_indexed(buffer, source, base, index, scale_shift, displacement)
+	} else {
+		if source >= 4 || (base & 8) != 0 || (index & 8) != 0 {
+			emit_rex_force(buffer, false, source, index, base)
+		}
+		emit_u8(buffer, OPCODE_MOV_RM8_R8)
+		emit_memory_operand_indexed(buffer, source, base, index, scale_shift, displacement)
+	}
+}
+
+// push register
+emit_push :: proc(buffer: ^Byte_Buffer, register: u8) {
+	if (register & 8) != 0 do emit_u8(buffer, REX_B)
+	emit_u8(buffer, OPCODE_PUSH_R + (register & 7))
+}
+
+// pop register
+emit_pop :: proc(buffer: ^Byte_Buffer, register: u8) {
+	if (register & 8) != 0 do emit_u8(buffer, REX_B)
+	emit_u8(buffer, OPCODE_POP_R + (register & 7))
+}
+
+// mov destination, source (64-bit)
+emit_mov :: proc(buffer: ^Byte_Buffer, destination: u8, source: u8) {
+	if destination == source do return
+	emit_rex(buffer, true, source, 0, destination)
+	emit_u8(buffer, OPCODE_MOV_RM_R)
+	emit_modrm(buffer, 3, source, destination)
+}
+
+// mov destination, imm64 (using compact xor r32,r32 / mov r32,imm32 when possible)
+emit_mov_immediate :: proc(buffer: ^Byte_Buffer, destination: u8, immediate: u64) {
+	if immediate == 0 {
+		// xor r32, r32 (clears upper 32 bits)
+		emit_rex(buffer, false, destination, 0, destination)
+		emit_u8(buffer, ALU_XOR)
+		emit_modrm(buffer, 3, destination, destination)
+		return
+	}
+	if immediate <= u64(0xFFFF_FFFF) {
+		// mov r32, imm32 (zero-extends to 64 bits; 5-6 bytes instead of 10)
+		emit_rex(buffer, false, 0, 0, destination)
+		emit_u8(buffer, OPCODE_MOV_R_IMM + (destination & 7))
+		emit_u32(buffer, u32(immediate))
+		return
+	}
+	emit_rex(buffer, true, 0, 0, destination)
+	emit_u8(buffer, OPCODE_MOV_R_IMM + (destination & 7))
+	emit_u64(buffer, immediate)
+}
+
+// Always emits 10-byte `movabs destination, imm64` (patchable address placeholder).
+emit_movabs :: proc(buffer: ^Byte_Buffer, destination: u8, immediate: u64) -> u32 {
+	emit_rex(buffer, true, 0, 0, destination)
+	emit_u8(buffer, OPCODE_MOV_R_IMM + (destination & 7))
+	patch_at := buffer.length
+	emit_u64(buffer, immediate)
+	return patch_at
+}
+
+// Emits 7-byte position-independent `lea destination, [rip + disp32]` returning patch offset of disp32.
+emit_lea_rip :: proc(buffer: ^Byte_Buffer, destination: u8) -> u32 {
+	emit_rex(buffer, true, destination, 0, 0)
+	emit_u8(buffer, OPCODE_LEA)
+	emit_modrm(buffer, 0, destination, 5)
+	patch_at := buffer.length
+	emit_i32(buffer, 0)
+	return patch_at
+}
+
+// lea destination, [base + displacement]
+emit_lea :: proc(buffer: ^Byte_Buffer, destination: u8, base: u8, displacement: i32) {
+	emit_rex(buffer, true, destination, 0, base)
+	emit_u8(buffer, OPCODE_LEA)
+	emit_memory_operand(buffer, destination, base, displacement)
+}
+
+// Loads 1/2/4/8-byte scalar from `[base + displacement]` into `destination`, zero- or sign-extending to 64 bits.
+emit_load :: proc(buffer: ^Byte_Buffer, destination: u8, base: u8, displacement: i32, size: u32, is_signed: bool) {
+	if size == 8 {
+		emit_rex(buffer, true, destination, 0, base)
+		emit_u8(buffer, OPCODE_MOV_R_RM)
+		emit_memory_operand(buffer, destination, base, displacement)
+	} else if size == 4 {
+		if is_signed {
+			// movsxd destination, dword ptr [base + displacement]
+			emit_rex(buffer, true, destination, 0, base)
+			emit_u8(buffer, OPCODE_MOVSXD)
+			emit_memory_operand(buffer, destination, base, displacement)
+		} else {
+			// mov dst32, dword ptr [base + displacement] (zero-extends to 64 bits)
+			emit_rex(buffer, false, destination, 0, base)
+			emit_u8(buffer, OPCODE_MOV_R_RM)
+			emit_memory_operand(buffer, destination, base, displacement)
+		}
+	} else if size == 2 {
+		if is_signed {
+			// movsx r64, word ptr [base + displacement]
+			emit_rex(buffer, true, destination, 0, base)
+			emit_u8(buffer, OPCODE_ESCAPE)
+			emit_u8(buffer, OPCODE_0F_MOVSX16)
+			emit_memory_operand(buffer, destination, base, displacement)
+		} else {
+			// movzx r32, word ptr [base + displacement]
+			emit_rex(buffer, false, destination, 0, base)
+			emit_u8(buffer, OPCODE_ESCAPE)
+			emit_u8(buffer, OPCODE_0F_MOVZX16)
+			emit_memory_operand(buffer, destination, base, displacement)
+		}
+	} else {
+		if is_signed {
+			// movsx r64, byte ptr [base + displacement]
+			emit_rex(buffer, true, destination, 0, base)
+			emit_u8(buffer, OPCODE_ESCAPE)
+			emit_u8(buffer, OPCODE_0F_MOVSX8)
+			emit_memory_operand(buffer, destination, base, displacement)
+		} else {
+			// movzx r32, byte ptr [base + displacement]
+			emit_rex(buffer, false, destination, 0, base)
+			emit_u8(buffer, OPCODE_ESCAPE)
+			emit_u8(buffer, OPCODE_0F_MOVZX8)
+			emit_memory_operand(buffer, destination, base, displacement)
+		}
+	}
+}
+
+// Stores 1/2/4/8-byte scalar from `source` into `[base + displacement]`.
+emit_store :: proc(buffer: ^Byte_Buffer, base: u8, displacement: i32, source: u8, size: u32) {
+	if size == 8 {
+		emit_rex(buffer, true, source, 0, base)
+		emit_u8(buffer, OPCODE_MOV_RM_R)
+		emit_memory_operand(buffer, source, base, displacement)
+	} else if size == 4 {
+		emit_rex(buffer, false, source, 0, base)
+		emit_u8(buffer, OPCODE_MOV_RM_R)
+		emit_memory_operand(buffer, source, base, displacement)
+	} else if size == 2 {
+		emit_u8(buffer, PREFIX_OPERAND_SIZE)
+		emit_rex(buffer, false, source, 0, base)
+		emit_u8(buffer, OPCODE_MOV_RM_R)
+		emit_memory_operand(buffer, source, base, displacement)
+	} else {
+		// Byte store needs REX when source is SPL/BPL/SIL/DIL or R8..R15.
+		if source >= 4 || (base & 8) != 0 {
+			emit_rex_force(buffer, false, source, 0, base)
+		}
+		emit_u8(buffer, OPCODE_MOV_RM8_R8)
+		emit_memory_operand(buffer, source, base, displacement)
+	}
+}
+
+// Truncates / sign-extends `register` to `size` bytes (1, 2, 4, or 8).
+emit_extend :: proc(buffer: ^Byte_Buffer, register: u8, size: u32, is_signed: bool) {
+	if size == 8 do return
+	if size == 4 {
+		if is_signed {
+			emit_rex(buffer, true, register, 0, register)
+			emit_u8(buffer, OPCODE_MOVSXD)
+			emit_modrm(buffer, 3, register, register)
+		} else {
+			emit_rex(buffer, false, register, 0, register)
+			emit_u8(buffer, OPCODE_MOV_RM_R)
+			emit_modrm(buffer, 3, register, register)
+		}
+	} else if size == 2 {
+		emit_rex(buffer, true, register, 0, register)
+		emit_u8(buffer, OPCODE_ESCAPE)
+		emit_u8(buffer, OPCODE_0F_MOVSX16 if is_signed else OPCODE_0F_MOVZX16)
+		emit_modrm(buffer, 3, register, register)
+	} else {
+		emit_rex_force(buffer, true, register, 0, register)
+		emit_u8(buffer, OPCODE_ESCAPE)
+		emit_u8(buffer, OPCODE_0F_MOVSX8 if is_signed else OPCODE_0F_MOVZX8)
+		emit_modrm(buffer, 3, register, register)
+	}
+}
+
+// add destination, imm32 (64-bit; compact imm8 form when -128 <= immediate <= 127)
+emit_add_immediate :: proc(buffer: ^Byte_Buffer, destination: u8, immediate: i32) {
+	if immediate == 0 do return
+	emit_rex(buffer, true, 0, 0, destination)
+	if i64(immediate) >= DISP8_MIN && i64(immediate) <= DISP8_MAX {
+		emit_u8(buffer, OPCODE_ALU_IMM8)
+		emit_modrm(buffer, 3, ALU_EXTENSION_ADD, destination)
+		emit_u8(buffer, u8(i8(immediate)))
+		return
+	}
+	emit_u8(buffer, OPCODE_ALU_IMM32)
+	emit_modrm(buffer, 3, ALU_EXTENSION_ADD, destination)
+	emit_i32(buffer, immediate)
+}
+
+// sub destination, imm32 (64-bit; compact imm8 form when -128 <= immediate <= 127)
+emit_sub_immediate :: proc(buffer: ^Byte_Buffer, destination: u8, immediate: i32) {
+	if immediate == 0 do return
+	emit_rex(buffer, true, 0, 0, destination)
+	if i64(immediate) >= DISP8_MIN && i64(immediate) <= DISP8_MAX {
+		emit_u8(buffer, OPCODE_ALU_IMM8)
+		emit_modrm(buffer, 3, ALU_EXTENSION_SUB, destination)
+		emit_u8(buffer, u8(i8(immediate)))
+		return
+	}
+	emit_u8(buffer, OPCODE_ALU_IMM32)
+	emit_modrm(buffer, 3, ALU_EXTENSION_SUB, destination)
+	emit_i32(buffer, immediate)
+}
+
+// Immediate 64-bit ALU register, imm32: extension 0=add, 1=or, 4=and, 5=sub, 6=xor, 7=cmp.
+emit_alu_immediate :: proc(buffer: ^Byte_Buffer, extension: u8, destination: u8, immediate: i32) {
+	emit_rex(buffer, true, 0, 0, destination)
+	if i64(immediate) >= DISP8_MIN && i64(immediate) <= DISP8_MAX {
+		emit_u8(buffer, OPCODE_ALU_IMM8)
+		emit_modrm(buffer, 3, extension, destination)
+		emit_u8(buffer, u8(i8(immediate)))
+		return
+	}
+	emit_u8(buffer, OPCODE_ALU_IMM32)
+	emit_modrm(buffer, 3, extension, destination)
+	emit_i32(buffer, immediate)
+}
+
+// Binary ALU register, register: opcode 0x01 add, 0x29 sub, 0x21 and, 0x09 or, 0x31 xor, 0x39 cmp
+emit_alu :: proc(buffer: ^Byte_Buffer, opcode: u8, destination: u8, source: u8) {
+	emit_rex(buffer, true, source, 0, destination)
+	emit_u8(buffer, opcode)
+	emit_modrm(buffer, 3, source, destination)
+}
+
+// imul destination, source (64-bit)
+emit_imul :: proc(buffer: ^Byte_Buffer, destination: u8, source: u8) {
+	emit_rex(buffer, true, destination, 0, source)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_IMUL_R_RM)
+	emit_modrm(buffer, 3, destination, source)
+}
+
+// imul destination, source, imm32 (64-bit)
+// imul destination32, source32, immediate (32-bit): the product of 32 bits, which clears the high half.
+emit_imul32_immediate :: proc(buffer: ^Byte_Buffer, destination: u8, source: u8, immediate: i32) {
+	emit_rex(buffer, false, destination, 0, source)
+	emit_u8(buffer, OPCODE_IMUL_IMM32)
+	emit_modrm(buffer, 3, destination, source)
+	emit_i32(buffer, immediate)
+}
+
+emit_imul_immediate :: proc(buffer: ^Byte_Buffer, destination: u8, source: u8, immediate: i32) {
+	emit_rex(buffer, true, destination, 0, source)
+	emit_u8(buffer, OPCODE_IMUL_IMM32)
+	emit_modrm(buffer, 3, destination, source)
+	emit_i32(buffer, immediate)
+}
+
+// mul register (unsigned 64x64 -> 128-bit RDX:RAX = RAX * register)
+emit_mul :: proc(buffer: ^Byte_Buffer, register: u8) {
+	emit_rex(buffer, true, 0, 0, register)
+	emit_u8(buffer, OPCODE_GROUP3_64)
+	emit_modrm(buffer, 3, 4, register)
+}
+
+// cqo; idiv divisor (signed 64-bit: rax=quot, rdx=rem)
+emit_idiv :: proc(buffer: ^Byte_Buffer, divisor: u8) {
+	emit_u8(buffer, REX_W)
+	emit_u8(buffer, OPCODE_CQO) // cqo
+	emit_rex(buffer, true, 0, 0, divisor)
+	emit_u8(buffer, OPCODE_GROUP3_64)
+	emit_modrm(buffer, 3, 7, divisor)
+}
+
+// xor edx, edx; div divisor (unsigned 64-bit: rax=quot, rdx=rem)
+emit_div :: proc(buffer: ^Byte_Buffer, divisor: u8) {
+	emit_u8(buffer, ALU_XOR)
+	emit_u8(buffer, MODRM_REGISTER | (RDX << 3) | RDX) // xor edx, edx
+	emit_rex(buffer, true, 0, 0, divisor)
+	emit_u8(buffer, OPCODE_GROUP3_64)
+	emit_modrm(buffer, 3, 6, divisor)
+}
+
+// neg register (64-bit)
+emit_neg :: proc(buffer: ^Byte_Buffer, register: u8) {
+	emit_rex(buffer, true, 0, 0, register)
+	emit_u8(buffer, OPCODE_GROUP3_64)
+	emit_modrm(buffer, 3, 3, register)
+}
+
+// not register (64-bit)
+emit_not :: proc(buffer: ^Byte_Buffer, register: u8) {
+	emit_rex(buffer, true, 0, 0, register)
+	emit_u8(buffer, OPCODE_GROUP3_64)
+	emit_modrm(buffer, 3, 2, register)
+}
+
+// Shift `register` by `cl`: extension 4 = shl, 5 = shr, 7 = sar.
+emit_shift_cl :: proc(buffer: ^Byte_Buffer, extension: u8, register: u8) {
+	emit_rex(buffer, true, 0, 0, register)
+	emit_u8(buffer, OPCODE_SHIFT_CL)
+	emit_modrm(buffer, 3, extension, register)
+}
+
+// Shift `register` by immediate byte: extension 4 = shl, 5 = shr, 7 = sar.
+emit_shift_immediate :: proc(buffer: ^Byte_Buffer, extension: u8, register: u8, count: u8) {
+	if count == 0 do return
+	emit_rex(buffer, true, 0, 0, register)
+	emit_u8(buffer, OPCODE_SHIFT_IMM8)
+	emit_modrm(buffer, 3, extension, register)
+	emit_u8(buffer, count)
+}
+
+// Rotate `register` by immediate byte: extension 0 = rol, 1 = ror (`is_64` selects 64-bit vs 32-bit).
+emit_rotate_immediate :: proc(buffer: ^Byte_Buffer, extension: u8, register: u8, count: u8, is_64: bool) {
+	if count == 0 do return
+	emit_rex(buffer, is_64, 0, 0, register)
+	emit_u8(buffer, OPCODE_SHIFT_IMM8)
+	emit_modrm(buffer, 3, extension, register)
+	emit_u8(buffer, count)
+}
+
+// Rotate `register` by `cl`: extension 0 = rol, 1 = ror (`is_64` selects 64-bit vs 32-bit).
+emit_rotate_cl :: proc(buffer: ^Byte_Buffer, extension: u8, register: u8, is_64: bool) {
+	emit_rex(buffer, is_64, 0, 0, register)
+	emit_u8(buffer, OPCODE_SHIFT_CL)
+	emit_modrm(buffer, 3, extension, register)
+}
+
+// Memory-operand 64-bit ALU: opcode 0x03 add, 0x2B sub, 0x23 and, 0x0B or, 0x33 xor, 0x3B cmp.
+emit_alu_memory :: proc(buffer: ^Byte_Buffer, opcode: u8, destination: u8, base: u8, displacement: i32) {
+	emit_rex(buffer, true, destination, 0, base)
+	emit_u8(buffer, opcode)
+	emit_memory_operand(buffer, destination, base, displacement)
+}
+
+// Writes the prefixes and the opcode of an operation on `size` bytes of memory at `[base + index * (1 << scale_shift) +
+// displacement]` (`index` is `NO_REGISTER` for none), then the ModRM byte with `register` in its field `reg` and
+// the rest of the operand. `opcode` is the form of 2, 4 and 8 bytes; `opcode_byte` the form of one byte, whose
+// register 4 to 7 is `spl` to `dil` with a REX prefix.
+@(private = "file")
+emit_sized_memory_operation :: proc(buffer: ^Byte_Buffer, opcode: u8, opcode_byte: u8, register: u8, byte_register: bool, base: u8, index: u8, scale_shift: u8, displacement: i32, size: u32) {
+	if size == 2 do emit_u8(buffer, PREFIX_OPERAND_SIZE)
+	index_field := index if index != NO_REGISTER else u8(0)
+	if size == 1 && byte_register && register >= 4 {
+		emit_rex_force(buffer, false, register, index_field, base)
+	} else {
+		emit_rex(buffer, size == 8, register, index_field, base)
+	}
+	emit_u8(buffer, opcode_byte if size == 1 else opcode)
+	if index == NO_REGISTER {
+		emit_memory_operand(buffer, register, base, displacement)
+	} else {
+		emit_memory_operand_indexed(buffer, register, base, index, scale_shift, displacement)
+	}
+}
+
+// `op register, [memory]` on `size` bytes (1, 2, 4 or 8): `opcode` is the form `r, r/m` of 4 and 8 bytes
+// (`ALU_RM_ADD`, `ALU_RM_CMP`), whose form of one byte is `opcode - 1`. `index` is `NO_REGISTER` for none.
+emit_alu_register_memory :: proc(buffer: ^Byte_Buffer, opcode: u8, register: u8, base: u8, index: u8, scale_shift: u8, displacement: i32, size: u32) {
+	emit_sized_memory_operation(buffer, opcode, opcode - 1, register, true, base, index, scale_shift, displacement, size)
+}
+
+// `op [memory], register` on `size` bytes (1, 2, 4 or 8): `opcode` is the form `r/m, r` of 4 and 8 bytes
+// (`ALU_ADD`, `ALU_CMP`), whose form of one byte is `opcode - 1`. `index` is `NO_REGISTER` for none.
+emit_alu_memory_register :: proc(buffer: ^Byte_Buffer, opcode: u8, base: u8, index: u8, scale_shift: u8, displacement: i32, register: u8, size: u32) {
+	emit_sized_memory_operation(buffer, opcode, opcode - 1, register, true, base, index, scale_shift, displacement, size)
+}
+
+// `op [memory], immediate` on `size` bytes (1, 2, 4 or 8), the operation of the opcode extension `extension`
+// (`ALU_EXTENSION_CMP`): one byte of immediate when it fits a signed byte, else the size of the operand, 4 bytes at
+// most, which 8 bytes sign-extend. `immediate` holds the bits of the operand. `index` is `NO_REGISTER` for none.
+emit_alu_memory_immediate :: proc(buffer: ^Byte_Buffer, extension: u8, base: u8, index: u8, scale_shift: u8, displacement: i32, size: u32, immediate: i32) {
+	short := size > 1 && i64(immediate) >= DISP8_MIN && i64(immediate) <= DISP8_MAX
+	opcode := OPCODE_ALU_IMM8 if short else OPCODE_ALU_IMM32
+	emit_sized_memory_operation(buffer, opcode, OPCODE_ALU_RM8_IMM8, extension, false, base, index, scale_shift, displacement, size)
+	switch {
+	case size == 1 || short: emit_u8(buffer, u8(immediate))
+	case size == 2:          emit_u16(buffer, u16(immediate))
+	case:                    emit_i32(buffer, immediate)
+	}
+}
+
+// movq destination_xmm, source_gpr: a general register into the low 64 bits of a vector register.
+emit_movq_xmm_gpr :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, source_gpr: u8) {
+	emit_u8(buffer, PREFIX_OPERAND_SIZE)
+	emit_rex(buffer, true, destination_xmm, 0, source_gpr)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_MOVD_LOAD)
+	emit_modrm(buffer, 3, destination_xmm, source_gpr)
+}
+
+// movq destination_gpr, source_xmm: the low 64 bits of a vector register into a general register.
+emit_movq_gpr_xmm :: proc(buffer: ^Byte_Buffer, destination_gpr: u8, source_xmm: u8) {
+	emit_u8(buffer, PREFIX_OPERAND_SIZE)
+	emit_rex(buffer, true, source_xmm, 0, destination_gpr)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_MOVD_STORE)
+	emit_modrm(buffer, 3, source_xmm, destination_gpr)
+}
+
+// movd destination_xmm, source_gpr: the low 32 bits of a general register into a vector register.
+emit_movd_xmm_gpr :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, source_gpr: u8) {
+	emit_u8(buffer, PREFIX_OPERAND_SIZE)
+	emit_rex(buffer, false, destination_xmm, 0, source_gpr)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_MOVD_LOAD)
+	emit_modrm(buffer, 3, destination_xmm, source_gpr)
+}
+
+// movd destination_gpr, source_xmm: the low 32 bits of a vector register into a general register.
+emit_movd_gpr_xmm :: proc(buffer: ^Byte_Buffer, destination_gpr: u8, source_xmm: u8) {
+	emit_u8(buffer, PREFIX_OPERAND_SIZE)
+	emit_rex(buffer, false, source_xmm, 0, destination_gpr)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_MOVD_STORE)
+	emit_modrm(buffer, 3, source_xmm, destination_gpr)
+}
+
+// SSE2 scalar binary op: opcode 0x58 add, 0x5C sub, 0x59 mul, 0x5E div, 0x51 sqrt, 0x5D min, 0x5F max.
+emit_sse_scalar :: proc(buffer: ^Byte_Buffer, is_f64: bool, opcode: u8, destination_xmm: u8, source_xmm: u8) {
+	emit_u8(buffer, PREFIX_REPNE if is_f64 else PREFIX_REPE)
+	emit_rex(buffer, false, destination_xmm, 0, source_xmm)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, opcode)
+	emit_modrm(buffer, 3, destination_xmm, source_xmm)
+}
+
+// movaps destination_xmm, source_xmm (full-register XMM copy with zero partial-register dependency).
+emit_movaps :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, source_xmm: u8) {
+	if destination_xmm == source_xmm do return
+	emit_rex(buffer, false, destination_xmm, 0, source_xmm)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_MOVAPS)
+	emit_modrm(buffer, 3, destination_xmm, source_xmm)
+}
+
+// xorps destination_xmm, source_xmm (idiomatic zeroing when destination_xmm == source_xmm).
+emit_xorps :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, source_xmm: u8) {
+	emit_rex(buffer, false, destination_xmm, 0, source_xmm)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_XORPS)
+	emit_modrm(buffer, 3, destination_xmm, source_xmm)
+}
+
+// movsd/movss destination_xmm, [base + displacement]
+emit_scalar_float_load :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, base: u8, displacement: i32, is_f64: bool) {
+	emit_u8(buffer, PREFIX_REPNE if is_f64 else PREFIX_REPE)
+	emit_rex(buffer, false, destination_xmm, 0, base)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_MOV_LOAD)
+	emit_memory_operand(buffer, destination_xmm, base, displacement)
+}
+
+// movsd/movss [base + displacement], source_xmm
+emit_scalar_float_store :: proc(buffer: ^Byte_Buffer, base: u8, displacement: i32, source_xmm: u8, is_f64: bool) {
+	emit_u8(buffer, PREFIX_REPNE if is_f64 else PREFIX_REPE)
+	emit_rex(buffer, false, source_xmm, 0, base)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_MOV_STORE)
+	emit_memory_operand(buffer, source_xmm, base, displacement)
+}
+
+// movsd/movss destination_xmm, [base + index*(1<<scale) + displacement]
+emit_scalar_float_load_indexed :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, base: u8, index: u8, scale_shift: u8, displacement: i32, is_f64: bool) {
+	emit_u8(buffer, PREFIX_REPNE if is_f64 else PREFIX_REPE)
+	emit_rex(buffer, false, destination_xmm, index, base)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_MOV_LOAD)
+	emit_memory_operand_indexed(buffer, destination_xmm, base, index, scale_shift, displacement)
+}
+
+// movsd/movss [base + index*(1<<scale) + displacement], source_xmm
+emit_scalar_float_store_indexed :: proc(buffer: ^Byte_Buffer, base: u8, index: u8, scale_shift: u8, displacement: i32, source_xmm: u8, is_f64: bool) {
+	emit_u8(buffer, PREFIX_REPNE if is_f64 else PREFIX_REPE)
+	emit_rex(buffer, false, source_xmm, index, base)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_MOV_STORE)
+	emit_memory_operand_indexed(buffer, source_xmm, base, index, scale_shift, displacement)
+}
+
+// 128-bit SSE2 SIB vector load: movdqu destination_xmm, [base + index*(1<<scale) + displacement]
+emit_movdqu_load_indexed :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, base: u8, index: u8, scale_shift: u8, displacement: i32) {
+	emit_u8(buffer, PREFIX_REPE)
+	emit_rex(buffer, false, destination_xmm, index, base)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_MOVDQU_LOAD)
+	emit_memory_operand_indexed(buffer, destination_xmm, base, index, scale_shift, displacement)
+}
+
+// 128-bit SSE2 SIB vector store: movdqu [base + index*(1<<scale) + displacement], source_xmm
+emit_movdqu_store_indexed :: proc(buffer: ^Byte_Buffer, base: u8, index: u8, scale_shift: u8, displacement: i32, source_xmm: u8) {
+	emit_u8(buffer, PREFIX_REPE)
+	emit_rex(buffer, false, source_xmm, index, base)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_MOVDQU_STORE)
+	emit_memory_operand_indexed(buffer, source_xmm, base, index, scale_shift, displacement)
+}
+
+// ucomisd / ucomiss left_xmm, right_xmm
+emit_ucomis :: proc(buffer: ^Byte_Buffer, is_f64: bool, left_xmm: u8, right_xmm: u8) {
+	if is_f64 do emit_u8(buffer, PREFIX_OPERAND_SIZE)
+	emit_rex(buffer, false, left_xmm, 0, right_xmm)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_UCOMIS)
+	emit_modrm(buffer, 3, left_xmm, right_xmm)
+}
+
+// cvtsi2sd / cvtsi2ss destination_xmm, source_gpr (64-bit signed integer to float)
+emit_convert_integer_to_float :: proc(buffer: ^Byte_Buffer, is_f64: bool, destination_xmm: u8, source_gpr: u8) {
+	emit_u8(buffer, PREFIX_REPNE if is_f64 else PREFIX_REPE)
+	emit_rex(buffer, true, destination_xmm, 0, source_gpr)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_CVTSI2S)
+	emit_modrm(buffer, 3, destination_xmm, source_gpr)
+}
+
+// cvttsd2si / cvttss2si destination_gpr, source_xmm (float truncating to 64-bit signed integer)
+emit_convert_float_to_integer :: proc(buffer: ^Byte_Buffer, is_f64: bool, destination_gpr: u8, source_xmm: u8) {
+	emit_u8(buffer, PREFIX_REPNE if is_f64 else PREFIX_REPE)
+	emit_rex(buffer, true, destination_gpr, 0, source_xmm)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_CVTTS2SI)
+	emit_modrm(buffer, 3, destination_gpr, source_xmm)
+}
+
+// cvtsd2ss destination_xmm, source_xmm
+emit_cvtsd2ss :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, source_xmm: u8) {
+	emit_u8(buffer, PREFIX_REPNE)
+	emit_rex(buffer, false, destination_xmm, 0, source_xmm)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_CVTS2S)
+	emit_modrm(buffer, 3, destination_xmm, source_xmm)
+}
+
+// cvtss2sd destination_xmm, source_xmm
+emit_cvtss2sd :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, source_xmm: u8) {
+	emit_u8(buffer, PREFIX_REPE)
+	emit_rex(buffer, false, destination_xmm, 0, source_xmm)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_CVTS2S)
+	emit_modrm(buffer, 3, destination_xmm, source_xmm)
+}
+
+// 128-bit SSE2 vector load: movdqu destination_xmm, [base + disp32]
+emit_movdqu_load :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, base: u8, displacement: i32) {
+	emit_u8(buffer, PREFIX_REPE)
+	emit_rex(buffer, false, destination_xmm, 0, base)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_MOVDQU_LOAD)
+	emit_memory_operand(buffer, destination_xmm, base, displacement)
+}
+
+// 128-bit SSE2 vector store: movdqu [base + disp32], source_xmm
+emit_movdqu_store :: proc(buffer: ^Byte_Buffer, base: u8, displacement: i32, source_xmm: u8) {
+	emit_u8(buffer, PREFIX_REPE)
+	emit_rex(buffer, false, source_xmm, 0, base)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_MOVDQU_STORE)
+	emit_memory_operand(buffer, source_xmm, base, displacement)
+}
+
+// 128-bit SSE2 register move: movdqa destination_xmm, source_xmm
+emit_movdqa :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, source_xmm: u8) {
+	if destination_xmm == source_xmm do return
+	emit_u8(buffer, PREFIX_OPERAND_SIZE)
+	emit_rex(buffer, false, destination_xmm, 0, source_xmm)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_MOVDQU_LOAD)
+	emit_modrm(buffer, 3, destination_xmm, source_xmm)
+}
+
+// 128-bit SSE2 packed binary instruction (`66 0F <opcode> destination, source`).
+emit_sse2_packed :: proc(buffer: ^Byte_Buffer, opcode: u8, destination_xmm: u8, source_xmm: u8) {
+	emit_u8(buffer, PREFIX_OPERAND_SIZE)
+	emit_rex(buffer, false, destination_xmm, 0, source_xmm)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, opcode)
+	emit_modrm(buffer, 3, destination_xmm, source_xmm)
+}
+
+// 128-bit SSE packed f32 binary instruction (`0F <opcode> destination, source`).
+emit_sse_packed_single :: proc(buffer: ^Byte_Buffer, opcode: u8, destination_xmm: u8, source_xmm: u8) {
+	emit_rex(buffer, false, destination_xmm, 0, source_xmm)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, opcode)
+	emit_modrm(buffer, 3, destination_xmm, source_xmm)
+}
+
+// 128-bit SSE2 shuffle: pshufd destination_xmm, source_xmm, imm8
+emit_pshufd :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, source_xmm: u8, immediate: u8) {
+	emit_u8(buffer, PREFIX_OPERAND_SIZE)
+	emit_rex(buffer, false, destination_xmm, 0, source_xmm)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_PSHUFD)
+	emit_modrm(buffer, 3, destination_xmm, source_xmm)
+	emit_u8(buffer, immediate)
+}
+
+// bsf destination, source (64-bit)
+emit_bsf :: proc(buffer: ^Byte_Buffer, destination: u8, source: u8) {
+	emit_rex(buffer, true, destination, 0, source)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_BSF)
+	emit_modrm(buffer, 3, destination, source)
+}
+
+// bsr destination, source (64-bit)
+emit_bsr :: proc(buffer: ^Byte_Buffer, destination: u8, source: u8) {
+	emit_rex(buffer, true, destination, 0, source)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_BSR)
+	emit_modrm(buffer, 3, destination, source)
+}
+
+// ============================================================================
+// x86-64-v3 Encoders: VEX (AVX/AVX2), FMA3, POPCNT/LZCNT/TZCNT, BMI1/BMI2
+// ============================================================================
+
+// The opcode maps of a VEX prefix (its field `mmmmm`): the maps of the escapes `0F`, `0F 38` and `0F 3A`.
+VEX_MAP_0F   :: u8(1)
+VEX_MAP_0F38 :: u8(2) // the map of the escape `0F 38`
+VEX_MAP_0F3A :: u8(3) // the map of the escape `0F 3A`
+
+// The implied prefixes of a VEX prefix (its field `pp`): none, `0x66`, `0xF3` and `0xF2`.
+VEX_PP_NONE :: u8(0)
+VEX_PP_66   :: u8(1) // the implied prefix `0x66`
+VEX_PP_F3   :: u8(2) // the implied prefix `0xF3`
+VEX_PP_F2   :: u8(3) // the implied prefix `0xF2`
+
+// Emits a minimal 2-byte (C5) or 3-byte (C4) x86-64 VEX prefix.
+emit_vex :: proc(buffer: ^Byte_Buffer, mmmmm: u8, w: bool, l: bool, pp: u8, register: u8, index: u8, rm: u8, vvvv: u8) #no_bounds_check {
+	r_inv := VEX_R_INVERTED if (register & 8) == 0 else u8(0)
+	x_inv := VEX_X_INVERTED if (index & 8) == 0 else u8(0)
+	b_inv := VEX_B_INVERTED if (rm & 8) == 0 else u8(0)
+	v_inv := ((~vvvv) & 0x0F) << 3
+	l_bit := VEX_L_256 if l else u8(0)
+	if mmmmm == VEX_MAP_0F && !w && x_inv != 0 && b_inv != 0 {
+		emit_u8(buffer, VEX2)
+		emit_u8(buffer, r_inv | v_inv | l_bit | (pp & 3))
+		return
+	}
+	w_bit := VEX_W_BIT if w else u8(0)
+	emit_u8(buffer, VEX3)
+	emit_u8(buffer, r_inv | x_inv | b_inv | (mmmmm & 0x1F))
+	emit_u8(buffer, w_bit | v_inv | l_bit | (pp & 3))
+}
+
+// vzeroupper (C5 F8 77) — clears upper 128 bits of YMM0..YMM15 to prevent AVX-SSE transition stalls.
+emit_vzeroupper :: proc(buffer: ^Byte_Buffer) {
+	emit_u8(buffer, VEX2)
+	emit_u8(buffer, VEX_ZEROUPPER_BYTE1)
+	emit_u8(buffer, VEX_OPCODE_VZEROUPPER)
+}
+
+// vmovdqu destination, [base + displacement] (128-bit or 256-bit)
+emit_vmovdqu_load :: proc(buffer: ^Byte_Buffer, destination_register: u8, base: u8, displacement: i32, is_256: bool) {
+	emit_vex(buffer, VEX_MAP_0F, false, is_256, VEX_PP_F3, destination_register, 0, base, 0)
+	emit_u8(buffer, SSE_MOVDQU_LOAD)
+	emit_memory_operand(buffer, destination_register, base, displacement)
+}
+
+// vmovdqu [base + displacement], source (128-bit or 256-bit)
+emit_vmovdqu_store :: proc(buffer: ^Byte_Buffer, base: u8, displacement: i32, source_register: u8, is_256: bool) {
+	emit_vex(buffer, VEX_MAP_0F, false, is_256, VEX_PP_F3, source_register, 0, base, 0)
+	emit_u8(buffer, SSE_MOVDQU_STORE)
+	emit_memory_operand(buffer, source_register, base, displacement)
+}
+
+// vmovdqu destination, [base + index*(1<<scale) + displacement] (128-bit or 256-bit)
+emit_vmovdqu_load_indexed :: proc(buffer: ^Byte_Buffer, destination_register: u8, base: u8, index: u8, scale_shift: u8, displacement: i32, is_256: bool) {
+	emit_vex(buffer, VEX_MAP_0F, false, is_256, VEX_PP_F3, destination_register, index, base, 0)
+	emit_u8(buffer, SSE_MOVDQU_LOAD)
+	emit_memory_operand_indexed(buffer, destination_register, base, index, scale_shift, displacement)
+}
+
+// vmovdqu [base + index*(1<<scale) + displacement], source (128-bit or 256-bit)
+emit_vmovdqu_store_indexed :: proc(buffer: ^Byte_Buffer, base: u8, index: u8, scale_shift: u8, displacement: i32, source_register: u8, is_256: bool) {
+	emit_vex(buffer, VEX_MAP_0F, false, is_256, VEX_PP_F3, source_register, index, base, 0)
+	emit_u8(buffer, SSE_MOVDQU_STORE)
+	emit_memory_operand_indexed(buffer, source_register, base, index, scale_shift, displacement)
+}
+
+// vmovdqa destination, source (128-bit or 256-bit)
+emit_vmovdqa :: proc(buffer: ^Byte_Buffer, destination_register: u8, source_register: u8, is_256: bool) {
+	if destination_register == source_register do return
+	emit_vex(buffer, VEX_MAP_0F, false, is_256, VEX_PP_66, destination_register, 0, source_register, 0)
+	emit_u8(buffer, SSE_MOVDQU_LOAD)
+	emit_modrm(buffer, 3, destination_register, source_register)
+}
+
+// vmovaps destination, source (128-bit or 256-bit)
+emit_vmovaps :: proc(buffer: ^Byte_Buffer, destination_register: u8, source_register: u8, is_256: bool) {
+	if destination_register == source_register do return
+	emit_vex(buffer, VEX_MAP_0F, false, is_256, VEX_PP_NONE, destination_register, 0, source_register, 0)
+	emit_u8(buffer, SSE_MOVAPS)
+	emit_modrm(buffer, 3, destination_register, source_register)
+}
+
+// vxorps destination, left, right (128-bit or 256-bit)
+emit_vxorps :: proc(buffer: ^Byte_Buffer, destination_register: u8, left_register: u8, right_register: u8, is_256: bool) {
+	emit_vex(buffer, VEX_MAP_0F, false, is_256, VEX_PP_NONE, destination_register, 0, right_register, left_register)
+	emit_u8(buffer, SSE_XORPS)
+	emit_modrm(buffer, 3, destination_register, right_register)
+}
+
+// vmovsd/vmovss destination_xmm, [base + displacement]
+emit_vex_scalar_float_load :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, base: u8, displacement: i32, is_f64: bool) {
+	pp := VEX_PP_F2 if is_f64 else VEX_PP_F3
+	emit_vex(buffer, VEX_MAP_0F, false, false, pp, destination_xmm, 0, base, 0)
+	emit_u8(buffer, SSE_MOV_LOAD)
+	emit_memory_operand(buffer, destination_xmm, base, displacement)
+}
+
+// vmovsd/vmovss [base + displacement], source_xmm
+emit_vex_scalar_float_store :: proc(buffer: ^Byte_Buffer, base: u8, displacement: i32, source_xmm: u8, is_f64: bool) {
+	pp := VEX_PP_F2 if is_f64 else VEX_PP_F3
+	emit_vex(buffer, VEX_MAP_0F, false, false, pp, source_xmm, 0, base, 0)
+	emit_u8(buffer, SSE_MOV_STORE)
+	emit_memory_operand(buffer, source_xmm, base, displacement)
+}
+
+// vmovsd/vmovss destination_xmm, [base + index*(1<<scale) + displacement]
+emit_vex_scalar_float_load_indexed :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, base: u8, index: u8, scale_shift: u8, displacement: i32, is_f64: bool) {
+	pp := VEX_PP_F2 if is_f64 else VEX_PP_F3
+	emit_vex(buffer, VEX_MAP_0F, false, false, pp, destination_xmm, index, base, 0)
+	emit_u8(buffer, SSE_MOV_LOAD)
+	emit_memory_operand_indexed(buffer, destination_xmm, base, index, scale_shift, displacement)
+}
+
+// vmovsd/vmovss [base + index*(1<<scale) + displacement], source_xmm
+emit_vex_scalar_float_store_indexed :: proc(buffer: ^Byte_Buffer, base: u8, index: u8, scale_shift: u8, displacement: i32, source_xmm: u8, is_f64: bool) {
+	pp := VEX_PP_F2 if is_f64 else VEX_PP_F3
+	emit_vex(buffer, VEX_MAP_0F, false, false, pp, source_xmm, index, base, 0)
+	emit_u8(buffer, SSE_MOV_STORE)
+	emit_memory_operand_indexed(buffer, source_xmm, base, index, scale_shift, displacement)
+}
+
+// vmovq destination_xmm, source_gpr: the VEX form of `emit_movq_xmm_gpr`.
+emit_vmovq_xmm_gpr :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, source_gpr: u8) {
+	emit_vex(buffer, VEX_MAP_0F, true, false, VEX_PP_66, destination_xmm, 0, source_gpr, 0)
+	emit_u8(buffer, SSE_MOVD_LOAD)
+	emit_modrm(buffer, 3, destination_xmm, source_gpr)
+}
+
+// vmovq destination_gpr, source_xmm: the VEX form of `emit_movq_gpr_xmm`.
+emit_vmovq_gpr_xmm :: proc(buffer: ^Byte_Buffer, destination_gpr: u8, source_xmm: u8) {
+	emit_vex(buffer, VEX_MAP_0F, true, false, VEX_PP_66, source_xmm, 0, destination_gpr, 0)
+	emit_u8(buffer, SSE_MOVD_STORE)
+	emit_modrm(buffer, 3, source_xmm, destination_gpr)
+}
+
+// vmovd destination_xmm, source_gpr: the VEX form of `emit_movd_xmm_gpr`.
+emit_vmovd_xmm_gpr :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, source_gpr: u8) {
+	emit_vex(buffer, VEX_MAP_0F, false, false, VEX_PP_66, destination_xmm, 0, source_gpr, 0)
+	emit_u8(buffer, SSE_MOVD_LOAD)
+	emit_modrm(buffer, 3, destination_xmm, source_gpr)
+}
+
+// vmovd destination_gpr, source_xmm: the VEX form of `emit_movd_gpr_xmm`.
+emit_vmovd_gpr_xmm :: proc(buffer: ^Byte_Buffer, destination_gpr: u8, source_xmm: u8) {
+	emit_vex(buffer, VEX_MAP_0F, false, false, VEX_PP_66, source_xmm, 0, destination_gpr, 0)
+	emit_u8(buffer, SSE_MOVD_STORE)
+	emit_modrm(buffer, 3, source_xmm, destination_gpr)
+}
+
+// 3-operand VEX scalar FP: vaddsd/vsubsd/vmulsd/vdivsd/vsqrtsd/vminsd/vmaxsd (& ss).
+emit_vex_scalar_float :: proc(buffer: ^Byte_Buffer, is_f64: bool, opcode: u8, destination_xmm: u8, left_xmm: u8, right_xmm: u8) {
+	pp := VEX_PP_F2 if is_f64 else VEX_PP_F3
+	emit_vex(buffer, VEX_MAP_0F, false, false, pp, destination_xmm, 0, right_xmm, left_xmm)
+	emit_u8(buffer, opcode)
+	emit_modrm(buffer, 3, destination_xmm, right_xmm)
+}
+
+// vucomisd / vucomiss left_xmm, right_xmm
+emit_vucomis :: proc(buffer: ^Byte_Buffer, is_f64: bool, left_xmm: u8, right_xmm: u8) {
+	pp := VEX_PP_66 if is_f64 else VEX_PP_NONE
+	emit_vex(buffer, VEX_MAP_0F, false, false, pp, left_xmm, 0, right_xmm, 0)
+	emit_u8(buffer, SSE_UCOMIS)
+	emit_modrm(buffer, 3, left_xmm, right_xmm)
+}
+
+// vcvtsi2sd / vcvtsi2ss destination_xmm, merge_xmm, source_gpr (64-bit signed integer to float)
+emit_vex_convert_integer_to_float :: proc(buffer: ^Byte_Buffer, is_f64: bool, destination_xmm: u8, merge_xmm: u8, source_gpr: u8) {
+	pp := VEX_PP_F2 if is_f64 else VEX_PP_F3
+	emit_vex(buffer, VEX_MAP_0F, true, false, pp, destination_xmm, 0, source_gpr, merge_xmm)
+	emit_u8(buffer, SSE_CVTSI2S)
+	emit_modrm(buffer, 3, destination_xmm, source_gpr)
+}
+
+// vcvttsd2si / vcvttss2si destination_gpr, source_xmm
+emit_vex_convert_float_to_integer :: proc(buffer: ^Byte_Buffer, is_f64: bool, destination_gpr: u8, source_xmm: u8) {
+	pp := VEX_PP_F2 if is_f64 else VEX_PP_F3
+	emit_vex(buffer, VEX_MAP_0F, true, false, pp, destination_gpr, 0, source_xmm, 0)
+	emit_u8(buffer, SSE_CVTTS2SI)
+	emit_modrm(buffer, 3, destination_gpr, source_xmm)
+}
+
+// vcvtsd2ss destination_xmm, source_xmm, source_xmm
+emit_vcvtsd2ss :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, source_xmm: u8) {
+	emit_vex(buffer, VEX_MAP_0F, false, false, VEX_PP_F2, destination_xmm, 0, source_xmm, source_xmm)
+	emit_u8(buffer, SSE_CVTS2S)
+	emit_modrm(buffer, 3, destination_xmm, source_xmm)
+}
+
+// vcvtss2sd destination_xmm, source_xmm, source_xmm
+emit_vcvtss2sd :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, source_xmm: u8) {
+	emit_vex(buffer, VEX_MAP_0F, false, false, VEX_PP_F3, destination_xmm, 0, source_xmm, source_xmm)
+	emit_u8(buffer, SSE_CVTS2S)
+	emit_modrm(buffer, 3, destination_xmm, source_xmm)
+}
+
+// 3-operand VEX packed FP: vaddpd/vsubpd/vmulpd/vdivpd (& ps), 128-bit or 256-bit.
+emit_vex_packed_float :: proc(buffer: ^Byte_Buffer, is_f64: bool, is_256: bool, opcode: u8, destination: u8, left: u8, right: u8) {
+	pp := VEX_PP_66 if is_f64 else VEX_PP_NONE
+	emit_vex(buffer, VEX_MAP_0F, false, is_256, pp, destination, 0, right, left)
+	emit_u8(buffer, opcode)
+	emit_modrm(buffer, 3, destination, right)
+}
+
+// 3-operand VEX packed integer (0F map): vpaddb/d/q, vpsubb/d/q, vpand, vpor, vpxor.
+emit_vex_packed_integer :: proc(buffer: ^Byte_Buffer, is_256: bool, opcode: u8, destination: u8, left: u8, right: u8) {
+	emit_vex(buffer, VEX_MAP_0F, false, is_256, VEX_PP_66, destination, 0, right, left)
+	emit_u8(buffer, opcode)
+	emit_modrm(buffer, 3, destination, right)
+}
+
+// vpmulld destination, left, right (128-bit or 256-bit 4/8 x i32 multiply; AVX2)
+emit_vpmulld :: proc(buffer: ^Byte_Buffer, is_256: bool, destination: u8, left: u8, right: u8) {
+	emit_vex(buffer, VEX_MAP_0F38, false, is_256, VEX_PP_66, destination, 0, right, left)
+	emit_u8(buffer, AVX_VPMULLD)
+	emit_modrm(buffer, 3, destination, right)
+}
+
+// vbroadcastsd ymm, xmm (AVX2)
+emit_vbroadcastsd :: proc(buffer: ^Byte_Buffer, destination_ymm: u8, source_xmm: u8) {
+	emit_vex(buffer, VEX_MAP_0F38, false, true, VEX_PP_66, destination_ymm, 0, source_xmm, 0)
+	emit_u8(buffer, AVX_VBROADCASTSD)
+	emit_modrm(buffer, 3, destination_ymm, source_xmm)
+}
+
+// vmovddup xmm, xmm (AVX 128-bit f64 broadcast)
+emit_vmovddup :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, source_xmm: u8) {
+	emit_vex(buffer, VEX_MAP_0F, false, false, VEX_PP_F2, destination_xmm, 0, source_xmm, 0)
+	emit_u8(buffer, SSE_MOVHLPS)
+	emit_modrm(buffer, 3, destination_xmm, source_xmm)
+}
+
+// vbroadcastss ymm/xmm, xmm (AVX2)
+emit_vbroadcastss :: proc(buffer: ^Byte_Buffer, destination_register: u8, source_xmm: u8, is_256: bool) {
+	emit_vex(buffer, VEX_MAP_0F38, false, is_256, VEX_PP_66, destination_register, 0, source_xmm, 0)
+	emit_u8(buffer, AVX_VBROADCASTSS)
+	emit_modrm(buffer, 3, destination_register, source_xmm)
+}
+
+// vpbroadcastd ymm/xmm, xmm (AVX2)
+emit_vpbroadcastd :: proc(buffer: ^Byte_Buffer, destination_register: u8, source_xmm: u8, is_256: bool) {
+	emit_vex(buffer, VEX_MAP_0F38, false, is_256, VEX_PP_66, destination_register, 0, source_xmm, 0)
+	emit_u8(buffer, AVX_VPBROADCASTD)
+	emit_modrm(buffer, 3, destination_register, source_xmm)
+}
+
+// vpbroadcastq ymm/xmm, xmm (AVX2)
+emit_vpbroadcastq :: proc(buffer: ^Byte_Buffer, destination_register: u8, source_xmm: u8, is_256: bool) {
+	emit_vex(buffer, VEX_MAP_0F38, false, is_256, VEX_PP_66, destination_register, 0, source_xmm, 0)
+	emit_u8(buffer, AVX_VPBROADCASTQ)
+	emit_modrm(buffer, 3, destination_register, source_xmm)
+}
+
+// vpbroadcastb ymm/xmm, xmm (AVX2)
+emit_vpbroadcastb :: proc(buffer: ^Byte_Buffer, destination_register: u8, source_xmm: u8, is_256: bool) {
+	emit_vex(buffer, VEX_MAP_0F38, false, is_256, VEX_PP_66, destination_register, 0, source_xmm, 0)
+	emit_u8(buffer, AVX_VPBROADCASTB)
+	emit_modrm(buffer, 3, destination_register, source_xmm)
+}
+
+// vunpcklpd destination_xmm, left_xmm, right_xmm
+emit_vunpcklpd :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, left_xmm: u8, right_xmm: u8) {
+	emit_vex(buffer, VEX_MAP_0F, false, false, VEX_PP_66, destination_xmm, 0, right_xmm, left_xmm)
+	emit_u8(buffer, SSE_UNPCKLPD)
+	emit_modrm(buffer, 3, destination_xmm, right_xmm)
+}
+
+// vmovhlps destination_xmm, left_xmm, right_xmm
+emit_vmovhlps :: proc(buffer: ^Byte_Buffer, destination_xmm: u8, left_xmm: u8, right_xmm: u8) {
+	emit_vex(buffer, VEX_MAP_0F, false, false, VEX_PP_NONE, destination_xmm, 0, right_xmm, left_xmm)
+	emit_u8(buffer, SSE_MOVHLPS)
+	emit_modrm(buffer, 3, destination_xmm, right_xmm)
+}
+
+// FMA3 scalar: opcode 0xA9 vfmadd213, 0xB9 vfmadd231, 0xAB vfmsub213, 0xBB vfmsub231, 0xAD vfnmadd213, 0xBD vfnmadd231.
+emit_vfma_scalar :: proc(buffer: ^Byte_Buffer, is_f64: bool, opcode: u8, destination: u8, source1: u8, source2: u8) {
+	emit_vex(buffer, VEX_MAP_0F38, is_f64, false, VEX_PP_66, destination, 0, source2, source1)
+	emit_u8(buffer, opcode)
+	emit_modrm(buffer, 3, destination, source2)
+}
+
+// FMA3 scalar with memory operand: op destination, source1, [base + displacement].
+emit_vfma_scalar_memory :: proc(buffer: ^Byte_Buffer, is_f64: bool, opcode: u8, destination: u8, source1: u8, base: u8, displacement: i32) {
+	emit_vex(buffer, VEX_MAP_0F38, is_f64, false, VEX_PP_66, destination, 0, base, source1)
+	emit_u8(buffer, opcode)
+	emit_memory_operand(buffer, destination, base, displacement)
+}
+
+// FMA3 packed (128/256-bit): opcode 0xA8 vfmadd213, 0xB8 vfmadd231, 0xAA vfmsub213, 0xBA vfmsub231, 0xAC vfnmadd213, 0xBC vfnmadd231.
+emit_vfma_packed :: proc(buffer: ^Byte_Buffer, is_f64: bool, is_256: bool, opcode: u8, destination: u8, source1: u8, source2: u8) {
+	emit_vex(buffer, VEX_MAP_0F38, is_f64, is_256, VEX_PP_66, destination, 0, source2, source1)
+	emit_u8(buffer, opcode)
+	emit_modrm(buffer, 3, destination, source2)
+}
+
+// FMA3 packed (128/256-bit) with memory operand: op destination, source1, [base + displacement].
+emit_vfma_packed_memory :: proc(buffer: ^Byte_Buffer, is_f64: bool, is_256: bool, opcode: u8, destination: u8, source1: u8, base: u8, displacement: i32) {
+	emit_vex(buffer, VEX_MAP_0F38, is_f64, is_256, VEX_PP_66, destination, 0, base, source1)
+	emit_u8(buffer, opcode)
+	emit_memory_operand(buffer, destination, base, displacement)
+}
+
+// ============================================================================
+// x86-64-v4 Encoders: EVEX 512-bit (AVX-512F / BW / DQ / VL / CD)
+// ============================================================================
+
+// Emits a 4-byte EVEX prefix (0x62 P0 P1 P2) for unmasked 512-bit (L'L = 10b) operations.
+emit_evex :: proc(buffer: ^Byte_Buffer, mm: u8, w: bool, pp: u8, register: u8, index: u8, rm: u8, vvvv: u8) #no_bounds_check {
+	r_inv := VEX_R_INVERTED if (register & 8) == 0 else u8(0)
+	// The bit X extends the index of a memory operand, or a vector register of `rm` past 15: a base is a general
+	// register, below 16.
+	x_inv := VEX_X_INVERTED if (index & 8) == 0 && (rm & 16) == 0 else u8(0)
+	b_inv := VEX_B_INVERTED if (rm & 8) == 0 else u8(0)
+	rp_inv := EVEX_R_PRIME_INVERTED if (register & 16) == 0 else u8(0)
+	w_bit := VEX_W_BIT if w else u8(0)
+	v_inv := ((~vvvv) & 0x0F) << 3
+	vp_inv := EVEX_V_PRIME_INVERTED if (vvvv & 16) == 0 else u8(0)
+	emit_u8(buffer, EVEX)
+	emit_u8(buffer, r_inv | x_inv | b_inv | rp_inv | (mm & 3))
+	emit_u8(buffer, w_bit | v_inv | EVEX_P1_FIXED | (pp & 3))
+	emit_u8(buffer, EVEX_LL_512 | vp_inv)
+}
+
+// Emits ModRM + SIB (for RSP/R12) + disp0/disp32 for EVEX `[base + displacement]`.
+// Never emits Mod=01 (disp8) so EVEX compressed disp8*N scaling cannot mis-encode offsets.
+emit_evex_memory_operand :: proc(buffer: ^Byte_Buffer, register: u8, base: u8, displacement: i32) #no_bounds_check {
+	length := buffer.length
+	if #unlikely(length + 6 > buffer.capacity) {
+		if !buffer_grow(buffer, 6) do return
+	}
+	if displacement == 0 && (base & 7) != 5 {
+		buffer.data[length] = ((register & 7) << 3) | (base & 7)
+		length += 1
+		if (base & 7) == 4 {
+			buffer.data[length] = SIB_RSP_BASE
+			length += 1
+		}
+		buffer.length = length
+		return
+	}
+	buffer.data[length] = MODRM_DISP32 | ((register & 7) << 3) | (base & 7)
+	length += 1
+	if (base & 7) == 4 {
+		buffer.data[length] = SIB_RSP_BASE
+		length += 1
+	}
+	intrinsics.unaligned_store((^u32)(&buffer.data[length]), u32(displacement))
+	buffer.length = length + 4
+}
+
+// Emits ModRM + SIB + disp0/disp32 for EVEX `[base + index*(1<<scale_shift) + displacement]`.
+// Never emits Mod=01 (disp8) so EVEX compressed disp8*N scaling cannot mis-encode offsets.
+emit_evex_memory_operand_indexed :: proc(buffer: ^Byte_Buffer, register: u8, base: u8, index: u8, scale_shift: u8, displacement: i32) #no_bounds_check {
+	length := buffer.length
+	if #unlikely(length + 6 > buffer.capacity) {
+		if !buffer_grow(buffer, 6) do return
+	}
+	sib := (scale_shift << 6) | ((index & 7) << 3) | (base & 7)
+	if displacement == 0 && (base & 7) != 5 {
+		buffer.data[length] = ((register & 7) << 3) | 4
+		buffer.data[length + 1] = sib
+		buffer.length = length + 2
+		return
+	}
+	buffer.data[length] = MODRM_DISP32 | ((register & 7) << 3) | 4
+	buffer.data[length + 1] = sib
+	intrinsics.unaligned_store((^u32)(&buffer.data[length + 2]), u32(displacement))
+	buffer.length = length + 6
+}
+
+// vmovdqu64 destination_zmm, [base + displacement] (512-bit unaligned load)
+emit_evex_vmovdqu64_load :: proc(buffer: ^Byte_Buffer, destination_zmm: u8, base: u8, displacement: i32) {
+	emit_evex(buffer, VEX_MAP_0F, true, VEX_PP_F3, destination_zmm, 0, base, 0)
+	emit_u8(buffer, SSE_MOVDQU_LOAD)
+	emit_evex_memory_operand(buffer, destination_zmm, base, displacement)
+}
+
+// vmovdqu64 [base + displacement], source_zmm (512-bit unaligned store)
+emit_evex_vmovdqu64_store :: proc(buffer: ^Byte_Buffer, base: u8, displacement: i32, source_zmm: u8) {
+	emit_evex(buffer, VEX_MAP_0F, true, VEX_PP_F3, source_zmm, 0, base, 0)
+	emit_u8(buffer, SSE_MOVDQU_STORE)
+	emit_evex_memory_operand(buffer, source_zmm, base, displacement)
+}
+
+// vmovdqu64 destination_zmm, [base + index*(1<<scale_shift) + displacement] (512-bit unaligned SIB load)
+emit_evex_vmovdqu64_load_indexed :: proc(buffer: ^Byte_Buffer, destination_zmm: u8, base: u8, index: u8, scale_shift: u8, displacement: i32) {
+	emit_evex(buffer, VEX_MAP_0F, true, VEX_PP_F3, destination_zmm, index, base, 0)
+	emit_u8(buffer, SSE_MOVDQU_LOAD)
+	emit_evex_memory_operand_indexed(buffer, destination_zmm, base, index, scale_shift, displacement)
+}
+
+// vmovdqu64 [base + index*(1<<scale_shift) + displacement], source_zmm (512-bit unaligned SIB store)
+emit_evex_vmovdqu64_store_indexed :: proc(buffer: ^Byte_Buffer, base: u8, index: u8, scale_shift: u8, displacement: i32, source_zmm: u8) {
+	emit_evex(buffer, VEX_MAP_0F, true, VEX_PP_F3, source_zmm, index, base, 0)
+	emit_u8(buffer, SSE_MOVDQU_STORE)
+	emit_evex_memory_operand_indexed(buffer, source_zmm, base, index, scale_shift, displacement)
+}
+
+// vmovdqu64 destination_zmm, source_zmm (512-bit register copy)
+emit_evex_vmovdqu64 :: proc(buffer: ^Byte_Buffer, destination_zmm: u8, source_zmm: u8) {
+	if destination_zmm == source_zmm do return
+	emit_evex(buffer, VEX_MAP_0F, true, VEX_PP_F3, destination_zmm, 0, source_zmm, 0)
+	emit_u8(buffer, SSE_MOVDQU_LOAD)
+	emit_modrm(buffer, 3, destination_zmm, source_zmm)
+}
+
+// vmovupd destination_zmm, [base + displacement] (512-bit unaligned f64 load)
+emit_evex_vmovupd_load :: proc(buffer: ^Byte_Buffer, destination_zmm: u8, base: u8, displacement: i32) {
+	emit_evex(buffer, VEX_MAP_0F, true, VEX_PP_66, destination_zmm, 0, base, 0)
+	emit_u8(buffer, SSE_MOV_LOAD)
+	emit_evex_memory_operand(buffer, destination_zmm, base, displacement)
+}
+
+// vmovupd [base + displacement], source_zmm (512-bit unaligned f64 store)
+emit_evex_vmovupd_store :: proc(buffer: ^Byte_Buffer, base: u8, displacement: i32, source_zmm: u8) {
+	emit_evex(buffer, VEX_MAP_0F, true, VEX_PP_66, source_zmm, 0, base, 0)
+	emit_u8(buffer, SSE_MOV_STORE)
+	emit_evex_memory_operand(buffer, source_zmm, base, displacement)
+}
+
+// vmovups destination_zmm, [base + displacement] (512-bit unaligned f32 load)
+emit_evex_vmovups_load :: proc(buffer: ^Byte_Buffer, destination_zmm: u8, base: u8, displacement: i32) {
+	emit_evex(buffer, VEX_MAP_0F, false, VEX_PP_NONE, destination_zmm, 0, base, 0)
+	emit_u8(buffer, SSE_MOV_LOAD)
+	emit_evex_memory_operand(buffer, destination_zmm, base, displacement)
+}
+
+// vmovups [base + displacement], source_zmm (512-bit unaligned f32 store)
+emit_evex_vmovups_store :: proc(buffer: ^Byte_Buffer, base: u8, displacement: i32, source_zmm: u8) {
+	emit_evex(buffer, VEX_MAP_0F, false, VEX_PP_NONE, source_zmm, 0, base, 0)
+	emit_u8(buffer, SSE_MOV_STORE)
+	emit_evex_memory_operand(buffer, source_zmm, base, displacement)
+}
+
+// 3-operand EVEX 512-bit packed FP: vaddpd/vsubpd/vmulpd/vdivpd (is_f64=true) & ps (is_f64=false).
+emit_evex_packed_float :: proc(buffer: ^Byte_Buffer, is_f64: bool, opcode: u8, destination: u8, left: u8, right: u8) {
+	pp := VEX_PP_66 if is_f64 else VEX_PP_NONE
+	emit_evex(buffer, VEX_MAP_0F, is_f64, pp, destination, 0, right, left)
+	emit_u8(buffer, opcode)
+	emit_modrm(buffer, 3, destination, right)
+}
+
+// 3-operand EVEX 512-bit packed integer (0F map): vpaddq/vpsubq/vpandq/vporq/vpxorq (is_w64=true), vpaddd/vpsubd/vpaddb/vpsubb (is_w64=false).
+emit_evex_packed_integer :: proc(buffer: ^Byte_Buffer, is_w64: bool, opcode: u8, destination: u8, left: u8, right: u8) {
+	emit_evex(buffer, VEX_MAP_0F, is_w64, VEX_PP_66, destination, 0, right, left)
+	emit_u8(buffer, opcode)
+	emit_modrm(buffer, 3, destination, right)
+}
+
+// vpmulld destination_zmm, left, right (512-bit 16 x i32 multiply; AVX-512F)
+emit_evex_vpmulld :: proc(buffer: ^Byte_Buffer, destination: u8, left: u8, right: u8) {
+	emit_evex(buffer, VEX_MAP_0F38, false, VEX_PP_66, destination, 0, right, left)
+	emit_u8(buffer, AVX_VPMULLD)
+	emit_modrm(buffer, 3, destination, right)
+}
+
+// EVEX 512-bit register broadcast: vbroadcastsd/vbroadcastss/vpbroadcastq/vpbroadcastd/vpbroadcastb zmm, xmm.
+emit_evex_broadcast_register :: proc(buffer: ^Byte_Buffer, is_w64: bool, opcode: u8, destination_zmm: u8, source_xmm: u8) {
+	emit_evex(buffer, VEX_MAP_0F38, is_w64, VEX_PP_66, destination_zmm, 0, source_xmm, 0)
+	emit_u8(buffer, opcode)
+	emit_modrm(buffer, 3, destination_zmm, source_xmm)
+}
+
+// EVEX 512-bit memory broadcast: vbroadcastsd/vbroadcastss/vpbroadcastq/vpbroadcastd zmm, [base + displacement].
+emit_evex_broadcast_memory :: proc(buffer: ^Byte_Buffer, is_w64: bool, opcode: u8, destination_zmm: u8, base: u8, displacement: i32) {
+	emit_evex(buffer, VEX_MAP_0F38, is_w64, VEX_PP_66, destination_zmm, 0, base, 0)
+	emit_u8(buffer, opcode)
+	emit_evex_memory_operand(buffer, destination_zmm, base, displacement)
+}
+
+// EVEX 512-bit FMA3 packed: vfmadd213/231, vfmsub213/231, vfnmadd213/231 pd/ps.
+emit_evex_vfma_packed :: proc(buffer: ^Byte_Buffer, is_f64: bool, opcode: u8, destination: u8, source1: u8, source2: u8) {
+	emit_evex(buffer, VEX_MAP_0F38, is_f64, VEX_PP_66, destination, 0, source2, source1)
+	emit_u8(buffer, opcode)
+	emit_modrm(buffer, 3, destination, source2)
+}
+
+// EVEX 512-bit FMA3 packed with memory operand: op destination_zmm, source1, [base + displacement].
+emit_evex_vfma_packed_memory :: proc(buffer: ^Byte_Buffer, is_f64: bool, opcode: u8, destination: u8, source1: u8, base: u8, displacement: i32) {
+	emit_evex(buffer, VEX_MAP_0F38, is_f64, VEX_PP_66, destination, 0, base, source1)
+	emit_u8(buffer, opcode)
+	emit_evex_memory_operand(buffer, destination, base, displacement)
+}
+
+// popcnt destination, source (64-bit or 32-bit)
+emit_popcnt :: proc(buffer: ^Byte_Buffer, destination: u8, source: u8, is_64: bool) {
+	emit_u8(buffer, PREFIX_REPE)
+	emit_rex(buffer, is_64, destination, 0, source)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_POPCNT)
+	emit_modrm(buffer, 3, destination, source)
+}
+
+// lzcnt destination, source (64-bit or 32-bit; returns bit width for zero input)
+emit_lzcnt :: proc(buffer: ^Byte_Buffer, destination: u8, source: u8, is_64: bool) {
+	emit_u8(buffer, PREFIX_REPE)
+	emit_rex(buffer, is_64, destination, 0, source)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_BSR)
+	emit_modrm(buffer, 3, destination, source)
+}
+
+// tzcnt destination, source (64-bit or 32-bit; returns bit width for zero input)
+emit_tzcnt :: proc(buffer: ^Byte_Buffer, destination: u8, source: u8, is_64: bool) {
+	emit_u8(buffer, PREFIX_REPE)
+	emit_rex(buffer, is_64, destination, 0, source)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_BSF)
+	emit_modrm(buffer, 3, destination, source)
+}
+
+// rorx destination, source, imm8 (BMI2 non-destructive flag-preserving rotate right)
+emit_rorx :: proc(buffer: ^Byte_Buffer, destination: u8, source: u8, count: u8, is_64: bool) {
+	emit_vex(buffer, VEX_MAP_0F3A, is_64, false, VEX_PP_F2, destination, 0, source, 0)
+	emit_u8(buffer, BMI_RORX)
+	emit_modrm(buffer, 3, destination, source)
+	emit_u8(buffer, count)
+}
+
+// andn destination, not_source, and_source (BMI1: destination = (~not_source) & and_source)
+emit_andn :: proc(buffer: ^Byte_Buffer, destination: u8, not_source: u8, and_source: u8, is_64: bool) {
+	emit_vex(buffer, VEX_MAP_0F38, is_64, false, VEX_PP_NONE, destination, 0, and_source, not_source)
+	emit_u8(buffer, BMI_ANDN)
+	emit_modrm(buffer, 3, destination, and_source)
+}
+
+// mulx destination_high, destination_low, source (BMI2: unsigned 64x64->128 RDX * source, flag-preserving)
+emit_mulx :: proc(buffer: ^Byte_Buffer, destination_high: u8, destination_low: u8, source: u8) {
+	emit_vex(buffer, VEX_MAP_0F38, true, false, VEX_PP_F2, destination_high, 0, source, destination_low)
+	emit_u8(buffer, BMI_MULX)
+	emit_modrm(buffer, 3, destination_high, source)
+}
+
+// bswap r32
+emit_bswap_32 :: proc(buffer: ^Byte_Buffer, register: u8) {
+	emit_rex(buffer, false, 0, 0, register)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_BSWAP + (register & 7))
+}
+
+// bswap r64
+emit_bswap_64 :: proc(buffer: ^Byte_Buffer, register: u8) {
+	emit_rex(buffer, true, 0, 0, register)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_BSWAP + (register & 7))
+}
+
+// rol r16, imm8
+emit_rol_16_immediate :: proc(buffer: ^Byte_Buffer, register: u8, count: u8) {
+	emit_u8(buffer, PREFIX_OPERAND_SIZE)
+	emit_rex(buffer, false, 0, 0, register)
+	emit_u8(buffer, OPCODE_SHIFT_IMM8)
+	emit_modrm(buffer, 3, SHIFT_ROL, register)
+	emit_u8(buffer, count)
+}
+
+// pmovmskb destination_gpr, source_xmm
+emit_pmovmskb :: proc(buffer: ^Byte_Buffer, destination_gpr: u8, source_xmm: u8) {
+	emit_u8(buffer, PREFIX_OPERAND_SIZE)
+	emit_rex(buffer, false, destination_gpr, 0, source_xmm)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_PMOVMSKB)
+	emit_modrm(buffer, 3, destination_gpr, source_xmm)
+}
+
+// movmskps destination_gpr, source_xmm
+emit_movmskps :: proc(buffer: ^Byte_Buffer, destination_gpr: u8, source_xmm: u8) {
+	emit_rex(buffer, false, destination_gpr, 0, source_xmm)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_MOVMSK)
+	emit_modrm(buffer, 3, destination_gpr, source_xmm)
+}
+
+// movmskpd destination_gpr, source_xmm
+emit_movmskpd :: proc(buffer: ^Byte_Buffer, destination_gpr: u8, source_xmm: u8) {
+	emit_u8(buffer, PREFIX_OPERAND_SIZE)
+	emit_rex(buffer, false, destination_gpr, 0, source_xmm)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, SSE_MOVMSK)
+	emit_modrm(buffer, 3, destination_gpr, source_xmm)
+}
+
+// setcc r8: the low byte of `register`, with the REX prefix that `spl` to `dil` and `r8b` to `r15b` need.
+emit_setcc_low_byte :: proc(buffer: ^Byte_Buffer, cc: u8, register: u8) {
+	if register >= 4 do emit_rex_force(buffer, false, 0, 0, register)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_SETCC + cc)
+	emit_modrm(buffer, 3, 0, register)
+}
+
+// test left, right (64-bit)
+emit_test :: proc(buffer: ^Byte_Buffer, left: u8, right: u8) {
+	emit_rex(buffer, true, right, 0, left)
+	emit_u8(buffer, OPCODE_TEST_RM_R)
+	emit_modrm(buffer, 3, right, left)
+}
+
+// bt register, bit_register (64-bit): the carry takes the bit of `register` at `bit_register` modulo 64.
+emit_bt :: proc(buffer: ^Byte_Buffer, register: u8, bit_register: u8) {
+	emit_rex(buffer, true, bit_register, 0, register)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_BT)
+	emit_modrm(buffer, 3, bit_register, register)
+}
+
+// bt register, bit (64-bit): the carry takes the bit of `register` at `bit`.
+emit_bt_immediate :: proc(buffer: ^Byte_Buffer, register: u8, bit: u8) {
+	emit_rex(buffer, true, 0, 0, register)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_BIT_GROUP)
+	emit_modrm(buffer, 3, 4, register)
+	emit_u8(buffer, bit)
+}
+
+// test register, immediate (64-bit): the immediate of 32 bits sign-extends.
+emit_test_immediate :: proc(buffer: ^Byte_Buffer, register: u8, immediate: i32) {
+	emit_rex(buffer, true, 0, 0, register)
+	emit_u8(buffer, OPCODE_GROUP3_64)
+	emit_modrm(buffer, 3, 0, register)
+	emit_i32(buffer, immediate)
+}
+
+// setcc al; movzx eax, al
+emit_setcc_al :: proc(buffer: ^Byte_Buffer, cc: u8) {
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_SETCC + cc)
+	emit_u8(buffer, MODRM_REGISTER) // al
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_MOVZX8)
+	emit_u8(buffer, MODRM_REGISTER) // movzx eax, al
+}
+
+// jmp rel32, returning patch offset of rel32.
+emit_jmp :: proc(buffer: ^Byte_Buffer) -> u32 {
+	emit_u8(buffer, OPCODE_JMP_REL32)
+	patch := buffer.length
+	emit_u32(buffer, 0)
+	return patch
+}
+
+// jmp to `target`, an offset that the buffer already holds: rel8 when it reaches, else rel32.
+emit_jmp_back :: proc(buffer: ^Byte_Buffer, target: u32) {
+	short := i64(target) - i64(buffer.length + 2)
+	if short >= -128 {
+		emit_u8(buffer, OPCODE_JMP_REL8)
+		emit_u8(buffer, u8(i8(short)))
+		return
+	}
+	patch_rel32(buffer, emit_jmp(buffer), target)
+}
+
+// jcc rel32, returning patch offset of rel32.
+emit_jcc :: proc(buffer: ^Byte_Buffer, cc: u8) -> u32 {
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_JCC_REL32 + cc)
+	patch := buffer.length
+	emit_u32(buffer, 0)
+	return patch
+}
+
+// Patches a rel32 branch at `patch_offset` to jump to `target_offset`.
+patch_rel32 :: proc(buffer: ^Byte_Buffer, patch_offset: u32, target_offset: u32) {
+	rel := i32(target_offset) - i32(patch_offset + 4)
+	patch_u32(buffer, patch_offset, u32(rel))
+}
+
+// call rel32, returning patch offset of rel32.
+emit_call_rel32 :: proc(buffer: ^Byte_Buffer) -> u32 {
+	emit_u8(buffer, OPCODE_CALL_REL32)
+	patch := buffer.length
+	emit_u32(buffer, 0)
+	return patch
+}
+
+// call register
+emit_call_register :: proc(buffer: ^Byte_Buffer, register: u8) {
+	if (register & 8) != 0 do emit_u8(buffer, REX_B)
+	emit_u8(buffer, OPCODE_GROUP5)
+	emit_modrm(buffer, 3, 2, register)
+}
+
+// jmp register
+emit_jmp_register :: proc(buffer: ^Byte_Buffer, register: u8) {
+	if (register & 8) != 0 do emit_u8(buffer, REX_B)
+	emit_u8(buffer, OPCODE_GROUP5)
+	emit_modrm(buffer, 3, 4, register)
+}
+
+// ret
+emit_ret :: proc(buffer: ^Byte_Buffer) {
+	emit_u8(buffer, OPCODE_RET)
+}
+
+// iretq: the return of an interrupt handler.
+emit_iretq :: proc(buffer: ^Byte_Buffer) {
+	emit_u8(buffer, REX_W)
+	emit_u8(buffer, OPCODE_IRETQ)
+}
+
+// sysretq: the return of a system call handler to the 64-bit user mode.
+emit_sysretq :: proc(buffer: ^Byte_Buffer) {
+	emit_u8(buffer, REX_W)
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_SYSRET)
+}
+
+// syscall
+emit_syscall :: proc(buffer: ^Byte_Buffer) {
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_SYSCALL)
+}
+
+// ud2: an instruction that always traps.
+emit_ud2 :: proc(buffer: ^Byte_Buffer) {
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_UD2)
+}
+
+// pause: the hint of a spin loop.
+emit_pause :: proc(buffer: ^Byte_Buffer) {
+	emit_u8(buffer, PREFIX_REPE)
+	emit_u8(buffer, OPCODE_NOP)
+}
+
+// mfence: the full memory fence.
+emit_mfence :: proc(buffer: ^Byte_Buffer) {
+	emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, OPCODE_0F_FENCE_GROUP)
+	emit_u8(buffer, MODRM_MFENCE)
+}
+
+// `[lock] op [base], register` for xchg (0x86), xadd (0F C0) and cmpxchg (0F B0); `opcode_byte` is the 8-bit
+// form and the wider forms are `opcode_byte + 1`. Any general register is a base.
+emit_memory_register_operation :: proc(buffer: ^Byte_Buffer, lock: bool, two_byte: bool, opcode_byte: u8, base: u8, register: u8, size: u32) {
+	if lock do emit_u8(buffer, PREFIX_LOCK)
+	if size == 2 do emit_u8(buffer, PREFIX_OPERAND_SIZE)
+	rex := u8(0x40)
+	if size == 8 do rex |= 0x08
+	if register >= 8 do rex |= 0x04
+	if base >= 8 do rex |= 0x01
+	// A byte of `spl`, `bpl`, `sil` or `dil` needs the prefix even with no bit: with none it is `ah` to `bh`.
+	if rex != 0x40 || (size == 1 && register >= 4) do emit_u8(buffer, rex)
+	if two_byte do emit_u8(buffer, OPCODE_ESCAPE)
+	emit_u8(buffer, opcode_byte if size == 1 else opcode_byte + 1)
+	// A base of rsp or r12 takes a SIB byte, and one of rbp or r13 a displacement of zero.
+	emit_memory_operand(buffer, register, base, 0)
+}
+
+// rep movsb: copies `rcx` bytes from `[rsi]` to `[rdi]`.
+emit_rep_movsb :: proc(buffer: ^Byte_Buffer) {
+	emit_u8(buffer, PREFIX_REPE)
+	emit_u8(buffer, OPCODE_MOVSB)
+}
+
+// rep stosb: writes the low byte of `rax` into `rcx` bytes at `[rdi]`.
+emit_rep_stosb :: proc(buffer: ^Byte_Buffer) {
+	emit_u8(buffer, PREFIX_REPE)
+	emit_u8(buffer, OPCODE_STOSB)
+}
+
+// repe cmpsb: compares `rcx` bytes at `[rsi]` and `[rdi]`, and stops at the first difference.
+emit_repe_cmpsb :: proc(buffer: ^Byte_Buffer) {
+	emit_u8(buffer, PREFIX_REPE)
+	emit_u8(buffer, OPCODE_CMPSB)
+}
+
+// Emits a constant byte copy of `size` bytes from `[rsi]` to `[rdi]`.
+emit_copy_bytes_constant :: proc(buffer: ^Byte_Buffer, size: u32) {
+	if size == 0 do return
+	if size == 8 {
+		emit_load(buffer, RAX, RSI, 0, 8, false)
+		emit_store(buffer, RDI, 0, RAX, 8)
+		return
+	}
+	if size == 16 {
+		emit_load(buffer, RAX, RSI, 0, 8, false)
+		emit_store(buffer, RDI, 0, RAX, 8)
+		emit_load(buffer, RAX, RSI, 8, 8, false)
+		emit_store(buffer, RDI, 8, RAX, 8)
+		return
+	}
+	emit_mov_immediate(buffer, RCX, u64(size))
+	emit_rep_movsb(buffer)
+}
+
+// Emits zeroing of `size` bytes at `[rdi]`.
+emit_zero_bytes_constant :: proc(buffer: ^Byte_Buffer, size: u32) {
+	if size == 0 do return
+	emit_mov_immediate(buffer, RAX, 0)
+	emit_mov_immediate(buffer, RCX, u64(size))
+	emit_rep_stosb(buffer)
+}

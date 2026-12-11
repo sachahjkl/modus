@@ -1,0 +1,201 @@
+#module transport
+
+// Reference provider-side document text mirror for LPF v1.0.
+// Handles single-frame and multi-chunk Doc_Open/Doc_Sync transfers and applies
+// UTF-8 byte-range Doc_Edit batches cleanly with minimal reallocation.
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+wire :: #import "../wire"
+
+Document :: struct {
+	active:         bool,
+	complete:       bool,
+	doc_id:         u32,
+	rev:            u64,
+	expected_bytes: u32,
+	received_bytes: u32,
+	lang:           string, // heap owned
+	path:           string, // heap owned
+	buf:            collections.Array(u8),
+}
+
+Store :: struct {
+	docs:      [wire.MAX_DOCS]Document,
+	allocator: Allocator,
+}
+
+store_init :: proc(s: ^Store, allocator: Allocator = os.heap_allocator()) {
+	s^ = Store{allocator = allocator}
+}
+
+store_destroy :: proc(s: ^Store, location := #caller_location) {
+	if s == nil do return
+	for i in 0 ..< int(wire.MAX_DOCS) {
+		doc_clear(&s.docs[i], s.allocator, location)
+	}
+}
+
+@(private = "file")
+doc_clear :: proc(d: ^Document, alloc: Allocator, location: Source_Place) {
+	if len(d.lang) > 0 do memory.free(transmute([]u8)d.lang, alloc, location)
+	if len(d.path) > 0 do memory.free(transmute([]u8)d.path, alloc, location)
+	collections.destroy(&d.buf, location)
+	d^ = {}
+}
+
+store_get :: proc(s: ^Store, doc_id: u32) -> ^Document {
+	if s == nil do return nil
+	slot := wire.doc_id_slot(doc_id)
+	d := &s.docs[slot]
+	if !d.active || d.doc_id != doc_id do return nil
+	return d
+}
+
+store_text :: proc(d: ^Document) -> []u8 {
+	if d == nil do return nil
+	return collections.to_slice(&d.buf)
+}
+
+store_close :: proc(s: ^Store, doc_id: u32, location := #caller_location) {
+	if s == nil do return
+	slot := wire.doc_id_slot(doc_id)
+	d := &s.docs[slot]
+	if d.active && d.doc_id == doc_id {
+		doc_clear(d, s.allocator, location)
+	}
+}
+
+// Applies a single-frame or chunked Doc_Open / Doc_Sync transfer.
+// Returns (complete, ok): complete is true when FLAG_FINAL finishes the document.
+store_apply_transfer :: proc(
+	s:      ^Store,
+	doc_id: u32,
+	rev:    u64,
+	flags:  u16,
+	xfer:   wire.Decoded_Doc_Transfer,
+	location := #caller_location,
+) -> (complete: bool, ok: bool) {
+	if s == nil do return false, false
+	slot := wire.doc_id_slot(doc_id)
+	d := &s.docs[slot]
+
+	if xfer.chunk_offset == 0 {
+		doc_clear(d, s.allocator, location)
+		d.active = true
+		d.complete = false
+		d.doc_id = doc_id
+		d.rev = rev
+		d.expected_bytes = xfer.total_bytes
+		d.received_bytes = 0
+		if len(xfer.lang) > 0 {
+			d.lang, _ = strings.clone(xfer.lang, s.allocator, location)
+		}
+		if len(xfer.path) > 0 {
+			d.path, _ = strings.clone(xfer.path, s.allocator, location)
+		}
+		d.buf = collections.array_make(u8, int(xfer.total_bytes), s.allocator, location)
+	} else {
+		if !d.active || d.doc_id != doc_id || d.rev != rev do return false, false
+		if xfer.total_bytes != d.expected_bytes do return false, false
+		if xfer.chunk_offset != d.received_bytes do return false, false
+	}
+
+	if len(xfer.chunk) > 0 {
+		for b in xfer.chunk {
+			collections.append(&d.buf, b, location)
+		}
+		d.received_bytes += u32(len(xfer.chunk))
+	}
+
+	if (flags & wire.FLAG_FINAL) != 0 {
+		if d.received_bytes != d.expected_bytes do return false, false
+		d.complete = true
+		return true, true
+	}
+	return false, true
+}
+
+// Applies an ordered, non-overlapping batch of UTF-8 byte edits to a synced document.
+store_apply_edits :: proc(s: ^Store, doc_id: u32, new_rev: u64, decoded: wire.Decoded_Doc_Edits, location := #caller_location) -> bool {
+	d := store_get(s, doc_id)
+	if d == nil || !d.complete do return false
+	if d.rev != decoded.base_rev do return false
+	if new_rev <= d.rev do return false
+
+	old_len := u64(d.buf.count)
+	if len(decoded.edits) == 0 {
+		d.rev = new_rev
+		return true
+	}
+
+	// Validate every edit against the current document byte length before mutating.
+	new_len := old_len
+	for e in decoded.edits {
+		end := u64(e.start) + u64(e.old_len)
+		if end > old_len do return false
+		new_len = new_len - u64(e.old_len) + u64(e.new_len)
+	}
+
+	// Fast in-place path for a single edit (the 99% typing case: zero heap alloc when capacity suffices).
+	if len(decoded.edits) == 1 {
+		e := decoded.edits[0]
+		start := int(e.start)
+		del_len := int(e.old_len)
+		ins_len := int(e.new_len)
+		old_n := d.buf.count
+		tail_len := old_n - (start + del_len)
+		new_n := int(new_len)
+
+		if ins_len > del_len {
+			// Grow backing array before shifting the tail rightward.
+			collections.resize(&d.buf, new_n, location)
+			for i := tail_len - 1; i >= 0; i -= 1 {
+				d.buf.data[start + ins_len + i] = d.buf.data[start + del_len + i]
+			}
+		} else if ins_len < del_len {
+			for i in 0 ..< tail_len {
+				d.buf.data[start + ins_len + i] = d.buf.data[start + del_len + i]
+			}
+			d.buf.count = new_n
+		}
+
+		for i in 0 ..< ins_len {
+			d.buf.data[start + i] = decoded.pool[int(e.new_off) + i]
+		}
+		d.rev = new_rev
+		return true
+	}
+
+	// Multi-caret / batch path: single O(N) rebuild into a fresh array.
+	next := collections.array_make(u8, int(new_len), s.allocator, location)
+	src := collections.to_slice(&d.buf)
+	cursor := 0
+	for e in decoded.edits {
+		start := int(e.start)
+		if start > cursor {
+			for b in src[cursor:start] {
+				collections.append(&next, b, location)
+			}
+		}
+		if e.new_len > 0 {
+			ins := decoded.pool[e.new_off : e.new_off + e.new_len]
+			for b in ins {
+				collections.append(&next, b, location)
+			}
+		}
+		cursor = start + int(e.old_len)
+	}
+	if cursor < len(src) {
+		for b in src[cursor:] {
+			collections.append(&next, b, location)
+		}
+	}
+
+	collections.destroy(&d.buf, location)
+	d.buf = next
+	d.rev = new_rev
+	return true
+}

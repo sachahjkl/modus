@@ -1,0 +1,1032 @@
+#module strconv
+
+// 800 digits exceeds the 768-digit exact decimal bound of IEEE 754 binary64
+// (5^1074 has 751 digits) so every finite f64/f32 and every halfway boundary
+// is represented without precision loss.
+MAX_DECIMAL_DIGITS :: 800
+
+// Floating-point formatting mode.
+Float_Mode :: enum u8 {
+	Shortest   = 0,
+	Fixed      = 1,
+	Scientific = 2,
+	General    = 3,
+}
+
+// IEEE 754 floating-point value classification.
+Float_Class :: enum u8 {
+	Finite = 0,
+	Zero   = 1,
+	Inf    = 2,
+	NaN    = 3,
+}
+
+// Normalized multiprecision decimal representation: value = 0.<digits> * 10^decimal_point.
+Decimal :: struct {
+	digits:        [MAX_DECIMAL_DIGITS]u8, // ASCII '0'..'9', no leading or trailing zeros
+	count:         int,                    // active digits in digits[0..<count]
+	decimal_point: int,                    // decimal exponent relative to leading digit
+	truncated:     bool,                   // true when non-zero digits beyond capacity were dropped
+}
+
+// Precomputed formatting plan for a single floating-point value.
+// Exposes exact unsigned `body_length` before emission so callers such as
+// `std:format` can compute padding without intermediate buffers.
+Float_Plan :: struct {
+	class:             Float_Class,
+	negative:          bool,
+	use_scientific:    bool,
+	uppercase:         bool,
+	fractional_digits: int, // exact fractional digits to emit after '.'
+	exponent:          int, // scientific exponent when use_scientific == true
+	body_length:       int, // exact byte length of unsigned body (excluding sign)
+	decimal:           Decimal,
+}
+
+@(private)
+F64_POS_INF_BITS :: u64(0x7FF0_0000_0000_0000)
+
+@(private)
+F64_NEG_INF_BITS :: u64(0xFFF0_0000_0000_0000)
+
+@(private)
+F64_QNAN_BITS :: u64(0x7FF8_0000_0000_0000)
+
+@(private)
+F64_NEG_ZERO_BITS :: u64(0x8000_0000_0000_0000)
+
+@(private)
+F32_POS_INF_BITS :: u32(0x7F80_0000)
+
+@(private)
+F32_NEG_INF_BITS :: u32(0xFF80_0000)
+
+@(private)
+F32_QNAN_BITS :: u32(0x7FC0_0000)
+
+@(private)
+F32_NEG_ZERO_BITS :: u32(0x8000_0000)
+
+@(private)
+ascii_lower_byte :: proc "contextless" (character: u8) -> u8 {
+	if character >= 'A' && character <= 'Z' do return character + ('a' - 'A')
+	return character
+}
+
+@(private)
+ascii_equal_fold :: proc "contextless" (left: string, right: string) -> bool {
+	if len(left) != len(right) do return false
+	left_bytes := transmute([]u8)left
+	right_bytes := transmute([]u8)right
+	for index in 0 ..< len(left_bytes) {
+		if ascii_lower_byte(left_bytes[index]) != ascii_lower_byte(right_bytes[index]) {
+			return false
+		}
+	}
+	return true
+}
+
+@(private)
+decimal_trim :: proc "contextless" (decimal: ^Decimal) {
+	for decimal.count > 0 && decimal.digits[decimal.count - 1] == '0' {
+		decimal.count -= 1
+	}
+	if decimal.count == 0 {
+		decimal.decimal_point = 0
+	}
+}
+
+@(private)
+decimal_from_u64 :: proc "contextless" (value: u64) -> Decimal {
+	decimal: Decimal
+	if value == 0 do return decimal
+	reversed: [24]u8
+	digit_count := 0
+	current := value
+	for current > 0 {
+		reversed[digit_count] = u8('0' + (current % 10))
+		digit_count += 1
+		current /= 10
+	}
+	for index in 0 ..< digit_count {
+		decimal.digits[index] = reversed[digit_count - 1 - index]
+	}
+	decimal.count = digit_count
+	decimal.decimal_point = digit_count
+	decimal_trim(&decimal)
+	return decimal
+}
+
+// Divides decimal by 2^shift in place (shift >= 0).
+@(private)
+decimal_right_shift :: proc "contextless" (decimal: ^Decimal, shift: int) {
+	remaining := shift
+	for remaining > 0 && decimal.count > 0 {
+		step := remaining
+		if step > 56 do step = 56
+		remaining -= step
+		mask := (u64(1) << u64(step)) - 1
+		remainder := u64(0)
+		write_index := 0
+		for read_index in 0 ..< decimal.count {
+			numerator := remainder * 10 + u64(decimal.digits[read_index] - '0')
+			quotient := numerator >> u64(step)
+			remainder = numerator & mask
+			if write_index == 0 && quotient == 0 {
+				decimal.decimal_point -= 1
+			} else {
+				decimal.digits[write_index] = u8('0' + quotient)
+				write_index += 1
+			}
+		}
+		for remainder > 0 {
+			numerator := remainder * 10
+			quotient := numerator >> u64(step)
+			remainder = numerator & mask
+			if write_index == 0 && quotient == 0 {
+				decimal.decimal_point -= 1
+			} else if write_index < MAX_DECIMAL_DIGITS {
+				decimal.digits[write_index] = u8('0' + quotient)
+				write_index += 1
+			} else {
+				if quotient > 0 || remainder > 0 do decimal.truncated = true
+				break
+			}
+		}
+		decimal.count = write_index
+		decimal_trim(decimal)
+	}
+}
+
+// Multiplies decimal by 2^shift in place (shift >= 0).
+@(private)
+decimal_left_shift :: proc "contextless" (decimal: ^Decimal, shift: int) {
+	remaining := shift
+	for remaining > 0 && decimal.count > 0 {
+		step := remaining
+		if step > 56 do step = 56
+		remaining -= step
+		carry := u64(0)
+		for read_index := decimal.count - 1; read_index >= 0; read_index -= 1 {
+			product := (u64(decimal.digits[read_index] - '0') << u64(step)) + carry
+			decimal.digits[read_index] = u8('0' + (product % 10))
+			carry = product / 10
+		}
+		if carry > 0 {
+			reversed: [24]u8
+			prefix_count := 0
+			for carry > 0 {
+				reversed[prefix_count] = u8('0' + (carry % 10))
+				prefix_count += 1
+				carry /= 10
+			}
+			keep := decimal.count
+			if keep + prefix_count > MAX_DECIMAL_DIGITS {
+				new_keep := MAX_DECIMAL_DIGITS - prefix_count
+				for index in new_keep ..< keep {
+					if decimal.digits[index] != '0' do decimal.truncated = true
+				}
+				keep = new_keep
+			}
+			for index := keep - 1; index >= 0; index -= 1 {
+				decimal.digits[index + prefix_count] = decimal.digits[index]
+			}
+			for index in 0 ..< prefix_count {
+				decimal.digits[index] = reversed[prefix_count - 1 - index]
+			}
+			decimal.count = keep + prefix_count
+			decimal.decimal_point += prefix_count
+		}
+		decimal_trim(decimal)
+	}
+}
+
+@(private)
+decimal_from_binary :: proc "contextless" (mantissa: u64, exponent_base2: int) -> Decimal {
+	decimal := decimal_from_u64(mantissa)
+	if exponent_base2 > 0 {
+		decimal_left_shift(&decimal, exponent_base2)
+	} else if exponent_base2 < 0 {
+		decimal_right_shift(&decimal, -exponent_base2)
+	}
+	return decimal
+}
+
+@(private)
+decimal_round_up :: proc "contextless" (decimal: ^Decimal, digit_count: int) {
+	if digit_count <= 0 {
+		decimal.digits[0] = '1'
+		decimal.count = 1
+		decimal.decimal_point += 1
+		return
+	}
+	for index := digit_count - 1; index >= 0; index -= 1 {
+		if decimal.digits[index] < '9' {
+			decimal.digits[index] += 1
+			decimal.count = index + 1
+			return
+		}
+	}
+	decimal.digits[0] = '1'
+	decimal.count = 1
+	decimal.decimal_point += 1
+}
+
+// Rounds decimal to at most digit_count significant digits using exact
+// IEEE 754 round-half-to-even.
+@(private)
+decimal_round_even :: proc "contextless" (decimal: ^Decimal, digit_count: int) {
+	if digit_count < 0 {
+		decimal.count = 0
+		decimal.decimal_point = 0
+		return
+	}
+	if digit_count >= decimal.count do return
+
+	round_up := false
+	if decimal.digits[digit_count] > '5' {
+		round_up = true
+	} else if decimal.digits[digit_count] == '5' {
+		has_tail := decimal.truncated
+		if !has_tail {
+			for index in digit_count + 1 ..< decimal.count {
+				if decimal.digits[index] != '0' {
+					has_tail = true
+					break
+				}
+			}
+		}
+		if has_tail {
+			round_up = true
+		} else if digit_count > 0 && ((decimal.digits[digit_count - 1] - '0') & 1) == 1 {
+			round_up = true
+		}
+	}
+
+	if round_up {
+		decimal_round_up(decimal, digit_count)
+	} else {
+		decimal.count = digit_count
+		decimal_trim(decimal)
+	}
+}
+
+// Compares a small normalized decimal against a full Decimal.
+// Returns -1 if small < other, 0 if equal, +1 if small > other.
+@(private)
+decimal_compare_small :: proc "contextless" (digits: []u8, count: int, decimal_point: int, other: ^Decimal) -> int {
+	if count == 0 && other.count == 0 do return 0
+	if count == 0 do return -1
+	if other.count == 0 do return 1
+	if decimal_point != other.decimal_point {
+		if decimal_point < other.decimal_point do return -1
+		return 1
+	}
+	limit := count
+	if other.count > limit do limit = other.count
+	for index in 0 ..< limit {
+		left_digit := u8('0')
+		if index < count do left_digit = digits[index]
+		right_digit := u8('0')
+		if index < other.count do right_digit = other.digits[index]
+		if left_digit != right_digit {
+			if left_digit < right_digit do return -1
+			return 1
+		}
+	}
+	if other.truncated do return -1
+	return 0
+}
+
+// Normalizes digits[0..<count] in place by stripping leading and trailing zeros.
+@(private)
+small_decimal_normalize :: proc "contextless" (buffer: []u8, count: int, decimal_point: int) -> (out_count: int, out_decimal_point: int) {
+	start := 0
+	for start < count && buffer[start] == '0' {
+		start += 1
+	}
+	end := count
+	for end > start && buffer[end - 1] == '0' {
+		end -= 1
+	}
+	if start >= end do return 0, 0
+	active := end - start
+	if start > 0 {
+		for index in 0 ..< active {
+			buffer[index] = buffer[start + index]
+		}
+	}
+	return active, decimal_point - start
+}
+
+// Rounds decimal to the shortest digit string that parses back to the exact
+// same IEEE 754 binary value (mantissa * 2^exponent_base2).
+@(private)
+decimal_round_shortest :: proc "contextless" (
+	decimal:                ^Decimal,
+	mantissa:               u64,
+	exponent_base2:         int,
+	fraction_bits:          u64,
+	min_subnormal_exponent: int,
+) {
+	if decimal.count == 0 do return
+	upper := decimal_from_binary(mantissa * 2 + 1, exponent_base2 - 1)
+	lower: Decimal
+	if mantissa == (u64(1) << fraction_bits) && exponent_base2 > min_subnormal_exponent {
+		lower = decimal_from_binary(mantissa * 4 - 1, exponent_base2 - 2)
+	} else {
+		lower = decimal_from_binary(mantissa * 2 - 1, exponent_base2 - 1)
+	}
+	inclusive := (mantissa & 1) == 0
+	base_decimal_point := upper.decimal_point
+	shift := base_decimal_point - decimal.decimal_point
+
+	down_buffer: [24]u8
+	up_buffer: [24]u8
+
+	for position in 0 ..< 20 {
+		for digit_index in 0 ..= position {
+			source_index := digit_index - shift
+			if source_index >= 0 && source_index < decimal.count {
+				down_buffer[digit_index] = decimal.digits[source_index]
+			} else {
+				down_buffer[digit_index] = '0'
+			}
+			up_buffer[digit_index] = down_buffer[digit_index]
+		}
+		last_down_digit := down_buffer[position]
+
+		down_count, down_decimal_point := small_decimal_normalize(down_buffer[:], position + 1, base_decimal_point)
+
+		// Compute up = down + 1 ULP at digit position.
+		up_length := position + 1
+		up_decimal_point_raw := base_decimal_point
+		carried := true
+		for digit_index := position; digit_index >= 0; digit_index -= 1 {
+			if up_buffer[digit_index] < '9' {
+				up_buffer[digit_index] += 1
+				carried = false
+				break
+			}
+			up_buffer[digit_index] = '0'
+		}
+		if carried {
+			for digit_index := up_length; digit_index > 0; digit_index -= 1 {
+				up_buffer[digit_index] = up_buffer[digit_index - 1]
+			}
+			up_buffer[0] = '1'
+			up_length += 1
+			up_decimal_point_raw += 1
+		}
+		up_count, up_decimal_point := small_decimal_normalize(up_buffer[:], up_length, up_decimal_point_raw)
+
+		compare_down := decimal_compare_small(down_buffer[:], down_count, down_decimal_point, &lower)
+		down_valid := compare_down > 0 || (inclusive && compare_down == 0)
+		compare_up := decimal_compare_small(up_buffer[:], up_count, up_decimal_point, &upper)
+		up_valid := compare_up < 0 || (inclusive && compare_up == 0)
+
+		if down_valid && up_valid {
+			next_index := (position + 1) - shift
+			next_digit := u8('0')
+			if next_index >= 0 && next_index < decimal.count {
+				next_digit = decimal.digits[next_index]
+			}
+			choose_up := false
+			if next_digit > '5' {
+				choose_up = true
+			} else if next_digit == '5' {
+				has_tail := decimal.truncated
+				if !has_tail {
+					tail_start := next_index + 1
+					if tail_start < 0 do tail_start = 0
+					for tail_index in tail_start ..< decimal.count {
+						if decimal.digits[tail_index] != '0' {
+							has_tail = true
+							break
+						}
+					}
+				}
+				if has_tail {
+					choose_up = true
+				} else if ((last_down_digit - '0') & 1) == 1 {
+					choose_up = true
+				}
+			}
+			if choose_up {
+				for index in 0 ..< up_count do decimal.digits[index] = up_buffer[index]
+				decimal.count = up_count
+				decimal.decimal_point = up_decimal_point
+			} else {
+				for index in 0 ..< down_count do decimal.digits[index] = down_buffer[index]
+				decimal.count = down_count
+				decimal.decimal_point = down_decimal_point
+			}
+			return
+		} else if down_valid {
+			for index in 0 ..< down_count do decimal.digits[index] = down_buffer[index]
+			decimal.count = down_count
+			decimal.decimal_point = down_decimal_point
+			return
+		} else if up_valid {
+			for index in 0 ..< up_count do decimal.digits[index] = up_buffer[index]
+			decimal.count = up_count
+			decimal.decimal_point = up_decimal_point
+			return
+		}
+	}
+}
+
+@(private)
+decode_f64 :: proc "contextless" (value: f64) -> (class: Float_Class, negative: bool, mantissa: u64, exponent_base2: int) {
+	bits := transmute(u64)value
+	negative = (bits >> 63) != 0
+	raw_exponent := int((bits >> 52) & 0x7FF)
+	raw_fraction := bits & ((u64(1) << 52) - 1)
+	if raw_exponent == 0x7FF {
+		if raw_fraction != 0 do return .NaN, negative, 0, 0
+		return .Inf, negative, 0, 0
+	}
+	if raw_exponent == 0 {
+		if raw_fraction == 0 do return .Zero, negative, 0, 0
+		return .Finite, negative, raw_fraction, -1074
+	}
+	return .Finite, negative, (u64(1) << 52) | raw_fraction, raw_exponent - 1075
+}
+
+@(private)
+decode_f32 :: proc "contextless" (value: f32) -> (class: Float_Class, negative: bool, mantissa: u64, exponent_base2: int) {
+	bits := transmute(u32)value
+	negative = (bits >> 31) != 0
+	raw_exponent := int((bits >> 23) & 0xFF)
+	raw_fraction := u64(bits & ((u32(1) << 23) - 1))
+	if raw_exponent == 0xFF {
+		if raw_fraction != 0 do return .NaN, negative, 0, 0
+		return .Inf, negative, 0, 0
+	}
+	if raw_exponent == 0 {
+		if raw_fraction == 0 do return .Zero, negative, 0, 0
+		return .Finite, negative, raw_fraction, -149
+	}
+	return .Finite, negative, (u64(1) << 23) | raw_fraction, raw_exponent - 150
+}
+
+@(private)
+scientific_body_length :: proc "contextless" (fractional_digits: int, exponent: int) -> int {
+	absolute_exponent := exponent
+	if absolute_exponent < 0 do absolute_exponent = -absolute_exponent
+	exponent_digits := 2
+	if absolute_exponent >= 100 do exponent_digits = 3
+	if absolute_exponent >= 1000 do exponent_digits = 4
+	length := 1 + 2 + exponent_digits // leading digit + "e+"/"e-" + exponent digits
+	if fractional_digits > 0 do length += 1 + fractional_digits
+	return length
+}
+
+@(private)
+prepare_float_plan :: proc "contextless" (
+	class:                  Float_Class,
+	negative:               bool,
+	mantissa:               u64,
+	exponent_base2:         int,
+	fraction_bits:          u64,
+	min_subnormal_exponent: int,
+	mode:                   Float_Mode,
+	precision:              int,
+	uppercase:              bool,
+) -> Float_Plan {
+	plan: Float_Plan
+	plan.class = class
+	plan.negative = negative
+	plan.uppercase = uppercase
+
+	if class == .NaN || class == .Inf {
+		plan.body_length = 3 // "NaN" or "Inf"
+		return plan
+	}
+
+	if class == .Finite {
+		plan.decimal = decimal_from_binary(mantissa, exponent_base2)
+	}
+
+	switch mode {
+	case .Fixed:
+		fixed_precision := precision
+		if fixed_precision < 0 do fixed_precision = 6
+		if class == .Finite {
+			decimal_round_even(&plan.decimal, plan.decimal.decimal_point + fixed_precision)
+		}
+		plan.use_scientific = false
+		plan.fractional_digits = fixed_precision
+		integer_length := 1
+		if plan.decimal.count > 0 && plan.decimal.decimal_point > 0 {
+			integer_length = plan.decimal.decimal_point
+		}
+		plan.body_length = integer_length
+		if fixed_precision > 0 do plan.body_length += 1 + fixed_precision
+
+	case .Scientific:
+		sci_precision := precision
+		if sci_precision < 0 do sci_precision = 6
+		if class == .Finite {
+			decimal_round_even(&plan.decimal, sci_precision + 1)
+		}
+		plan.use_scientific = true
+		plan.fractional_digits = sci_precision
+		if plan.decimal.count > 0 {
+			plan.exponent = plan.decimal.decimal_point - 1
+		} else {
+			plan.exponent = 0
+		}
+		plan.body_length = scientific_body_length(sci_precision, plan.exponent)
+
+	case .Shortest, .General:
+		use_shortest := mode == .Shortest || precision < 0
+		threshold := 6
+		if use_shortest {
+			if class == .Finite {
+				decimal_round_shortest(&plan.decimal, mantissa, exponent_base2, fraction_bits, min_subnormal_exponent)
+			}
+		} else {
+			significant := precision
+			if significant == 0 do significant = 1
+			if class == .Finite {
+				decimal_round_even(&plan.decimal, significant)
+			}
+			threshold = significant
+		}
+
+		exponent := 0
+		if plan.decimal.count > 0 {
+			exponent = plan.decimal.decimal_point - 1
+		}
+		if plan.decimal.count > 0 && (exponent < -4 || exponent >= threshold) {
+			plan.use_scientific = true
+			plan.exponent = exponent
+			plan.fractional_digits = plan.decimal.count - 1
+			if plan.fractional_digits < 0 do plan.fractional_digits = 0
+			plan.body_length = scientific_body_length(plan.fractional_digits, plan.exponent)
+		} else {
+			plan.use_scientific = false
+			fractional := plan.decimal.count - plan.decimal.decimal_point
+			if fractional < 0 || plan.decimal.count == 0 do fractional = 0
+			plan.fractional_digits = fractional
+			integer_length := 1
+			if plan.decimal.count > 0 && plan.decimal.decimal_point > 0 {
+				integer_length = plan.decimal.decimal_point
+			}
+			plan.body_length = integer_length
+			if fractional > 0 do plan.body_length += 1 + fractional
+		}
+	}
+	return plan
+}
+
+// Prepares an exact formatting plan for an IEEE 754 binary64 float.
+prepare_f64 :: proc "contextless" (
+	value:     f64,
+	mode:      Float_Mode = .Shortest,
+	precision: int = -1,
+	uppercase: bool = false,
+) -> Float_Plan {
+	class, negative, mantissa, exponent_base2 := decode_f64(value)
+	return prepare_float_plan(class, negative, mantissa, exponent_base2, 52, -1074, mode, precision, uppercase)
+}
+
+// Prepares an exact formatting plan for an IEEE 754 binary32 float.
+prepare_f32 :: proc "contextless" (
+	value:     f32,
+	mode:      Float_Mode = .Shortest,
+	precision: int = -1,
+	uppercase: bool = false,
+) -> Float_Plan {
+	class, negative, mantissa, exponent_base2 := decode_f32(value)
+	return prepare_float_plan(class, negative, mantissa, exponent_base2, 23, -149, mode, precision, uppercase)
+}
+
+// Formats the unsigned body of a prepared `Float_Plan` into buffer.
+// Fails with `ok = false` without partial truncation when `len(buffer) < plan.body_length`.
+format_float_plan_body :: proc "contextless" (buffer: []u8, plan: ^Float_Plan) -> (text: string, ok: bool) {
+	if plan == nil || len(buffer) < plan.body_length do return "", false
+
+	if plan.class == .NaN {
+		buffer[0] = 'N'
+		buffer[1] = 'a'
+		buffer[2] = 'N'
+		return transmute(string)(buffer[:3]), true
+	}
+	if plan.class == .Inf {
+		buffer[0] = 'I'
+		buffer[1] = 'n'
+		buffer[2] = 'f'
+		return transmute(string)(buffer[:3]), true
+	}
+
+	decimal := &plan.decimal
+	cursor := 0
+	if plan.use_scientific {
+		lead := u8('0')
+		if decimal.count > 0 do lead = decimal.digits[0]
+		buffer[cursor] = lead
+		cursor += 1
+		if plan.fractional_digits > 0 {
+			buffer[cursor] = '.'
+			cursor += 1
+			for index in 0 ..< plan.fractional_digits {
+				digit := u8('0')
+				if index + 1 < decimal.count do digit = decimal.digits[index + 1]
+				buffer[cursor] = digit
+				cursor += 1
+			}
+		}
+		exponent_marker := u8('e')
+		if plan.uppercase do exponent_marker = 'E'
+		buffer[cursor] = exponent_marker
+		cursor += 1
+
+		absolute_exponent := plan.exponent
+		if absolute_exponent < 0 {
+			buffer[cursor] = '-'
+			absolute_exponent = -absolute_exponent
+		} else {
+			buffer[cursor] = '+'
+		}
+		cursor += 1
+
+		if absolute_exponent < 10 {
+			buffer[cursor] = '0'
+			buffer[cursor + 1] = u8('0' + absolute_exponent)
+			cursor += 2
+		} else {
+			exponent_buffer: [16]u8
+			position := 16
+			current := absolute_exponent
+			for current > 0 {
+				position -= 1
+				exponent_buffer[position] = u8('0' + (current % 10))
+				current /= 10
+			}
+			for index in position ..< 16 {
+				buffer[cursor] = exponent_buffer[index]
+				cursor += 1
+			}
+		}
+		return transmute(string)(buffer[:cursor]), true
+	}
+
+	// Fixed-point emission.
+	if decimal.count == 0 || decimal.decimal_point <= 0 {
+		buffer[cursor] = '0'
+		cursor += 1
+	} else {
+		for index in 0 ..< decimal.decimal_point {
+			digit := u8('0')
+			if index < decimal.count do digit = decimal.digits[index]
+			buffer[cursor] = digit
+			cursor += 1
+		}
+	}
+	if plan.fractional_digits > 0 {
+		buffer[cursor] = '.'
+		cursor += 1
+		for index in 0 ..< plan.fractional_digits {
+			digit_index := decimal.decimal_point + index
+			digit := u8('0')
+			if digit_index >= 0 && digit_index < decimal.count {
+				digit = decimal.digits[digit_index]
+			}
+			buffer[cursor] = digit
+			cursor += 1
+		}
+	}
+	return transmute(string)(buffer[:cursor]), true
+}
+
+// Formats a prepared `Float_Plan` including sign (`-`, `+Inf`, `-Inf`, NaN) into buffer.
+format_float_plan :: proc "contextless" (buffer: []u8, plan: ^Float_Plan) -> (text: string, ok: bool) {
+	if plan == nil do return "", false
+	if plan.class == .NaN {
+		return format_float_plan_body(buffer, plan)
+	}
+	if plan.class == .Inf {
+		if len(buffer) < 4 do return "", false
+		if plan.negative {
+			buffer[0] = '-'
+		} else {
+			buffer[0] = '+'
+		}
+		_, body_ok := format_float_plan_body(buffer[1:], plan)
+		if !body_ok do return "", false
+		return transmute(string)(buffer[:4]), true
+	}
+	if plan.negative {
+		if len(buffer) < 1 + plan.body_length do return "", false
+		buffer[0] = '-'
+		body, body_ok := format_float_plan_body(buffer[1:], plan)
+		if !body_ok do return "", false
+		return transmute(string)(buffer[:1 + len(body)]), true
+	}
+	return format_float_plan_body(buffer, plan)
+}
+
+@(private)
+Parsed_Decimal :: struct {
+	class:    Float_Class,
+	negative: bool,
+	decimal:  Decimal,
+}
+
+@(private)
+parse_decimal_syntax :: proc "contextless" (text: string) -> (parsed: Parsed_Decimal, ok: bool) {
+	bytes := transmute([]u8)text
+	if len(bytes) == 0 do return {}, false
+
+	index := 0
+	negative := false
+	if bytes[0] == '-' {
+		negative = true
+		index = 1
+	} else if bytes[0] == '+' {
+		index = 1
+	}
+	if index >= len(bytes) do return {}, false
+
+	tail := text[index:]
+	if ascii_equal_fold(tail, "nan") {
+		return Parsed_Decimal{class = .NaN, negative = negative}, true
+	}
+	if ascii_equal_fold(tail, "inf") || ascii_equal_fold(tail, "infinity") {
+		return Parsed_Decimal{class = .Inf, negative = negative}, true
+	}
+
+	decimal: Decimal
+	saw_dot := false
+	saw_digit := false
+	decimal_point := 0
+
+	for index < len(bytes) {
+		character := bytes[index]
+		if character >= '0' && character <= '9' {
+			saw_digit = true
+			if character == '0' && decimal.count == 0 {
+				if saw_dot do decimal_point -= 1
+			} else {
+				if decimal.count < MAX_DECIMAL_DIGITS {
+					decimal.digits[decimal.count] = character
+					decimal.count += 1
+				} else if character != '0' {
+					decimal.truncated = true
+				}
+				if !saw_dot do decimal_point += 1
+			}
+			index += 1
+		} else if character == '.' && !saw_dot {
+			saw_dot = true
+			index += 1
+		} else {
+			break
+		}
+	}
+
+	if !saw_digit do return {}, false
+
+	exponent_value := 0
+	if index < len(bytes) && (bytes[index] == 'e' || bytes[index] == 'E') {
+		index += 1
+		if index >= len(bytes) do return {}, false
+		exponent_negative := false
+		if bytes[index] == '-' {
+			exponent_negative = true
+			index += 1
+		} else if bytes[index] == '+' {
+			index += 1
+		}
+		if index >= len(bytes) do return {}, false
+		exponent_magnitude := 0
+		for index < len(bytes) {
+			character := bytes[index]
+			if character < '0' || character > '9' do return {}, false
+			// Clamp magnitude to prevent integer overflow while still validating all digits.
+			if exponent_magnitude < 10_000_000 {
+				exponent_magnitude = exponent_magnitude * 10 + int(character - '0')
+			}
+			index += 1
+		}
+		if exponent_negative {
+			exponent_value = -exponent_magnitude
+		} else {
+			exponent_value = exponent_magnitude
+		}
+	}
+
+	if index != len(bytes) do return {}, false
+
+	decimal_trim(&decimal)
+	if decimal.count == 0 {
+		return Parsed_Decimal{class = .Zero, negative = negative}, true
+	}
+	decimal.decimal_point = decimal_point + exponent_value
+	return Parsed_Decimal{class = .Finite, negative = negative, decimal = decimal}, true
+}
+
+@(private)
+round_decimal_to_ieee_bits :: proc "contextless" (
+	decimal:                ^Decimal,
+	fraction_bits:          int,
+	exponent_bias:          int,
+	max_exponent:           int,
+	min_normal_exponent:    int,
+	min_subnormal_exponent: int,
+	inf_exponent:           int,
+) -> (biased_exponent: int, fraction: u64, overflow: bool, underflow: bool) {
+	// Normalize decimal into [1, 2) tracking binary exponent.
+	exponent_base2 := 0
+	for decimal.decimal_point > 1 {
+		step := (decimal.decimal_point - 1) * 3
+		if step > 56 do step = 56
+		decimal_right_shift(decimal, step)
+		exponent_base2 += step
+	}
+	for decimal.decimal_point < 1 {
+		step := (1 - decimal.decimal_point) * 3
+		if step > 56 do step = 56
+		decimal_left_shift(decimal, step)
+		exponent_base2 -= step
+	}
+	for decimal.decimal_point > 1 || (decimal.decimal_point == 1 && decimal.digits[0] >= '2') {
+		decimal_right_shift(decimal, 1)
+		exponent_base2 += 1
+	}
+
+	if exponent_base2 > max_exponent {
+		return 0, 0, true, false
+	}
+	if exponent_base2 < min_subnormal_exponent - 1 {
+		return 0, 0, false, true
+	}
+
+	if exponent_base2 >= min_normal_exponent {
+		decimal_left_shift(decimal, fraction_bits)
+		biased_exponent = exponent_base2 + exponent_bias
+	} else {
+		subnormal_shift := exponent_base2 - min_subnormal_exponent
+		if subnormal_shift > 0 {
+			decimal_left_shift(decimal, subnormal_shift)
+		} else if subnormal_shift < 0 {
+			decimal_right_shift(decimal, -subnormal_shift)
+		}
+		biased_exponent = 0
+	}
+
+	// Extract integer mantissa from decimal.digits[0..<decimal.decimal_point].
+	mantissa := u64(0)
+	if decimal.decimal_point > 0 {
+		for index in 0 ..< decimal.decimal_point {
+			digit := u64(0)
+			if index < decimal.count do digit = u64(decimal.digits[index] - '0')
+			mantissa = mantissa * 10 + digit
+		}
+	}
+
+	// Exact round-half-to-even from fractional part at decimal.decimal_point.
+	round_up := false
+	fraction_index := decimal.decimal_point
+	if fraction_index >= 0 && fraction_index < decimal.count {
+		first_fraction := decimal.digits[fraction_index]
+		if first_fraction > '5' {
+			round_up = true
+		} else if first_fraction == '5' {
+			has_tail := decimal.truncated
+			if !has_tail {
+				for index in fraction_index + 1 ..< decimal.count {
+					if decimal.digits[index] != '0' {
+						has_tail = true
+						break
+					}
+				}
+			}
+			if has_tail || (mantissa & 1) == 1 {
+				round_up = true
+			}
+		}
+	}
+
+	if round_up {
+		mantissa += 1
+		if biased_exponent == 0 && mantissa == (u64(1) << u64(fraction_bits)) {
+			biased_exponent = 1
+		} else if mantissa == (u64(1) << u64(fraction_bits + 1)) {
+			mantissa >>= 1
+			biased_exponent += 1
+			if biased_exponent >= inf_exponent {
+				return 0, 0, true, false
+			}
+		}
+	}
+
+	fraction = mantissa & ((u64(1) << u64(fraction_bits)) - 1)
+	return biased_exponent, fraction, false, false
+}
+
+// Parses an IEEE 754 64-bit floating-point number with exact 0-ULP
+// round-to-nearest-even conversion. Accepts decimal and scientific notation,
+// optional sign, and ASCII case-insensitive NaN, Inf, and Infinity.
+// Rejects whitespace, malformed syntax, and finite overflow (returns +-Inf, false).
+parse_f64 :: proc "contextless" (text: string) -> (value: f64, ok: bool) {
+	parsed, syntax_ok := parse_decimal_syntax(text)
+	if !syntax_ok do return 0.0, false
+
+	switch parsed.class {
+	case .NaN:
+		return transmute(f64)F64_QNAN_BITS, true
+	case .Inf:
+		if parsed.negative do return transmute(f64)F64_NEG_INF_BITS, true
+		return transmute(f64)F64_POS_INF_BITS, true
+	case .Zero:
+		if parsed.negative do return transmute(f64)F64_NEG_ZERO_BITS, true
+		return 0.0, true
+	case .Finite:
+	}
+
+	if parsed.decimal.decimal_point > 310 {
+		if parsed.negative do return transmute(f64)F64_NEG_INF_BITS, false
+		return transmute(f64)F64_POS_INF_BITS, false
+	}
+	if parsed.decimal.decimal_point < -325 {
+		if parsed.negative do return transmute(f64)F64_NEG_ZERO_BITS, true
+		return 0.0, true
+	}
+
+	biased_exponent, fraction, overflow, underflow := round_decimal_to_ieee_bits(
+		&parsed.decimal,
+		52,
+		1023,
+		1023,
+		-1022,
+		-1074,
+		0x7FF,
+	)
+	if overflow {
+		if parsed.negative do return transmute(f64)F64_NEG_INF_BITS, false
+		return transmute(f64)F64_POS_INF_BITS, false
+	}
+	if underflow {
+		if parsed.negative do return transmute(f64)F64_NEG_ZERO_BITS, true
+		return 0.0, true
+	}
+
+	sign_bit := u64(0)
+	if parsed.negative do sign_bit = u64(1) << 63
+	packed := sign_bit | (u64(biased_exponent) << 52) | fraction
+	return transmute(f64)packed, true
+}
+
+// Parses an IEEE 754 32-bit floating-point number directly with exact 0-ULP
+// single-rounding (no f64 double-rounding) and exact overflow detection.
+parse_f32 :: proc "contextless" (text: string) -> (value: f32, ok: bool) {
+	parsed, syntax_ok := parse_decimal_syntax(text)
+	if !syntax_ok do return 0.0, false
+
+	switch parsed.class {
+	case .NaN:
+		return transmute(f32)F32_QNAN_BITS, true
+	case .Inf:
+		if parsed.negative do return transmute(f32)F32_NEG_INF_BITS, true
+		return transmute(f32)F32_POS_INF_BITS, true
+	case .Zero:
+		if parsed.negative do return transmute(f32)F32_NEG_ZERO_BITS, true
+		return 0.0, true
+	case .Finite:
+	}
+
+	if parsed.decimal.decimal_point > 40 {
+		if parsed.negative do return transmute(f32)F32_NEG_INF_BITS, false
+		return transmute(f32)F32_POS_INF_BITS, false
+	}
+	if parsed.decimal.decimal_point < -47 {
+		if parsed.negative do return transmute(f32)F32_NEG_ZERO_BITS, true
+		return 0.0, true
+	}
+
+	biased_exponent, fraction, overflow, underflow := round_decimal_to_ieee_bits(
+		&parsed.decimal,
+		23,
+		127,
+		127,
+		-126,
+		-149,
+		0xFF,
+	)
+	if overflow {
+		if parsed.negative do return transmute(f32)F32_NEG_INF_BITS, false
+		return transmute(f32)F32_POS_INF_BITS, false
+	}
+	if underflow {
+		if parsed.negative do return transmute(f32)F32_NEG_ZERO_BITS, true
+		return 0.0, true
+	}
+
+	sign_bit := u32(0)
+	if parsed.negative do sign_bit = u32(1) << 31
+	packed := sign_bit | (u32(biased_exponent) << 23) | u32(fraction)
+	return transmute(f32)packed, true
+}

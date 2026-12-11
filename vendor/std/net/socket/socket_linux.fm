@@ -1,0 +1,326 @@
+#module socket
+
+#import "std:sys/linux"
+net :: #import "std:net/address"
+#import "std:temporal"
+
+// ============================================================================
+// Platform Bindings
+// ============================================================================
+
+@(private)
+Linux_Timeval :: struct {
+	seconds:      i64,
+	microseconds: i64,
+}
+#assert(size_of(Linux_Timeval) == 16)
+
+@(private)
+linux_classify_io_error :: proc "contextless" (code: i64) -> Socket_Error {
+	if code == linux.EAGAIN || code == linux.ETIMEDOUT do return .Timed_Out
+	if code == linux.EPIPE || code == linux.ECONNRESET do return .Closed
+	return .Io_Error
+}
+
+// ============================================================================
+// Common Handle Operations
+// ============================================================================
+
+@(private)
+handle_local_address :: proc "contextless" (handle: Socket_Handle) -> (address: net.Socket_Address, err: Socket_Error) {
+	if !handle.open do return {}, .Closed
+	storage: Sockaddr_Storage
+	length := u32(size_of(Sockaddr_Storage))
+	if linux.socket_local_name(i32(handle.raw), rawptr(&storage), &length) < 0 do return {}, .Io_Error
+	decoded, ok := decode_sockaddr(&storage, length, u16(linux.AF_INET6))
+	if !ok do return {}, .Invalid_Address
+	return decoded, .None
+}
+
+@(private)
+handle_set_option_duration :: proc "contextless" (handle: Socket_Handle, option: Socket_Option, value: temporal.Duration) -> Socket_Error {
+	if !handle.open do return .Closed
+	if option != .Receive_Timeout && option != .Send_Timeout do return .Invalid_Address
+	nanoseconds := i64(value)
+	if nanoseconds < 0 do nanoseconds = 0
+	timeval := Linux_Timeval{
+		seconds      = nanoseconds / 1_000_000_000,
+		microseconds = (nanoseconds % 1_000_000_000) / 1_000,
+	}
+	if nanoseconds > 0 && timeval.seconds == 0 && timeval.microseconds == 0 {
+		timeval.microseconds = 1
+	}
+	option_name := linux.SO_RCVTIMEO if option == .Receive_Timeout else linux.SO_SNDTIMEO
+	if linux.socket_set_option(i32(handle.raw), linux.SOL_SOCKET, option_name, rawptr(&timeval), u32(size_of(Linux_Timeval))) < 0 {
+		return .Io_Error
+	}
+	return .None
+}
+
+@(private)
+handle_set_option_bool :: proc "contextless" (handle: Socket_Handle, option: Socket_Option, value: bool) -> Socket_Error {
+	if !handle.open do return .Closed
+	flag := i32(1) if value else i32(0)
+	if option == .Reuse_Address {
+		if linux.socket_set_option(i32(handle.raw), linux.SOL_SOCKET, linux.SO_REUSEADDR, rawptr(&flag), u32(size_of(i32))) < 0 do return .Io_Error
+		return .None
+	}
+	if option == .TCP_Nodelay {
+		if linux.socket_set_option(i32(handle.raw), linux.IPPROTO_TCP, linux.TCP_NODELAY, rawptr(&flag), u32(size_of(i32))) < 0 do return .Io_Error
+		return .None
+	}
+	return .Invalid_Address
+}
+
+@(private)
+handle_close :: proc "contextless" (handle: ^Socket_Handle) {
+	if handle == nil || !handle.open do return
+	_ = linux.file_close(i32(handle.raw))
+	handle.raw = 0
+	handle.open = false
+}
+
+// ============================================================================
+// TCP Listener and Stream Operations
+// ============================================================================
+
+// Binds and listens for incoming TCP connections on `address` (port 0 selects an
+// ephemeral OS-assigned port; inspect it with `tcp_local_address`).
+@(require_results)
+tcp_listen :: proc "contextless" (address: net.Socket_Address, backlog: i32 = 128) -> (listener: Tcp_Listener, err: Socket_Error) {
+	storage: Sockaddr_Storage
+	addr_len, ok := encode_sockaddr(address, &storage, u16(linux.AF_INET6))
+	if !ok do return {}, .Invalid_Address
+	domain := linux.AF_INET
+	if _, is_v6 := address.address.(net.Ip6); is_v6 do domain = linux.AF_INET6
+	fd := linux.socket_open(domain, linux.SOCK_STREAM | linux.SOCK_CLOEXEC, 0)
+	if fd < 0 do return {}, .Io_Error
+	reuse := i32(1)
+	_ = linux.socket_set_option(i32(fd), linux.SOL_SOCKET, linux.SO_REUSEADDR, rawptr(&reuse), u32(size_of(i32)))
+	if linux.socket_bind(i32(fd), rawptr(&storage), addr_len) < 0 {
+		_ = linux.file_close(i32(fd))
+		return {}, .Bind_Failed
+	}
+	if linux.socket_listen(i32(fd), backlog) < 0 {
+		_ = linux.file_close(i32(fd))
+		return {}, .Listen_Failed
+	}
+	return Tcp_Listener{handle = Socket_Handle{raw = uintptr(fd), open = true}}, .None
+}
+
+// Accepts one incoming TCP connection on `listener`, returning the connected
+// `Tcp_Stream` and the remote peer's `address.Socket_Address`.
+@(require_results)
+tcp_accept :: proc "contextless" (listener: Tcp_Listener) -> (stream: Tcp_Stream, peer: net.Socket_Address, err: Socket_Error) {
+	if !listener.handle.open do return {}, {}, .Closed
+	for {
+		storage: Sockaddr_Storage
+		length := u32(size_of(Sockaddr_Storage))
+		client := linux.socket_accept(i32(listener.handle.raw), rawptr(&storage), &length, linux.SOCK_CLOEXEC)
+		if client == linux.EINTR do continue
+		if client < 0 {
+			if client == linux.EAGAIN || client == linux.ETIMEDOUT do return {}, {}, .Timed_Out
+			return {}, {}, .Accept_Failed
+		}
+		peer_addr, _ := decode_sockaddr(&storage, length, u16(linux.AF_INET6))
+		return Tcp_Stream{handle = Socket_Handle{raw = uintptr(client), open = true}}, peer_addr, .None
+	}
+}
+
+// Opens an outbound TCP connection to remote `address`.
+@(require_results)
+tcp_connect :: proc "contextless" (address: net.Socket_Address) -> (stream: Tcp_Stream, err: Socket_Error) {
+	storage: Sockaddr_Storage
+	addr_len, ok := encode_sockaddr(address, &storage, u16(linux.AF_INET6))
+	if !ok do return {}, .Invalid_Address
+	domain := linux.AF_INET
+	if _, is_v6 := address.address.(net.Ip6); is_v6 do domain = linux.AF_INET6
+	fd := linux.socket_open(domain, linux.SOCK_STREAM | linux.SOCK_CLOEXEC, 0)
+	if fd < 0 do return {}, .Io_Error
+	for {
+		status := linux.socket_connect(i32(fd), rawptr(&storage), addr_len)
+		if status == linux.EINTR do continue
+		if status < 0 {
+			_ = linux.file_close(i32(fd))
+			return {}, .Connect_Failed
+		}
+		break
+	}
+	return Tcp_Stream{handle = Socket_Handle{raw = uintptr(fd), open = true}}, .None
+}
+
+// Reads up to `len(buffer)` bytes from `stream`. Returns `(0, .Closed)` when the
+// peer cleanly closes the connection, or `(0, .Timed_Out)` if a read timeout expires.
+@(require_results)
+tcp_read :: proc "contextless" (stream: Tcp_Stream, buffer: []u8) -> (bytes_read: int, err: Socket_Error) {
+	if !stream.handle.open do return 0, .Closed
+	if len(buffer) == 0 do return 0, .None
+	for {
+		count := linux.socket_receive_from(i32(stream.handle.raw), buffer, 0, nil, nil)
+		if count == linux.EINTR do continue
+		if count == 0 do return 0, .Closed
+		if count < 0 do return 0, linux_classify_io_error(count)
+		return int(count), .None
+	}
+}
+
+// Writes up to `len(data)` bytes to `stream` without raising a broken-pipe signal.
+@(require_results)
+tcp_write :: proc "contextless" (stream: Tcp_Stream, data: []u8) -> (bytes_written: int, err: Socket_Error) {
+	if !stream.handle.open do return 0, .Closed
+	if len(data) == 0 do return 0, .None
+	for {
+		count := linux.socket_send_to(i32(stream.handle.raw), data, linux.MSG_NOSIGNAL, nil, 0)
+		if count == linux.EINTR do continue
+		if count < 0 do return 0, linux_classify_io_error(count)
+		return int(count), .None
+	}
+}
+
+// Enables or disables non-blocking I/O mode on a `Socket_Handle`.
+@(private)
+handle_set_nonblocking :: proc "contextless" (handle: Socket_Handle, nonblocking: bool) -> Socket_Error {
+	if !handle.open do return .Closed
+	flags, get_err := linux.fcntl_getfl(i32(handle.raw), linux.F_GETFL)
+	if get_err != .NONE do return .Io_Error
+	updated := nonblocking ? (flags + {.NONBLOCK}) : (flags - {.NONBLOCK})
+	if linux.fcntl_setfl(i32(handle.raw), linux.F_SETFL, updated) != .NONE do return .Io_Error
+	return .None
+}
+
+// Accepts one incoming TCP connection on a non-blocking `listener`, returning `.Would_Block` when none is queued.
+@(require_results)
+tcp_accept_nonblocking :: proc "contextless" (listener: Tcp_Listener) -> (stream: Tcp_Stream, peer: net.Socket_Address, err: Socket_Error) {
+	if !listener.handle.open do return {}, {}, .Closed
+	for {
+		storage: Sockaddr_Storage
+		length := u32(size_of(Sockaddr_Storage))
+		client := linux.socket_accept(i32(listener.handle.raw), rawptr(&storage), &length, linux.SOCK_CLOEXEC | linux.SOCK_NONBLOCK)
+		if client == linux.EINTR do continue
+		if client < 0 {
+			if client == linux.EAGAIN do return {}, {}, .Would_Block
+			if client == linux.ETIMEDOUT do return {}, {}, .Timed_Out
+			return {}, {}, .Accept_Failed
+		}
+		peer_addr, _ := decode_sockaddr(&storage, length, u16(linux.AF_INET6))
+		return Tcp_Stream{handle = Socket_Handle{raw = uintptr(client), open = true}}, peer_addr, .None
+	}
+}
+
+// Non-blocking read from `stream`, returning `.Would_Block` when no bytes are immediately available.
+@(require_results)
+tcp_read_nonblocking :: proc "contextless" (stream: Tcp_Stream, buffer: []u8) -> (bytes_read: int, err: Socket_Error) {
+	if !stream.handle.open do return 0, .Closed
+	if len(buffer) == 0 do return 0, .None
+	for {
+		count := linux.socket_receive_from(i32(stream.handle.raw), buffer, 0, nil, nil)
+		if count == linux.EINTR do continue
+		if count == 0 do return 0, .Closed
+		if count < 0 {
+			if count == linux.EAGAIN do return 0, .Would_Block
+			return 0, linux_classify_io_error(count)
+		}
+		return int(count), .None
+	}
+}
+
+// Non-blocking write to `stream`, returning `.Would_Block` when the kernel send buffer is full.
+@(require_results)
+tcp_write_nonblocking :: proc "contextless" (stream: Tcp_Stream, data: []u8) -> (bytes_written: int, err: Socket_Error) {
+	if !stream.handle.open do return 0, .Closed
+	if len(data) == 0 do return 0, .None
+	for {
+		count := linux.socket_send_to(i32(stream.handle.raw), data, linux.MSG_NOSIGNAL, nil, 0)
+		if count == linux.EINTR do continue
+		if count < 0 {
+			if count == linux.EAGAIN do return 0, .Would_Block
+			return 0, linux_classify_io_error(count)
+		}
+		return int(count), .None
+	}
+}
+
+// Shuts down the receive, send, or both halves of connected `stream`.
+shutdown :: proc "contextless" (stream: Tcp_Stream, manner: Shutdown_Manner) -> Socket_Error {
+	if !stream.handle.open do return .Closed
+	how := linux.SHUT_RDWR
+	if manner == .Receive do how = linux.SHUT_RD
+	else if manner == .Send do how = linux.SHUT_WR
+	if linux.socket_shutdown(i32(stream.handle.raw), how) < 0 do return .Io_Error
+	return .None
+}
+
+// ============================================================================
+// UDP Datagram Socket Operations
+// ============================================================================
+
+// Binds a UDP socket to `address` (port 0 selects an ephemeral OS-assigned port).
+@(require_results)
+udp_bind :: proc "contextless" (address: net.Socket_Address) -> (sock: Udp_Socket, err: Socket_Error) {
+	storage: Sockaddr_Storage
+	addr_len, ok := encode_sockaddr(address, &storage, u16(linux.AF_INET6))
+	if !ok do return {}, .Invalid_Address
+	domain := linux.AF_INET
+	if _, is_v6 := address.address.(net.Ip6); is_v6 do domain = linux.AF_INET6
+	fd := linux.socket_open(domain, linux.SOCK_DGRAM | linux.SOCK_CLOEXEC, 0)
+	if fd < 0 do return {}, .Io_Error
+	if linux.socket_bind(i32(fd), rawptr(&storage), addr_len) < 0 {
+		_ = linux.file_close(i32(fd))
+		return {}, .Bind_Failed
+	}
+	return Udp_Socket{handle = Socket_Handle{raw = uintptr(fd), open = true}}, .None
+}
+
+// Sends one UDP datagram containing `data` to `destination`.
+@(require_results)
+udp_send_to :: proc "contextless" (sock: Udp_Socket, data: []u8, destination: net.Socket_Address) -> (bytes_sent: int, err: Socket_Error) {
+	if !sock.handle.open do return 0, .Closed
+	storage: Sockaddr_Storage
+	addr_len, ok := encode_sockaddr(destination, &storage, u16(linux.AF_INET6))
+	if !ok do return 0, .Invalid_Address
+	for {
+		count := linux.socket_send_to(i32(sock.handle.raw), data, linux.MSG_NOSIGNAL, rawptr(&storage), addr_len)
+		if count == linux.EINTR do continue
+		if count < 0 do return 0, linux_classify_io_error(count)
+		return int(count), .None
+	}
+}
+
+// Receives one UDP datagram into `buffer`, returning its length and sender `peer`.
+@(require_results)
+udp_recv_from :: proc "contextless" (sock: Udp_Socket, buffer: []u8) -> (bytes_read: int, peer: net.Socket_Address, err: Socket_Error) {
+	if !sock.handle.open do return 0, {}, .Closed
+	for {
+		storage: Sockaddr_Storage
+		length := u32(size_of(Sockaddr_Storage))
+		count := linux.socket_receive_from(i32(sock.handle.raw), buffer, 0, rawptr(&storage), &length)
+		if count == linux.EINTR do continue
+		if count < 0 do return 0, {}, linux_classify_io_error(count)
+		peer_addr, _ := decode_sockaddr(&storage, length, u16(linux.AF_INET6))
+		return int(count), peer_addr, .None
+	}
+}
+
+// ============================================================================
+// Unified Socket Lifecycle, Options, and Readiness Polling
+// ============================================================================
+
+// Waits up to `timeout` for `handle` to become readable
+// (`timeout < 0` waits indefinitely; `timeout == 0` checks without blocking).
+@(require_results)
+poll_readable_handle :: proc "contextless" (handle: Socket_Handle, timeout: temporal.Duration) -> (ready: bool, err: Socket_Error) {
+	if !handle.open do return false, .Closed
+	timeout_milliseconds := duration_to_poll_milliseconds(timeout)
+	descriptors := [1]linux.Poll_Descriptor{{
+		descriptor = i32(handle.raw),
+		events     = linux.POLLIN,
+	}}
+	for {
+		count := linux.poll_wait(descriptors[:], timeout_milliseconds)
+		if count == linux.EINTR do continue
+		if count < 0 do return false, .Io_Error
+		if count == 0 do return false, .None
+		is_ready := (descriptors[0].returned_events & (linux.POLLIN | linux.POLLHUP | linux.POLLERR)) != 0
+		return is_ready, .None
+	}
+}

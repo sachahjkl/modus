@@ -1,0 +1,704 @@
+#module amd64
+
+// The assembler of the body of an `#asm` procedure: it reads the instructions from the tokens of `std:lang/lexer`
+// and encodes them into a `Byte_Buffer`. The names of the procedure that an operand reads as registers come from the
+// caller, which also writes the prologue and the epilogue.
+
+#import "std:lang/lexer"
+
+// The kind of an operand of an instruction of `#asm`.
+Assembler_Operand_Kind :: enum u8 {
+	None = 0,         // no operand
+	General_Register, // `%rax`, `%r8d`, or a name of the procedure
+	Control_Register, // `%cr0` to `%cr8`
+	Debug_Register,   // `%dr0` to `%dr7`
+	Immediate,        // an integer
+	Memory,           // `[base + index * scale + displacement]`, with an optional segment and width
+}
+
+// One operand of an instruction of `#asm`, as `assembler_operand_parse` reads it.
+Assembler_Operand :: struct {
+	kind:           Assembler_Operand_Kind,
+	register:       u8,  // a general register 0..15, a control register 0..15 or a debug register 0..7
+	width:          u8,  // 1, 2, 4 or 8 bytes, or 0 when the instruction gives it
+	immediate:      i64,
+	segment_prefix: u8,  // 0 for none, `PREFIX_FS` or `PREFIX_GS`
+	base_register:  u8,  // a general register or `NO_REGISTER`
+	index_register: u8,  // a general register or `NO_REGISTER`
+	scale:          u8,  // the shift of the scale of the index: 0, 1, 2 or 3
+	displacement:   i32,
+}
+
+// A name of the procedure that an operand reads as a register: a parameter or a result, with its width in bytes.
+Assembler_Name :: struct {
+	name:     string,
+	register: u8,
+	width:    u8,
+}
+
+// The binding of `name`: the first of `names` with that name.
+assembler_name_find :: proc(names: []Assembler_Name, name: string) -> (binding: Assembler_Name, found: bool) {
+	for candidate in names {
+		if candidate.name == name do return candidate, true
+	}
+	return Assembler_Name{}, false
+}
+
+// True when a token of the kind `kind` can be a mnemonic or a name: an identifier or a keyword.
+assembler_is_word :: proc(kind: lexer.Token_Kind) -> bool {
+	return kind == .Identifier || (kind >= .Keyword_Proc && kind <= .Keyword_Or_Continue)
+}
+
+// True when the names `left` and `right` are equal in ASCII with no regard to case, as mnemonics and registers are.
+assembler_name_equal :: proc(left: string, right: string) -> bool {
+	left_bytes := transmute([]u8)left
+	right_bytes := transmute([]u8)right
+	if len(left_bytes) != len(right_bytes) do return false
+	for i in 0 ..< len(left_bytes) {
+		left_byte := left_bytes[i]
+		right_byte := right_bytes[i]
+		if left_byte >= 'A' && left_byte <= 'Z' do left_byte += 32
+		if right_byte >= 'A' && right_byte <= 'Z' do right_byte += 32
+		if left_byte != right_byte do return false
+	}
+	return true
+}
+
+// The general register that `name` names, and the width in bytes of that name: `rax` 8, `eax` 4, `ax` 2, `al` 1.
+assembler_general_register_parse :: proc(name: string) -> (register: u8, width: u8, ok: bool) {
+	if assembler_name_equal(name, "rax") do return RAX, 8, true
+	if assembler_name_equal(name, "rcx") do return RCX, 8, true
+	if assembler_name_equal(name, "rdx") do return RDX, 8, true
+	if assembler_name_equal(name, "rbx") do return RBX, 8, true
+	if assembler_name_equal(name, "rsp") do return RSP, 8, true
+	if assembler_name_equal(name, "rbp") do return RBP, 8, true
+	if assembler_name_equal(name, "rsi") do return RSI, 8, true
+	if assembler_name_equal(name, "rdi") do return RDI, 8, true
+	if assembler_name_equal(name, "r8")  do return R8, 8, true
+	if assembler_name_equal(name, "r9")  do return R9, 8, true
+	if assembler_name_equal(name, "r10") do return R10, 8, true
+	if assembler_name_equal(name, "r11") do return R11, 8, true
+	if assembler_name_equal(name, "r12") do return R12, 8, true
+	if assembler_name_equal(name, "r13") do return R13, 8, true
+	if assembler_name_equal(name, "r14") do return R14, 8, true
+	if assembler_name_equal(name, "r15") do return R15, 8, true
+
+	if assembler_name_equal(name, "eax")  do return RAX, 4, true
+	if assembler_name_equal(name, "ecx")  do return RCX, 4, true
+	if assembler_name_equal(name, "edx")  do return RDX, 4, true
+	if assembler_name_equal(name, "ebx")  do return RBX, 4, true
+	if assembler_name_equal(name, "esp")  do return RSP, 4, true
+	if assembler_name_equal(name, "ebp")  do return RBP, 4, true
+	if assembler_name_equal(name, "esi")  do return RSI, 4, true
+	if assembler_name_equal(name, "edi")  do return RDI, 4, true
+	if assembler_name_equal(name, "r8d")  do return R8, 4, true
+	if assembler_name_equal(name, "r9d")  do return R9, 4, true
+	if assembler_name_equal(name, "r10d") do return R10, 4, true
+	if assembler_name_equal(name, "r11d") do return R11, 4, true
+	if assembler_name_equal(name, "r12d") do return R12, 4, true
+	if assembler_name_equal(name, "r13d") do return R13, 4, true
+	if assembler_name_equal(name, "r14d") do return R14, 4, true
+	if assembler_name_equal(name, "r15d") do return R15, 4, true
+
+	if assembler_name_equal(name, "ax")   do return RAX, 2, true
+	if assembler_name_equal(name, "cx")   do return RCX, 2, true
+	if assembler_name_equal(name, "dx")   do return RDX, 2, true
+	if assembler_name_equal(name, "bx")   do return RBX, 2, true
+	if assembler_name_equal(name, "sp")   do return RSP, 2, true
+	if assembler_name_equal(name, "bp")   do return RBP, 2, true
+	if assembler_name_equal(name, "si")   do return RSI, 2, true
+	if assembler_name_equal(name, "di")   do return RDI, 2, true
+	if assembler_name_equal(name, "r8w")  do return R8, 2, true
+	if assembler_name_equal(name, "r9w")  do return R9, 2, true
+	if assembler_name_equal(name, "r10w") do return R10, 2, true
+	if assembler_name_equal(name, "r11w") do return R11, 2, true
+	if assembler_name_equal(name, "r12w") do return R12, 2, true
+	if assembler_name_equal(name, "r13w") do return R13, 2, true
+	if assembler_name_equal(name, "r14w") do return R14, 2, true
+	if assembler_name_equal(name, "r15w") do return R15, 2, true
+
+	if assembler_name_equal(name, "al")   do return RAX, 1, true
+	if assembler_name_equal(name, "cl")   do return RCX, 1, true
+	if assembler_name_equal(name, "dl")   do return RDX, 1, true
+	if assembler_name_equal(name, "bl")   do return RBX, 1, true
+	if assembler_name_equal(name, "spl")  do return RSP, 1, true
+	if assembler_name_equal(name, "bpl")  do return RBP, 1, true
+	if assembler_name_equal(name, "sil")  do return RSI, 1, true
+	if assembler_name_equal(name, "dil")  do return RDI, 1, true
+	if assembler_name_equal(name, "r8b")  do return R8, 1, true
+	if assembler_name_equal(name, "r9b")  do return R9, 1, true
+	if assembler_name_equal(name, "r10b") do return R10, 1, true
+	if assembler_name_equal(name, "r11b") do return R11, 1, true
+	if assembler_name_equal(name, "r12b") do return R12, 1, true
+	if assembler_name_equal(name, "r13b") do return R13, 1, true
+	if assembler_name_equal(name, "r14b") do return R14, 1, true
+	if assembler_name_equal(name, "r15b") do return R15, 1, true
+
+	return 0, 0, false
+}
+
+// The control register (`cr0`, `cr2`, `cr3`, `cr4`, `cr8`) or the debug register (`dr0` to `dr3`, `dr6`, `dr7`)
+// that `name` names, and its number.
+assembler_system_register_parse :: proc(name: string) -> (is_control: bool, is_debug: bool, index: u8) {
+	if assembler_name_equal(name, "cr0") do return true, false, 0
+	if assembler_name_equal(name, "cr2") do return true, false, 2
+	if assembler_name_equal(name, "cr3") do return true, false, 3
+	if assembler_name_equal(name, "cr4") do return true, false, 4
+	if assembler_name_equal(name, "cr8") do return true, false, 8
+	if assembler_name_equal(name, "dr0") do return false, true, 0
+	if assembler_name_equal(name, "dr1") do return false, true, 1
+	if assembler_name_equal(name, "dr2") do return false, true, 2
+	if assembler_name_equal(name, "dr3") do return false, true, 3
+	if assembler_name_equal(name, "dr6") do return false, true, 6
+	if assembler_name_equal(name, "dr7") do return false, true, 7
+	return false, false, 0
+}
+
+// The condition code of a flag that `name` names, as the suffix of `jcc` or `setcc`: `z`, `nz`, `c`, `l`, `ge`.
+assembler_condition_parse :: proc(name: string) -> (cc: u8, ok: bool) {
+	if assembler_name_equal(name, "o")  do return CC_O, true
+	if assembler_name_equal(name, "no") do return CC_NO, true
+	if assembler_name_equal(name, "c") || assembler_name_equal(name, "cf") || assembler_name_equal(name, "b") || assembler_name_equal(name, "nae") do return CC_B, true
+	if assembler_name_equal(name, "nc") || assembler_name_equal(name, "ae") || assembler_name_equal(name, "nb") do return CC_AE, true
+	if assembler_name_equal(name, "z") || assembler_name_equal(name, "zf") || assembler_name_equal(name, "e") do return CC_E, true
+	if assembler_name_equal(name, "nz") || assembler_name_equal(name, "ne") do return CC_NE, true
+	if assembler_name_equal(name, "be") || assembler_name_equal(name, "na") do return CC_BE, true
+	if assembler_name_equal(name, "a") || assembler_name_equal(name, "nbe") do return CC_A, true
+	if assembler_name_equal(name, "s")  do return CC_S, true
+	if assembler_name_equal(name, "ns") do return CC_NS, true
+	if assembler_name_equal(name, "p")  do return CC_P, true
+	if assembler_name_equal(name, "np") do return CC_NP, true
+	if assembler_name_equal(name, "l") || assembler_name_equal(name, "nge") do return CC_L, true
+	if assembler_name_equal(name, "ge") || assembler_name_equal(name, "nl") do return CC_GE, true
+	if assembler_name_equal(name, "le") || assembler_name_equal(name, "ng") do return CC_LE, true
+	if assembler_name_equal(name, "g") || assembler_name_equal(name, "nle") do return CC_G, true
+	return 0, false
+}
+
+// True when the text of `source` between the tokens `first` and `second` holds a new line, which ends an instruction.
+assembler_newline_between :: proc(source: string, first: lexer.Token, second: lexer.Token) -> bool {
+	start := int(first.start + first.length)
+	end := int(second.start)
+	bytes := transmute([]u8)source
+	if start < 0 do start = 0
+	if end > len(bytes) do end = len(bytes)
+	for i := start; i < end; i += 1 {
+		if bytes[i] == '\n' do return true
+	}
+	return false
+}
+
+// Writes the ModRM byte, the SIB byte and the displacement of the memory operand `memory_operand`, with
+// `register_field` as the field `reg`. An operand with no base and no index is an absolute address of 32 bits.
+assembler_emit_memory_operand :: proc(buffer: ^Byte_Buffer, register_field: u8, memory_operand: Assembler_Operand) {
+	if memory_operand.base_register == NO_REGISTER && memory_operand.index_register == NO_REGISTER {
+		// Absolute disp32 via SIB 0x25 (used for `[%gs: displacement]` / `[%fs: displacement]`).
+		emit_modrm(buffer, 0, register_field, 4)
+		emit_u8(buffer, MODRM_ABSOLUTE_DISP32)
+		emit_i32(buffer, memory_operand.displacement)
+		return
+	}
+	if memory_operand.index_register != NO_REGISTER {
+		emit_memory_operand_indexed(buffer, register_field, memory_operand.base_register, memory_operand.index_register, memory_operand.scale, memory_operand.displacement)
+		return
+	}
+	emit_memory_operand(buffer, register_field, memory_operand.base_register, memory_operand.displacement)
+}
+
+// Writes the segment prefix of `memory_operand` and the REX prefix of its registers and of `register_field`.
+assembler_emit_memory_prefix_rex :: proc(buffer: ^Byte_Buffer, w: bool, force_rex: bool, register_field: u8, memory_operand: Assembler_Operand) {
+	if memory_operand.segment_prefix != 0 do emit_u8(buffer, memory_operand.segment_prefix)
+	x := memory_operand.index_register if memory_operand.index_register != NO_REGISTER else u8(0)
+	b := memory_operand.base_register if memory_operand.base_register != NO_REGISTER else u8(0)
+	if force_rex {
+		emit_rex_force(buffer, w, register_field, x, b)
+	} else {
+		emit_rex(buffer, w, register_field, x, b)
+	}
+}
+
+// Reads one operand from `tokens` at `cursor`, before `line_end`, and moves `cursor` past it: a register (`%rax`), a
+// memory operand (`qword ptr [%rbx + name * 8 + 16]`, `[%gs: 0x28]`), an integer, or a name of `names`, which reads as
+// its register.
+assembler_operand_parse :: proc(
+	tokens:   []lexer.Token,
+	source:   string,
+	names:    []Assembler_Name,
+	cursor:   ^u32,
+	line_end: u32,
+) -> (operand: Assembler_Operand, ok: bool) {
+	if cursor^ >= line_end do return Assembler_Operand{}, false
+
+	// Optional explicit memory size keyword (`byte`, `word`, `dword`, `qword`, optional `ptr`).
+	forced_width := u8(0)
+	t0 := tokens[cursor^]
+	if t0.kind == .Identifier {
+		s0 := lexer.token_text(source, t0)
+		if assembler_name_equal(s0, "byte") do forced_width = 1
+		else if assembler_name_equal(s0, "word") do forced_width = 2
+		else if assembler_name_equal(s0, "dword") do forced_width = 4
+		else if assembler_name_equal(s0, "qword") do forced_width = 8
+		if forced_width != 0 {
+			cursor^ += 1
+			if cursor^ < line_end && tokens[cursor^].kind == .Identifier && assembler_name_equal(lexer.token_text(source, tokens[cursor^]), "ptr") {
+				cursor^ += 1
+			}
+		}
+	}
+	if cursor^ >= line_end do return Assembler_Operand{}, false
+
+	token := tokens[cursor^]
+	// Memory operand `[ ... ]`.
+	if token.kind == .Left_Bracket {
+		cursor^ += 1
+		memory_operand := Assembler_Operand{
+			kind      = .Memory,
+			width     = forced_width,
+			base_register  = NO_REGISTER,
+			index_register = NO_REGISTER,
+		}
+		sign := i32(1)
+		for cursor^ < line_end && tokens[cursor^].kind != .Right_Bracket {
+			ct := tokens[cursor^]
+			if ct.kind == .Plus {
+				sign = 1
+				cursor^ += 1
+				continue
+			}
+			if ct.kind == .Minus {
+				sign = -1
+				cursor^ += 1
+				continue
+			}
+			if ct.kind == .Percent {
+				cursor^ += 1
+				if cursor^ < line_end {
+					register_name := lexer.token_text(source, tokens[cursor^])
+					cursor^ += 1
+					if cursor^ < line_end && tokens[cursor^].kind == .Colon {
+						cursor^ += 1
+						if assembler_name_equal(register_name, "fs") do memory_operand.segment_prefix = PREFIX_FS
+						else if assembler_name_equal(register_name, "gs") do memory_operand.segment_prefix = PREFIX_GS
+						continue
+					}
+					gpr, _, gok := assembler_general_register_parse(register_name)
+					if gok && cursor^ + 1 < line_end && tokens[cursor^].kind == .Star && tokens[cursor^ + 1].kind == .Integer {
+						// `%rcx * 8` is a scaled index, as a name of the procedure is.
+						scale_value, _ := lexer.parse_integer_literal(lexer.token_text(source, tokens[cursor^ + 1]))
+						cursor^ += 2
+						memory_operand.index_register = gpr
+						if scale_value == 2 do memory_operand.scale = 1
+						else if scale_value == 4 do memory_operand.scale = 2
+						else if scale_value == 8 do memory_operand.scale = 3
+					} else if gok {
+						if memory_operand.base_register == NO_REGISTER do memory_operand.base_register = gpr
+						else do memory_operand.index_register = gpr
+					}
+				}
+				continue
+			}
+			if ct.kind == .Dollar {
+				cursor^ += 1
+				if cursor^ >= line_end do break
+				ct = tokens[cursor^]
+			}
+			if ct.kind == .Identifier {
+				name := lexer.token_text(source, ct)
+				cursor^ += 1
+				register := NO_REGISTER
+				if binding, found := assembler_name_find(names, name); found do register = binding.register
+				if cursor^ + 1 < line_end && tokens[cursor^].kind == .Star && tokens[cursor^ + 1].kind == .Integer {
+					scale_value, _ := lexer.parse_integer_literal(lexer.token_text(source, tokens[cursor^ + 1]))
+					cursor^ += 2
+					memory_operand.index_register = register
+					if scale_value == 2 do memory_operand.scale = 1
+					else if scale_value == 4 do memory_operand.scale = 2
+					else if scale_value == 8 do memory_operand.scale = 3
+				} else if memory_operand.base_register == NO_REGISTER {
+					memory_operand.base_register = register
+				} else {
+					memory_operand.index_register = register
+				}
+				continue
+			}
+			if ct.kind == .Integer {
+				integer_value, _ := lexer.parse_integer_literal(lexer.token_text(source, ct))
+				cursor^ += 1
+				memory_operand.displacement += sign * i32(integer_value)
+				continue
+			}
+			cursor^ += 1
+		}
+		if cursor^ < line_end && tokens[cursor^].kind == .Right_Bracket {
+			cursor^ += 1
+		}
+		return memory_operand, true
+	}
+
+	// Physical register `%register` / `%crN` / `%drN`.
+	if token.kind == .Percent {
+		cursor^ += 1
+		if cursor^ >= line_end do return Assembler_Operand{}, false
+		register_name := lexer.token_text(source, tokens[cursor^])
+		cursor^ += 1
+		if gpr, w, gok := assembler_general_register_parse(register_name); gok {
+			return Assembler_Operand{kind = .General_Register, register = gpr, width = w}, true
+		}
+		is_c, is_d, index := assembler_system_register_parse(register_name)
+		if is_c do return Assembler_Operand{kind = .Control_Register, register = index, width = 8}, true
+		if is_d do return Assembler_Operand{kind = .Debug_Register, register = index, width = 8}, true
+		return Assembler_Operand{}, false
+	}
+
+	// Signed or unsigned immediate integer.
+	if token.kind == .Minus && cursor^ + 1 < line_end && tokens[cursor^ + 1].kind == .Integer {
+		integer_value, _ := lexer.parse_integer_literal(lexer.token_text(source, tokens[cursor^ + 1]))
+		cursor^ += 2
+		return Assembler_Operand{kind = .Immediate, immediate = -i64(integer_value)}, true
+	}
+	if token.kind == .Integer {
+		integer_value, _ := lexer.parse_integer_literal(lexer.token_text(source, token))
+		cursor^ += 1
+		return Assembler_Operand{kind = .Immediate, immediate = i64(integer_value)}, true
+	}
+
+	// Named parameter or result (`name` or `$name`).
+	if token.kind == .Dollar {
+		cursor^ += 1
+		if cursor^ >= line_end do return Assembler_Operand{}, false
+		token = tokens[cursor^]
+	}
+	if token.kind == .Identifier {
+		name := lexer.token_text(source, token)
+		cursor^ += 1
+		if binding, found := assembler_name_find(names, name); found {
+			return Assembler_Operand{kind = .General_Register, register = binding.register, width = binding.width}, true
+		}
+		if gpr, w, gok := assembler_general_register_parse(name); gok {
+			return Assembler_Operand{kind = .General_Register, register = gpr, width = w}, true
+		}
+	}
+	return Assembler_Operand{}, false
+}
+
+// Writes an instruction of arithmetic or logic (`add`, `or`, `and`, `sub`, `xor`, `cmp`) between `destination` and
+// `source`. `base_opcode` is the opcode of the form `r/m, r` of 64 bits, and `extension` the opcode extension of the
+// form with an immediate.
+assembler_emit_alu :: proc(buffer: ^Byte_Buffer, base_opcode: u8, extension: u8, destination: Assembler_Operand, source: Assembler_Operand) {
+	w := destination.width
+	if w == 0 do w = source.width
+	if w == 0 do w = 8
+
+	if destination.kind == .General_Register && source.kind == .General_Register {
+		if w == 2 do emit_u8(buffer, PREFIX_OPERAND_SIZE)
+		if w == 1 {
+			if destination.register >= 4 || source.register >= 4 do emit_rex_force(buffer, false, source.register, 0, destination.register)
+			emit_u8(buffer, base_opcode - 1)
+			emit_modrm(buffer, 3, source.register, destination.register)
+		} else {
+			emit_rex(buffer, w == 8, source.register, 0, destination.register)
+			emit_u8(buffer, base_opcode)
+			emit_modrm(buffer, 3, source.register, destination.register)
+		}
+		return
+	}
+	if destination.kind == .General_Register && source.kind == .Immediate {
+		if w == 2 do emit_u8(buffer, PREFIX_OPERAND_SIZE)
+		if w == 1 {
+			if destination.register >= 4 do emit_rex_force(buffer, false, 0, 0, destination.register)
+			emit_u8(buffer, OPCODE_ALU_RM8_IMM8)
+			emit_modrm(buffer, 3, extension, destination.register)
+			emit_u8(buffer, u8(source.immediate))
+		} else if source.immediate >= DISP8_MIN && source.immediate <= DISP8_MAX {
+			emit_rex(buffer, w == 8, 0, 0, destination.register)
+			emit_u8(buffer, OPCODE_ALU_IMM8)
+			emit_modrm(buffer, 3, extension, destination.register)
+			emit_u8(buffer, u8(i8(source.immediate)))
+		} else {
+			emit_rex(buffer, w == 8, 0, 0, destination.register)
+			emit_u8(buffer, OPCODE_ALU_IMM32)
+			emit_modrm(buffer, 3, extension, destination.register)
+			if w == 2 do emit_u16(buffer, u16(source.immediate))
+			else do emit_i32(buffer, i32(source.immediate))
+		}
+		return
+	}
+	if destination.kind == .Memory && source.kind == .General_Register {
+		if w == 2 do emit_u8(buffer, PREFIX_OPERAND_SIZE)
+		assembler_emit_memory_prefix_rex(buffer, w == 8, w == 1 && source.register >= 4, source.register, destination)
+		emit_u8(buffer, (base_opcode - 1) if w == 1 else base_opcode)
+		assembler_emit_memory_operand(buffer, source.register, destination)
+		return
+	}
+	if destination.kind == .General_Register && source.kind == .Memory {
+		if w == 2 do emit_u8(buffer, PREFIX_OPERAND_SIZE)
+		assembler_emit_memory_prefix_rex(buffer, w == 8, w == 1 && destination.register >= 4, destination.register, source)
+		emit_u8(buffer, (base_opcode + 1) if w == 1 else (base_opcode + 2))
+		assembler_emit_memory_operand(buffer, destination.register, source)
+		return
+	}
+}
+
+// Writes the instruction `mnemonic` with its operands. `accumulator_width` is the width of the accumulator that the
+// constraints of the procedure name, which `in` and `out` read. An instruction that the assembler does not know writes
+// nothing.
+assembler_emit_instruction :: proc(
+	buffer:            ^Byte_Buffer,
+	mnemonic:          string,
+	operand_count:     int,
+	operand0:          Assembler_Operand,
+	operand1:          Assembler_Operand,
+	accumulator_width: u8,
+) {
+	// Zero-operand and prefix x86-64 instructions.
+	if assembler_name_equal(mnemonic, "cpuid")  { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_CPUID); return }
+	if assembler_name_equal(mnemonic, "rdtsc")  { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_RDTSC); return }
+	if assembler_name_equal(mnemonic, "rdtscp") { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_GROUP7); emit_u8(buffer, GROUP7_RDTSCP); return }
+	if assembler_name_equal(mnemonic, "rdmsr")  { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_RDMSR); return }
+	if assembler_name_equal(mnemonic, "wrmsr")  { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_WRMSR); return }
+	if assembler_name_equal(mnemonic, "xgetbv") { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_GROUP7); emit_u8(buffer, GROUP7_XGETBV); return }
+	if assembler_name_equal(mnemonic, "xsetbv") { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_GROUP7); emit_u8(buffer, GROUP7_XSETBV); return }
+	if assembler_name_equal(mnemonic, "pause")  { emit_u8(buffer, PREFIX_REPE); emit_u8(buffer, OPCODE_NOP); return }
+	if assembler_name_equal(mnemonic, "nop")    { emit_u8(buffer, OPCODE_NOP); return }
+	if assembler_name_equal(mnemonic, "hlt")    { emit_u8(buffer, OPCODE_HLT); return }
+	if assembler_name_equal(mnemonic, "cli")    { emit_u8(buffer, OPCODE_CLI); return }
+	if assembler_name_equal(mnemonic, "sti")    { emit_u8(buffer, OPCODE_STI); return }
+	if assembler_name_equal(mnemonic, "cld")    { emit_u8(buffer, OPCODE_CLD); return }
+	if assembler_name_equal(mnemonic, "std")    { emit_u8(buffer, OPCODE_STD); return }
+	if assembler_name_equal(mnemonic, "stac")   { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_GROUP7); emit_u8(buffer, GROUP7_STAC); return }
+	if assembler_name_equal(mnemonic, "clac")   { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_GROUP7); emit_u8(buffer, GROUP7_CLAC); return }
+	if assembler_name_equal(mnemonic, "lfence") { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_FENCE_GROUP); emit_u8(buffer, MODRM_LFENCE); return }
+	if assembler_name_equal(mnemonic, "mfence") { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_FENCE_GROUP); emit_u8(buffer, MODRM_MFENCE); return }
+	if assembler_name_equal(mnemonic, "sfence") { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_FENCE_GROUP); emit_u8(buffer, MODRM_SFENCE); return }
+	if assembler_name_equal(mnemonic, "syscall") { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_SYSCALL); return }
+	if assembler_name_equal(mnemonic, "swapgs") { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_GROUP7); emit_u8(buffer, GROUP7_SWAPGS); return }
+	if assembler_name_equal(mnemonic, "ud2")    { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_UD2); return }
+	if assembler_name_equal(mnemonic, "int3")   { emit_u8(buffer, OPCODE_INT3); return }
+	if assembler_name_equal(mnemonic, "wbinvd") { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_WBINVD); return }
+	if assembler_name_equal(mnemonic, "invd")   { emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_INVD); return }
+	if assembler_name_equal(mnemonic, "pushfq") { emit_u8(buffer, OPCODE_PUSHFQ); return }
+	if assembler_name_equal(mnemonic, "popfq")  { emit_u8(buffer, OPCODE_POPFQ); return }
+	if assembler_name_equal(mnemonic, "cdq")    { emit_u8(buffer, OPCODE_CQO); return }
+	if assembler_name_equal(mnemonic, "cqo")    { emit_u8(buffer, REX_W); emit_u8(buffer, OPCODE_CQO); return }
+	if assembler_name_equal(mnemonic, "rep")    { emit_u8(buffer, PREFIX_REPE); return }
+	if assembler_name_equal(mnemonic, "repne")  { emit_u8(buffer, PREFIX_REPNE); return }
+	if assembler_name_equal(mnemonic, "lock")   { emit_u8(buffer, PREFIX_LOCK); return }
+	if assembler_name_equal(mnemonic, "movsb")  { emit_u8(buffer, OPCODE_MOVSB); return }
+	if assembler_name_equal(mnemonic, "movsw")  { emit_u8(buffer, PREFIX_OPERAND_SIZE); emit_u8(buffer, OPCODE_MOVSD); return }
+	if assembler_name_equal(mnemonic, "movsd")  { emit_u8(buffer, OPCODE_MOVSD); return }
+	if assembler_name_equal(mnemonic, "movsq")  { emit_u8(buffer, REX_W); emit_u8(buffer, OPCODE_MOVSD); return }
+	if assembler_name_equal(mnemonic, "stosb")  { emit_u8(buffer, OPCODE_STOSB); return }
+	if assembler_name_equal(mnemonic, "stosw")  { emit_u8(buffer, PREFIX_OPERAND_SIZE); emit_u8(buffer, OPCODE_STOSD); return }
+	if assembler_name_equal(mnemonic, "stosd")  { emit_u8(buffer, OPCODE_STOSD); return }
+	if assembler_name_equal(mnemonic, "stosq")  { emit_u8(buffer, REX_W); emit_u8(buffer, OPCODE_STOSD); return }
+	if assembler_name_equal(mnemonic, "lodsb")  { emit_u8(buffer, OPCODE_LODSB); return }
+	if assembler_name_equal(mnemonic, "lodsw")  { emit_u8(buffer, PREFIX_OPERAND_SIZE); emit_u8(buffer, OPCODE_LODSD); return }
+	if assembler_name_equal(mnemonic, "lodsd")  { emit_u8(buffer, OPCODE_LODSD); return }
+	if assembler_name_equal(mnemonic, "lodsq")  { emit_u8(buffer, REX_W); emit_u8(buffer, OPCODE_LODSD); return }
+	if assembler_name_equal(mnemonic, "scasb")  { emit_u8(buffer, OPCODE_SCASB); return }
+	if assembler_name_equal(mnemonic, "cmpsb")  { emit_u8(buffer, OPCODE_CMPSB); return }
+
+	// Port I/O: `in` / `out` (0-op inferred from `%al`/`%ax`/`%eax` or explicit 2-op).
+	if assembler_name_equal(mnemonic, "in") {
+		w := accumulator_width
+		if operand_count >= 1 && operand0.width != 0 do w = operand0.width
+		if w == 0 do w = 1
+		if operand_count == 2 && operand1.kind == .Immediate {
+			if w == 2 do emit_u8(buffer, PREFIX_OPERAND_SIZE)
+			emit_u8(buffer, OPCODE_IN_IMM8 if w == 1 else OPCODE_IN_IMM32)
+			emit_u8(buffer, u8(operand1.immediate))
+		} else {
+			if w == 2 do emit_u8(buffer, PREFIX_OPERAND_SIZE)
+			emit_u8(buffer, OPCODE_IN_DX8 if w == 1 else OPCODE_IN_DX32)
+		}
+		return
+	}
+	if assembler_name_equal(mnemonic, "out") {
+		w := accumulator_width
+		if operand_count == 2 && operand1.width != 0 do w = operand1.width
+		if w == 0 do w = 1
+		if operand_count == 2 && operand0.kind == .Immediate {
+			if w == 2 do emit_u8(buffer, PREFIX_OPERAND_SIZE)
+			emit_u8(buffer, OPCODE_OUT_IMM8 if w == 1 else OPCODE_OUT_IMM32)
+			emit_u8(buffer, u8(operand0.immediate))
+		} else {
+			if w == 2 do emit_u8(buffer, PREFIX_OPERAND_SIZE)
+			emit_u8(buffer, OPCODE_OUT_DX8 if w == 1 else OPCODE_OUT_DX32)
+		}
+		return
+	}
+
+	// `mov` (including control `%cr0..%cr8`, debug `%dr0..%dr7`, segment memory `[%gs: displacement]`, GPR, immediate).
+	if assembler_name_equal(mnemonic, "mov") && operand_count == 2 {
+		if operand0.kind == .General_Register && operand1.kind == .Control_Register {
+			emit_rex(buffer, false, operand1.register, 0, operand0.register)
+			emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_MOV_R_CR)
+			emit_modrm(buffer, 3, operand1.register, operand0.register)
+			return
+		}
+		if operand0.kind == .Control_Register && operand1.kind == .General_Register {
+			emit_rex(buffer, false, operand0.register, 0, operand1.register)
+			emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_MOV_CR_R)
+			emit_modrm(buffer, 3, operand0.register, operand1.register)
+			return
+		}
+		if operand0.kind == .General_Register && operand1.kind == .Debug_Register {
+			emit_rex(buffer, false, operand1.register, 0, operand0.register)
+			emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_MOV_R_DR)
+			emit_modrm(buffer, 3, operand1.register, operand0.register)
+			return
+		}
+		if operand0.kind == .Debug_Register && operand1.kind == .General_Register {
+			emit_rex(buffer, false, operand0.register, 0, operand1.register)
+			emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_MOV_DR_R)
+			emit_modrm(buffer, 3, operand0.register, operand1.register)
+			return
+		}
+		w := operand0.width
+		if w == 0 do w = operand1.width
+		if w == 0 do w = 8
+		if operand0.kind == .General_Register && operand1.kind == .General_Register {
+			if w == 2 do emit_u8(buffer, PREFIX_OPERAND_SIZE)
+			if w == 1 {
+				if operand0.register >= 4 || operand1.register >= 4 do emit_rex_force(buffer, false, operand1.register, 0, operand0.register)
+				emit_u8(buffer, OPCODE_MOV_RM8_R8)
+				emit_modrm(buffer, 3, operand1.register, operand0.register)
+			} else {
+				emit_rex(buffer, w == 8, operand1.register, 0, operand0.register)
+				emit_u8(buffer, OPCODE_MOV_RM_R)
+				emit_modrm(buffer, 3, operand1.register, operand0.register)
+			}
+			return
+		}
+		if operand0.kind == .General_Register && operand1.kind == .Immediate {
+			emit_mov_immediate(buffer, operand0.register, u64(operand1.immediate))
+			return
+		}
+		if operand0.kind == .General_Register && operand1.kind == .Memory {
+			if w == 2 do emit_u8(buffer, PREFIX_OPERAND_SIZE)
+			assembler_emit_memory_prefix_rex(buffer, w == 8, w == 1 && operand0.register >= 4, operand0.register, operand1)
+			emit_u8(buffer, OPCODE_MOV_R8_RM8 if w == 1 else OPCODE_MOV_R_RM)
+			assembler_emit_memory_operand(buffer, operand0.register, operand1)
+			return
+		}
+		if operand0.kind == .Memory && operand1.kind == .General_Register {
+			if w == 2 do emit_u8(buffer, PREFIX_OPERAND_SIZE)
+			assembler_emit_memory_prefix_rex(buffer, w == 8, w == 1 && operand1.register >= 4, operand1.register, operand0)
+			emit_u8(buffer, OPCODE_MOV_RM8_R8 if w == 1 else OPCODE_MOV_RM_R)
+			assembler_emit_memory_operand(buffer, operand1.register, operand0)
+			return
+		}
+		return
+	}
+
+	// `lea destination, [memory_operand]`
+	if assembler_name_equal(mnemonic, "lea") && operand_count == 2 && operand0.kind == .General_Register && operand1.kind == .Memory {
+		assembler_emit_memory_prefix_rex(buffer, true, false, operand0.register, operand1)
+		emit_u8(buffer, OPCODE_LEA)
+		assembler_emit_memory_operand(buffer, operand0.register, operand1)
+		return
+	}
+
+	// Binary ALU instructions.
+	if assembler_name_equal(mnemonic, "add") && operand_count == 2 { assembler_emit_alu(buffer, ALU_ADD, ALU_EXTENSION_ADD, operand0, operand1); return }
+	if assembler_name_equal(mnemonic, "or")  && operand_count == 2 { assembler_emit_alu(buffer, ALU_OR, ALU_EXTENSION_OR, operand0, operand1); return }
+	if assembler_name_equal(mnemonic, "and") && operand_count == 2 { assembler_emit_alu(buffer, ALU_AND, ALU_EXTENSION_AND, operand0, operand1); return }
+	if assembler_name_equal(mnemonic, "sub") && operand_count == 2 { assembler_emit_alu(buffer, ALU_SUB, ALU_EXTENSION_SUB, operand0, operand1); return }
+	if assembler_name_equal(mnemonic, "xor") && operand_count == 2 { assembler_emit_alu(buffer, ALU_XOR, ALU_EXTENSION_XOR, operand0, operand1); return }
+	if assembler_name_equal(mnemonic, "cmp") && operand_count == 2 { assembler_emit_alu(buffer, ALU_CMP, ALU_EXTENSION_CMP, operand0, operand1); return }
+	if assembler_name_equal(mnemonic, "test") && operand_count == 2 && operand0.kind == .General_Register && operand1.kind == .General_Register {
+		emit_test(buffer, operand0.register, operand1.register)
+		return
+	}
+
+	// Shifts and rotates.
+	if (assembler_name_equal(mnemonic, "shl") || assembler_name_equal(mnemonic, "shr") || assembler_name_equal(mnemonic, "sar") || assembler_name_equal(mnemonic, "rol") || assembler_name_equal(mnemonic, "ror")) && operand_count == 2 && operand0.kind == .General_Register {
+		sub := SHIFT_SHL
+		if assembler_name_equal(mnemonic, "shr") do sub = SHIFT_SHR
+		else if assembler_name_equal(mnemonic, "sar") do sub = SHIFT_SAR
+		else if assembler_name_equal(mnemonic, "rol") do sub = SHIFT_ROL
+		else if assembler_name_equal(mnemonic, "ror") do sub = SHIFT_ROR
+		if operand1.kind == .Immediate {
+			emit_shift_immediate(buffer, sub, operand0.register, u8(operand1.immediate))
+		} else {
+			emit_shift_cl(buffer, sub, operand0.register)
+		}
+		return
+	}
+
+	// Single-operand instructions.
+	if operand_count == 1 {
+		if assembler_name_equal(mnemonic, "rdrand") && operand0.kind == .General_Register {
+			emit_rex(buffer, operand0.width == 8, 0, 0, operand0.register)
+			emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_GROUP9); emit_modrm(buffer, 3, 6, operand0.register)
+			return
+		}
+		if assembler_name_equal(mnemonic, "rdseed") && operand0.kind == .General_Register {
+			emit_rex(buffer, operand0.width == 8, 0, 0, operand0.register)
+			emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_GROUP9); emit_modrm(buffer, 3, 7, operand0.register)
+			return
+		}
+		if assembler_name_equal(mnemonic, "bswap") && operand0.kind == .General_Register {
+			if operand0.width == 4 do emit_bswap_32(buffer, operand0.register)
+			else do emit_bswap_64(buffer, operand0.register)
+			return
+		}
+		if assembler_name_equal(mnemonic, "div") && operand0.kind == .General_Register {
+			emit_rex(buffer, operand0.width != 4, 0, 0, operand0.register)
+			emit_u8(buffer, OPCODE_GROUP3_64); emit_modrm(buffer, 3, 6, operand0.register)
+			return
+		}
+		if assembler_name_equal(mnemonic, "idiv") && operand0.kind == .General_Register {
+			emit_rex(buffer, operand0.width != 4, 0, 0, operand0.register)
+			emit_u8(buffer, OPCODE_GROUP3_64); emit_modrm(buffer, 3, 7, operand0.register)
+			return
+		}
+		if assembler_name_equal(mnemonic, "mul") && operand0.kind == .General_Register {
+			emit_mul(buffer, operand0.register)
+			return
+		}
+		if assembler_name_equal(mnemonic, "neg") && operand0.kind == .General_Register { emit_neg(buffer, operand0.register); return }
+		if assembler_name_equal(mnemonic, "not") && operand0.kind == .General_Register { emit_not(buffer, operand0.register); return }
+		if assembler_name_equal(mnemonic, "inc") && operand0.kind == .General_Register {
+			emit_rex(buffer, true, 0, 0, operand0.register); emit_u8(buffer, OPCODE_GROUP5); emit_modrm(buffer, 3, 0, operand0.register); return
+		}
+		if assembler_name_equal(mnemonic, "dec") && operand0.kind == .General_Register {
+			emit_rex(buffer, true, 0, 0, operand0.register); emit_u8(buffer, OPCODE_GROUP5); emit_modrm(buffer, 3, 1, operand0.register); return
+		}
+		if assembler_name_equal(mnemonic, "push") && operand0.kind == .General_Register { emit_push(buffer, operand0.register); return }
+		if assembler_name_equal(mnemonic, "pop")  && operand0.kind == .General_Register { emit_pop(buffer, operand0.register); return }
+		if assembler_name_equal(mnemonic, "invlpg") && operand0.kind == .Memory {
+			assembler_emit_memory_prefix_rex(buffer, false, false, 7, operand0)
+			emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_GROUP7); assembler_emit_memory_operand(buffer, 7, operand0); return
+		}
+		if assembler_name_equal(mnemonic, "clflush") && operand0.kind == .Memory {
+			assembler_emit_memory_prefix_rex(buffer, false, false, 7, operand0)
+			emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_FENCE_GROUP); assembler_emit_memory_operand(buffer, 7, operand0); return
+		}
+		if assembler_name_equal(mnemonic, "clwb") && operand0.kind == .Memory {
+			emit_u8(buffer, PREFIX_OPERAND_SIZE)
+			assembler_emit_memory_prefix_rex(buffer, false, false, 6, operand0)
+			emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_FENCE_GROUP); assembler_emit_memory_operand(buffer, 6, operand0); return
+		}
+		if assembler_name_equal(mnemonic, "lgdt") && operand0.kind == .Memory {
+			assembler_emit_memory_prefix_rex(buffer, false, false, 2, operand0)
+			emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_GROUP7); assembler_emit_memory_operand(buffer, 2, operand0); return
+		}
+		if assembler_name_equal(mnemonic, "lidt") && operand0.kind == .Memory {
+			assembler_emit_memory_prefix_rex(buffer, false, false, 3, operand0)
+			emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_GROUP7); assembler_emit_memory_operand(buffer, 3, operand0); return
+		}
+		if assembler_name_equal(mnemonic, "sgdt") && operand0.kind == .Memory {
+			assembler_emit_memory_prefix_rex(buffer, false, false, 0, operand0)
+			emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_GROUP7); assembler_emit_memory_operand(buffer, 0, operand0); return
+		}
+		if assembler_name_equal(mnemonic, "sidt") && operand0.kind == .Memory {
+			assembler_emit_memory_prefix_rex(buffer, false, false, 1, operand0)
+			emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_GROUP7); assembler_emit_memory_operand(buffer, 1, operand0); return
+		}
+		if assembler_name_equal(mnemonic, "ltr") && operand0.kind == .General_Register {
+			emit_rex(buffer, false, 0, 0, operand0.register)
+			emit_u8(buffer, OPCODE_ESCAPE); emit_u8(buffer, OPCODE_0F_GROUP6); emit_modrm(buffer, 3, 3, operand0.register); return
+		}
+	}
+}

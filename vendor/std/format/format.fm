@@ -1,0 +1,2074 @@
+#module format
+
+// Freestanding, type-directed `{}` template formatting engine built over
+// `..any`, `std:reflect`, `std:text/strconv`, and `std:io.Writer`. Zero OS
+// imports in this core file; works identically on Linux, Windows, UEFI, Modus,
+// freestanding targets, and compile-time `#run` (for primitive RTTI).
+//
+// ```formula
+// #module example
+//
+// #import "std:format"
+// #import "std:io"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	buffer: [128]u8
+// 	text, err := format.to_buffer(buffer[:], "{0}: n={1:#06x}, pi={2:.2}", "formula", 42, 3.14159)
+// 	assert(err == .None && text == "formula: n=0x002a, pi=3.14")
+//
+// 	backing: [256]u8
+// 	arena := memory.arena_make(backing[:])
+// 	owned := format.to_string("{1} before {0}", "second", "first", allocator = memory.arena_allocator(&arena))
+// 	assert(owned == "first before second")
+// 	return 0
+// }
+// ```
+
+#import "std:io"
+#import "std:memory"
+#import "std:reflect"
+#import "std:strings"
+#import "std:text/strconv"
+#import "std:text/utf8"
+#import "std:collections"
+
+@(private)
+MAX_FORMAT_DEPTH :: 16
+
+@(private)
+HEX_DIGITS_LOWER :: "0123456789abcdef"
+
+@(private)
+Align_Kind :: enum u8 {
+	None   = 0,
+	Left   = 1,
+	Right  = 2,
+	Center = 3,
+}
+
+@(private)
+Sign_Kind :: enum u8 {
+	Minus = 0, // '-' only on negative (default)
+	Plus  = 1, // '+' on non-negative, '-' on negative
+	Space = 2, // ' ' on non-negative, '-' on negative
+}
+
+@(private)
+Format_Spec :: struct {
+	fill: collections.Small_String(4),
+	alignment:     Align_Kind,
+	sign:          Sign_Kind,
+	has_sign:      bool,
+	alternate:     bool,
+	zero_pad:      bool,
+	width:         int,
+	precision:     int,
+	has_precision: bool,
+	kind:          u8, // 0 = default, else d/x/X/b/o/f/e/E/g/G/s/q/p/c/?
+}
+
+@(private)
+Writer_State :: struct {
+	writer:     io.Writer,
+	written:    int,
+	err:        io.Error,
+	buffer_len: int,
+	buffer:     [256]u8,
+}
+
+@(private)
+Raw_Slice :: struct {
+	data:   rawptr,
+	length: int,
+}
+
+@(private)
+Rune_Counter :: struct {
+	count: int,
+}
+
+// ============================================================================
+// Internal Output Helpers
+// ============================================================================
+
+@(private)
+state_flush :: proc(state: ^Writer_State) -> bool {
+	if state.buffer_len == 0 do return state.err == .None
+	pending := state.buffer[:state.buffer_len]
+	state.buffer_len = 0
+	count, write_err := io.write_all(state.writer, pending)
+	state.written += count
+	if write_err != .None {
+		state.err = write_err
+		return false
+	}
+	return true
+}
+
+@(private)
+state_write_bytes :: proc(state: ^Writer_State, data: []u8) -> bool #no_bounds_check {
+	if state.err != .None do return false
+	n := len(data)
+	if n == 0 do return true
+	if state.buffer_len + n <= len(state.buffer) {
+		_ = memory.bytes_copy(state.buffer[state.buffer_len : state.buffer_len + n], data)
+		state.buffer_len += n
+		return true
+	}
+	if !state_flush(state) do return false
+	if n <= len(state.buffer) {
+		_ = memory.bytes_copy(state.buffer[:n], data)
+		state.buffer_len = n
+		return true
+	}
+	count, write_err := io.write_all(state.writer, data)
+	state.written += count
+	if write_err != .None {
+		state.err = write_err
+		return false
+	}
+	return true
+}
+
+@(private)
+state_write_byte :: proc(state: ^Writer_State, value: u8) -> bool #no_bounds_check {
+	if state.err != .None do return false
+	if state.buffer_len >= len(state.buffer) {
+		if !state_flush(state) do return false
+	}
+	state.buffer[state.buffer_len] = value
+	state.buffer_len += 1
+	return true
+}
+
+@(private)
+state_write_string :: proc(state: ^Writer_State, text: string) -> bool {
+	return state_write_bytes(state, transmute([]u8)text)
+}
+
+@(private)
+state_write_repeated_byte :: proc(state: ^Writer_State, value: u8, count: int) -> bool {
+	if count <= 0 do return true
+	chunk: [64]u8
+	fill_count := count
+	if fill_count > len(chunk) do fill_count = len(chunk)
+	for index in 0 ..< fill_count {
+		chunk[index] = value
+	}
+	remaining := count
+	for remaining > 0 {
+		step := remaining
+		if step > len(chunk) do step = len(chunk)
+		if !state_write_bytes(state, chunk[:step]) do return false
+		remaining -= step
+	}
+	return true
+}
+
+@(private)
+state_write_repeated_bytes :: proc(state: ^Writer_State, pattern: []u8, count: int) -> bool {
+	if count <= 0 || len(pattern) == 0 do return true
+	if len(pattern) == 1 {
+		return state_write_repeated_byte(state, pattern[0], count)
+	}
+	for _ in 0 ..< count {
+		if !state_write_bytes(state, pattern) do return false
+	}
+	return true
+}
+
+@(private)
+state_write_indent :: proc(state: ^Writer_State, indent: int) -> bool {
+	if indent <= 0 do return true
+	return state_write_repeated_byte(state, ' ', indent * 4)
+}
+
+@(private)
+state_fail_invalid :: proc(state: ^Writer_State) -> bool {
+	if state.err == .None do state.err = .Invalid_Argument
+	return false
+}
+
+@(private)
+rune_counter_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        io.Stream_Mode,
+	payload:     []u8,
+	offset:      i64,
+	whence:      io.Seek_From,
+) -> (n: i64, err: io.Error) {
+	_ = offset
+	_ = whence
+	counter := (^Rune_Counter)(stream_data)
+	if counter == nil do return 0, .Invalid_Argument
+	switch mode {
+	case .Write:
+		for byte_value in payload {
+			if (byte_value & 0xC0) != 0x80 {
+				counter.count += 1
+			}
+		}
+		return i64(len(payload)), .None
+	case .Write_Byte:
+		if len(payload) == 0 do return 0, .Invalid_Argument
+		if (payload[0] & 0xC0) != 0x80 {
+			counter.count += 1
+		}
+		return 1, .None
+	case .Flush, .Close, .Destroy:
+		return 0, .None
+	case .Read, .Read_Byte, .Seek, .Size:
+		return 0, .Unsupported
+	}
+	return 0, .Unsupported
+}
+
+@(private)
+rune_counter_to_writer :: proc "contextless" (counter: ^Rune_Counter) -> io.Writer {
+	return io.Writer(io.Stream{
+		procedure = rune_counter_stream_proc,
+		data      = rawptr(counter),
+	})
+}
+
+// ============================================================================
+// Specifier Parser
+// ============================================================================
+
+@(private)
+is_alignment_character :: proc "contextless" (character: u8) -> bool {
+	return character == '<' || character == '>' || character == '^'
+}
+
+@(private)
+alignment_from_character :: proc "contextless" (character: u8) -> Align_Kind {
+	if character == '<' do return .Left
+	if character == '>' do return .Right
+	if character == '^' do return .Center
+	return .None
+}
+
+@(private)
+default_spec :: proc "contextless" () -> Format_Spec {
+	spec: Format_Spec
+	spec.fill.data[0] = ' '
+	spec.fill.length = 1
+	return spec
+}
+
+@(private)
+parse_spec :: proc "contextless" (raw: []u8) -> (spec: Format_Spec, ok: bool) {
+	spec = default_spec()
+	position := 0
+	end := len(raw)
+	if position >= end do return spec, true
+
+	// Optional [fill]align: check if a UTF-8 rune is immediately followed by '<', '>', or '^'.
+	_, rune_width := utf8.decode_rune_bytes(raw[position:end])
+	if rune_width > 0 && position + rune_width < end && is_alignment_character(raw[position + rune_width]) {
+		for index in 0 ..< rune_width {
+			spec.fill.data[index] = raw[position + index]
+		}
+		spec.fill.length = rune_width
+		spec.alignment = alignment_from_character(raw[position + rune_width])
+		position += rune_width + 1
+	} else if is_alignment_character(raw[position]) {
+		spec.alignment = alignment_from_character(raw[position])
+		position += 1
+	}
+
+	// Optional sign ('+', '-', or ' ').
+	if position < end {
+		if raw[position] == '+' {
+			spec.sign = .Plus
+			spec.has_sign = true
+			position += 1
+		} else if raw[position] == '-' {
+			spec.sign = .Minus
+			spec.has_sign = true
+			position += 1
+		} else if raw[position] == ' ' {
+			spec.sign = .Space
+			spec.has_sign = true
+			position += 1
+		}
+	}
+
+	// Optional alternate form ('#').
+	if position < end && raw[position] == '#' {
+		spec.alternate = true
+		position += 1
+	}
+
+	// Optional zero-pad flag ('0').
+	if position < end && raw[position] == '0' {
+		spec.zero_pad = true
+		position += 1
+	}
+
+	// Optional decimal width.
+	for position < end && raw[position] >= '0' && raw[position] <= '9' {
+		digit := int(raw[position] - '0')
+		if spec.width > (1_000_000 - digit) / 10 do return {}, false
+		spec.width = spec.width * 10 + digit
+		position += 1
+	}
+
+	// Optional '.precision'.
+	if position < end && raw[position] == '.' {
+		position += 1
+		if position >= end || raw[position] < '0' || raw[position] > '9' do return {}, false
+		spec.has_precision = true
+		for position < end && raw[position] >= '0' && raw[position] <= '9' {
+			digit := int(raw[position] - '0')
+			if spec.precision > (1_000_000 - digit) / 10 do return {}, false
+			spec.precision = spec.precision * 10 + digit
+			position += 1
+		}
+	}
+
+	// Optional presentation type character.
+	if position < end {
+		character := raw[position]
+		switch character {
+		case 'd', 'x', 'X', 'b', 'o', 'f', 'e', 'E', 'g', 'G', 's', 'q', 'p', 'c', '?':
+			spec.kind = character
+			position += 1
+		case:
+			return {}, false
+		}
+	}
+
+	if position != end do return {}, false
+	return spec, true
+}
+
+// ============================================================================
+// Padding And Escaped Emission Helpers
+// ============================================================================
+
+@(private)
+emit_padded_parts :: proc(
+	state:          ^Writer_State,
+	spec:           ^Format_Spec,
+	prefix:         []u8,
+	body:           []u8,
+	body_width:     int,
+	default_align:  Align_Kind,
+	allow_zero_pad: bool,
+) -> bool {
+	total_width := len(prefix) + body_width
+	padding := spec.width - total_width
+	if padding <= 0 {
+		if !state_write_bytes(state, prefix) do return false
+		return state_write_bytes(state, body)
+	}
+
+	if spec.zero_pad && spec.alignment == .None && allow_zero_pad {
+		if !state_write_bytes(state, prefix) do return false
+		if !state_write_repeated_byte(state, '0', padding) do return false
+		return state_write_bytes(state, body)
+	}
+
+	effective_align := spec.alignment
+	if effective_align == .None do effective_align = default_align
+	fill := spec.fill.data[:spec.fill.length]
+
+	switch effective_align {
+	case .Left:
+		if !state_write_bytes(state, prefix) do return false
+		if !state_write_bytes(state, body) do return false
+		return state_write_repeated_bytes(state, fill, padding)
+	case .Right, .None:
+		if !state_write_repeated_bytes(state, fill, padding) do return false
+		if !state_write_bytes(state, prefix) do return false
+		return state_write_bytes(state, body)
+	case .Center:
+		left_padding := padding / 2
+		right_padding := padding - left_padding
+		if !state_write_repeated_bytes(state, fill, left_padding) do return false
+		if !state_write_bytes(state, prefix) do return false
+		if !state_write_bytes(state, body) do return false
+		return state_write_repeated_bytes(state, fill, right_padding)
+	}
+	return false
+}
+
+@(private)
+truncate_utf8_runes :: proc "contextless" (data: []u8, max_runes: int) -> (slice: []u8, rune_count: int) {
+	if max_runes <= 0 do return data[:0], 0
+	offset := 0
+	count := 0
+	for offset < len(data) && count < max_runes {
+		_, width := utf8.decode_rune_bytes(data[offset:])
+		if width <= 0 do break
+		offset += width
+		count += 1
+	}
+	return data[:offset], count
+}
+
+@(private)
+quoted_byte_display_width :: proc "contextless" (byte_value: u8, quote_char: u8) -> int {
+	if byte_value == quote_char || byte_value == '\\' || byte_value == '\n' || byte_value == '\r' || byte_value == '\t' {
+		return 2
+	}
+	if byte_value < 0x20 || byte_value == 0x7F {
+		return 4
+	}
+	return 1
+}
+
+@(private)
+write_escaped_byte :: proc(state: ^Writer_State, byte_value: u8, quote_char: u8) -> bool {
+	if byte_value == quote_char {
+		if !state_write_byte(state, '\\') do return false
+		return state_write_byte(state, quote_char)
+	}
+	if byte_value == '\\' do return state_write_string(state, "\\\\")
+	if byte_value == '\n' do return state_write_string(state, "\\n")
+	if byte_value == '\r' do return state_write_string(state, "\\r")
+	if byte_value == '\t' do return state_write_string(state, "\\t")
+	if byte_value < 0x20 || byte_value == 0x7F {
+		hex := transmute([]u8)string(HEX_DIGITS_LOWER)
+		escaped := [4]u8{'\\', 'x', hex[byte_value >> 4], hex[byte_value & 0x0F]}
+		return state_write_bytes(state, escaped[:])
+	}
+	return state_write_byte(state, byte_value)
+}
+
+@(private)
+quoted_string_display_width :: proc "contextless" (data: []u8) -> int {
+	width := 2 // opening and closing quotes
+	offset := 0
+	for offset < len(data) {
+		first := data[offset]
+		if first < 0x80 {
+			width += quoted_byte_display_width(first, '"')
+			offset += 1
+		} else {
+			decoded, rune_width := utf8.decode_rune_bytes(data[offset:])
+			if rune_width <= 0 do break
+			if decoded == utf8.REPLACEMENT_RUNE && rune_width == 1 && first != 0xEF {
+				width += 4
+			} else {
+				width += 1
+			}
+			offset += rune_width
+		}
+	}
+	return width
+}
+
+@(private)
+write_quoted_string_body :: proc(state: ^Writer_State, data: []u8) -> bool {
+	if !state_write_byte(state, '"') do return false
+	offset := 0
+	for offset < len(data) {
+		first := data[offset]
+		if first < 0x80 {
+			if !write_escaped_byte(state, first, '"') do return false
+			offset += 1
+		} else {
+			decoded, rune_width := utf8.decode_rune_bytes(data[offset:])
+			if rune_width <= 0 do break
+			if decoded == utf8.REPLACEMENT_RUNE && rune_width == 1 && first != 0xEF {
+				hex := transmute([]u8)string(HEX_DIGITS_LOWER)
+				escaped := [4]u8{'\\', 'x', hex[first >> 4], hex[first & 0x0F]}
+				if !state_write_bytes(state, escaped[:]) do return false
+			} else {
+				if !state_write_bytes(state, data[offset : offset + rune_width]) do return false
+			}
+			offset += rune_width
+		}
+	}
+	return state_write_byte(state, '"')
+}
+
+@(private)
+emit_quoted_string :: proc(state: ^Writer_State, spec: ^Format_Spec, data: []u8) -> bool {
+	display_width := quoted_string_display_width(data)
+	padding := spec.width - display_width
+	if padding <= 0 {
+		return write_quoted_string_body(state, data)
+	}
+	effective_align := spec.alignment
+	if effective_align == .None do effective_align = .Left
+	fill := spec.fill.data[:spec.fill.length]
+	switch effective_align {
+	case .Left:
+		if !write_quoted_string_body(state, data) do return false
+		return state_write_repeated_bytes(state, fill, padding)
+	case .Right, .None:
+		if !state_write_repeated_bytes(state, fill, padding) do return false
+		return write_quoted_string_body(state, data)
+	case .Center:
+		left_padding := padding / 2
+		right_padding := padding - left_padding
+		if !state_write_repeated_bytes(state, fill, left_padding) do return false
+		if !write_quoted_string_body(state, data) do return false
+		return state_write_repeated_bytes(state, fill, right_padding)
+	}
+	return false
+}
+
+@(private)
+emit_quoted_rune :: proc(state: ^Writer_State, spec: ^Format_Spec, code_point: u32) -> bool {
+	encoded, width := utf8.encode_rune(code_point)
+	display_width := 3
+	if width == 1 {
+		display_width = 2 + quoted_byte_display_width(encoded[0], '\'')
+	}
+	padding := spec.width - display_width
+	effective_align := spec.alignment
+	if effective_align == .None do effective_align = .Left
+	fill := spec.fill.data[:spec.fill.length]
+
+	left_padding := 0
+	right_padding := 0
+	if padding > 0 {
+		switch effective_align {
+		case .Left:
+			right_padding = padding
+		case .Right, .None:
+			left_padding = padding
+		case .Center:
+			left_padding = padding / 2
+			right_padding = padding - left_padding
+		}
+	}
+	if !state_write_repeated_bytes(state, fill, left_padding) do return false
+	if !state_write_byte(state, '\'') do return false
+	if width == 1 {
+		if !write_escaped_byte(state, encoded[0], '\'') do return false
+	} else {
+		if !state_write_bytes(state, encoded[:width]) do return false
+	}
+	if !state_write_byte(state, '\'') do return false
+	return state_write_repeated_bytes(state, fill, right_padding)
+}
+
+// ============================================================================
+// Integer And Float Formatting
+// ============================================================================
+
+@(private)
+format_u128_digits :: proc "contextless" (buffer: ^[128]u8, value: u128, base: int, uppercase: bool) -> (digits: []u8, ok: bool) {
+	if buffer == nil || base < 2 || base > 36 do return nil, false
+	alphabet := transmute([]u8)string("0123456789abcdefghijklmnopqrstuvwxyz")
+	if uppercase do alphabet = transmute([]u8)string("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+	if value == 0 {
+		buffer[127] = '0'
+		return buffer[127:128], true
+	}
+	u_base := u128(base)
+	position := 128
+	current := value
+	for current > 0 {
+		position -= 1
+		buffer[position] = alphabet[int(current % u_base)]
+		current /= u_base
+	}
+	return buffer[position:128], true
+}
+
+@(private)
+build_integer_prefix :: proc "contextless" (
+	prefix_buffer: ^[4]u8,
+	spec:          ^Format_Spec,
+	negative:      bool,
+	base_prefix:   string,
+) -> []u8 {
+	length := 0
+	if negative {
+		prefix_buffer[length] = '-'
+		length += 1
+	} else if spec.sign == .Plus {
+		prefix_buffer[length] = '+'
+		length += 1
+	} else if spec.sign == .Space {
+		prefix_buffer[length] = ' '
+		length += 1
+	}
+	if len(base_prefix) > 0 {
+		raw := transmute([]u8)base_prefix
+		for byte_value in raw {
+			prefix_buffer[length] = byte_value
+			length += 1
+		}
+	}
+	return prefix_buffer[:length]
+}
+
+@(private)
+emit_u64_integer :: proc(state: ^Writer_State, spec: ^Format_Spec, negative: bool, magnitude: u64) -> bool {
+	if spec.has_precision do return state_fail_invalid(state)
+
+	if spec.kind == 'c' {
+		if spec.has_sign || spec.zero_pad do return state_fail_invalid(state)
+		if negative || magnitude > u64(utf8.MAXIMUM_RUNE) do return state_fail_invalid(state)
+		code_point := u32(magnitude)
+		if !utf8.is_valid_rune(code_point) do return state_fail_invalid(state)
+		encoded, width := utf8.encode_rune(code_point)
+		return emit_padded_parts(state, spec, nil, encoded[:width], 1, .Left, false)
+	}
+
+	if spec.kind == 'p' {
+		if spec.has_sign || negative do return state_fail_invalid(state)
+		digits_buffer: [64]u8
+		digits, ok := strconv.format_u64_digits(&digits_buffer, magnitude, 16, false)
+		if !ok do return state_fail_invalid(state)
+		prefix := [2]u8{'0', 'x'}
+		return emit_padded_parts(state, spec, prefix[:], digits, len(digits), .Left, true)
+	}
+
+	base: int
+	uppercase := false
+	base_prefix := ""
+	switch spec.kind {
+	case 0, 'd', '?':
+		base = 10
+	case 'x':
+		base = 16
+		if spec.alternate do base_prefix = "0x"
+	case 'X':
+		base = 16
+		uppercase = true
+		if spec.alternate do base_prefix = "0X"
+	case 'b':
+		base = 2
+		if spec.alternate do base_prefix = "0b"
+	case 'o':
+		base = 8
+		if spec.alternate do base_prefix = "0o"
+	case:
+		return state_fail_invalid(state)
+	}
+
+	digits_buffer: [64]u8
+	digits, ok := strconv.format_u64_digits(&digits_buffer, magnitude, base, uppercase)
+	if !ok do return state_fail_invalid(state)
+
+	prefix_buffer: [4]u8
+	prefix := build_integer_prefix(&prefix_buffer, spec, negative, base_prefix)
+	return emit_padded_parts(state, spec, prefix, digits, len(digits), .Right, true)
+}
+
+@(private)
+emit_u128_integer :: proc(state: ^Writer_State, spec: ^Format_Spec, negative: bool, magnitude: u128) -> bool {
+	if spec.has_precision do return state_fail_invalid(state)
+
+	if spec.kind == 'c' {
+		if spec.has_sign || spec.zero_pad do return state_fail_invalid(state)
+		if negative || magnitude > u128(utf8.MAXIMUM_RUNE) do return state_fail_invalid(state)
+		code_point := u32(magnitude)
+		if !utf8.is_valid_rune(code_point) do return state_fail_invalid(state)
+		encoded, width := utf8.encode_rune(code_point)
+		return emit_padded_parts(state, spec, nil, encoded[:width], 1, .Left, false)
+	}
+
+	base: int
+	uppercase := false
+	base_prefix := ""
+	switch spec.kind {
+	case 0, 'd', '?':
+		base = 10
+	case 'x':
+		base = 16
+		if spec.alternate do base_prefix = "0x"
+	case 'X':
+		base = 16
+		uppercase = true
+		if spec.alternate do base_prefix = "0X"
+	case 'b':
+		base = 2
+		if spec.alternate do base_prefix = "0b"
+	case 'o':
+		base = 8
+		if spec.alternate do base_prefix = "0o"
+	case:
+		return state_fail_invalid(state)
+	}
+
+	digits_buffer: [128]u8
+	digits, ok := format_u128_digits(&digits_buffer, magnitude, base, uppercase)
+	if !ok do return state_fail_invalid(state)
+
+	prefix_buffer: [4]u8
+	prefix := build_integer_prefix(&prefix_buffer, spec, negative, base_prefix)
+	return emit_padded_parts(state, spec, prefix, digits, len(digits), .Right, true)
+}
+
+@(private)
+emit_float_plan_body :: proc(state: ^Writer_State, plan: ^strconv.Float_Plan) -> bool {
+	if plan.body_length <= 512 {
+		stack_buffer: [512]u8
+		body, ok := strconv.format_float_plan_body(stack_buffer[:], plan)
+		if !ok do return state_fail_invalid(state)
+		return state_write_string(state, body)
+	}
+
+	// Stream huge fixed-point plans directly without heap allocation.
+	decimal := &plan.decimal
+	if plan.use_scientific {
+		lead := u8('0')
+		if decimal.count > 0 do lead = decimal.digits[0]
+		if !state_write_byte(state, lead) do return false
+		if plan.fractional_digits > 0 {
+			if !state_write_byte(state, '.') do return false
+			for index in 0 ..< plan.fractional_digits {
+				digit := u8('0')
+				if index + 1 < decimal.count do digit = decimal.digits[index + 1]
+				if !state_write_byte(state, digit) do return false
+			}
+		}
+		marker := u8('e')
+		if plan.uppercase do marker = 'E'
+		if !state_write_byte(state, marker) do return false
+		abs_exp := plan.exponent
+		if abs_exp < 0 {
+			if !state_write_byte(state, '-') do return false
+			abs_exp = -abs_exp
+		} else {
+			if !state_write_byte(state, '+') do return false
+		}
+		if abs_exp < 10 {
+			if !state_write_byte(state, '0') do return false
+			return state_write_byte(state, u8('0' + abs_exp))
+		}
+		exp_buf: [64]u8
+		exp_digits, ok := strconv.format_u64_digits(&exp_buf, u64(abs_exp), 10, false)
+		if !ok do return state_fail_invalid(state)
+		return state_write_bytes(state, exp_digits)
+	}
+
+	if decimal.count == 0 || decimal.decimal_point <= 0 {
+		if !state_write_byte(state, '0') do return false
+	} else {
+		for index in 0 ..< decimal.decimal_point {
+			digit := u8('0')
+			if index < decimal.count do digit = decimal.digits[index]
+			if !state_write_byte(state, digit) do return false
+		}
+	}
+	if plan.fractional_digits > 0 {
+		if !state_write_byte(state, '.') do return false
+		for index in 0 ..< plan.fractional_digits {
+			digit_index := decimal.decimal_point + index
+			digit := u8('0')
+			if digit_index >= 0 && digit_index < decimal.count {
+				digit = decimal.digits[digit_index]
+			}
+			if !state_write_byte(state, digit) do return false
+		}
+	}
+	return true
+}
+
+@(private)
+emit_float_plan :: proc(state: ^Writer_State, spec: ^Format_Spec, plan: ^strconv.Float_Plan) -> bool {
+	sign_buffer: [1]u8
+	prefix: []u8
+	if plan.class == .NaN {
+		prefix = nil
+	} else if plan.class == .Inf {
+		if plan.negative {
+			sign_buffer[0] = '-'
+		} else if spec.sign == .Space {
+			sign_buffer[0] = ' '
+		} else {
+			sign_buffer[0] = '+'
+		}
+		prefix = sign_buffer[:]
+	} else if plan.negative {
+		sign_buffer[0] = '-'
+		prefix = sign_buffer[:]
+	} else if spec.sign == .Plus {
+		sign_buffer[0] = '+'
+		prefix = sign_buffer[:]
+	} else if spec.sign == .Space {
+		sign_buffer[0] = ' '
+		prefix = sign_buffer[:]
+	}
+
+	total_width := len(prefix) + plan.body_length
+	padding := spec.width - total_width
+	if padding <= 0 {
+		if !state_write_bytes(state, prefix) do return false
+		return emit_float_plan_body(state, plan)
+	}
+
+	allow_zero_pad := plan.class == .Finite || plan.class == .Zero
+	if spec.zero_pad && spec.alignment == .None && allow_zero_pad {
+		if !state_write_bytes(state, prefix) do return false
+		if !state_write_repeated_byte(state, '0', padding) do return false
+		return emit_float_plan_body(state, plan)
+	}
+
+	effective_align := spec.alignment
+	if effective_align == .None do effective_align = .Right
+	fill := spec.fill.data[:spec.fill.length]
+	switch effective_align {
+	case .Left:
+		if !state_write_bytes(state, prefix) do return false
+		if !emit_float_plan_body(state, plan) do return false
+		return state_write_repeated_bytes(state, fill, padding)
+	case .Right, .None:
+		if !state_write_repeated_bytes(state, fill, padding) do return false
+		if !state_write_bytes(state, prefix) do return false
+		return emit_float_plan_body(state, plan)
+	case .Center:
+		left_padding := padding / 2
+		right_padding := padding - left_padding
+		if !state_write_repeated_bytes(state, fill, left_padding) do return false
+		if !state_write_bytes(state, prefix) do return false
+		if !emit_float_plan_body(state, plan) do return false
+		return state_write_repeated_bytes(state, fill, right_padding)
+	}
+	return false
+}
+
+@(private)
+f16_bits_to_f32 :: proc "contextless" (bits: u16) -> f32 {
+	sign := u32(bits >> 15) << 31
+	exponent := u32((bits >> 10) & 0x1F)
+	fraction := u32(bits & 0x03FF)
+	if exponent == 0 {
+		if fraction == 0 do return transmute(f32)sign
+		// Normalize subnormal binary16 into binary32.
+		exp32 := u32(127 - 14)
+		for (fraction & 0x0400) == 0 {
+			fraction <<= 1
+			exp32 -= 1
+		}
+		fraction &= 0x03FF
+		return transmute(f32)(sign | (exp32 << 23) | (fraction << 13))
+	}
+	if exponent == 0x1F {
+		if fraction == 0 do return transmute(f32)(sign | 0x7F80_0000)
+		return transmute(f32)(sign | 0x7FC0_0000 | (fraction << 13))
+	}
+	return transmute(f32)(sign | ((exponent + (127 - 15)) << 23) | (fraction << 13))
+}
+
+@(private)
+select_float_mode :: proc "contextless" (spec: ^Format_Spec) -> (mode: strconv.Float_Mode, precision: int, uppercase: bool, ok: bool) {
+	switch spec.kind {
+	case 0, '?':
+		if spec.has_precision {
+			return .Fixed, spec.precision, false, true
+		}
+		return .Shortest, -1, false, true
+	case 'f':
+		prec := spec.precision if spec.has_precision else 6
+		return .Fixed, prec, false, true
+	case 'e':
+		prec := spec.precision if spec.has_precision else 6
+		return .Scientific, prec, false, true
+	case 'E':
+		prec := spec.precision if spec.has_precision else 6
+		return .Scientific, prec, true, true
+	case 'g':
+		prec := spec.precision if spec.has_precision else 6
+		return .General, prec, false, true
+	case 'G':
+		prec := spec.precision if spec.has_precision else 6
+		return .General, prec, true, true
+	}
+	return .Shortest, -1, false, false
+}
+
+// ============================================================================
+// Typeid Name Formatting
+// ============================================================================
+
+@(private)
+primitive_typeid_name :: proc "contextless" (id: typeid) -> (name: string, found: bool) {
+	if id == nil do return "nil", true
+	if id == typeid_of(bool) do return "bool", true
+	if id == typeid_of(b8) do return "b8", true
+	if id == typeid_of(b16) do return "b16", true
+	if id == typeid_of(b32) do return "b32", true
+	if id == typeid_of(b64) do return "b64", true
+	if id == typeid_of(i8) do return "i8", true
+	if id == typeid_of(i16) do return "i16", true
+	if id == typeid_of(i32) do return "i32", true
+	if id == typeid_of(i64) do return "i64", true
+	if id == typeid_of(i128) do return "i128", true
+	if id == typeid_of(int) do return "int", true
+	if id == typeid_of(u8) do return "u8", true
+	if id == typeid_of(u16) do return "u16", true
+	if id == typeid_of(u32) do return "u32", true
+	if id == typeid_of(u64) do return "u64", true
+	if id == typeid_of(u128) do return "u128", true
+	if id == typeid_of(uint) do return "uint", true
+	if id == typeid_of(uintptr) do return "uintptr", true
+	if id == typeid_of(f32) do return "f32", true
+	if id == typeid_of(f64) do return "f64", true
+	if id == typeid_of(string) do return "string", true
+	if id == typeid_of(cstring) do return "cstring", true
+	if id == typeid_of(rune) do return "rune", true
+	if id == typeid_of(rawptr) do return "rawptr", true
+	if id == typeid_of(typeid) do return "typeid", true
+	if id == typeid_of(any) do return "any", true
+	return "", false
+}
+
+@(private)
+write_type_info_name :: proc(state: ^Writer_State, info: ^reflect.Type_Info, depth: int) -> bool {
+	if info == nil do return state_write_string(state, "nil")
+	if depth >= MAX_FORMAT_DEPTH do return state_write_string(state, "...")
+	if prim_name, ok := primitive_typeid_name(info.id); ok {
+		return state_write_string(state, prim_name)
+	}
+	switch variant in info.variant {
+	case reflect.Type_Info_Named:
+		if len(variant.name) > 0 do return state_write_string(state, variant.name)
+		return write_type_info_name(state, variant.base, depth + 1)
+	case reflect.Type_Info_Pointer:
+		if variant.elem == nil do return state_write_string(state, "rawptr")
+		if !state_write_byte(state, '^') do return false
+		return write_type_info_name(state, variant.elem, depth + 1)
+	case reflect.Type_Info_Slice:
+		if !state_write_string(state, "[]") do return false
+		return write_type_info_name(state, variant.elem, depth + 1)
+	case reflect.Type_Info_Array:
+		if !state_write_byte(state, '[') do return false
+		digits_buffer: [64]u8
+		digits, ok := strconv.format_u64_digits(&digits_buffer, u64(variant.count), 10, false)
+		if ok {
+			if !state_write_bytes(state, digits) do return false
+		}
+		if !state_write_byte(state, ']') do return false
+		return write_type_info_name(state, variant.elem, depth + 1)
+	case reflect.Type_Info_Dynamic_Array:
+		if !state_write_string(state, "[dynamic]") do return false
+		return write_type_info_name(state, variant.elem, depth + 1)
+	case reflect.Type_Info_Struct:
+		return state_write_string(state, "struct")
+	case reflect.Type_Info_Union:
+		return state_write_string(state, "union")
+	case reflect.Type_Info_Enum:
+		return state_write_string(state, "enum")
+	case reflect.Type_Info_Bit_Set:
+		if !state_write_string(state, "bit_set[") do return false
+		if variant.elem != nil {
+			if !write_type_info_name(state, variant.elem, depth + 1) do return false
+		}
+		return state_write_byte(state, ']')
+	case reflect.Type_Info_Integer:
+		if variant.signed do return state_write_string(state, "int")
+		return state_write_string(state, "uint")
+	case reflect.Type_Info_Float:
+		if info.size == 4 do return state_write_string(state, "f32")
+		return state_write_string(state, "f64")
+	case reflect.Type_Info_Boolean:
+		return state_write_string(state, "bool")
+	case reflect.Type_Info_String:
+		if variant.is_cstring do return state_write_string(state, "cstring")
+		return state_write_string(state, "string")
+	}
+	return state_write_string(state, "<unknown>")
+}
+
+@(private)
+write_typeid_value :: proc(state: ^Writer_State, id: typeid) -> bool {
+	if prim_name, ok := primitive_typeid_name(id); ok {
+		return state_write_string(state, prim_name)
+	}
+	info := reflect.type_info_of(id)
+	if info != nil {
+		return write_type_info_name(state, info, 0)
+	}
+	if !state_write_string(state, "typeid(0x") do return false
+	digits_buffer: [64]u8
+	digits, ok := strconv.format_u64_digits(&digits_buffer, transmute(u64)id, 16, false)
+	if ok {
+		if !state_write_bytes(state, digits) do return false
+	}
+	return state_write_byte(state, ')')
+}
+
+// ============================================================================
+// Type-Directed Value Formatting
+// ============================================================================
+
+@(private)
+read_unsigned_int :: proc "contextless" (data: rawptr, size: int) -> (value: u64, ok: bool) {
+	if data == nil do return 0, false
+	switch size {
+	case 1:
+		return u64((^u8)(data)^), true
+	case 2:
+		return u64((^u16)(data)^), true
+	case 4:
+		return u64((^u32)(data)^), true
+	case 8:
+		return (^u64)(data)^, true
+	}
+	return 0, false
+}
+
+@(private)
+read_signed_int :: proc "contextless" (data: rawptr, size: int) -> (value: i64, ok: bool) {
+	if data == nil do return 0, false
+	switch size {
+	case 1:
+		return i64((^i8)(data)^), true
+	case 2:
+		return i64((^i16)(data)^), true
+	case 4:
+		return i64((^i32)(data)^), true
+	case 8:
+		return (^i64)(data)^, true
+	}
+	return 0, false
+}
+
+@(private)
+read_u128_bits :: proc "contextless" (data: rawptr, size: int) -> (value: u128, ok: bool) {
+	if data == nil do return 0, false
+	switch size {
+	case 1:
+		return u128((^u8)(data)^), true
+	case 2:
+		return u128((^u16)(data)^), true
+	case 4:
+		return u128((^u32)(data)^), true
+	case 8:
+		return u128((^u64)(data)^), true
+	case 16:
+		return (^u128)(data)^, true
+	}
+	return 0, false
+}
+
+@(private)
+format_string_bytes :: proc(state: ^Writer_State, spec: ^Format_Spec, raw_bytes: []u8) -> bool {
+	if spec.has_sign || spec.zero_pad do return state_fail_invalid(state)
+	switch spec.kind {
+	case 0, 's':
+		data := raw_bytes
+		display_width := 0
+		if spec.has_precision {
+			data, display_width = truncate_utf8_runes(data, spec.precision)
+		} else {
+			display_width = utf8.rune_count_bytes(data)
+		}
+		return emit_padded_parts(state, spec, nil, data, display_width, .Left, false)
+	case 'q', '?':
+		data := raw_bytes
+		if spec.has_precision {
+			data, _ = truncate_utf8_runes(data, spec.precision)
+		}
+		return emit_quoted_string(state, spec, data)
+	}
+	return state_fail_invalid(state)
+}
+
+@(private)
+format_struct_body :: proc(
+	state:       ^Writer_State,
+	data:        rawptr,
+	named_name:  string,
+	struct_info: reflect.Type_Info_Struct,
+	spec:        ^Format_Spec,
+	depth:       int,
+	indent:      int,
+) -> bool {
+	if depth >= MAX_FORMAT_DEPTH do return state_write_string(state, "...")
+	if len(named_name) > 0 {
+		if !state_write_string(state, named_name) do return false
+	}
+	if !state_write_byte(state, '{') do return false
+
+	pretty := spec.kind == '?' && spec.alternate
+	child_spec := default_spec()
+	if spec.kind == '?' {
+		child_spec.kind = '?'
+		child_spec.alternate = spec.alternate
+	}
+
+	field_count := int(struct_info.field_count)
+	if pretty && field_count > 0 {
+		if !state_write_byte(state, '\n') do return false
+		for index in 0 ..< field_count {
+			if !state_write_indent(state, indent + 1) do return false
+			if index < len(struct_info.names) {
+				if !state_write_string(state, struct_info.names[index]) do return false
+			}
+			if !state_write_string(state, " = ") do return false
+			field_type: ^reflect.Type_Info = nil
+			if index < len(struct_info.types) do field_type = struct_info.types[index]
+			field_offset: uintptr = 0
+			if index < len(struct_info.offsets) do field_offset = struct_info.offsets[index]
+			field_ptr: rawptr = nil
+			if data != nil do field_ptr = rawptr(uintptr(data) + field_offset)
+			if !format_typed_value(state, field_ptr, field_type, &child_spec, depth + 1, indent + 1) do return false
+			if !state_write_string(state, ",\n") do return false
+		}
+		if !state_write_indent(state, indent) do return false
+		return state_write_byte(state, '}')
+	}
+
+	for index in 0 ..< field_count {
+		if index > 0 {
+			if !state_write_string(state, ", ") do return false
+		}
+		if index < len(struct_info.names) {
+			if !state_write_string(state, struct_info.names[index]) do return false
+		}
+		if !state_write_string(state, " = ") do return false
+		field_type: ^reflect.Type_Info = nil
+		if index < len(struct_info.types) do field_type = struct_info.types[index]
+		field_offset: uintptr = 0
+		if index < len(struct_info.offsets) do field_offset = struct_info.offsets[index]
+		field_ptr: rawptr = nil
+		if data != nil do field_ptr = rawptr(uintptr(data) + field_offset)
+		if !format_typed_value(state, field_ptr, field_type, &child_spec, depth + 1, indent) do return false
+	}
+	return state_write_byte(state, '}')
+}
+
+@(private)
+format_sequence_body :: proc(
+	state:        ^Writer_State,
+	base_ptr:     rawptr,
+	count:        int,
+	element_info: ^reflect.Type_Info,
+	element_size: int,
+	spec:         ^Format_Spec,
+	depth:        int,
+	indent:       int,
+) -> bool {
+	if depth >= MAX_FORMAT_DEPTH do return state_write_string(state, "...")
+	if !state_write_byte(state, '[') do return false
+
+	child_spec := default_spec()
+	if spec.kind == '?' {
+		child_spec.kind = '?'
+		child_spec.alternate = spec.alternate
+	}
+
+	for index in 0 ..< count {
+		if index > 0 {
+			if !state_write_string(state, ", ") do return false
+		}
+		if element_info == nil {
+			if !state_write_byte(state, '?') do return false
+			continue
+		}
+		element_ptr: rawptr = nil
+		if base_ptr != nil {
+			element_ptr = rawptr(uintptr(base_ptr) + uintptr(index * element_size))
+		}
+		if !format_typed_value(state, element_ptr, element_info, &child_spec, depth + 1, indent) do return false
+	}
+	return state_write_byte(state, ']')
+}
+
+@(private)
+format_bit_set_body :: proc(
+	state:   ^Writer_State,
+	bits:    u128,
+	bs_info: reflect.Type_Info_Bit_Set,
+) -> bool {
+	if !state_write_byte(state, '{') do return false
+
+	elem_base := reflect.type_info_base(bs_info.elem)
+	enum_info: reflect.Type_Info_Enum
+	is_enum := false
+	if elem_base != nil {
+		enum_info, is_enum = elem_base.variant.(reflect.Type_Info_Enum)
+	}
+	is_rune := bs_info.elem != nil && bs_info.elem.id == typeid_of(rune)
+
+	emitted_any := false
+	max_bits := bs_info.upper - bs_info.lower + 1
+	if max_bits < 0 do max_bits = 0
+	if max_bits > 128 do max_bits = 128
+
+	for bit := i64(0); bit < max_bits; bit += 1 {
+		if (bits & (u128(1) << u128(bit))) == 0 do continue
+		if emitted_any {
+			if !state_write_string(state, ", ") do return false
+		}
+		emitted_any = true
+		member_value := bs_info.lower + bit
+		if is_enum {
+			found_name := ""
+			for idx in 0 ..< len(enum_info.values) {
+				if enum_info.values[idx] == member_value {
+					if idx < len(enum_info.names) do found_name = enum_info.names[idx]
+					break
+				}
+			}
+			if len(found_name) > 0 {
+				if !state_write_string(state, found_name) do return false
+				continue
+			}
+		} else if is_rune && member_value >= 0 && member_value <= i64(utf8.MAXIMUM_RUNE) {
+			no_pad := default_spec()
+			if !emit_quoted_rune(state, &no_pad, u32(member_value)) do return false
+			continue
+		}
+		digits_buffer: [64]u8
+		text, ok := strconv.format_i64(digits_buffer[:], member_value, 10, false)
+		if !ok do return state_fail_invalid(state)
+		if !state_write_string(state, text) do return false
+	}
+	return state_write_byte(state, '}')
+}
+
+@(private)
+emit_composite_with_padding :: proc(
+	state:  ^Writer_State,
+	data:   rawptr,
+	info:   ^reflect.Type_Info,
+	spec:   ^Format_Spec,
+	depth:  int,
+	indent: int,
+) -> bool {
+	if spec.width <= 0 {
+		return format_typed_value_unpadded(state, data, info, spec, depth, indent)
+	}
+
+	unpadded_spec := spec^
+	unpadded_spec.width = 0
+
+	counter: Rune_Counter
+	count_state: Writer_State = ---
+	count_state.writer = rune_counter_to_writer(&counter)
+	count_state.written = 0
+	count_state.err = .None
+	count_state.buffer_len = 0
+	if !format_typed_value_unpadded(&count_state, data, info, &unpadded_spec, depth, indent) || !state_flush(&count_state) {
+		state.err = count_state.err
+		return false
+	}
+
+	padding := spec.width - counter.count
+	if padding <= 0 {
+		return format_typed_value_unpadded(state, data, info, &unpadded_spec, depth, indent)
+	}
+
+	effective_align := spec.alignment
+	if effective_align == .None do effective_align = .Left
+	fill := spec.fill.data[:spec.fill.length]
+	switch effective_align {
+	case .Left:
+		if !format_typed_value_unpadded(state, data, info, &unpadded_spec, depth, indent) do return false
+		return state_write_repeated_bytes(state, fill, padding)
+	case .Right, .None:
+		if !state_write_repeated_bytes(state, fill, padding) do return false
+		return format_typed_value_unpadded(state, data, info, &unpadded_spec, depth, indent)
+	case .Center:
+		left_padding := padding / 2
+		right_padding := padding - left_padding
+		if !state_write_repeated_bytes(state, fill, left_padding) do return false
+		if !format_typed_value_unpadded(state, data, info, &unpadded_spec, depth, indent) do return false
+		return state_write_repeated_bytes(state, fill, right_padding)
+	}
+	return false
+}
+
+@(private)
+format_typed_value_unpadded :: proc(
+	state:  ^Writer_State,
+	data:   rawptr,
+	info:   ^reflect.Type_Info,
+	spec:   ^Format_Spec,
+	depth:  int,
+	indent: int,
+) -> bool {
+	named_name := ""
+	current := info
+	unwrap_steps := 0
+	for current != nil && unwrap_steps < 64 {
+		named, is_named := current.variant.(reflect.Type_Info_Named)
+		if !is_named do break
+		if len(named_name) == 0 && len(named.name) > 0 {
+			named_name = named.name
+		}
+		if named.base == nil do break
+		current = named.base
+		unwrap_steps += 1
+	}
+	if current == nil do return state_write_string(state, "<unknown>")
+
+	#partial switch variant in current.variant {
+	case reflect.Type_Info_Struct:
+		return format_struct_body(state, data, named_name, variant, spec, depth, indent)
+	case reflect.Type_Info_Slice:
+		if data == nil do return state_write_string(state, "[]")
+		raw := (^Raw_Slice)(data)^
+		return format_sequence_body(state, raw.data, raw.length, variant.elem, variant.elem_size, spec, depth, indent)
+	case reflect.Type_Info_Array:
+		return format_sequence_body(state, data, variant.count, variant.elem, variant.elem_size, spec, depth, indent)
+	case reflect.Type_Info_Bit_Set:
+		backing_size := current.size
+		if variant.underlying != nil && variant.underlying.size > 0 {
+			backing_size = variant.underlying.size
+		}
+		bits, bits_ok := read_u128_bits(data, backing_size)
+		if !bits_ok do return state_fail_invalid(state)
+		return format_bit_set_body(state, bits, variant)
+	}
+	return state_fail_invalid(state)
+}
+
+@(private)
+format_typed_value :: proc(
+	state:  ^Writer_State,
+	data:   rawptr,
+	info:   ^reflect.Type_Info,
+	spec:   ^Format_Spec,
+	depth:  int,
+	indent: int,
+) -> bool {
+	if info == nil {
+		return state_write_string(state, "<unknown>")
+	}
+
+	if info.id == typeid_of(typeid) {
+		if spec.kind != 0 && spec.kind != 's' && spec.kind != '?' do return state_fail_invalid(state)
+		if spec.has_sign || spec.zero_pad do return state_fail_invalid(state)
+		if data == nil do return state_write_string(state, "nil")
+		tid := (^typeid)(data)^
+		if spec.width == 0 && !spec.has_precision {
+			return write_typeid_value(state, tid)
+		}
+		name_buffer: [256]u8
+		slice_writer := io.slice_writer_make(name_buffer[:])
+		temp_state := Writer_State{writer = io.slice_writer_to_writer(&slice_writer)}
+		_ = write_typeid_value(&temp_state, tid)
+		_ = state_flush(&temp_state)
+		written := io.slice_writer_written(&slice_writer)
+		return format_string_bytes(state, spec, written)
+	}
+
+	if info.id == typeid_of(any) {
+		if depth >= MAX_FORMAT_DEPTH do return state_write_string(state, "...")
+		if data == nil do return state_write_string(state, "nil")
+		inner := (^any)(data)^
+		return format_any(state, inner, spec, depth + 1, indent)
+	}
+
+	// Unwrap Type_Info_Named layers while preserving the outermost name for structs.
+	named_name := ""
+	base := info
+	unwrap_steps := 0
+	for base != nil && unwrap_steps < 64 {
+		named, is_named := base.variant.(reflect.Type_Info_Named)
+		if !is_named do break
+		if len(named_name) == 0 && len(named.name) > 0 {
+			named_name = named.name
+		}
+		if named.base == nil do break
+		base = named.base
+		unwrap_steps += 1
+	}
+	if base == nil do return state_write_string(state, "<unknown>")
+
+	// `rune` shares Type_Info_Integer in std:reflect; intercept it by typeid.
+	if base.id == typeid_of(rune) {
+		if data == nil do return state_fail_invalid(state)
+		code := (^rune)(data)^
+		if spec.kind == 0 || spec.kind == 'c' {
+			if spec.has_sign || spec.zero_pad || spec.has_precision do return state_fail_invalid(state)
+			if code < 0 || !utf8.is_valid_rune(u32(code)) do return state_fail_invalid(state)
+			encoded, width := utf8.encode_rune(u32(code))
+			return emit_padded_parts(state, spec, nil, encoded[:width], 1, .Left, false)
+		}
+		if spec.kind == 'q' || spec.kind == '?' {
+			if spec.has_sign || spec.zero_pad || spec.has_precision do return state_fail_invalid(state)
+			if code < 0 || !utf8.is_valid_rune(u32(code)) do return state_fail_invalid(state)
+			return emit_quoted_rune(state, spec, u32(code))
+		}
+		negative := i64(code) < 0
+		magnitude := u64(i64(code))
+		if negative do magnitude = u64(-(i64(code) + 1)) + 1
+		return emit_u64_integer(state, spec, negative, magnitude)
+	}
+
+	switch variant in base.variant {
+	case reflect.Type_Info_Boolean:
+		if spec.kind != 0 && spec.kind != 's' && spec.kind != '?' do return state_fail_invalid(state)
+		if spec.has_sign || spec.zero_pad || spec.has_precision do return state_fail_invalid(state)
+		raw_bits, ok := read_unsigned_int(data, base.size)
+		if !ok do return state_fail_invalid(state)
+		text := transmute([]u8)string("false")
+		if raw_bits != 0 do text = transmute([]u8)string("true")
+		return emit_padded_parts(state, spec, nil, text, len(text), .Left, false)
+
+	case reflect.Type_Info_Integer:
+		if data == nil do return state_fail_invalid(state)
+		if base.size == 16 {
+			if variant.signed {
+				value := (^i128)(data)^
+				negative := value < 0
+				magnitude := u128(value)
+				if negative do magnitude = u128(-(value + 1)) + 1
+				return emit_u128_integer(state, spec, negative, magnitude)
+			}
+			value := (^u128)(data)^
+			return emit_u128_integer(state, spec, false, value)
+		}
+		if variant.signed {
+			value, ok := read_signed_int(data, base.size)
+			if !ok do return state_fail_invalid(state)
+			negative := value < 0
+			magnitude := u64(value)
+			if negative do magnitude = u64(-(value + 1)) + 1
+			return emit_u64_integer(state, spec, negative, magnitude)
+		}
+		value, ok := read_unsigned_int(data, base.size)
+		if !ok do return state_fail_invalid(state)
+		return emit_u64_integer(state, spec, false, value)
+
+	case reflect.Type_Info_Float:
+		if data == nil do return state_fail_invalid(state)
+		mode, precision, uppercase, mode_ok := select_float_mode(spec)
+		if !mode_ok do return state_fail_invalid(state)
+		plan: strconv.Float_Plan
+		if base.size == 8 {
+			plan = strconv.prepare_f64((^f64)(data)^, mode, precision, uppercase)
+		} else if base.size == 4 {
+			plan = strconv.prepare_f32((^f32)(data)^, mode, precision, uppercase)
+		} else if base.size == 2 {
+			converted := f16_bits_to_f32((^u16)(data)^)
+			plan = strconv.prepare_f32(converted, mode, precision, uppercase)
+		} else {
+			return state_fail_invalid(state)
+		}
+		return emit_float_plan(state, spec, &plan)
+
+	case reflect.Type_Info_String:
+		if data == nil do return state_fail_invalid(state)
+		if variant.is_cstring {
+			raw_cstring := (^cstring)(data)^
+			if raw_cstring == nil {
+				if spec.kind != 0 && spec.kind != 's' && spec.kind != 'q' && spec.kind != '?' {
+					return state_fail_invalid(state)
+				}
+				if spec.has_sign || spec.zero_pad do return state_fail_invalid(state)
+				nil_bytes := transmute([]u8)string("nil")
+				return emit_padded_parts(state, spec, nil, nil_bytes, len(nil_bytes), .Left, false)
+			}
+			byte_ptr := ([^]u8)(raw_cstring)
+			length := 0
+			for byte_ptr[length] != 0 {
+				length += 1
+			}
+			return format_string_bytes(state, spec, byte_ptr[:length])
+		}
+		text := (^string)(data)^
+		return format_string_bytes(state, spec, transmute([]u8)text)
+
+	case reflect.Type_Info_Pointer:
+		if data == nil do return state_fail_invalid(state)
+		if spec.has_sign || spec.has_precision do return state_fail_invalid(state)
+		address := uintptr((^rawptr)(data)^)
+		if address == 0 && (spec.kind == 0 || spec.kind == '?') {
+			nil_bytes := transmute([]u8)string("nil")
+			return emit_padded_parts(state, spec, nil, nil_bytes, len(nil_bytes), .Left, false)
+		}
+		digits_buffer: [64]u8
+		switch spec.kind {
+		case 0, '?', 'p':
+			digits, ok := strconv.format_u64_digits(&digits_buffer, u64(address), 16, false)
+			if !ok do return state_fail_invalid(state)
+			prefix := [2]u8{'0', 'x'}
+			return emit_padded_parts(state, spec, prefix[:], digits, len(digits), .Left, true)
+		case 'x':
+			digits, ok := strconv.format_u64_digits(&digits_buffer, u64(address), 16, false)
+			if !ok do return state_fail_invalid(state)
+			prefix: []u8
+			alt := [2]u8{'0', 'x'}
+			if spec.alternate do prefix = alt[:]
+			return emit_padded_parts(state, spec, prefix, digits, len(digits), .Right, true)
+		case 'X':
+			digits, ok := strconv.format_u64_digits(&digits_buffer, u64(address), 16, true)
+			if !ok do return state_fail_invalid(state)
+			prefix: []u8
+			alt := [2]u8{'0', 'X'}
+			if spec.alternate do prefix = alt[:]
+			return emit_padded_parts(state, spec, prefix, digits, len(digits), .Right, true)
+		}
+		return state_fail_invalid(state)
+
+	case reflect.Type_Info_Enum:
+		if data == nil do return state_fail_invalid(state)
+		backing := variant.base
+		backing_size := base.size
+		backing_signed := true
+		if backing != nil {
+			backing_size = backing.size
+			if int_info, ok := reflect.type_info_base(backing).variant.(reflect.Type_Info_Integer); ok {
+				backing_signed = int_info.signed
+			}
+		}
+		enum_value: i64 = 0
+		unsigned_value: u64 = 0
+		if backing_signed {
+			v, ok := read_signed_int(data, backing_size)
+			if !ok do return state_fail_invalid(state)
+			enum_value = v
+		} else {
+			u, ok := read_unsigned_int(data, backing_size)
+			if !ok do return state_fail_invalid(state)
+			unsigned_value = u
+			enum_value = i64(u)
+		}
+
+		// Explicit numeric format specifier formats the underlying integer value.
+		if spec.kind == 'd' || spec.kind == 'x' || spec.kind == 'X' || spec.kind == 'b' || spec.kind == 'o' {
+			if backing_signed {
+				negative := enum_value < 0
+				magnitude := u64(enum_value)
+				if negative do magnitude = u64(-(enum_value + 1)) + 1
+				return emit_u64_integer(state, spec, negative, magnitude)
+			}
+			return emit_u64_integer(state, spec, false, unsigned_value)
+		}
+
+		if spec.kind != 0 && spec.kind != 's' && spec.kind != '?' do return state_fail_invalid(state)
+		if spec.has_sign || spec.zero_pad || spec.has_precision do return state_fail_invalid(state)
+
+		for idx in 0 ..< len(variant.values) {
+			if variant.values[idx] == enum_value && idx < len(variant.names) {
+				name_bytes := transmute([]u8)variant.names[idx]
+				return emit_padded_parts(state, spec, nil, name_bytes, utf8.rune_count_bytes(name_bytes), .Left, false)
+			}
+		}
+		// Unnamed enum value falls back to its underlying integer representation.
+		if backing_signed {
+			negative := enum_value < 0
+			magnitude := u64(enum_value)
+			if negative do magnitude = u64(-(enum_value + 1)) + 1
+			return emit_u64_integer(state, spec, negative, magnitude)
+		}
+		return emit_u64_integer(state, spec, false, unsigned_value)
+
+	case reflect.Type_Info_Union:
+		if data == nil do return state_fail_invalid(state)
+		if depth >= MAX_FORMAT_DEPTH do return state_write_string(state, "...")
+		tag_size := 1
+		if variant.tag_type != nil && variant.tag_type.size > 0 {
+			tag_size = variant.tag_type.size
+		}
+		tag_ptr := rawptr(uintptr(data) + variant.tag_offset)
+		tag, tag_ok := read_unsigned_int(tag_ptr, tag_size)
+		if !tag_ok do return state_fail_invalid(state)
+		if tag == 0 {
+			if spec.kind != 0 && spec.kind != 's' && spec.kind != '?' do return state_fail_invalid(state)
+			if spec.has_sign || spec.zero_pad do return state_fail_invalid(state)
+			nil_bytes := transmute([]u8)string("nil")
+			return emit_padded_parts(state, spec, nil, nil_bytes, len(nil_bytes), .Left, false)
+		}
+		variant_index := int(tag) - 1
+		if variant_index < 0 || variant_index >= len(variant.variants) {
+			return state_fail_invalid(state)
+		}
+		return format_typed_value(state, data, variant.variants[variant_index], spec, depth + 1, indent)
+
+	case reflect.Type_Info_Struct:
+		if spec.kind != 0 && spec.kind != '?' do return state_fail_invalid(state)
+		if spec.has_sign || spec.zero_pad || spec.has_precision do return state_fail_invalid(state)
+		return emit_composite_with_padding(state, data, info, spec, depth, indent)
+
+	case reflect.Type_Info_Slice:
+		if data == nil do return state_fail_invalid(state)
+		raw := (^Raw_Slice)(data)^
+		is_byte_slice := variant.elem != nil && variant.elem.id == typeid_of(u8)
+		if is_byte_slice && (spec.kind == 's' || spec.kind == 'q') {
+			bytes: []u8
+			if raw.data != nil && raw.length > 0 {
+				bytes = ([^]u8)(raw.data)[:raw.length]
+			}
+			return format_string_bytes(state, spec, bytes)
+		}
+		if spec.kind != 0 && spec.kind != '?' do return state_fail_invalid(state)
+		if spec.has_sign || spec.zero_pad || spec.has_precision do return state_fail_invalid(state)
+		return emit_composite_with_padding(state, data, info, spec, depth, indent)
+
+	case reflect.Type_Info_Array:
+		is_byte_array := variant.elem != nil && variant.elem.id == typeid_of(u8)
+		if is_byte_array && (spec.kind == 's' || spec.kind == 'q') {
+			bytes: []u8
+			if data != nil && variant.count > 0 {
+				bytes = ([^]u8)(data)[:variant.count]
+			}
+			return format_string_bytes(state, spec, bytes)
+		}
+		if spec.kind != 0 && spec.kind != '?' do return state_fail_invalid(state)
+		if spec.has_sign || spec.zero_pad || spec.has_precision do return state_fail_invalid(state)
+		return emit_composite_with_padding(state, data, info, spec, depth, indent)
+
+	case reflect.Type_Info_Bit_Set:
+		if data == nil do return state_fail_invalid(state)
+		backing_size := base.size
+		if variant.underlying != nil && variant.underlying.size > 0 {
+			backing_size = variant.underlying.size
+		}
+		bits, bits_ok := read_u128_bits(data, backing_size)
+		if !bits_ok do return state_fail_invalid(state)
+		if spec.kind == 'd' || spec.kind == 'x' || spec.kind == 'X' || spec.kind == 'b' || spec.kind == 'o' {
+			if backing_size == 16 {
+				return emit_u128_integer(state, spec, false, bits)
+			}
+			return emit_u64_integer(state, spec, false, u64(bits))
+		}
+		if spec.kind != 0 && spec.kind != '?' do return state_fail_invalid(state)
+		if spec.has_sign || spec.zero_pad || spec.has_precision do return state_fail_invalid(state)
+		return emit_composite_with_padding(state, data, info, spec, depth, indent)
+
+	case reflect.Type_Info_Dynamic_Array:
+		return state_fail_invalid(state)
+
+	case reflect.Type_Info_Named:
+		return state_fail_invalid(state)
+	}
+	return state_fail_invalid(state)
+}
+
+@(private)
+format_any :: proc(state: ^Writer_State, arg: any, spec: ^Format_Spec, depth: int, indent: int) -> bool {
+	if arg.id == nil {
+		if spec.kind != 0 && spec.kind != 's' && spec.kind != '?' && spec.kind != 'p' {
+			return state_fail_invalid(state)
+		}
+		if spec.has_sign || spec.zero_pad do return state_fail_invalid(state)
+		nil_bytes := transmute([]u8)string("nil")
+		if spec.has_precision && spec.precision < len(nil_bytes) {
+			nil_bytes = nil_bytes[:spec.precision]
+		}
+		return emit_padded_parts(state, spec, nil, nil_bytes, len(nil_bytes), .Left, false)
+	}
+
+	if arg.id == typeid_of(typeid) {
+		if spec.kind != 0 && spec.kind != 's' && spec.kind != '?' do return state_fail_invalid(state)
+		if spec.has_sign || spec.zero_pad do return state_fail_invalid(state)
+		if arg.data == nil do return state_write_string(state, "nil")
+		tid := (^typeid)(arg.data)^
+		if spec.width == 0 && !spec.has_precision {
+			return write_typeid_value(state, tid)
+		}
+		name_buffer: [256]u8
+		slice_writer := io.slice_writer_make(name_buffer[:])
+		temp_state := Writer_State{writer = io.slice_writer_to_writer(&slice_writer)}
+		_ = write_typeid_value(&temp_state, tid)
+		_ = state_flush(&temp_state)
+		return format_string_bytes(state, spec, io.slice_writer_written(&slice_writer))
+	}
+
+	if arg.id == typeid_of(any) {
+		if depth >= MAX_FORMAT_DEPTH do return state_write_string(state, "...")
+		if arg.data == nil do return state_write_string(state, "nil")
+		inner := (^any)(arg.data)^
+		return format_any(state, inner, spec, depth + 1, indent)
+	}
+
+	info := reflect.type_info_of(arg.id)
+	if info == nil {
+		return state_write_string(state, "<unknown>")
+	}
+	return format_typed_value(state, arg.data, info, spec, depth, indent)
+}
+
+// ============================================================================
+// Core Template Engine
+// ============================================================================
+
+@(private)
+format_template_to_writer :: proc(writer: io.Writer, template: string, args: []any) -> (written: int, err: io.Error) {
+	if io.Stream(writer).procedure == nil do return 0, .Invalid_Argument
+
+	state: Writer_State = ---
+	state.writer = writer
+	state.written = 0
+	state.err = .None
+	state.buffer_len = 0
+	bytes := transmute([]u8)template
+	position := 0
+	literal_start := 0
+	next_auto_index := 0
+
+	for position < len(bytes) {
+		character := bytes[position]
+		if character == '{' {
+			if position > literal_start {
+				if !state_write_bytes(&state, bytes[literal_start:position]) {
+					return state.written, state.err
+				}
+			}
+			if position + 1 < len(bytes) && bytes[position + 1] == '{' {
+				if !state_write_byte(&state, '{') {
+					return state.written, state.err
+				}
+				position += 2
+				literal_start = position
+				continue
+			}
+
+			// Find matching closing '}'.
+			close := position + 1
+			for close < len(bytes) && bytes[close] != '}' {
+				if bytes[close] == '{' do return state.written, .Invalid_Argument
+				close += 1
+			}
+			if close >= len(bytes) do return state.written, .Invalid_Argument
+
+			inside := bytes[position + 1 : close]
+			colon := -1
+			for index in 0 ..< len(inside) {
+				if inside[index] == ':' {
+					colon = index
+					break
+				}
+			}
+
+			index_bytes := inside
+			spec_bytes: []u8
+			if colon >= 0 {
+				index_bytes = inside[:colon]
+				spec_bytes = inside[colon + 1:]
+			}
+
+			arg_index := 0
+			if len(index_bytes) == 0 {
+				arg_index = next_auto_index
+				next_auto_index += 1
+			} else {
+				for byte_value in index_bytes {
+					if byte_value < '0' || byte_value > '9' do return state.written, .Invalid_Argument
+					digit := int(byte_value - '0')
+					if arg_index > (1_000_000 - digit) / 10 do return state.written, .Invalid_Argument
+					arg_index = arg_index * 10 + digit
+				}
+			}
+			if arg_index < 0 || arg_index >= len(args) {
+				_ = state_flush(&state)
+				return state.written, .Invalid_Argument
+			}
+
+			spec := Format_Spec{}
+			if len(spec_bytes) > 0 {
+				spec_ok := false
+				spec, spec_ok = parse_spec(spec_bytes)
+				if !spec_ok {
+					_ = state_flush(&state)
+					return state.written, .Invalid_Argument
+				}
+			}
+
+			if !format_any(&state, args[arg_index], &spec, 0, 0) {
+				return state.written, state.err
+			}
+
+			position = close + 1
+			literal_start = position
+		} else if character == '}' {
+			if position > literal_start {
+				if !state_write_bytes(&state, bytes[literal_start:position]) {
+					return state.written, state.err
+				}
+			}
+			if position + 1 < len(bytes) && bytes[position + 1] == '}' {
+				if !state_write_byte(&state, '}') {
+					return state.written, state.err
+				}
+				position += 2
+				literal_start = position
+				continue
+			}
+			return state.written, .Invalid_Argument
+		} else {
+			position += 1
+		}
+	}
+
+	if literal_start < len(bytes) {
+		if !state_write_bytes(&state, bytes[literal_start:]) {
+			return state.written, state.err
+		}
+	}
+	if !state_flush(&state) do return state.written, state.err
+	return state.written, .None
+}
+
+// ============================================================================
+// Internal Growable Allocation Writer (for `to_string` and large `print`)
+// ============================================================================
+
+@(private)
+Alloc_Buffer_Writer :: struct {
+	allocator:  Allocator,
+	location:   Source_Place,
+	stack_buf:  [256]u8,
+	heap_buf:   []u8,
+	length:     int,
+	using_heap: bool,
+}
+
+@(private)
+alloc_buffer_write :: proc(buffer: ^Alloc_Buffer_Writer, source: []u8) -> (count: int, err: io.Error) {
+	if buffer == nil do return 0, .Invalid_Argument
+	if len(source) == 0 do return 0, .None
+	needed := buffer.length + len(source)
+
+	if !buffer.using_heap {
+		if needed <= len(buffer.stack_buf) {
+			_ = memory.bytes_copy(buffer.stack_buf[buffer.length:needed], source)
+			buffer.length = needed
+			return len(source), .None
+		}
+		if buffer.allocator.procedure == nil do return 0, .Out_Of_Memory
+		capacity := 512
+		for capacity < needed {
+			capacity *= 2
+		}
+		allocated, alloc_err := memory.allocate_bytes_non_zeroed(capacity, 1, buffer.allocator, buffer.location)
+		if alloc_err != .None && capacity > needed {
+			allocated, alloc_err = memory.allocate_bytes_non_zeroed(needed, 1, buffer.allocator, buffer.location)
+		}
+		if alloc_err != .None do return 0, .Out_Of_Memory
+		if buffer.length > 0 {
+			_ = memory.bytes_copy(allocated[:buffer.length], buffer.stack_buf[:buffer.length])
+		}
+		buffer.heap_buf = allocated
+		buffer.using_heap = true
+	}
+
+	if needed > len(buffer.heap_buf) {
+		capacity := len(buffer.heap_buf) * 2
+		if capacity < needed do capacity = needed
+		resized, resize_err := memory.resize_bytes_non_zeroed(buffer.heap_buf, capacity, 1, buffer.allocator, buffer.location)
+		if resize_err != .None && capacity > needed {
+			resized, resize_err = memory.resize_bytes_non_zeroed(buffer.heap_buf, needed, 1, buffer.allocator, buffer.location)
+		}
+		if resize_err != .None do return 0, .Out_Of_Memory
+		buffer.heap_buf = resized
+	}
+
+	_ = memory.bytes_copy(buffer.heap_buf[buffer.length:needed], source)
+	buffer.length = needed
+	return len(source), .None
+}
+
+@(private)
+alloc_buffer_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        io.Stream_Mode,
+	payload:     []u8,
+	offset:      i64,
+	whence:      io.Seek_From,
+) -> (n: i64, err: io.Error) {
+	_ = offset
+	_ = whence
+	buffer := (^Alloc_Buffer_Writer)(stream_data)
+	if buffer == nil do return 0, .Invalid_Argument
+	switch mode {
+	case .Write:
+		written, write_err := alloc_buffer_write(buffer, payload)
+		return i64(written), write_err
+	case .Write_Byte:
+		if len(payload) == 0 do return 0, .Invalid_Argument
+		written, write_err := alloc_buffer_write(buffer, payload[:1])
+		return i64(written), write_err
+	case .Flush, .Close, .Destroy:
+		return 0, .None
+	case .Read, .Read_Byte, .Seek, .Size:
+		return 0, .Unsupported
+	}
+	return 0, .Unsupported
+}
+
+@(private)
+Located_Builder_Writer :: struct {
+	builder:  ^strings.Builder,
+	location: Source_Place,
+}
+
+@(private)
+located_builder_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        io.Stream_Mode,
+	payload:     []u8,
+	offset:      i64,
+	whence:      io.Seek_From,
+) -> (n: i64, err: io.Error) {
+	_ = offset
+	_ = whence
+	state := (^Located_Builder_Writer)(stream_data)
+	if state == nil || state.builder == nil do return 0, .Invalid_Argument
+	switch mode {
+	case .Write:
+		written, status := strings.builder_write_bytes(state.builder, payload, state.location)
+		return i64(written), status
+	case .Write_Byte:
+		if len(payload) == 0 do return 0, .Invalid_Argument
+		status := strings.builder_write_byte(state.builder, payload[0], state.location)
+		if status != .None do return 0, status
+		return 1, .None
+	case .Flush, .Close:
+		return 0, .None
+	case .Size:
+		return i64(strings.builder_len(state.builder)), .None
+	case .Destroy:
+		strings.destroy(state.builder, state.location)
+		return 0, .None
+	case .Read, .Read_Byte, .Seek:
+		return 0, .Unsupported
+	}
+	return 0, .Unsupported
+}
+
+@(private)
+format_to_allocated_string :: proc(template: string, args: []any, append_newline: bool, allocator: Allocator, location: Source_Place) -> string {
+	buffer := Alloc_Buffer_Writer{allocator = allocator, location = location}
+	writer := io.Writer(io.Stream{
+		procedure = alloc_buffer_stream_proc,
+		data      = rawptr(&buffer),
+	})
+	_, err := format_template_to_writer(writer, template, args)
+	if err == .None && append_newline {
+		err = io.stream_write_byte(writer, '\n')
+	}
+	if err != .None {
+		if buffer.using_heap {
+			memory.free(buffer.heap_buf, allocator, location)
+		}
+		return ""
+	}
+	if buffer.length == 0 {
+		if buffer.using_heap {
+			memory.free(buffer.heap_buf, allocator, location)
+		}
+		return ""
+	}
+	if !buffer.using_heap {
+		if allocator.procedure == nil do return ""
+		exact, alloc_err := memory.allocate_bytes_non_zeroed(buffer.length, 1, allocator, location)
+		if alloc_err != .None do return ""
+		_ = memory.bytes_copy(exact, buffer.stack_buf[:buffer.length])
+		return transmute(string)exact
+	}
+	if buffer.length < len(buffer.heap_buf) {
+		shrunk, shrink_err := memory.resize_bytes_non_zeroed(buffer.heap_buf, buffer.length, 1, allocator, location)
+		if shrink_err == .None {
+			return transmute(string)shrunk
+		}
+		return transmute(string)(buffer.heap_buf[:buffer.length])
+	}
+	return transmute(string)buffer.heap_buf
+}
+
+// ============================================================================
+// Public Formatting Procedures
+// ============================================================================
+
+// Formats template with args into dynamic io.Writer, returning total bytes written and error status.
+write_writer :: proc(writer: io.Writer, template: string, args: ..any) -> (written: int, err: io.Error) {
+	return format_template_to_writer(writer, template, args)
+}
+
+// Formats template with args into concrete ^io.Slice_Writer, returning total bytes written and error status.
+write_slice_writer :: proc(writer: ^io.Slice_Writer, template: string, args: ..any) -> (written: int, err: io.Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	return format_template_to_writer(io.slice_writer_to_writer(writer), template, args)
+}
+
+// Formats template with args into concrete ^io.Counting_Writer, returning total bytes counted and error status.
+write_counting_writer :: proc(writer: ^io.Counting_Writer, template: string, args: ..any) -> (written: int, err: io.Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	return format_template_to_writer(io.counting_writer_to_writer(writer), template, args)
+}
+
+// Formats template with args into concrete ^strings.Builder, returning total bytes written and error status.
+write_builder :: proc(builder: ^strings.Builder, template: string, args: ..any, location := #caller_location) -> (written: int, err: io.Error) {
+	if builder == nil do return 0, .Invalid_Argument
+	state := Located_Builder_Writer{builder = builder, location = location}
+	return format_template_to_writer(io.Writer(io.Stream{procedure = located_builder_stream_proc, data = rawptr(&state)}), template, args)
+}
+
+// Formats template with args into an io.Writer, ^io.Slice_Writer, ^io.Counting_Writer, or ^strings.Builder.
+write :: proc{
+	write_writer,
+	write_slice_writer,
+	write_counting_writer,
+	write_builder,
+}
+
+// Formats template with args followed by '\n' into dynamic io.Writer.
+writeln_writer :: proc(writer: io.Writer, template: string, args: ..any) -> (written: int, err: io.Error) {
+	count, write_err := format_template_to_writer(writer, template, args)
+	if write_err != .None do return count, write_err
+	nl_err := io.stream_write_byte(writer, '\n')
+	if nl_err != .None do return count, nl_err
+	return count + 1, .None
+}
+
+// Formats template with args followed by '\n' into concrete ^io.Slice_Writer.
+writeln_slice_writer :: proc(writer: ^io.Slice_Writer, template: string, args: ..any) -> (written: int, err: io.Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	dyn_writer := io.slice_writer_to_writer(writer)
+	count, write_err := format_template_to_writer(dyn_writer, template, args)
+	if write_err != .None do return count, write_err
+	nl_err := io.stream_write_byte(dyn_writer, '\n')
+	if nl_err != .None do return count, nl_err
+	return count + 1, .None
+}
+
+// Formats template with args followed by '\n' into concrete ^io.Counting_Writer.
+writeln_counting_writer :: proc(writer: ^io.Counting_Writer, template: string, args: ..any) -> (written: int, err: io.Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	dyn_writer := io.counting_writer_to_writer(writer)
+	count, write_err := format_template_to_writer(dyn_writer, template, args)
+	if write_err != .None do return count, write_err
+	nl_err := io.stream_write_byte(dyn_writer, '\n')
+	if nl_err != .None do return count, nl_err
+	return count + 1, .None
+}
+
+// Formats template with args followed by '\n' into concrete ^strings.Builder.
+writeln_builder :: proc(builder: ^strings.Builder, template: string, args: ..any, location := #caller_location) -> (written: int, err: io.Error) {
+	if builder == nil do return 0, .Invalid_Argument
+	state := Located_Builder_Writer{builder = builder, location = location}
+	dyn_writer := io.Writer(io.Stream{procedure = located_builder_stream_proc, data = rawptr(&state)})
+	count, write_err := format_template_to_writer(dyn_writer, template, args)
+	if write_err != .None do return count, write_err
+	nl_err := io.stream_write_byte(dyn_writer, '\n')
+	if nl_err != .None do return count, nl_err
+	return count + 1, .None
+}
+
+// Formats template with args followed by '\n' into an io.Writer, ^io.Slice_Writer, ^io.Counting_Writer, or ^strings.Builder.
+writeln :: proc{
+	writeln_writer,
+	writeln_slice_writer,
+	writeln_counting_writer,
+	writeln_builder,
+}
+
+// Formats template with args directly into caller-owned buffer with zero allocation.
+// Returns `.Short_Buffer` on truncation or `.Invalid_Argument` on malformed syntax.
+to_buffer :: proc(buffer: []u8, template: string, args: ..any) -> (text: string, err: io.Error) {
+	writer := io.slice_writer_make(buffer)
+	_, write_err := format_template_to_writer(io.slice_writer_to_writer(&writer), template, args)
+	written_bytes := io.slice_writer_written(&writer)
+	if write_err == .Short_Write {
+		return transmute(string)written_bytes, .Short_Buffer
+	}
+	if write_err != .None {
+		return transmute(string)written_bytes, write_err
+	}
+	return transmute(string)written_bytes, .None
+}
+
+// Formats template with args into a newly allocated string using allocator (default `context.allocator`).
+// Returns an empty string on format error or allocation failure.
+to_string :: proc(template: string, args: ..any, allocator: Allocator = context.allocator, location := #caller_location) -> string {
+	return format_to_allocated_string(template, args, false, allocator, location)
+}

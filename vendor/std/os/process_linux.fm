@@ -1,0 +1,749 @@
+#module os
+
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:temporal"
+
+@(private)
+linux_is_executable_file :: proc(path_cstr: [^]u8) -> bool {
+	status: linux.File_Status
+	if linux.file_status(path_cstr, &status) != 0 do return false
+	if (status.mode & linux.S_IFMT) == linux.S_IFDIR do return false
+	return (status.mode & 0o111) != 0
+}
+
+@(private)
+linux_cstring_in_arena :: proc(arena: ^memory.Growing_Arena, text: string) -> (ptr: [^]u8, ok: bool) {
+	buffer, allocated := memory.growing_arena_allocate_bytes_uninitialized(arena, len(text) + 1, 1)
+	if !allocated do return nil, false
+	if len(text) > 0 {
+		_ = memory.bytes_copy(buffer[:len(text)], transmute([]u8)text)
+	}
+	buffer[len(text)] = 0
+	return raw_data(buffer), true
+}
+
+@(private)
+linux_prepare_exec :: proc(
+	arena: ^memory.Growing_Arena,
+	desc:  Process_Desc,
+) -> (resolved: [^]u8, argv: [][^]u8, envp: [][^]u8, cwd_cstr: [^]u8, err: Error) {
+	arena_alloc := memory.growing_arena_allocator(arena)
+
+	if len(desc.working_dir) > 0 {
+		allocated_cwd, cwd_ok := linux_cstring_in_arena(arena, desc.working_dir)
+		if !cwd_ok do return nil, nil, nil, nil, .Out_Of_Memory
+		cwd_cstr = allocated_cwd
+	}
+
+	// Build merged environment (current environ + process-local set_env/unset_env + desc.env).
+	base_env, env_err := environ_list(arena_alloc)
+	if env_err != .None && env_err != .Not_Found do return nil, nil, nil, nil, env_err
+
+	env_texts := collections.array_make(string, len(base_env) + len(desc.env) + 1, arena_alloc)
+	env_ptrs := collections.array_make([^]u8, len(base_env) + len(desc.env) + 1, arena_alloc)
+	path_env := ""
+
+	for entry in base_env {
+		entry_cstr, cstr_ok := linux_cstring_in_arena(arena, entry)
+		if !cstr_ok do return nil, nil, nil, nil, .Out_Of_Memory
+		if strings.has_prefix(entry, "PATH=") {
+			path_env = entry[5:]
+		}
+		if collections.append(&env_texts, entry) != .None || collections.append(&env_ptrs, entry_cstr) != .None {
+			return nil, nil, nil, nil, .Out_Of_Memory
+		}
+	}
+
+	for override in desc.env {
+		eq := strings.index_byte(override, '=')
+		key_prefix := override[:eq + 1]
+		override_cstr, cstr_ok := linux_cstring_in_arena(arena, override)
+		if !cstr_ok do return nil, nil, nil, nil, .Out_Of_Memory
+		text_slice := collections.to_slice(&env_texts)
+		ptr_slice := collections.to_slice(&env_ptrs)
+		replaced := false
+		for index in 0 ..< len(text_slice) {
+			if strings.has_prefix(text_slice[index], key_prefix) {
+				text_slice[index] = override
+				ptr_slice[index] = override_cstr
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			if collections.append(&env_texts, override) != .None || collections.append(&env_ptrs, override_cstr) != .None {
+				return nil, nil, nil, nil, .Out_Of_Memory
+			}
+		}
+		if key_prefix == "PATH=" {
+			path_env = override[5:]
+		}
+	}
+	if collections.append(&env_ptrs, nil) != .None do return nil, nil, nil, nil, .Out_Of_Memory
+
+	// Resolve executable path (direct if containing `/`, else search PATH).
+	executable := desc.command[0]
+	resolved_cstr: [^]u8 = nil
+	if strings.index_byte(executable, '/') >= 0 {
+		candidate, cand_ok := linux_cstring_in_arena(arena, executable)
+		if !cand_ok do return nil, nil, nil, nil, .Out_Of_Memory
+		if len(desc.working_dir) > 0 && executable[0] != '/' {
+			probe_builder := strings.builder_make(len(desc.working_dir) + 1 + len(executable), arena_alloc)
+			if _, err := strings.builder_write_string(&probe_builder, desc.working_dir); err != .None do return nil, nil, nil, nil, .Out_Of_Memory
+			if desc.working_dir[len(desc.working_dir) - 1] != '/' {
+				if strings.builder_write_byte(&probe_builder, '/') != .None do return nil, nil, nil, nil, .Out_Of_Memory
+			}
+			if _, err := strings.builder_write_string(&probe_builder, executable); err != .None do return nil, nil, nil, nil, .Out_Of_Memory
+			probe_cstr, probe_ok := linux_cstring_in_arena(arena, strings.to_string(&probe_builder))
+			if !probe_ok do return nil, nil, nil, nil, .Out_Of_Memory
+			if !linux_is_executable_file(probe_cstr) do return nil, nil, nil, nil, .Not_Found
+		} else if !linux_is_executable_file(candidate) {
+			return nil, nil, nil, nil, .Not_Found
+		}
+		resolved_cstr = candidate
+	} else {
+		search_path := path_env
+		if len(search_path) == 0 do search_path = "/usr/local/bin:/usr/bin:/bin"
+		dirs, split_err := strings.split(search_path, ":", arena_alloc)
+		if split_err != .None do return nil, nil, nil, nil, allocator_error_to_os_error(split_err)
+		for dir in dirs {
+			cand_builder := strings.builder_make(len(dir) + 1 + len(executable), arena_alloc)
+			if len(dir) > 0 {
+				if _, err := strings.builder_write_string(&cand_builder, dir); err != .None do return nil, nil, nil, nil, .Out_Of_Memory
+				if dir[len(dir) - 1] != '/' {
+					if strings.builder_write_byte(&cand_builder, '/') != .None do return nil, nil, nil, nil, .Out_Of_Memory
+				}
+			}
+			if _, err := strings.builder_write_string(&cand_builder, executable); err != .None do return nil, nil, nil, nil, .Out_Of_Memory
+			candidate, cand_ok := linux_cstring_in_arena(arena, strings.to_string(&cand_builder))
+			if !cand_ok do return nil, nil, nil, nil, .Out_Of_Memory
+			if linux_is_executable_file(candidate) {
+				resolved_cstr = candidate
+				break
+			}
+		}
+		if resolved_cstr == nil do return nil, nil, nil, nil, .Not_Found
+	}
+
+	// Build NUL-terminated argv array.
+	argv_slice, argv_ok := memory.growing_arena_allocate_slice(arena, [^]u8, len(desc.command) + 1)
+	if !argv_ok do return nil, nil, nil, nil, .Out_Of_Memory
+	for index in 0 ..< len(desc.command) {
+		arg_cstr, arg_ok := linux_cstring_in_arena(arena, desc.command[index])
+		if !arg_ok do return nil, nil, nil, nil, .Out_Of_Memory
+		argv_slice[index] = arg_cstr
+	}
+	argv_slice[len(desc.command)] = nil
+	return resolved_cstr, argv_slice, collections.to_slice(&env_ptrs), cwd_cstr, .None
+}
+
+@(private)
+linux_decode_wait_status :: proc "contextless" (wait_status: i32) -> int {
+	if (wait_status & 0x7F) == 0 {
+		return int((wait_status >> 8) & 0xFF)
+	}
+	return 128 + int(wait_status & 0x7F)
+}
+
+@(private)
+linux_set_nonblocking :: proc(descriptor: i32) {
+	flags := linux.descriptor_fcntl(descriptor, linux.F_GETFL, 0)
+	if flags >= 0 {
+		_ = linux.descriptor_fcntl(descriptor, linux.F_SETFL, u64(flags) | u64(linux.O_NONBLOCK))
+	}
+}
+
+@(private)
+linux_child_apply_stdio :: proc(desc: Process_Desc) -> i64 {
+	specs := [3]File{desc.stdin, desc.stdout, desc.stderr}
+	sources := [3]i32{-1, -1, -1}
+	need_dup := [3]bool{false, false, false}
+	temp_null_fds := [3]i32{-1, -1, -1}
+
+	dev_null := "/dev/null\x00"
+	for slot in 0 ..< 3 {
+		spec := specs[slot]
+		switch spec.kind {
+		case .Closed:
+			// Inherit parent stream.
+			need_dup[slot] = false
+		case .Stdin:
+			sources[slot] = linux.STDIN
+			need_dup[slot] = true
+		case .Stdout:
+			sources[slot] = linux.STDOUT
+			need_dup[slot] = true
+		case .Stderr:
+			sources[slot] = linux.STDERR
+			need_dup[slot] = true
+		case .Handle:
+			if spec.descriptor < 0 do return linux.EINVAL
+			sources[slot] = spec.descriptor
+			need_dup[slot] = true
+		case .Null:
+			open_mode := linux.O_RDONLY if slot == 0 else linux.O_WRONLY
+			null_fd := linux.file_open(raw_data(dev_null), open_mode | linux.O_CLOEXEC, 0)
+			if null_fd < 0 do return null_fd
+			sources[slot] = i32(null_fd)
+			temp_null_fds[slot] = i32(null_fd)
+			need_dup[slot] = true
+		}
+	}
+
+	// Move any colliding source fds in 0..2 up to >= 3 so dup2 never clobbers a pending source.
+	for slot in 0 ..< 3 {
+		if !need_dup[slot] do continue
+		src := sources[slot]
+		if src >= 0 && src <= 2 && src != i32(slot) {
+			relocated, dup_err := linux.fcntl_dupfd(src, linux.F_DUPFD_CLOEXEC, 3)
+			if dup_err != .NONE do return -i64(i32(dup_err))
+			for fix in slot ..< 3 {
+				if need_dup[fix] && sources[fix] == src {
+					sources[fix] = relocated
+				}
+			}
+		}
+	}
+
+	for slot in 0 ..< 3 {
+		if !need_dup[slot] do continue
+		src := sources[slot]
+		if src == i32(slot) {
+			// Clear FD_CLOEXEC so the descriptor stays open across execve.
+			_ = linux.descriptor_fcntl(i32(slot), linux.F_SETFD, 0)
+		} else {
+			rc := linux.descriptor_duplicate(src, i32(slot))
+			if rc < 0 do return rc
+		}
+	}
+
+	for slot in 0 ..< 3 {
+		if temp_null_fds[slot] >= 3 {
+			_ = linux.file_close(temp_null_fds[slot])
+		}
+	}
+	return 0
+}
+
+// The child of `platform_process_start` after vfork: it shares the memory of its parent, so it writes only in its own
+// frames and in its own table of files, then runs execve or ends; it reports an error number on err_write. It ends
+// with the system call itself: the exit of a C library would run the handlers of the parent in its memory.
+@(private)
+linux_child_execute :: proc(desc: Process_Desc, err_read: i32, err_write: i32, cwd_cstr: [^]u8, resolved_cstr: [^]u8, argv_slice: [][^]u8, env_slice: [][^]u8) {
+	_ = linux.file_close(err_read)
+	code := linux_child_apply_stdio(desc)
+	if code == 0 && cwd_cstr != nil do code = linux.working_directory_set(cwd_cstr)
+	if code == 0 do code = linux.process_execute(resolved_cstr, raw_data(argv_slice), raw_data(env_slice))
+	_ = linux.write_bytes(err_write, memory.ptr_to_bytes(&code))
+	linux.exit_group(127)
+}
+
+@(private)
+platform_process_start :: proc(desc: Process_Desc) -> (proc_handle: Process, err: Error) {
+	prep_arena := memory.growing_arena_make(heap_allocator(), 65536)
+	defer memory.growing_arena_destroy(&prep_arena)
+
+	resolved_cstr, argv_slice, env_slice, cwd_cstr, prep_err := linux_prepare_exec(&prep_arena, desc)
+	if prep_err != .None do return Process{}, prep_err
+
+	// execve fails with ETXTBSY while another process holds the executable open for writing: a thread of this process
+	// that wrote it has closed it, but a child that another thread starts keeps a copy until its own execve, which it
+	// runs at once. So the start tries again after a short pause, a bounded number of times.
+	for attempt := 1; ; attempt += 1 {
+	// O_CLOEXEC pipe for reporting child chdir/execve errno accurately back to the parent.
+	err_fds: [2]i32
+	if pipe_rc := linux.pipe2(&err_fds, {.CLOEXEC}); pipe_rc != .NONE {
+		return Process{}, linux_errno_to_error(-i64(i32(pipe_rc)))
+	}
+	err_read := err_fds[0]
+	err_write := err_fds[1]
+
+	// vfork via clone(CLONE_VFORK | CLONE_VM | SIGCHLD), portable across amd64 and arm64: the child shares the memory
+	// of the parent, and the thread of the parent waits until the child runs execve or exits. fork copied the tables of
+	// the pages and made each page of the parent copy on write, so each thread of a large process that writes paid a
+	// fault for each page after each start: a run of tests on 16 threads spent 33 minutes in the kernel. The syscall
+	// stays inline in this frame, as a procedure around it would return twice from one frame; the child runs
+	// `linux_child_execute`, below this frame, which never returns.
+	child_pid := i64(intrinsics.syscall(linux.SYS_CLONE, uintptr(linux.CLONE_VFORK | linux.CLONE_VM | u64(u32(linux.Signal.SIGCHLD))), 0, 0, 0, 0))
+	if child_pid < 0 {
+		_ = linux.file_close(err_read)
+		_ = linux.file_close(err_write)
+		return Process{}, linux_errno_to_error(child_pid)
+	}
+	if child_pid == 0 do linux_child_execute(desc, err_read, err_write, cwd_cstr, resolved_cstr, argv_slice, env_slice)
+
+	_ = linux.file_close(err_write)
+	child_errno: i64 = 0
+	errno_bytes := memory.ptr_to_bytes(&child_errno)
+	read_total := 0
+	for read_total < len(errno_bytes) {
+		got := linux.read_bytes(err_read, errno_bytes[read_total:])
+		if got == linux.EINTR do continue
+		if got <= 0 do break
+		read_total += int(got)
+	}
+	_ = linux.file_close(err_read)
+
+	if read_total == len(errno_bytes) && child_errno < 0 {
+		wait_status: i32 = 0
+		for {
+			waited := linux.process_wait(i32(child_pid), &wait_status, 0)
+			if waited == linux.EINTR do continue
+			break
+		}
+		if child_errno == linux.ETEXT_BUSY && attempt < LINUX_TEXT_BUSY_TRIES {
+			_ = linux.sleep_nanoseconds(i64(attempt) * 1_000_000)
+			continue
+		}
+		return Process{}, linux_errno_to_error(child_errno)
+	}
+
+	return Process{
+		pid     = i32(child_pid),
+		running = true,
+	}, .None
+	}
+}
+
+// The starts of an executable that another process holds open for writing: the pauses between them grow by 1 ms, so
+// the last start comes 1.2 s after the first.
+@(private)
+LINUX_TEXT_BUSY_TRIES :: 50
+
+@(private)
+platform_process_wait :: proc(proc_handle: ^Process, timeout: temporal.Duration) -> (state: Process_State, err: Error) {
+	if proc_handle.pid <= 0 do return {}, .Invalid_Argument
+	wait_status: i32 = 0
+
+	if timeout < 0 {
+		for {
+			waited := linux.process_wait(proc_handle.pid, &wait_status, 0)
+			if waited == linux.EINTR do continue
+			if waited < 0 do return {}, linux_errno_to_error(waited)
+			break
+		}
+		normal := (wait_status & 0x7F) == 0
+		code := linux_decode_wait_status(wait_status)
+		proc_handle.running = false
+		proc_handle.exited = true
+		proc_handle.exit_code = code
+		return Process_State{
+			pid       = int(proc_handle.pid),
+			exited    = true,
+			exit_code = code,
+			success   = normal && code == 0,
+		}, .None
+	}
+
+	if timeout == 0 {
+		for {
+			waited := linux.process_wait(proc_handle.pid, &wait_status, linux.WNOHANG)
+			if waited == linux.EINTR do continue
+			if waited < 0 do return {}, linux_errno_to_error(waited)
+			if waited == 0 do return Process_State{pid = int(proc_handle.pid), exited = false}, .Timeout
+			break
+		}
+		normal := (wait_status & 0x7F) == 0
+		code := linux_decode_wait_status(wait_status)
+		proc_handle.running = false
+		proc_handle.exited = true
+		proc_handle.exit_code = code
+		return Process_State{
+			pid       = int(proc_handle.pid),
+			exited    = true,
+			exit_code = code,
+			success   = normal && code == 0,
+		}, .None
+	}
+
+	start_ns := linux.monotonic_nanoseconds()
+	limit_ns := i64(timeout)
+	for {
+		waited := linux.process_wait(proc_handle.pid, &wait_status, linux.WNOHANG)
+		if waited == linux.EINTR do continue
+		if waited < 0 do return {}, linux_errno_to_error(waited)
+		if waited > 0 {
+			normal := (wait_status & 0x7F) == 0
+			code := linux_decode_wait_status(wait_status)
+			proc_handle.running = false
+			proc_handle.exited = true
+			proc_handle.exit_code = code
+			return Process_State{
+				pid       = int(proc_handle.pid),
+				exited    = true,
+				exit_code = code,
+				success   = normal && code == 0,
+			}, .None
+		}
+		now_ns := linux.monotonic_nanoseconds()
+		if start_ns < 0 || now_ns < 0 do return Process_State{pid = int(proc_handle.pid), exited = false}, .Timeout
+		elapsed := now_ns - start_ns
+		if elapsed >= limit_ns do return Process_State{pid = int(proc_handle.pid), exited = false}, .Timeout
+		remaining := limit_ns - elapsed
+		sleep_ns := remaining
+		if sleep_ns > 1_000_000 do sleep_ns = 1_000_000
+		_ = linux.sleep_nanoseconds(sleep_ns)
+	}
+}
+
+@(private)
+platform_process_kill :: proc(proc_handle: ^Process) -> Error {
+	if proc_handle.pid <= 0 do return .Invalid_Argument
+	kill_err := linux.kill(proc_handle.pid, .SIGKILL)
+	if kill_err != .NONE do return linux_errno_to_error(-i64(i32(kill_err)))
+	return .None
+}
+
+@(private)
+platform_process_close :: proc(proc_handle: ^Process) -> Error {
+	_ = proc_handle
+	return .None
+}
+
+@(private)
+linux_drain_pipe_array :: proc(descriptor: i32, accum: ^collections.Array(u8), scratch: []u8) -> (still_open: bool, err: Error) {
+	for {
+		count := linux.read_bytes(descriptor, scratch)
+		if count > 0 {
+			if app_err := collections.append_slice(accum, scratch[:int(count)]); app_err != .None {
+				return true, allocator_error_to_os_error(app_err)
+			}
+		} else if count == 0 {
+			return false, .None
+		} else if count == linux.EINTR {
+			continue
+		} else if count == linux.EAGAIN {
+			return true, .None
+		} else {
+			return false, .None
+		}
+	}
+}
+
+@(private)
+platform_process_run :: proc(desc: Process_Desc, allocator: Allocator, location: Source_Place) -> (output: Process_Output, err: Error) {
+	out_read, out_write, out_pipe_err := pipe()
+	if out_pipe_err != .None do return {}, out_pipe_err
+	err_read, err_write, err_pipe_err := pipe()
+	if err_pipe_err != .None {
+		_ = close(out_read)
+		_ = close(out_write)
+		return {}, err_pipe_err
+	}
+
+	run_desc := desc
+	run_desc.stdout = out_write
+	run_desc.stderr = err_write
+
+	child, start_err := platform_process_start(run_desc)
+	// Close parent copies of write ends immediately so pipes reach EOF when child exits.
+	_ = close(out_write)
+	_ = close(err_write)
+	if start_err != .None {
+		_ = close(out_read)
+		_ = close(err_read)
+		return {}, start_err
+	}
+	defer _ = process_close(&child)
+
+	linux_set_nonblocking(out_read.descriptor)
+	linux_set_nonblocking(err_read.descriptor)
+
+	// Accumulate pipe output on the heap so callers passing a fixed bump arena only
+	// pay for the exact final byte count once instead of geometric growth + shrink copies.
+	out_accum := collections.array_make(u8, 256, heap_allocator())
+	defer collections.destroy(&out_accum)
+	err_accum := collections.array_make(u8, 256, heap_allocator())
+	defer collections.destroy(&err_accum)
+	out_open := true
+	err_open := true
+	drain_err := Error.None
+	chunk: [8192]u8
+
+	for out_open || err_open {
+		fds: [2]linux.Poll_Descriptor
+		fd_count := 0
+		out_slot := -1
+		err_slot := -1
+		if out_open {
+			out_slot = fd_count
+			fds[fd_count] = linux.Poll_Descriptor{descriptor = out_read.descriptor, events = linux.POLLIN}
+			fd_count += 1
+		}
+		if err_open {
+			err_slot = fd_count
+			fds[fd_count] = linux.Poll_Descriptor{descriptor = err_read.descriptor, events = linux.POLLIN}
+			fd_count += 1
+		}
+		ready := linux.poll_wait(fds[:fd_count], -1)
+		if ready == linux.EINTR do continue
+		if ready < 0 {
+			drain_err = linux_errno_to_error(ready)
+			break
+		}
+		if out_slot >= 0 && fds[out_slot].returned_events != 0 {
+			still_open, step_err := linux_drain_pipe_array(out_read.descriptor, &out_accum, chunk[:])
+			if step_err != .None {
+				drain_err = step_err
+				break
+			}
+			out_open = still_open
+		}
+		if err_slot >= 0 && fds[err_slot].returned_events != 0 {
+			still_open, step_err := linux_drain_pipe_array(err_read.descriptor, &err_accum, chunk[:])
+			if step_err != .None {
+				drain_err = step_err
+				break
+			}
+			err_open = still_open
+		}
+	}
+
+	_ = close(out_read)
+	_ = close(err_read)
+
+	state, wait_err := process_wait(&child)
+	if drain_err != .None do return {}, drain_err
+	if wait_err != .None do return {}, wait_err
+
+	out_src := collections.to_slice(&out_accum)
+	err_src := collections.to_slice(&err_accum)
+	out_final: []u8
+	err_final: []u8
+	if len(out_src) > 0 {
+		buf, alloc_err := memory.make_slice_non_zeroed(u8, len(out_src), allocator, location)
+		if alloc_err == .Mode_Not_Implemented {
+			buf, alloc_err = memory.make_slice(u8, len(out_src), allocator, location)
+		}
+		if alloc_err != .None do return {}, allocator_error_to_os_error(alloc_err)
+		_ = memory.bytes_copy(buf, out_src)
+		out_final = buf
+	}
+	if len(err_src) > 0 {
+		buf, alloc_err := memory.make_slice_non_zeroed(u8, len(err_src), allocator, location)
+		if alloc_err == .Mode_Not_Implemented {
+			buf, alloc_err = memory.make_slice(u8, len(err_src), allocator, location)
+		}
+		if alloc_err != .None {
+			if len(out_final) > 0 do memory.free(out_final, allocator, location)
+			return {}, allocator_error_to_os_error(alloc_err)
+		}
+		_ = memory.bytes_copy(buf, err_src)
+		err_final = buf
+	}
+	return Process_Output{
+		exit_code    = state.exit_code,
+		stdout_bytes = out_final,
+		stderr_bytes = err_final,
+	}, .None
+}
+
+@(private)
+platform_process_open :: proc(process_identifier: int) -> (proc_handle: Process, err: Error) {
+	return Process{
+		pid     = i32(process_identifier),
+		handle  = rawptr(uintptr(process_identifier)),
+		running = true,
+	}, .None
+}
+
+@(private)
+parse_positive_decimal_int :: proc "contextless" (text: string) -> (value: int, ok: bool) {
+	if len(text) == 0 do return 0, false
+	accum := 0
+	for index in 0 ..< len(text) {
+		ch := text[index]
+		if ch < '0' || ch > '9' do return 0, false
+		accum = accum * 10 + int(ch - '0')
+		if accum > 2_000_000_000 do return 0, false
+	}
+	if accum <= 0 do return 0, false
+	return accum, true
+}
+
+@(private)
+format_proc_subpath :: proc "contextless" (buffer: []u8, process_id: int, suffix: string) -> (path_text: string, ok: bool) {
+	prefix := "/proc/"
+	digits: [20]u8
+	digit_count := 0
+	value := process_id
+	if value <= 0 do return "", false
+	for value > 0 {
+		digits[digit_count] = u8('0' + (value % 10))
+		digit_count += 1
+		value /= 10
+	}
+	needed := len(prefix) + digit_count + len(suffix)
+	if needed >= len(buffer) do return "", false
+	cursor := 0
+	for index in 0 ..< len(prefix) {
+		buffer[cursor] = prefix[index]
+		cursor += 1
+	}
+	for index := digit_count - 1; index >= 0; index -= 1 {
+		buffer[cursor] = digits[index]
+		cursor += 1
+	}
+	for index in 0 ..< len(suffix) {
+		buffer[cursor] = suffix[index]
+		cursor += 1
+	}
+	buffer[cursor] = 0
+	return transmute(string)(buffer[:cursor]), true
+}
+
+@(private)
+platform_process_list :: proc(allocator: Allocator, location: Source_Place) -> (pids: []int, err: Error) {
+	proc_path := "/proc\x00"
+	descriptor := linux.file_open(raw_data(proc_path), linux.O_RDONLY | linux.O_DIRECTORY | linux.O_CLOEXEC, 0)
+	if descriptor < 0 do return nil, linux_errno_to_error(descriptor)
+	defer _ = linux.file_close(i32(descriptor))
+
+	list := collections.array_make(int, 64, allocator, location)
+	defer collections.destroy(&list, location)
+
+	dirent_buf: [8192]u8
+	for {
+		count := linux.directory_read_entries(i32(descriptor), dirent_buf[:])
+		if count == linux.EINTR do continue
+		if count < 0 do return nil, linux_errno_to_error(count)
+		if count == 0 do break
+		offset := 0
+		for offset + 19 <= int(count) {
+			record_length := int(dirent_buf[offset + 16]) | (int(dirent_buf[offset + 17]) << 8)
+			if record_length <= 0 || offset + record_length > int(count) do break
+			name_start := offset + 19
+			name_end := name_start
+			for name_end < offset + record_length && dirent_buf[name_end] != 0 {
+				name_end += 1
+			}
+			entry_name := transmute(string)(dirent_buf[name_start:name_end])
+			if parsed_pid, ok := parse_positive_decimal_int(entry_name); ok {
+				if app_err := collections.append(&list, parsed_pid, location); app_err != .None {
+					return nil, allocator_error_to_os_error(app_err)
+				}
+			}
+			offset += record_length
+		}
+	}
+
+	items := collections.to_slice(&list)
+	if len(items) == 0 do return nil, .None
+	result, slice_err := memory.make_slice_non_zeroed(int, len(items), allocator, location)
+	if slice_err != .None do return nil, allocator_error_to_os_error(slice_err)
+	for item, index in items {
+		result[index] = item
+	}
+	return result, .None
+}
+
+@(private)
+platform_process_info_by_pid :: proc(process_id: int, selection: Process_Info_Fields, allocator: Allocator, location: Source_Place) -> (info: Process_Info, err: Error) {
+	path_buf: [96]u8
+	root_path, root_ok := format_proc_subpath(path_buf[:], process_id, "")
+	if !root_ok do return {}, .Invalid_Argument
+	if !is_dir(root_path) do return {}, .Not_Found
+
+	info.pid = process_id
+
+	if .Command_Line in selection || .Command_Args in selection {
+		cmd_path, cmd_ok := format_proc_subpath(path_buf[:], process_id, "/cmdline")
+		if cmd_ok {
+			if bytes, read_err := read_entire_file(cmd_path, heap_allocator(), location); read_err == .None {
+				defer memory.free(bytes, heap_allocator(), location)
+				if len(bytes) > 0 {
+					arg_list := collections.array_make(string, 8, allocator, location)
+					defer collections.destroy(&arg_list, location)
+					line_len := 0
+					start := 0
+					for cursor := 0; cursor <= len(bytes); cursor += 1 {
+						if cursor == len(bytes) || bytes[cursor] == 0 {
+							if cursor > start {
+								segment := transmute(string)(bytes[start:cursor])
+								if .Command_Args in selection {
+									cloned_arg, clone_err := strings.clone(segment, allocator, location)
+									if clone_err != .None {
+										for existing in collections.to_slice(&arg_list) {
+											memory.free(existing, allocator, location)
+										}
+										process_info_destroy(info, allocator, location)
+										return Process_Info{}, .Out_Of_Memory
+									}
+									if collections.append(&arg_list, cloned_arg, location) != .None {
+										memory.free(cloned_arg, allocator, location)
+										for existing in collections.to_slice(&arg_list) {
+											memory.free(existing, allocator, location)
+										}
+										process_info_destroy(info, allocator, location)
+										return Process_Info{}, .Out_Of_Memory
+									}
+								}
+								if line_len > 0 do line_len += 1
+								line_len += len(segment)
+							}
+							start = cursor + 1
+						}
+					}
+					if .Command_Args in selection {
+						arg_items := collections.to_slice(&arg_list)
+						if len(arg_items) > 0 {
+							if arg_slice, slice_err := memory.make_slice_non_zeroed(string, len(arg_items), allocator, location); slice_err == .None {
+								for item, idx in arg_items {
+									arg_slice[idx] = item
+								}
+								info.command_args = arg_slice
+								info.fields += {.Command_Args}
+							}
+						}
+					}
+					if .Command_Line in selection && line_len > 0 {
+						if line_buf, alloc_err := memory.allocate_bytes_non_zeroed(line_len, 1, allocator, location); alloc_err == .None {
+							out_pos := 0
+							seg_start := 0
+							for cursor := 0; cursor <= len(bytes); cursor += 1 {
+								if cursor == len(bytes) || bytes[cursor] == 0 {
+									if cursor > seg_start {
+										if out_pos > 0 {
+											line_buf[out_pos] = ' '
+											out_pos += 1
+										}
+										seg_len := cursor - seg_start
+										_ = memory.bytes_copy(line_buf[out_pos : out_pos + seg_len], bytes[seg_start:cursor])
+										out_pos += seg_len
+									}
+									seg_start = cursor + 1
+								}
+							}
+							info.command_line = transmute(string)(line_buf[:out_pos])
+							info.fields += {.Command_Line}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if .Executable_Path in selection {
+		if exe_path, ok := format_proc_subpath(path_buf[:], process_id, "/exe"); ok {
+			if target, link_err := read_link(exe_path, allocator, location); link_err == .None {
+				info.executable_path = target
+				info.fields += {.Executable_Path}
+			}
+		}
+	}
+
+	if .Working_Dir in selection {
+		if cwd_path, ok := format_proc_subpath(path_buf[:], process_id, "/cwd"); ok {
+			if target, link_err := read_link(cwd_path, allocator, location); link_err == .None {
+				info.working_dir = target
+				info.fields += {.Working_Dir}
+			}
+		}
+	}
+
+	return info, .None
+}

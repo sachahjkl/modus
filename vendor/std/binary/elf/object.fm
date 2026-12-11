@@ -1,0 +1,891 @@
+#module elf
+
+// The relocatable ELF64 object of an image (`ET_REL`, `.o`) for a linker of Linux x86-64: `formula build --emit obj`
+// and a build program write it (src/md/infrastructure/backends.md, "The objects from the image"). Each procedure that
+// the image marks exported is a global symbol, each foreign procedure an undefined one; the code keeps its distances,
+// and each field that names another part becomes a relocation. With an entry, the object holds the `main` of C, which
+// calls it.
+
+#import "base:compiler"
+#import "std:binary/image"
+#import "std:memory"
+
+// ELF64 file type of a relocatable object.
+ET_REL :: 1
+
+// ELF64 section type holding program-defined bytes.
+SHT_PROGBITS :: 1
+// ELF64 section type holding a symbol table.
+SHT_SYMTAB   :: 2
+// ELF64 section type holding a string table.
+SHT_STRTAB   :: 3
+// ELF64 section type holding relocations with explicit addends.
+SHT_RELA     :: 4
+// ELF64 section type that occupies no file bytes (`.bss`, `.tbss`).
+SHT_NOBITS   :: 8
+
+// ELF64 section flag marking memory as writable during execution.
+SHF_WRITE     :: 1
+// ELF64 section flag indicating the section occupies memory during execution.
+SHF_ALLOC     :: 2
+// ELF64 section flag marking executable machine instructions.
+SHF_EXECINSTR :: 4
+// ELF64 section flag indicating the info field holds a section header index.
+SHF_INFO_LINK :: 0x40
+// ELF64 section flag of thread-local storage.
+SHF_TLS       :: 0x400
+
+// x86-64 ELF relocation type for a 64-bit direct absolute address.
+R_X86_64_64      :: 1
+// x86-64 ELF relocation type for a 32-bit PC-relative displacement.
+R_X86_64_PC32    :: 2
+// x86-64 ELF relocation type for a 32-bit PLT-relative call or branch.
+R_X86_64_PLT32   :: 4
+// x86-64 ELF relocation type for a 32-bit direct absolute address (an offset in a debug section).
+R_X86_64_32      :: 10
+// x86-64 ELF relocation type for the offset of a thread-local variable from the thread pointer.
+R_X86_64_TPOFF32 :: 23
+
+// One ELF64 `.symtab` entry collected during `object_file`.
+Object_Symbol :: struct {
+	name:    string,
+	info:    u8,
+	section: int,
+	value:   int,
+	size:    int,
+}
+
+// One ELF64 section header record built during `object_file`.
+Object_Section :: struct {
+	name_offset: int,
+	kind:        int,
+	flags:       int,
+	offset:      int,
+	size:        int,
+	link:        int,
+	info:        int,
+	align:       int,
+	entsize:     int,
+}
+
+// One relocation of an object: its place in its section, its symbol, its type and its addend.
+@(private)
+Object_Relocation :: struct {
+	place:  int,
+	symbol: int,
+	kind:   int,
+	addend: int,
+}
+
+// The symbols that a relocation names before the symbol table exists.
+@(private)
+Object_Target :: enum u8 {
+	Text,
+	Rodata,
+	Data,
+	Debug_Abbrev,
+	Debug_Line,
+}
+
+// A relocation of the start or of the debug data, which names a section by its part.
+@(private)
+Object_Fixup :: struct {
+	place:  int,
+	target: Object_Target,
+	kind:   int,
+	addend: int,
+}
+
+// Section name string table for relocatable ELF64 object files (`ET_REL`).
+OBJECT_SHSTRTAB :: [?]u8{
+	0,                                                                              // 0
+	'.', 't', 'e', 'x', 't', 0,                                                     // 1
+	'.', 'r', 'o', 'd', 'a', 't', 'a', 0,                                           // 7
+	'.', 'd', 'a', 't', 'a', 0,                                                     // 15
+	'.', 'b', 's', 's', 0,                                                          // 21
+	'.', 'r', 'e', 'l', 'a', '.', 't', 'e', 'x', 't', 0,                            // 26
+	'.', 'r', 'e', 'l', 'a', '.', 'r', 'o', 'd', 'a', 't', 'a', 0,                  // 37
+	'.', 'r', 'e', 'l', 'a', '.', 'd', 'a', 't', 'a', 0,                            // 50
+	'.', 'n', 'o', 't', 'e', '.', 'G', 'N', 'U', '-', 's', 't', 'a', 'c', 'k', 0,   // 61
+	'.', 's', 'y', 'm', 't', 'a', 'b', 0,                                           // 77
+	'.', 's', 't', 'r', 't', 'a', 'b', 0,                                           // 85
+	'.', 's', 'h', 's', 't', 'r', 't', 'a', 'b', 0,                                 // 93
+	'.', 't', 'b', 's', 's', 0,                                                     // 103
+	'.', 'd', 'e', 'b', 'u', 'g', '_', 'a', 'b', 'b', 'r', 'e', 'v', 0,             // 109
+	'.', 'd', 'e', 'b', 'u', 'g', '_', 'i', 'n', 'f', 'o', 0,                       // 123
+	'.', 'd', 'e', 'b', 'u', 'g', '_', 'l', 'i', 'n', 'e', 0,                       // 135
+	'.', 'r', 'e', 'l', 'a', '.', 'd', 'e', 'b', 'u', 'g', '_', 'i', 'n', 'f', 'o', 0, // 147
+	'.', 'r', 'e', 'l', 'a', '.', 'd', 'e', 'b', 'u', 'g', '_', 'l', 'i', 'n', 'e', 0, // 164
+}
+
+// Open-addressing string table slot used by `object_file` for O(N) symbol deduplication.
+@(private)
+Object_Name_Slot :: struct {
+	name:  string,
+	value: int,
+	used:  bool,
+}
+
+@(private)
+object_hash_string :: proc "contextless" (text: string) -> u64 {
+	hash := u64(14695981039346656037)
+	for index in 0 ..< len(text) {
+		hash ~= u64(text[index])
+		hash *= 1099511628211
+	}
+	return hash
+}
+
+@(private)
+object_table_capacity :: proc "contextless" (item_count: int) -> int {
+	capacity := 16
+	minimum := item_count * 2 + 16
+	for capacity < minimum do capacity *= 2
+	return capacity
+}
+
+@(private)
+object_table_find :: proc "contextless" (slots: []Object_Name_Slot, name: string) -> (value: int, found: bool) {
+	mask := len(slots) - 1
+	slot := int(object_hash_string(name) & u64(mask))
+	for {
+		entry := slots[slot]
+		if !entry.used do return 0, false
+		if entry.name == name do return entry.value, true
+		slot = (slot + 1) & mask
+	}
+	return 0, false
+}
+
+@(private)
+object_table_set :: proc "contextless" (slots: []Object_Name_Slot, name: string, value: int) {
+	mask := len(slots) - 1
+	slot := int(object_hash_string(name) & u64(mask))
+	for {
+		if !slots[slot].used {
+			slots[slot] = Object_Name_Slot{name = name, value = value, used = true}
+			return
+		}
+		if slots[slot].name == name {
+			slots[slot].value = value
+			return
+		}
+		slot = (slot + 1) & mask
+	}
+}
+
+// True when `procedure` is the entry and is the local symbol `__formula_main`: the image does not export it (the
+// `main` of `formula build`, or its runner of tests), or its name is `main`, which the start of C takes. An exported
+// entry of another name keeps its symbol (an entry that a build program names).
+object_entry_local :: proc(program: image.Image, procedure: image.Procedure) -> bool {
+	return program.entry >= 0 && procedure.place == program.entry && (!procedure.exported || procedure.name == "main")
+}
+
+// Writes one ELF64 Elf64_Rela relocation entry (24 bytes) at byte offset `at`.
+put_rela :: proc(file: []u8, at: int, offset: int, symbol: int, kind: int, addend: int) {
+	put_u64(file, at + 0, offset)
+	put_u64(file, at + 8, (symbol << 32) | kind)
+	put_u64(file, at + 16, addend)
+}
+
+// Bytes that a writer appends to, in memory of its allocator, with a bound that it computes first.
+@(private)
+Object_Bytes :: struct {
+	bytes:  []u8,
+	length: int,
+}
+
+@(private)
+bytes_u8 :: proc(buffer: ^Object_Bytes, value: int) {
+	buffer.bytes[buffer.length] = u8(value)
+	buffer.length += 1
+}
+
+@(private)
+bytes_u16 :: proc(buffer: ^Object_Bytes, value: int) {
+	put_u16(buffer.bytes, buffer.length, value)
+	buffer.length += 2
+}
+
+@(private)
+bytes_u32 :: proc(buffer: ^Object_Bytes, value: int) {
+	put_u32(buffer.bytes, buffer.length, value)
+	buffer.length += 4
+}
+
+@(private)
+bytes_u64 :: proc(buffer: ^Object_Bytes, value: int) {
+	put_u64(buffer.bytes, buffer.length, value)
+	buffer.length += 8
+}
+
+@(private)
+bytes_text :: proc(buffer: ^Object_Bytes, text: []u8) {
+	copy(buffer.bytes[buffer.length:buffer.length + len(text)], text)
+	buffer.length += len(text)
+}
+
+@(private)
+bytes_cstring :: proc(buffer: ^Object_Bytes, text: string) {
+	buffer.length = put_cstring(buffer.bytes, buffer.length, text)
+}
+
+@(private)
+bytes_uleb128 :: proc(buffer: ^Object_Bytes, value: int) {
+	rest := u64(value)
+	for {
+		part := u8(rest & 0x7F)
+		rest >>= 7
+		if rest != 0 do part |= 0x80
+		bytes_u8(buffer, int(part))
+		if rest == 0 do break
+	}
+}
+
+@(private)
+bytes_sleb128 :: proc(buffer: ^Object_Bytes, value: int) {
+	rest := value
+	for {
+		part := u8(rest & 0x7F)
+		rest >>= 7
+		done := (rest == 0 && (part & 0x40) == 0) || (rest == -1 && (part & 0x40) != 0)
+		if !done do part |= 0x80
+		bytes_u8(buffer, int(part))
+		if done do break
+	}
+}
+
+// The start of a C program (System V): `main(argc, argv, envp)` keeps the registers that C keeps, sets
+// `posix.environ`, loads the default context into `r15`, gives `os.args` its arguments, calls the entry with `argc`
+// and `argv` and returns its result, or 0 when it has none. `fixups` take the fields that name the data or the constant
+// data; the calls are distances in `.text`, from `place`, the place of the start.
+@(private)
+object_start :: proc(program: image.Image, place: int, code: ^Object_Bytes, fixups: []Object_Fixup) -> (fixup_count: int) {
+	PROLOGUE :: [?]u8{
+		0x55,                   // push rbp
+		0x48, 0x89, 0xE5,       // mov rbp, rsp
+		0x53,                   // push rbx
+		0x41, 0x54,             // push r12
+		0x41, 0x55,             // push r13
+		0x41, 0x56,             // push r14
+		0x41, 0x57,             // push r15
+		0x48, 0x83, 0xEC, 0x08, // sub rsp, 8: rsp is on 16 bytes for the calls
+		0x4C, 0x63, 0xE7,       // movsxd r12, edi: argc
+		0x49, 0x89, 0xF5,       // mov r13, rsi: argv
+		0x49, 0x89, 0xD6,       // mov r14, rdx: envp
+	}
+	ARGUMENTS :: [?]u8{
+		0x4C, 0x89, 0xE7, // mov rdi, r12
+		0x4C, 0x89, 0xEE, // mov rsi, r13
+	}
+	EPILOGUE :: [?]u8{
+		0x48, 0x83, 0xC4, 0x08, // add rsp, 8
+		0x41, 0x5F,             // pop r15
+		0x41, 0x5E,             // pop r14
+		0x41, 0x5D,             // pop r13
+		0x41, 0x5C,             // pop r12
+		0x5B,                   // pop rbx
+		0x5D,                   // pop rbp
+		0xC3,                   // ret
+	}
+	prologue := PROLOGUE
+	arguments := ARGUMENTS
+	epilogue := EPILOGUE
+	bytes_text(code, prologue[:])
+	if program.environment >= 0 {
+		bytes_text(code, []u8{0x48, 0x8D, 0x05}) // lea rax, [rip + environ]
+		fixups[fixup_count] = Object_Fixup{place = place + code.length, target = .Data, kind = R_X86_64_PC32, addend = program.environment - program.data_start - 4}
+		fixup_count += 1
+		bytes_u32(code, 0)
+		bytes_text(code, []u8{0x4C, 0x89, 0x30}) // mov [rax], r14
+	}
+	bytes_text(code, []u8{0x4C, 0x8D, 0x3D}) // lea r15, [rip + context]
+	if program.context_default >= 0 {
+		fixups[fixup_count] = Object_Fixup{place = place + code.length, target = .Data, kind = R_X86_64_PC32, addend = program.context_default - program.data_start - 4}
+	} else {
+		fixups[fixup_count] = Object_Fixup{place = place + code.length, target = .Rodata, kind = R_X86_64_PC32, addend = program.context_place - program.rodata_start - 4}
+	}
+	fixup_count += 1
+	bytes_u32(code, 0)
+	if program.initialize_arguments >= 0 {
+		bytes_text(code, arguments[:])
+		bytes_u8(code, 0xE8) // call os.hosted_initialize_args
+		bytes_u32(code, program.initialize_arguments - (place + code.length + 4))
+	}
+	bytes_text(code, arguments[:])
+	bytes_u8(code, 0xE8) // call the entry
+	bytes_u32(code, program.entry - (place + code.length + 4))
+	if !program.entry_result do bytes_text(code, []u8{0x31, 0xC0}) // xor eax, eax
+	bytes_text(code, epilogue[:])
+	return fixup_count
+}
+
+// The debug data of an object, DWARF v4: `.debug_abbrev`, `.debug_info` with one unit and one subprogram for each
+// procedure, and `.debug_line` from the rows of the image. Each field that names a place of the code or of another
+// debug section is a fixup of `info_fixups` or `line_fixups`.
+@(private)
+Object_Debug :: struct {
+	abbrev:       Object_Bytes,
+	info:         Object_Bytes,
+	line:         Object_Bytes,
+	info_fixups:  []Object_Fixup,
+	info_count:   int,
+	line_fixups:  []Object_Fixup,
+	line_count:   int,
+}
+
+@(private)
+object_debug :: proc(program: image.Image, text_size: int, allocator: Allocator, location: Source_Place) -> (debug: Object_Debug, ok: bool) {
+	ABBREV :: [?]u8{
+		// Abbrev 1: DW_TAG_compile_unit, with children.
+		1, 0x11, 1,
+		0x25, 0x08, // DW_AT_producer, DW_FORM_string
+		0x13, 0x05, // DW_AT_language, DW_FORM_data2
+		0x03, 0x08, // DW_AT_name, DW_FORM_string
+		0x1b, 0x08, // DW_AT_comp_dir, DW_FORM_string
+		0x11, 0x01, // DW_AT_low_pc, DW_FORM_addr
+		0x12, 0x06, // DW_AT_high_pc, DW_FORM_data4: the size from low_pc
+		0x10, 0x17, // DW_AT_stmt_list, DW_FORM_sec_offset
+		0, 0,
+		// Abbrev 2: DW_TAG_subprogram, no children.
+		2, 0x2e, 0,
+		0x03, 0x08, // DW_AT_name, DW_FORM_string
+		0x3a, 0x06, // DW_AT_decl_file, DW_FORM_data4
+		0x3b, 0x06, // DW_AT_decl_line, DW_FORM_data4
+		0x11, 0x01, // DW_AT_low_pc, DW_FORM_addr
+		0x12, 0x06, // DW_AT_high_pc, DW_FORM_data4
+		0, 0,
+		0,
+	}
+	OPCODE_LENGTHS :: [?]u8{0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1}
+	unit_name := program.files[0] if len(program.files) > 0 else "module.fm"
+
+	// The bounds of each section, then the bytes.
+	info_size := 11 + 1 + len("formula") + 1 + 2 + len(unit_name) + 1 + 2 + 8 + 4 + 4 + 1
+	subprogram_count := 0
+	for procedure in program.procedures {
+		if procedure.foreign || procedure.size <= 0 || len(procedure.name) == 0 do continue
+		info_size += 1 + len("__formula_main") + len(procedure.name) + 1 + 4 + 4 + 8 + 4
+		subprogram_count += 1
+	}
+	line_size := 10 + len(OPCODE_LENGTHS) + 1 + len("module.fm") + 4 + 1 + 11 + 3 + 11
+	for file in program.files do line_size += len(file) + 4
+	line_size += len(program.lines) * 34
+
+	abbrev_bytes, abbrev_error := memory.make_slice(u8, len(ABBREV), allocator, location)
+	info_bytes, info_error := memory.make_slice(u8, info_size, allocator, location)
+	line_bytes, line_error := memory.make_slice(u8, line_size, allocator, location)
+	info_fixups, info_fixups_error := memory.make_slice(Object_Fixup, subprogram_count + 3, allocator, location)
+	line_fixups, line_fixups_error := memory.make_slice(Object_Fixup, 1, allocator, location)
+	if abbrev_error != .None || info_error != .None || line_error != .None || info_fixups_error != .None || line_fixups_error != .None do return debug, false
+	debug.abbrev = Object_Bytes{bytes = abbrev_bytes}
+	debug.info = Object_Bytes{bytes = info_bytes}
+	debug.line = Object_Bytes{bytes = line_bytes}
+	debug.info_fixups = info_fixups
+	debug.line_fixups = line_fixups
+	abbrev := ABBREV
+	bytes_text(&debug.abbrev, abbrev[:])
+
+	// `.debug_info`: the header of the unit, the unit, one subprogram for each procedure.
+	info := &debug.info
+	bytes_u32(info, 0) // unit_length, written at the end
+	bytes_u16(info, 4) // DWARF version 4
+	debug.info_fixups[debug.info_count] = Object_Fixup{place = info.length, target = .Debug_Abbrev, kind = R_X86_64_32}
+	debug.info_count += 1
+	bytes_u32(info, 0) // debug_abbrev_offset
+	bytes_u8(info, 8)  // address_size
+	bytes_uleb128(info, 1)
+	bytes_cstring(info, "formula")
+	bytes_u16(info, 0x000c) // DW_LANG_C99
+	bytes_cstring(info, unit_name)
+	bytes_cstring(info, ".")
+	debug.info_fixups[debug.info_count] = Object_Fixup{place = info.length, target = .Text, kind = R_X86_64_64}
+	debug.info_count += 1
+	bytes_u64(info, 0) // DW_AT_low_pc: .text + 0
+	bytes_u32(info, text_size)
+	debug.info_fixups[debug.info_count] = Object_Fixup{place = info.length, target = .Debug_Line, kind = R_X86_64_32}
+	debug.info_count += 1
+	bytes_u32(info, 0) // DW_AT_stmt_list: .debug_line + 0
+	for procedure in program.procedures {
+		if procedure.foreign || procedure.size <= 0 || len(procedure.name) == 0 do continue
+		bytes_uleb128(info, 2)
+		bytes_cstring(info, "__formula_main" if object_entry_local(program, procedure) else procedure.name)
+		bytes_u32(info, procedure.file + 1 if procedure.file >= 0 else 1)
+		bytes_u32(info, procedure.line)
+		debug.info_fixups[debug.info_count] = Object_Fixup{place = info.length, target = .Text, kind = R_X86_64_64, addend = procedure.place}
+		debug.info_count += 1
+		bytes_u64(info, 0)
+		bytes_u32(info, procedure.size)
+	}
+	bytes_u8(info, 0) // the end of the children of the unit
+	put_u32(info.bytes, 0, info.length - 4)
+
+	// `.debug_line`: the header, the files, then the program of rows from `.text + 0`.
+	line := &debug.line
+	bytes_u32(line, 0) // unit_length, written at the end
+	bytes_u16(line, 4) // DWARF version 4
+	header_length_at := line.length
+	bytes_u32(line, 0) // header_length, written below
+	header_start := line.length
+	bytes_u8(line, 1)    // minimum_instruction_length
+	bytes_u8(line, 1)    // maximum_operations_per_instruction
+	bytes_u8(line, 1)    // default_is_stmt
+	bytes_u8(line, 0xFB) // line_base: -5
+	bytes_u8(line, 14)   // line_range
+	bytes_u8(line, 13)   // opcode_base
+	opcode_lengths := OPCODE_LENGTHS
+	bytes_text(line, opcode_lengths[:])
+	bytes_u8(line, 0) // no include_directories
+	if len(program.files) == 0 {
+		bytes_cstring(line, "module.fm")
+		bytes_text(line, []u8{0, 0, 0})
+	}
+	for file in program.files {
+		bytes_cstring(line, file)
+		bytes_text(line, []u8{0, 0, 0}) // the directory, the time and the size: 0, so the bytes are the same on each host
+	}
+	bytes_u8(line, 0) // the end of file_names
+	put_u32(line.bytes, header_length_at, line.length - header_start)
+	bytes_text(line, []u8{0, 9, 2}) // DW_LNE_set_address
+	debug.line_fixups[0] = Object_Fixup{place = line.length, target = .Text, kind = R_X86_64_64}
+	debug.line_count = 1
+	bytes_u64(line, 0)
+	address := 0
+	file := 1
+	line_number := 1
+	for row in program.lines {
+		if row.file + 1 != file {
+			bytes_u8(line, 4) // DW_LNS_set_file
+			bytes_uleb128(line, row.file + 1)
+			file = row.file + 1
+		}
+		if row.line != line_number {
+			bytes_u8(line, 3) // DW_LNS_advance_line
+			bytes_sleb128(line, row.line - line_number)
+			line_number = row.line
+		}
+		if row.place > address {
+			bytes_u8(line, 2) // DW_LNS_advance_pc
+			bytes_uleb128(line, row.place - address)
+			address = row.place
+		}
+		bytes_u8(line, 1) // DW_LNS_copy
+	}
+	if text_size > address {
+		bytes_u8(line, 2)
+		bytes_uleb128(line, text_size - address)
+	}
+	bytes_text(line, []u8{0, 1, 1}) // DW_LNE_end_sequence
+	put_u32(line.bytes, 0, line.length - 4)
+	return debug, true
+}
+
+// The relocatable ELF64 object of `program`, in memory of `allocator`: `.text` (with the start of C when the image has
+// an entry), `.rodata`, `.data` or `.bss`, `.tbss`, their relocations, the debug data when the image has lines,
+// `.note.GNU-stack` and the symbols. Nil when the image does not hold its parts or names an index of a Windows block.
+object_file :: proc(program: image.Image, allocator: Allocator, location := #caller_location) -> []u8 {
+	bytes := program.bytes
+	code_refs := program.code_references
+	rodata_start := program.rodata_start
+	data_start := program.data_start
+	text_base_size := program.code_size
+	rodata_size := program.rodata_size
+	data_size := program.data_size
+	if text_base_size < 0 || rodata_start < text_base_size || data_start < rodata_start + rodata_size || len(bytes) < data_start + data_size || len(code_refs) % 3 != 0 do return nil
+	has_entry := program.entry >= 0
+	has_tls := len(program.thread_locals) > 0
+	has_debug := len(program.lines) > 0 || len(program.files) > 0
+
+	// The start of C after the code, on 16 bytes.
+	start_place := align_up(text_base_size, 16)
+	start_buffer: [96]u8
+	start_code := Object_Bytes{bytes = start_buffer[:]}
+	start_fixups: [2]Object_Fixup
+	start_fixup_count := 0
+	text_size := text_base_size
+	if has_entry {
+		if program.entry >= text_base_size || program.context_place < rodata_start || program.context_place >= data_start do return nil
+		start_fixup_count = object_start(program, start_place, &start_code, start_fixups[:])
+		text_size = start_place + start_code.length
+	}
+	debug: Object_Debug
+	if has_debug {
+		debug_ok: bool
+		debug, debug_ok = object_debug(program, text_size, allocator, location)
+		if !debug_ok do return nil
+	}
+
+	code_ref_count := len(code_refs) / 3
+	rela_text_count := len(program.foreign) + start_fixup_count
+	rela_rodata_count := 0
+	rela_data_count := 0
+	for ref_index in 0 ..< code_ref_count {
+		kind := code_refs[3 * ref_index + 1]
+		if kind == 5 do return nil // the index of a thread-local block is a fact of Windows
+		if kind == 3 do rela_rodata_count += 1
+		else do rela_text_count += 1
+	}
+	for place in program.rebases {
+		p := int(place)
+		if p >= rodata_start && p + 8 <= data_start {
+			rela_rodata_count += 1
+		} else if p >= data_start && p + 8 <= data_start + data_size {
+			rela_data_count += 1
+		} else {
+			return nil
+		}
+	}
+	data_is_bss := data_size > 0 && image.data_initialized_size(bytes[:data_start + data_size], data_start, program.rebases) == 0
+
+	// The indices of the sections; 0 is SHT_NULL.
+	section_count := 1
+	text_shndx := section_count
+	section_count += 1
+	rodata_shndx, data_shndx, tbss_shndx, rela_text_shndx, rela_rodata_shndx, rela_data_shndx: int
+	debug_abbrev_shndx, debug_info_shndx, debug_line_shndx, rela_debug_info_shndx, rela_debug_line_shndx: int
+	if rodata_size > 0 {
+		rodata_shndx = section_count
+		section_count += 1
+	}
+	if data_size > 0 {
+		data_shndx = section_count
+		section_count += 1
+	}
+	if has_tls {
+		tbss_shndx = section_count
+		section_count += 1
+	}
+	if rela_text_count > 0 {
+		rela_text_shndx = section_count
+		section_count += 1
+	}
+	if rela_rodata_count > 0 {
+		rela_rodata_shndx = section_count
+		section_count += 1
+	}
+	if rela_data_count > 0 {
+		rela_data_shndx = section_count
+		section_count += 1
+	}
+	if has_debug {
+		debug_abbrev_shndx = section_count
+		debug_info_shndx = section_count + 1
+		debug_line_shndx = section_count + 2
+		rela_debug_info_shndx = section_count + 3
+		rela_debug_line_shndx = section_count + 4
+		section_count += 5
+	}
+	gnu_stack_shndx := section_count
+	symtab_shndx := section_count + 1
+	strtab_shndx := section_count + 2
+	shstrtab_shndx := section_count + 3
+	section_count += 4
+
+	// `.symtab`: the local symbols (the sections, the local procedures, the thread-local variables), then the global
+	// ones (`main`, the exported procedures, the foreign procedures, each name once).
+	maximum_symbols := 8 + len(program.procedures) + len(program.thread_locals) + len(program.foreign) + 2
+	symbols, symbols_error := memory.make_slice(Object_Symbol, maximum_symbols, allocator, location)
+	procedure_global, global_error := memory.make_slice(bool, len(program.procedures), allocator, location)
+	foreign_symbol, foreign_error := memory.make_slice(int, len(program.foreign) + 1, allocator, location)
+	thread_local_symbol, thread_local_error := memory.make_slice(int, len(program.thread_locals) + 1, allocator, location)
+	foreign_table, foreign_table_error := memory.make_slice(Object_Name_Slot, object_table_capacity(len(program.foreign)), allocator, location)
+	global_table, global_table_error := memory.make_slice(Object_Name_Slot, object_table_capacity(len(program.procedures)), allocator, location)
+	if symbols_error != .None || global_error != .None || foreign_error != .None || thread_local_error != .None || foreign_table_error != .None || global_table_error != .None do return nil
+
+	symbol_count := 1 // index 0 is STN_UNDEF
+	section_symbol :: proc(symbols: []Object_Symbol, count: ^int, section: int) -> int {
+		if section == 0 do return 0
+		symbols[count^] = Object_Symbol{info = 0x03, section = section} // STB_LOCAL | STT_SECTION
+		count^ += 1
+		return count^ - 1
+	}
+	text_sym := section_symbol(symbols, &symbol_count, text_shndx)
+	rodata_sym := section_symbol(symbols, &symbol_count, rodata_shndx)
+	data_sym := section_symbol(symbols, &symbol_count, data_shndx)
+	debug_abbrev_sym := section_symbol(symbols, &symbol_count, debug_abbrev_shndx)
+	debug_line_sym := section_symbol(symbols, &symbol_count, debug_line_shndx)
+
+	for foreign in program.foreign {
+		_, seen := object_table_find(foreign_table, foreign.name)
+		if !seen do object_table_set(foreign_table, foreign.name, -1)
+	}
+	if has_entry do object_table_set(global_table, "main", -1)
+	for procedure, index in program.procedures {
+		if !procedure.exported || procedure.foreign || procedure.size <= 0 || len(procedure.link_name) == 0 do continue
+		_, is_foreign_name := object_table_find(foreign_table, procedure.link_name)
+		_, duplicate := object_table_find(global_table, procedure.link_name)
+		if is_foreign_name || duplicate do continue
+		object_table_set(global_table, procedure.link_name, index)
+		procedure_global[index] = true
+	}
+	for procedure, index in program.procedures {
+		if procedure.foreign || procedure_global[index] || procedure.size <= 0 do continue
+		name := "__formula_main" if object_entry_local(program, procedure) else procedure.name
+		if len(name) == 0 || name == "(literal)" do continue
+		symbols[symbol_count] = Object_Symbol{name = name, info = 0x02, section = text_shndx, value = procedure.place, size = procedure.size} // STB_LOCAL | STT_FUNC
+		symbol_count += 1
+	}
+	for thread_local, index in program.thread_locals {
+		thread_local_symbol[index] = symbol_count
+		symbols[symbol_count] = Object_Symbol{name = thread_local.name, info = 0x06, section = tbss_shndx, value = thread_local.place, size = thread_local.size} // STB_LOCAL | STT_TLS
+		symbol_count += 1
+	}
+	first_global_sym := symbol_count
+	if has_entry {
+		symbols[symbol_count] = Object_Symbol{name = "main", info = 0x12, section = text_shndx, value = start_place, size = start_code.length} // STB_GLOBAL | STT_FUNC
+		symbol_count += 1
+	}
+	for procedure, index in program.procedures {
+		if !procedure_global[index] do continue
+		symbols[symbol_count] = Object_Symbol{name = procedure.link_name, info = 0x12, section = text_shndx, value = procedure.place, size = procedure.size}
+		symbol_count += 1
+	}
+	for foreign, index in program.foreign {
+		existing, _ := object_table_find(foreign_table, foreign.name)
+		if existing >= 0 {
+			foreign_symbol[index] = existing
+			continue
+		}
+		foreign_symbol[index] = symbol_count
+		object_table_set(foreign_table, foreign.name, symbol_count)
+		symbols[symbol_count] = Object_Symbol{name = foreign.name, info = 0x10} // STB_GLOBAL | STT_NOTYPE, SHN_UNDEF
+		symbol_count += 1
+	}
+	fixup_symbol :: proc(target: Object_Target, text: int, rodata: int, data: int, abbrev: int, line: int) -> int {
+		switch target {
+		case .Text:         return text
+		case .Rodata:       return rodata
+		case .Data:         return data
+		case .Debug_Abbrev: return abbrev
+		case .Debug_Line:   return line
+		}
+		return 0
+	}
+
+	// The places of the sections in the file.
+	strtab_size := 1
+	for index in 1 ..< symbol_count {
+		if len(symbols[index].name) > 0 do strtab_size += len(symbols[index].name) + 1
+	}
+	shstrtab := OBJECT_SHSTRTAB
+	sections: [24]Object_Section
+	cursor := 64
+	text_offset := align_up(cursor, 16)
+	sections[text_shndx] = Object_Section{name_offset = 1, kind = SHT_PROGBITS, flags = SHF_ALLOC | SHF_EXECINSTR, offset = text_offset, size = text_size, align = 16}
+	cursor = text_offset + text_size
+	rodata_offset := 0
+	if rodata_shndx > 0 {
+		rodata_offset = align_up(cursor, 16)
+		sections[rodata_shndx] = Object_Section{name_offset = 7, kind = SHT_PROGBITS, flags = SHF_ALLOC, offset = rodata_offset, size = rodata_size, align = 16}
+		cursor = rodata_offset + rodata_size
+	}
+	data_offset := 0
+	if data_shndx > 0 {
+		if data_is_bss {
+			sections[data_shndx] = Object_Section{name_offset = 21, kind = SHT_NOBITS, flags = SHF_ALLOC | SHF_WRITE, offset = cursor, size = data_size, align = 16}
+		} else {
+			data_offset = align_up(cursor, 16)
+			sections[data_shndx] = Object_Section{name_offset = 15, kind = SHT_PROGBITS, flags = SHF_ALLOC | SHF_WRITE, offset = data_offset, size = data_size, align = 16}
+			cursor = data_offset + data_size
+		}
+	}
+	if tbss_shndx > 0 {
+		sections[tbss_shndx] = Object_Section{name_offset = 103, kind = SHT_NOBITS, flags = SHF_ALLOC | SHF_WRITE | SHF_TLS, offset = cursor, size = max(program.thread_local_size, 1), align = max(program.thread_local_align, 1)}
+	}
+	relocation_section :: proc(sections: []Object_Section, index: int, name_offset: int, cursor: ^int, count: int, link: int, info: int) -> int {
+		if index == 0 do return 0
+		offset := align_up(cursor^, 8)
+		sections[index] = Object_Section{name_offset = name_offset, kind = SHT_RELA, flags = SHF_INFO_LINK, offset = offset, size = count * 24, link = link, info = info, align = 8, entsize = 24}
+		cursor^ = offset + count * 24
+		return offset
+	}
+	rela_text_offset := relocation_section(sections[:], rela_text_shndx, 26, &cursor, rela_text_count, symtab_shndx, text_shndx)
+	rela_rodata_offset := relocation_section(sections[:], rela_rodata_shndx, 37, &cursor, rela_rodata_count, symtab_shndx, rodata_shndx)
+	rela_data_offset := relocation_section(sections[:], rela_data_shndx, 50, &cursor, rela_data_count, symtab_shndx, data_shndx)
+	debug_abbrev_offset, debug_info_offset, debug_line_offset, rela_debug_info_offset, rela_debug_line_offset: int
+	if has_debug {
+		debug_abbrev_offset = cursor
+		sections[debug_abbrev_shndx] = Object_Section{name_offset = 109, kind = SHT_PROGBITS, offset = cursor, size = debug.abbrev.length, align = 1}
+		cursor += debug.abbrev.length
+		debug_info_offset = cursor
+		sections[debug_info_shndx] = Object_Section{name_offset = 123, kind = SHT_PROGBITS, offset = cursor, size = debug.info.length, align = 1}
+		cursor += debug.info.length
+		debug_line_offset = cursor
+		sections[debug_line_shndx] = Object_Section{name_offset = 135, kind = SHT_PROGBITS, offset = cursor, size = debug.line.length, align = 1}
+		cursor += debug.line.length
+		rela_debug_info_offset = relocation_section(sections[:], rela_debug_info_shndx, 147, &cursor, debug.info_count, symtab_shndx, debug_info_shndx)
+		rela_debug_line_offset = relocation_section(sections[:], rela_debug_line_shndx, 164, &cursor, debug.line_count, symtab_shndx, debug_line_shndx)
+	}
+	sections[gnu_stack_shndx] = Object_Section{name_offset = 61, kind = SHT_PROGBITS, offset = cursor, align = 1}
+	symtab_offset := align_up(cursor, 8)
+	sections[symtab_shndx] = Object_Section{name_offset = 77, kind = SHT_SYMTAB, offset = symtab_offset, size = symbol_count * 24, link = strtab_shndx, info = first_global_sym, align = 8, entsize = 24}
+	cursor = symtab_offset + symbol_count * 24
+	strtab_offset := cursor
+	sections[strtab_shndx] = Object_Section{name_offset = 85, kind = SHT_STRTAB, offset = strtab_offset, size = strtab_size, align = 1}
+	cursor = strtab_offset + strtab_size
+	shstrtab_offset := cursor
+	sections[shstrtab_shndx] = Object_Section{name_offset = 93, kind = SHT_STRTAB, offset = shstrtab_offset, size = len(shstrtab), align = 1}
+	cursor = shstrtab_offset + len(shstrtab)
+	section_headers_offset := align_up(cursor, 8)
+	total_size := section_headers_offset + section_count * 64
+
+	result, result_error := memory.make_slice(u8, total_size, allocator, location)
+	if result_error != .None do return nil
+
+	// `.text`, `.rodata`, the data that is not `.bss`, the start of C and the debug sections.
+	copy(result[text_offset:text_offset + text_base_size], bytes[:text_base_size])
+	if has_entry do copy(result[text_offset + start_place:text_offset + text_size], start_code.bytes[:start_code.length])
+	if rodata_shndx > 0 do copy(result[rodata_offset:rodata_offset + rodata_size], bytes[rodata_start:rodata_start + rodata_size])
+	if data_shndx > 0 && !data_is_bss do copy(result[data_offset:data_offset + data_size], bytes[data_start:data_start + data_size])
+	if has_debug {
+		copy(result[debug_abbrev_offset:debug_abbrev_offset + debug.abbrev.length], debug.abbrev.bytes[:debug.abbrev.length])
+		copy(result[debug_info_offset:debug_info_offset + debug.info.length], debug.info.bytes[:debug.info.length])
+		copy(result[debug_line_offset:debug_line_offset + debug.line.length], debug.line.bytes[:debug.line.length])
+	}
+
+	// `.rela.text`: the stub of each foreign procedure, each field of the code that names another part, the start of C.
+	rela_text_cursor := rela_text_offset
+	for foreign, index in program.foreign {
+		stub := foreign.place
+		if stub < 0 || stub + 5 > text_base_size do return nil
+		result[text_offset + stub] = 0xE9 // jmp rel32
+		put_u32(result, text_offset + stub + 1, 0)
+		if stub + 5 < text_base_size do result[text_offset + stub + 5] = 0xCC
+		put_rela(result, rela_text_cursor, stub + 1, foreign_symbol[index], R_X86_64_PLT32, -4)
+		rela_text_cursor += 24
+	}
+	for ref_index in 0 ..< code_ref_count {
+		place := int(code_refs[3 * ref_index + 0])
+		kind := code_refs[3 * ref_index + 1]
+		target := int(code_refs[3 * ref_index + 2])
+		if kind == 3 do continue
+		if place < 0 || place + 4 > text_base_size do return nil
+		symbol := 0
+		addend := target - 4
+		relocation := R_X86_64_PC32
+		if kind == 1 {
+			symbol = rodata_sym
+		} else if kind == 2 {
+			symbol = data_sym
+		} else if kind == 4 && target < len(program.thread_locals) {
+			symbol = thread_local_symbol[target]
+			addend = 0
+			relocation = R_X86_64_TPOFF32
+		}
+		if symbol == 0 do return nil
+		put_u32(result, text_offset + place, 0)
+		put_rela(result, rela_text_cursor, place, symbol, relocation, addend)
+		rela_text_cursor += 24
+	}
+	for fixup in start_fixups[:start_fixup_count] {
+		symbol := fixup_symbol(fixup.target, text_sym, rodata_sym, data_sym, debug_abbrev_sym, debug_line_sym)
+		if symbol == 0 do return nil
+		put_rela(result, rela_text_cursor, fixup.place, symbol, fixup.kind, fixup.addend)
+		rela_text_cursor += 24
+	}
+
+	// `.rela.rodata` and `.rela.data`: the entries of jump tables and the 64-bit addresses.
+	rela_rodata_cursor := rela_rodata_offset
+	rela_data_cursor := rela_data_offset
+	for ref_index in 0 ..< code_ref_count {
+		if code_refs[3 * ref_index + 1] != 3 do continue
+		place := int(code_refs[3 * ref_index + 0])
+		if place < rodata_start || place + 4 > rodata_start + rodata_size do return nil
+		put_u32(result, rodata_offset + place - rodata_start, 0)
+		put_rela(result, rela_rodata_cursor, place - rodata_start, text_sym, R_X86_64_PC32, int(code_refs[3 * ref_index + 2]))
+		rela_rodata_cursor += 24
+	}
+	for place in program.rebases {
+		p := int(place)
+		target := get_u64(bytes, p)
+		symbol := text_sym
+		addend := target
+		if target >= data_start {
+			symbol = data_sym
+			addend = target - data_start
+		} else if target >= rodata_start {
+			symbol = rodata_sym
+			addend = target - rodata_start
+		}
+		if symbol == 0 do return nil
+		if p < data_start {
+			put_u64(result, rodata_offset + p - rodata_start, 0)
+			put_rela(result, rela_rodata_cursor, p - rodata_start, symbol, R_X86_64_64, addend)
+			rela_rodata_cursor += 24
+		} else {
+			if !data_is_bss do put_u64(result, data_offset + p - data_start, 0)
+			put_rela(result, rela_data_cursor, p - data_start, symbol, R_X86_64_64, addend)
+			rela_data_cursor += 24
+		}
+	}
+
+	// The relocations of the debug data.
+	if has_debug {
+		for fixup, index in debug.info_fixups[:debug.info_count] {
+			put_rela(result, rela_debug_info_offset + index * 24, fixup.place, fixup_symbol(fixup.target, text_sym, rodata_sym, data_sym, debug_abbrev_sym, debug_line_sym), fixup.kind, fixup.addend)
+		}
+		for fixup, index in debug.line_fixups[:debug.line_count] {
+			put_rela(result, rela_debug_line_offset + index * 24, fixup.place, fixup_symbol(fixup.target, text_sym, rodata_sym, data_sym, debug_abbrev_sym, debug_line_sym), fixup.kind, fixup.addend)
+		}
+	}
+
+	// `.symtab`, `.strtab`, `.shstrtab` and the section headers.
+	string_cursor := 1
+	for index in 1 ..< symbol_count {
+		symbol := symbols[index]
+		name_offset := 0
+		if len(symbol.name) > 0 {
+			name_offset = string_cursor
+			string_cursor = put_cstring(result, strtab_offset + string_cursor, symbol.name) - strtab_offset
+		}
+		at := symtab_offset + index * 24
+		put_u32(result, at + 0, name_offset)
+		result[at + 4] = symbol.info
+		result[at + 5] = 0
+		put_u16(result, at + 6, symbol.section)
+		put_u64(result, at + 8, symbol.value)
+		put_u64(result, at + 16, symbol.size)
+	}
+	copy(result[shstrtab_offset:shstrtab_offset + len(shstrtab)], shstrtab[:])
+	for index in 0 ..< section_count {
+		s := sections[index]
+		section_header(result, section_headers_offset + index * 64, s.name_offset, s.kind, s.flags, 0, s.offset, s.size, s.link, s.info, s.align, s.entsize)
+	}
+
+	// The ELF64 header of `ET_REL`.
+	result[0] = 0x7F
+	result[1] = u8('E')
+	result[2] = u8('L')
+	result[3] = u8('F')
+	result[4] = 2 // 64-bit
+	result[5] = 1 // little-endian
+	result[6] = 1 // ELF version
+	put_u16(result, 16, ET_REL)
+	put_u16(result, 18, 0x3E) // EM_X86_64
+	put_u32(result, 20, 1)
+	put_u64(result, 40, section_headers_offset)
+	put_u16(result, 52, 64)
+	put_u16(result, 58, 64)
+	put_u16(result, 60, section_count)
+	put_u16(result, 62, shstrtab_shndx)
+	return result
+}
+
+// The relocatable ELF64 object of the image of `workspace` (`object_file`). With `entry`, it holds the `main` of C,
+// which calls `entry` with `argc` and `argv` and returns its result. Empty when `entry` is not in the image.
+file_object :: proc(workspace: compiler.Workspace, entry: string = "") -> []u8 {
+	program, program_ok := image.from_workspace(workspace)
+	if !program_ok do return nil
+	if len(entry) > 0 {
+		program.entry = compiler.procedure_place(workspace, entry)
+		if program.entry < 0 do return nil
+	}
+	return object_file(program, image.compiler_bytes_allocator())
+}
+
+// Emits a Linux x86-64 relocatable ELF64 object file (`ET_REL`) via
+// `file_object` and writes it to output `name` through `compiler.output_write`.
+write_object :: proc(workspace: compiler.Workspace, name: string, entry: string = "") -> bool {
+	bytes := file_object(workspace, entry)
+	return len(bytes) > 0 && compiler.output_write(name, bytes, false)
+}

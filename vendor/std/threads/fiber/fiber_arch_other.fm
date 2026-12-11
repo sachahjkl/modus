@@ -1,0 +1,13 @@
+#+build !amd64
+#module fiber
+
+#import "base:intrinsics"
+
+// Non-amd64 architectures (arm64, wasm64p32) do not implement native fiber context switching yet:
+// trap cleanly at the first switch instead of executing invalid machine code.
+@(private)
+fiber_swap_context :: proc "contextless" (from: ^Fiber_Frame, to: ^Fiber_Frame) {
+	_ = from
+	_ = to
+	intrinsics.trap()
+}

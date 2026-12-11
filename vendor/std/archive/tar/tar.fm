@@ -1,0 +1,992 @@
+#module tar
+
+// Freestanding POSIX ustar, PAX extended/global, and GNU long-name tar archive
+// reader (`tar_reader_init`, `tar_reader_next`) and writer (`tar_writer_init`,
+// `tar_write_entry`, `tar_writer_finish`). Zero OS imports and strict bounds
+// checking against truncated, corrupted, or hostile archives.
+//
+// ```formula
+// #module example
+//
+// #import "std:memory"
+// #import "std:archive/tar"
+//
+// main :: proc() -> int {
+// 	backing: [65536]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	writer := tar.tar_writer_init(alloc)
+// 	defer tar.tar_writer_destroy(&writer)
+// 	payload := transmute([]u8)string("hello tar")
+// 	entry := tar.Tar_Entry{
+// 		name       = "notes/hello.txt",
+// 		mode       = 0o644,
+// 		entry_type = .Regular,
+// 		data       = payload,
+// 	}
+// 	assert(tar.tar_write_entry(&writer, entry) == .None)
+// 	archive, finish_error := tar.tar_writer_finish(&writer)
+// 	assert(finish_error == .None)
+//
+// 	reader := tar.tar_reader_init(archive)
+// 	parsed, has_entry, read_error := tar.tar_reader_next(&reader, alloc)
+// 	assert(read_error == .None && has_entry)
+// 	defer tar.tar_entry_free(&parsed, alloc)
+// 	assert(parsed.name == "notes/hello.txt" && memory.bytes_equal(parsed.data, payload))
+// 	return 0
+// }
+// ```
+
+#import "std:memory"
+
+// Size in bytes of every tar header and data block alignment unit.
+TAR_BLOCK_SIZE :: 512
+
+// Standard POSIX ustar, PAX, and GNU tar typeflag values.
+Entry_Type :: enum u8 {
+	Regular       = '0', // regular file (legacy NUL typeflag is normalized to Regular on read)
+	Link          = '1', // hard link to another archive member
+	Symlink       = '2', // symbolic link
+	Char_Device   = '3', // character special device
+	Block_Device  = '4', // block special device
+	Directory     = '5', // directory entry
+	Fifo          = '6', // named pipe (FIFO)
+	Contiguous    = '7', // contiguous file (reserved)
+	Pax_Global    = 'g', // PAX global extended header applying to subsequent entries
+	Pax_Extended  = 'x', // PAX extended header applying only to the next entry
+	Gnu_Long_Name = 'L', // GNU extension storing a long path for the next entry
+	Gnu_Long_Link = 'K', // GNU extension storing a long link target for the next entry
+	Gnu_Sparse    = 'S', // GNU sparse file entry
+}
+
+// Closed error enumeration returned by tar reader and writer procedures.
+Tar_Error :: enum u8 {
+	None               = 0,
+	Invalid_Argument   = 1,
+	Invalid_Header     = 2,
+	Invalid_Checksum   = 3,
+	Invalid_Number     = 4,
+	Invalid_Pax_Record = 5,
+	Truncated_Archive  = 6,
+	Unsupported_Entry  = 7,
+	Out_Of_Memory      = 8,
+}
+
+// Metadata and payload slice for one tar archive entry.
+Tar_Entry :: struct {
+	name:              string,     // archive member path
+	link_name:         string,     // target path for Link or Symlink entries
+	mode:              u32,        // file permission bits (for example 0o644 or 0o755)
+	owner_identifier:  u64,        // numeric owner identifier
+	group_identifier:  u64,        // numeric group identifier
+	size:              u64,        // payload byte length (derived from len(data) on write when zero)
+	modification_time: i64,        // Unix modification timestamp in seconds
+	entry_type:        Entry_Type, // tar entry typeflag
+	owner_name:        string,     // symbolic owner user name
+	group_name:        string,     // symbolic owner group name
+	device_major:      u32,        // major device number for Char_Device or Block_Device
+	device_minor:      u32,        // minor device number for Char_Device or Block_Device
+	data:              []u8,       // entry payload bytes (zero-copy slice into archive on read)
+	owns_name:         bool,       // true when `name` was allocated by `tar_reader_next`
+}
+
+@(private)
+Pax_Overrides :: struct {
+	has_path:              bool,
+	path:                  string,
+	has_link_path:         bool,
+	link_path:             string,
+	has_size:              bool,
+	size:                  u64,
+	has_owner_identifier:  bool,
+	owner_identifier:      u64,
+	has_group_identifier:  bool,
+	group_identifier:      u64,
+	has_owner_name:        bool,
+	owner_name:            string,
+	has_group_name:        bool,
+	group_name:            string,
+	has_modification_time: bool,
+	modification_time:     i64,
+}
+
+// Streaming tar archive reader initialized with `tar_reader_init`.
+Tar_Reader :: struct {
+	archive:       []u8,          // complete tar archive bytes
+	cursor:        int,           // current 512-byte aligned offset inside archive
+	global_pax:    Pax_Overrides, // active PAX global overrides from 'g' headers
+	done:          bool,          // true once end-of-archive blocks are reached
+}
+
+// Growable tar archive writer backed by an `Allocator`.
+Tar_Writer :: struct {
+	allocator: Allocator, // allocator used for archive buffer growth
+	data:      [^]u8,     // backing byte buffer
+	length:    int,       // number of bytes currently written
+	capacity:  int,       // allocated byte capacity
+	finished:  bool,      // true after `tar_writer_finish` writes trailer blocks
+}
+
+// ============================================================================
+// Header Checksum, Octal, and GNU Base-256 Number Helpers
+// ============================================================================
+
+// Computes the POSIX unsigned and legacy signed header checksums of a 512-byte
+// tar header block, treating the 8-byte checksum field at offset 148 as ASCII spaces.
+tar_header_checksum :: proc "contextless" (header: []u8) -> (unsigned_sum: u32, signed_sum: i32, ok: bool) {
+	if len(header) < TAR_BLOCK_SIZE do return 0, 0, false
+	unsigned_total := u32(0)
+	signed_total := i32(0)
+	for index in 0 ..< TAR_BLOCK_SIZE {
+		byte_value := u8(' ')
+		if index < 148 || index >= 156 {
+			byte_value = header[index]
+		}
+		unsigned_total += u32(byte_value)
+		signed_total += i32(transmute(i8)byte_value)
+	}
+	return unsigned_total, signed_total, true
+}
+
+// Parses a tar header integer field encoded either as ASCII octal or as GNU
+// base-256 (high bit set on the first byte, big-endian two's complement).
+tar_parse_number :: proc "contextless" (field: []u8) -> (value: i64, ok: bool) {
+	if len(field) == 0 do return 0, false
+
+	// GNU base-256 encoding: bit 7 of byte 0 is set.
+	if (field[0] & 0x80) != 0 {
+		negative := (field[0] & 0x40) != 0
+		accumulator: u64 = 0
+		if negative {
+			accumulator = ~u64(0)
+		}
+		first_payload := u64(field[0] & 0x7F)
+		if negative {
+			accumulator = (accumulator << 7) | first_payload
+		} else {
+			accumulator = first_payload
+		}
+		for index in 1 ..< len(field) {
+			accumulator = (accumulator << 8) | u64(field[index])
+		}
+		return transmute(i64)accumulator, true
+	}
+
+	// Standard ASCII octal with optional leading/trailing spaces and NUL bytes.
+	start := 0
+	for start < len(field) && (field[start] == ' ' || field[start] == 0) {
+		start += 1
+	}
+	if start == len(field) do return 0, true
+
+	end := start
+	for end < len(field) && field[end] != 0 && field[end] != ' ' {
+		end += 1
+	}
+
+	accumulator := u64(0)
+	for index in start ..< end {
+		digit_byte := field[index]
+		if digit_byte < '0' || digit_byte > '7' do return 0, false
+		if accumulator > (u64(0x7FFF_FFFF_FFFF_FFFF) >> 3) do return 0, false
+		accumulator = (accumulator << 3) | u64(digit_byte - '0')
+	}
+	return i64(accumulator), true
+}
+
+// Formats value as a zero-padded ASCII octal string terminated by NUL inside
+// destination. Returns false if value does not fit in `len(destination) - 1` octal digits.
+tar_format_octal :: proc "contextless" (destination: []u8, value: u64) -> bool {
+	if len(destination) < 2 do return false
+	digit_slots := len(destination) - 1
+	remaining := value
+	for index := digit_slots - 1; index >= 0; index -= 1 {
+		destination[index] = u8('0' + (remaining & 7))
+		remaining >>= 3
+	}
+	if remaining != 0 do return false
+	destination[digit_slots] = 0
+	return true
+}
+
+// Formats a signed integer into destination using standard ASCII octal when it
+// fits as a non-negative octal value, or GNU base-256 otherwise.
+tar_format_number :: proc "contextless" (destination: []u8, value: i64) -> bool {
+	if len(destination) < 2 do return false
+	if value >= 0 && tar_format_octal(destination, u64(value)) {
+		return true
+	}
+	// GNU base-256 fallback (supports negative timestamps and values >= 8 GiB).
+	bits := transmute(u64)value
+	fill_byte := u8(0x00)
+	if value < 0 do fill_byte = 0xFF
+	for index in 0 ..< len(destination) {
+		destination[index] = fill_byte
+	}
+	write_index := len(destination) - 1
+	shift := u32(0)
+	for write_index >= 0 && shift < 64 {
+		destination[write_index] = u8((bits >> shift) & 0xFF)
+		write_index -= 1
+		shift += 8
+	}
+	if value < 0 {
+		destination[0] |= 0xC0
+	} else {
+		destination[0] = (destination[0] & 0x3F) | 0x80
+	}
+	return true
+}
+
+// ============================================================================
+// Internal Header, String, and PAX Helpers
+// ============================================================================
+
+@(private)
+tar_is_zero_block :: proc "contextless" (block: []u8) -> bool {
+	for index in 0 ..< TAR_BLOCK_SIZE {
+		if block[index] != 0 do return false
+	}
+	return true
+}
+
+@(private)
+tar_read_c_string :: proc "contextless" (field: []u8) -> string {
+	length := 0
+	for length < len(field) && field[length] != 0 {
+		length += 1
+	}
+	return transmute(string)(field[:length])
+}
+
+@(private)
+tar_strip_trailing_nul :: proc "contextless" (data: []u8) -> string {
+	end := len(data)
+	for end > 0 && data[end - 1] == 0 {
+		end -= 1
+	}
+	return transmute(string)(data[:end])
+}
+
+@(private)
+tar_parse_decimal_u64 :: proc "contextless" (text: []u8) -> (value: u64, ok: bool) {
+	if len(text) == 0 do return 0, false
+	accumulator := u64(0)
+	for byte_value in text {
+		if byte_value < '0' || byte_value > '9' do return 0, false
+		digit := u64(byte_value - '0')
+		if accumulator > (u64(0xFFFF_FFFF_FFFF_FFFF) - digit) / 10 do return 0, false
+		accumulator = accumulator * 10 + digit
+	}
+	return accumulator, true
+}
+
+@(private)
+tar_parse_pax_timestamp :: proc "contextless" (text: []u8) -> (seconds: i64, ok: bool) {
+	if len(text) == 0 do return 0, false
+	cursor := 0
+	negative := false
+	if text[cursor] == '-' {
+		negative = true
+		cursor += 1
+	}
+	integer_start := cursor
+	for cursor < len(text) && text[cursor] >= '0' && text[cursor] <= '9' {
+		cursor += 1
+	}
+	if cursor == integer_start do return 0, false
+	magnitude, parsed_ok := tar_parse_decimal_u64(text[integer_start:cursor])
+	if !parsed_ok do return 0, false
+	// Fractional seconds after '.' are allowed by POSIX PAX and validated as digits.
+	if cursor < len(text) {
+		if text[cursor] != '.' do return 0, false
+		cursor += 1
+		if cursor >= len(text) do return 0, false
+		for cursor < len(text) {
+			if text[cursor] < '0' || text[cursor] > '9' do return 0, false
+			cursor += 1
+		}
+	}
+	if negative {
+		if magnitude > u64(0x8000_0000_0000_0000) do return 0, false
+		return -i64(magnitude), true
+	}
+	if magnitude > u64(0x7FFF_FFFF_FFFF_FFFF) do return 0, false
+	return i64(magnitude), true
+}
+
+@(private)
+tar_parse_pax_records :: proc "contextless" (data: []u8, overrides: ^Pax_Overrides) -> Tar_Error {
+	cursor := 0
+	for cursor < len(data) {
+		record_start := cursor
+		space_index := -1
+		for scan := cursor; scan < len(data); scan += 1 {
+			if data[scan] == ' ' {
+				space_index = scan
+				break
+			}
+		}
+		if space_index <= record_start do return .Invalid_Pax_Record
+
+		record_length_u64, length_ok := tar_parse_decimal_u64(data[record_start:space_index])
+		if !length_ok || record_length_u64 == 0 do return .Invalid_Pax_Record
+		if record_length_u64 > u64(len(data) - record_start) do return .Invalid_Pax_Record
+		record_length := int(record_length_u64)
+		record_end := record_start + record_length
+		if record_end <= space_index + 1 || data[record_end - 1] != '\n' do return .Invalid_Pax_Record
+
+		body := data[space_index + 1 : record_end - 1]
+		equals_index := -1
+		for scan in 0 ..< len(body) {
+			if body[scan] == '=' {
+				equals_index = scan
+				break
+			}
+		}
+		if equals_index <= 0 do return .Invalid_Pax_Record
+
+		key := transmute(string)(body[:equals_index])
+		value_bytes := body[equals_index + 1:]
+		value_string := transmute(string)value_bytes
+
+		if key == "path" {
+			overrides.has_path = true
+			overrides.path = value_string
+		} else if key == "linkpath" {
+			overrides.has_link_path = true
+			overrides.link_path = value_string
+		} else if key == "size" {
+			parsed_size, size_ok := tar_parse_decimal_u64(value_bytes)
+			if !size_ok do return .Invalid_Pax_Record
+			overrides.has_size = true
+			overrides.size = parsed_size
+		} else if key == "uid" {
+			parsed_uid, uid_ok := tar_parse_decimal_u64(value_bytes)
+			if !uid_ok do return .Invalid_Pax_Record
+			overrides.has_owner_identifier = true
+			overrides.owner_identifier = parsed_uid
+		} else if key == "gid" {
+			parsed_gid, gid_ok := tar_parse_decimal_u64(value_bytes)
+			if !gid_ok do return .Invalid_Pax_Record
+			overrides.has_group_identifier = true
+			overrides.group_identifier = parsed_gid
+		} else if key == "uname" {
+			overrides.has_owner_name = true
+			overrides.owner_name = value_string
+		} else if key == "gname" {
+			overrides.has_group_name = true
+			overrides.group_name = value_string
+		} else if key == "mtime" {
+			parsed_time, time_ok := tar_parse_pax_timestamp(value_bytes)
+			if !time_ok do return .Invalid_Pax_Record
+			overrides.has_modification_time = true
+			overrides.modification_time = parsed_time
+		}
+
+		cursor = record_end
+	}
+	return .None
+}
+
+@(private)
+tar_decode_entry_type :: proc "contextless" (raw_flag: u8) -> (entry_type: Entry_Type, ok: bool) {
+	if raw_flag == 0 do return .Regular, true
+	switch raw_flag {
+	case u8(Entry_Type.Regular):       return .Regular, true
+	case u8(Entry_Type.Link):          return .Link, true
+	case u8(Entry_Type.Symlink):       return .Symlink, true
+	case u8(Entry_Type.Char_Device):   return .Char_Device, true
+	case u8(Entry_Type.Block_Device):  return .Block_Device, true
+	case u8(Entry_Type.Directory):     return .Directory, true
+	case u8(Entry_Type.Fifo):          return .Fifo, true
+	case u8(Entry_Type.Contiguous):    return .Contiguous, true
+	case u8(Entry_Type.Pax_Global):    return .Pax_Global, true
+	case u8(Entry_Type.Pax_Extended):  return .Pax_Extended, true
+	case u8(Entry_Type.Gnu_Long_Name): return .Gnu_Long_Name, true
+	case u8(Entry_Type.Gnu_Long_Link): return .Gnu_Long_Link, true
+	case u8(Entry_Type.Gnu_Sparse):    return .Gnu_Sparse, true
+	}
+	return .Regular, false
+}
+
+@(private)
+tar_is_ustar_header :: proc "contextless" (header: []u8) -> bool {
+	// POSIX ustar magic is "ustar\0" at offset 257; GNU tar writes "ustar ".
+	return header[257] == 'u' && header[258] == 's' && header[259] == 't' && header[260] == 'a' && header[261] == 'r' &&
+		(header[262] == 0 || header[262] == ' ')
+}
+
+@(private)
+tar_padded_size :: proc "contextless" (size: u64) -> (padded: int, ok: bool) {
+	if size == 0 do return 0, true
+	if size > u64(0x7FFF_FFFF_FFFF_FDFF) do return 0, false
+	rounded := ((size + u64(TAR_BLOCK_SIZE - 1)) / u64(TAR_BLOCK_SIZE)) * u64(TAR_BLOCK_SIZE)
+	return int(rounded), true
+}
+
+// ============================================================================
+// Streaming Tar Archive Reader
+// ============================================================================
+
+// Initializes a streaming `Tar_Reader` positioned at the start of archive.
+tar_reader_init :: proc "contextless" (archive: []u8) -> Tar_Reader {
+	return Tar_Reader{archive = archive, cursor = 0}
+}
+
+// Reads the next regular, directory, link, or device entry from reader.
+// Transparently consumes PAX global ('g'), PAX extended ('x'), GNU long name
+// ('L'), and GNU long link ('K') metadata records and applies them to the entry.
+// Allocator is only used when joining a POSIX ustar prefix and name field.
+tar_reader_next :: proc(
+	reader:    ^Tar_Reader,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (entry: Tar_Entry, has_entry: bool, error: Tar_Error) {
+	if reader == nil do return Tar_Entry{}, false, .Invalid_Argument
+	if reader.done do return Tar_Entry{}, false, .None
+
+	local_pax := Pax_Overrides{}
+	has_gnu_name := false
+	gnu_name := ""
+	has_gnu_link := false
+	gnu_link := ""
+
+	for {
+		if reader.cursor >= len(reader.archive) {
+			reader.done = true
+			if local_pax.has_path || local_pax.has_link_path || local_pax.has_size || has_gnu_name || has_gnu_link {
+				return Tar_Entry{}, false, .Truncated_Archive
+			}
+			return Tar_Entry{}, false, .None
+		}
+		if reader.cursor + TAR_BLOCK_SIZE > len(reader.archive) {
+			return Tar_Entry{}, false, .Truncated_Archive
+		}
+
+		header := reader.archive[reader.cursor : reader.cursor + TAR_BLOCK_SIZE]
+		if tar_is_zero_block(header) {
+			reader.cursor += TAR_BLOCK_SIZE
+			// Standard tar terminates with two consecutive 512-byte zero blocks.
+			if reader.cursor + TAR_BLOCK_SIZE <= len(reader.archive) {
+				second_block := reader.archive[reader.cursor : reader.cursor + TAR_BLOCK_SIZE]
+				if tar_is_zero_block(second_block) {
+					reader.cursor += TAR_BLOCK_SIZE
+				}
+			}
+			reader.done = true
+			if local_pax.has_path || local_pax.has_link_path || local_pax.has_size || has_gnu_name || has_gnu_link {
+				return Tar_Entry{}, false, .Truncated_Archive
+			}
+			return Tar_Entry{}, false, .None
+		}
+
+		stored_checksum_i64, checksum_field_ok := tar_parse_number(header[148:156])
+		if !checksum_field_ok do return Tar_Entry{}, false, .Invalid_Checksum
+		unsigned_sum, signed_sum, sum_ok := tar_header_checksum(header)
+		if !sum_ok do return Tar_Entry{}, false, .Invalid_Header
+		if stored_checksum_i64 != i64(unsigned_sum) && stored_checksum_i64 != i64(signed_sum) {
+			return Tar_Entry{}, false, .Invalid_Checksum
+		}
+
+		entry_type, type_ok := tar_decode_entry_type(header[156])
+		if !type_ok do return Tar_Entry{}, false, .Unsupported_Entry
+
+		mode_i64, mode_ok := tar_parse_number(header[100:108])
+		uid_i64, uid_ok := tar_parse_number(header[108:116])
+		gid_i64, gid_ok := tar_parse_number(header[116:124])
+		size_i64, size_ok := tar_parse_number(header[124:136])
+		mtime_i64, mtime_ok := tar_parse_number(header[136:148])
+		if !mode_ok || !uid_ok || !gid_ok || !size_ok || !mtime_ok || size_i64 < 0 {
+			return Tar_Entry{}, false, .Invalid_Number
+		}
+
+		effective_size := u64(size_i64)
+		if entry_type != .Pax_Extended && entry_type != .Pax_Global && entry_type != .Gnu_Long_Name && entry_type != .Gnu_Long_Link {
+			if local_pax.has_size {
+				effective_size = local_pax.size
+			} else if reader.global_pax.has_size {
+				effective_size = reader.global_pax.size
+			}
+		}
+
+		data_offset := reader.cursor + TAR_BLOCK_SIZE
+		padded_length, pad_ok := tar_padded_size(effective_size)
+		if !pad_ok || effective_size > u64(len(reader.archive) - data_offset) || padded_length > len(reader.archive) - data_offset {
+			return Tar_Entry{}, false, .Truncated_Archive
+		}
+
+		payload := reader.archive[data_offset : data_offset + int(effective_size)]
+		reader.cursor = data_offset + padded_length
+
+		if entry_type == .Pax_Global {
+			pax_error := tar_parse_pax_records(payload, &reader.global_pax)
+			if pax_error != .None do return Tar_Entry{}, false, pax_error
+			continue
+		}
+		if entry_type == .Pax_Extended {
+			pax_error := tar_parse_pax_records(payload, &local_pax)
+			if pax_error != .None do return Tar_Entry{}, false, pax_error
+			continue
+		}
+		if entry_type == .Gnu_Long_Name {
+			has_gnu_name = true
+			gnu_name = tar_strip_trailing_nul(payload)
+			continue
+		}
+		if entry_type == .Gnu_Long_Link {
+			has_gnu_link = true
+			gnu_link = tar_strip_trailing_nul(payload)
+			continue
+		}
+
+		raw_name := tar_read_c_string(header[0:100])
+		raw_link := tar_read_c_string(header[157:257])
+		owner_name := ""
+		group_name := ""
+		device_major := u32(0)
+		device_minor := u32(0)
+		prefix := ""
+
+		if tar_is_ustar_header(header) {
+			owner_name = tar_read_c_string(header[265:297])
+			group_name = tar_read_c_string(header[297:329])
+			major_i64, major_ok := tar_parse_number(header[329:337])
+			minor_i64, minor_ok := tar_parse_number(header[337:345])
+			if major_ok && major_i64 >= 0 do device_major = u32(major_i64)
+			if minor_ok && minor_i64 >= 0 do device_minor = u32(minor_i64)
+			// Only standard POSIX ustar ("ustar\0") carries the 155-byte path prefix at offset 345.
+			if header[262] == 0 {
+				prefix = tar_read_c_string(header[345:500])
+			}
+		}
+
+		owns_joined_name := false
+		resolved_name := raw_name
+		if local_pax.has_path {
+			resolved_name = local_pax.path
+		} else if has_gnu_name {
+			resolved_name = gnu_name
+		} else if reader.global_pax.has_path {
+			resolved_name = reader.global_pax.path
+		} else if len(prefix) > 0 {
+			if allocator.procedure == nil do return Tar_Entry{}, false, .Invalid_Argument
+			joined_length := len(prefix) + 1 + len(raw_name)
+			joined, alloc_err := memory.allocate_bytes_non_zeroed(joined_length, 1, allocator, location)
+			if alloc_err != .None do return Tar_Entry{}, false, .Out_Of_Memory
+			_ = memory.bytes_copy(joined[:len(prefix)], transmute([]u8)prefix)
+			joined[len(prefix)] = '/'
+			_ = memory.bytes_copy(joined[len(prefix) + 1:], transmute([]u8)raw_name)
+			resolved_name = transmute(string)joined
+			owns_joined_name = true
+		}
+
+		resolved_link := raw_link
+		if local_pax.has_link_path {
+			resolved_link = local_pax.link_path
+		} else if has_gnu_link {
+			resolved_link = gnu_link
+		} else if reader.global_pax.has_link_path {
+			resolved_link = reader.global_pax.link_path
+		}
+
+		resolved_owner_id := u64(uid_i64)
+		if local_pax.has_owner_identifier {
+			resolved_owner_id = local_pax.owner_identifier
+		} else if reader.global_pax.has_owner_identifier {
+			resolved_owner_id = reader.global_pax.owner_identifier
+		}
+
+		resolved_group_id := u64(gid_i64)
+		if local_pax.has_group_identifier {
+			resolved_group_id = local_pax.group_identifier
+		} else if reader.global_pax.has_group_identifier {
+			resolved_group_id = reader.global_pax.group_identifier
+		}
+
+		resolved_owner_name := owner_name
+		if local_pax.has_owner_name {
+			resolved_owner_name = local_pax.owner_name
+		} else if reader.global_pax.has_owner_name {
+			resolved_owner_name = reader.global_pax.owner_name
+		}
+
+		resolved_group_name := group_name
+		if local_pax.has_group_name {
+			resolved_group_name = local_pax.group_name
+		} else if reader.global_pax.has_group_name {
+			resolved_group_name = reader.global_pax.group_name
+		}
+
+		resolved_mtime := mtime_i64
+		if local_pax.has_modification_time {
+			resolved_mtime = local_pax.modification_time
+		} else if reader.global_pax.has_modification_time {
+			resolved_mtime = reader.global_pax.modification_time
+		}
+
+		return Tar_Entry{
+			name              = resolved_name,
+			link_name         = resolved_link,
+			mode              = u32(mode_i64),
+			owner_identifier  = resolved_owner_id,
+			group_identifier  = resolved_group_id,
+			size              = effective_size,
+			modification_time = resolved_mtime,
+			entry_type        = entry_type,
+			owner_name        = resolved_owner_name,
+			group_name        = resolved_group_name,
+			device_major      = device_major,
+			device_minor      = device_minor,
+			data              = payload,
+			owns_name         = owns_joined_name,
+		}, true, .None
+	}
+}
+
+// ============================================================================
+// Tar Archive Writer
+// ============================================================================
+
+@(private)
+tar_writer_reserve :: proc(writer: ^Tar_Writer, minimum_capacity: int, location: Source_Place) -> bool {
+	if writer == nil || writer.allocator.procedure == nil || minimum_capacity < 0 do return false
+	if minimum_capacity <= writer.capacity do return true
+	new_capacity := writer.capacity
+	if new_capacity < 2048 do new_capacity = 2048
+	for new_capacity < minimum_capacity {
+		if new_capacity > (1 << 62) {
+			new_capacity = minimum_capacity
+			break
+		}
+		new_capacity *= 2
+	}
+	if writer.data != nil {
+		resized, err := memory.resize_bytes_non_zeroed(writer.data[:writer.capacity], new_capacity, 1, writer.allocator, location)
+		if err != .None && new_capacity > minimum_capacity {
+			new_capacity = minimum_capacity
+			resized, err = memory.resize_bytes_non_zeroed(writer.data[:writer.capacity], new_capacity, 1, writer.allocator, location)
+		}
+		if err == .Mode_Not_Implemented {
+			buffer, alloc_err := memory.allocate_bytes_non_zeroed(new_capacity, 1, writer.allocator, location)
+			if alloc_err != .None && new_capacity > minimum_capacity {
+				new_capacity = minimum_capacity
+				buffer, alloc_err = memory.allocate_bytes_non_zeroed(new_capacity, 1, writer.allocator, location)
+			}
+			if alloc_err != .None do return false
+			if writer.length > 0 {
+				_ = memory.bytes_copy(buffer[:writer.length], writer.data[:writer.length])
+			}
+			memory.free_slice(writer.data[:writer.capacity], writer.allocator, location)
+			writer.data = raw_data(buffer)
+			writer.capacity = len(buffer)
+			return true
+		}
+		if err != .None do return false
+		writer.data = raw_data(resized)
+		writer.capacity = len(resized)
+		return true
+	}
+	buffer, err := memory.allocate_bytes_non_zeroed(new_capacity, 1, writer.allocator, location)
+	if err != .None && new_capacity > minimum_capacity {
+		new_capacity = minimum_capacity
+		buffer, err = memory.allocate_bytes_non_zeroed(new_capacity, 1, writer.allocator, location)
+	}
+	if err != .None do return false
+	writer.data = raw_data(buffer)
+	writer.capacity = len(buffer)
+	return true
+}
+
+@(private)
+tar_writer_append_raw_record :: proc(
+	writer:   ^Tar_Writer,
+	header:   ^[TAR_BLOCK_SIZE]u8,
+	payload:  []u8,
+	location: Source_Place,
+) -> Tar_Error {
+	padded_length, pad_ok := tar_padded_size(u64(len(payload)))
+	if !pad_ok do return .Invalid_Argument
+	total_needed := writer.length + TAR_BLOCK_SIZE + padded_length
+	if !tar_writer_reserve(writer, total_needed, location) do return .Out_Of_Memory
+
+	// Fill standard POSIX ustar magic and version.
+	header[257] = 'u'
+	header[258] = 's'
+	header[259] = 't'
+	header[260] = 'a'
+	header[261] = 'r'
+	header[262] = 0
+	header[263] = '0'
+	header[264] = '0'
+
+	// Compute and write the 6-digit octal checksum + NUL + space.
+	checksum, _, _ := tar_header_checksum(header[:])
+	_ = tar_format_octal(header[148:155], u64(checksum))
+	header[155] = ' '
+
+	_ = memory.bytes_copy(writer.data[writer.length : writer.length + TAR_BLOCK_SIZE], header[:])
+	writer.length += TAR_BLOCK_SIZE
+
+	if len(payload) > 0 {
+		_ = memory.bytes_copy(writer.data[writer.length : writer.length + len(payload)], payload)
+		padding := padded_length - len(payload)
+		if padding > 0 {
+			memory.bytes_zero(writer.data[writer.length + len(payload) : writer.length + padded_length])
+		}
+		writer.length += padded_length
+	}
+	return .None
+}
+
+@(private)
+tar_copy_capped_string :: proc "contextless" (destination: []u8, text: string) {
+	source := transmute([]u8)text
+	count := len(source)
+	if count > len(destination) do count = len(destination)
+	if count > 0 {
+		_ = memory.bytes_copy(destination[:count], source[:count])
+	}
+}
+
+@(private)
+tar_split_ustar_path :: proc "contextless" (full_path: string) -> (prefix: string, name: string, fits: bool) {
+	if len(full_path) <= 100 do return "", full_path, true
+	if len(full_path) > 256 do return "", "", false
+	bytes := transmute([]u8)full_path
+	// Find a '/' split where prefix <= 155 bytes and name <= 100 bytes.
+	split_index := -1
+	for index := len(bytes) - 1; index >= 0; index -= 1 {
+		if bytes[index] == '/' {
+			prefix_length := index
+			name_length := len(bytes) - index - 1
+			if prefix_length > 0 && prefix_length <= 155 && name_length > 0 && name_length <= 100 {
+				split_index = index
+				break
+			}
+		}
+	}
+	if split_index < 0 do return "", "", false
+	return transmute(string)(bytes[:split_index]), transmute(string)(bytes[split_index + 1:]), true
+}
+
+@(private)
+tar_decimal_u64_length :: proc "contextless" (value: u64) -> int {
+	digits := 1
+	remaining := value
+	for remaining >= 10 {
+		remaining /= 10
+		digits += 1
+	}
+	return digits
+}
+
+@(private)
+tar_write_decimal_u64 :: proc "contextless" (destination: []u8, value: u64) -> int {
+	digits: [24]u8
+	count := 0
+	remaining := value
+	if remaining == 0 {
+		digits[0] = '0'
+		count = 1
+	} else {
+		for remaining > 0 {
+			digits[count] = u8('0' + (remaining % 10))
+			count += 1
+			remaining /= 10
+		}
+	}
+	for index in 0 ..< count {
+		destination[index] = digits[count - 1 - index]
+	}
+	return count
+}
+
+@(private)
+tar_append_pax_record :: proc "contextless" (
+	destination: []u8,
+	position:    ^int,
+	key:         string,
+	value:       string,
+) -> bool {
+	// Format: "<total_length> <key>=<value>\n" where total_length includes itself.
+	body_length := 1 + len(key) + 1 + len(value) + 1
+	total_length := body_length + 1
+	for {
+		computed := tar_decimal_u64_length(u64(total_length)) + body_length
+		if computed == total_length do break
+		total_length = computed
+	}
+	if position^ + total_length > len(destination) do return false
+	position^ += tar_write_decimal_u64(destination[position^:], u64(total_length))
+	destination[position^] = ' '
+	position^ += 1
+	_ = memory.bytes_copy(destination[position^ : position^ + len(key)], transmute([]u8)key)
+	position^ += len(key)
+	destination[position^] = '='
+	position^ += 1
+	_ = memory.bytes_copy(destination[position^ : position^ + len(value)], transmute([]u8)value)
+	position^ += len(value)
+	destination[position^] = '\n'
+	position^ += 1
+	return true
+}
+
+// Releases any allocated `name` buffer owned by an entry from `tar_reader_next`.
+tar_entry_free :: proc(entry: ^Tar_Entry, allocator: Allocator = context.allocator, location := #caller_location) {
+	if entry == nil do return
+	if entry.owns_name && len(entry.name) > 0 && allocator.procedure != nil {
+		memory.free_string(entry.name, allocator, location)
+	}
+	entry.name = ""
+	entry.owns_name = false
+}
+
+// Initializes a new `Tar_Writer` backed by allocator.
+tar_writer_init :: proc(allocator: Allocator = context.allocator) -> Tar_Writer {
+	return Tar_Writer{allocator = allocator}
+}
+
+// Releases any buffered archive bytes still owned by writer before `tar_writer_finish`.
+tar_writer_destroy :: proc(writer: ^Tar_Writer, location := #caller_location) {
+	if writer == nil do return
+	if writer.data != nil && writer.capacity > 0 && writer.allocator.procedure != nil {
+		memory.free_slice(writer.data[:writer.capacity], writer.allocator, location)
+	}
+	writer.data = nil
+	writer.length = 0
+	writer.capacity = 0
+}
+
+// Appends a single entry to writer. Automatically emits a POSIX PAX extended
+// header ('x') whenever paths, link targets, owner/group names, or numeric
+// fields exceed standard ustar field limits.
+tar_write_entry :: proc(writer: ^Tar_Writer, entry: Tar_Entry, location := #caller_location) -> Tar_Error {
+	if writer == nil || writer.allocator.procedure == nil || writer.finished do return .Invalid_Argument
+	if len(entry.name) == 0 do return .Invalid_Argument
+
+	effective_type := entry.entry_type
+	if u8(effective_type) == 0 do effective_type = .Regular
+
+	payload := entry.data
+	if effective_type == .Directory || effective_type == .Link || effective_type == .Symlink ||
+		effective_type == .Char_Device || effective_type == .Block_Device || effective_type == .Fifo {
+		payload = nil
+	}
+
+	prefix, short_name, ustar_path_ok := tar_split_ustar_path(entry.name)
+	needs_pax := !ustar_path_ok ||
+		len(entry.link_name) > 100 ||
+		len(entry.owner_name) > 32 ||
+		len(entry.group_name) > 32 ||
+		entry.owner_identifier > 0o7777777 ||
+		entry.group_identifier > 0o7777777 ||
+		entry.modification_time < 0 ||
+		entry.modification_time > 0o77777777777
+
+	if needs_pax {
+		// Build PAX extended payload in temporary scratch memory.
+		pax_capacity := len(entry.name) + len(entry.link_name) + len(entry.owner_name) + len(entry.group_name) + 256
+		pax_buffer, alloc_err := memory.make_slice(u8, pax_capacity, writer.allocator, location)
+		if alloc_err != .None do return .Out_Of_Memory
+		defer memory.free_slice(pax_buffer, writer.allocator, location)
+
+		pax_length := 0
+		if !ustar_path_ok {
+			if !tar_append_pax_record(pax_buffer, &pax_length, "path", entry.name) do return .Out_Of_Memory
+		}
+		if len(entry.link_name) > 100 {
+			if !tar_append_pax_record(pax_buffer, &pax_length, "linkpath", entry.link_name) do return .Out_Of_Memory
+		}
+		if len(entry.owner_name) > 32 {
+			if !tar_append_pax_record(pax_buffer, &pax_length, "uname", entry.owner_name) do return .Out_Of_Memory
+		}
+		if len(entry.group_name) > 32 {
+			if !tar_append_pax_record(pax_buffer, &pax_length, "gname", entry.group_name) do return .Out_Of_Memory
+		}
+		if entry.owner_identifier > 0o7777777 {
+			digits_buf: [24]u8
+			digit_count := tar_write_decimal_u64(digits_buf[:], entry.owner_identifier)
+			if !tar_append_pax_record(pax_buffer, &pax_length, "uid", transmute(string)(digits_buf[:digit_count])) do return .Out_Of_Memory
+		}
+		if entry.group_identifier > 0o7777777 {
+			digits_buf: [24]u8
+			digit_count := tar_write_decimal_u64(digits_buf[:], entry.group_identifier)
+			if !tar_append_pax_record(pax_buffer, &pax_length, "gid", transmute(string)(digits_buf[:digit_count])) do return .Out_Of_Memory
+		}
+		if entry.modification_time < 0 || entry.modification_time > 0o77777777777 {
+			digits_buf: [32]u8
+			cursor := 0
+			magnitude := u64(entry.modification_time)
+			if entry.modification_time < 0 {
+				digits_buf[0] = '-'
+				cursor = 1
+				magnitude = u64(-entry.modification_time)
+			}
+			cursor += tar_write_decimal_u64(digits_buf[cursor:], magnitude)
+			if !tar_append_pax_record(pax_buffer, &pax_length, "mtime", transmute(string)(digits_buf[:cursor])) do return .Out_Of_Memory
+		}
+
+		pax_header: [TAR_BLOCK_SIZE]u8
+		tar_copy_capped_string(pax_header[0:100], "PaxHeaders.0/entry")
+		_ = tar_format_octal(pax_header[100:108], 0o644)
+		_ = tar_format_octal(pax_header[108:116], 0)
+		_ = tar_format_octal(pax_header[116:124], 0)
+		_ = tar_format_octal(pax_header[124:136], u64(pax_length))
+		_ = tar_format_octal(pax_header[136:148], 0)
+		pax_header[156] = u8(Entry_Type.Pax_Extended)
+
+		pax_error := tar_writer_append_raw_record(writer, &pax_header, pax_buffer[:pax_length], location)
+		if pax_error != .None do return pax_error
+	}
+
+	header: [TAR_BLOCK_SIZE]u8
+	if ustar_path_ok {
+		tar_copy_capped_string(header[0:100], short_name)
+		if len(prefix) > 0 {
+			tar_copy_capped_string(header[345:500], prefix)
+		}
+	} else {
+		tar_copy_capped_string(header[0:100], entry.name)
+	}
+
+	mode := entry.mode
+	if mode == 0 {
+		mode = 0o755 if effective_type == .Directory else 0o644
+	}
+	_ = tar_format_octal(header[100:108], u64(mode & 0o7777))
+	_ = tar_format_number(header[108:116], i64(entry.owner_identifier))
+	_ = tar_format_number(header[116:124], i64(entry.group_identifier))
+	_ = tar_format_number(header[124:136], i64(len(payload)))
+	_ = tar_format_number(header[136:148], entry.modification_time)
+	header[156] = u8(effective_type)
+	tar_copy_capped_string(header[157:257], entry.link_name)
+	tar_copy_capped_string(header[265:297], entry.owner_name)
+	tar_copy_capped_string(header[297:329], entry.group_name)
+	_ = tar_format_octal(header[329:337], u64(entry.device_major))
+	_ = tar_format_octal(header[337:345], u64(entry.device_minor))
+
+	return tar_writer_append_raw_record(writer, &header, payload, location)
+}
+
+// Writes the standard two 512-byte zero end-of-archive blocks and returns the
+// finished tar archive byte slice owned by the caller.
+tar_writer_finish :: proc(writer: ^Tar_Writer, location := #caller_location) -> (archive: []u8, error: Tar_Error) {
+	if writer == nil || writer.allocator.procedure == nil || writer.finished do return nil, .Invalid_Argument
+	trailer_size := TAR_BLOCK_SIZE * 2
+	if !tar_writer_reserve(writer, writer.length + trailer_size, location) do return nil, .Out_Of_Memory
+	memory.bytes_zero(writer.data[writer.length : writer.length + trailer_size])
+	writer.length += trailer_size
+	out := writer.data[:writer.length]
+	if writer.length < writer.capacity {
+		shrunk, shrink_err := memory.resize_bytes_non_zeroed(writer.data[:writer.capacity], writer.length, 1, writer.allocator, location)
+		if shrink_err == .None {
+			out = shrunk
+		}
+	}
+	writer.data = nil
+	writer.length = 0
+	writer.capacity = 0
+	writer.finished = true
+	return out, .None
+}

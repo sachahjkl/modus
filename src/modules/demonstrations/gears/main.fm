@@ -386,10 +386,10 @@ rasterize_triangle :: proc "contextless" (
 	z1, z2 = z2, z1
 	area = -area
 
-	min_x := max(0, min(x0, min(x1, x2)) >> FP_SHIFT)
-	max_x := min(w - 1, max(x0, max(x1, x2)) >> FP_SHIFT)
-	min_y := max(0, min(y0, min(y1, y2)) >> FP_SHIFT)
-	max_y := min(h - 1, max(y0, max(y1, y2)) >> FP_SHIFT)
+	min_x := max(0, int(min(x0, min(x1, x2)) >> FP_SHIFT))
+	max_x := min(w - 1, int(max(x0, max(x1, x2)) >> FP_SHIFT))
+	min_y := max(0, int(min(y0, min(y1, y2)) >> FP_SHIFT))
+	max_y := min(h - 1, int(max(y0, max(y1, y2)) >> FP_SHIFT))
 	if min_x > max_x || min_y > max_y {
 		return 0
 	}
@@ -405,8 +405,8 @@ rasterize_triangle :: proc "contextless" (
 	bias2: i64 = 0 if (a2 < 0 || (a2 == 0 && b2 < 0)) else -1
 
 	// Start at center of (min_x, min_y) in 4-bit fixed point.
-	px0 := i64((min_x << FP_SHIFT) + FP_HALF)
-	py0 := i64((min_y << FP_SHIFT) + FP_HALF)
+	px0 := (i64(min_x) << FP_SHIFT) + i64(FP_HALF)
+	py0 := (i64(min_y) << FP_SHIFT) + i64(FP_HALF)
 
 	w0_row := a0 * (px0 - i64(x1)) + b0 * (py0 - i64(y1)) + bias0
 	w1_row := a1 * (px0 - i64(x2)) + b1 * (py0 - i64(y2)) + bias1

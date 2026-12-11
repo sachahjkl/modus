@@ -1,0 +1,995 @@
+#module geometry
+
+// Data-oriented 2D and 3D `f32` geometry built on `std:math` `Turns`
+// (never radians or degrees): vectors (`Vec2`, `Vec3`, `Vec4`), 2D rotors
+// (`Rotor2`), 3D unit quaternions (`Quat`), column-major 4x4 matrices (`Mat4`
+// with standard `[0..1]` and reverse-Z `[1..0]` perspective projection,
+// look-at, and rigid-body inverse), and bounding/intersection primitives
+// (`Aabb2`, `Aabb3`, `Ray3`, `Sphere`, `Plane`). Zero OS imports and zero heap
+// allocation; works identically in `#run`, Linux, Windows, UEFI, and Modus.
+//
+// ```formula
+// #module example
+//
+// #import "std:geometry"
+// #import "std:math"
+//
+// main :: proc() -> int {
+// 	rotation := geometry.quat_from_axis_turns(geometry.Vec3{0.0, 0.0, 1.0}, math.QUARTER_TURN)
+// 	rotated := geometry.quat_rotate(rotation, geometry.Vec3{1.0, 0.0, 0.0})
+// 	assert(math.absolute(rotated.x) < 1e-6 && math.absolute(rotated.y - 1.0) < 1e-6)
+//
+// 	ray := geometry.Ray3{origin = geometry.Vec3{0.0, 0.0, 5.0}, direction = geometry.Vec3{0.0, 0.0, -1.0}}
+// 	box := geometry.Aabb3{minimum = geometry.Vec3{-1.0, -1.0, -1.0}, maximum = geometry.Vec3{1.0, 1.0, 1.0}}
+// 	distance, hit := geometry.ray_aabb_hit(ray, box)
+// 	assert(hit && math.absolute(distance - 4.0) < 1e-6)
+// 	return 0
+// }
+// ```
+
+#import "std:math"
+
+// ============================================================================
+// Vector Types and Operations
+// ============================================================================
+
+// Two-component 32-bit floating-point vector.
+Vec2 :: struct {
+	x: f32,
+	y: f32,
+}
+
+// Three-component 32-bit floating-point vector.
+Vec3 :: struct {
+	x: f32,
+	y: f32,
+	z: f32,
+}
+
+// Four-component 32-bit floating-point vector.
+Vec4 :: struct {
+	x: f32,
+	y: f32,
+	z: f32,
+	w: f32,
+}
+
+// Adds two `Vec2` values component-wise.
+vec2_add :: proc "contextless" (left: Vec2, right: Vec2) -> Vec2 {
+	return Vec2{left.x + right.x, left.y + right.y}
+}
+
+// Subtracts right from left component-wise.
+vec2_sub :: proc "contextless" (left: Vec2, right: Vec2) -> Vec2 {
+	return Vec2{left.x - right.x, left.y - right.y}
+}
+
+// Scales vector by scalar.
+vec2_scale :: proc "contextless" (vector: Vec2, scalar: f32) -> Vec2 {
+	return Vec2{vector.x * scalar, vector.y * scalar}
+}
+
+// Negates every component of vector.
+vec2_negate :: proc "contextless" (vector: Vec2) -> Vec2 {
+	return Vec2{-vector.x, -vector.y}
+}
+
+// Returns the dot product of left and right.
+vec2_dot :: proc "contextless" (left: Vec2, right: Vec2) -> f32 {
+	return left.x * right.x + left.y * right.y
+}
+
+// Returns the squared Euclidean length of vector.
+vec2_length_squared :: proc "contextless" (vector: Vec2) -> f32 {
+	return vec2_dot(vector, vector)
+}
+
+// Returns the Euclidean length of vector.
+vec2_length :: proc "contextless" (vector: Vec2) -> f32 {
+	return math.square_root_f32(vec2_length_squared(vector))
+}
+
+// Returns the Euclidean distance between left and right.
+vec2_distance :: proc "contextless" (left: Vec2, right: Vec2) -> f32 {
+	return vec2_length(vec2_sub(right, left))
+}
+
+// Returns the unit-length direction of vector, or zero when length is zero.
+vec2_normalize :: proc "contextless" (vector: Vec2) -> Vec2 {
+	len_value := vec2_length(vector)
+	if len_value == 0.0 do return Vec2{}
+	return vec2_scale(vector, 1.0 / len_value)
+}
+
+// Linearly interpolates between start and end by factor.
+vec2_lerp :: proc "contextless" (start: Vec2, end: Vec2, factor: f32) -> Vec2 {
+	return Vec2{
+		start.x + (end.x - start.x) * factor,
+		start.y + (end.y - start.y) * factor,
+	}
+}
+
+// Reflects incident vector across unit surface normal.
+vec2_reflect :: proc "contextless" (incident: Vec2, normal: Vec2) -> Vec2 {
+	scale := 2.0 * vec2_dot(incident, normal)
+	return Vec2{incident.x - scale * normal.x, incident.y - scale * normal.y}
+}
+
+// Projects vector onto target axis; returns zero when target is zero.
+vec2_project :: proc "contextless" (vector: Vec2, onto: Vec2) -> Vec2 {
+	denom := vec2_length_squared(onto)
+	if denom == 0.0 do return Vec2{}
+	return vec2_scale(onto, vec2_dot(vector, onto) / denom)
+}
+
+// Returns the counter-clockwise perpendicular vector (-y, x).
+vec2_perpendicular :: proc "contextless" (vector: Vec2) -> Vec2 {
+	return Vec2{-vector.y, vector.x}
+}
+
+// Rotates a 2D vector counter-clockwise by angle in turns.
+vec2_rotate_turns :: proc "contextless" (vector: Vec2, angle: math.Turns) -> Vec2 {
+	sine_value, cosine_value := math.sine_cosine(angle)
+	s := f32(sine_value)
+	c := f32(cosine_value)
+	return Vec2{
+		x = c * vector.x - s * vector.y,
+		y = s * vector.x + c * vector.y,
+	}
+}
+
+// Adds two `Vec3` values component-wise.
+vec3_add :: proc "contextless" (left: Vec3, right: Vec3) -> Vec3 {
+	return Vec3{left.x + right.x, left.y + right.y, left.z + right.z}
+}
+
+// Subtracts right from left component-wise.
+vec3_sub :: proc "contextless" (left: Vec3, right: Vec3) -> Vec3 {
+	return Vec3{left.x - right.x, left.y - right.y, left.z - right.z}
+}
+
+// Scales vector by scalar.
+vec3_scale :: proc "contextless" (vector: Vec3, scalar: f32) -> Vec3 {
+	return Vec3{vector.x * scalar, vector.y * scalar, vector.z * scalar}
+}
+
+// Negates every component of vector.
+vec3_negate :: proc "contextless" (vector: Vec3) -> Vec3 {
+	return Vec3{-vector.x, -vector.y, -vector.z}
+}
+
+// Returns the dot product of left and right.
+vec3_dot :: proc "contextless" (left: Vec3, right: Vec3) -> f32 {
+	return left.x * right.x + left.y * right.y + left.z * right.z
+}
+
+// Returns the right-handed 3D cross product of left and right.
+vec3_cross :: proc "contextless" (left: Vec3, right: Vec3) -> Vec3 {
+	return Vec3{
+		x = left.y * right.z - left.z * right.y,
+		y = left.z * right.x - left.x * right.z,
+		z = left.x * right.y - left.y * right.x,
+	}
+}
+
+// Returns the squared Euclidean length of vector.
+vec3_length_squared :: proc "contextless" (vector: Vec3) -> f32 {
+	return vec3_dot(vector, vector)
+}
+
+// Returns the Euclidean length of vector.
+vec3_length :: proc "contextless" (vector: Vec3) -> f32 {
+	return math.square_root_f32(vec3_length_squared(vector))
+}
+
+// Returns the Euclidean distance between left and right.
+vec3_distance :: proc "contextless" (left: Vec3, right: Vec3) -> f32 {
+	return vec3_length(vec3_sub(right, left))
+}
+
+// Returns the unit-length direction of vector, or zero when length is zero.
+vec3_normalize :: proc "contextless" (vector: Vec3) -> Vec3 {
+	len_value := vec3_length(vector)
+	if len_value == 0.0 do return Vec3{}
+	return vec3_scale(vector, 1.0 / len_value)
+}
+
+// Linearly interpolates between start and end by factor.
+vec3_lerp :: proc "contextless" (start: Vec3, end: Vec3, factor: f32) -> Vec3 {
+	return Vec3{
+		start.x + (end.x - start.x) * factor,
+		start.y + (end.y - start.y) * factor,
+		start.z + (end.z - start.z) * factor,
+	}
+}
+
+// Reflects incident vector across unit surface normal.
+vec3_reflect :: proc "contextless" (incident: Vec3, normal: Vec3) -> Vec3 {
+	scale := 2.0 * vec3_dot(incident, normal)
+	return Vec3{
+		incident.x - scale * normal.x,
+		incident.y - scale * normal.y,
+		incident.z - scale * normal.z,
+	}
+}
+
+// Projects vector onto target axis; returns zero when target is zero.
+vec3_project :: proc "contextless" (vector: Vec3, onto: Vec3) -> Vec3 {
+	denom := vec3_length_squared(onto)
+	if denom == 0.0 do return Vec3{}
+	return vec3_scale(onto, vec3_dot(vector, onto) / denom)
+}
+
+// Adds two `Vec4` values component-wise.
+vec4_add :: proc "contextless" (left: Vec4, right: Vec4) -> Vec4 {
+	return Vec4{left.x + right.x, left.y + right.y, left.z + right.z, left.w + right.w}
+}
+
+// Subtracts right from left component-wise.
+vec4_sub :: proc "contextless" (left: Vec4, right: Vec4) -> Vec4 {
+	return Vec4{left.x - right.x, left.y - right.y, left.z - right.z, left.w - right.w}
+}
+
+// Scales vector by scalar.
+vec4_scale :: proc "contextless" (vector: Vec4, scalar: f32) -> Vec4 {
+	return Vec4{vector.x * scalar, vector.y * scalar, vector.z * scalar, vector.w * scalar}
+}
+
+// Negates every component of vector.
+vec4_negate :: proc "contextless" (vector: Vec4) -> Vec4 {
+	return Vec4{-vector.x, -vector.y, -vector.z, -vector.w}
+}
+
+// Returns the dot product of left and right.
+vec4_dot :: proc "contextless" (left: Vec4, right: Vec4) -> f32 {
+	return left.x * right.x + left.y * right.y + left.z * right.z + left.w * right.w
+}
+
+// Returns the squared Euclidean length of vector.
+vec4_length_squared :: proc "contextless" (vector: Vec4) -> f32 {
+	return vec4_dot(vector, vector)
+}
+
+// Returns the Euclidean length of vector.
+vec4_length :: proc "contextless" (vector: Vec4) -> f32 {
+	return math.square_root_f32(vec4_length_squared(vector))
+}
+
+// Returns the Euclidean distance between left and right.
+vec4_distance :: proc "contextless" (left: Vec4, right: Vec4) -> f32 {
+	return vec4_length(vec4_sub(right, left))
+}
+
+// Returns the unit-length direction of vector, or zero when length is zero.
+vec4_normalize :: proc "contextless" (vector: Vec4) -> Vec4 {
+	len_value := vec4_length(vector)
+	if len_value == 0.0 do return Vec4{}
+	return vec4_scale(vector, 1.0 / len_value)
+}
+
+// Linearly interpolates between start and end by factor.
+vec4_lerp :: proc "contextless" (start: Vec4, end: Vec4, factor: f32) -> Vec4 {
+	return Vec4{
+		start.x + (end.x - start.x) * factor,
+		start.y + (end.y - start.y) * factor,
+		start.z + (end.z - start.z) * factor,
+		start.w + (end.w - start.w) * factor,
+	}
+}
+
+// Projects vector onto target axis; returns zero when target is zero.
+vec4_project :: proc "contextless" (vector: Vec4, onto: Vec4) -> Vec4 {
+	denom := vec4_length_squared(onto)
+	if denom == 0.0 do return Vec4{}
+	return vec4_scale(onto, vec4_dot(vector, onto) / denom)
+}
+
+// Overloaded vector addition for `Vec2`, `Vec3`, and `Vec4`.
+add :: proc{vec2_add, vec3_add, vec4_add}
+
+// Overloaded vector subtraction for `Vec2`, `Vec3`, and `Vec4`.
+sub :: proc{vec2_sub, vec3_sub, vec4_sub}
+
+// Overloaded scalar multiplication for `Vec2`, `Vec3`, and `Vec4`.
+scale :: proc{vec2_scale, vec3_scale, vec4_scale}
+
+// Overloaded vector negation for `Vec2`, `Vec3`, and `Vec4`.
+negate :: proc{vec2_negate, vec3_negate, vec4_negate}
+
+// Overloaded dot product for `Vec2`, `Vec3`, and `Vec4`.
+dot :: proc{vec2_dot, vec3_dot, vec4_dot}
+
+// Returns the right-handed 3D cross product of left and right.
+cross :: proc "contextless" (left: Vec3, right: Vec3) -> Vec3 {
+	return vec3_cross(left, right)
+}
+
+// Overloaded squared Euclidean length for `Vec2`, `Vec3`, and `Vec4`.
+length_squared :: proc{vec2_length_squared, vec3_length_squared, vec4_length_squared}
+
+// Overloaded Euclidean length for `Vec2`, `Vec3`, and `Vec4`.
+length :: proc{vec2_length, vec3_length, vec4_length}
+
+// Overloaded Euclidean distance for `Vec2`, `Vec3`, and `Vec4`.
+distance :: proc{vec2_distance, vec3_distance, vec4_distance}
+
+// Overloaded unit normalization for `Vec2`, `Vec3`, `Vec4`, `Rotor2`, and `Quat`.
+normalize :: proc{vec2_normalize, vec3_normalize, vec4_normalize, rotor2_normalize, quat_normalize}
+
+// Overloaded linear interpolation for `Vec2`, `Vec3`, and `Vec4`.
+lerp :: proc{vec2_lerp, vec3_lerp, vec4_lerp}
+
+// Overloaded reflection across unit normal for `Vec2` and `Vec3`.
+reflect :: proc{vec2_reflect, vec3_reflect}
+
+// Overloaded vector projection for `Vec2`, `Vec3`, and `Vec4`.
+project :: proc{vec2_project, vec3_project, vec4_project}
+
+// Overloaded composition/multiplication for `Rotor2`, `Quat`, `Mat4`, and `Mat4 * Vec4`.
+mul :: proc{rotor2_mul, quat_mul, mat4_mul, mat4_mul_vec4}
+
+// Overloaded vector rotation for `Rotor2` (`Vec2`) and `Quat` (`Vec3`).
+rotate :: proc{rotor2_rotate, quat_rotate}
+
+// Overloaded spherical linear interpolation for `Rotor2` and `Quat`.
+slerp :: proc{rotor2_slerp, quat_slerp}
+
+// ============================================================================
+// 2D Rotor and 3D Unit Quaternion (Turns-First)
+// ============================================================================
+
+// 2D planar rotation rotor storing (cosine, sine) of the full rotation angle.
+Rotor2 :: struct {
+	cosine: f32,
+	sine:   f32,
+}
+
+// Returns the identity 2D rotor (zero rotation).
+rotor2_identity :: proc "contextless" () -> Rotor2 {
+	return Rotor2{cosine = 1.0, sine = 0.0}
+}
+
+// Constructs a counter-clockwise 2D rotor from angle in turns.
+rotor2_from_turns :: proc "contextless" (angle: math.Turns) -> Rotor2 {
+	sine_value, cosine_value := math.sine_cosine(angle)
+	return Rotor2{cosine = f32(cosine_value), sine = f32(sine_value)}
+}
+
+// Multiplies two 2D rotors so left is applied after right.
+rotor2_mul :: proc "contextless" (left: Rotor2, right: Rotor2) -> Rotor2 {
+	return Rotor2{
+		cosine = left.cosine * right.cosine - left.sine * right.sine,
+		sine   = left.sine * right.cosine + left.cosine * right.sine,
+	}
+}
+
+// Returns the inverse (opposite angle) of a unit 2D rotor.
+rotor2_inverse :: proc "contextless" (rotor: Rotor2) -> Rotor2 {
+	return Rotor2{cosine = rotor.cosine, sine = -rotor.sine}
+}
+
+// Normalizes a 2D rotor to unit magnitude, returning identity when degenerate.
+rotor2_normalize :: proc "contextless" (rotor: Rotor2) -> Rotor2 {
+	magnitude := math.square_root_f32(rotor.cosine * rotor.cosine + rotor.sine * rotor.sine)
+	if magnitude == 0.0 do return rotor2_identity()
+	inverse := 1.0 / magnitude
+	return Rotor2{cosine = rotor.cosine * inverse, sine = rotor.sine * inverse}
+}
+
+// Rotates a 2D vector counter-clockwise by rotor.
+rotor2_rotate :: proc "contextless" (rotor: Rotor2, vector: Vec2) -> Vec2 {
+	return Vec2{
+		x = rotor.cosine * vector.x - rotor.sine * vector.y,
+		y = rotor.sine * vector.x + rotor.cosine * vector.y,
+	}
+}
+
+// Returns the signed angle of rotor in turns within (-0.5, 0.5].
+rotor2_to_turns :: proc "contextless" (rotor: Rotor2) -> math.Turns {
+	return math.arc_tangent_2(f64(rotor.sine), f64(rotor.cosine))
+}
+
+// Interpolates between two 2D rotors along the shortest planar arc.
+rotor2_slerp :: proc "contextless" (start: Rotor2, end: Rotor2, factor: f32) -> Rotor2 {
+	delta := rotor2_mul(end, rotor2_inverse(rotor2_normalize(start)))
+	delta_turns := rotor2_to_turns(delta)
+	step := rotor2_from_turns(math.Turns(f64(delta_turns) * f64(factor)))
+	return rotor2_normalize(rotor2_mul(step, start))
+}
+
+// 3D unit quaternion (x, y, z, w) representing a right-handed rotation.
+Quat :: struct {
+	x: f32,
+	y: f32,
+	z: f32,
+	w: f32,
+}
+
+// Returns the identity 3D quaternion (zero rotation).
+quat_identity :: proc "contextless" () -> Quat {
+	return Quat{x = 0.0, y = 0.0, z = 0.0, w = 1.0}
+}
+
+// Constructs a right-handed unit quaternion around axis by angle in turns.
+// Returns identity when axis has zero length.
+quat_from_axis_turns :: proc "contextless" (axis: Vec3, angle: math.Turns) -> Quat {
+	unit_axis := vec3_normalize(axis)
+	if unit_axis.x == 0.0 && unit_axis.y == 0.0 && unit_axis.z == 0.0 do return quat_identity()
+	half_sine, half_cosine := math.sine_cosine(math.Turns(f64(angle) * 0.5))
+	s := f32(half_sine)
+	return Quat{
+		x = unit_axis.x * s,
+		y = unit_axis.y * s,
+		z = unit_axis.z * s,
+		w = f32(half_cosine),
+	}
+}
+
+// Returns the conjugate (inverse for unit quaternions) of q.
+quat_conjugate :: proc "contextless" (q: Quat) -> Quat {
+	return Quat{x = -q.x, y = -q.y, z = -q.z, w = q.w}
+}
+
+// Multiplies two quaternions (Hamilton product) so left is applied after right.
+quat_mul :: proc "contextless" (left: Quat, right: Quat) -> Quat {
+	return Quat{
+		x = left.w * right.x + left.x * right.w + left.y * right.z - left.z * right.y,
+		y = left.w * right.y - left.x * right.z + left.y * right.w + left.z * right.x,
+		z = left.w * right.z + left.x * right.y - left.y * right.x + left.z * right.w,
+		w = left.w * right.w - left.x * right.x - left.y * right.y - left.z * right.z,
+	}
+}
+
+// Normalizes a quaternion to unit magnitude, returning identity when degenerate.
+quat_normalize :: proc "contextless" (q: Quat) -> Quat {
+	magnitude := math.square_root_f32(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w)
+	if magnitude == 0.0 do return quat_identity()
+	inverse := 1.0 / magnitude
+	return Quat{
+		x = q.x * inverse,
+		y = q.y * inverse,
+		z = q.z * inverse,
+		w = q.w * inverse,
+	}
+}
+
+// Rotates a 3D vector by unit quaternion q.
+quat_rotate :: proc "contextless" (q: Quat, vector: Vec3) -> Vec3 {
+	axis := Vec3{q.x, q.y, q.z}
+	twice_cross := vec3_scale(vec3_cross(axis, vector), 2.0)
+	return vec3_add(
+		vector,
+		vec3_add(vec3_scale(twice_cross, q.w), vec3_cross(axis, twice_cross)),
+	)
+}
+
+// Spherically interpolates between two quaternions along the shortest rotation arc.
+quat_slerp :: proc "contextless" (start: Quat, end: Quat, factor: f32) -> Quat {
+	first := quat_normalize(start)
+	second := quat_normalize(end)
+	dot_product := f64(first.x * second.x + first.y * second.y + first.z * second.z + first.w * second.w)
+	if dot_product < 0.0 {
+		dot_product = -dot_product
+		second = Quat{x = -second.x, y = -second.y, z = -second.z, w = -second.w}
+	}
+	if dot_product > 0.9999 {
+		inverse_factor := 1.0 - factor
+		return quat_normalize(Quat{
+			x = first.x * inverse_factor + second.x * factor,
+			y = first.y * inverse_factor + second.y * factor,
+			z = first.z * inverse_factor + second.z * factor,
+			w = first.w * inverse_factor + second.w * factor,
+		})
+	}
+	clamped := math.clamp(dot_product, -1.0, 1.0)
+	sine_half := math.square_root(1.0 - clamped * clamped)
+	angle := math.arc_tangent_2(sine_half, clamped)
+	t := f64(factor)
+	weight_first := f32(math.sine(math.Turns((1.0 - t) * f64(angle))) / sine_half)
+	weight_second := f32(math.sine(math.Turns(t * f64(angle))) / sine_half)
+	return quat_normalize(Quat{
+		x = first.x * weight_first + second.x * weight_second,
+		y = first.y * weight_first + second.y * weight_second,
+		z = first.z * weight_first + second.z * weight_second,
+		w = first.w * weight_first + second.w * weight_second,
+	})
+}
+
+// ============================================================================
+// Column-Major 4x4 Matrix (`Mat4`)
+// ============================================================================
+
+// Column-major 4x4 32-bit floating-point matrix stored as four `Vec4` columns.
+Mat4 :: struct {
+	columns: [4]Vec4,
+}
+
+// Returns the 4x4 identity matrix.
+mat4_identity :: proc "contextless" () -> Mat4 {
+	return Mat4{
+		columns = [4]Vec4{
+			{1.0, 0.0, 0.0, 0.0},
+			{0.0, 1.0, 0.0, 0.0},
+			{0.0, 0.0, 1.0, 0.0},
+			{0.0, 0.0, 0.0, 1.0},
+		},
+	}
+}
+
+// Multiplies matrix by column vector.
+mat4_mul_vec4 :: proc "contextless" (matrix: Mat4, vector: Vec4) -> Vec4 {
+	c0 := matrix.columns[0]
+	c1 := matrix.columns[1]
+	c2 := matrix.columns[2]
+	c3 := matrix.columns[3]
+	return Vec4{
+		x = c0.x * vector.x + c1.x * vector.y + c2.x * vector.z + c3.x * vector.w,
+		y = c0.y * vector.x + c1.y * vector.y + c2.y * vector.z + c3.y * vector.w,
+		z = c0.z * vector.x + c1.z * vector.y + c2.z * vector.z + c3.z * vector.w,
+		w = c0.w * vector.x + c1.w * vector.y + c2.w * vector.z + c3.w * vector.w,
+	}
+}
+
+// Multiplies two `Mat4` matrices (left * right).
+mat4_mul :: proc "contextless" (left: Mat4, right: Mat4) -> Mat4 {
+	result: Mat4
+	for column in 0 ..< 4 {
+		result.columns[column] = mat4_mul_vec4(left, right.columns[column])
+	}
+	return result
+}
+
+// Transforms a 3D point by matrix (homogeneous w = 1.0 with perspective divide when w != 0 and w != 1).
+mat4_transform_point :: proc "contextless" (matrix: Mat4, point: Vec3) -> Vec3 {
+	v := mat4_mul_vec4(matrix, Vec4{point.x, point.y, point.z, 1.0})
+	if v.w != 0.0 && v.w != 1.0 {
+		inv_w := 1.0 / v.w
+		return Vec3{v.x * inv_w, v.y * inv_w, v.z * inv_w}
+	}
+	return Vec3{v.x, v.y, v.z}
+}
+
+// Transforms a 3D direction vector by the upper-left 3x3 linear part of matrix (w = 0.0).
+mat4_transform_direction :: proc "contextless" (matrix: Mat4, direction: Vec3) -> Vec3 {
+	v := mat4_mul_vec4(matrix, Vec4{direction.x, direction.y, direction.z, 0.0})
+	return Vec3{v.x, v.y, v.z}
+}
+
+// Returns the transpose of matrix.
+mat4_transpose :: proc "contextless" (matrix: Mat4) -> Mat4 {
+	c0 := matrix.columns[0]
+	c1 := matrix.columns[1]
+	c2 := matrix.columns[2]
+	c3 := matrix.columns[3]
+	return Mat4{
+		columns = [4]Vec4{
+			{c0.x, c1.x, c2.x, c3.x},
+			{c0.y, c1.y, c2.y, c3.y},
+			{c0.z, c1.z, c2.z, c3.z},
+			{c0.w, c1.w, c2.w, c3.w},
+		},
+	}
+}
+
+// Converts a unit quaternion to an equivalent column-major 4x4 rotation matrix.
+quat_to_mat4 :: proc "contextless" (q: Quat) -> Mat4 {
+	unit := quat_normalize(q)
+	xx := unit.x * unit.x
+	yy := unit.y * unit.y
+	zz := unit.z * unit.z
+	xy := unit.x * unit.y
+	xz := unit.x * unit.z
+	yz := unit.y * unit.z
+	wx := unit.w * unit.x
+	wy := unit.w * unit.y
+	wz := unit.w * unit.z
+	return Mat4{
+		columns = [4]Vec4{
+			{1.0 - 2.0 * (yy + zz), 2.0 * (xy + wz), 2.0 * (xz - wy), 0.0},
+			{2.0 * (xy - wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz + wx), 0.0},
+			{2.0 * (xz + wy), 2.0 * (yz - wx), 1.0 - 2.0 * (xx + yy), 0.0},
+			{0.0, 0.0, 0.0, 1.0},
+		},
+	}
+}
+
+// Returns a 4x4 translation matrix by offset.
+mat4_translate :: proc "contextless" (offset: Vec3) -> Mat4 {
+	result := mat4_identity()
+	result.columns[3] = Vec4{offset.x, offset.y, offset.z, 1.0}
+	return result
+}
+
+// Returns a 4x4 scale matrix by factors.
+mat4_scale :: proc "contextless" (factors: Vec3) -> Mat4 {
+	return Mat4{
+		columns = [4]Vec4{
+			{factors.x, 0.0, 0.0, 0.0},
+			{0.0, factors.y, 0.0, 0.0},
+			{0.0, 0.0, factors.z, 0.0},
+			{0.0, 0.0, 0.0, 1.0},
+		},
+	}
+}
+
+// Returns a right-handed 4x4 rotation matrix around the X axis by angle in turns.
+mat4_rotate_x_turns :: proc "contextless" (angle: math.Turns) -> Mat4 {
+	sine_value, cosine_value := math.sine_cosine(angle)
+	s := f32(sine_value)
+	c := f32(cosine_value)
+	return Mat4{
+		columns = [4]Vec4{
+			{1.0, 0.0, 0.0, 0.0},
+			{0.0, c, s, 0.0},
+			{0.0, -s, c, 0.0},
+			{0.0, 0.0, 0.0, 1.0},
+		},
+	}
+}
+
+// Returns a right-handed 4x4 rotation matrix around the Y axis by angle in turns.
+mat4_rotate_y_turns :: proc "contextless" (angle: math.Turns) -> Mat4 {
+	sine_value, cosine_value := math.sine_cosine(angle)
+	s := f32(sine_value)
+	c := f32(cosine_value)
+	return Mat4{
+		columns = [4]Vec4{
+			{c, 0.0, -s, 0.0},
+			{0.0, 1.0, 0.0, 0.0},
+			{s, 0.0, c, 0.0},
+			{0.0, 0.0, 0.0, 1.0},
+		},
+	}
+}
+
+// Returns a right-handed 4x4 rotation matrix around the Z axis by angle in turns.
+mat4_rotate_z_turns :: proc "contextless" (angle: math.Turns) -> Mat4 {
+	sine_value, cosine_value := math.sine_cosine(angle)
+	s := f32(sine_value)
+	c := f32(cosine_value)
+	return Mat4{
+		columns = [4]Vec4{
+			{c, s, 0.0, 0.0},
+			{-s, c, 0.0, 0.0},
+			{0.0, 0.0, 1.0, 0.0},
+			{0.0, 0.0, 0.0, 1.0},
+		},
+	}
+}
+
+// Returns a right-handed perspective projection matrix for vertical_fov in turns.
+// When reverse_z is false, maps camera -Z in [near, far] to clip depth [0.0, 1.0].
+// When reverse_z is true, maps camera -Z in [near, far] to clip depth [1.0, 0.0]
+// (and supports infinite far plane when far <= 0.0).
+mat4_perspective_turns :: proc "contextless" (
+	vertical_fov: math.Turns,
+	aspect:       f32,
+	near:         f32,
+	far:          f32,
+	reverse_z:    bool = false,
+) -> Mat4 {
+	half_tangent := math.tangent(math.Turns(f64(vertical_fov) * 0.5))
+	if half_tangent == 0.0 || aspect == 0.0 || near <= 0.0 do return mat4_identity()
+	focal_length := f32(1.0 / half_tangent)
+
+	if reverse_z {
+		if far <= 0.0 {
+			// Infinite far-plane reverse-Z: z = -near -> 1.0, z -> -infinity -> 0.0.
+			return Mat4{
+				columns = [4]Vec4{
+					{focal_length / aspect, 0.0, 0.0, 0.0},
+					{0.0, focal_length, 0.0, 0.0},
+					{0.0, 0.0, 0.0, -1.0},
+					{0.0, 0.0, near, 0.0},
+				},
+			}
+		}
+		if far == near do return mat4_identity()
+		depth_span := far - near
+		return Mat4{
+			columns = [4]Vec4{
+				{focal_length / aspect, 0.0, 0.0, 0.0},
+				{0.0, focal_length, 0.0, 0.0},
+				{0.0, 0.0, near / depth_span, -1.0},
+				{0.0, 0.0, (near * far) / depth_span, 0.0},
+			},
+		}
+	}
+
+	if far == near do return mat4_identity()
+	depth_span := near - far
+	return Mat4{
+		columns = [4]Vec4{
+			{focal_length / aspect, 0.0, 0.0, 0.0},
+			{0.0, focal_length, 0.0, 0.0},
+			{0.0, 0.0, far / depth_span, -1.0},
+			{0.0, 0.0, (near * far) / depth_span, 0.0},
+		},
+	}
+}
+
+// Returns a right-handed camera view matrix looking from eye toward target with up hint.
+mat4_look_at :: proc "contextless" (eye: Vec3, target: Vec3, up: Vec3) -> Mat4 {
+	forward := vec3_normalize(vec3_sub(target, eye))
+	right := vec3_normalize(vec3_cross(forward, up))
+	camera_up := vec3_cross(right, forward)
+	return Mat4{
+		columns = [4]Vec4{
+			{right.x, camera_up.x, -forward.x, 0.0},
+			{right.y, camera_up.y, -forward.y, 0.0},
+			{right.z, camera_up.z, -forward.z, 0.0},
+			{-vec3_dot(right, eye), -vec3_dot(camera_up, eye), vec3_dot(forward, eye), 1.0},
+		},
+	}
+}
+
+// Computes the exact inverse of a rigid-body transform (orthonormal rotation + translation).
+mat4_inverse_rigid :: proc "contextless" (matrix: Mat4) -> Mat4 {
+	c0 := matrix.columns[0]
+	c1 := matrix.columns[1]
+	c2 := matrix.columns[2]
+	t := Vec3{matrix.columns[3].x, matrix.columns[3].y, matrix.columns[3].z}
+
+	tx := -(c0.x * t.x + c0.y * t.y + c0.z * t.z)
+	ty := -(c1.x * t.x + c1.y * t.y + c1.z * t.z)
+	tz := -(c2.x * t.x + c2.y * t.y + c2.z * t.z)
+
+	return Mat4{
+		columns = [4]Vec4{
+			{c0.x, c1.x, c2.x, 0.0},
+			{c0.y, c1.y, c2.y, 0.0},
+			{c0.z, c1.z, c2.z, 0.0},
+			{tx, ty, tz, 1.0},
+		},
+	}
+}
+
+// ============================================================================
+// Bounding Volumes, Rays, Spheres, and Planes
+// ============================================================================
+
+// 2D axis-aligned bounding box defined by inclusive minimum and maximum corners.
+Aabb2 :: struct {
+	minimum: Vec2,
+	maximum: Vec2,
+}
+
+// 3D axis-aligned bounding box defined by inclusive minimum and maximum corners.
+Aabb3 :: struct {
+	minimum: Vec3,
+	maximum: Vec3,
+}
+
+// 3D parametric ray P(t) = origin + direction * t.
+Ray3 :: struct {
+	origin:    Vec3,
+	direction: Vec3,
+}
+
+// 3D bounding sphere defined by center and radius.
+Sphere :: struct {
+	center: Vec3,
+	radius: f32,
+}
+
+// 3D plane defined by unit normal and signed distance from the origin: dot(normal, p) - distance = 0.
+Plane :: struct {
+	normal:   Vec3,
+	distance: f32,
+}
+
+// Creates a zero-extent `Aabb2` enclosing a single point.
+aabb2_from_point :: proc "contextless" (point: Vec2) -> Aabb2 {
+	return Aabb2{minimum = point, maximum = point}
+}
+
+// Returns the smallest `Aabb2` enclosing both box and point.
+aabb2_expand :: proc "contextless" (box: Aabb2, point: Vec2) -> Aabb2 {
+	return Aabb2{
+		minimum = Vec2{math.minimum(box.minimum.x, point.x), math.minimum(box.minimum.y, point.y)},
+		maximum = Vec2{math.maximum(box.maximum.x, point.x), math.maximum(box.maximum.y, point.y)},
+	}
+}
+
+// Reports whether point lies inside or on the boundary of box.
+aabb2_contains :: proc "contextless" (box: Aabb2, point: Vec2) -> bool {
+	return point.x >= box.minimum.x && point.x <= box.maximum.x &&
+		point.y >= box.minimum.y && point.y <= box.maximum.y
+}
+
+// Reports whether two `Aabb2` boxes overlap (inclusive of shared edges).
+aabb2_overlaps :: proc "contextless" (left: Aabb2, right: Aabb2) -> bool {
+	if left.maximum.x < right.minimum.x || left.minimum.x > right.maximum.x do return false
+	if left.maximum.y < right.minimum.y || left.minimum.y > right.maximum.y do return false
+	return true
+}
+
+// Returns the smallest `Aabb2` enclosing both left and right.
+aabb2_union :: proc "contextless" (left: Aabb2, right: Aabb2) -> Aabb2 {
+	return Aabb2{
+		minimum = Vec2{math.minimum(left.minimum.x, right.minimum.x), math.minimum(left.minimum.y, right.minimum.y)},
+		maximum = Vec2{math.maximum(left.maximum.x, right.maximum.x), math.maximum(left.maximum.y, right.maximum.y)},
+	}
+}
+
+// Returns the midpoint of box.
+aabb2_center :: proc "contextless" (box: Aabb2) -> Vec2 {
+	return Vec2{(box.minimum.x + box.maximum.x) * 0.5, (box.minimum.y + box.maximum.y) * 0.5}
+}
+
+// Returns the full size (maximum - minimum) of box.
+aabb2_extents :: proc "contextless" (box: Aabb2) -> Vec2 {
+	return vec2_sub(box.maximum, box.minimum)
+}
+
+// Creates a zero-extent `Aabb3` enclosing a single point.
+aabb3_from_point :: proc "contextless" (point: Vec3) -> Aabb3 {
+	return Aabb3{minimum = point, maximum = point}
+}
+
+// Returns the smallest `Aabb3` enclosing both box and point.
+aabb3_expand :: proc "contextless" (box: Aabb3, point: Vec3) -> Aabb3 {
+	return Aabb3{
+		minimum = Vec3{
+			math.minimum(box.minimum.x, point.x),
+			math.minimum(box.minimum.y, point.y),
+			math.minimum(box.minimum.z, point.z),
+		},
+		maximum = Vec3{
+			math.maximum(box.maximum.x, point.x),
+			math.maximum(box.maximum.y, point.y),
+			math.maximum(box.maximum.z, point.z),
+		},
+	}
+}
+
+// Reports whether point lies inside or on the boundary of box.
+aabb3_contains :: proc "contextless" (box: Aabb3, point: Vec3) -> bool {
+	return point.x >= box.minimum.x && point.x <= box.maximum.x &&
+		point.y >= box.minimum.y && point.y <= box.maximum.y &&
+		point.z >= box.minimum.z && point.z <= box.maximum.z
+}
+
+// Reports whether two `Aabb3` boxes overlap (inclusive of shared faces).
+aabb3_overlaps :: proc "contextless" (left: Aabb3, right: Aabb3) -> bool {
+	if left.maximum.x < right.minimum.x || left.minimum.x > right.maximum.x do return false
+	if left.maximum.y < right.minimum.y || left.minimum.y > right.maximum.y do return false
+	if left.maximum.z < right.minimum.z || left.minimum.z > right.maximum.z do return false
+	return true
+}
+
+// Returns the smallest `Aabb3` enclosing both left and right.
+aabb3_union :: proc "contextless" (left: Aabb3, right: Aabb3) -> Aabb3 {
+	return Aabb3{
+		minimum = Vec3{
+			math.minimum(left.minimum.x, right.minimum.x),
+			math.minimum(left.minimum.y, right.minimum.y),
+			math.minimum(left.minimum.z, right.minimum.z),
+		},
+		maximum = Vec3{
+			math.maximum(left.maximum.x, right.maximum.x),
+			math.maximum(left.maximum.y, right.maximum.y),
+			math.maximum(left.maximum.z, right.maximum.z),
+		},
+	}
+}
+
+// Returns the midpoint of box.
+aabb3_center :: proc "contextless" (box: Aabb3) -> Vec3 {
+	return Vec3{
+		(box.minimum.x + box.maximum.x) * 0.5,
+		(box.minimum.y + box.maximum.y) * 0.5,
+		(box.minimum.z + box.maximum.z) * 0.5,
+	}
+}
+
+// Returns the full size (maximum - minimum) of box.
+aabb3_extents :: proc "contextless" (box: Aabb3) -> Vec3 {
+	return vec3_sub(box.maximum, box.minimum)
+}
+
+// Overloaded single-point bounding box constructor for `Vec2` (`Aabb2`) and `Vec3` (`Aabb3`).
+aabb_from_point :: proc{aabb2_from_point, aabb3_from_point}
+
+// Overloaded bounding box expansion for `Aabb2` and `Aabb3`.
+aabb_expand :: proc{aabb2_expand, aabb3_expand}
+
+// Overloaded point containment test for `Aabb2` and `Aabb3`.
+aabb_contains :: proc{aabb2_contains, aabb3_contains}
+
+// Overloaded overlap test for `Aabb2` and `Aabb3`.
+aabb_overlaps :: proc{aabb2_overlaps, aabb3_overlaps}
+
+// Overloaded bounding union for `Aabb2` and `Aabb3`.
+aabb_union :: proc{aabb2_union, aabb3_union}
+
+// Overloaded midpoint query for `Aabb2` and `Aabb3`.
+aabb_center :: proc{aabb2_center, aabb3_center}
+
+// Overloaded size query for `Aabb2` and `Aabb3`.
+aabb_extents :: proc{aabb2_extents, aabb3_extents}
+
+// Evaluates the point along ray at parametric distance t: origin + direction * t.
+ray_point_at :: proc "contextless" (ray: Ray3, t: f32) -> Vec3 {
+	return vec3_add(ray.origin, vec3_scale(ray.direction, t))
+}
+
+@(private)
+slab_intersect :: proc "contextless" (
+	origin:    f32,
+	direction: f32,
+	slab_min:  f32,
+	slab_max:  f32,
+	t_enter:   ^f32,
+	t_exit:    ^f32,
+) -> bool {
+	if direction == 0.0 {
+		return origin >= slab_min && origin <= slab_max
+	}
+	inv_dir := 1.0 / direction
+	t0 := (slab_min - origin) * inv_dir
+	t1 := (slab_max - origin) * inv_dir
+	if t0 > t1 {
+		tmp := t0
+		t0 = t1
+		t1 = tmp
+	}
+	if t0 > t_enter^ do t_enter^ = t0
+	if t1 < t_exit^ do t_exit^ = t1
+	return t_exit^ >= t_enter^
+}
+
+// Intersects ray with axis-aligned bounding box over [min_distance, max_distance].
+// Returns the entry distance (or min_distance if ray starts inside box) and true on hit.
+ray_aabb_hit :: proc "contextless" (
+	ray:          Ray3,
+	box:          Aabb3,
+	min_distance: f32 = 0.0,
+	max_distance: f32 = 1e30,
+) -> (distance: f32, hit: bool) {
+	t_enter := min_distance
+	t_exit := max_distance
+	if !slab_intersect(ray.origin.x, ray.direction.x, box.minimum.x, box.maximum.x, &t_enter, &t_exit) do return 0.0, false
+	if !slab_intersect(ray.origin.y, ray.direction.y, box.minimum.y, box.maximum.y, &t_enter, &t_exit) do return 0.0, false
+	if !slab_intersect(ray.origin.z, ray.direction.z, box.minimum.z, box.maximum.z, &t_enter, &t_exit) do return 0.0, false
+	return t_enter, true
+}
+
+// Intersects ray with sphere over [min_distance, max_distance].
+// Returns the nearest surface hit distance in range and true on hit.
+ray_sphere_hit :: proc "contextless" (
+	ray:          Ray3,
+	sphere:       Sphere,
+	min_distance: f32 = 0.0,
+	max_distance: f32 = 1e30,
+) -> (distance: f32, hit: bool) {
+	if sphere.radius < 0.0 do return 0.0, false
+	a := vec3_dot(ray.direction, ray.direction)
+	if a == 0.0 do return 0.0, false
+	origin_to_center := vec3_sub(ray.origin, sphere.center)
+	half_b := vec3_dot(origin_to_center, ray.direction)
+	c := vec3_dot(origin_to_center, origin_to_center) - sphere.radius * sphere.radius
+	discriminant := half_b * half_b - a * c
+	if discriminant < 0.0 do return 0.0, false
+
+	root := math.square_root_f32(discriminant)
+	t_near := (-half_b - root) / a
+	if t_near >= min_distance && t_near <= max_distance do return t_near, true
+	t_far := (-half_b + root) / a
+	if t_far >= min_distance && t_far <= max_distance do return t_far, true
+	return 0.0, false
+}
+
+// Constructs a normalized `Plane` passing through point with orientation normal.
+plane_from_point_normal :: proc "contextless" (point: Vec3, normal: Vec3) -> Plane {
+	unit_normal := vec3_normalize(normal)
+	return Plane{
+		normal   = unit_normal,
+		distance = vec3_dot(unit_normal, point),
+	}
+}
+
+// Returns the signed distance from plane to point (positive on the normal side).
+plane_signed_distance :: proc "contextless" (plane: Plane, point: Vec3) -> f32 {
+	return vec3_dot(plane.normal, point) - plane.distance
+}

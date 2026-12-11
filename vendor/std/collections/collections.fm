@@ -1,0 +1,338 @@
+#module collections
+
+// Freestanding allocator-backed polymorphic collections: `Array`, `Stack`, open-addressing
+// `Map`, double-ended `Queue`, string `Interner`, word-at-a-time `Bit_Array`,
+// zero-allocation fixed-slice `Ring_Buffer`, and inline `Fixed_Array`, `Fixed_Map`,
+// and `Small_String`. All allocator-backed containers are zero-value usable and
+// default to `context.allocator`.
+//
+// ```formula
+// #module example
+//
+// #import "std:collections"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	backing: [8192]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+//
+// 	numbers := collections.array_make(int, 8, alloc)
+// 	defer collections.destroy(&numbers)
+// 	assert(collections.append_many(&numbers, 10, 32) == .None)
+// 	items := collections.to_slice(&numbers)
+// 	assert(len(items) == 2 && items[0] + items[1] == 42)
+//
+// 	table := collections.map_make(string, int, 8, alloc)
+// 	defer collections.destroy(&table)
+// 	assert(collections.set(&table, "alpha", 7) == .None)
+// 	value, found := collections.get(&table, "alpha")
+// 	assert(found && value == 7)
+//
+// 	interner := collections.interner_make(alloc)
+// 	defer collections.destroy(&interner)
+// 	first, err_first := collections.intern(&interner, "identifier")
+// 	second, err_second := collections.intern(&interner, "identifier")
+// 	assert(err_first == .None && err_second == .None && raw_data(first) == raw_data(second))
+//
+// 	queue := collections.queue_make(int, 4, alloc)
+// 	defer collections.destroy(&queue)
+// 	assert(collections.push(&queue, 99) == .None)
+// 	head, pop_ok := collections.pop(&queue)
+// 	assert(pop_ok && head == 99)
+//
+// 	bits := collections.bit_array_make(128, alloc)
+// 	defer collections.destroy(&bits)
+// 	assert(collections.set(&bits, 70))
+// 	next_bit, has_bit := collections.bit_array_next_set_bit(&bits, 0)
+// 	assert(has_bit && next_bit == 70)
+//
+// 	storage: [4]int
+// 	ring := collections.ring_buffer_make(storage[:])
+// 	assert(collections.push(&ring, 5))
+// 	ring_item, ring_ok := collections.pop(&ring)
+// 	assert(ring_ok && ring_item == 5)
+// 	return 0
+// }
+// ```
+
+#import "base:intrinsics"
+
+std_hash :: #import "std:hash"
+
+// ============================================================================
+// Key Hashing and Equality Helpers
+// ============================================================================
+
+// Hash function for u64 keys using SplitMix64 mixing.
+hash_u64 :: proc "contextless" (key: u64) -> u64 {
+	value := key + 0x9E3779B97F4A7C15
+	value = (value ~ (value >> 30)) * 0xBF58476D1CE4E5B9
+	value = (value ~ (value >> 27)) * 0x94D049BB133111EB
+	return value ~ (value >> 31)
+}
+
+// Hash function for string keys using 64-bit FNV-1a.
+hash_string :: proc "contextless" (key: string) -> u64 {
+	return std_hash.fnv1a_64_string(key)
+}
+
+// Hash function for integer keys using SplitMix64 mixing.
+hash_int :: proc "contextless" (key: int) -> u64 {
+	return hash_u64(u64(key))
+}
+
+// Computes a deterministic 64-bit hash of a key from its value, never from the padding of a record: the padding holds
+// no value, and a copy, a `---` or a write of a field leaves any bytes in it. A record hashes its fields, an array or a
+// vector its elements, a union its tag and then its payload, a string or a `cstring` its bytes, and a float its value,
+// with `-0` as `0` and every NaN as one value. A key with no padding and no float hashes its bytes. Two keys that
+// `equal_any_key` finds equal have one hash.
+hash_any_key :: proc "contextless" (key: $Key) -> u64 {
+	#if size_of(Key) == 0 {
+		return 0
+	} else #if intrinsics.type_is_simple_compare(Key) {
+		local := key
+		bytes := ([^]u8)(&local)[:size_of(Key)]
+		#if size_of(Key) <= 8 {
+			word := u64(0)
+			for index in 0 ..< len(bytes) {
+				word |= u64(bytes[index]) << u64(index * 8)
+			}
+			return hash_u64(word)
+		} else {
+			return std_hash.fnv1a_64(bytes)
+		}
+	} else #if intrinsics.type_is_string(Key) {
+		return std_hash.fnv1a_64_string(string(key))
+	} else #if intrinsics.type_is_float(Key) {
+		value := f64(key)
+		if value == 0 do value = 0
+		bits := transmute(u64)value
+		if value != value do bits = KEY_NAN_BITS
+		return hash_u64(bits)
+	} else #if intrinsics.type_is_struct(Key) {
+		result := u64(0)
+		#for field in #fields(Key) {
+			result = hash_u64(result ~ hash_any_key(key.(field)))
+		}
+		return result
+	} else #if intrinsics.type_is_union(Key) {
+		#for variant in #variants(Key) {
+			Variant :: variant.type
+			if payload, holds := key.(Variant); holds {
+				return hash_u64(hash_u64(u64(variant.tag)) ~ hash_any_key(payload))
+			}
+		}
+		return 0
+	} else #if intrinsics.type_is_array(Key) {
+		result := u64(0)
+		for element in key {
+			result = hash_u64(result ~ hash_any_key(element))
+		}
+		return result
+	} else #if intrinsics.type_is_simd_vector(Key) {
+		Element :: intrinsics.type_elem_type(Key)
+		return hash_any_key(transmute([size_of(Key) / size_of(Element)]Element)key)
+	} else {
+		local := key
+		bytes := ([^]u8)(&local)[:size_of(Key)]
+		return std_hash.fnv1a_64(bytes)
+	}
+}
+
+// The bits that each NaN key hashes as: every NaN is one key, so a map finds a NaN key after it sets it.
+@(private)
+KEY_NAN_BITS :: u64(0x7FF8_0000_0000_0000)
+
+// Computes a deterministic 64-bit hash for a `string` or `u64` key.
+hash :: proc{
+	hash_string,
+	hash_u64,
+}
+
+// Compares two keys by value, as `hash_any_key` hashes them: a record field by field, an array or a vector element by
+// element, a union by its variant and then its payload, and other keys with `==`. A float compares as a float, except
+// that two NaNs are equal: a NaN key that equals no key would never be found or removed. The padding of a record never
+// takes part.
+equal_any_key :: proc "contextless" (left: $Key, right: Key) -> bool {
+	#if intrinsics.type_is_simple_compare(Key) || intrinsics.type_is_string(Key) {
+		return left == right
+	} else #if intrinsics.type_is_float(Key) {
+		return left == right || (left != left && right != right)
+	} else #if intrinsics.type_is_struct(Key) {
+		#for field in #fields(Key) {
+			if !equal_any_key(left.(field), right.(field)) do return false
+		}
+		return true
+	} else #if intrinsics.type_is_union(Key) {
+		#for variant in #variants(Key) {
+			Variant :: variant.type
+			if left_payload, left_holds := left.(Variant); left_holds {
+				right_payload, right_holds := right.(Variant)
+				return right_holds && equal_any_key(left_payload, right_payload)
+			}
+		}
+		// The left union is nil: the right one must hold no variant.
+		#for variant in #variants(Key) {
+			Variant :: variant.type
+			if _, right_holds := right.(Variant); right_holds do return false
+		}
+		return true
+	} else #if intrinsics.type_is_array(Key) {
+		for element, index in left {
+			if !equal_any_key(element, right[index]) do return false
+		}
+		return true
+	} else #if intrinsics.type_is_simd_vector(Key) {
+		Element :: intrinsics.type_elem_type(Key)
+		Lanes :: [size_of(Key) / size_of(Element)]Element
+		return equal_any_key(transmute(Lanes)left, transmute(Lanes)right)
+	} else {
+		return left == right
+	}
+}
+
+// ============================================================================
+// Unified Overload Groups
+// ============================================================================
+
+// Appends one element to an `Array` or `Fixed_Array`.
+append :: proc{
+	array_append,
+	fixed_array_append,
+}
+
+// Pushes an element onto the back of a `Queue` or `Ring_Buffer`.
+push :: proc{
+	queue_push_back,
+	ring_push,
+}
+
+// Prepends an element onto the front of a `Queue`.
+push_front :: proc{
+	queue_push_front,
+}
+
+// Appends an element onto the back of a `Queue`.
+push_back :: proc{
+	queue_push_back,
+}
+
+// Removes and returns the popped element from an `Array` (back), `Fixed_Array` (back), `Queue` (front), or `Ring_Buffer` (front).
+pop :: proc{
+	array_pop,
+	fixed_array_pop,
+	queue_pop_front,
+	ring_pop,
+}
+
+// Removes and returns the front element from a `Queue` or `Ring_Buffer`.
+pop_front :: proc{
+	queue_pop_front,
+	ring_pop,
+}
+
+// Removes and returns the back element from a `Queue`.
+pop_back :: proc{
+	queue_pop_back,
+}
+
+// Returns the front element of a `Fixed_Array`, `Queue`, or `Ring_Buffer` without removing it.
+front :: proc{
+	fixed_array_front,
+	queue_front,
+	ring_peek_front,
+}
+
+// Returns the back element of a `Fixed_Array`, `Queue`, or `Ring_Buffer` without removing it.
+back :: proc{
+	fixed_array_back,
+	queue_back,
+	ring_peek_back,
+}
+
+// Clears all elements from a collection while keeping its allocated storage.
+clear :: proc{
+	array_clear,
+	fixed_array_clear,
+	map_clear,
+	fixed_map_clear,
+	small_string_clear,
+	queue_clear,
+	interner_clear,
+	bit_array_clear,
+	ring_clear,
+}
+
+// Ensures an `Array`, `Map`, or `Queue` can hold at least minimum_capacity entries without reallocating.
+reserve :: proc{
+	array_reserve,
+	map_reserve,
+	queue_reserve,
+}
+
+// Resizes an `Array` or `Bit_Array` to a new element or bit count.
+resize :: proc{
+	array_resize,
+	bit_array_resize,
+}
+
+// Shrinks backing capacity of an `Array`.
+shrink :: proc{
+	array_shrink,
+}
+
+// Releases backing storage owned by an allocator-backed collection and resets it to empty.
+destroy :: proc{
+	array_destroy,
+	map_destroy,
+	queue_destroy,
+	interner_destroy,
+	bit_array_destroy,
+}
+
+// Returns a slice view over the live elements of an `Array` or `Fixed_Array`.
+to_slice :: proc{
+	array_to_slice,
+	fixed_array_to_slice,
+}
+
+// Reads a value from a `Map`, `Fixed_Map`, or a bit from a `Bit_Array`.
+get :: proc{
+	map_get,
+	fixed_map_get,
+	bit_array_get,
+}
+
+// Writes an entry into a `Map`, `Fixed_Map`, or a bit into a `Bit_Array`.
+set :: proc{
+	map_set,
+	fixed_map_set,
+	bit_array_set,
+}
+
+// Removes a key from a `Map` or `Fixed_Map`.
+remove :: proc{
+	map_remove,
+	fixed_map_remove,
+}
+
+// Reports whether a key or string is stored in a `Map`, `Fixed_Map`, or `Interner`.
+has :: proc{
+	map_has,
+	fixed_map_has,
+	interner_has,
+}
+
+// Returns the current element, entry, byte, string, or bit count of a collection.
+count :: proc{
+	array_len,
+	fixed_array_len,
+	map_len,
+	fixed_map_len,
+	small_string_len,
+	queue_len,
+	interner_len,
+	bit_array_len,
+	ring_len,
+}

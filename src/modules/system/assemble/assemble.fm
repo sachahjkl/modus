@@ -25,7 +25,8 @@
 #import "modus:contract/blake3"
 #import "modus:contract/call_outcome"
 #import "modus:contract/errors"
-writer :: #import "modus:contract/module_file_writer"
+module :: #import "modus:contract/module"
+writer :: #import "std:binary/modus"
 #import "modus:contract/value_kinds"
 #import "internal:assemble/assembler"
 #import "modus:system"
@@ -190,7 +191,7 @@ assemble_to_file :: proc "contextless" (source: ^system.Bytes_To_Read, file: sys
 		system.memory_unmap(raw_data(memory))
 		return call_outcome.fail(error, .Argument_Refused, .Too_Small, .Bytes, ARGUMENT_FILE, i64(len(memory)), i64(size))
 	}
-	written, written_refusal := writer.write(parts, memory)
+	written, written_refusal := module.write_checked(parts, memory)
 	if written_refusal.refusal != .None {
 		system.memory_unmap(raw_data(memory))
 		system.log_fact(.Error, File_Refused{index = written_refusal.index, writer_refusal = writer_refusal_field(written_refusal.refusal)})

@@ -1,0 +1,169 @@
+#module tls
+
+// Allocator-backed X.509 root CA trust store supporting DER and PEM
+// certificate bundles. Core parsing imports zero OS modules; platform-specific
+// `trust_store_load_system` loaders live in `trust_store_{linux,windows,other}.fm`.
+
+#import "std:encoding/base"
+#import "std:memory"
+#import "std:strings"
+
+// Collection of trusted X.509 root certificates owned by an `Allocator`.
+Trust_Store :: struct {
+	allocator:    Allocator,
+	certificates: []X509_Certificate,
+	der_buffers:  [][]u8,
+	count:        int,
+	capacity:     int,
+}
+
+// Initializes an empty `Trust_Store` backed by `allocator`.
+trust_store_init :: proc(allocator: Allocator = context.allocator) -> Trust_Store {
+	return Trust_Store{allocator = allocator}
+}
+
+// Releases all DER buffers and tables owned by `store`.
+trust_store_destroy :: proc(store: ^Trust_Store, location := #caller_location) {
+	if store == nil do return
+	for i in 0 ..< store.count {
+		if len(store.der_buffers[i]) > 0 {
+			memory.free_slice(store.der_buffers[i], store.allocator, location)
+		}
+	}
+	if len(store.certificates) > 0 {
+		memory.free_slice(store.certificates, store.allocator, location)
+	}
+	if len(store.der_buffers) > 0 {
+		memory.free_slice(store.der_buffers, store.allocator, location)
+	}
+	store^ = {}
+}
+
+// Returns the slice of parsed trusted root certificates currently held in `store`.
+trust_store_certificates :: proc "contextless" (store: ^Trust_Store) -> []X509_Certificate {
+	if store == nil || store.count <= 0 do return nil
+	return store.certificates[:store.count]
+}
+
+@(private = "file")
+trust_store_grow :: proc(store: ^Trust_Store, location := #caller_location) -> bool {
+	new_cap := 32 if store.capacity == 0 else store.capacity * 2
+	c_raw, c_err := memory.allocate_bytes(new_cap * size_of(X509_Certificate), align_of(X509_Certificate), store.allocator, location)
+	if c_err != .None do return false
+	new_certs := ([^]X509_Certificate)(raw_data(c_raw))[:new_cap]
+	d_raw, d_err := memory.allocate_bytes(new_cap * size_of([]u8), align_of([]u8), store.allocator, location)
+	if d_err != .None {
+		memory.free_slice(new_certs, store.allocator, location)
+		return false
+	}
+	new_ders := ([^][]u8)(raw_data(d_raw))[:new_cap]
+	for i in 0 ..< store.count {
+		new_certs[i] = store.certificates[i]
+		new_ders[i] = store.der_buffers[i]
+	}
+	if len(store.certificates) > 0 do memory.free_slice(store.certificates, store.allocator, location)
+	if len(store.der_buffers) > 0 do memory.free_slice(store.der_buffers, store.allocator, location)
+	store.certificates = new_certs
+	store.der_buffers = new_ders
+	store.capacity = new_cap
+	return true
+}
+
+// Copies and parses a single DER-encoded X.509 certificate into `store`.
+@(require_results)
+trust_store_add_der :: proc(store: ^Trust_Store, der: []u8, location := #caller_location) -> Tls_Error {
+	if store == nil || len(der) == 0 do return .Invalid_Argument
+	owned, alloc_err := memory.allocate_bytes(len(der), 1, store.allocator, location)
+	if alloc_err != .None do return .Out_Of_Memory
+	for i in 0 ..< len(der) do owned[i] = der[i]
+
+	parsed, p_err := x509_parse(owned)
+	if p_err != .None || parsed.public_key_kind == .Unknown {
+		memory.free_slice(owned, store.allocator, location)
+		return .Bad_Certificate
+	}
+
+	if store.count >= store.capacity {
+		if !trust_store_grow(store, location) {
+			memory.free_slice(owned, store.allocator, location)
+			return .Out_Of_Memory
+		}
+	}
+	store.certificates[store.count] = parsed
+	store.der_buffers[store.count] = owned
+	store.count += 1
+	return .None
+}
+
+// Parses all `-----BEGIN CERTIFICATE-----` blocks from a PEM bundle and adds
+// every supported certificate into `store`. Unsupported or legacy root entries
+// inside system bundles are skipped so valid CAs still load.
+@(require_results)
+trust_store_add_pem :: proc(store: ^Trust_Store, pem: []u8, location := #caller_location) -> (added: int, err: Tls_Error) {
+	if store == nil do return 0, .Invalid_Argument
+	text := transmute(string)pem
+	begin_marker := "-----BEGIN CERTIFICATE-----"
+	end_marker := "-----END CERTIFICATE-----"
+
+	cursor := 0
+	for cursor < len(text) {
+		b_rel := strings.index(text[cursor:], begin_marker)
+		if b_rel < 0 do break
+		body_start := cursor + b_rel + len(begin_marker)
+		e_rel := strings.index(text[body_start:], end_marker)
+		if e_rel < 0 do break
+		body := text[body_start : body_start + e_rel]
+		cursor = body_start + e_rel + len(end_marker)
+
+		// Strip ASCII whitespace from the Base64 body into a temporary buffer.
+		clean_cap := len(body)
+		if clean_cap == 0 do continue
+		clean_buf, c_err := memory.allocate_bytes(clean_cap, 1, store.allocator, location)
+		if c_err != .None do return added, .Out_Of_Memory
+		clean_len := 0
+		for i in 0 ..< len(body) {
+			ch := body[i]
+			if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' do continue
+			clean_buf[clean_len] = ch
+			clean_len += 1
+		}
+		if clean_len == 0 {
+			memory.free_slice(clean_buf, store.allocator, location)
+			continue
+		}
+
+		dec_len, dl_err := base.base64_decoded_length(clean_buf[:clean_len])
+		if dl_err != .None || dec_len <= 0 {
+			memory.free_slice(clean_buf, store.allocator, location)
+			continue
+		}
+		der_buf, d_err := memory.allocate_bytes(dec_len, 1, store.allocator, location)
+		if d_err != .None {
+			memory.free_slice(clean_buf, store.allocator, location)
+			return added, .Out_Of_Memory
+		}
+		decoded, b64_err := base.base64_decode_into(der_buf, clean_buf[:clean_len])
+		memory.free_slice(clean_buf, store.allocator, location)
+		if b64_err != .None {
+			memory.free_slice(der_buf, store.allocator, location)
+			continue
+		}
+
+		parsed, p_err := x509_parse(decoded)
+		if p_err != .None || parsed.public_key_kind == .Unknown {
+			memory.free_slice(der_buf, store.allocator, location)
+			continue
+		}
+		if store.count >= store.capacity {
+			if !trust_store_grow(store, location) {
+				memory.free_slice(der_buf, store.allocator, location)
+				return added, .Out_Of_Memory
+			}
+		}
+		store.certificates[store.count] = parsed
+		store.der_buffers[store.count] = der_buf
+		store.count += 1
+		added += 1
+	}
+	return added, .None
+}

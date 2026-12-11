@@ -226,7 +226,13 @@ write_kernel_object :: proc(w: compiler.Workspace, out_name: string) -> bool {
 	code_ref_count := len(code_refs) / 3
 	for ref_index in 0 ..< code_ref_count {
 		code_offset := int(code_refs[3 * ref_index + 0])
-		if code_offset + 4 > text_size do text_size = code_offset + 4
+		kind := int(code_refs[3 * ref_index + 1])
+		if kind == 3 {
+			target_offset := int(code_refs[3 * ref_index + 2])
+			if target_offset > text_size do text_size = target_offset
+		} else {
+			if code_offset + 4 > text_size do text_size = code_offset + 4
+		}
 	}
 	for place in rebases {
 		target := elf.get_u64(image, int(place))
@@ -237,9 +243,16 @@ write_kernel_object :: proc(w: compiler.Workspace, out_name: string) -> bool {
 	rodata_size := data_start - rodata_start
 	data_size := len(image) - data_start
 
-	rela_text_count := code_ref_count + foreign_total
+	rela_text_count := foreign_total
 	rela_rodata_count := 0
 	rela_data_count := 0
+	for ref_index in 0 ..< code_ref_count {
+		if int(code_refs[3 * ref_index + 1]) == 3 {
+			rela_rodata_count += 1
+		} else {
+			rela_text_count += 1
+		}
+	}
 	for place in rebases {
 		p := int(place)
 		if p >= rodata_start && p + 8 <= data_start {
@@ -300,7 +313,7 @@ write_kernel_object :: proc(w: compiler.Workspace, out_name: string) -> bool {
 		if compiler.procedure_is_foreign(w, index) do continue
 		if compiler.procedure_size(w, index) <= 0 do continue
 		pname := compiler.procedure_name(w, index)
-		if elf.strings_equal(pname, "entry") || elf.strings_equal(pname, "kernel_interrupt") {
+		if pname == "entry" || pname == "kernel_interrupt" {
 			proc_global_bytes[index] = 1
 		}
 	}
@@ -310,7 +323,7 @@ write_kernel_object :: proc(w: compiler.Workspace, out_name: string) -> bool {
 		psize := compiler.procedure_size(w, index)
 		if psize <= 0 do continue
 		pname := compiler.procedure_name(w, index)
-		if len(pname) == 0 || elf.strings_equal(pname, "(literal)") do continue
+		if len(pname) == 0 || pname == "(literal)" do continue
 		symbols[sym_count] = elf.Object_Symbol{
 			name    = pname,
 			info    = 0x02,
@@ -350,7 +363,7 @@ write_kernel_object :: proc(w: compiler.Workspace, out_name: string) -> bool {
 		fname := compiler.foreign_name(w, foreign_index)
 		existing := -1
 		for sym_index in first_undef_sym ..< sym_count {
-			if elf.strings_equal(symbols[sym_index].name, fname) {
+			if symbols[sym_index].name == fname {
 				existing = sym_index
 				break
 			}
@@ -497,6 +510,7 @@ write_kernel_object :: proc(w: compiler.Workspace, out_name: string) -> bool {
 		code_offset := int(code_refs[3 * ref_index + 0])
 		target_section := int(code_refs[3 * ref_index + 1])
 		target_offset := int(code_refs[3 * ref_index + 2])
+		if target_section == 3 do continue
 		target_sym := 0
 		rel_addend := target_offset - 4
 		if target_section == 1 {
@@ -519,6 +533,14 @@ write_kernel_object :: proc(w: compiler.Workspace, out_name: string) -> bool {
 
 	rela_rodata_cursor := rela_rodata_offset
 	rela_data_cursor := rela_data_offset
+	for ref_index in 0 ..< code_ref_count {
+		if int(code_refs[3 * ref_index + 1]) != 3 do continue
+		place := int(code_refs[3 * ref_index + 0])
+		assert(place >= rodata_start && place + 4 <= data_start)
+		elf.put_u32(result, rodata_offset + place - rodata_start, 0)
+		elf.put_rela(result, rela_rodata_cursor, place - rodata_start, text_sym, elf.R_X86_64_PC32, int(code_refs[3 * ref_index + 2]))
+		rela_rodata_cursor += 24
+	}
 	for place in rebases {
 		p := int(place)
 		target := elf.get_u64(image, p)
@@ -836,15 +858,9 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	// 1. Compile `src/modulus` with Formula (`--no-simd`).
 	t_fm := os.monotonic_nanoseconds()
 	cmd := collections.array_make(string, 0, memory.arena_allocator(arena))
+	_ = collections.append(&cmd, "build"); _ = collections.append(&cmd, kernel_build_file)
 	_ = collections.append(&cmd, "--no-simd")
 	if release do _ = collections.append(&cmd, "--release")
-	if len(tc.formula_library) > 0 {
-		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "std=")
-		_ = sb_append_str(&b, tc.formula_library)
-		_ = collections.append(&cmd, "--collection")
-		_ = collections.append(&cmd, strings.to_string(&b))
-	}
 	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
 	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "internal=" + WORK_SRC_VIEW + "/library/internal")
 	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "modulus=" + WORK_SRC_VIEW + "/modulus")
@@ -854,7 +870,6 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "TEST_BUILD_CHECKS_PLACEMENT=false")
 	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "KERNEL_EDGE_COUNTERS=false")
 	_ = collections.append(&cmd, "--out"); _ = collections.append(&cmd, obj_dir)
-	_ = collections.append(&cmd, "build"); _ = collections.append(&cmd, kernel_build_file)
 
 	fres, fran := run_capture(arena, tc.formula_bin, collections.to_slice(&cmd))
 	stats.formula_ns = os.monotonic_nanoseconds() - t_fm
@@ -1076,14 +1091,8 @@ build_boot_formula :: proc(
 	to_root :: "../../../../../"
 
 	cmd := collections.array_make(string, 0, memory.arena_allocator(arena))
+	_ = collections.append(&cmd, "build"); _ = collections.append(&cmd, boot_build_file)
 	if release do _ = collections.append(&cmd, "--release")
-	if len(tc.formula_library) > 0 {
-		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "std=")
-		_ = sb_append_str(&b, tc.formula_library)
-		_ = collections.append(&cmd, "--collection")
-		_ = collections.append(&cmd, strings.to_string(&b))
-	}
 	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
 	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "driver=" + WORK_SRC_VIEW + "/library/driver")
 	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "internal=" + WORK_SRC_VIEW + "/library/internal")
@@ -1112,7 +1121,6 @@ build_boot_formula :: proc(
 		_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, strings.to_string(&b))
 	}
 	_ = collections.append(&cmd, "--out"); _ = collections.append(&cmd, boot_out_dir)
-	_ = collections.append(&cmd, "build"); _ = collections.append(&cmd, boot_build_file)
 
 	res, ran := run_capture(arena, tc.formula_bin, collections.to_slice(&cmd))
 	if !ran || res.exit_code != 0 {
@@ -2033,7 +2041,7 @@ generate_module_build_fm :: proc(
 		if exp.link_name == "entry" do has_entry = true
 	}
 	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&b, "#module build\n\n#import \"base:compiler\"\n#import \"std:binary/module_image\"\nmodule :: #import \"modus:contract/module\"\nwriter :: #import \"modus:contract/module_file_writer\"\n")
+	_ = sb_append_str(&b, "#module build\n\n#import \"base:compiler\"\n#import \"std:binary/module_image\"\nmodule :: #import \"modus:contract/module\"\nwriter :: #import \"std:binary/modus\"\n")
 	if has_entry {
 		_ = sb_append_str(&b, "op :: #import \"modus:contract/operation\"\n#import \"modus:contract/ring\"\n#import \"modus:contract/scale_factor\"\n")
 	}
@@ -2045,7 +2053,7 @@ generate_module_build_fm :: proc(
 
 	// Emit inter-module import table & RIP-relative import slots if this module has imports.
 	if len(dep_results) > 0 {
-		_, _ = format.write(&b, "\timport_hashes := [{}][module.HASH_SIZE]u8{{\n", len(dep_results))
+		_, _ = format.write(&b, "\timport_hashes := [{}][writer.HASH_SIZE]u8{{\n", len(dep_results))
 		for dep in dep_results {
 			_ = sb_append_str(&b, "\t\t{")
 			for byte_idx in 0 ..< 32 {
@@ -2062,7 +2070,7 @@ generate_module_build_fm :: proc(
 			total_slots += len(dep.exports)
 		}
 		if total_slots < 1 do total_slots = 1
-		_, _ = format.write(&b, "\tslots_buffer: [{}]module.Import_Slot\n\tslots_count := 0\n\tslots_base := cursor\n", total_slots)
+		_, _ = format.write(&b, "\tslots_buffer: [{}]writer.Import_Slot\n\tslots_count := 0\n\tslots_base := cursor\n", total_slots)
 		for dep_idx in 0 ..< len(dep_results) {
 			dep := dep_results[dep_idx]
 			for exp_idx in 0 ..< len(dep.exports) {
@@ -2086,7 +2094,7 @@ generate_module_build_fm :: proc(
 				_ = sb_append_str(&b, " || compiler.procedure_name(w, p_idx) == ")
 				_ = append_quoted_literal(&b, alias)
 				_ = sb_append_str(&b, ") {\n\t\t\t\tstub := compiler.procedure_start(w, p_idx)\n\t\t\t\tassert(stub >= 0 && stub + 6 <= rodata)\n\t\t\t\tif !slot_assigned {\n\t\t\t\t\tslot_offset = slots_base + u64(slots_count) * 8\n")
-				_, _ = format.write(&b, "\t\t\t\t\tslots_buffer[slots_count] = module.Import_Slot{{memory_offset = slot_offset, import_index = {}, export_index = {}}}\n\t\t\t\t\tslots_count += 1\n\t\t\t\t\tslot_assigned = true\n\t\t\t\t}}\n\t\t\t\tdisp := i64(slot_offset) - i64(stub + 6)\n\t\t\t\trel := u32(i32(disp))\n\t\t\t\timage_bytes[stub + 0] = 0xFF\n\t\t\t\timage_bytes[stub + 1] = 0x25\n\t\t\t\timage_bytes[stub + 2] = u8(rel)\n\t\t\t\timage_bytes[stub + 3] = u8(rel >> 8)\n\t\t\t\timage_bytes[stub + 4] = u8(rel >> 16)\n\t\t\t\timage_bytes[stub + 5] = u8(rel >> 24)\n\t\t\t}}\n\t\t}}\n\t}}\n", dep_idx + 1, exp_idx + 1)
+				_, _ = format.write(&b, "\t\t\t\t\tslots_buffer[slots_count] = writer.Import_Slot{{memory_offset = slot_offset, import_index = {}, export_index = {}}}\n\t\t\t\t\tslots_count += 1\n\t\t\t\t\tslot_assigned = true\n\t\t\t\t}}\n\t\t\t\tdisp := i64(slot_offset) - i64(stub + 6)\n\t\t\t\trel := u32(i32(disp))\n\t\t\t\timage_bytes[stub + 0] = 0xFF\n\t\t\t\timage_bytes[stub + 1] = 0x25\n\t\t\t\timage_bytes[stub + 2] = u8(rel)\n\t\t\t\timage_bytes[stub + 3] = u8(rel >> 8)\n\t\t\t\timage_bytes[stub + 4] = u8(rel >> 16)\n\t\t\t\timage_bytes[stub + 5] = u8(rel >> 24)\n\t\t\t}}\n\t\t}}\n\t}}\n", dep_idx + 1, exp_idx + 1)
 			}
 		}
 		_ = sb_append_str(&b, "\timport_slots := slots_buffer[:slots_count]\n\tif slots_count > 0 { cursor += module_image.pages_round(u64(slots_count) * 8) }\n")
@@ -2256,7 +2264,7 @@ generate_module_build_fm :: proc(
 		_ = sb_append_str(&b, "\t}\n")
 	}
 	if total_params > 0 {
-		_, _ = format.write(&b, "\tall_pt := [{}]module.Type{{", total_params)
+		_, _ = format.write(&b, "\tall_pt := [{}]writer.Type{{", total_params)
 		first := true
 		for exp in exports {
 			for pt in exp.param_types {
@@ -2276,7 +2284,7 @@ generate_module_build_fm :: proc(
 			}
 		}
 		_ = sb_append_str(&b, "}\n")
-		_, _ = format.write(&b, "\tall_pd := [{}]module.Direction{{", total_params)
+		_, _ = format.write(&b, "\tall_pd := [{}]writer.Direction{{", total_params)
 		first = true
 		for exp in exports {
 			for pd in exp.param_directions {
@@ -2503,9 +2511,10 @@ compute_toolchain_fingerprint :: proc(arena: ^memory.Arena, tc: Toolchain) -> st
 			stamp_append_field(&b, "compiler_blake3", hex)
 		}
 	}
-	if len(tc.formula_library) > 0 && os.is_dir(tc.formula_library) {
+	std_lib_dir := "vendor/std" if os.is_dir("vendor/std") else tc.formula_library
+	if len(std_lib_dir) > 0 && os.is_dir(std_lib_dir) {
 		lib_b := strings.builder_make(0, memory.arena_allocator(arena))
-		hash_dir_files_into(arena, &lib_b, tc.formula_library, "", true)
+		hash_dir_files_into(arena, &lib_b, std_lib_dir, "", true)
 		lib_hex, hok := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&lib_b)))
 		if hok do stamp_append_field(&b, "formula_lib_blake3", lib_hex)
 	}
@@ -2726,14 +2735,8 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 	}
 
 	cmd := collections.array_make(string, 0, memory.arena_allocator(worker_arena))
+	_ = collections.append(&cmd, "build"); _ = collections.append(&cmd, build_fm_path)
 	if ctx.release do _ = collections.append(&cmd, "--release")
-	if len(ctx.tc.formula_library) > 0 {
-		lb := strings.builder_make(0, memory.arena_allocator(worker_arena))
-		_ = sb_append_str(&lb, "std=")
-		_ = sb_append_str(&lb, ctx.tc.formula_library)
-		_ = collections.append(&cmd, "--collection")
-		_ = collections.append(&cmd, strings.to_string(&lb))
-	}
 	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
 	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "driver=" + WORK_SRC_VIEW + "/library/driver")
 	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "internal=" + WORK_SRC_VIEW + "/library/internal")
@@ -2749,7 +2752,6 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 		_ = collections.append(&cmd, strings.to_string(&db))
 	}
 	_ = collections.append(&cmd, "--out"); _ = collections.append(&cmd, out_dir)
-	_ = collections.append(&cmd, "build"); _ = collections.append(&cmd, build_fm_path)
 
 	proc_res, ran := run_capture(worker_arena, ctx.tc.formula_bin, collections.to_slice(&cmd))
 	if !ran || proc_res.exit_code != 0 {

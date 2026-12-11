@@ -1,0 +1,1213 @@
+#module bzip2
+
+// Pure-Formula Bzip2 stream encoder and decoder (`compress`, `decompress`,
+// `crc32`): BZh1..BZh9 header, initial RLE1, prefix-doubling forward BWT and
+// LF-mapping inverse BWT, Move-To-Front coding, RUNA/RUNB zero-run encoding,
+// 2..6 canonical Huffman tables with 50-symbol selector groups, MSB-first bit
+// framing, and big-endian Bzip2 CRC-32 verification. Zero OS imports.
+//
+// ```formula
+// #module example
+//
+// #import "std:compress/bzip2"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	backing: [262144]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	payload := transmute([]u8)string("formula bzip2 compression repeats repeats repeats!")
+// 	compressed, comp_err := bzip2.compress(payload, allocator = alloc)
+// 	assert(comp_err == .None)
+// 	defer memory.free_slice(compressed, alloc)
+// 	restored, dec_err := bzip2.decompress(compressed, allocator = alloc)
+// 	assert(dec_err == .None && memory.bytes_equal(restored, payload))
+// 	memory.free_slice(restored, alloc)
+// 	return 0
+// }
+// ```
+
+#import "std:compress"
+#import "std:memory"
+
+// Upper 24 bits of the Bzip2 48-bit block header magic (`0x314159265359`).
+BLOCK_MAGIC_HIGH :: u32(0x314159)
+// Lower 24 bits of the Bzip2 48-bit block header magic (`0x314159265359`).
+BLOCK_MAGIC_LOW :: u32(0x265359)
+
+// Upper 24 bits of the Bzip2 48-bit end-of-stream magic (`0x177245385090`).
+EOS_MAGIC_HIGH :: u32(0x177245)
+// Lower 24 bits of the Bzip2 48-bit end-of-stream magic (`0x177245385090`).
+EOS_MAGIC_LOW :: u32(0x385090)
+
+// Big-endian IEEE CRC-32 polynomial used by Bzip2.
+CRC32_POLYNOMIAL :: u32(0x04C1_1DB7)
+
+// Configuration for Bzip2 compression.
+// Zero value uses block size level 1 (100,000-byte blocks).
+Options :: struct {
+	block_size_level: u8, // 1..9 (block size = level * 100,000 bytes; 0 defaults to 1)
+}
+
+// ============================================================================
+// Bzip2 Big-Endian CRC-32
+// ============================================================================
+
+// Computes the big-endian (MSB-first) IEEE CRC-32 checksum used by Bzip2 blocks.
+crc32 :: proc "contextless" (data: []u8, initial: u32 = 0) -> u32 {
+	state := ~initial
+	for value in data {
+		state ~= u32(value) << 24
+		for _ in 0 ..< 8 {
+			if (state & u32(0x8000_0000)) != 0 {
+				state = (state << 1) ~ CRC32_POLYNOMIAL
+			} else {
+				state <<= 1
+			}
+		}
+	}
+	return ~state
+}
+
+@(private)
+bzip2_combine_crc :: proc "contextless" (combined: u32, block_crc: u32) -> u32 {
+	return ((combined << 1) | (combined >> 31)) ~ block_crc
+}
+
+// ============================================================================
+// MSB-First Bit Writer and Reader
+// ============================================================================
+
+@(private)
+Bzip2_Bit_Writer :: struct {
+	output:     ^compress.Byte_Writer,
+	location:   Source_Place,
+	bit_buffer: u64,
+	bit_count:  u32,
+}
+
+@(private)
+bzip2_write_bits :: proc(writer: ^Bzip2_Bit_Writer, value: u32, count: u32) -> bool {
+	if count == 0 do return true
+	mask := (u64(1) << count) - 1
+	writer.bit_buffer = (writer.bit_buffer << count) | (u64(value) & mask)
+	writer.bit_count += count
+	for writer.bit_count >= 8 {
+		writer.bit_count -= 8
+		byte_out := u8((writer.bit_buffer >> writer.bit_count) & 0xFF)
+		if !compress.writer_push_byte(writer.output, byte_out, writer.location) do return false
+	}
+	return true
+}
+
+@(private)
+bzip2_bit_writer_flush :: proc(writer: ^Bzip2_Bit_Writer) -> bool {
+	if writer.bit_count > 0 {
+		byte_out := u8((writer.bit_buffer << (8 - writer.bit_count)) & 0xFF)
+		writer.bit_count = 0
+		writer.bit_buffer = 0
+		if !compress.writer_push_byte(writer.output, byte_out, writer.location) do return false
+	}
+	return true
+}
+
+@(private)
+Bzip2_Bit_Reader :: struct {
+	source:     []u8,
+	byte_pos:   int,
+	bit_buffer: u64,
+	bit_count:  u32,
+}
+
+@(private)
+bzip2_read_bits :: proc "contextless" (reader: ^Bzip2_Bit_Reader, count: u32) -> (value: u32, ok: bool) {
+	if count == 0 do return 0, true
+	for reader.bit_count < count {
+		if reader.byte_pos >= len(reader.source) do return 0, false
+		reader.bit_buffer = (reader.bit_buffer << 8) | u64(reader.source[reader.byte_pos])
+		reader.byte_pos += 1
+		reader.bit_count += 8
+	}
+	reader.bit_count -= count
+	mask := (u64(1) << count) - 1
+	return u32((reader.bit_buffer >> reader.bit_count) & mask), true
+}
+
+// ============================================================================
+// Forward BWT (Prefix-Doubling O(N log N)) and Inverse BWT (LF-Mapping O(N))
+// ============================================================================
+
+@(private)
+bzip2_bwt_forward :: proc(
+	source:      []u8,
+	destination: []u8,
+	allocator:   Allocator,
+	location:    Source_Place,
+) -> (primary_index: int, ok: bool) {
+	length := len(source)
+	if length == 0 || len(destination) < length do return 0, false
+	if length == 1 {
+		destination[0] = source[0]
+		return 0, true
+	}
+
+	table_size := length
+	if table_size < 256 do table_size = 256
+
+	suffix_array, sa_err := memory.make_slice(i32, length, allocator, location)
+	if sa_err != .None do return 0, false
+	defer memory.free_slice(suffix_array, allocator, location)
+
+	rank, rank_err := memory.make_slice(i32, length, allocator, location)
+	if rank_err != .None do return 0, false
+	defer memory.free_slice(rank, allocator, location)
+
+	scratch, tmp_err := memory.make_slice(i32, length, allocator, location)
+	if tmp_err != .None do return 0, false
+	defer memory.free_slice(scratch, allocator, location)
+
+	counts, cnt_err := memory.make_slice(i32, table_size, allocator, location)
+	if cnt_err != .None do return 0, false
+	defer memory.free_slice(counts, allocator, location)
+
+	// Initial counting sort by first byte.
+	for i in 0 ..< 256 {
+		counts[i] = 0
+	}
+	for i in 0 ..< length {
+		counts[int(source[i])] += 1
+	}
+	for i in 1 ..< 256 {
+		counts[i] += counts[i - 1]
+	}
+	for i := length - 1; i >= 0; i -= 1 {
+		ch := int(source[i])
+		counts[ch] -= 1
+		suffix_array[counts[ch]] = i32(i)
+	}
+
+	rank[suffix_array[0]] = 0
+	classes := 1
+	for i in 1 ..< length {
+		if source[suffix_array[i]] != source[suffix_array[i - 1]] {
+			classes += 1
+		}
+		rank[suffix_array[i]] = i32(classes - 1)
+	}
+
+	if classes == 1 {
+		_ = memory.bytes_copy(destination[:length], source)
+		return 0, true
+	}
+
+	// Prefix-doubling cyclic rotation sort.
+	step := 1
+	for step < length && classes < length {
+		for i in 0 ..< length {
+			shifted := int(suffix_array[i]) - step
+			if shifted < 0 do shifted += length
+			scratch[i] = i32(shifted)
+		}
+
+		for i in 0 ..< classes {
+			counts[i] = 0
+		}
+		for i in 0 ..< length {
+			counts[rank[scratch[i]]] += 1
+		}
+		for i in 1 ..< classes {
+			counts[i] += counts[i - 1]
+		}
+		for i := length - 1; i >= 0; i -= 1 {
+			pos := scratch[i]
+			bucket := rank[pos]
+			counts[bucket] -= 1
+			suffix_array[counts[bucket]] = pos
+		}
+
+		scratch[suffix_array[0]] = 0
+		new_classes := 1
+		for i in 1 ..< length {
+			prev := int(suffix_array[i - 1])
+			curr := int(suffix_array[i])
+			prev_second := prev + step
+			if prev_second >= length do prev_second -= length
+			curr_second := curr + step
+			if curr_second >= length do curr_second -= length
+			if rank[prev] != rank[curr] || rank[prev_second] != rank[curr_second] {
+				new_classes += 1
+			}
+			scratch[curr] = i32(new_classes - 1)
+		}
+
+		for i in 0 ..< length {
+			rank[i] = scratch[i]
+		}
+		classes = new_classes
+		step <<= 1
+	}
+
+	orig_ptr := 0
+	for i in 0 ..< length {
+		start := int(suffix_array[i])
+		if start == 0 {
+			orig_ptr = i
+			destination[i] = source[length - 1]
+		} else {
+			destination[i] = source[start - 1]
+		}
+	}
+	return orig_ptr, true
+}
+
+// ============================================================================
+// Bzip2 Canonical Huffman Building (Length-Limited <= 17) and Decoding
+// ============================================================================
+
+@(private)
+BZIP2_MAX_ALPHA_SIZE :: 258
+@(private)
+BZIP2_MAX_CODE_LEN :: 20
+@(private)
+BZIP2_ENCODE_MAX_CODE_LEN :: 17
+@(private)
+BZIP2_MAX_GROUPS :: 6
+@(private)
+BZIP2_GROUP_SIZE :: 50
+@(private)
+BZIP2_MAX_SELECTORS :: 18002
+
+@(private)
+bzip2_build_code_lengths :: proc "contextless" (
+	lengths:    []u8,
+	freqs:      []u32,
+	alpha_size: int,
+	max_length: int,
+) {
+	// Standard Julian Seward length-limited Huffman builder (heap + iterative halving).
+	weight: [BZIP2_MAX_ALPHA_SIZE * 2 + 2]u32
+	parent: [BZIP2_MAX_ALPHA_SIZE * 2 + 2]i32
+	heap:   [BZIP2_MAX_ALPHA_SIZE + 2]i32
+
+	for i in 0 ..< alpha_size {
+		f := freqs[i]
+		if f == 0 do f = 1
+		weight[i + 1] = f << 8
+	}
+
+	for {
+		n_nodes := alpha_size
+		n_heap := 0
+		heap[0] = 0
+		weight[0] = 0
+		parent[0] = -2
+
+		for i in 1 ..= alpha_size {
+			parent[i] = -1
+			n_heap += 1
+			heap[n_heap] = i32(i)
+			zz := n_heap
+			tmp := heap[zz]
+			for weight[tmp] < weight[heap[zz >> 1]] {
+				heap[zz] = heap[zz >> 1]
+				zz >>= 1
+			}
+			heap[zz] = tmp
+		}
+
+		for n_heap > 1 {
+			// Pop minimum node n1.
+			n1 := heap[1]
+			heap[1] = heap[n_heap]
+			n_heap -= 1
+			zz := 1
+			tmp := heap[zz]
+			for {
+				yy := zz << 1
+				if yy > n_heap do break
+				if yy < n_heap && weight[heap[yy + 1]] < weight[heap[yy]] {
+					yy += 1
+				}
+				if weight[tmp] < weight[heap[yy]] do break
+				heap[zz] = heap[yy]
+				zz = yy
+			}
+			heap[zz] = tmp
+
+			// Pop second minimum node n2.
+			n2 := heap[1]
+			heap[1] = heap[n_heap]
+			n_heap -= 1
+			zz = 1
+			tmp = heap[zz]
+			for {
+				yy := zz << 1
+				if yy > n_heap do break
+				if yy < n_heap && weight[heap[yy + 1]] < weight[heap[yy]] {
+					yy += 1
+				}
+				if weight[tmp] < weight[heap[yy]] do break
+				heap[zz] = heap[yy]
+				zz = yy
+			}
+			heap[zz] = tmp
+
+			n_nodes += 1
+			parent[n1] = i32(n_nodes)
+			parent[n2] = i32(n_nodes)
+			d1 := weight[n1] & 0xFF
+			d2 := weight[n2] & 0xFF
+			depth := d1
+			if d2 > depth do depth = d2
+			weight[n_nodes] = ((weight[n1] & 0xFFFF_FF00) + (weight[n2] & 0xFFFF_FF00)) | (1 + depth)
+			parent[n_nodes] = -1
+
+			n_heap += 1
+			heap[n_heap] = i32(n_nodes)
+			zz = n_heap
+			tmp = heap[zz]
+			for weight[tmp] < weight[heap[zz >> 1]] {
+				heap[zz] = heap[zz >> 1]
+				zz >>= 1
+			}
+			heap[zz] = tmp
+		}
+
+		too_long := false
+		for i in 1 ..= alpha_size {
+			depth := 0
+			node := i32(i)
+			for parent[node] >= 0 {
+				node = parent[node]
+				depth += 1
+			}
+			lengths[i - 1] = u8(depth)
+			if depth > max_length {
+				too_long = true
+			}
+		}
+
+		if !too_long do break
+
+		for i in 1 ..= alpha_size {
+			scaled := (weight[i] >> 8) >> 1
+			weight[i] = (1 + scaled) << 8
+		}
+	}
+}
+
+@(private)
+bzip2_assign_codes :: proc "contextless" (
+	codes:      []u32,
+	lengths:    []u8,
+	alpha_size: int,
+	min_len:    int,
+	max_len:    int,
+) {
+	code: u32 = 0
+	for length in min_len ..= max_len {
+		for sym in 0 ..< alpha_size {
+			if int(lengths[sym]) == length {
+				codes[sym] = code
+				code += 1
+			}
+		}
+		code <<= 1
+	}
+}
+
+@(private)
+Bzip2_Decode_Table :: struct {
+	min_len:    int,
+	max_len:    int,
+	count:      [BZIP2_MAX_CODE_LEN + 1]u32,
+	first_code: [BZIP2_MAX_CODE_LEN + 1]u32,
+	first_perm: [BZIP2_MAX_CODE_LEN + 1]u16,
+	perm:       [BZIP2_MAX_ALPHA_SIZE]u16,
+}
+
+@(private)
+bzip2_build_decode_table :: proc "contextless" (
+	table:      ^Bzip2_Decode_Table,
+	lengths:    []u8,
+	alpha_size: int,
+) -> bool {
+	table^ = {}
+	min_len := BZIP2_MAX_CODE_LEN + 1
+	max_len := 0
+	for sym in 0 ..< alpha_size {
+		length := int(lengths[sym])
+		if length < 1 || length > BZIP2_MAX_CODE_LEN do return false
+		if length < min_len do min_len = length
+		if length > max_len do max_len = length
+		table.count[length] += 1
+	}
+	if max_len == 0 do return false
+	table.min_len = min_len
+	table.max_len = max_len
+
+	code: u32 = 0
+	perm_pos := 0
+	for length in 1 ..= max_len {
+		table.first_code[length] = code
+		table.first_perm[length] = u16(perm_pos)
+		for sym in 0 ..< alpha_size {
+			if int(lengths[sym]) == length {
+				table.perm[perm_pos] = u16(sym)
+				perm_pos += 1
+			}
+		}
+		code += table.count[length]
+		// Reject oversubscribed Huffman code lengths.
+		if code > (u32(1) << u32(length)) do return false
+		code <<= 1
+	}
+	return true
+}
+
+@(private)
+bzip2_decode_symbol :: proc "contextless" (
+	reader: ^Bzip2_Bit_Reader,
+	table:  ^Bzip2_Decode_Table,
+) -> (symbol: u16, ok: bool) {
+	length := table.min_len
+	vec, first_ok := bzip2_read_bits(reader, u32(length))
+	if !first_ok do return 0, false
+
+	for {
+		if length > table.max_len do return 0, false
+		cnt := table.count[length]
+		first := table.first_code[length]
+		if cnt > 0 && vec >= first && vec < first + cnt {
+			return table.perm[int(table.first_perm[length]) + int(vec - first)], true
+		}
+		bit, bit_ok := bzip2_read_bits(reader, 1)
+		if !bit_ok do return 0, false
+		vec = (vec << 1) | bit
+		length += 1
+	}
+}
+
+// ============================================================================
+// Bzip2 Stream Encoder
+// ============================================================================
+
+@(private)
+bzip2_encode_block :: proc(
+	bit_writer: ^Bzip2_Bit_Writer,
+	raw_block:  []u8,
+	allocator:  Allocator,
+	location:   Source_Place,
+) -> (block_crc: u32, error: compress.Error) {
+	block_crc = crc32(raw_block)
+
+	// 1. Initial RLE1 (runs >= 4 bytes emit 4 bytes + count_minus_4, max 255 per run).
+	// Worst-case expansion of RLE1 is 5/4x (every 4 identical bytes emits 5 bytes).
+	max_rle := len(raw_block) + (len(raw_block) / 4) + 8
+	rle_buffer, rle_err := memory.make_slice_non_zeroed(u8, max_rle, allocator, location)
+	if rle_err == .Mode_Not_Implemented {
+		rle_buffer, rle_err = memory.make_slice(u8, max_rle, allocator, location)
+	}
+	if rle_err != .None do return 0, .Out_Of_Memory
+	rle_freed := false
+	defer if !rle_freed do memory.free_slice(rle_buffer, allocator, location)
+
+	rle_len := 0
+	cursor := 0
+	for cursor < len(raw_block) {
+		ch := raw_block[cursor]
+		run := 1
+		for cursor + run < len(raw_block) && raw_block[cursor + run] == ch && run < 255 {
+			run += 1
+		}
+		if run >= 4 {
+			rle_buffer[rle_len] = ch
+			rle_buffer[rle_len + 1] = ch
+			rle_buffer[rle_len + 2] = ch
+			rle_buffer[rle_len + 3] = ch
+			rle_buffer[rle_len + 4] = u8(run - 4)
+			rle_len += 5
+		} else {
+			for _ in 0 ..< run {
+				rle_buffer[rle_len] = ch
+				rle_len += 1
+			}
+		}
+		cursor += run
+	}
+
+	// 2. Forward Burrows-Wheeler Transform.
+	bwt_buffer, bwt_err := memory.make_slice_non_zeroed(u8, rle_len, allocator, location)
+	if bwt_err == .Mode_Not_Implemented {
+		bwt_buffer, bwt_err = memory.make_slice(u8, rle_len, allocator, location)
+	}
+	if bwt_err != .None do return 0, .Out_Of_Memory
+	bwt_freed := false
+	defer if !bwt_freed do memory.free_slice(bwt_buffer, allocator, location)
+
+	orig_ptr, bwt_done := bzip2_bwt_forward(rle_buffer[:rle_len], bwt_buffer, allocator, location)
+	if !bwt_done do return 0, .Out_Of_Memory
+
+	memory.free_slice(rle_buffer, allocator, location)
+	rle_freed = true
+
+	// 3. Symbol map (in_use bitmap).
+	in_use: [256]bool
+	for i in 0 ..< rle_len {
+		in_use[bwt_buffer[i]] = true
+	}
+	unseq_to_seq: [256]u8
+	n_in_use := 0
+	for b in 0 ..< 256 {
+		if in_use[b] {
+			unseq_to_seq[b] = u8(n_in_use)
+			n_in_use += 1
+		}
+	}
+	alpha_size := n_in_use + 2
+	eob_symbol := u16(n_in_use + 1)
+
+	// 4. Move-To-Front + RUNA/RUNB zero-run encoding.
+	mtf_symbols, mtf_err := memory.make_slice_non_zeroed(u16, rle_len + 2, allocator, location)
+	if mtf_err == .Mode_Not_Implemented {
+		mtf_symbols, mtf_err = memory.make_slice(u16, rle_len + 2, allocator, location)
+	}
+	if mtf_err != .None do return 0, .Out_Of_Memory
+	defer memory.free_slice(mtf_symbols, allocator, location)
+	mtf_list: [256]u8
+	for i in 0 ..< n_in_use {
+		mtf_list[i] = u8(i)
+	}
+
+	mtf_freqs: [BZIP2_MAX_ALPHA_SIZE]u32
+	n_mtf := 0
+	zero_run := 0
+
+	for i in 0 ..< rle_len {
+		seq := unseq_to_seq[bwt_buffer[i]]
+		if mtf_list[0] == seq {
+			zero_run += 1
+		} else {
+			for zero_run > 0 {
+				if (zero_run & 1) == 1 {
+					mtf_symbols[n_mtf] = 0 // RUNA
+					mtf_freqs[0] += 1
+					zero_run = (zero_run - 1) >> 1
+				} else {
+					mtf_symbols[n_mtf] = 1 // RUNB
+					mtf_freqs[1] += 1
+					zero_run = (zero_run - 2) >> 1
+				}
+				n_mtf += 1
+			}
+			// Find seq in mtf_list and move to front.
+			pos := 1
+			for mtf_list[pos] != seq {
+				pos += 1
+			}
+			for shift := pos; shift > 0; shift -= 1 {
+				mtf_list[shift] = mtf_list[shift - 1]
+			}
+			mtf_list[0] = seq
+			sym := u16(pos + 1)
+			mtf_symbols[n_mtf] = sym
+			mtf_freqs[sym] += 1
+			n_mtf += 1
+		}
+	}
+	memory.free_slice(bwt_buffer, allocator, location)
+	bwt_freed = true
+
+	for zero_run > 0 {
+		if (zero_run & 1) == 1 {
+			mtf_symbols[n_mtf] = 0 // RUNA
+			mtf_freqs[0] += 1
+			zero_run = (zero_run - 1) >> 1
+		} else {
+			mtf_symbols[n_mtf] = 1 // RUNB
+			mtf_freqs[1] += 1
+			zero_run = (zero_run - 2) >> 1
+		}
+		n_mtf += 1
+	}
+	mtf_symbols[n_mtf] = eob_symbol
+	mtf_freqs[eob_symbol] += 1
+	n_mtf += 1
+
+	// 5. Choose 2..6 Huffman tables and optimize 50-symbol selector groups.
+	n_groups := 6
+	if n_mtf < 200 {
+		n_groups = 2
+	} else if n_mtf < 600 {
+		n_groups = 3
+	} else if n_mtf < 1200 {
+		n_groups = 4
+	} else if n_mtf < 2400 {
+		n_groups = 5
+	}
+
+	n_selectors := (n_mtf + BZIP2_GROUP_SIZE - 1) / BZIP2_GROUP_SIZE
+	if n_selectors > BZIP2_MAX_SELECTORS do return 0, .Invalid_Data
+
+	selectors, sel_err := memory.make_slice(u8, n_selectors, allocator, location)
+	if sel_err != .None do return 0, .Out_Of_Memory
+	defer memory.free_slice(selectors, allocator, location)
+
+	// Initial frequency partition across n_groups tables.
+	table_lengths: [BZIP2_MAX_GROUPS][BZIP2_MAX_ALPHA_SIZE]u8
+	rem_freq := n_mtf
+	gs := 0
+	for n_part := n_groups; n_part > 0; n_part -= 1 {
+		target_freq := rem_freq / n_part
+		ge := gs - 1
+		accum_freq := 0
+		for accum_freq < target_freq && ge < alpha_size - 1 {
+			ge += 1
+			accum_freq += int(mtf_freqs[ge])
+		}
+		if ge > gs && n_part != n_groups && n_part != 1 && ((n_groups - n_part) & 1) == 1 {
+			accum_freq -= int(mtf_freqs[ge])
+			ge -= 1
+		}
+		t_index := n_part - 1
+		for v in 0 ..< alpha_size {
+			if v >= gs && v <= ge {
+				table_lengths[t_index][v] = 0
+			} else {
+				table_lengths[t_index][v] = 15
+			}
+		}
+		gs = ge + 1
+		rem_freq -= accum_freq
+	}
+
+	// 4 Lloyd-style iterations refining selector assignment and per-table Huffman lengths.
+	group_freqs: [BZIP2_MAX_GROUPS][BZIP2_MAX_ALPHA_SIZE]u32
+	for _ in 0 ..< 4 {
+		for t in 0 ..< n_groups {
+			for v in 0 ..< alpha_size {
+				group_freqs[t][v] = 0
+			}
+		}
+		group_idx := 0
+		pos := 0
+		for pos < n_mtf {
+			end := pos + BZIP2_GROUP_SIZE
+			if end > n_mtf do end = n_mtf
+
+			best_table := 0
+			best_cost := u32(0xFFFF_FFFF)
+			for t in 0 ..< n_groups {
+				cost: u32 = 0
+				for k in pos ..< end {
+					cost += u32(table_lengths[t][mtf_symbols[k]])
+				}
+				if cost < best_cost {
+					best_cost = cost
+					best_table = t
+				}
+			}
+
+			selectors[group_idx] = u8(best_table)
+			for k in pos ..< end {
+				group_freqs[best_table][mtf_symbols[k]] += 1
+			}
+			group_idx += 1
+			pos = end
+		}
+
+		for t in 0 ..< n_groups {
+			bzip2_build_code_lengths(table_lengths[t][:], group_freqs[t][:], alpha_size, BZIP2_ENCODE_MAX_CODE_LEN)
+		}
+	}
+
+	// Assign canonical codes for all n_groups tables.
+	table_codes: [BZIP2_MAX_GROUPS][BZIP2_MAX_ALPHA_SIZE]u32
+	for t in 0 ..< n_groups {
+		min_len := BZIP2_MAX_CODE_LEN
+		max_len := 1
+		for v in 0 ..< alpha_size {
+			l := int(table_lengths[t][v])
+			if l < min_len do min_len = l
+			if l > max_len do max_len = l
+		}
+		bzip2_assign_codes(table_codes[t][:], table_lengths[t][:], alpha_size, min_len, max_len)
+	}
+
+	// 6. Emit Bzip2 block header, symbol map, selectors, Huffman tables, and symbols.
+	if !bzip2_write_bits(bit_writer, BLOCK_MAGIC_HIGH, 24) ||
+		!bzip2_write_bits(bit_writer, BLOCK_MAGIC_LOW, 24) ||
+		!bzip2_write_bits(bit_writer, block_crc, 32) ||
+		!bzip2_write_bits(bit_writer, 0, 1) || // randomized = 0
+		!bzip2_write_bits(bit_writer, u32(orig_ptr), 24) {
+		return 0, .Out_Of_Memory
+	}
+
+	// Emit 16-bit group bitmap + per-group 16-bit symbol bitmaps.
+	in_use_16: [16]bool
+	group_mask: u32 = 0
+	for g in 0 ..< 16 {
+		any_used := false
+		for j in 0 ..< 16 {
+			if in_use[g * 16 + j] {
+				any_used = true
+				break
+			}
+		}
+		in_use_16[g] = any_used
+		group_mask = (group_mask << 1) | (u32(1) if any_used else u32(0))
+	}
+	if !bzip2_write_bits(bit_writer, group_mask, 16) do return 0, .Out_Of_Memory
+	for g in 0 ..< 16 {
+		if !in_use_16[g] do continue
+		sym_mask: u32 = 0
+		for j in 0 ..< 16 {
+			sym_mask = (sym_mask << 1) | (u32(1) if in_use[g * 16 + j] else u32(0))
+		}
+		if !bzip2_write_bits(bit_writer, sym_mask, 16) do return 0, .Out_Of_Memory
+	}
+
+	// Emit n_groups (3 bits), n_selectors (15 bits), and MTF-unary selectors.
+	if !bzip2_write_bits(bit_writer, u32(n_groups), 3) ||
+		!bzip2_write_bits(bit_writer, u32(n_selectors), 15) {
+		return 0, .Out_Of_Memory
+	}
+	sel_mtf: [BZIP2_MAX_GROUPS]u8
+	for i in 0 ..< n_groups {
+		sel_mtf[i] = u8(i)
+	}
+	for i in 0 ..< n_selectors {
+		target := selectors[i]
+		mtf_pos := 0
+		for sel_mtf[mtf_pos] != target {
+			mtf_pos += 1
+		}
+		for shift := mtf_pos; shift > 0; shift -= 1 {
+			sel_mtf[shift] = sel_mtf[shift - 1]
+		}
+		sel_mtf[0] = target
+		for _ in 0 ..< mtf_pos {
+			if !bzip2_write_bits(bit_writer, 1, 1) do return 0, .Out_Of_Memory
+		}
+		if !bzip2_write_bits(bit_writer, 0, 1) do return 0, .Out_Of_Memory
+	}
+
+	// Emit delta-coded canonical Huffman code lengths for each table.
+	for t in 0 ..< n_groups {
+		curr := int(table_lengths[t][0])
+		if !bzip2_write_bits(bit_writer, u32(curr), 5) do return 0, .Out_Of_Memory
+		for v in 0 ..< alpha_size {
+			target := int(table_lengths[t][v])
+			for curr < target {
+				if !bzip2_write_bits(bit_writer, 2, 2) do return 0, .Out_Of_Memory // 10 = +1
+				curr += 1
+			}
+			for curr > target {
+				if !bzip2_write_bits(bit_writer, 3, 2) do return 0, .Out_Of_Memory // 11 = -1
+				curr -= 1
+			}
+			if !bzip2_write_bits(bit_writer, 0, 1) do return 0, .Out_Of_Memory // 0 = done
+		}
+	}
+
+	// Emit Huffman-coded MTF symbols in 50-symbol selector groups.
+	group_idx := 0
+	pos := 0
+	for pos < n_mtf {
+		end := pos + BZIP2_GROUP_SIZE
+		if end > n_mtf do end = n_mtf
+		table_id := int(selectors[group_idx])
+		for k in pos ..< end {
+			sym := mtf_symbols[k]
+			if !bzip2_write_bits(bit_writer, table_codes[table_id][sym], u32(table_lengths[table_id][sym])) {
+				return 0, .Out_Of_Memory
+			}
+		}
+		group_idx += 1
+		pos = end
+	}
+
+	return block_crc, .None
+}
+
+// Compresses `source` as a standard Bzip2 stream into newly allocated bytes using `allocator`.
+compress :: proc(
+	source:    []u8,
+	options:   Options = {},
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (compressed: []u8, error: compress.Error) {
+	if allocator.procedure == nil do return nil, .Invalid_Argument
+	level := options.block_size_level
+	if level == 0 do level = 1
+	if level < 1 || level > 9 do return nil, .Invalid_Argument
+
+	// Leave RLE1 headroom inside the 100k * level Bzip2 block limit.
+	max_block_raw := int(level) * 100_000 - 20_000
+	if max_block_raw < 10_000 do max_block_raw = 10_000
+
+	byte_writer := compress.Byte_Writer{allocator = allocator}
+	defer compress.writer_destroy(&byte_writer, location)
+
+	header := [4]u8{'B', 'Z', 'h', u8('0' + level)}
+	if !compress.writer_push_bytes(&byte_writer, header[:], location) {
+		return nil, .Out_Of_Memory
+	}
+
+	bit_writer := Bzip2_Bit_Writer{output = &byte_writer, location = location}
+	combined_crc: u32 = 0
+
+	offset := 0
+	for offset < len(source) {
+		chunk_len := len(source) - offset
+		if chunk_len > max_block_raw do chunk_len = max_block_raw
+		block_crc, block_err := bzip2_encode_block(&bit_writer, source[offset : offset + chunk_len], allocator, location)
+		if block_err != .None {
+			return nil, block_err
+		}
+		combined_crc = bzip2_combine_crc(combined_crc, block_crc)
+		offset += chunk_len
+	}
+
+	// Emit end-of-stream magic, combined stream CRC, and pad to byte boundary.
+	if !bzip2_write_bits(&bit_writer, EOS_MAGIC_HIGH, 24) ||
+		!bzip2_write_bits(&bit_writer, EOS_MAGIC_LOW, 24) ||
+		!bzip2_write_bits(&bit_writer, combined_crc, 32) ||
+		!bzip2_bit_writer_flush(&bit_writer) {
+		return nil, .Out_Of_Memory
+	}
+
+	out, fin_ok := compress.writer_finish(&byte_writer, location)
+	if !fin_ok do return nil, .Out_Of_Memory
+	return out, .None
+}
+
+// ============================================================================
+// Bzip2 Stream Decoder
+// ============================================================================
+
+@(private = "file")
+next_symbol :: proc "contextless" (
+	reader:       ^Bzip2_Bit_Reader,
+	tables:       ^[BZIP2_MAX_GROUPS]Bzip2_Decode_Table,
+	selectors:    []u8,
+	group_pos:    ^int,
+	group_no:     ^int,
+	active_table: ^int,
+) -> (sym: u16, ok: bool) {
+	if group_pos^ == 0 {
+		group_no^ += 1
+		if group_no^ >= len(selectors) do return 0, false
+		active_table^ = int(selectors[group_no^])
+		group_pos^ = BZIP2_GROUP_SIZE
+	}
+	group_pos^ -= 1
+	return bzip2_decode_symbol(reader, &tables[active_table^])
+}
+
+@(private = "file")
+emit_byte :: proc(
+	output:              ^compress.Byte_Writer,
+	crc_state:           ^u32,
+	value:               u8,
+	maximum_output_size: int,
+	location:            Source_Place,
+) -> compress.Error {
+	if maximum_output_size > 0 && output.length >= maximum_output_size do return .Output_Too_Small
+	if !compress.writer_push_byte(output, value, location) do return .Out_Of_Memory
+	state := crc_state^ ~ (u32(value) << 24)
+	for _ in 0 ..< 8 {
+		if (state & u32(0x8000_0000)) != 0 {
+			state = (state << 1) ~ CRC32_POLYNOMIAL
+		} else {
+			state <<= 1
+		}
+	}
+	crc_state^ = state
+	return .None
+}
+
+@(private)
+bzip2_decode_block :: proc(
+	reader:              ^Bzip2_Bit_Reader,
+	output:              ^compress.Byte_Writer,
+	max_block_bytes:     int,
+	maximum_output_size: int,
+	allocator:           Allocator,
+	location:            Source_Place,
+) -> (block_crc: u32, error: compress.Error) {
+	stored_crc, crc_ok := bzip2_read_bits(reader, 32)
+	if !crc_ok do return 0, .Truncated_Input
+	randomized, rand_ok := bzip2_read_bits(reader, 1)
+	if !rand_ok do return 0, .Truncated_Input
+	if randomized != 0 do return 0, .Unsupported_Format
+	orig_ptr_u32, orig_ok := bzip2_read_bits(reader, 24)
+	if !orig_ok do return 0, .Truncated_Input
+	orig_ptr := int(orig_ptr_u32)
+
+	// Decode symbol map.
+	group_mask, gm_ok := bzip2_read_bits(reader, 16)
+	if !gm_ok do return 0, .Truncated_Input
+	seq_to_unseq: [256]u8
+	n_in_use := 0
+	for g in 0 ..< 16 {
+		if (group_mask & (u32(1) << u32(15 - g))) != 0 {
+			sym_mask, sm_ok := bzip2_read_bits(reader, 16)
+			if !sm_ok do return 0, .Truncated_Input
+			for j in 0 ..< 16 {
+				if (sym_mask & (u32(1) << u32(15 - j))) != 0 {
+					seq_to_unseq[n_in_use] = u8(g * 16 + j)
+					n_in_use += 1
+				}
+			}
+		}
+	}
+	if n_in_use == 0 do return 0, .Invalid_Data
+	alpha_size := n_in_use + 2
+	eob_symbol := u16(n_in_use + 1)
+
+	n_groups_u32, ng_ok := bzip2_read_bits(reader, 3)
+	n_selectors_u32, ns_ok := bzip2_read_bits(reader, 15)
+	if !ng_ok || !ns_ok do return 0, .Truncated_Input
+	n_groups := int(n_groups_u32)
+	n_selectors := int(n_selectors_u32)
+	if n_groups < 2 || n_groups > BZIP2_MAX_GROUPS || n_selectors < 1 {
+		return 0, .Invalid_Data
+	}
+
+	selector_cap := n_selectors
+	if selector_cap > BZIP2_MAX_SELECTORS do selector_cap = BZIP2_MAX_SELECTORS
+	selectors, sel_err := memory.make_slice(u8, selector_cap, allocator, location)
+	if sel_err != .None do return 0, .Out_Of_Memory
+	selectors_freed := false
+	defer if !selectors_freed do memory.free_slice(selectors, allocator, location)
+
+	// Decode MTF-unary selectors (allowing harmless excess selectors clamped to BZIP2_MAX_SELECTORS).
+	sel_mtf: [BZIP2_MAX_GROUPS]u8
+	for i in 0 ..< n_groups {
+		sel_mtf[i] = u8(i)
+	}
+	for i in 0 ..< n_selectors {
+		mtf_pos := 0
+		for {
+			bit, bit_ok := bzip2_read_bits(reader, 1)
+			if !bit_ok do return 0, .Truncated_Input
+			if bit == 0 do break
+			mtf_pos += 1
+			if mtf_pos >= n_groups do return 0, .Invalid_Data
+		}
+		chosen := sel_mtf[mtf_pos]
+		for shift := mtf_pos; shift > 0; shift -= 1 {
+			sel_mtf[shift] = sel_mtf[shift - 1]
+		}
+		sel_mtf[0] = chosen
+		if i < selector_cap {
+			selectors[i] = chosen
+		}
+	}
+
+	// Decode canonical Huffman code lengths and build decode tables.
+	tables: [BZIP2_MAX_GROUPS]Bzip2_Decode_Table
+	lengths: [BZIP2_MAX_ALPHA_SIZE]u8
+	for t in 0 ..< n_groups {
+		curr_u32, c_ok := bzip2_read_bits(reader, 5)
+		if !c_ok do return 0, .Truncated_Input
+		curr := int(curr_u32)
+		for v in 0 ..< alpha_size {
+			for {
+				if curr < 1 || curr > BZIP2_MAX_CODE_LEN do return 0, .Invalid_Data
+				more_bit, m_ok := bzip2_read_bits(reader, 1)
+				if !m_ok do return 0, .Truncated_Input
+				if more_bit == 0 do break
+				dir_bit, d_ok := bzip2_read_bits(reader, 1)
+				if !d_ok do return 0, .Truncated_Input
+				if dir_bit == 0 {
+					curr += 1
+				} else {
+					curr -= 1
+				}
+			}
+			lengths[v] = u8(curr)
+		}
+		if !bzip2_build_decode_table(&tables[t], lengths[:], alpha_size) {
+			return 0, .Invalid_Data
+		}
+	}
+
+	// Decode Huffman symbols -> inverse RLE0 + inverse MTF into a growable BWT buffer.
+	bwt_writer := compress.Byte_Writer{allocator = allocator}
+	defer compress.writer_destroy(&bwt_writer, location)
+	mtf_list: [256]u8
+	for i in 0 ..< n_in_use {
+		mtf_list[i] = u8(i)
+	}
+
+	group_pos := 0
+	group_no := -1
+	active_table := 0
+
+	sym, sym_ok := next_symbol(reader, &tables, selectors, &group_pos, &group_no, &active_table)
+	if !sym_ok do return 0, .Truncated_Input
+
+	for sym != eob_symbol {
+		if sym == 0 || sym == 1 {
+			run_len := 0
+			power := 1
+			for sym == 0 || sym == 1 {
+				if power > max_block_bytes do return 0, .Invalid_Data
+				run_len += (int(sym) + 1) * power
+				if run_len > max_block_bytes || bwt_writer.length + run_len > max_block_bytes {
+					return 0, .Invalid_Data
+				}
+				power <<= 1
+				next_s, next_ok := next_symbol(reader, &tables, selectors, &group_pos, &group_no, &active_table)
+				if !next_ok do return 0, .Truncated_Input
+				sym = next_s
+			}
+			ch := seq_to_unseq[mtf_list[0]]
+			if !compress.writer_reserve(&bwt_writer, run_len, location) do return 0, .Out_Of_Memory
+			for _ in 0 ..< run_len {
+				bwt_writer.data[bwt_writer.length] = ch
+				bwt_writer.length += 1
+			}
+		} else {
+			if int(sym) > n_in_use do return 0, .Invalid_Data
+			mtf_idx := int(sym) - 1
+			seq := mtf_list[mtf_idx]
+			for shift := mtf_idx; shift > 0; shift -= 1 {
+				mtf_list[shift] = mtf_list[shift - 1]
+			}
+			mtf_list[0] = seq
+			if bwt_writer.length >= max_block_bytes do return 0, .Invalid_Data
+			if !compress.writer_push_byte(&bwt_writer, seq_to_unseq[seq], location) do return 0, .Out_Of_Memory
+			next_s, next_ok := next_symbol(reader, &tables, selectors, &group_pos, &group_no, &active_table)
+			if !next_ok do return 0, .Truncated_Input
+			sym = next_s
+		}
+	}
+
+	memory.free_slice(selectors, allocator, location)
+	selectors_freed = true
+
+	bwt_bytes := compress.writer_slice(&bwt_writer)
+	n := len(bwt_bytes)
+	if n == 0 || orig_ptr < 0 || orig_ptr >= n do return 0, .Invalid_Data
+
+	// O(N) LF-mapping inverse BWT.
+	cftab: [256]u32
+	for i in 0 ..< n {
+		cftab[bwt_bytes[i]] += 1
+	}
+	base: [256]u32
+	sum: u32 = 0
+	for c in 0 ..< 256 {
+		base[c] = sum
+		sum += cftab[c]
+	}
+
+	tt, tt_err := memory.make_slice_non_zeroed(u32, n, allocator, location)
+	if tt_err == .Mode_Not_Implemented {
+		tt, tt_err = memory.make_slice(u32, n, allocator, location)
+	}
+	if tt_err != .None do return 0, .Out_Of_Memory
+	defer memory.free_slice(tt, allocator, location)
+	for i in 0 ..< n {
+		ch := bwt_bytes[i]
+		tt[base[ch]] = u32(i)
+		base[ch] += 1
+	}
+
+	// Walk LF-mapping + decode inverse RLE1 + verify per-block CRC-32.
+	t_pos := tt[orig_ptr]
+	run_char := u8(0)
+	run_count := 0
+	crc_state := ~u32(0)
+
+	step := 0
+	for step < n {
+		ch := bwt_bytes[t_pos]
+		t_pos = tt[t_pos]
+		step += 1
+
+		if run_count == 4 {
+			extra := int(ch)
+			for _ in 0 ..< extra {
+				err := emit_byte(output, &crc_state, run_char, maximum_output_size, location)
+				if err != .None do return 0, err
+			}
+			run_count = 0
+		} else {
+			err := emit_byte(output, &crc_state, ch, maximum_output_size, location)
+			if err != .None do return 0, err
+			if run_count == 0 || ch != run_char {
+				run_char = ch
+				run_count = 1
+			} else {
+				run_count += 1
+			}
+		}
+	}
+
+	// A trailing run of 4 bytes without a following repeat byte is malformed.
+	if run_count == 4 do return 0, .Invalid_Data
+
+	actual_crc := ~crc_state
+	if actual_crc != stored_crc do return 0, .Invalid_Checksum
+	return actual_crc, .None
+}
+
+// Decompresses a standard Bzip2 stream into newly allocated bytes using `allocator`,
+// validating header, Huffman tables, per-block CRC-32, and combined stream CRC-32.
+decompress :: proc(
+	source:              []u8,
+	maximum_output_size: int = 0,
+	allocator:           Allocator = context.allocator,
+	location := #caller_location,
+) -> (decompressed: []u8, error: compress.Error) {
+	if allocator.procedure == nil || maximum_output_size < 0 do return nil, .Invalid_Argument
+	if len(source) < 14 do return nil, .Truncated_Input
+	if source[0] != 'B' || source[1] != 'Z' || source[2] != 'h' do return nil, .Invalid_Header
+	if source[3] < '1' || source[3] > '9' do return nil, .Invalid_Header
+
+	level := int(source[3] - '0')
+	max_block_bytes := level * 100_000
+
+	output_writer := compress.Byte_Writer{allocator = allocator}
+	defer compress.writer_destroy(&output_writer, location)
+
+	reader := Bzip2_Bit_Reader{source = source, byte_pos = 4}
+	combined_crc: u32 = 0
+
+	for {
+		magic_high, h_ok := bzip2_read_bits(&reader, 24)
+		magic_low, l_ok := bzip2_read_bits(&reader, 24)
+		if !h_ok || !l_ok {
+			return nil, .Truncated_Input
+		}
+
+		if magic_high == EOS_MAGIC_HIGH && magic_low == EOS_MAGIC_LOW {
+			stored_combined, sc_ok := bzip2_read_bits(&reader, 32)
+			if !sc_ok {
+				return nil, .Truncated_Input
+			}
+			if stored_combined != combined_crc {
+				return nil, .Invalid_Checksum
+			}
+			break
+		}
+
+		if magic_high != BLOCK_MAGIC_HIGH || magic_low != BLOCK_MAGIC_LOW {
+			return nil, .Invalid_Data
+		}
+
+		block_crc, block_err := bzip2_decode_block(&reader, &output_writer, max_block_bytes, maximum_output_size, allocator, location)
+		if block_err != .None {
+			return nil, block_err
+		}
+		combined_crc = bzip2_combine_crc(combined_crc, block_crc)
+	}
+
+	out, fin_ok := compress.writer_finish(&output_writer, location)
+	if !fin_ok do return nil, .Out_Of_Memory
+	return out, .None
+}

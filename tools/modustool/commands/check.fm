@@ -1406,8 +1406,9 @@ cmd_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		ok6 := run_check_library_imports(arena)
 		ok7 := run_check_facts(arena)
 		ok8 := run_check_sbom(arena)
+		ok9 := run_check_pins(arena)
 		total := os.monotonic_nanoseconds() - t0
-		if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 {
+		if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 {
 			out_fmt(arena, "modustool: all static checks passed in {}\n", format_duration_ms(arena, total))
 			return EXIT_OK
 		}
@@ -1430,8 +1431,10 @@ cmd_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_OK if run_check_facts(arena) else EXIT_FAILURE
 	case "sbom":
 		return EXIT_OK if run_check_sbom(arena, opts.out_path) else EXIT_FAILURE
+	case "pins":
+		return EXIT_OK if run_check_pins(arena) else EXIT_FAILURE
 	case:
-		err_fmt(arena, "modustool: unknown check `{}` (expected changelog, roadmap, source_paths, catalog, zero_odin, library_imports, facts, sbom, or static)\n", target)
+		err_fmt(arena, "modustool: unknown check `{}` (expected changelog, roadmap, source_paths, catalog, zero_odin, library_imports, facts, sbom, pins, or static)\n", target)
 		return EXIT_USAGE
 	}
 }

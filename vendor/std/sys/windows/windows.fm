@@ -1,0 +1,2160 @@
+#module windows
+
+// Windows x86-64 Win32 API bindings and Formula wrappers for standalone Windows
+// executables built with `std:binary/pe` and native Win32 applications. Raw DLL
+// imports, structures, and Win32 constants keep their canonical Windows names;
+// Formula wrapper procedures and parameters use complete English words.
+//
+// ```formula
+// #module example
+//
+// #import "std:sys/windows"
+//
+// main :: proc() -> int {
+// 	assert(windows.STD_OUTPUT_HANDLE == 0xFFFFFFF5)
+// 	assert(windows.PAGE_READWRITE == 0x04)
+// 	assert(windows.GMEM_FIXED == 0x0000)
+// 	assert(windows.GMEM_MOVEABLE == 0x0002)
+// 	assert(windows.GMEM_ZEROINIT == 0x0040)
+// 	assert(windows.CF_TEXT == 1)
+// 	assert(windows.CF_UNICODETEXT == 13)
+// 	assert(windows.MOVEFILE_REPLACE_EXISTING == 0x1)
+// 	assert(windows.MOVEFILE_WRITE_THROUGH == 0x8)
+// 	assert(size_of(windows.Find_Data_W) == 592)
+// 	assert(size_of(windows.Startup_Info_W) == 104)
+// 	assert(size_of(windows.Process_Information) == 24)
+// 	assert(size_of(windows.Security_Attributes) == 24)
+// 	assert(size_of(windows.System_Info) == 48)
+// 	assert(windows.WM_SIZE == 0x0005)
+// 	assert(windows.WM_DPICHANGED == 0x02E0)
+// 	assert(windows.VK_RETURN == 0x0D)
+// 	assert(size_of(windows.Rect) == 16)
+// 	assert(size_of(windows.Min_Max_Info) == 40)
+// 	return 0
+// }
+// ```
+
+// Opaque Windows kernel object handle (HANDLE).
+Handle :: rawptr
+
+// Win32 32-bit boolean value.
+BOOL           :: distinct b32
+// Win32 8-bit boolean value.
+BOOLEAN        :: distinct b8
+// Win32 unsigned 8-bit integer.
+BYTE           :: u8
+// Win32 unsigned 16-bit integer.
+WORD           :: u16
+// Win32 unsigned 32-bit integer.
+DWORD          :: u32
+// Win32 unsigned 64-bit integer.
+DWORDLONG      :: u64
+// Win32 unsigned 64-bit integer.
+QWORD          :: u64
+// Win32 unsigned 32-bit long integer.
+ULONG          :: u32
+// Win32 signed 32-bit long integer.
+LONG           :: i32
+// Win32 unsigned 32-bit integer.
+UINT           :: u32
+// Win32 signed 32-bit integer.
+INT            :: i32
+// C ABI signed 32-bit integer.
+c_int          :: i32
+// Win32 signed 16-bit integer.
+SHORT          :: i16
+// Win32 unsigned 16-bit integer.
+USHORT         :: u16
+// Win32 8-bit ANSI character.
+CHAR           :: u8
+// Win32 unsigned 8-bit character.
+UCHAR          :: u8
+// Win32 16-bit UTF-16 code unit.
+WCHAR          :: u16
+// Win32 32-bit floating-point number.
+FLOAT          :: f32
+// Win32 string or window class atom identifier.
+ATOM           :: WORD
+// Win32 unsigned 8-bit integer alias.
+UINT8          :: u8
+// Win32 unsigned 16-bit integer alias.
+UINT16         :: u16
+// Win32 unsigned 32-bit integer alias.
+UINT32         :: u32
+// Win32 unsigned 64-bit integer alias.
+UINT64         :: u64
+// Win32 signed 8-bit integer alias.
+INT8           :: i8
+// Win32 signed 16-bit integer alias.
+INT16          :: i16
+// Win32 signed 32-bit integer alias.
+INT32          :: i32
+// Win32 signed 64-bit integer alias.
+INT64          :: i64
+// Win32 unsigned 32-bit integer alias.
+ULONG32        :: u32
+// Win32 signed 32-bit integer alias.
+LONG32         :: i32
+// Win32 unsigned 64-bit integer alias.
+ULONG64        :: u64
+// Win32 signed 64-bit integer alias.
+LONG64         :: i64
+// Win32 unsigned 64-bit integer alias.
+DWORD64        :: u64
+// Win32 unsigned 64-bit integer alias.
+ULONGLONG      :: u64
+// Win32 signed 64-bit integer alias.
+LONGLONG       :: i64
+// Win32 signed 64-bit integer used for file offsets and performance counters.
+LARGE_INTEGER  :: distinct i64
+// Win32 unsigned 64-bit integer used for large sizes and offsets.
+ULARGE_INTEGER :: distinct u64
+// Win32 pointer-sized unsigned byte count.
+SIZE_T         :: uint
+// Pointer to a SIZE_T value.
+PSIZE_T        :: ^SIZE_T
+// Win32 pointer-sized unsigned integer.
+ULONG_PTR      :: uint
+// Win32 pointer-sized unsigned integer alias.
+DWORD_PTR      :: ULONG_PTR
+// Win32 pointer-sized signed integer.
+LONG_PTR       :: int
+// Win32 pointer-sized signed integer alias.
+INT_PTR        :: int
+// Win32 pointer-sized unsigned integer alias.
+UINT_PTR       :: uintptr
+// Win32 and COM status code where negative values indicate failure.
+HRESULT        :: distinct LONG
+// Win32 registry function return status code.
+LSTATUS        :: LONG
+// Windows NT kernel status code.
+NTSTATUS       :: LONG
+// Win32 32-bit RGB color value in 0x00BBGGRR format.
+COLORREF       :: DWORD
+// Win32 pointer-sized signed window message parameter.
+LPARAM         :: LONG_PTR
+// Win32 pointer-sized unsigned window message parameter.
+WPARAM         :: UINT_PTR
+// Win32 signed return value from a window procedure.
+LRESULT        :: LONG_PTR
+// Untyped Win32 pointer.
+PVOID          :: rawptr
+// Untyped Win32 pointer alias.
+LPVOID         :: rawptr
+// Untyped Win32 read-only pointer alias.
+LPCVOID        :: rawptr
+// Pointer to a Win32 security identifier.
+PSID           :: rawptr
+// Pointer to a constant NUL-terminated ANSI string.
+LPCSTR         :: cstring
+// Pointer to a constant NUL-terminated ANSI string alias.
+PCSTR          :: cstring
+// Pointer to a mutable NUL-terminated ANSI character buffer.
+LPSTR          :: [^]u8
+// Pointer to a NUL-terminated UTF-16 wide string.
+wstring        :: distinct [^]u16
+// Pointer to a constant NUL-terminated UTF-16 string.
+LPCWSTR        :: wstring
+// Pointer to a constant NUL-terminated UTF-16 string alias.
+PCWSTR         :: wstring
+// Pointer to a mutable NUL-terminated UTF-16 string.
+LPWSTR         :: wstring
+// Pointer to a mutable NUL-terminated UTF-16 string alias.
+PWSTR          :: wstring
+// Pointer to a BYTE value.
+PBYTE          :: ^BYTE
+// Pointer to a BYTE value alias.
+LPBYTE         :: ^BYTE
+// Pointer to a WORD value.
+PWORD          :: ^WORD
+// Pointer to a WORD value alias.
+LPWORD         :: ^WORD
+// Pointer to a DWORD value.
+PDWORD         :: ^DWORD
+// Pointer to a DWORD value alias.
+LPDWORD        :: ^DWORD
+// Pointer to a UINT value.
+PUINT          :: ^UINT
+// Pointer to an INT value.
+LPINT          :: ^INT
+// Pointer to a BOOL value.
+PBOOL          :: ^BOOL
+// Pointer to a BOOL value alias.
+LPBOOL         :: ^BOOL
+// Pointer to a LONG value.
+PLONG          :: ^LONG
+// Pointer to a LONG value alias.
+LPLONG         :: ^LONG
+// Win32 generic kernel object handle.
+HANDLE         :: rawptr
+// Pointer to a HANDLE value.
+PHANDLE        :: ^HANDLE
+// Pointer to a HANDLE value alias.
+LPHANDLE       :: ^HANDLE
+// Handle to a Win32 global memory object.
+HGLOBAL        :: HANDLE
+// Handle to a Win32 local memory object.
+HLOCAL         :: HANDLE
+// Handle to a loaded module or executable instance.
+HINSTANCE      :: HANDLE
+// Handle to a loaded DLL or executable module.
+HMODULE        :: HINSTANCE
+// Handle to a binary resource inside a module.
+HRSRC          :: HANDLE
+// Handle to a Win32 window.
+HWND           :: distinct HANDLE
+// Handle to a GDI device context.
+HDC            :: distinct HANDLE
+// Handle to a display monitor.
+HMONITOR       :: distinct HANDLE
+// Handle to a Win32 icon resource.
+HICON          :: distinct HANDLE
+// Handle to a Win32 cursor resource.
+HCURSOR        :: HICON
+// Handle to a GDI brush object.
+HBRUSH         :: distinct HANDLE
+// Handle to a Win32 menu.
+HMENU          :: distinct HANDLE
+// Handle to a GDI font object.
+HFONT          :: distinct HANDLE
+// Handle to a GDI bitmap object.
+HBITMAP        :: distinct HANDLE
+// Handle to a generic GDI drawing object.
+HGDIOBJ        :: distinct HANDLE
+// Handle to a GDI region object.
+HRGN           :: distinct HANDLE
+// Handle to a GDI color palette.
+HPALETTE       :: distinct HANDLE
+// Handle to a GDI pen object.
+HPEN           :: distinct HANDLE
+// Handle to a shell drag-and-drop structure.
+HDROP          :: distinct HANDLE
+// Handle to a common controls image list.
+HIMAGELIST     :: distinct HANDLE
+// Handle to an open Windows registry key.
+HKEY           :: distinct HANDLE
+// Handle to an active WinEvent hook.
+HWINEVENTHOOK  :: distinct HANDLE
+// Handle representing a thread or process DPI awareness context.
+DPI_AWARENESS_CONTEXT :: distinct HANDLE
+// Handle to a keyboard accelerator table.
+HACCEL         :: distinct HANDLE
+// Handle to a Windows message or input hook.
+HHOOK          :: distinct HANDLE
+// Handle to a Windows desktop object.
+HDESK          :: distinct HANDLE
+// Handle to a Windows window station object.
+HWINSTA        :: distinct HANDLE
+// Handle to a UxTheme visual style theme.
+HTHEME         :: distinct HANDLE
+// Handle to a WinINet session or request.
+HINTERNET      :: distinct HANDLE
+// Handle to a Winsock network socket.
+SOCKET         :: distinct uintptr
+// Win32 BOOL true constant.
+TRUE           :: BOOL(true)
+// Win32 BOOL false constant.
+FALSE          :: BOOL(false)
+
+// Win32 GUID / COM interface identifier (16 bytes).
+GUID :: struct {
+	Data1: DWORD,
+	Data2: WORD,
+	Data3: WORD,
+	Data4: [8]BYTE,
+}
+#assert(size_of(GUID) == 16)
+
+// COM interface identifier alias for GUID.
+IID              :: GUID
+// COM class identifier alias for GUID.
+CLSID            :: GUID
+// Universally unique identifier alias for GUID.
+UUID             :: GUID
+// Windows Known Folder identifier alias for GUID.
+KNOWNFOLDERID    :: GUID
+// Pointer to a GUID value.
+REFGUID          :: ^GUID
+// Pointer to a COM interface identifier GUID.
+REFIID           :: ^GUID
+// Pointer to a COM class identifier GUID.
+REFCLSID         :: ^GUID
+// Pointer to a Windows Known Folder identifier GUID.
+REFKNOWNFOLDERID :: ^GUID
+// Pointer to a GUID value.
+PGUID            :: ^GUID
+// Pointer to a GUID value alias.
+LPGUID           :: ^GUID
+// Pointer to a constant GUID value.
+LPCGUID          :: ^GUID
+
+// Win32 locally unique identifier (8 bytes).
+LUID :: struct {
+	LowPart:  DWORD,
+	HighPart: LONG,
+}
+#assert(size_of(LUID) == 8)
+// Pointer to a LUID structure.
+PLUID :: ^LUID
+
+// Canonical Win32 2D point alias for Point.
+POINT   :: Point
+// Pointer to a POINT structure.
+LPPOINT :: ^POINT
+// Canonical Win32 rectangle alias for Rect.
+RECT    :: Rect
+// Pointer to a RECT structure.
+LPRECT  :: ^RECT
+// Win32 width and height dimensions structure (8 bytes).
+SIZE :: struct {
+	cx: LONG,
+	cy: LONG,
+}
+#assert(size_of(SIZE) == 8)
+// Pointer to a SIZE structure.
+LPSIZE :: ^SIZE
+
+// Canonical Win32 SECURITY_ATTRIBUTES structure (24 bytes).
+SECURITY_ATTRIBUTES :: struct {
+	nLength:              DWORD,
+	lpSecurityDescriptor: LPVOID,
+	bInheritHandle:       BOOL,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(SECURITY_ATTRIBUTES) == 24)
+}
+
+// Base COM IUnknown interface.
+IUnknown :: struct {
+	using _iunknown_vtable: ^IUnknown_VTable,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(IUnknown) == 8)
+}
+
+// Virtual method table for the base COM IUnknown interface.
+IUnknown_VTable :: struct {
+	QueryInterface: proc "win64" (This: ^IUnknown, riid: REFIID, ppvObject: ^rawptr) -> HRESULT,
+	AddRef:         proc "win64" (This: ^IUnknown) -> ULONG,
+	Release:        proc "win64" (This: ^IUnknown) -> ULONG,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(IUnknown_VTable) == 24)
+}
+// Canonical Win32 alias for IUnknown_VTable.
+IUnknownVtbl :: IUnknown_VTable
+
+// Backing GUID value for the COM IUnknown interface identifier.
+IUnknown_UUID_Data := GUID{0x00000000, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
+// Pointer to the COM IUnknown interface identifier GUID.
+IUnknown_UUID: ^GUID
+
+@(init, private = "file")
+init_iunknown_uuid :: proc() {
+	IUnknown_UUID = &IUnknown_UUID_Data
+}
+
+// Pointer to a COM IUnknown interface.
+LPUNKNOWN :: ^IUnknown
+
+// Standard Win32 maximum path length in UTF-16 code units.
+MAX_PATH      :: 260
+// Extended Win32 maximum path length in UTF-16 code units.
+MAX_PATH_WIDE :: 32767
+
+// System default Windows ANSI code page identifier.
+CP_ACP  :: u32(0)
+// UTF-8 code page identifier for MultiByteToWideChar and WideCharToMultiByte.
+CP_UTF8 :: u32(65001)
+
+// Standard locale name buffer length in UTF-16 code units.
+LOCALE_NAME_MAX_LENGTH :: 85
+
+// Standard input device identifier for GetStdHandle.
+STD_INPUT_HANDLE  :: u32(0xFFFFFFF6) // -10
+// Standard output device identifier for GetStdHandle.
+STD_OUTPUT_HANDLE :: u32(0xFFFFFFF5) // -11
+// Standard error device identifier for GetStdHandle.
+STD_ERROR_HANDLE  :: u32(0xFFFFFFF4) // -12
+
+// Console input mode flag enabling Ctrl+C processing by the system.
+ENABLE_PROCESSED_INPUT             :: u32(0x0001)
+// Console input mode flag returning from ReadFile only after a carriage return.
+ENABLE_LINE_INPUT                  :: u32(0x0002)
+// Console input mode flag echoing read characters to the active screen buffer.
+ENABLE_ECHO_INPUT                  :: u32(0x0004)
+// Console input mode flag translating keyboard input into VT escape sequences.
+ENABLE_VIRTUAL_TERMINAL_INPUT      :: u32(0x0200)
+// Console mode flag enabling ANSI SGR escape processing on Windows terminals.
+ENABLE_VIRTUAL_TERMINAL_PROCESSING :: u32(0x0004)
+
+// Sentinel handle returned by CreateFileW on failure.
+INVALID_HANDLE_VALUE :: HANDLE(~uintptr(0))
+
+// Generic read access right for CreateFileW.
+GENERIC_READ          :: u32(0x80000000)
+// Generic write access right for CreateFileW.
+GENERIC_WRITE         :: u32(0x40000000)
+// Generic execute access right for CreateFileW.
+GENERIC_EXECUTE       :: u32(0x20000000)
+// Generic all access right for CreateFileW.
+GENERIC_ALL           :: u32(0x10000000)
+// Directory access right to list directory contents and read change notifications.
+FILE_LIST_DIRECTORY   :: u32(0x0001)
+// Directory access right to create a file in a directory.
+FILE_ADD_FILE         :: u32(0x0002)
+// File access right to read file attributes.
+FILE_READ_ATTRIBUTES  :: u32(0x0080)
+// File access right to write file attributes.
+FILE_WRITE_ATTRIBUTES :: u32(0x0100)
+
+// File sharing flag allowing subsequent read open operations.
+FILE_SHARE_READ   :: u32(0x00000001)
+// File sharing flag allowing subsequent write open operations.
+FILE_SHARE_WRITE  :: u32(0x00000002)
+// File sharing flag allowing subsequent delete or rename operations.
+FILE_SHARE_DELETE :: u32(0x00000004)
+
+// CreateFileW disposition that creates a new file and fails if it exists.
+CREATE_NEW        :: u32(1)
+// CreateFileW disposition that creates a new file or overwrites an existing one.
+CREATE_ALWAYS     :: u32(2)
+// CreateFileW disposition that opens an existing file and fails if missing.
+OPEN_EXISTING     :: u32(3)
+// CreateFileW disposition that opens an existing file or creates a new one.
+OPEN_ALWAYS       :: u32(4)
+// CreateFileW disposition that opens an existing file and truncates it to zero bytes.
+TRUNCATE_EXISTING :: u32(5)
+
+// Sentinel value returned by GetFileAttributesW on failure.
+INVALID_FILE_ATTRIBUTES      :: u32(0xFFFFFFFF)
+// File attribute marking a read-only file.
+FILE_ATTRIBUTE_READONLY      :: u32(0x00000001)
+// File attribute marking a hidden file or directory.
+FILE_ATTRIBUTE_HIDDEN        :: u32(0x00000002)
+// File attribute marking an operating system file.
+FILE_ATTRIBUTE_SYSTEM        :: u32(0x00000004)
+// File attribute identifying a directory.
+FILE_ATTRIBUTE_DIRECTORY     :: u32(0x00000010)
+// File attribute marking a file for backup or removal.
+FILE_ATTRIBUTE_ARCHIVE       :: u32(0x00000020)
+// File attribute for a file with no other attributes set.
+FILE_ATTRIBUTE_NORMAL        :: u32(0x00000080)
+// File attribute hinting temporary storage.
+FILE_ATTRIBUTE_TEMPORARY     :: u32(0x00000100)
+// File attribute identifying a reparse point or symbolic link.
+FILE_ATTRIBUTE_REPARSE_POINT :: u32(0x00000400)
+// CreateFileW flag that opens a reparse point without following it.
+FILE_FLAG_OPEN_REPARSE_POINT :: u32(0x00200000)
+// CreateFileW flag required to obtain a handle to a directory.
+FILE_FLAG_BACKUP_SEMANTICS   :: u32(0x02000000)
+// CreateFileW flag enabling asynchronous overlapped I/O.
+FILE_FLAG_OVERLAPPED         :: u32(0x40000000)
+
+// Reparse point tag for a volume mount point or directory junction.
+IO_REPARSE_TAG_MOUNT_POINT :: u32(0xA0000003)
+// Reparse point tag for a file or directory symbolic link.
+IO_REPARSE_TAG_SYMLINK     :: u32(0xA000000C)
+// CreateSymbolicLinkW flag indicating the link target is a directory.
+SYMBOLIC_LINK_FLAG_DIRECTORY :: u32(0x00000001)
+// CreateSymbolicLinkW flag allowing unprivileged symlink creation in Developer Mode.
+SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE :: u32(0x00000002)
+// DeviceIoControl control code that retrieves reparse point data for a handle.
+FSCTL_GET_REPARSE_POINT    :: u32(0x000900A8)
+
+// File type returned by GetFileType when the type is unknown or failed.
+FILE_TYPE_UNKNOWN :: u32(0x0000)
+// File type returned by GetFileType for a disk file.
+FILE_TYPE_DISK    :: u32(0x0001)
+// File type returned by GetFileType for a character device such as a console.
+FILE_TYPE_CHAR    :: u32(0x0002)
+// File type returned by GetFileType for a socket or named or anonymous pipe.
+FILE_TYPE_PIPE    :: u32(0x0003)
+
+// Change notification filter for file creation, deletion, or renaming.
+FILE_NOTIFY_CHANGE_FILE_NAME   :: u32(0x00000001)
+// Change notification filter for directory creation or deletion.
+FILE_NOTIFY_CHANGE_DIR_NAME    :: u32(0x00000002)
+// Change notification filter for file attribute changes.
+FILE_NOTIFY_CHANGE_ATTRIBUTES  :: u32(0x00000004)
+// Change notification filter for file size changes.
+FILE_NOTIFY_CHANGE_SIZE        :: u32(0x00000008)
+// Change notification filter for last write timestamp changes.
+FILE_NOTIFY_CHANGE_LAST_WRITE  :: u32(0x00000010)
+// Change notification filter for last access timestamp changes.
+FILE_NOTIFY_CHANGE_LAST_ACCESS :: u32(0x00000020)
+// Change notification filter for creation timestamp changes.
+FILE_NOTIFY_CHANGE_CREATION    :: u32(0x00000040)
+// Change notification filter for security descriptor changes.
+FILE_NOTIFY_CHANGE_SECURITY    :: u32(0x00000100)
+
+// Directory change notification action for a newly created file or directory.
+FILE_ACTION_ADDED            :: u32(0x00000001)
+// Directory change notification action for a deleted file or directory.
+FILE_ACTION_REMOVED          :: u32(0x00000002)
+// Directory change notification action for a modified file or directory.
+FILE_ACTION_MODIFIED         :: u32(0x00000003)
+// Directory change notification action reporting the previous name of a renamed entry.
+FILE_ACTION_RENAMED_OLD_NAME :: u32(0x00000004)
+// Directory change notification action reporting the new name of a renamed entry.
+FILE_ACTION_RENAMED_NEW_NAME :: u32(0x00000005)
+
+// LockFileEx flag returning immediately if the lock cannot be acquired.
+LOCKFILE_FAIL_IMMEDIATELY :: u32(0x00000001)
+// LockFileEx flag requesting an exclusive byte-range lock.
+LOCKFILE_EXCLUSIVE_LOCK   :: u32(0x00000002)
+
+// MoveFileExW flag replacing an existing destination file.
+MOVEFILE_REPLACE_EXISTING   :: u32(0x00000001)
+// MoveFileExW flag simulating a cross-volume move by copy and delete.
+MOVEFILE_COPY_ALLOWED       :: u32(0x00000002)
+// MoveFileExW flag deferring the move until the next system restart.
+MOVEFILE_DELAY_UNTIL_REBOOT :: u32(0x00000004)
+// MoveFileExW flag flushing the moved file to disk before returning.
+MOVEFILE_WRITE_THROUGH      :: u32(0x00000008)
+
+// Win32 error code indicating success.
+ERROR_SUCCESS             :: u32(0)
+// Win32 error code indicating an incorrect or unsupported function.
+ERROR_INVALID_FUNCTION    :: u32(1)
+// Win32 error code indicating the specified file was not found.
+ERROR_FILE_NOT_FOUND      :: u32(2)
+// Win32 error code indicating the specified path was not found.
+ERROR_PATH_NOT_FOUND      :: u32(3)
+// Win32 error code indicating access was denied.
+ERROR_ACCESS_DENIED       :: u32(5)
+// Win32 error code indicating an invalid handle.
+ERROR_INVALID_HANDLE      :: u32(6)
+// Win32 error code indicating insufficient memory resources.
+ERROR_NOT_ENOUGH_MEMORY   :: u32(8)
+// Win32 error code indicating insufficient storage to complete the operation.
+ERROR_OUTOFMEMORY         :: u32(14)
+// Win32 error code indicating no more matching files exist.
+ERROR_NO_MORE_FILES       :: u32(18)
+// Win32 error code indicating another process holds an incompatible share lock.
+ERROR_SHARING_VIOLATION   :: u32(32)
+// Win32 error code indicating end of file was reached.
+ERROR_HANDLE_EOF          :: u32(38)
+// Win32 error code indicating the file already exists.
+ERROR_FILE_EXISTS         :: u32(80)
+// Win32 error code indicating an invalid parameter value.
+ERROR_INVALID_PARAMETER   :: u32(87)
+// Win32 error code indicating a pipe has ended.
+ERROR_BROKEN_PIPE         :: u32(109)
+// Win32 error code indicating a file or object already exists.
+ERROR_ALREADY_EXISTS      :: u32(183)
+// Win32 error code indicating an environment variable was not found.
+ERROR_ENVVAR_NOT_FOUND    :: u32(203)
+// Win32 error code indicating a pipe is being closed with no data.
+ERROR_NO_DATA             :: u32(232)
+// Win32 error code indicating overlapped I/O is in progress.
+ERROR_IO_PENDING          :: u32(997)
+// Win32 error code indicating a required privilege is not held by the client.
+ERROR_PRIVILEGE_NOT_HELD  :: u32(1314)
+// Win32 error code indicating the file or directory is not a reparse point.
+ERROR_NOT_A_REPARSE_POINT :: u32(4390)
+
+// COM HRESULT indicating operation succeeded.
+S_OK           :: HRESULT(0x00000000)
+// COM HRESULT indicating operation succeeded with a false boolean result.
+S_FALSE        :: HRESULT(0x00000001)
+// COM HRESULT indicating the method is not implemented.
+E_NOTIMPL      :: HRESULT(-2147467263) // 0x80004001
+// COM HRESULT indicating the requested interface is not supported.
+E_NOINTERFACE  :: HRESULT(-2147467262) // 0x80004002
+// COM HRESULT indicating a null pointer argument.
+E_POINTER      :: HRESULT(-2147467261) // 0x80004003
+// COM HRESULT indicating the operation was aborted.
+E_ABORT        :: HRESULT(-2147467260) // 0x80004004
+// COM HRESULT indicating an unspecified failure.
+E_FAIL         :: HRESULT(-2147467259) // 0x80004005
+// COM HRESULT indicating access was denied.
+E_ACCESSDENIED :: HRESULT(-2147024891) // 0x80070005
+// COM HRESULT indicating memory allocation failed.
+E_OUTOFMEMORY  :: HRESULT(-2147024882) // 0x8007000E
+// COM HRESULT indicating one or more arguments are invalid.
+E_INVALIDARG   :: HRESULT(-2147024809) // 0x80070057
+
+// Handle flag allowing child processes to inherit the handle.
+HANDLE_FLAG_INHERIT     :: u32(0x00000001)
+// DuplicateHandle option closing the source handle after duplication.
+DUPLICATE_CLOSE_SOURCE  :: u32(0x00000001)
+// DuplicateHandle option preserving the access rights of the source handle.
+DUPLICATE_SAME_ACCESS   :: u32(0x00000002)
+
+// Startup info flag indicating wShowWindow contains valid show state data.
+STARTF_USESHOWWINDOW :: u32(0x00000001)
+// Startup info flag indicating standard I/O handles are supplied in startup info.
+STARTF_USESTDHANDLES :: u32(0x00000100)
+
+// CreateProcessW flag creating the primary thread in a suspended state.
+CREATE_SUSPENDED             :: u32(0x00000004)
+// CreateProcessW flag detaching the child process from the parent console.
+DETACHED_PROCESS             :: u32(0x00000008)
+// CreateProcessW flag allocating a new console for the child process.
+CREATE_NEW_CONSOLE           :: u32(0x00000010)
+// CreateProcessW flag making the child process the root of a new process group.
+CREATE_NEW_PROCESS_GROUP     :: u32(0x00000200)
+// CreateProcessW flag indicating the environment block uses UTF-16 characters.
+CREATE_UNICODE_ENVIRONMENT   :: u32(0x00000400)
+// CreateProcessW flag indicating an extended startup info structure is supplied.
+EXTENDED_STARTUPINFO_PRESENT :: u32(0x00080000)
+// CreateProcessW flag running a console process without a console window.
+CREATE_NO_WINDOW             :: u32(0x08000000)
+
+// Process access right allowing TerminateProcess.
+PROCESS_TERMINATE                 :: u32(0x0001)
+// Process access right allowing ReadProcessMemory.
+PROCESS_VM_READ                   :: u32(0x0010)
+// Process access right allowing full process information queries.
+PROCESS_QUERY_INFORMATION         :: u32(0x0400)
+// Process access right allowing limited process information queries.
+PROCESS_QUERY_LIMITED_INFORMATION :: u32(0x1000)
+// Standard access right allowing wait functions on a kernel object.
+SYNCHRONIZE                       :: u32(0x00100000)
+// Thread access right allowing SuspendThread and ResumeThread.
+THREAD_SUSPEND_RESUME             :: u32(0x0002)
+// Thread access right allowing GetThreadContext.
+THREAD_GET_CONTEXT                :: u32(0x0008)
+// Thread access right allowing limited thread information queries.
+THREAD_QUERY_LIMITED_INFORMATION  :: u32(0x0800)
+// Waitable timer access right granting all possible timer operations.
+TIMER_ALL_ACCESS                  :: u32(0x001F0003)
+// Access token right allowing GetTokenInformation queries.
+TOKEN_QUERY                       :: u32(0x0008)
+
+// ToolHelp32 flag including all system processes in the snapshot.
+TH32CS_SNAPPROCESS :: u32(0x00000002)
+// ToolHelp32 flag including all system threads in the snapshot.
+TH32CS_SNAPTHREAD  :: u32(0x00000004)
+// ToolHelp32 flag including all modules of the target process in the snapshot.
+TH32CS_SNAPMODULE  :: u32(0x00000008)
+
+// Exception code raised when a thread reads or writes an inaccessible virtual address.
+EXCEPTION_ACCESS_VIOLATION    :: u32(0xC0000005)
+// Exception code raised when a thread executes an invalid machine instruction.
+EXCEPTION_ILLEGAL_INSTRUCTION :: u32(0xC000001D)
+// Exception code raised when a thread divides an integer by zero.
+EXCEPTION_INT_DIVIDE_BY_ZERO  :: u32(0xC0000094)
+// Exception code raised when a thread exhausts its stack.
+EXCEPTION_STACK_OVERFLOW      :: u32(0xC00000FD)
+
+// Exception handler return value resuming execution at the faulting instruction.
+EXCEPTION_CONTINUE_EXECUTION :: i32(-1)
+// Exception handler return value continuing the search for another handler.
+EXCEPTION_CONTINUE_SEARCH    :: i32(0)
+// Exception handler return value transferring control to the exception handler.
+EXCEPTION_EXECUTE_HANDLER    :: i32(1)
+
+// Maximum number of kernel handles accepted by WaitForMultipleObjects.
+MAXIMUM_WAIT_OBJECTS :: 64
+// Wait return value indicating the first waited object became signaled.
+WAIT_OBJECT_0        :: u32(0)
+// Wait return value indicating the first waited mutex object was abandoned.
+WAIT_ABANDONED_0     :: u32(0x00000080)
+// Wait return value indicating the timeout elapsed without a signaled object.
+WAIT_TIMEOUT         :: u32(0x00000102)
+// Wait return value indicating the wait call failed.
+WAIT_FAILED          :: u32(0xFFFFFFFF)
+// Timeout sentinel specifying an indefinite wait duration.
+INFINITE             :: u32(0xFFFFFFFF)
+
+// SetFilePointerEx move method relative to the start of the file.
+FILE_BEGIN   :: u32(0)
+// SetFilePointerEx move method relative to the current file pointer.
+FILE_CURRENT :: u32(1)
+// SetFilePointerEx move method relative to the end of the file.
+FILE_END     :: u32(2)
+
+// VirtualAlloc allocation type committing backing memory pages.
+MEM_COMMIT   :: u32(0x00001000)
+// VirtualAlloc allocation type reserving virtual address space.
+MEM_RESERVE  :: u32(0x00002000)
+// VirtualFree operation type decommitting pages while keeping them reserved.
+MEM_DECOMMIT :: u32(0x00004000)
+// VirtualFree operation type releasing an entire reserved virtual region.
+MEM_RELEASE  :: u32(0x00008000)
+
+// Memory page protection disabling all access.
+PAGE_NOACCESS          :: u32(0x01)
+// Memory page protection allowing read-only access.
+PAGE_READONLY          :: u32(0x02)
+// Memory page protection allowing read and write access.
+PAGE_READWRITE         :: u32(0x04)
+// Memory page protection allowing execute-only access.
+PAGE_EXECUTE           :: u32(0x10)
+// Memory page protection allowing read and execute access.
+PAGE_EXECUTE_READ      :: u32(0x20)
+// Memory page protection allowing read, write, and execute access.
+PAGE_EXECUTE_READWRITE :: u32(0x40)
+// Memory page protection modifier raising a one-shot guard-page exception on access.
+PAGE_GUARD             :: u32(0x100)
+
+// MapViewOfFile access right granting read, write, and standard section access.
+FILE_MAP_ALL_ACCESS :: u32(0x000F001F)
+
+// GlobalAlloc flag allocating fixed memory and returning a direct pointer.
+GMEM_FIXED    :: u32(0x0000)
+// GlobalAlloc flag allocating moveable memory requiring GlobalLock.
+GMEM_MOVEABLE :: u32(0x0002)
+// GlobalAlloc flag zero-initializing the allocated memory block.
+GMEM_ZEROINIT :: u32(0x0040)
+
+// Win32 resource type identifier for an icon group resource.
+RT_GROUP_ICON :: uintptr(14)
+
+// Individual flag bits for LoadLibraryExW.
+Load_Library_Flag :: enum u32 {
+	DONT_RESOLVE_DLL_REFERENCES                = 0,  // 0x00000001
+	LOAD_LIBRARY_AS_DATAFILE                   = 1,  // 0x00000002
+	LOAD_WITH_ALTERED_SEARCH_PATH              = 3,  // 0x00000008
+	LOAD_IGNORE_CODE_AUTHZ_LEVEL               = 4,  // 0x00000010
+	LOAD_LIBRARY_AS_IMAGE_RESOURCE             = 5,  // 0x00000020
+	LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE         = 6,  // 0x00000040
+	LOAD_LIBRARY_REQUIRE_SIGNED_TARGET         = 7,  // 0x00000080
+	LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR           = 8,  // 0x00000100
+	LOAD_LIBRARY_SEARCH_APPLICATION_DIR        = 9,  // 0x00000200
+	LOAD_LIBRARY_SEARCH_USER_DIRS              = 10, // 0x00000400
+	LOAD_LIBRARY_SEARCH_SYSTEM32               = 11, // 0x00000800
+	LOAD_LIBRARY_SEARCH_DEFAULT_DIRS           = 12, // 0x00001000
+	LOAD_LIBRARY_SAFE_CURRENT_DIRS             = 13, // 0x00002000
+	LOAD_LIBRARY_SEARCH_SYSTEM32_NO_FORWARDER  = 14, // 0x00004000
+	LOAD_LIBRARY_OS_INTEGRITY_CONTINUITY       = 15, // 0x00008000
+}
+// Bit set of LoadLibraryExW flags.
+Load_Library_Flags :: bit_set[Load_Library_Flag; DWORD]
+// LoadLibraryExW flag restricting DLL search to the Windows System32 directory.
+LOAD_LIBRARY_SEARCH_SYSTEM32 :: Load_Library_Flags{.LOAD_LIBRARY_SEARCH_SYSTEM32}
+
+// Information levels for GetFileAttributesExW.
+GET_FILEEX_INFO_LEVELS :: enum i32 {
+	GetFileExInfoStandard = 0,
+	GetFileExMaxInfoLevel = 1,
+}
+// Standard file attribute information level constant for GetFileAttributesExW.
+GetFileExInfoStandard :: GET_FILEEX_INFO_LEVELS.GetFileExInfoStandard
+
+// Win32 thread entry callback signature passed to CreateThread.
+Thread_Start_Routine :: #type proc "win64" (parameter: rawptr) -> u32
+// Canonical Win32 alias for Thread_Start_Routine.
+LPTHREAD_START_ROUTINE :: Thread_Start_Routine
+
+// Vectored exception handler callback signature for AddVectoredExceptionHandler.
+PVECTORED_EXCEPTION_HANDLER  :: #type proc "win64" (ExceptionInfo: ^EXCEPTION_POINTERS) -> LONG
+// Unhandled exception filter callback signature for SetUnhandledExceptionFilter.
+LPTOP_LEVEL_EXCEPTION_FILTER :: #type proc "win64" (ExceptionInfo: ^EXCEPTION_POINTERS) -> LONG
+// Console control event callback signature for SetConsoleCtrlHandler.
+PHANDLER_ROUTINE             :: #type proc "win64" (CtrlType: DWORD) -> BOOL
+
+// Win32 FILETIME structure (8 bytes, 100-nanosecond intervals since 1601-01-01 UTC).
+FILETIME :: struct {
+	dwLowDateTime:  DWORD,
+	dwHighDateTime: DWORD,
+}
+#assert(size_of(FILETIME) == 8)
+
+// Win32 SYSTEMTIME structure (16 bytes).
+SYSTEMTIME :: struct {
+	wYear:         WORD,
+	wMonth:        WORD,
+	wDayOfWeek:    WORD,
+	wDay:          WORD,
+	wHour:         WORD,
+	wMinute:       WORD,
+	wSecond:       WORD,
+	wMilliseconds: WORD,
+}
+#assert(size_of(SYSTEMTIME) == 16)
+
+// Win32 TIME_ZONE_INFORMATION structure (172 bytes).
+TIME_ZONE_INFORMATION :: struct {
+	Bias:         LONG,
+	StandardName: [32]WCHAR,
+	StandardDate: SYSTEMTIME,
+	StandardBias: LONG,
+	DaylightName: [32]WCHAR,
+	DaylightDate: SYSTEMTIME,
+	DaylightBias: LONG,
+}
+#assert(size_of(TIME_ZONE_INFORMATION) == 172)
+
+// Win32 OVERLAPPED structure (32 bytes on x86-64).
+OVERLAPPED :: struct {
+	Internal:     ULONG_PTR,
+	InternalHigh: ULONG_PTR,
+	using _u: struct #raw_union {
+		using _offset: struct {
+			Offset:     DWORD,
+			OffsetHigh: DWORD,
+		},
+		Pointer: PVOID,
+	},
+	hEvent:       HANDLE,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(OVERLAPPED) == 32)
+	#assert(offset_of(OVERLAPPED, InternalHigh) == 8)
+	#assert(offset_of(OVERLAPPED, Offset) == 16)
+	#assert(offset_of(OVERLAPPED, OffsetHigh) == 20)
+	#assert(offset_of(OVERLAPPED, Pointer) == 16)
+	#assert(offset_of(OVERLAPPED, hEvent) == 24)
+}
+
+// Win32 FILE_NOTIFY_INFORMATION header populated by ReadDirectoryChangesW (12 bytes before FileName).
+FILE_NOTIFY_INFORMATION :: struct {
+	NextEntryOffset: DWORD,
+	Action:          DWORD,
+	FileNameLength:  DWORD,
+}
+#assert(size_of(FILE_NOTIFY_INFORMATION) == 12)
+#assert(offset_of(FILE_NOTIFY_INFORMATION, Action) == 4)
+#assert(offset_of(FILE_NOTIFY_INFORMATION, FileNameLength) == 8)
+
+// Win32 COORD structure (4 bytes).
+COORD :: struct {
+	X: SHORT,
+	Y: SHORT,
+}
+#assert(size_of(COORD) == 4)
+
+// Win32 SMALL_RECT structure (8 bytes): the corners of a rectangle of character cells.
+SMALL_RECT :: struct {
+	Left:   SHORT,
+	Top:    SHORT,
+	Right:  SHORT,
+	Bottom: SHORT,
+}
+#assert(size_of(SMALL_RECT) == 8)
+
+// Win32 CONSOLE_SCREEN_BUFFER_INFO structure (22 bytes) for GetConsoleScreenBufferInfo.
+CONSOLE_SCREEN_BUFFER_INFO :: struct {
+	dwSize:              COORD,
+	dwCursorPosition:    COORD,
+	wAttributes:         WORD,
+	srWindow:            SMALL_RECT,
+	dwMaximumWindowSize: COORD,
+}
+#assert(size_of(CONSOLE_SCREEN_BUFFER_INFO) == 22)
+
+// Win32 SECURITY_ATTRIBUTES structure (Formula-named alias for `CreatePipe`).
+Security_Attributes :: struct {
+	length:              u32,
+	security_descriptor: rawptr,
+	inherit_handle:      i32,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Security_Attributes) == 24)
+	#assert(offset_of(Security_Attributes, security_descriptor) == 8)
+	#assert(offset_of(Security_Attributes, inherit_handle) == 16)
+}
+
+// Win32 WIN32_FIND_DATAW structure (592 bytes).
+WIN32_FIND_DATAW :: struct {
+	dwFileAttributes:   DWORD,
+	ftCreationTime:     FILETIME,
+	ftLastAccessTime:   FILETIME,
+	ftLastWriteTime:    FILETIME,
+	nFileSizeHigh:      DWORD,
+	nFileSizeLow:       DWORD,
+	dwReserved0:        DWORD,
+	dwReserved1:        DWORD,
+	cFileName:          [MAX_PATH]WCHAR,
+	cAlternateFileName: [14]WCHAR,
+}
+#assert(size_of(WIN32_FIND_DATAW) == 592)
+#assert(offset_of(WIN32_FIND_DATAW, ftCreationTime) == 4)
+#assert(offset_of(WIN32_FIND_DATAW, nFileSizeHigh) == 28)
+#assert(offset_of(WIN32_FIND_DATAW, cFileName) == 44)
+#assert(offset_of(WIN32_FIND_DATAW, cAlternateFileName) == 564)
+
+// Formula-named WIN32_FIND_DATAW structure populated by `find_first_file` / `find_next_file`.
+Find_Data_W :: struct {
+	file_attributes:     u32,
+	creation_time_low:   u32,
+	creation_time_high:  u32,
+	last_access_low:     u32,
+	last_access_high:    u32,
+	last_write_low:      u32,
+	last_write_high:     u32,
+	file_size_high:      u32,
+	file_size_low:       u32,
+	reserved0:           u32,
+	reserved1:           u32,
+	file_name:           [260]u16,
+	alternate_file_name: [14]u16,
+}
+#assert(size_of(Find_Data_W) == 592)
+
+// Win32 WIN32_FILE_ATTRIBUTE_DATA structure (36 bytes).
+WIN32_FILE_ATTRIBUTE_DATA :: struct {
+	dwFileAttributes: DWORD,
+	ftCreationTime:   FILETIME,
+	ftLastAccessTime: FILETIME,
+	ftLastWriteTime:  FILETIME,
+	nFileSizeHigh:    DWORD,
+	nFileSizeLow:     DWORD,
+}
+#assert(size_of(WIN32_FILE_ATTRIBUTE_DATA) == 36)
+
+// Win32 BY_HANDLE_FILE_INFORMATION structure (52 bytes).
+BY_HANDLE_FILE_INFORMATION :: struct {
+	dwFileAttributes:     DWORD,
+	ftCreationTime:       FILETIME,
+	ftLastAccessTime:     FILETIME,
+	ftLastWriteTime:      FILETIME,
+	dwVolumeSerialNumber: DWORD,
+	nFileSizeHigh:        DWORD,
+	nFileSizeLow:         DWORD,
+	nNumberOfLinks:       DWORD,
+	nFileIndexHigh:       DWORD,
+	nFileIndexLow:        DWORD,
+}
+#assert(size_of(BY_HANDLE_FILE_INFORMATION) == 52)
+
+// Win32 FILE_BASIC_INFO structure (40 bytes): the times of a file in 100-ns units from 1601, and its attributes.
+FILE_BASIC_INFO :: struct {
+	CreationTime:   LARGE_INTEGER,
+	LastAccessTime: LARGE_INTEGER,
+	LastWriteTime:  LARGE_INTEGER,
+	ChangeTime:     LARGE_INTEGER,
+	FileAttributes: DWORD,
+}
+#assert(size_of(FILE_BASIC_INFO) == 40)
+
+// The class of `GetFileInformationByHandleEx` that fills a `FILE_BASIC_INFO`.
+FILE_BASIC_INFO_CLASS :: i32(0)
+
+// Win32 STARTUPINFOW structure (104 bytes on x86-64).
+STARTUPINFOW :: struct {
+	cb:              DWORD,
+	lpReserved:      LPWSTR,
+	lpDesktop:       LPWSTR,
+	lpTitle:         LPWSTR,
+	dwX:             DWORD,
+	dwY:             DWORD,
+	dwXSize:         DWORD,
+	dwYSize:         DWORD,
+	dwXCountChars:   DWORD,
+	dwYCountChars:   DWORD,
+	dwFillAttribute: DWORD,
+	dwFlags:         DWORD,
+	wShowWindow:     WORD,
+	cbReserved2:     WORD,
+	lpReserved2:     ^BYTE,
+	hStdInput:       HANDLE,
+	hStdOutput:      HANDLE,
+	hStdError:       HANDLE,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(STARTUPINFOW) == 104)
+	#assert(offset_of(STARTUPINFOW, lpReserved) == 8)
+	#assert(offset_of(STARTUPINFOW, dwX) == 32)
+	#assert(offset_of(STARTUPINFOW, dwFlags) == 60)
+	#assert(offset_of(STARTUPINFOW, wShowWindow) == 64)
+	#assert(offset_of(STARTUPINFOW, lpReserved2) == 72)
+	#assert(offset_of(STARTUPINFOW, hStdInput) == 80)
+	#assert(offset_of(STARTUPINFOW, hStdOutput) == 88)
+	#assert(offset_of(STARTUPINFOW, hStdError) == 96)
+}
+
+// Formula-named STARTUPINFOW structure passed to `process_create`.
+Startup_Info_W :: struct {
+	cb:             u32,
+	reserved:       [^]u16,
+	desktop:        [^]u16,
+	title:          [^]u16,
+	x:              u32,
+	y:              u32,
+	x_size:         u32,
+	y_size:         u32,
+	x_count_chars:  u32,
+	y_count_chars:  u32,
+	fill_attribute: u32,
+	flags:          u32,
+	show_window:    u16,
+	cb_reserved2:   u16,
+	lp_reserved2:   ^u8,
+	std_input:      Handle,
+	std_output:     Handle,
+	std_error:      Handle,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Startup_Info_W) == 104)
+}
+
+// Win32 PROCESS_INFORMATION structure (24 bytes on x86-64).
+PROCESS_INFORMATION :: struct {
+	hProcess:    HANDLE,
+	hThread:     HANDLE,
+	dwProcessId: DWORD,
+	dwThreadId:  DWORD,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(PROCESS_INFORMATION) == 24)
+}
+
+// Formula-named PROCESS_INFORMATION structure populated by `process_create`.
+Process_Information :: struct {
+	process_handle: Handle,
+	thread_handle:  Handle,
+	process_id:     u32,
+	thread_id:      u32,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Process_Information) == 24)
+}
+
+// Win32 SYSTEM_INFO structure populated by `GetSystemInfo` (48 bytes on x86-64).
+System_Info :: struct {
+	oem_id:                      u32,
+	page_size:                   u32,
+	minimum_application_address: rawptr,
+	maximum_application_address: rawptr,
+	active_processor_mask:       uintptr,
+	number_of_processors:        u32,
+	processor_type:              u32,
+	allocation_granularity:      u32,
+	processor_level:             u16,
+	processor_revision:          u16,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(System_Info) == 48)
+	#assert(offset_of(System_Info, number_of_processors) == 32)
+}
+// Canonical Win32 alias for System_Info.
+SYSTEM_INFO :: System_Info
+
+// Win32 MEMORY_BASIC_INFORMATION structure (48 bytes on x86-64).
+MEMORY_BASIC_INFORMATION :: struct {
+	BaseAddress:       PVOID,
+	AllocationBase:    PVOID,
+	AllocationProtect: DWORD,
+	PartitionId:       WORD,
+	RegionSize:        SIZE_T,
+	State:             DWORD,
+	Protect:           DWORD,
+	Type:              DWORD,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(MEMORY_BASIC_INFORMATION) == 48)
+	#assert(offset_of(MEMORY_BASIC_INFORMATION, AllocationBase) == 8)
+	#assert(offset_of(MEMORY_BASIC_INFORMATION, AllocationProtect) == 16)
+	#assert(offset_of(MEMORY_BASIC_INFORMATION, RegionSize) == 24)
+	#assert(offset_of(MEMORY_BASIC_INFORMATION, State) == 32)
+	#assert(offset_of(MEMORY_BASIC_INFORMATION, Protect) == 36)
+	#assert(offset_of(MEMORY_BASIC_INFORMATION, Type) == 40)
+}
+
+// Maximum number of parameters stored in an EXCEPTION_RECORD.
+EXCEPTION_MAXIMUM_PARAMETERS :: 15
+// Win32 EXCEPTION_RECORD structure describing a hardware or software exception (152 bytes).
+EXCEPTION_RECORD :: struct {
+	ExceptionCode:        DWORD,
+	ExceptionFlags:       DWORD,
+	ExceptionRecord:      ^EXCEPTION_RECORD,
+	ExceptionAddress:     PVOID,
+	NumberParameters:     DWORD,
+	ExceptionInformation: [EXCEPTION_MAXIMUM_PARAMETERS]ULONG_PTR,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(EXCEPTION_RECORD) == 152)
+	#assert(offset_of(EXCEPTION_RECORD, ExceptionRecord) == 8)
+	#assert(offset_of(EXCEPTION_RECORD, ExceptionAddress) == 16)
+	#assert(offset_of(EXCEPTION_RECORD, NumberParameters) == 24)
+	#assert(offset_of(EXCEPTION_RECORD, ExceptionInformation) == 32)
+}
+
+// Win32 EXCEPTION_POINTERS structure (16 bytes on x86-64).
+EXCEPTION_POINTERS :: struct {
+	ExceptionRecord: ^EXCEPTION_RECORD,
+	ContextRecord:   ^CONTEXT,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(EXCEPTION_POINTERS) == 16)
+}
+
+// Win32 128-bit register value for x86-64 CONTEXT.
+M128A :: struct {
+	Low:  ULONGLONG,
+	High: LONGLONG,
+}
+#assert(size_of(M128A) == 16)
+
+// Win32 x86-64 processor CONTEXT structure (1232 bytes, 16-byte aligned).
+CONTEXT :: struct #align(16) {
+	P1Home:               DWORD64,
+	P2Home:               DWORD64,
+	P3Home:               DWORD64,
+	P4Home:               DWORD64,
+	P5Home:               DWORD64,
+	P6Home:               DWORD64,
+	ContextFlags:         DWORD,
+	MxCsr:                DWORD,
+	SegCs:                WORD,
+	SegDs:                WORD,
+	SegEs:                WORD,
+	SegFs:                WORD,
+	SegGs:                WORD,
+	SegSs:                WORD,
+	EFlags:               DWORD,
+	Dr0:                  DWORD64,
+	Dr1:                  DWORD64,
+	Dr2:                  DWORD64,
+	Dr3:                  DWORD64,
+	Dr6:                  DWORD64,
+	Dr7:                  DWORD64,
+	Rax:                  DWORD64,
+	Rcx:                  DWORD64,
+	Rdx:                  DWORD64,
+	Rbx:                  DWORD64,
+	Rsp:                  DWORD64,
+	Rbp:                  DWORD64,
+	Rsi:                  DWORD64,
+	Rdi:                  DWORD64,
+	R8:                   DWORD64,
+	R9:                   DWORD64,
+	R10:                  DWORD64,
+	R11:                  DWORD64,
+	R12:                  DWORD64,
+	R13:                  DWORD64,
+	R14:                  DWORD64,
+	R15:                  DWORD64,
+	Rip:                  DWORD64,
+	FltSave:              [32]M128A,
+	VectorRegister:       [26]M128A,
+	VectorControl:        DWORD64,
+	DebugControl:         DWORD64,
+	LastBranchToRip:      DWORD64,
+	LastBranchFromRip:    DWORD64,
+	LastExceptionToRip:   DWORD64,
+	LastExceptionFromRip: DWORD64,
+}
+#assert(size_of(CONTEXT) == 1232)
+#assert(offset_of(CONTEXT, ContextFlags) == 48)
+#assert(offset_of(CONTEXT, Rax) == 120)
+#assert(offset_of(CONTEXT, Rsp) == 152)
+#assert(offset_of(CONTEXT, Rip) == 248)
+#assert(offset_of(CONTEXT, FltSave) == 256)
+#assert(offset_of(CONTEXT, VectorRegister) == 768)
+
+// Win32 PE DOS header structure at the start of an image (64 bytes).
+IMAGE_DOS_HEADER :: struct {
+	e_magic:    WORD,
+	e_cblp:     WORD,
+	e_cp:       WORD,
+	e_crlc:     WORD,
+	e_cparhdr:  WORD,
+	e_minalloc: WORD,
+	e_maxalloc: WORD,
+	e_ss:       WORD,
+	e_sp:       WORD,
+	e_csum:     WORD,
+	e_ip:       WORD,
+	e_cs:       WORD,
+	e_lfarlc:   WORD,
+	e_ovno:     WORD,
+	e_res:      [4]WORD,
+	e_oemid:    WORD,
+	e_oeminfo:  WORD,
+	e_res2:     [10]WORD,
+	e_lfanew:   LONG,
+}
+#assert(size_of(IMAGE_DOS_HEADER) == 64)
+#assert(offset_of(IMAGE_DOS_HEADER, e_lfanew) == 60)
+
+// Win32 COFF file header structure inside a PE image (20 bytes).
+IMAGE_FILE_HEADER :: struct {
+	Machine:              WORD,
+	NumberOfSections:     WORD,
+	TimeDateStamp:        DWORD,
+	PointerToSymbolTable: DWORD,
+	NumberOfSymbols:      DWORD,
+	SizeOfOptionalHeader: WORD,
+	Characteristics:      WORD,
+}
+#assert(size_of(IMAGE_FILE_HEADER) == 20)
+
+// Win32 PE data directory virtual address and size entry (8 bytes).
+IMAGE_DATA_DIRECTORY :: struct {
+	VirtualAddress: DWORD,
+	Size:           DWORD,
+}
+#assert(size_of(IMAGE_DATA_DIRECTORY) == 8)
+
+// Number of data directory entries in a PE optional header.
+IMAGE_NUMBEROF_DIRECTORY_ENTRIES :: 16
+// Data directory index for the PE import table.
+IMAGE_DIRECTORY_ENTRY_IMPORT     :: 1
+
+// Win32 PE32+ optional header structure for 64-bit images (240 bytes).
+IMAGE_OPTIONAL_HEADER64 :: struct {
+	Magic:                       WORD,
+	MajorLinkerVersion:          BYTE,
+	MinorLinkerVersion:          BYTE,
+	SizeOfCode:                  DWORD,
+	SizeOfInitializedData:       DWORD,
+	SizeOfUninitializedData:     DWORD,
+	AddressOfEntryPoint:         DWORD,
+	BaseOfCode:                  DWORD,
+	ImageBase:                   ULONGLONG,
+	SectionAlignment:            DWORD,
+	FileAlignment:               DWORD,
+	MajorOperatingSystemVersion: WORD,
+	MinorOperatingSystemVersion: WORD,
+	MajorImageVersion:           WORD,
+	MinorImageVersion:           WORD,
+	MajorSubsystemVersion:       WORD,
+	MinorSubsystemVersion:       WORD,
+	Win32VersionValue:           DWORD,
+	SizeOfImage:                 DWORD,
+	SizeOfHeaders:               DWORD,
+	CheckSum:                    DWORD,
+	Subsystem:                   WORD,
+	DllCharacteristics:          WORD,
+	SizeOfStackReserve:          ULONGLONG,
+	SizeOfStackCommit:           ULONGLONG,
+	SizeOfHeapReserve:           ULONGLONG,
+	SizeOfHeapCommit:            ULONGLONG,
+	LoaderFlags:                 DWORD,
+	NumberOfRvaAndSizes:         DWORD,
+	using _u: struct #raw_union {
+		DataDirectory: [IMAGE_NUMBEROF_DIRECTORY_ENTRIES]IMAGE_DATA_DIRECTORY,
+		using _dirs: struct {
+			ExportTable:           IMAGE_DATA_DIRECTORY,
+			ImportTable:           IMAGE_DATA_DIRECTORY,
+			ResourceTable:         IMAGE_DATA_DIRECTORY,
+			ExceptionTable:        IMAGE_DATA_DIRECTORY,
+			CertificateTable:      IMAGE_DATA_DIRECTORY,
+			BaseRelocationTable:   IMAGE_DATA_DIRECTORY,
+			Debug:                 IMAGE_DATA_DIRECTORY,
+			Architecture:          IMAGE_DATA_DIRECTORY,
+			GlobalPtr:             IMAGE_DATA_DIRECTORY,
+			TLSTable:              IMAGE_DATA_DIRECTORY,
+			LoadConfigTable:       IMAGE_DATA_DIRECTORY,
+			BoundImport:           IMAGE_DATA_DIRECTORY,
+			IAT:                   IMAGE_DATA_DIRECTORY,
+			DelayImportDescriptor: IMAGE_DATA_DIRECTORY,
+			CLRRuntimeHeader:      IMAGE_DATA_DIRECTORY,
+			ReservedTable:         IMAGE_DATA_DIRECTORY,
+		},
+	},
+}
+#assert(size_of(IMAGE_OPTIONAL_HEADER64) == 240)
+
+// Win32 PE32+ NT headers combining signature, file header, and optional header (264 bytes).
+IMAGE_NT_HEADERS64 :: struct {
+	Signature:      DWORD,
+	FileHeader:     IMAGE_FILE_HEADER,
+	OptionalHeader: IMAGE_OPTIONAL_HEADER64,
+}
+#assert(size_of(IMAGE_NT_HEADERS64) == 264)
+
+// ToolHelp32 process entry populated by Process32FirstW and Process32NextW (568 bytes).
+PROCESSENTRY32W :: struct {
+	dwSize:              DWORD,
+	cntUsage:            DWORD,
+	th32ProcessID:       DWORD,
+	th32DefaultHeapID:   ULONG_PTR,
+	th32ModuleID:        DWORD,
+	cntThreads:          DWORD,
+	th32ParentProcessID: DWORD,
+	pcPriClassBase:      LONG,
+	dwFlags:             DWORD,
+	szExeFile:           [MAX_PATH]WCHAR,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(PROCESSENTRY32W) == 568)
+	#assert(offset_of(PROCESSENTRY32W, th32DefaultHeapID) == 16)
+	#assert(offset_of(PROCESSENTRY32W, th32ModuleID) == 24)
+	#assert(offset_of(PROCESSENTRY32W, th32ParentProcessID) == 32)
+	#assert(offset_of(PROCESSENTRY32W, szExeFile) == 44)
+}
+
+// ToolHelp32 thread entry populated by Thread32First and Thread32Next (28 bytes).
+THREADENTRY32 :: struct {
+	dwSize:             DWORD,
+	cntUsage:           DWORD,
+	th32ThreadID:       DWORD,
+	th32OwnerProcessID: DWORD,
+	tpBasePri:          LONG,
+	tpDeltaPri:         LONG,
+	dwFlags:            DWORD,
+}
+#assert(size_of(THREADENTRY32) == 28)
+
+// Win32 slim reader/writer lock storage (zero-initialized is valid and unlocked).
+SRW_Lock :: struct {
+	pointer: rawptr,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(SRW_Lock) == 8)
+}
+// Canonical Win32 alias for SRW_Lock.
+SRWLOCK :: SRW_Lock
+
+// Win32 condition variable storage (zero-initialized is valid).
+Condition_Variable :: struct {
+	pointer: rawptr,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Condition_Variable) == 8)
+}
+// Canonical Win32 alias for Condition_Variable.
+CONDITION_VARIABLE :: Condition_Variable
+
+// The procedures that the DLLs of Windows export, one list for each DLL in `exports/<dll>.txt`: one name on each line in
+// byte order, followed by the first Windows that exports it when the floor does not:
+// `SetProcessDefaultCpuSetMasks 10.0.20348`. The lists hold the names after `__imp_` in the import libraries of mingw-w64 14.0.0 (the documented
+// API) that the DLLs of the runner of CI export. The version of a name is the first reference of
+// `EXPORT_LIST_REFERENCES` from which each later one exports it (src/md/features/windows_availability.md).
+// `formulatool windows-exports` writes them from import libraries and DLLs, and the Windows job of CI checks each one against the DLL of its runner
+// (`formulatool windows-exports --check`). The loader of Windows refuses a program that imports from a DLL a name that it
+// does not export (0xC0000139, STATUS_ENTRYPOINT_NOT_FOUND), where Wine gives the name a stub that traps only when it
+// is called; so the writer of `formula build --target windows` checks each import against the list of its DLL
+// (`dll_exports`).
+@(private = "file")
+EXPORTS_ADVAPI32 :: string(#load("exports/advapi32.txt"))
+@(private = "file")
+EXPORTS_COMCTL32 :: string(#load("exports/comctl32.txt"))
+@(private = "file")
+EXPORTS_COMDLG32 :: string(#load("exports/comdlg32.txt"))
+@(private = "file")
+EXPORTS_DBGHELP :: string(#load("exports/dbghelp.txt"))
+@(private = "file")
+EXPORTS_DWMAPI :: string(#load("exports/dwmapi.txt"))
+@(private = "file")
+EXPORTS_GDI32 :: string(#load("exports/gdi32.txt"))
+@(private = "file")
+EXPORTS_KERNEL32 :: string(#load("exports/kernel32.txt"))
+@(private = "file")
+EXPORTS_NTDLL :: string(#load("exports/ntdll.txt"))
+@(private = "file")
+EXPORTS_OLE32 :: string(#load("exports/ole32.txt"))
+@(private = "file")
+EXPORTS_PSAPI :: string(#load("exports/psapi.txt"))
+@(private = "file")
+EXPORTS_SHCORE :: string(#load("exports/shcore.txt"))
+@(private = "file")
+EXPORTS_SHELL32 :: string(#load("exports/shell32.txt"))
+@(private = "file")
+EXPORTS_SHLWAPI :: string(#load("exports/shlwapi.txt"))
+@(private = "file")
+EXPORTS_USER32 :: string(#load("exports/user32.txt"))
+@(private = "file")
+EXPORTS_VERSION :: string(#load("exports/version.txt"))
+@(private = "file")
+EXPORTS_WINMM :: string(#load("exports/winmm.txt"))
+@(private = "file")
+EXPORTS_WS2_32 :: string(#load("exports/ws2_32.txt"))
+
+// The releases of Windows, as `target.Os_Version` encodes a version: major << 48 | minor << 32 | build, with the build
+// numbers of Microsoft, so `#if target.OS_MINIMUM >= windows.WINDOWS_11_21H2` compares them
+// (src/md/features/windows_availability.md). They are untyped: the compilers of the seed and older compilers compile
+// this module (src/codegen/pe.fm imports it), and their `base:target` has no `Os_Version`.
+WINDOWS_10_1809     :: 10 << 48 | 17763 // Windows 10 1809, LTSC 2019, Windows Server 2019
+WINDOWS_10_1903     :: 10 << 48 | 18362 // Windows 10 1903
+WINDOWS_10_1909     :: 10 << 48 | 18363 // Windows 10 1909
+WINDOWS_10_2004     :: 10 << 48 | 19041 // Windows 10 2004
+WINDOWS_10_20H2     :: 10 << 48 | 19042 // Windows 10 20H2
+WINDOWS_10_21H1     :: 10 << 48 | 19043 // Windows 10 21H1
+WINDOWS_10_21H2     :: 10 << 48 | 19044 // Windows 10 21H2, LTSC 2021
+WINDOWS_10_22H2     :: 10 << 48 | 19045 // Windows 10 22H2
+WINDOWS_SERVER_2022 :: 10 << 48 | 20348 // Windows Server 2022
+WINDOWS_11_21H2     :: 10 << 48 | 22000 // Windows 11 21H2
+WINDOWS_11_22H2     :: 10 << 48 | 22621 // Windows 11 22H2
+WINDOWS_11_23H2     :: 10 << 48 | 22631 // Windows 11 23H2
+WINDOWS_11_24H2     :: 10 << 48 | 26100 // Windows 11 24H2, Windows Server 2025
+
+// The oldest Windows that formula supports, the default and the lowest value of `--os-minimum`: the oldest Windows 10
+// in support of Microsoft on 2026-12-10, after the end of LTSB 2016 (1607) on 2026-10-13.
+WINDOWS_FLOOR :: WINDOWS_10_1809
+
+// The Windows whose DLLs give the versions of the lists: the floor (read from the Server Core image ltsc2019), Windows
+// Server 2022 (Server Core ltsc2022) and the runner of CI (Windows Server 2025). A name that the floor exports has no
+// version in its list.
+EXPORT_LIST_REFERENCES :: [?]u64{WINDOWS_FLOOR, WINDOWS_SERVER_2022, WINDOWS_11_24H2}
+
+// The name of the release of Windows of `version` (`Windows 11 21H2`), or "" for a version that names no release.
+release_name :: proc "contextless" (version: u64) -> string {
+	switch version {
+	case WINDOWS_10_1809:     return "Windows 10 1809"
+	case WINDOWS_10_1903:     return "Windows 10 1903"
+	case WINDOWS_10_1909:     return "Windows 10 1909"
+	case WINDOWS_10_2004:     return "Windows 10 2004"
+	case WINDOWS_10_20H2:     return "Windows 10 20H2"
+	case WINDOWS_10_21H1:     return "Windows 10 21H1"
+	case WINDOWS_10_21H2:     return "Windows 10 21H2"
+	case WINDOWS_10_22H2:     return "Windows 10 22H2"
+	case WINDOWS_SERVER_2022: return "Windows Server 2022"
+	case WINDOWS_11_21H2:     return "Windows 11 21H2"
+	case WINDOWS_11_22H2:     return "Windows 11 22H2"
+	case WINDOWS_11_23H2:     return "Windows 11 23H2"
+	case WINDOWS_11_24H2:     return "Windows 11 24H2"
+	}
+	return ""
+}
+
+// Reads a version `10.0.17763`, three decimal numbers, as major << 48 | minor << 32 | build: the major and the minor
+// below 2^16, the build below 2^32. Returns false for any other text.
+version_parse :: proc "contextless" (text: string) -> (version: u64, ok: bool) {
+	parts: [3]u64
+	count := 0
+	digits := 0
+	for index in 0 ..< len(text) {
+		character := text[index]
+		if character == '.' && digits > 0 && count < 2 {
+			count += 1
+			digits = 0
+			continue
+		}
+		if character < '0' || character > '9' || digits == 10 do return 0, false
+		parts[count] = parts[count] * 10 + u64(character - '0')
+		digits += 1
+	}
+	if digits == 0 || count != 2 || parts[0] > 0xFFFF || parts[1] > 0xFFFF || parts[2] > 0xFFFF_FFFF do return 0, false
+	return parts[0] << 48 | parts[1] << 32 | parts[2], true
+}
+
+// The most bytes of the text of a version: three numbers of at most 5, 5 and 10 digits, and two dots.
+VERSION_TEXT_MOST :: 22
+
+// Writes `version` as `10.0.17763` into `buffer`, which holds `VERSION_TEXT_MOST` bytes, and returns the text.
+version_text :: proc "contextless" (buffer: ^[VERSION_TEXT_MOST]u8, version: u64) -> string {
+	parts := [3]u64{version >> 48, (version >> 32) & 0xFFFF, version & 0xFFFF_FFFF}
+	used := 0
+	for part, index in parts {
+		if index > 0 {
+			buffer[used] = '.'
+			used += 1
+		}
+		digits: [10]u8
+		count := 0
+		value := part
+		for {
+			digits[count] = u8('0' + value % 10)
+			count += 1
+			value /= 10
+			if value == 0 do break
+		}
+		for count > 0 {
+			count -= 1
+			buffer[used] = digits[count]
+			used += 1
+		}
+	}
+	return string(buffer[:used])
+}
+
+// What a program does with an import (src/md/features/windows_availability.md).
+Import_Check :: enum u8 {
+	Eager,   // the import table holds it: the oldest Windows of the program exports it, or its DLL has no list
+	Missing, // its DLL does not export it: Windows refuses the program at its start (0xC0000139), so the writer refuses it
+	Newer,   // only a Windows newer than the oldest Windows of the program exports it: a weak import, which the entry stub
+	         // resolves and each use of which needs a guard
+}
+
+// Checks an import of `name` from `dll` (as `library_dll` gives it) for a program whose oldest Windows is `minimum`.
+// `version` is the first Windows that exports the name, 0 for the floor. The checker, the writer of `formula build`
+// and the writer of build programs call it, so each decides each import the same way.
+import_check :: proc "contextless" (dll: string, name: string, minimum: u64) -> (check: Import_Check, version: u64) {
+	exported, listed, first := dll_exports(dll, name)
+	if listed && !exported do return .Missing, 0
+	if first > minimum do return .Newer, first
+	return .Eager, first
+}
+
+// The DLLs that have a list of exports, by their names in lower case with no extension, in byte order.
+EXPORT_LIST_DLLS :: [?]string{"advapi32", "comctl32", "comdlg32", "dbghelp", "dwmapi", "gdi32", "kernel32", "ntdll", "ole32", "psapi", "shcore", "shell32", "shlwapi", "user32", "version", "winmm", "ws2_32"}
+
+// The list of the exports of `dll`, named with no extension in any case (`ws2_32`, `WS2_32`), and whether there is
+// one.
+@(private = "file")
+export_list :: proc "contextless" (dll: string) -> (list: string, listed: bool) {
+	if ascii_equal_fold(dll, "advapi32") do return EXPORTS_ADVAPI32, true
+	if ascii_equal_fold(dll, "comctl32") do return EXPORTS_COMCTL32, true
+	if ascii_equal_fold(dll, "comdlg32") do return EXPORTS_COMDLG32, true
+	if ascii_equal_fold(dll, "dbghelp") do return EXPORTS_DBGHELP, true
+	if ascii_equal_fold(dll, "dwmapi") do return EXPORTS_DWMAPI, true
+	if ascii_equal_fold(dll, "gdi32") do return EXPORTS_GDI32, true
+	if ascii_equal_fold(dll, "kernel32") do return EXPORTS_KERNEL32, true
+	if ascii_equal_fold(dll, "ntdll") do return EXPORTS_NTDLL, true
+	if ascii_equal_fold(dll, "ole32") do return EXPORTS_OLE32, true
+	if ascii_equal_fold(dll, "psapi") do return EXPORTS_PSAPI, true
+	if ascii_equal_fold(dll, "shcore") do return EXPORTS_SHCORE, true
+	if ascii_equal_fold(dll, "shell32") do return EXPORTS_SHELL32, true
+	if ascii_equal_fold(dll, "shlwapi") do return EXPORTS_SHLWAPI, true
+	if ascii_equal_fold(dll, "user32") do return EXPORTS_USER32, true
+	if ascii_equal_fold(dll, "version") do return EXPORTS_VERSION, true
+	if ascii_equal_fold(dll, "winmm") do return EXPORTS_WINMM, true
+	if ascii_equal_fold(dll, "ws2_32") do return EXPORTS_WS2_32, true
+	return "", false
+}
+
+// Whether two names are equal when ASCII letters ignore their case.
+@(private = "file")
+ascii_equal_fold :: proc "contextless" (left: string, right: string) -> bool {
+	if len(left) != len(right) do return false
+	for index in 0 ..< len(left) {
+		a := left[index]
+		b := right[index]
+		if a >= 'A' && a <= 'Z' do a += 'a' - 'A'
+		if b >= 'A' && b <= 'Z' do b += 'a' - 'A'
+		if a != b do return false
+	}
+	return true
+}
+
+// The DLL of a foreign procedure, as `dll_exports` and `import_check` name it: `kernel32` for a block `#foreign _`,
+// else the library that its block names, with no `system:`, folder or extension (`ws2_32 :: #foreign
+// "system:Ws2_32.lib"` gives `Ws2_32`). The case is the one of the block; the lists ignore it. The writer of
+// `formula build`, the checker and the writer of build programs read a block the same way.
+library_dll :: proc "contextless" (library: string) -> string {
+	if len(library) == 0 do return "kernel32"
+	name := library
+	if len(name) >= len("system:") && name[:len("system:")] == "system:" do name = name[len("system:"):]
+	for index := len(name) - 1; index >= 0; index -= 1 {
+		if name[index] == '/' || name[index] == '\\' {
+			name = name[index + 1:]
+			break
+		}
+	}
+	if len(name) >= 4 && (ascii_equal_fold(name[len(name) - 4:], ".lib") || ascii_equal_fold(name[len(name) - 4:], ".dll")) do name = name[:len(name) - 4]
+	return name
+}
+
+// Compares two names byte by byte: below 0, 0 or above 0 as `left` comes before, equals or comes after `right`.
+@(private = "file")
+export_name_compare :: proc "contextless" (left: string, right: string) -> int {
+	count := len(left)
+	if len(right) < count do count = len(right)
+	for index in 0 ..< count {
+		if left[index] < right[index] do return -1
+		if left[index] > right[index] do return 1
+	}
+	return len(left) - len(right)
+}
+
+// Reports whether the DLL `dll`, named with no extension in any case (`ws2_32`, as `library_dll` gives it), exports a
+// procedure named `name`, whether the repository lists its exports, and the first Windows that exports it as
+// major << 48 | minor << 32 | build, or 0 when the floor of `EXPORT_LIST_REFERENCES` exports it. A DLL with no list exports each name (`listed` is
+// false, `version` is 0).
+dll_exports :: proc "contextless" (dll: string, name: string) -> (exported: bool, listed: bool, version: u64) {
+	list, has_list := export_list(dll)
+	if !has_list do return true, false, 0
+	// A binary search over the lines: `low` and `high` stay at the starts of lines. A line is a name, then a space and
+	// its version when it has one; the order is that of the names.
+	low := 0
+	high := len(list)
+	for low < high {
+		middle := (low + high) / 2
+		start := middle
+		for start > low && list[start - 1] != '\n' do start -= 1
+		end := middle
+		for end < high && list[end] != '\n' do end += 1
+		name_end := start
+		for name_end < end && list[name_end] != ' ' do name_end += 1
+		order := export_name_compare(list[start:name_end], name)
+		if order == 0 {
+			if name_end == end do return true, true, 0
+			version, _ := version_parse(list[name_end + 1:end])
+			return true, true, version
+		}
+		if order < 0 {
+			low = end + 1
+		} else {
+			high = start
+		}
+	}
+	return false, true, 0
+}
+
+// Raw Win32 kernel32.dll imports bound via PE32+ `.idata` IAT jumps.
+#foreign _ {
+	// Retrieves a handle to the specified standard input, output, or error device.
+	GetStdHandle                 :: proc "win64" (standard_device: DWORD) -> HANDLE ---
+	// Creates or opens a file, directory, pipe, or I/O device.
+	CreateFileW                  :: proc "win64" (file_name: LPCWSTR, desired_access: DWORD, share_mode: DWORD, security_attributes: ^SECURITY_ATTRIBUTES, creation_disposition: DWORD, flags_and_attributes: DWORD, template_file: HANDLE) -> HANDLE ---
+	// Reads bytes from a file or I/O device handle.
+	ReadFile                     :: proc "win64" (file_handle: HANDLE, buffer: LPVOID, bytes_to_read: DWORD, bytes_read: ^DWORD, overlapped: ^OVERLAPPED) -> BOOL ---
+	// Writes bytes to a file or I/O device handle.
+	WriteFile                    :: proc "win64" (file_handle: HANDLE, buffer: LPCVOID, bytes_to_write: DWORD, bytes_written: ^DWORD, overlapped: ^OVERLAPPED) -> BOOL ---
+	// Closes an open Win32 kernel object handle.
+	CloseHandle                  :: proc "win64" (object_handle: HANDLE) -> BOOL ---
+	// Flushes buffered data for a file handle to disk.
+	FlushFileBuffers             :: proc "win64" (file_handle: HANDLE) -> BOOL ---
+	// Moves the file pointer of an open file handle.
+	SetFilePointerEx             :: proc "win64" (file_handle: HANDLE, distance_to_move: LARGE_INTEGER, new_file_pointer: ^LARGE_INTEGER, move_method: DWORD) -> BOOL ---
+	// Retrieves the 64-bit byte size of an open file handle.
+	GetFileSizeEx                :: proc "win64" (file_handle: HANDLE, file_size: ^LARGE_INTEGER) -> BOOL ---
+	// Sets the physical file size of an open file to the current file pointer position.
+	SetEndOfFile                 :: proc "win64" (file_handle: HANDLE) -> BOOL ---
+	// Deletes an existing file by UTF-16 path.
+	DeleteFileW                  :: proc "win64" (file_name: LPCWSTR) -> BOOL ---
+	// Moves or renames an existing file or directory with optional flags.
+	MoveFileExW                  :: proc "win64" (existing_file_name: LPCWSTR, new_file_name: LPCWSTR, flags: DWORD) -> BOOL ---
+	// Establishes an NTFS hard link between an existing file and a new file name.
+	CreateHardLinkW              :: proc "win64" (file_name: LPCWSTR, existing_file_name: LPCWSTR, security_attributes: ^SECURITY_ATTRIBUTES) -> BOOL ---
+	// Creates a file or directory symbolic link at symlink_file_name pointing to target_file_name.
+	CreateSymbolicLinkW          :: proc "win64" (symlink_file_name: LPCWSTR, target_file_name: LPCWSTR, flags: DWORD) -> BOOLEAN ---
+	// Sends a control code directly to a device or file system driver.
+	DeviceIoControl              :: proc "win64" (device: HANDLE, io_control_code: DWORD, in_buffer: LPVOID, in_buffer_size: DWORD, out_buffer: LPVOID, out_buffer_size: DWORD, bytes_returned: ^DWORD, overlapped: ^OVERLAPPED) -> BOOL ---
+	// Creates a new directory at the specified UTF-16 path.
+	CreateDirectoryW             :: proc "win64" (path_name: LPCWSTR, security_attributes: ^SECURITY_ATTRIBUTES) -> BOOL ---
+	// Deletes an existing empty directory at the specified UTF-16 path.
+	RemoveDirectoryW             :: proc "win64" (path_name: LPCWSTR) -> BOOL ---
+	// Retrieves Win32 file system attributes for a file or directory path.
+	GetFileAttributesW           :: proc "win64" (file_name: LPCWSTR) -> DWORD ---
+	// Sets Win32 file system attributes for a file or directory path.
+	SetFileAttributesW           :: proc "win64" (file_name: LPCWSTR, file_attributes: DWORD) -> BOOL ---
+	// Retrieves file attributes, timestamps, and size for a file or directory path.
+	GetFileAttributesExW         :: proc "win64" (file_name: LPCWSTR, info_level: GET_FILEEX_INFO_LEVELS, file_information: LPVOID) -> BOOL ---
+	// Retrieves file metadata, volume serial number, and link count for an open handle.
+	GetFileInformationByHandle   :: proc "win64" (file_handle: HANDLE, file_information: ^BY_HANDLE_FILE_INFORMATION) -> BOOL ---
+	// Fills file_information with the facts of class information_class (`FILE_BASIC_INFO_CLASS`: the times).
+	GetFileInformationByHandleEx :: proc "win64" (file_handle: HANDLE, information_class: i32, file_information: LPVOID, buffer_size: DWORD) -> BOOL ---
+	// Retrieves the file type of an open handle (disk, character device, or pipe).
+	GetFileType                  :: proc "win64" (file_handle: HANDLE) -> DWORD ---
+	// Locks a byte range in an open file for shared or exclusive access.
+	LockFileEx                   :: proc "win64" (file_handle: HANDLE, flags: DWORD, reserved: DWORD, bytes_to_lock_low: DWORD, bytes_to_lock_high: DWORD, overlapped: ^OVERLAPPED) -> BOOL ---
+	// Unlocks a byte range previously locked with LockFileEx.
+	UnlockFileEx                 :: proc "win64" (file_handle: HANDLE, reserved: DWORD, bytes_to_unlock_low: DWORD, bytes_to_unlock_high: DWORD, overlapped: ^OVERLAPPED) -> BOOL ---
+	// Opens a directory search matching a UTF-16 wildcard pattern.
+	FindFirstFileW               :: proc "win64" (file_name: LPCWSTR, find_file_data: ^WIN32_FIND_DATAW) -> HANDLE ---
+	// Continues a directory search opened with FindFirstFileW.
+	FindNextFileW                :: proc "win64" (find_file: HANDLE, find_file_data: ^WIN32_FIND_DATAW) -> BOOL ---
+	// Closes a directory search handle opened with FindFirstFileW.
+	FindClose                    :: proc "win64" (find_file: HANDLE) -> BOOL ---
+	// Creates a change notification handle that watches a directory tree for changes.
+	FindFirstChangeNotificationW :: proc "win64" (path_name: LPCWSTR, watch_subtree: BOOL, notify_filter: DWORD) -> HANDLE ---
+	// Requests the operating system to signal a change notification handle on the next change.
+	FindNextChangeNotification   :: proc "win64" (change_handle: HANDLE) -> BOOL ---
+	// Stops change notification monitoring and closes the notification handle.
+	FindCloseChangeNotification  :: proc "win64" (change_handle: HANDLE) -> BOOL ---
+	// Retrieves change notifications describing modifications within a directory.
+	ReadDirectoryChangesW        :: proc "win64" (directory: HANDLE, buffer: LPVOID, buffer_length: DWORD, watch_subtree: BOOL, notify_filter: DWORD, bytes_returned: ^DWORD, overlapped: ^OVERLAPPED, completion_routine: rawptr) -> BOOL ---
+	// Retrieves the results of an overlapped operation on the specified file or directory handle.
+	GetOverlappedResult          :: proc "win64" (file_handle: HANDLE, overlapped: ^OVERLAPPED, number_of_bytes_transferred: ^DWORD, wait: BOOL) -> BOOL ---
+	// Cancels all pending asynchronous I/O operations issued by the calling thread for a file handle.
+	CancelIo                     :: proc "win64" (file_handle: HANDLE) -> BOOL ---
+	// Retrieves the full path and file name for a specified file path.
+	GetFullPathNameW             :: proc "win64" (file_name: LPCWSTR, buffer_length: DWORD, buffer: LPWSTR, file_part: ^LPWSTR) -> DWORD ---
+	// Converts an 8.3 short path into its long path form.
+	GetLongPathNameW             :: proc "win64" (short_path: LPCWSTR, long_path: LPWSTR, buffer_length: DWORD) -> DWORD ---
+	// Retrieves the 8.3 short path form of a specified file path.
+	GetShortPathNameW            :: proc "win64" (long_path: LPCWSTR, short_path: LPWSTR, buffer_length: DWORD) -> DWORD ---
+	// Retrieves the path of the directory designated for temporary files.
+	GetTempPathW                 :: proc "win64" (buffer_length: DWORD, buffer: LPWSTR) -> DWORD ---
+	// Retrieves the path of the Windows system directory.
+	GetSystemDirectoryW          :: proc "win64" (buffer: LPWSTR, size: UINT) -> UINT ---
+	// Retrieves the path of the WOW64 system directory for 32-bit binaries.
+	GetSystemWow64DirectoryW     :: proc "win64" (buffer: LPWSTR, size: UINT) -> UINT ---
+	// Retrieves the path of the Windows directory.
+	GetWindowsDirectoryW         :: proc "win64" (buffer: LPWSTR, size: UINT) -> UINT ---
+	// Expands percent-delimited environment variable references in a UTF-16 string.
+	ExpandEnvironmentStringsW    :: proc "win64" (src: LPCWSTR, dst: LPWSTR, size: DWORD) -> DWORD ---
+	// Creates a new process and its primary thread.
+	CreateProcessW               :: proc "win64" (application_name: LPCWSTR, command_line: LPWSTR, process_attributes: ^SECURITY_ATTRIBUTES, thread_attributes: ^SECURITY_ATTRIBUTES, inherit_handles: BOOL, creation_flags: DWORD, environment: LPVOID, current_directory: LPCWSTR, startup_info: ^STARTUPINFOW, process_information: ^PROCESS_INFORMATION) -> BOOL ---
+	// Creates an anonymous pipe and returns handles to its read and write ends.
+	CreatePipe                   :: proc "win64" (read_pipe: ^HANDLE, write_pipe: ^HANDLE, pipe_attributes: ^SECURITY_ATTRIBUTES, size: DWORD) -> BOOL ---
+	// Copies data from a pipe without removing it and reports unread byte counts.
+	PeekNamedPipe                :: proc "win64" (named_pipe: HANDLE, buffer: LPVOID, buffer_size: DWORD, bytes_read: ^DWORD, total_bytes_avail: ^DWORD, bytes_left_this_message: ^DWORD) -> BOOL ---
+	// Duplicates an object handle within or across processes.
+	DuplicateHandle              :: proc "win64" (source_process: HANDLE, source_handle: HANDLE, target_process: HANDLE, target_handle: ^HANDLE, desired_access: DWORD, inherit_handle: BOOL, options: DWORD) -> BOOL ---
+	// Retrieves properties such as inheritance flags for an object handle.
+	GetHandleInformation         :: proc "win64" (object_handle: HANDLE, flags: ^DWORD) -> BOOL ---
+	// Sets properties such as inheritance flags for an object handle.
+	SetHandleInformation         :: proc "win64" (object_handle: HANDLE, mask: DWORD, flags: DWORD) -> BOOL ---
+	// Retrieves the value of a named environment variable for the current process.
+	GetEnvironmentVariableW      :: proc "win64" (name: LPCWSTR, buffer: LPWSTR, size: DWORD) -> DWORD ---
+	// Sets or deletes a named environment variable for the current process.
+	SetEnvironmentVariableW      :: proc "win64" (name: LPCWSTR, value: LPCWSTR) -> BOOL ---
+	// Retrieves the UTF-16 environment block for the current process.
+	GetEnvironmentStringsW       :: proc "win64" () -> LPWSTR ---
+	// Frees an environment block returned by GetEnvironmentStringsW.
+	FreeEnvironmentStringsW      :: proc "win64" (environment_block: LPWSTR) -> BOOL ---
+	// Retrieves the current working directory of the calling process.
+	GetCurrentDirectoryW         :: proc "win64" (buffer_length: DWORD, buffer: LPWSTR) -> DWORD ---
+	// Changes the current working directory of the calling process.
+	SetCurrentDirectoryW         :: proc "win64" (path_name: LPCWSTR) -> BOOL ---
+	// Retrieves the fully qualified executable or DLL path for a loaded module.
+	GetModuleFileNameW           :: proc "win64" (module: HMODULE, filename: LPWSTR, size: DWORD) -> DWORD ---
+	// Retrieves a module handle for an already loaded DLL or the current executable.
+	GetModuleHandleW             :: proc "win64" (module_name: LPCWSTR) -> HMODULE ---
+	// Determines the location of a resource with the specified type and name in a module.
+	FindResourceW                :: proc "win64" (module: HMODULE, name: LPCWSTR, type: LPCWSTR) -> HRSRC ---
+	// Opens an existing local process object by process identifier.
+	OpenProcess                  :: proc "win64" (desired_access: DWORD, inherit_handle: BOOL, process_id: DWORD) -> HANDLE ---
+	// Retrieves a pseudo handle for the current process.
+	GetCurrentProcess            :: proc "win64" () -> HANDLE ---
+	// Retrieves a pseudo handle for the calling thread.
+	GetCurrentThread             :: proc "win64" () -> HANDLE ---
+	// Retrieves creation, exit, kernel, and user timing statistics for a process.
+	GetProcessTimes              :: proc "win64" (process: HANDLE, creation_time: ^FILETIME, exit_time: ^FILETIME, kernel_time: ^FILETIME, user_time: ^FILETIME) -> BOOL ---
+	// Retrieves information about the current system processor and memory page layout.
+	GetSystemInfo                :: proc "win64" (system_info: ^System_Info) ---
+	// Creates a new thread running within the virtual address space of the calling process.
+	CreateThread                 :: proc "win64" (thread_attributes: ^SECURITY_ATTRIBUTES, stack_size: SIZE_T, start_address: Thread_Start_Routine, parameter: LPVOID, creation_flags: DWORD, thread_id: ^DWORD) -> HANDLE ---
+	// Opens an existing thread object by thread identifier.
+	OpenThread                   :: proc "win64" (desired_access: DWORD, inherit_handle: BOOL, thread_id: DWORD) -> HANDLE ---
+	// Increments the suspend count of a thread and pauses its execution.
+	SuspendThread                :: proc "win64" (thread_handle: HANDLE) -> DWORD ---
+	// Decrements the suspend count of a thread and resumes execution when it reaches zero.
+	ResumeThread                 :: proc "win64" (thread_handle: HANDLE) -> DWORD ---
+	// Retrieves the processor register context of a suspended thread.
+	GetThreadContext             :: proc "win64" (thread_handle: HANDLE, context_record: ^CONTEXT) -> BOOL ---
+	// Retrieves the UTF-16 description string assigned to a thread.
+	GetThreadDescription         :: proc "win64" (thread_handle: HANDLE, thread_description: ^PWSTR) -> HRESULT ---
+	// Assigns a UTF-16 description string to a thread (Windows 10 1607, older than the floor of formula).
+	SetThreadDescription         :: proc "win64" (thread_handle: HANDLE, thread_description: LPCWSTR) -> HRESULT ---
+	// Retrieves the scheduling priority level of a thread.
+	GetThreadPriority            :: proc "win64" (thread_handle: HANDLE) -> INT ---
+	// Creates or opens a named or unnamed synchronization event object.
+	CreateEventW                 :: proc "win64" (event_attributes: ^SECURITY_ATTRIBUTES, manual_reset: BOOL, initial_state: BOOL, name: LPCWSTR) -> HANDLE ---
+	// Sets a synchronization event object to the signaled state.
+	SetEvent                     :: proc "win64" (event_handle: HANDLE) -> BOOL ---
+	// Sets a synchronization event object to the nonsignaled state.
+	ResetEvent                   :: proc "win64" (event_handle: HANDLE) -> BOOL ---
+	// Creates or opens a named or unnamed semaphore object.
+	CreateSemaphoreW             :: proc "win64" (semaphore_attributes: ^SECURITY_ATTRIBUTES, initial_count: LONG, maximum_count: LONG, name: LPCWSTR) -> HANDLE ---
+	// Increases the count of a semaphore object by a specified amount.
+	ReleaseSemaphore             :: proc "win64" (semaphore_handle: HANDLE, release_count: LONG, previous_count: ^LONG) -> BOOL ---
+	// Creates or opens a waitable timer object with extended flags and access rights.
+	CreateWaitableTimerExW       :: proc "win64" (timer_attributes: ^SECURITY_ATTRIBUTES, timer_name: LPCWSTR, flags: DWORD, desired_access: DWORD) -> HANDLE ---
+	// Activates a waitable timer with a due time, optional period, and wake context.
+	SetWaitableTimerEx           :: proc "win64" (timer_handle: HANDLE, due_time: ^LARGE_INTEGER, period: LONG, completion_routine: rawptr, arg_to_completion_routine: LPVOID, wake_context: rawptr, tolerable_delay: ULONG) -> BOOL ---
+	// Waits until the specified kernel object is signaled or the timeout elapses.
+	WaitForSingleObject          :: proc "win64" (object_handle: HANDLE, milliseconds: DWORD) -> DWORD ---
+	// Waits for a kernel object with optional alertable I/O completion wakeup.
+	WaitForSingleObjectEx        :: proc "win64" (object_handle: HANDLE, milliseconds: DWORD, alertable: BOOL) -> DWORD ---
+	// Waits until one or all specified kernel objects are signaled or the timeout elapses.
+	WaitForMultipleObjects       :: proc "win64" (count: DWORD, handles: [^]HANDLE, wait_all: BOOL, milliseconds: DWORD) -> DWORD ---
+	// Retrieves the termination status of a process handle.
+	GetExitCodeProcess           :: proc "win64" (process_handle: HANDLE, exit_code: ^DWORD) -> BOOL ---
+	// Terminates the specified process and all of its threads.
+	TerminateProcess             :: proc "win64" (process_handle: HANDLE, exit_code: UINT) -> BOOL ---
+	// Reserves, commits, or changes the state of virtual memory pages.
+	VirtualAlloc                 :: proc "win64" (address: LPVOID, size: SIZE_T, allocation_type: DWORD, protection: DWORD) -> LPVOID ---
+	// Releases or decommits virtual memory pages allocated with VirtualAlloc.
+	VirtualFree                  :: proc "win64" (address: LPVOID, size: SIZE_T, free_type: DWORD) -> BOOL ---
+	// Changes the memory access protection on a region of committed virtual pages.
+	VirtualProtect               :: proc "win64" (address: LPVOID, size: SIZE_T, new_protection: DWORD, old_protection: ^DWORD) -> BOOL ---
+	// Queries information about a range of pages in the virtual address space.
+	VirtualQuery                 :: proc "win64" (address: LPCVOID, buffer: ^MEMORY_BASIC_INFORMATION, length: SIZE_T) -> SIZE_T ---
+	// Creates or opens a named or unnamed file mapping object for a specified file or pagefile.
+	CreateFileMappingW           :: proc "win64" (file_handle: HANDLE, security_attributes: ^SECURITY_ATTRIBUTES, protect: DWORD, max_size_high: DWORD, max_size_low: DWORD, name: LPCWSTR) -> HANDLE ---
+	// Maps a view of a file mapping into the address space of the calling process.
+	MapViewOfFile                :: proc "win64" (file_mapping_object: HANDLE, desired_access: DWORD, file_offset_high: DWORD, file_offset_low: DWORD, number_of_bytes: SIZE_T) -> LPVOID ---
+	// Unmaps a mapped view of a file from the calling process's address space.
+	UnmapViewOfFile              :: proc "win64" (base_address: LPCVOID) -> BOOL ---
+	// Reads memory from a specified address range in another process.
+	ReadProcessMemory            :: proc "win64" (process_handle: HANDLE, base_address: LPCVOID, buffer: LPVOID, size: SIZE_T, bytes_read: ^SIZE_T) -> BOOL ---
+	// Allocates a block of global heap memory for Win32 APIs such as the clipboard.
+	GlobalAlloc                  :: proc "win64" (flags: UINT, byte_count: SIZE_T) -> HGLOBAL ---
+	// Locks a global memory object and returns a pointer to its first byte.
+	GlobalLock                   :: proc "win64" (memory_handle: HGLOBAL) -> LPVOID ---
+	// Decrements the lock count on a global memory object locked with GlobalLock.
+	GlobalUnlock                 :: proc "win64" (memory_handle: HGLOBAL) -> BOOL ---
+	// Retrieves the current size in bytes of a global memory object.
+	GlobalSize                   :: proc "win64" (memory_handle: HGLOBAL) -> SIZE_T ---
+	// Frees a global memory object allocated with GlobalAlloc.
+	GlobalFree                   :: proc "win64" (memory_handle: HGLOBAL) -> HGLOBAL ---
+	// Frees a local memory object allocated by Win32 APIs.
+	LocalFree                    :: proc "win64" (memory_handle: HLOCAL) -> HLOCAL ---
+	// Retrieves the current value of the high-resolution monotonic performance counter.
+	QueryPerformanceCounter      :: proc "win64" (counter: ^LARGE_INTEGER) -> BOOL ---
+	// Retrieves the frequency in counts per second of the performance counter.
+	QueryPerformanceFrequency    :: proc "win64" (frequency: ^LARGE_INTEGER) -> BOOL ---
+	// Retrieves the current system date and time in UTC as a FILETIME.
+	GetSystemTimeAsFileTime      :: proc "win64" (system_time_as_file_time: ^FILETIME) ---
+	// Suspends execution of the calling thread for at least the specified milliseconds.
+	Sleep                        :: proc "win64" (milliseconds: DWORD) ---
+	// Loads the specified DLL module into the address space of the calling process.
+	LoadLibraryW                 :: proc "win64" (library_file_name: LPCWSTR) -> HMODULE ---
+	// Loads a DLL module with explicit search path and image loading flags.
+	LoadLibraryExW               :: proc "win64" (library_file_name: LPCWSTR, file_handle: HANDLE, flags: Load_Library_Flags) -> HMODULE ---
+	// Decrements the reference count of a loaded DLL module and unloads it at zero.
+	FreeLibrary                  :: proc "win64" (library_module: HMODULE) -> BOOL ---
+	// Retrieves the address of an exported function or variable from a loaded DLL.
+	GetProcAddress               :: proc "win64" (library_module: HMODULE, procedure_name: LPCSTR) -> rawptr ---
+	// Retrieves the process identifier of the calling process.
+	GetCurrentProcessId          :: proc "win64" () -> DWORD ---
+	// Retrieves the thread identifier of the calling thread.
+	GetCurrentThreadId           :: proc "win64" () -> DWORD ---
+	// Yields execution of the calling thread to another ready thread on the processor.
+	SwitchToThread               :: proc "win64" () -> BOOL ---
+	// Retrieves the NUL-terminated UTF-16 command-line string for the current process.
+	GetCommandLineW              :: proc "win64" () -> LPWSTR ---
+	// Retrieves the calling thread's last Win32 error code value.
+	GetLastError                 :: proc "win64" () -> DWORD ---
+	// Retrieves the current input or output mode of a console handle.
+	GetConsoleMode               :: proc "win64" (console_handle: HANDLE, mode: ^DWORD) -> BOOL ---
+	// Sets the input or output mode of a console handle.
+	SetConsoleMode               :: proc "win64" (console_handle: HANDLE, mode: DWORD) -> BOOL ---
+	// Retrieves the size, the cursor and the visible window of a console screen buffer.
+	GetConsoleScreenBufferInfo   :: proc "win64" (console_output: HANDLE, info: ^CONSOLE_SCREEN_BUFFER_INFO) -> BOOL ---
+	// Retrieves the input code page used by the console associated with the calling process.
+	GetConsoleCP                 :: proc "win64" () -> UINT ---
+	// Sets the input code page used by the console associated with the calling process.
+	SetConsoleCP                 :: proc "win64" (code_page_id: UINT) -> BOOL ---
+	// Retrieves the output code page used by the console associated with the calling process.
+	GetConsoleOutputCP           :: proc "win64" () -> UINT ---
+	// Sets the output code page used by the console associated with the calling process.
+	SetConsoleOutputCP           :: proc "win64" (code_page_id: UINT) -> BOOL ---
+	// Adds or removes a console control signal handler for the calling process.
+	SetConsoleCtrlHandler        :: proc "win64" (handler_routine: PHANDLER_ROUTINE, add: BOOL) -> BOOL ---
+	// Writes UTF-16 characters directly to a console screen buffer.
+	WriteConsoleW                :: proc "win64" (console_output: HANDLE, buffer: LPCVOID, number_of_chars_to_write: DWORD, number_of_chars_written: ^DWORD, reserved: LPVOID) -> BOOL ---
+	// Maps a UTF-16 character string to a byte string in the specified code page.
+	WideCharToMultiByte          :: proc "win64" (code_page: UINT, flags: DWORD, wide_char_str: LPCWSTR, wide_char_count: INT, multi_byte_str: LPSTR, multi_byte_count: INT, default_char: LPCSTR, used_default_char: ^BOOL) -> INT ---
+	// Maps a byte string in the specified code page to a UTF-16 character string.
+	MultiByteToWideChar          :: proc "win64" (code_page: UINT, flags: DWORD, multi_byte_str: [^]u8, multi_byte_count: INT, wide_char_str: LPWSTR, wide_char_count: INT) -> INT ---
+	// Takes a ToolHelp32 snapshot of system processes, threads, heaps, or modules.
+	CreateToolhelp32Snapshot     :: proc "win64" (flags: DWORD, process_id: DWORD) -> HANDLE ---
+	// Retrieves information about the first process in a ToolHelp32 snapshot.
+	Process32FirstW              :: proc "win64" (snapshot: HANDLE, entry: ^PROCESSENTRY32W) -> BOOL ---
+	// Retrieves information about the next process in a ToolHelp32 snapshot.
+	Process32NextW               :: proc "win64" (snapshot: HANDLE, entry: ^PROCESSENTRY32W) -> BOOL ---
+	// Retrieves information about the first thread in a ToolHelp32 snapshot.
+	Thread32First                :: proc "win64" (snapshot: HANDLE, entry: ^THREADENTRY32) -> BOOL ---
+	// Retrieves information about the next thread in a ToolHelp32 snapshot.
+	Thread32Next                 :: proc "win64" (snapshot: HANDLE, entry: ^THREADENTRY32) -> BOOL ---
+	// Registers a vectored exception handler for the calling process.
+	AddVectoredExceptionHandler    :: proc "win64" (first: ULONG, handler: PVECTORED_EXCEPTION_HANDLER) -> PVOID ---
+	// Unregisters a vectored exception handler previously added with AddVectoredExceptionHandler.
+	RemoveVectoredExceptionHandler :: proc "win64" (handle: PVOID) -> ULONG ---
+	// Replaces the top-level unhandled exception filter for the calling process.
+	SetUnhandledExceptionFilter  :: proc "win64" (filter: LPTOP_LEVEL_EXCEPTION_FILTER) -> LPTOP_LEVEL_EXCEPTION_FILTER ---
+	// Acquires a slim reader/writer lock in exclusive mode.
+	AcquireSRWLockExclusive      :: proc "win64" (lock: ^SRW_Lock) ---
+	// Attempts to acquire a slim reader/writer lock in exclusive mode without blocking.
+	TryAcquireSRWLockExclusive   :: proc "win64" (lock: ^SRW_Lock) -> BOOLEAN ---
+	// Releases a slim reader/writer lock acquired in exclusive mode.
+	ReleaseSRWLockExclusive      :: proc "win64" (lock: ^SRW_Lock) ---
+	// Sleeps on a condition variable and atomically releases the associated SRW lock.
+	SleepConditionVariableSRW    :: proc "win64" (condition: ^Condition_Variable, lock: ^SRW_Lock, milliseconds: DWORD, flags: ULONG) -> BOOL ---
+	// Wakes a single thread waiting on a condition variable.
+	WakeConditionVariable        :: proc "win64" (condition: ^Condition_Variable) ---
+	// Wakes all threads waiting on a condition variable.
+	WakeAllConditionVariable     :: proc "win64" (condition: ^Condition_Variable) ---
+	// Terminates the calling process and all its threads with the specified exit code.
+	ExitProcess                  :: proc "win64" (exit_code: UINT) ---
+}
+
+// Reports whether `handle` is valid (neither nil nor `INVALID_HANDLE_VALUE`).
+handle_valid :: proc(handle: Handle) -> bool {
+	return handle != nil && handle != INVALID_HANDLE_VALUE
+}
+
+// Returns the Windows handle for `standard_device` (such as `STD_OUTPUT_HANDLE`).
+standard_handle :: proc(standard_device: u32) -> Handle {
+	return GetStdHandle(standard_device)
+}
+
+// Writes `data` to `handle`, returning the byte count written and success status.
+write_bytes :: proc(handle: Handle, data: []u8) -> (bytes_written: u32, ok: bool) {
+	if len(data) == 0 do return 0, true
+	written: u32 = 0
+	succeeded := bool(WriteFile(handle, raw_data(data), u32(len(data)), &written, nil))
+	return written, succeeded
+}
+
+// Writes `text` to the current process's standard output handle.
+write_standard_output :: proc(text: string) -> (bytes_written: u32, ok: bool) {
+	output_handle := GetStdHandle(STD_OUTPUT_HANDLE)
+	if !handle_valid(output_handle) do return 0, false
+	return write_bytes(output_handle, transmute([]u8)text)
+}
+
+// Reads up to `len(buffer)` bytes from `handle` into `buffer`.
+read_bytes :: proc(handle: Handle, buffer: []u8) -> (bytes_read: u32, ok: bool) {
+	if len(buffer) == 0 do return 0, true
+	count: u32 = 0
+	succeeded := bool(ReadFile(handle, raw_data(buffer), u32(len(buffer)), &count, nil))
+	return count, succeeded
+}
+
+// Opens or creates a file at NUL-terminated UTF-16 `path_utf16`.
+file_open :: proc(path_utf16: wstring, desired_access: u32, share_mode: u32, creation_disposition: u32, flags_and_attributes: u32) -> (handle: Handle, ok: bool) {
+	opened := CreateFileW(path_utf16, desired_access, share_mode, nil, creation_disposition, flags_and_attributes, nil)
+	return opened, handle_valid(opened)
+}
+
+// Closes a Windows handle.
+file_close :: proc(handle: Handle) -> bool {
+	return bool(CloseHandle(handle))
+}
+
+// Moves the file pointer of `handle` by `distance` bytes relative to `move_method`.
+file_seek :: proc(handle: Handle, distance: i64, move_method: u32) -> (new_position: i64, ok: bool) {
+	position: LARGE_INTEGER = 0
+	succeeded := bool(SetFilePointerEx(handle, LARGE_INTEGER(distance), &position, move_method))
+	return i64(position), succeeded
+}
+
+// Returns the byte length of `handle`.
+file_size :: proc(handle: Handle) -> (size: i64, ok: bool) {
+	length: LARGE_INTEGER = 0
+	succeeded := bool(GetFileSizeEx(handle, &length))
+	return i64(length), succeeded
+}
+
+// Truncates or extends `handle` to `length` bytes, preserving the file pointer
+// if it is within the new length.
+file_truncate :: proc(handle: Handle, length: i64) -> bool {
+	_, seek_ok := file_seek(handle, length, FILE_BEGIN)
+	if !seek_ok do return false
+	return bool(SetEndOfFile(handle))
+}
+
+// Deletes the file at NUL-terminated UTF-16 `path_utf16`.
+file_delete :: proc(path_utf16: wstring) -> bool {
+	return bool(DeleteFileW(path_utf16))
+}
+
+// Renames or moves NUL-terminated UTF-16 `existing_path_utf16` to `new_path_utf16` with `flags`.
+file_rename :: proc(existing_path_utf16: wstring, new_path_utf16: wstring, flags: u32 = MOVEFILE_REPLACE_EXISTING) -> bool {
+	return bool(MoveFileExW(existing_path_utf16, new_path_utf16, flags))
+}
+
+// Creates a directory at NUL-terminated UTF-16 `path_utf16`.
+directory_create :: proc(path_utf16: wstring) -> bool {
+	return bool(CreateDirectoryW(path_utf16, nil))
+}
+
+// Removes an empty directory at NUL-terminated UTF-16 `path_utf16`.
+directory_remove :: proc(path_utf16: wstring) -> bool {
+	return bool(RemoveDirectoryW(path_utf16))
+}
+
+// Returns Win32 file attributes for NUL-terminated UTF-16 `path_utf16`, or `INVALID_FILE_ATTRIBUTES`.
+file_attributes :: proc(path_utf16: wstring) -> u32 {
+	return GetFileAttributesW(path_utf16)
+}
+
+// Opens a directory search for UTF-16 pattern `pattern_utf16`, populating `data`.
+find_first_file :: proc(pattern_utf16: wstring, data: ^Find_Data_W) -> (handle: Handle, ok: bool) {
+	found := FindFirstFileW(pattern_utf16, (^WIN32_FIND_DATAW)(data))
+	return found, handle_valid(found)
+}
+
+// Advances a directory search handle opened by `find_first_file`.
+find_next_file :: proc(handle: Handle, data: ^Find_Data_W) -> bool {
+	return bool(FindNextFileW(handle, (^WIN32_FIND_DATAW)(data)))
+}
+
+// Closes a directory search handle opened by `find_first_file`.
+find_close :: proc(handle: Handle) -> bool {
+	return bool(FindClose(handle))
+}
+
+// Launches a child process with UTF-16 application_name, mutable command_line,
+// optional environment block, and optional current_directory.
+process_create :: proc(
+	application_name:    wstring,
+	command_line:        wstring,
+	inherit_handles:     bool,
+	creation_flags:      u32,
+	startup_info:        ^Startup_Info_W,
+	process_information: ^Process_Information,
+	environment:         rawptr = nil,
+	current_directory:   wstring = nil,
+) -> bool {
+	return bool(CreateProcessW(application_name, command_line, nil, nil, BOOL(inherit_handles), creation_flags, environment, current_directory, (^STARTUPINFOW)(startup_info), (^PROCESS_INFORMATION)(process_information)))
+}
+
+// Creates an anonymous pipe, optionally marking both ends inheritable by child processes.
+pipe_create :: proc(inheritable: bool) -> (read_handle: Handle, write_handle: Handle, ok: bool) {
+	attrs := SECURITY_ATTRIBUTES{
+		nLength        = u32(size_of(SECURITY_ATTRIBUTES)),
+		bInheritHandle = BOOL(inheritable),
+	}
+	read_end: Handle = nil
+	write_end: Handle = nil
+	if !bool(CreatePipe(&read_end, &write_end, &attrs, 0)) do return nil, nil, false
+	return read_end, write_end, true
+}
+
+// Queries how many unread bytes are currently buffered in `pipe_handle`.
+pipe_available_bytes :: proc(pipe_handle: Handle) -> (available: u32, ok: bool) {
+	avail: u32 = 0
+	if !bool(PeekNamedPipe(pipe_handle, nil, 0, nil, &avail, nil)) do return 0, false
+	return avail, true
+}
+
+// Enables or disables child-process inheritance on `handle`.
+handle_set_inheritable :: proc(handle: Handle, inheritable: bool) -> bool {
+	flags := HANDLE_FLAG_INHERIT if inheritable else u32(0)
+	return bool(SetHandleInformation(handle, HANDLE_FLAG_INHERIT, flags))
+}
+
+// Queries a UTF-16 environment variable value into `buffer` (or returns required units when empty).
+environment_variable_utf16 :: proc(name_utf16: wstring, buffer: []u16) -> u32 {
+	if len(buffer) == 0 {
+		return GetEnvironmentVariableW(name_utf16, nil, 0)
+	}
+	return GetEnvironmentVariableW(name_utf16, wstring(raw_data(buffer)), u32(len(buffer)))
+}
+
+// Sets or deletes (when value_utf16 is nil) a UTF-16 environment variable in the current process.
+environment_variable_set_utf16 :: proc(name_utf16: wstring, value_utf16: wstring) -> bool {
+	return bool(SetEnvironmentVariableW(name_utf16, value_utf16))
+}
+
+// Returns the current process UTF-16 environment block terminated by two NUL units.
+// Release the returned pointer with `environment_strings_free`.
+environment_strings_utf16 :: proc() -> wstring {
+	return GetEnvironmentStringsW()
+}
+
+// Releases a UTF-16 environment block returned by `environment_strings_utf16`.
+environment_strings_free :: proc(environment_block: wstring) -> bool {
+	if environment_block == nil do return true
+	return bool(FreeEnvironmentStringsW(environment_block))
+}
+
+// Queries the current working directory in UTF-16 into buffer (or returns required units when empty).
+current_directory_utf16 :: proc(buffer: []u16) -> u32 {
+	if len(buffer) == 0 {
+		return GetCurrentDirectoryW(0, nil)
+	}
+	return GetCurrentDirectoryW(u32(len(buffer)), wstring(raw_data(buffer)))
+}
+
+// Sets the current working directory of the calling process to NUL-terminated UTF-16 `path_utf16`.
+current_directory_set_utf16 :: proc(path_utf16: wstring) -> bool {
+	if path_utf16 == nil do return false
+	return bool(SetCurrentDirectoryW(path_utf16))
+}
+
+// Returns Windows hardware and processor topology information from `GetSystemInfo`.
+system_info :: proc() -> System_Info {
+	info: System_Info
+	GetSystemInfo(&info)
+	return info
+}
+
+// Creates a new Win32 thread starting at `start_address` with `parameter`.
+// `stack_size` is the reserve of the stack of the thread, 0 for the size of the executable; the system commits its pages as
+// the thread uses them.
+thread_create :: proc(start_address: Thread_Start_Routine, parameter: rawptr, stack_size: int = 0) -> (handle: Handle, ok: bool) {
+	tid: u32 = 0
+	created := CreateThread(nil, SIZE_T(stack_size), start_address, parameter, STACK_SIZE_PARAM_IS_A_RESERVATION if stack_size > 0 else 0, &tid)
+	return created, handle_valid(created)
+}
+
+STACK_SIZE_PARAM_IS_A_RESERVATION :: DWORD(0x00010000)
+
+// Waits for kernel `handle` up to `milliseconds` (or `INFINITE`).
+wait_single_object :: proc(handle: Handle, milliseconds: u32) -> u32 {
+	return WaitForSingleObject(handle, milliseconds)
+}
+
+// Queries the termination status of `process_handle`.
+process_exit_code :: proc(process_handle: Handle) -> (exit_code: u32, ok: bool) {
+	code: u32 = 0
+	succeeded := bool(GetExitCodeProcess(process_handle, &code))
+	return code, succeeded
+}
+
+// Terminates the process identified by `process_handle` with `exit_code`.
+process_terminate :: proc(process_handle: Handle, exit_code: u32 = 1) -> bool {
+	if !handle_valid(process_handle) do return false
+	return bool(TerminateProcess(process_handle, exit_code))
+}
+
+// Allocates `size` bytes of zero-initialized read-write virtual memory.
+memory_allocate :: proc(size: int) -> (memory: []u8, ok: bool) {
+	if size <= 0 do return nil, false
+	base := VirtualAlloc(nil, uint(size), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
+	if base == nil do return nil, false
+	return ([^]u8)(base)[:size], true
+}
+
+// Releases a virtual memory region returned by `memory_allocate`.
+memory_free :: proc(memory: []u8) -> bool {
+	if len(memory) == 0 do return true
+	return bool(VirtualFree(raw_data(memory), 0, MEM_RELEASE))
+}
+
+// Changes memory protection flags on `memory` (such as `PAGE_READONLY`).
+memory_protect :: proc(memory: []u8, protection: u32) -> bool {
+	if len(memory) == 0 do return true
+	previous_protection: u32 = 0
+	return bool(VirtualProtect(raw_data(memory), uint(len(memory)), protection, &previous_protection))
+}
+
+// Allocates a Win32 global memory object of `byte_count` bytes with `flags`
+// (such as `GMEM_MOVEABLE` or `GMEM_ZEROINIT`).
+global_allocate :: proc(flags: u32, byte_count: uint) -> (handle: Handle, ok: bool) {
+	allocated := GlobalAlloc(flags, byte_count)
+	return allocated, allocated != nil
+}
+
+// Locks a moveable global memory object and returns a pointer to its first byte.
+global_lock :: proc(memory_handle: Handle) -> rawptr {
+	if memory_handle == nil do return nil
+	return GlobalLock(memory_handle)
+}
+
+// Decrements the lock count on a global memory object locked with `global_lock`.
+// `GlobalUnlock` returns 0 both when the lock count reaches zero (with `ERROR_SUCCESS`)
+// and on failure, so check `last_error()` when the return value is zero.
+global_unlock :: proc(memory_handle: Handle) -> bool {
+	if memory_handle == nil do return false
+	if bool(GlobalUnlock(memory_handle)) do return true
+	return last_error() == ERROR_SUCCESS
+}
+
+// Releases a global memory object allocated with `global_allocate`.
+global_free :: proc(memory_handle: Handle) -> bool {
+	if memory_handle == nil do return true
+	return GlobalFree(memory_handle) == nil
+}
+
+// Returns monotonic clock time in nanoseconds from QueryPerformanceCounter, or -1 on error.
+monotonic_nanoseconds :: proc() -> i64 {
+	frequency: LARGE_INTEGER = 0
+	counter: LARGE_INTEGER = 0
+	if !bool(QueryPerformanceFrequency(&frequency)) || i64(frequency) <= 0 do return -1
+	if !bool(QueryPerformanceCounter(&counter)) do return -1
+	freq := i64(frequency)
+	cnt := i64(counter)
+	seconds := cnt / freq
+	remainder := cnt % freq
+	return seconds * 1_000_000_000 + (remainder * 1_000_000_000) / freq
+}
+
+// Sleeps for `milliseconds` milliseconds.
+sleep_milliseconds :: proc(milliseconds: u32) {
+	Sleep(milliseconds)
+}
+
+// Returns the current Windows process identifier.
+process_identifier :: proc() -> u32 {
+	return GetCurrentProcessId()
+}
+
+// Returns the current Windows thread identifier.
+thread_identifier :: proc "contextless" () -> u32 {
+	return GetCurrentThreadId()
+}
+
+// Yields execution of the current thread to another ready thread on the processor.
+thread_yield :: proc "contextless" () {
+	_ = SwitchToThread()
+}
+
+// Returns the NUL-terminated UTF-16 command line of the current process.
+command_line_utf16 :: proc() -> wstring {
+	return GetCommandLineW()
+}
+
+// Returns the calling thread's last Win32 error code.
+last_error :: proc() -> u32 {
+	return GetLastError()
+}
+
+// Terminates the current process with `exit_code`.
+process_exit :: proc(exit_code: u32) {
+	ExitProcess(exit_code)
+}

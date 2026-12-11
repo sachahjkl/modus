@@ -1,0 +1,957 @@
+#module slh_dsa
+
+// Freestanding FIPS 205 SLH-DSA-SHA2-128s stateless hash-based digital
+// signatures (n = 16, h = 63, d = 7, a = 12, k = 14, w = 16, m = 30) with zero
+// heap allocation and zero OS imports. Built on `std:crypto/sha256` and
+// `std:crypto/hmac`.
+
+byte_codec :: #import "std:bytes"
+#import "std:crypto"
+#import "std:crypto/hmac"
+#import "std:crypto/sha256"
+
+// Public key size in bytes for SLH-DSA-SHA2-128s (PK.seed || PK.root).
+PUBLIC_KEY_SIZE :: 32
+
+// Secret key size in bytes for SLH-DSA-SHA2-128s (SK.seed || SK.prf || PK.seed || PK.root).
+SECRET_KEY_SIZE :: 64
+
+// Seed size in bytes for deterministic SLH-DSA-SHA2-128s key generation.
+SEED_SIZE :: 48
+
+// Randomizer size in bytes (`opt_rand`) for hedged SLH-DSA-SHA2-128s signing.
+RANDOMIZER_SIZE :: 16
+
+// Detached signature size in bytes for SLH-DSA-SHA2-128s.
+SIGNATURE_SIZE :: 7856
+
+// Maximum context string length in bytes permitted by FIPS 205 pure signing.
+MAX_CONTEXT_SIZE :: 255
+
+@(private)
+SLHDSA_N :: 16
+
+@(private)
+SLHDSA_D :: 7
+
+@(private)
+SLHDSA_XMSS_HEIGHT :: 9
+
+@(private)
+SLHDSA_XMSS_LEAF_MASK :: u32(0x1FF)
+
+@(private)
+SLHDSA_FORS_TREES :: 14
+
+@(private)
+SLHDSA_FORS_HEIGHT :: 12
+
+@(private)
+SLHDSA_WOTS_CHAINS :: 35
+
+@(private)
+SLHDSA_WOTS_MAX_DIGIT :: 15
+
+@(private)
+SLHDSA_ADRS_BYTES :: 22
+
+@(private)
+SLHDSA_FORS_SIGBYTES :: (1 + SLHDSA_FORS_HEIGHT) * SLHDSA_N
+
+@(private)
+SLHDSA_XMSS_SIGBYTES :: (SLHDSA_WOTS_CHAINS + SLHDSA_XMSS_HEIGHT) * SLHDSA_N
+
+@(private)
+SLHDSA_ADRS_WOTS_HASH :: u8(0)
+
+@(private)
+SLHDSA_ADRS_WOTS_PK :: u8(1)
+
+@(private)
+SLHDSA_ADRS_TREE :: u8(2)
+
+@(private)
+SLHDSA_ADRS_FORS_TREE :: u8(3)
+
+@(private)
+SLHDSA_ADRS_FORS_ROOTS :: u8(4)
+
+@(private)
+SLHDSA_ADRS_WOTS_PRF :: u8(5)
+
+@(private)
+SLHDSA_ADRS_FORS_PRF :: u8(6)
+
+@(private)
+Slhdsa_Ctx :: struct {
+	seeded: sha256.State,
+}
+
+@(private)
+Slhdsa_Sig_Writer :: struct {
+	sig: ^[SIGNATURE_SIZE]u8,
+	pos: int,
+	err: bool,
+}
+
+@(private)
+slhdsa_copy_bytes :: proc "contextless" (dst: []u8, src: []u8) {
+	for i in 0 ..< len(src) {
+		dst[i] = src[i]
+	}
+}
+
+@(private)
+slhdsa_ctx_init :: proc "contextless" (pk_seed: []u8) -> Slhdsa_Ctx {
+	block: [sha256.BLOCK_SIZE]u8
+	for i in 0 ..< SLHDSA_N {
+		block[i] = pk_seed[i]
+	}
+	st := sha256.init()
+	sha256.update(&st, block[:])
+	return Slhdsa_Ctx{seeded = st}
+}
+
+@(private)
+slhdsa_sha256_update_pure_msg :: proc "contextless" (st: ^sha256.State, ctx: []u8, msg: []u8) {
+	hdr := [2]u8{0, u8(len(ctx))}
+	sha256.update(st, hdr[:])
+	if len(ctx) > 0 {
+		sha256.update(st, ctx)
+	}
+	if len(msg) > 0 {
+		sha256.update(st, msg)
+	}
+}
+
+// Evaluates one SHA-256 compression block from `iv` and 16 big-endian words `w`,
+// returning the truncated 16-byte digest as four big-endian `u32` words.
+@(private)
+slhdsa_sha256_block_4words :: proc "contextless" (
+	iv: ^[8]u32,
+	w:  ^[16]u32,
+) -> (h0: u32, h1: u32, h2: u32, h3: u32) {
+	w0 := w[0]
+	w1 := w[1]
+	w2 := w[2]
+	w3 := w[3]
+	w4 := w[4]
+	w5 := w[5]
+	w6 := w[6]
+	w7 := w[7]
+	w8 := w[8]
+	w9 := w[9]
+	w10 := w[10]
+	w11 := w[11]
+	w12 := w[12]
+	w13 := w[13]
+	w14 := w[14]
+	w15 := w[15]
+
+	a := iv[0]
+	b := iv[1]
+	c := iv[2]
+	d := iv[3]
+	e := iv[4]
+	f := iv[5]
+	g := iv[6]
+	h := iv[7]
+
+	// Rounds 0..15.
+	t := h + (((e >> 6) | (e << 26)) ~ ((e >> 11) | (e << 21)) ~ ((e >> 25) | (e << 7))) + ((e & (f ~ g)) ~ g) + 0x428A2F98 + w0; d += t; h = t + (((a >> 2) | (a << 30)) ~ ((a >> 13) | (a << 19)) ~ ((a >> 22) | (a << 10))) + ((a & (b | c)) | (b & c))
+	t = g + (((d >> 6) | (d << 26)) ~ ((d >> 11) | (d << 21)) ~ ((d >> 25) | (d << 7))) + ((d & (e ~ f)) ~ f) + 0x71374491 + w1; c += t; g = t + (((h >> 2) | (h << 30)) ~ ((h >> 13) | (h << 19)) ~ ((h >> 22) | (h << 10))) + ((h & (a | b)) | (a & b))
+	t = f + (((c >> 6) | (c << 26)) ~ ((c >> 11) | (c << 21)) ~ ((c >> 25) | (c << 7))) + ((c & (d ~ e)) ~ e) + 0xB5C0FBCF + w2; b += t; f = t + (((g >> 2) | (g << 30)) ~ ((g >> 13) | (g << 19)) ~ ((g >> 22) | (g << 10))) + ((g & (h | a)) | (h & a))
+	t = e + (((b >> 6) | (b << 26)) ~ ((b >> 11) | (b << 21)) ~ ((b >> 25) | (b << 7))) + ((b & (c ~ d)) ~ d) + 0xE9B5DBA5 + w3; a += t; e = t + (((f >> 2) | (f << 30)) ~ ((f >> 13) | (f << 19)) ~ ((f >> 22) | (f << 10))) + ((f & (g | h)) | (g & h))
+	t = d + (((a >> 6) | (a << 26)) ~ ((a >> 11) | (a << 21)) ~ ((a >> 25) | (a << 7))) + ((a & (b ~ c)) ~ c) + 0x3956C25B + w4; h += t; d = t + (((e >> 2) | (e << 30)) ~ ((e >> 13) | (e << 19)) ~ ((e >> 22) | (e << 10))) + ((e & (f | g)) | (f & g))
+	t = c + (((h >> 6) | (h << 26)) ~ ((h >> 11) | (h << 21)) ~ ((h >> 25) | (h << 7))) + ((h & (a ~ b)) ~ b) + 0x59F111F1 + w5; g += t; c = t + (((d >> 2) | (d << 30)) ~ ((d >> 13) | (d << 19)) ~ ((d >> 22) | (d << 10))) + ((d & (e | f)) | (e & f))
+	t = b + (((g >> 6) | (g << 26)) ~ ((g >> 11) | (g << 21)) ~ ((g >> 25) | (g << 7))) + ((g & (h ~ a)) ~ a) + 0x923F82A4 + w6; f += t; b = t + (((c >> 2) | (c << 30)) ~ ((c >> 13) | (c << 19)) ~ ((c >> 22) | (c << 10))) + ((c & (d | e)) | (d & e))
+	t = a + (((f >> 6) | (f << 26)) ~ ((f >> 11) | (f << 21)) ~ ((f >> 25) | (f << 7))) + ((f & (g ~ h)) ~ h) + 0xAB1C5ED5 + w7; e += t; a = t + (((b >> 2) | (b << 30)) ~ ((b >> 13) | (b << 19)) ~ ((b >> 22) | (b << 10))) + ((b & (c | d)) | (c & d))
+	t = h + (((e >> 6) | (e << 26)) ~ ((e >> 11) | (e << 21)) ~ ((e >> 25) | (e << 7))) + ((e & (f ~ g)) ~ g) + 0xD807AA98 + w8; d += t; h = t + (((a >> 2) | (a << 30)) ~ ((a >> 13) | (a << 19)) ~ ((a >> 22) | (a << 10))) + ((a & (b | c)) | (b & c))
+	t = g + (((d >> 6) | (d << 26)) ~ ((d >> 11) | (d << 21)) ~ ((d >> 25) | (d << 7))) + ((d & (e ~ f)) ~ f) + 0x12835B01 + w9; c += t; g = t + (((h >> 2) | (h << 30)) ~ ((h >> 13) | (h << 19)) ~ ((h >> 22) | (h << 10))) + ((h & (a | b)) | (a & b))
+	t = f + (((c >> 6) | (c << 26)) ~ ((c >> 11) | (c << 21)) ~ ((c >> 25) | (c << 7))) + ((c & (d ~ e)) ~ e) + 0x243185BE + w10; b += t; f = t + (((g >> 2) | (g << 30)) ~ ((g >> 13) | (g << 19)) ~ ((g >> 22) | (g << 10))) + ((g & (h | a)) | (h & a))
+	t = e + (((b >> 6) | (b << 26)) ~ ((b >> 11) | (b << 21)) ~ ((b >> 25) | (b << 7))) + ((b & (c ~ d)) ~ d) + 0x550C7DC3 + w11; a += t; e = t + (((f >> 2) | (f << 30)) ~ ((f >> 13) | (f << 19)) ~ ((f >> 22) | (f << 10))) + ((f & (g | h)) | (g & h))
+	t = d + (((a >> 6) | (a << 26)) ~ ((a >> 11) | (a << 21)) ~ ((a >> 25) | (a << 7))) + ((a & (b ~ c)) ~ c) + 0x72BE5D74 + w12; h += t; d = t + (((e >> 2) | (e << 30)) ~ ((e >> 13) | (e << 19)) ~ ((e >> 22) | (e << 10))) + ((e & (f | g)) | (f & g))
+	t = c + (((h >> 6) | (h << 26)) ~ ((h >> 11) | (h << 21)) ~ ((h >> 25) | (h << 7))) + ((h & (a ~ b)) ~ b) + 0x80DEB1FE + w13; g += t; c = t + (((d >> 2) | (d << 30)) ~ ((d >> 13) | (d << 19)) ~ ((d >> 22) | (d << 10))) + ((d & (e | f)) | (e & f))
+	t = b + (((g >> 6) | (g << 26)) ~ ((g >> 11) | (g << 21)) ~ ((g >> 25) | (g << 7))) + ((g & (h ~ a)) ~ a) + 0x9BDC06A7 + w14; f += t; b = t + (((c >> 2) | (c << 30)) ~ ((c >> 13) | (c << 19)) ~ ((c >> 22) | (c << 10))) + ((c & (d | e)) | (d & e))
+	t = a + (((f >> 6) | (f << 26)) ~ ((f >> 11) | (f << 21)) ~ ((f >> 25) | (f << 7))) + ((f & (g ~ h)) ~ h) + 0xC19BF174 + w15; e += t; a = t + (((b >> 2) | (b << 30)) ~ ((b >> 13) | (b << 19)) ~ ((b >> 22) | (b << 10))) + ((b & (c | d)) | (c & d))
+
+	// Schedule 16..31.
+	w0 += (((w14 >> 17) | (w14 << 15)) ~ ((w14 >> 19) | (w14 << 13)) ~ (w14 >> 10)) + w9 + (((w1 >> 7) | (w1 << 25)) ~ ((w1 >> 18) | (w1 << 14)) ~ (w1 >> 3))
+	w1 += (((w15 >> 17) | (w15 << 15)) ~ ((w15 >> 19) | (w15 << 13)) ~ (w15 >> 10)) + w10 + (((w2 >> 7) | (w2 << 25)) ~ ((w2 >> 18) | (w2 << 14)) ~ (w2 >> 3))
+	w2 += (((w0 >> 17) | (w0 << 15)) ~ ((w0 >> 19) | (w0 << 13)) ~ (w0 >> 10)) + w11 + (((w3 >> 7) | (w3 << 25)) ~ ((w3 >> 18) | (w3 << 14)) ~ (w3 >> 3))
+	w3 += (((w1 >> 17) | (w1 << 15)) ~ ((w1 >> 19) | (w1 << 13)) ~ (w1 >> 10)) + w12 + (((w4 >> 7) | (w4 << 25)) ~ ((w4 >> 18) | (w4 << 14)) ~ (w4 >> 3))
+	w4 += (((w2 >> 17) | (w2 << 15)) ~ ((w2 >> 19) | (w2 << 13)) ~ (w2 >> 10)) + w13 + (((w5 >> 7) | (w5 << 25)) ~ ((w5 >> 18) | (w5 << 14)) ~ (w5 >> 3))
+	w5 += (((w3 >> 17) | (w3 << 15)) ~ ((w3 >> 19) | (w3 << 13)) ~ (w3 >> 10)) + w14 + (((w6 >> 7) | (w6 << 25)) ~ ((w6 >> 18) | (w6 << 14)) ~ (w6 >> 3))
+	w6 += (((w4 >> 17) | (w4 << 15)) ~ ((w4 >> 19) | (w4 << 13)) ~ (w4 >> 10)) + w15 + (((w7 >> 7) | (w7 << 25)) ~ ((w7 >> 18) | (w7 << 14)) ~ (w7 >> 3))
+	w7 += (((w5 >> 17) | (w5 << 15)) ~ ((w5 >> 19) | (w5 << 13)) ~ (w5 >> 10)) + w0 + (((w8 >> 7) | (w8 << 25)) ~ ((w8 >> 18) | (w8 << 14)) ~ (w8 >> 3))
+	w8 += (((w6 >> 17) | (w6 << 15)) ~ ((w6 >> 19) | (w6 << 13)) ~ (w6 >> 10)) + w1 + (((w9 >> 7) | (w9 << 25)) ~ ((w9 >> 18) | (w9 << 14)) ~ (w9 >> 3))
+	w9 += (((w7 >> 17) | (w7 << 15)) ~ ((w7 >> 19) | (w7 << 13)) ~ (w7 >> 10)) + w2 + (((w10 >> 7) | (w10 << 25)) ~ ((w10 >> 18) | (w10 << 14)) ~ (w10 >> 3))
+	w10 += (((w8 >> 17) | (w8 << 15)) ~ ((w8 >> 19) | (w8 << 13)) ~ (w8 >> 10)) + w3 + (((w11 >> 7) | (w11 << 25)) ~ ((w11 >> 18) | (w11 << 14)) ~ (w11 >> 3))
+	w11 += (((w9 >> 17) | (w9 << 15)) ~ ((w9 >> 19) | (w9 << 13)) ~ (w9 >> 10)) + w4 + (((w12 >> 7) | (w12 << 25)) ~ ((w12 >> 18) | (w12 << 14)) ~ (w12 >> 3))
+	w12 += (((w10 >> 17) | (w10 << 15)) ~ ((w10 >> 19) | (w10 << 13)) ~ (w10 >> 10)) + w5 + (((w13 >> 7) | (w13 << 25)) ~ ((w13 >> 18) | (w13 << 14)) ~ (w13 >> 3))
+	w13 += (((w11 >> 17) | (w11 << 15)) ~ ((w11 >> 19) | (w11 << 13)) ~ (w11 >> 10)) + w6 + (((w14 >> 7) | (w14 << 25)) ~ ((w14 >> 18) | (w14 << 14)) ~ (w14 >> 3))
+	w14 += (((w12 >> 17) | (w12 << 15)) ~ ((w12 >> 19) | (w12 << 13)) ~ (w12 >> 10)) + w7 + (((w15 >> 7) | (w15 << 25)) ~ ((w15 >> 18) | (w15 << 14)) ~ (w15 >> 3))
+	w15 += (((w13 >> 17) | (w13 << 15)) ~ ((w13 >> 19) | (w13 << 13)) ~ (w13 >> 10)) + w8 + (((w0 >> 7) | (w0 << 25)) ~ ((w0 >> 18) | (w0 << 14)) ~ (w0 >> 3))
+
+	// Rounds 16..31.
+	t = h + (((e >> 6) | (e << 26)) ~ ((e >> 11) | (e << 21)) ~ ((e >> 25) | (e << 7))) + ((e & (f ~ g)) ~ g) + 0xE49B69C1 + w0; d += t; h = t + (((a >> 2) | (a << 30)) ~ ((a >> 13) | (a << 19)) ~ ((a >> 22) | (a << 10))) + ((a & (b | c)) | (b & c))
+	t = g + (((d >> 6) | (d << 26)) ~ ((d >> 11) | (d << 21)) ~ ((d >> 25) | (d << 7))) + ((d & (e ~ f)) ~ f) + 0xEFBE4786 + w1; c += t; g = t + (((h >> 2) | (h << 30)) ~ ((h >> 13) | (h << 19)) ~ ((h >> 22) | (h << 10))) + ((h & (a | b)) | (a & b))
+	t = f + (((c >> 6) | (c << 26)) ~ ((c >> 11) | (c << 21)) ~ ((c >> 25) | (c << 7))) + ((c & (d ~ e)) ~ e) + 0x0FC19DC6 + w2; b += t; f = t + (((g >> 2) | (g << 30)) ~ ((g >> 13) | (g << 19)) ~ ((g >> 22) | (g << 10))) + ((g & (h | a)) | (h & a))
+	t = e + (((b >> 6) | (b << 26)) ~ ((b >> 11) | (b << 21)) ~ ((b >> 25) | (b << 7))) + ((b & (c ~ d)) ~ d) + 0x240CA1CC + w3; a += t; e = t + (((f >> 2) | (f << 30)) ~ ((f >> 13) | (f << 19)) ~ ((f >> 22) | (f << 10))) + ((f & (g | h)) | (g & h))
+	t = d + (((a >> 6) | (a << 26)) ~ ((a >> 11) | (a << 21)) ~ ((a >> 25) | (a << 7))) + ((a & (b ~ c)) ~ c) + 0x2DE92C6F + w4; h += t; d = t + (((e >> 2) | (e << 30)) ~ ((e >> 13) | (e << 19)) ~ ((e >> 22) | (e << 10))) + ((e & (f | g)) | (f & g))
+	t = c + (((h >> 6) | (h << 26)) ~ ((h >> 11) | (h << 21)) ~ ((h >> 25) | (h << 7))) + ((h & (a ~ b)) ~ b) + 0x4A7484AA + w5; g += t; c = t + (((d >> 2) | (d << 30)) ~ ((d >> 13) | (d << 19)) ~ ((d >> 22) | (d << 10))) + ((d & (e | f)) | (e & f))
+	t = b + (((g >> 6) | (g << 26)) ~ ((g >> 11) | (g << 21)) ~ ((g >> 25) | (g << 7))) + ((g & (h ~ a)) ~ a) + 0x5CB0A9DC + w6; f += t; b = t + (((c >> 2) | (c << 30)) ~ ((c >> 13) | (c << 19)) ~ ((c >> 22) | (c << 10))) + ((c & (d | e)) | (d & e))
+	t = a + (((f >> 6) | (f << 26)) ~ ((f >> 11) | (f << 21)) ~ ((f >> 25) | (f << 7))) + ((f & (g ~ h)) ~ h) + 0x76F988DA + w7; e += t; a = t + (((b >> 2) | (b << 30)) ~ ((b >> 13) | (b << 19)) ~ ((b >> 22) | (b << 10))) + ((b & (c | d)) | (c & d))
+	t = h + (((e >> 6) | (e << 26)) ~ ((e >> 11) | (e << 21)) ~ ((e >> 25) | (e << 7))) + ((e & (f ~ g)) ~ g) + 0x983E5152 + w8; d += t; h = t + (((a >> 2) | (a << 30)) ~ ((a >> 13) | (a << 19)) ~ ((a >> 22) | (a << 10))) + ((a & (b | c)) | (b & c))
+	t = g + (((d >> 6) | (d << 26)) ~ ((d >> 11) | (d << 21)) ~ ((d >> 25) | (d << 7))) + ((d & (e ~ f)) ~ f) + 0xA831C66D + w9; c += t; g = t + (((h >> 2) | (h << 30)) ~ ((h >> 13) | (h << 19)) ~ ((h >> 22) | (h << 10))) + ((h & (a | b)) | (a & b))
+	t = f + (((c >> 6) | (c << 26)) ~ ((c >> 11) | (c << 21)) ~ ((c >> 25) | (c << 7))) + ((c & (d ~ e)) ~ e) + 0xB00327C8 + w10; b += t; f = t + (((g >> 2) | (g << 30)) ~ ((g >> 13) | (g << 19)) ~ ((g >> 22) | (g << 10))) + ((g & (h | a)) | (h & a))
+	t = e + (((b >> 6) | (b << 26)) ~ ((b >> 11) | (b << 21)) ~ ((b >> 25) | (b << 7))) + ((b & (c ~ d)) ~ d) + 0xBF597FC7 + w11; a += t; e = t + (((f >> 2) | (f << 30)) ~ ((f >> 13) | (f << 19)) ~ ((f >> 22) | (f << 10))) + ((f & (g | h)) | (g & h))
+	t = d + (((a >> 6) | (a << 26)) ~ ((a >> 11) | (a << 21)) ~ ((a >> 25) | (a << 7))) + ((a & (b ~ c)) ~ c) + 0xC6E00BF3 + w12; h += t; d = t + (((e >> 2) | (e << 30)) ~ ((e >> 13) | (e << 19)) ~ ((e >> 22) | (e << 10))) + ((e & (f | g)) | (f & g))
+	t = c + (((h >> 6) | (h << 26)) ~ ((h >> 11) | (h << 21)) ~ ((h >> 25) | (h << 7))) + ((h & (a ~ b)) ~ b) + 0xD5A79147 + w13; g += t; c = t + (((d >> 2) | (d << 30)) ~ ((d >> 13) | (d << 19)) ~ ((d >> 22) | (d << 10))) + ((d & (e | f)) | (e & f))
+	t = b + (((g >> 6) | (g << 26)) ~ ((g >> 11) | (g << 21)) ~ ((g >> 25) | (g << 7))) + ((g & (h ~ a)) ~ a) + 0x06CA6351 + w14; f += t; b = t + (((c >> 2) | (c << 30)) ~ ((c >> 13) | (c << 19)) ~ ((c >> 22) | (c << 10))) + ((c & (d | e)) | (d & e))
+	t = a + (((f >> 6) | (f << 26)) ~ ((f >> 11) | (f << 21)) ~ ((f >> 25) | (f << 7))) + ((f & (g ~ h)) ~ h) + 0x14292967 + w15; e += t; a = t + (((b >> 2) | (b << 30)) ~ ((b >> 13) | (b << 19)) ~ ((b >> 22) | (b << 10))) + ((b & (c | d)) | (c & d))
+
+	// Schedule 32..47.
+	w0 += (((w14 >> 17) | (w14 << 15)) ~ ((w14 >> 19) | (w14 << 13)) ~ (w14 >> 10)) + w9 + (((w1 >> 7) | (w1 << 25)) ~ ((w1 >> 18) | (w1 << 14)) ~ (w1 >> 3))
+	w1 += (((w15 >> 17) | (w15 << 15)) ~ ((w15 >> 19) | (w15 << 13)) ~ (w15 >> 10)) + w10 + (((w2 >> 7) | (w2 << 25)) ~ ((w2 >> 18) | (w2 << 14)) ~ (w2 >> 3))
+	w2 += (((w0 >> 17) | (w0 << 15)) ~ ((w0 >> 19) | (w0 << 13)) ~ (w0 >> 10)) + w11 + (((w3 >> 7) | (w3 << 25)) ~ ((w3 >> 18) | (w3 << 14)) ~ (w3 >> 3))
+	w3 += (((w1 >> 17) | (w1 << 15)) ~ ((w1 >> 19) | (w1 << 13)) ~ (w1 >> 10)) + w12 + (((w4 >> 7) | (w4 << 25)) ~ ((w4 >> 18) | (w4 << 14)) ~ (w4 >> 3))
+	w4 += (((w2 >> 17) | (w2 << 15)) ~ ((w2 >> 19) | (w2 << 13)) ~ (w2 >> 10)) + w13 + (((w5 >> 7) | (w5 << 25)) ~ ((w5 >> 18) | (w5 << 14)) ~ (w5 >> 3))
+	w5 += (((w3 >> 17) | (w3 << 15)) ~ ((w3 >> 19) | (w3 << 13)) ~ (w3 >> 10)) + w14 + (((w6 >> 7) | (w6 << 25)) ~ ((w6 >> 18) | (w6 << 14)) ~ (w6 >> 3))
+	w6 += (((w4 >> 17) | (w4 << 15)) ~ ((w4 >> 19) | (w4 << 13)) ~ (w4 >> 10)) + w15 + (((w7 >> 7) | (w7 << 25)) ~ ((w7 >> 18) | (w7 << 14)) ~ (w7 >> 3))
+	w7 += (((w5 >> 17) | (w5 << 15)) ~ ((w5 >> 19) | (w5 << 13)) ~ (w5 >> 10)) + w0 + (((w8 >> 7) | (w8 << 25)) ~ ((w8 >> 18) | (w8 << 14)) ~ (w8 >> 3))
+	w8 += (((w6 >> 17) | (w6 << 15)) ~ ((w6 >> 19) | (w6 << 13)) ~ (w6 >> 10)) + w1 + (((w9 >> 7) | (w9 << 25)) ~ ((w9 >> 18) | (w9 << 14)) ~ (w9 >> 3))
+	w9 += (((w7 >> 17) | (w7 << 15)) ~ ((w7 >> 19) | (w7 << 13)) ~ (w7 >> 10)) + w2 + (((w10 >> 7) | (w10 << 25)) ~ ((w10 >> 18) | (w10 << 14)) ~ (w10 >> 3))
+	w10 += (((w8 >> 17) | (w8 << 15)) ~ ((w8 >> 19) | (w8 << 13)) ~ (w8 >> 10)) + w3 + (((w11 >> 7) | (w11 << 25)) ~ ((w11 >> 18) | (w11 << 14)) ~ (w11 >> 3))
+	w11 += (((w9 >> 17) | (w9 << 15)) ~ ((w9 >> 19) | (w9 << 13)) ~ (w9 >> 10)) + w4 + (((w12 >> 7) | (w12 << 25)) ~ ((w12 >> 18) | (w12 << 14)) ~ (w12 >> 3))
+	w12 += (((w10 >> 17) | (w10 << 15)) ~ ((w10 >> 19) | (w10 << 13)) ~ (w10 >> 10)) + w5 + (((w13 >> 7) | (w13 << 25)) ~ ((w13 >> 18) | (w13 << 14)) ~ (w13 >> 3))
+	w13 += (((w11 >> 17) | (w11 << 15)) ~ ((w11 >> 19) | (w11 << 13)) ~ (w11 >> 10)) + w6 + (((w14 >> 7) | (w14 << 25)) ~ ((w14 >> 18) | (w14 << 14)) ~ (w14 >> 3))
+	w14 += (((w12 >> 17) | (w12 << 15)) ~ ((w12 >> 19) | (w12 << 13)) ~ (w12 >> 10)) + w7 + (((w15 >> 7) | (w15 << 25)) ~ ((w15 >> 18) | (w15 << 14)) ~ (w15 >> 3))
+	w15 += (((w13 >> 17) | (w13 << 15)) ~ ((w13 >> 19) | (w13 << 13)) ~ (w13 >> 10)) + w8 + (((w0 >> 7) | (w0 << 25)) ~ ((w0 >> 18) | (w0 << 14)) ~ (w0 >> 3))
+
+	// Rounds 32..47.
+	t = h + (((e >> 6) | (e << 26)) ~ ((e >> 11) | (e << 21)) ~ ((e >> 25) | (e << 7))) + ((e & (f ~ g)) ~ g) + 0x27B70A85 + w0; d += t; h = t + (((a >> 2) | (a << 30)) ~ ((a >> 13) | (a << 19)) ~ ((a >> 22) | (a << 10))) + ((a & (b | c)) | (b & c))
+	t = g + (((d >> 6) | (d << 26)) ~ ((d >> 11) | (d << 21)) ~ ((d >> 25) | (d << 7))) + ((d & (e ~ f)) ~ f) + 0x2E1B2138 + w1; c += t; g = t + (((h >> 2) | (h << 30)) ~ ((h >> 13) | (h << 19)) ~ ((h >> 22) | (h << 10))) + ((h & (a | b)) | (a & b))
+	t = f + (((c >> 6) | (c << 26)) ~ ((c >> 11) | (c << 21)) ~ ((c >> 25) | (c << 7))) + ((c & (d ~ e)) ~ e) + 0x4D2C6DFC + w2; b += t; f = t + (((g >> 2) | (g << 30)) ~ ((g >> 13) | (g << 19)) ~ ((g >> 22) | (g << 10))) + ((g & (h | a)) | (h & a))
+	t = e + (((b >> 6) | (b << 26)) ~ ((b >> 11) | (b << 21)) ~ ((b >> 25) | (b << 7))) + ((b & (c ~ d)) ~ d) + 0x53380D13 + w3; a += t; e = t + (((f >> 2) | (f << 30)) ~ ((f >> 13) | (f << 19)) ~ ((f >> 22) | (f << 10))) + ((f & (g | h)) | (g & h))
+	t = d + (((a >> 6) | (a << 26)) ~ ((a >> 11) | (a << 21)) ~ ((a >> 25) | (a << 7))) + ((a & (b ~ c)) ~ c) + 0x650A7354 + w4; h += t; d = t + (((e >> 2) | (e << 30)) ~ ((e >> 13) | (e << 19)) ~ ((e >> 22) | (e << 10))) + ((e & (f | g)) | (f & g))
+	t = c + (((h >> 6) | (h << 26)) ~ ((h >> 11) | (h << 21)) ~ ((h >> 25) | (h << 7))) + ((h & (a ~ b)) ~ b) + 0x766A0ABB + w5; g += t; c = t + (((d >> 2) | (d << 30)) ~ ((d >> 13) | (d << 19)) ~ ((d >> 22) | (d << 10))) + ((d & (e | f)) | (e & f))
+	t = b + (((g >> 6) | (g << 26)) ~ ((g >> 11) | (g << 21)) ~ ((g >> 25) | (g << 7))) + ((g & (h ~ a)) ~ a) + 0x81C2C92E + w6; f += t; b = t + (((c >> 2) | (c << 30)) ~ ((c >> 13) | (c << 19)) ~ ((c >> 22) | (c << 10))) + ((c & (d | e)) | (d & e))
+	t = a + (((f >> 6) | (f << 26)) ~ ((f >> 11) | (f << 21)) ~ ((f >> 25) | (f << 7))) + ((f & (g ~ h)) ~ h) + 0x92722C85 + w7; e += t; a = t + (((b >> 2) | (b << 30)) ~ ((b >> 13) | (b << 19)) ~ ((b >> 22) | (b << 10))) + ((b & (c | d)) | (c & d))
+	t = h + (((e >> 6) | (e << 26)) ~ ((e >> 11) | (e << 21)) ~ ((e >> 25) | (e << 7))) + ((e & (f ~ g)) ~ g) + 0xA2BFE8A1 + w8; d += t; h = t + (((a >> 2) | (a << 30)) ~ ((a >> 13) | (a << 19)) ~ ((a >> 22) | (a << 10))) + ((a & (b | c)) | (b & c))
+	t = g + (((d >> 6) | (d << 26)) ~ ((d >> 11) | (d << 21)) ~ ((d >> 25) | (d << 7))) + ((d & (e ~ f)) ~ f) + 0xA81A664B + w9; c += t; g = t + (((h >> 2) | (h << 30)) ~ ((h >> 13) | (h << 19)) ~ ((h >> 22) | (h << 10))) + ((h & (a | b)) | (a & b))
+	t = f + (((c >> 6) | (c << 26)) ~ ((c >> 11) | (c << 21)) ~ ((c >> 25) | (c << 7))) + ((c & (d ~ e)) ~ e) + 0xC24B8B70 + w10; b += t; f = t + (((g >> 2) | (g << 30)) ~ ((g >> 13) | (g << 19)) ~ ((g >> 22) | (g << 10))) + ((g & (h | a)) | (h & a))
+	t = e + (((b >> 6) | (b << 26)) ~ ((b >> 11) | (b << 21)) ~ ((b >> 25) | (b << 7))) + ((b & (c ~ d)) ~ d) + 0xC76C51A3 + w11; a += t; e = t + (((f >> 2) | (f << 30)) ~ ((f >> 13) | (f << 19)) ~ ((f >> 22) | (f << 10))) + ((f & (g | h)) | (g & h))
+	t = d + (((a >> 6) | (a << 26)) ~ ((a >> 11) | (a << 21)) ~ ((a >> 25) | (a << 7))) + ((a & (b ~ c)) ~ c) + 0xD192E819 + w12; h += t; d = t + (((e >> 2) | (e << 30)) ~ ((e >> 13) | (e << 19)) ~ ((e >> 22) | (e << 10))) + ((e & (f | g)) | (f & g))
+	t = c + (((h >> 6) | (h << 26)) ~ ((h >> 11) | (h << 21)) ~ ((h >> 25) | (h << 7))) + ((h & (a ~ b)) ~ b) + 0xD6990624 + w13; g += t; c = t + (((d >> 2) | (d << 30)) ~ ((d >> 13) | (d << 19)) ~ ((d >> 22) | (d << 10))) + ((d & (e | f)) | (e & f))
+	t = b + (((g >> 6) | (g << 26)) ~ ((g >> 11) | (g << 21)) ~ ((g >> 25) | (g << 7))) + ((g & (h ~ a)) ~ a) + 0xF40E3585 + w14; f += t; b = t + (((c >> 2) | (c << 30)) ~ ((c >> 13) | (c << 19)) ~ ((c >> 22) | (c << 10))) + ((c & (d | e)) | (d & e))
+	t = a + (((f >> 6) | (f << 26)) ~ ((f >> 11) | (f << 21)) ~ ((f >> 25) | (f << 7))) + ((f & (g ~ h)) ~ h) + 0x106AA070 + w15; e += t; a = t + (((b >> 2) | (b << 30)) ~ ((b >> 13) | (b << 19)) ~ ((b >> 22) | (b << 10))) + ((b & (c | d)) | (c & d))
+
+	// Schedule 48..63.
+	w0 += (((w14 >> 17) | (w14 << 15)) ~ ((w14 >> 19) | (w14 << 13)) ~ (w14 >> 10)) + w9 + (((w1 >> 7) | (w1 << 25)) ~ ((w1 >> 18) | (w1 << 14)) ~ (w1 >> 3))
+	w1 += (((w15 >> 17) | (w15 << 15)) ~ ((w15 >> 19) | (w15 << 13)) ~ (w15 >> 10)) + w10 + (((w2 >> 7) | (w2 << 25)) ~ ((w2 >> 18) | (w2 << 14)) ~ (w2 >> 3))
+	w2 += (((w0 >> 17) | (w0 << 15)) ~ ((w0 >> 19) | (w0 << 13)) ~ (w0 >> 10)) + w11 + (((w3 >> 7) | (w3 << 25)) ~ ((w3 >> 18) | (w3 << 14)) ~ (w3 >> 3))
+	w3 += (((w1 >> 17) | (w1 << 15)) ~ ((w1 >> 19) | (w1 << 13)) ~ (w1 >> 10)) + w12 + (((w4 >> 7) | (w4 << 25)) ~ ((w4 >> 18) | (w4 << 14)) ~ (w4 >> 3))
+	w4 += (((w2 >> 17) | (w2 << 15)) ~ ((w2 >> 19) | (w2 << 13)) ~ (w2 >> 10)) + w13 + (((w5 >> 7) | (w5 << 25)) ~ ((w5 >> 18) | (w5 << 14)) ~ (w5 >> 3))
+	w5 += (((w3 >> 17) | (w3 << 15)) ~ ((w3 >> 19) | (w3 << 13)) ~ (w3 >> 10)) + w14 + (((w6 >> 7) | (w6 << 25)) ~ ((w6 >> 18) | (w6 << 14)) ~ (w6 >> 3))
+	w6 += (((w4 >> 17) | (w4 << 15)) ~ ((w4 >> 19) | (w4 << 13)) ~ (w4 >> 10)) + w15 + (((w7 >> 7) | (w7 << 25)) ~ ((w7 >> 18) | (w7 << 14)) ~ (w7 >> 3))
+	w7 += (((w5 >> 17) | (w5 << 15)) ~ ((w5 >> 19) | (w5 << 13)) ~ (w5 >> 10)) + w0 + (((w8 >> 7) | (w8 << 25)) ~ ((w8 >> 18) | (w8 << 14)) ~ (w8 >> 3))
+	w8 += (((w6 >> 17) | (w6 << 15)) ~ ((w6 >> 19) | (w6 << 13)) ~ (w6 >> 10)) + w1 + (((w9 >> 7) | (w9 << 25)) ~ ((w9 >> 18) | (w9 << 14)) ~ (w9 >> 3))
+	w9 += (((w7 >> 17) | (w7 << 15)) ~ ((w7 >> 19) | (w7 << 13)) ~ (w7 >> 10)) + w2 + (((w10 >> 7) | (w10 << 25)) ~ ((w10 >> 18) | (w10 << 14)) ~ (w10 >> 3))
+	w10 += (((w8 >> 17) | (w8 << 15)) ~ ((w8 >> 19) | (w8 << 13)) ~ (w8 >> 10)) + w3 + (((w11 >> 7) | (w11 << 25)) ~ ((w11 >> 18) | (w11 << 14)) ~ (w11 >> 3))
+	w11 += (((w9 >> 17) | (w9 << 15)) ~ ((w9 >> 19) | (w9 << 13)) ~ (w9 >> 10)) + w4 + (((w12 >> 7) | (w12 << 25)) ~ ((w12 >> 18) | (w12 << 14)) ~ (w12 >> 3))
+	w12 += (((w10 >> 17) | (w10 << 15)) ~ ((w10 >> 19) | (w10 << 13)) ~ (w10 >> 10)) + w5 + (((w13 >> 7) | (w13 << 25)) ~ ((w13 >> 18) | (w13 << 14)) ~ (w13 >> 3))
+	w13 += (((w11 >> 17) | (w11 << 15)) ~ ((w11 >> 19) | (w11 << 13)) ~ (w11 >> 10)) + w6 + (((w14 >> 7) | (w14 << 25)) ~ ((w14 >> 18) | (w14 << 14)) ~ (w14 >> 3))
+	w14 += (((w12 >> 17) | (w12 << 15)) ~ ((w12 >> 19) | (w12 << 13)) ~ (w12 >> 10)) + w7 + (((w15 >> 7) | (w15 << 25)) ~ ((w15 >> 18) | (w15 << 14)) ~ (w15 >> 3))
+	w15 += (((w13 >> 17) | (w13 << 15)) ~ ((w13 >> 19) | (w13 << 13)) ~ (w13 >> 10)) + w8 + (((w0 >> 7) | (w0 << 25)) ~ ((w0 >> 18) | (w0 << 14)) ~ (w0 >> 3))
+
+	// Rounds 48..63.
+	t = h + (((e >> 6) | (e << 26)) ~ ((e >> 11) | (e << 21)) ~ ((e >> 25) | (e << 7))) + ((e & (f ~ g)) ~ g) + 0x19A4C116 + w0; d += t; h = t + (((a >> 2) | (a << 30)) ~ ((a >> 13) | (a << 19)) ~ ((a >> 22) | (a << 10))) + ((a & (b | c)) | (b & c))
+	t = g + (((d >> 6) | (d << 26)) ~ ((d >> 11) | (d << 21)) ~ ((d >> 25) | (d << 7))) + ((d & (e ~ f)) ~ f) + 0x1E376C08 + w1; c += t; g = t + (((h >> 2) | (h << 30)) ~ ((h >> 13) | (h << 19)) ~ ((h >> 22) | (h << 10))) + ((h & (a | b)) | (a & b))
+	t = f + (((c >> 6) | (c << 26)) ~ ((c >> 11) | (c << 21)) ~ ((c >> 25) | (c << 7))) + ((c & (d ~ e)) ~ e) + 0x2748774C + w2; b += t; f = t + (((g >> 2) | (g << 30)) ~ ((g >> 13) | (g << 19)) ~ ((g >> 22) | (g << 10))) + ((g & (h | a)) | (h & a))
+	t = e + (((b >> 6) | (b << 26)) ~ ((b >> 11) | (b << 21)) ~ ((b >> 25) | (b << 7))) + ((b & (c ~ d)) ~ d) + 0x34B0BCB5 + w3; a += t; e = t + (((f >> 2) | (f << 30)) ~ ((f >> 13) | (f << 19)) ~ ((f >> 22) | (f << 10))) + ((f & (g | h)) | (g & h))
+	t = d + (((a >> 6) | (a << 26)) ~ ((a >> 11) | (a << 21)) ~ ((a >> 25) | (a << 7))) + ((a & (b ~ c)) ~ c) + 0x391C0CB3 + w4; h += t; d = t + (((e >> 2) | (e << 30)) ~ ((e >> 13) | (e << 19)) ~ ((e >> 22) | (e << 10))) + ((e & (f | g)) | (f & g))
+	t = c + (((h >> 6) | (h << 26)) ~ ((h >> 11) | (h << 21)) ~ ((h >> 25) | (h << 7))) + ((h & (a ~ b)) ~ b) + 0x4ED8AA4A + w5; g += t; c = t + (((d >> 2) | (d << 30)) ~ ((d >> 13) | (d << 19)) ~ ((d >> 22) | (d << 10))) + ((d & (e | f)) | (e & f))
+	t = b + (((g >> 6) | (g << 26)) ~ ((g >> 11) | (g << 21)) ~ ((g >> 25) | (g << 7))) + ((g & (h ~ a)) ~ a) + 0x5B9CCA4F + w6; f += t; b = t + (((c >> 2) | (c << 30)) ~ ((c >> 13) | (c << 19)) ~ ((c >> 22) | (c << 10))) + ((c & (d | e)) | (d & e))
+	t = a + (((f >> 6) | (f << 26)) ~ ((f >> 11) | (f << 21)) ~ ((f >> 25) | (f << 7))) + ((f & (g ~ h)) ~ h) + 0x682E6FF3 + w7; e += t; a = t + (((b >> 2) | (b << 30)) ~ ((b >> 13) | (b << 19)) ~ ((b >> 22) | (b << 10))) + ((b & (c | d)) | (c & d))
+	t = h + (((e >> 6) | (e << 26)) ~ ((e >> 11) | (e << 21)) ~ ((e >> 25) | (e << 7))) + ((e & (f ~ g)) ~ g) + 0x748F82EE + w8; d += t; h = t + (((a >> 2) | (a << 30)) ~ ((a >> 13) | (a << 19)) ~ ((a >> 22) | (a << 10))) + ((a & (b | c)) | (b & c))
+	t = g + (((d >> 6) | (d << 26)) ~ ((d >> 11) | (d << 21)) ~ ((d >> 25) | (d << 7))) + ((d & (e ~ f)) ~ f) + 0x78A5636F + w9; c += t; g = t + (((h >> 2) | (h << 30)) ~ ((h >> 13) | (h << 19)) ~ ((h >> 22) | (h << 10))) + ((h & (a | b)) | (a & b))
+	t = f + (((c >> 6) | (c << 26)) ~ ((c >> 11) | (c << 21)) ~ ((c >> 25) | (c << 7))) + ((c & (d ~ e)) ~ e) + 0x84C87814 + w10; b += t; f = t + (((g >> 2) | (g << 30)) ~ ((g >> 13) | (g << 19)) ~ ((g >> 22) | (g << 10))) + ((g & (h | a)) | (h & a))
+	t = e + (((b >> 6) | (b << 26)) ~ ((b >> 11) | (b << 21)) ~ ((b >> 25) | (b << 7))) + ((b & (c ~ d)) ~ d) + 0x8CC70208 + w11; a += t; e = t + (((f >> 2) | (f << 30)) ~ ((f >> 13) | (f << 19)) ~ ((f >> 22) | (f << 10))) + ((f & (g | h)) | (g & h))
+	t = d + (((a >> 6) | (a << 26)) ~ ((a >> 11) | (a << 21)) ~ ((a >> 25) | (a << 7))) + ((a & (b ~ c)) ~ c) + 0x90BEFFFA + w12; h += t; d = t + (((e >> 2) | (e << 30)) ~ ((e >> 13) | (e << 19)) ~ ((e >> 22) | (e << 10))) + ((e & (f | g)) | (f & g))
+	t = c + (((h >> 6) | (h << 26)) ~ ((h >> 11) | (h << 21)) ~ ((h >> 25) | (h << 7))) + ((h & (a ~ b)) ~ b) + 0xA4506CEB + w13; g += t; c = t + (((d >> 2) | (d << 30)) ~ ((d >> 13) | (d << 19)) ~ ((d >> 22) | (d << 10))) + ((d & (e | f)) | (e & f))
+	t = b + (((g >> 6) | (g << 26)) ~ ((g >> 11) | (g << 21)) ~ ((g >> 25) | (g << 7))) + ((g & (h ~ a)) ~ a) + 0xBEF9A3F7 + w14; f += t; b = t + (((c >> 2) | (c << 30)) ~ ((c >> 13) | (c << 19)) ~ ((c >> 22) | (c << 10))) + ((c & (d | e)) | (d & e))
+	t = a + (((f >> 6) | (f << 26)) ~ ((f >> 11) | (f << 21)) ~ ((f >> 25) | (f << 7))) + ((f & (g ~ h)) ~ h) + 0xC67178F2 + w15; a = t + (((b >> 2) | (b << 30)) ~ ((b >> 13) | (b << 19)) ~ ((b >> 22) | (b << 10))) + ((b & (c | d)) | (c & d))
+
+	return iv[0] + a, iv[1] + b, iv[2] + c, iv[3] + d
+}
+
+@(private)
+slhdsa_sha256_block_to_16 :: proc "contextless" (
+	out: []u8,
+	iv:  ^[8]u32,
+	w:   ^[16]u32,
+) {
+	h0, h1, h2, h3 := slhdsa_sha256_block_4words(iv, w)
+	out[0] = u8(h0 >> 24); out[1] = u8(h0 >> 16); out[2] = u8(h0 >> 8); out[3] = u8(h0)
+	out[4] = u8(h1 >> 24); out[5] = u8(h1 >> 16); out[6] = u8(h1 >> 8); out[7] = u8(h1)
+	out[8] = u8(h2 >> 24); out[9] = u8(h2 >> 16); out[10] = u8(h2 >> 8); out[11] = u8(h2)
+	out[12] = u8(h3 >> 24); out[13] = u8(h3 >> 16); out[14] = u8(h3 >> 8); out[15] = u8(h3)
+}
+
+// Evaluates the truncated SHA-256 tweakable hash T_len(PK.seed, ADRS^c, M).
+// Safe when `out` overlaps `input` because compression completes before writing `out`.
+@(private)
+slhdsa_thash :: proc "contextless" (
+	out:   []u8,
+	hctx:  ^Slhdsa_Ctx,
+	adrs:  ^[SLHDSA_ADRS_BYTES]u8,
+	input: []u8,
+) {
+	if len(input) == SLHDSA_N {
+		w: [16]u32
+		w[0] = (u32(adrs[0]) << 24) | (u32(adrs[1]) << 16) | (u32(adrs[2]) << 8) | u32(adrs[3])
+		w[1] = (u32(adrs[4]) << 24) | (u32(adrs[5]) << 16) | (u32(adrs[6]) << 8) | u32(adrs[7])
+		w[2] = (u32(adrs[8]) << 24) | (u32(adrs[9]) << 16) | (u32(adrs[10]) << 8) | u32(adrs[11])
+		w[3] = (u32(adrs[12]) << 24) | (u32(adrs[13]) << 16) | (u32(adrs[14]) << 8) | u32(adrs[15])
+		w[4] = (u32(adrs[16]) << 24) | (u32(adrs[17]) << 16) | (u32(adrs[18]) << 8) | u32(adrs[19])
+		w[5] = (u32(adrs[20]) << 24) | (u32(adrs[21]) << 16) | (u32(input[0]) << 8) | u32(input[1])
+		w[6] = (u32(input[2]) << 24) | (u32(input[3]) << 16) | (u32(input[4]) << 8) | u32(input[5])
+		w[7] = (u32(input[6]) << 24) | (u32(input[7]) << 16) | (u32(input[8]) << 8) | u32(input[9])
+		w[8] = (u32(input[10]) << 24) | (u32(input[11]) << 16) | (u32(input[12]) << 8) | u32(input[13])
+		w[9] = (u32(input[14]) << 24) | (u32(input[15]) << 16) | 0x00008000
+		w[15] = 816
+		slhdsa_sha256_block_to_16(out, &hctx.seeded.hash, &w)
+		return
+	}
+	if len(input) == 2 * SLHDSA_N {
+		w: [16]u32
+		w[0] = (u32(adrs[0]) << 24) | (u32(adrs[1]) << 16) | (u32(adrs[2]) << 8) | u32(adrs[3])
+		w[1] = (u32(adrs[4]) << 24) | (u32(adrs[5]) << 16) | (u32(adrs[6]) << 8) | u32(adrs[7])
+		w[2] = (u32(adrs[8]) << 24) | (u32(adrs[9]) << 16) | (u32(adrs[10]) << 8) | u32(adrs[11])
+		w[3] = (u32(adrs[12]) << 24) | (u32(adrs[13]) << 16) | (u32(adrs[14]) << 8) | u32(adrs[15])
+		w[4] = (u32(adrs[16]) << 24) | (u32(adrs[17]) << 16) | (u32(adrs[18]) << 8) | u32(adrs[19])
+		w[5] = (u32(adrs[20]) << 24) | (u32(adrs[21]) << 16) | (u32(input[0]) << 8) | u32(input[1])
+		w[6] = (u32(input[2]) << 24) | (u32(input[3]) << 16) | (u32(input[4]) << 8) | u32(input[5])
+		w[7] = (u32(input[6]) << 24) | (u32(input[7]) << 16) | (u32(input[8]) << 8) | u32(input[9])
+		w[8] = (u32(input[10]) << 24) | (u32(input[11]) << 16) | (u32(input[12]) << 8) | u32(input[13])
+		w[9] = (u32(input[14]) << 24) | (u32(input[15]) << 16) | (u32(input[16]) << 8) | u32(input[17])
+		w[10] = (u32(input[18]) << 24) | (u32(input[19]) << 16) | (u32(input[20]) << 8) | u32(input[21])
+		w[11] = (u32(input[22]) << 24) | (u32(input[23]) << 16) | (u32(input[24]) << 8) | u32(input[25])
+		w[12] = (u32(input[26]) << 24) | (u32(input[27]) << 16) | (u32(input[28]) << 8) | u32(input[29])
+		w[13] = (u32(input[30]) << 24) | (u32(input[31]) << 16) | 0x00008000
+		w[15] = 944
+		slhdsa_sha256_block_to_16(out, &hctx.seeded.hash, &w)
+		return
+	}
+
+	st := hctx.seeded
+	sha256.update(&st, adrs[:])
+	sha256.update(&st, input)
+	digest := sha256.final(&st)
+	for i in 0 ..< SLHDSA_N {
+		out[i] = digest[i]
+	}
+}
+
+// Evaluates PRF(PK.seed, SK.seed, ADRS) and wipes the words carrying `sk_seed`.
+@(private)
+slhdsa_prf :: proc "contextless" (
+	secret:    []u8,
+	hctx:      ^Slhdsa_Ctx,
+	sk_seed:   []u8,
+	base_adrs: ^[SLHDSA_ADRS_BYTES]u8,
+	adrs_type: u8,
+	key_pair:  u32,
+	word1:     u32,
+	word2:     u32,
+) {
+	adrs: [SLHDSA_ADRS_BYTES]u8
+	slhdsa_adrs_init(&adrs, base_adrs, adrs_type, key_pair)
+	slhdsa_adrs_set_words(&adrs, word1, word2)
+
+	w: [16]u32
+	defer {
+		#secure w = {}
+	}
+	w[0] = (u32(adrs[0]) << 24) | (u32(adrs[1]) << 16) | (u32(adrs[2]) << 8) | u32(adrs[3])
+	w[1] = (u32(adrs[4]) << 24) | (u32(adrs[5]) << 16) | (u32(adrs[6]) << 8) | u32(adrs[7])
+	w[2] = (u32(adrs[8]) << 24) | (u32(adrs[9]) << 16) | (u32(adrs[10]) << 8) | u32(adrs[11])
+	w[3] = (u32(adrs[12]) << 24) | (u32(adrs[13]) << 16) | (u32(adrs[14]) << 8) | u32(adrs[15])
+	w[4] = (u32(adrs[16]) << 24) | (u32(adrs[17]) << 16) | (u32(adrs[18]) << 8) | u32(adrs[19])
+	w[5] = (u32(adrs[20]) << 24) | (u32(adrs[21]) << 16) | (u32(sk_seed[0]) << 8) | u32(sk_seed[1])
+	w[6] = (u32(sk_seed[2]) << 24) | (u32(sk_seed[3]) << 16) | (u32(sk_seed[4]) << 8) | u32(sk_seed[5])
+	w[7] = (u32(sk_seed[6]) << 24) | (u32(sk_seed[7]) << 16) | (u32(sk_seed[8]) << 8) | u32(sk_seed[9])
+	w[8] = (u32(sk_seed[10]) << 24) | (u32(sk_seed[11]) << 16) | (u32(sk_seed[12]) << 8) | u32(sk_seed[13])
+	w[9] = (u32(sk_seed[14]) << 24) | (u32(sk_seed[15]) << 16) | 0x00008000
+	w[15] = 816
+	slhdsa_sha256_block_to_16(secret, &hctx.seeded.hash, &w)
+}
+
+@(private)
+slhdsa_adrs_set_layer_tree :: proc "contextless" (adrs: ^[SLHDSA_ADRS_BYTES]u8, layer: u8, tree: u64) {
+	adrs[0] = layer
+	byte_codec.unchecked_put_u64_be(adrs[1:], tree)
+	for i in 9 ..< SLHDSA_ADRS_BYTES {
+		adrs[i] = 0
+	}
+}
+
+@(private)
+slhdsa_adrs_init :: proc "contextless" (
+	adrs:      ^[SLHDSA_ADRS_BYTES]u8,
+	base:      ^[SLHDSA_ADRS_BYTES]u8,
+	adrs_type: u8,
+	key_pair:  u32,
+) {
+	for i in 0 ..< 9 {
+		adrs[i] = base[i]
+	}
+	adrs[9] = adrs_type
+	byte_codec.unchecked_put_u32_be(adrs[10:], key_pair)
+	for i in 14 ..< SLHDSA_ADRS_BYTES {
+		adrs[i] = 0
+	}
+}
+
+@(private)
+slhdsa_adrs_set_words :: proc "contextless" (adrs: ^[SLHDSA_ADRS_BYTES]u8, word1: u32, word2: u32) {
+	byte_codec.unchecked_put_u32_be(adrs[14:], word1)
+	byte_codec.unchecked_put_u32_be(adrs[18:], word2)
+}
+
+@(private)
+slhdsa_prf_msg :: proc "contextless" (
+	sk_prf:   []u8,
+	opt_rand: []u8,
+	ctx:      []u8,
+	msg:      []u8,
+) -> [SLHDSA_N]u8 {
+	st := hmac.init(sk_prf)
+	hmac.update(&st, opt_rand)
+	hdr := [2]u8{0, u8(len(ctx))}
+	hmac.update(&st, hdr[:])
+	if len(ctx) > 0 {
+		hmac.update(&st, ctx)
+	}
+	if len(msg) > 0 {
+		hmac.update(&st, msg)
+	}
+	mac := hmac.final(&st)
+	defer {
+		#secure mac = {}
+	}
+	r: [SLHDSA_N]u8
+	for i in 0 ..< SLHDSA_N {
+		r[i] = mac[i]
+	}
+	return r
+}
+
+@(private)
+slhdsa_select_keys :: proc "contextless" (
+	fors_leaves: ^[SLHDSA_FORS_TREES]u32,
+	r:           []u8,
+	pk:          []u8,
+	ctx:         []u8,
+	msg:         []u8,
+) -> (tree: u64, key_pair: u32) {
+	st := sha256.init()
+	sha256.update(&st, r[:SLHDSA_N])
+	sha256.update(&st, pk[:PUBLIC_KEY_SIZE])
+	slhdsa_sha256_update_pure_msg(&st, ctx, msg)
+	inner := sha256.final(&st)
+
+	ctr_zero := [4]u8{0, 0, 0, 0}
+	st2 := sha256.init()
+	sha256.update(&st2, r[:SLHDSA_N])
+	sha256.update(&st2, pk[:SLHDSA_N])
+	sha256.update(&st2, inner[:])
+	sha256.update(&st2, ctr_zero[:])
+	digest := sha256.final(&st2)
+
+	for pair in 0 ..< SLHDSA_FORS_TREES / 2 {
+		i := u32(pair * 2)
+		off := pair * 3
+		b0 := u32(digest[off])
+		b1 := u32(digest[off + 1])
+		b2 := u32(digest[off + 2])
+		fors_leaves[i] = (i << SLHDSA_FORS_HEIGHT) | (b0 << 4) | (b1 >> 4)
+		fors_leaves[i + 1] = ((i + 1) << SLHDSA_FORS_HEIGHT) | ((b1 & 0x0F) << 8) | b2
+	}
+
+	tree = 0
+	for i in 21 ..< 28 {
+		tree = (tree << 8) | u64(digest[i])
+	}
+	tree &= (u64(1) << 54) - 1
+	key_pair = ((u32(digest[28]) << 8) | u32(digest[29])) & SLHDSA_XMSS_LEAF_MASK
+	return tree, key_pair
+}
+
+@(private)
+slhdsa_wots_digits :: proc "contextless" (digits: ^[SLHDSA_WOTS_CHAINS]u32, msg: []u8) {
+	csum: u32 = 0
+	for i in 0 ..< SLHDSA_N {
+		d0 := u32(msg[i] >> 4)
+		d1 := u32(msg[i] & 0x0F)
+		digits[2 * i] = d0
+		digits[2 * i + 1] = d1
+		csum += u32(SLHDSA_WOTS_MAX_DIGIT) - d0
+		csum += u32(SLHDSA_WOTS_MAX_DIGIT) - d1
+	}
+	digits[32] = (csum >> 8) & 0x0F
+	digits[33] = (csum >> 4) & 0x0F
+	digits[34] = csum & 0x0F
+}
+
+@(private)
+slhdsa_wots_chain :: proc "contextless" (
+	node:      []u8,
+	hctx:      ^Slhdsa_Ctx,
+	base_adrs: ^[SLHDSA_ADRS_BYTES]u8,
+	key_pair:  u32,
+	chain_idx: u32,
+	steps:     u32,
+) {
+	adrs: [SLHDSA_ADRS_BYTES]u8
+	slhdsa_adrs_init(&adrs, base_adrs, SLHDSA_ADRS_WOTS_HASH, key_pair)
+	for step in u32(0) ..< steps {
+		slhdsa_adrs_set_words(&adrs, chain_idx, step)
+		slhdsa_thash(node, hctx, &adrs, node)
+	}
+}
+
+@(private)
+slhdsa_wots_pk :: proc "contextless" (
+	pk_out:    []u8,
+	nodes:     []u8,
+	hctx:      ^Slhdsa_Ctx,
+	base_adrs: ^[SLHDSA_ADRS_BYTES]u8,
+	key_pair:  u32,
+	digits:    ^[SLHDSA_WOTS_CHAINS]u32,
+) {
+	adrs: [SLHDSA_ADRS_BYTES]u8
+	slhdsa_adrs_init(&adrs, base_adrs, SLHDSA_ADRS_WOTS_HASH, key_pair)
+	for step in u32(0) ..< u32(SLHDSA_WOTS_MAX_DIGIT) {
+		for i in u32(0) ..< u32(SLHDSA_WOTS_CHAINS) {
+			if step >= digits[i] {
+				off := int(i) * SLHDSA_N
+				slhdsa_adrs_set_words(&adrs, i, step)
+				slhdsa_thash(nodes[off : off + SLHDSA_N], hctx, &adrs, nodes[off : off + SLHDSA_N])
+			}
+		}
+	}
+	slhdsa_adrs_init(&adrs, base_adrs, SLHDSA_ADRS_WOTS_PK, key_pair)
+	slhdsa_thash(pk_out, hctx, &adrs, nodes[:SLHDSA_WOTS_CHAINS * SLHDSA_N])
+}
+
+@(private)
+slhdsa_wots_leaf :: proc "contextless" (
+	leaf:      []u8,
+	hctx:      ^Slhdsa_Ctx,
+	sk_seed:   []u8,
+	base_adrs: ^[SLHDSA_ADRS_BYTES]u8,
+	key_pair:  u32,
+) {
+	nodes: [SLHDSA_WOTS_CHAINS * SLHDSA_N]u8
+	w: [16]u32
+	sk_w5 := (u32(sk_seed[0]) << 8) | u32(sk_seed[1])
+	sk_w6 := (u32(sk_seed[2]) << 24) | (u32(sk_seed[3]) << 16) | (u32(sk_seed[4]) << 8) | u32(sk_seed[5])
+	sk_w7 := (u32(sk_seed[6]) << 24) | (u32(sk_seed[7]) << 16) | (u32(sk_seed[8]) << 8) | u32(sk_seed[9])
+	sk_w8 := (u32(sk_seed[10]) << 24) | (u32(sk_seed[11]) << 16) | (u32(sk_seed[12]) << 8) | u32(sk_seed[13])
+	sk_w9 := (u32(sk_seed[14]) << 24) | (u32(sk_seed[15]) << 16) | 0x00008000
+	defer {
+		#secure w = {}
+		#secure sk_w5 = 0
+		#secure sk_w6 = 0
+		#secure sk_w7 = 0
+		#secure sk_w8 = 0
+		#secure sk_w9 = 0
+	}
+
+	w[0] = (u32(base_adrs[0]) << 24) | (u32(base_adrs[1]) << 16) | (u32(base_adrs[2]) << 8) | u32(base_adrs[3])
+	w[1] = (u32(base_adrs[4]) << 24) | (u32(base_adrs[5]) << 16) | (u32(base_adrs[6]) << 8) | u32(base_adrs[7])
+	w2_prf := (u32(base_adrs[8]) << 24) | (u32(SLHDSA_ADRS_WOTS_PRF) << 16) | (key_pair >> 16)
+	w2_hash := (u32(base_adrs[8]) << 24) | (u32(SLHDSA_ADRS_WOTS_HASH) << 16) | (key_pair >> 16)
+	w[3] = key_pair << 16
+	w[15] = 816
+
+	iv := &hctx.seeded.hash
+	for i in u32(0) ..< u32(SLHDSA_WOTS_CHAINS) {
+		w[2] = w2_prf
+		w[4] = i << 16
+		w[5] = sk_w5
+		w[6] = sk_w6
+		w[7] = sk_w7
+		w[8] = sk_w8
+		w[9] = sk_w9
+		h0, h1, h2, h3 := slhdsa_sha256_block_4words(iv, &w)
+
+		w[2] = w2_hash
+		for step in u32(0) ..< u32(SLHDSA_WOTS_MAX_DIGIT) {
+			w[5] = (step << 16) | (h0 >> 16)
+			w[6] = (h0 << 16) | (h1 >> 16)
+			w[7] = (h1 << 16) | (h2 >> 16)
+			w[8] = (h2 << 16) | (h3 >> 16)
+			w[9] = (h3 << 16) | 0x00008000
+			h0, h1, h2, h3 = slhdsa_sha256_block_4words(iv, &w)
+		}
+
+		off := int(i) * SLHDSA_N
+		nodes[off + 0] = u8(h0 >> 24); nodes[off + 1] = u8(h0 >> 16); nodes[off + 2] = u8(h0 >> 8); nodes[off + 3] = u8(h0)
+		nodes[off + 4] = u8(h1 >> 24); nodes[off + 5] = u8(h1 >> 16); nodes[off + 6] = u8(h1 >> 8); nodes[off + 7] = u8(h1)
+		nodes[off + 8] = u8(h2 >> 24); nodes[off + 9] = u8(h2 >> 16); nodes[off + 10] = u8(h2 >> 8); nodes[off + 11] = u8(h2)
+		nodes[off + 12] = u8(h3 >> 24); nodes[off + 13] = u8(h3 >> 16); nodes[off + 14] = u8(h3 >> 8); nodes[off + 15] = u8(h3)
+	}
+
+	pk_adrs: [SLHDSA_ADRS_BYTES]u8
+	slhdsa_adrs_init(&pk_adrs, base_adrs, SLHDSA_ADRS_WOTS_PK, key_pair)
+	slhdsa_thash(leaf, hctx, &pk_adrs, nodes[:])
+}
+
+@(private)
+slhdsa_fors_leaf :: proc "contextless" (
+	leaf:      []u8,
+	hctx:      ^Slhdsa_Ctx,
+	sk_seed:   []u8,
+	base_adrs: ^[SLHDSA_ADRS_BYTES]u8,
+	key_pair:  u32,
+	idx:       u32,
+) {
+	adrs: [SLHDSA_ADRS_BYTES]u8
+	slhdsa_prf(leaf, hctx, sk_seed, base_adrs, SLHDSA_ADRS_FORS_PRF, key_pair, 0, idx)
+	slhdsa_adrs_init(&adrs, base_adrs, SLHDSA_ADRS_FORS_TREE, key_pair)
+	slhdsa_adrs_set_words(&adrs, 0, idx)
+	slhdsa_thash(leaf, hctx, &adrs, leaf)
+}
+
+@(private)
+slhdsa_sig_write :: proc "contextless" (w: ^Slhdsa_Sig_Writer, chunk: []u8) {
+	if w.err || w.pos > SIGNATURE_SIZE || len(chunk) > SIGNATURE_SIZE - w.pos {
+		w.err = true
+		return
+	}
+	for i in 0 ..< len(chunk) {
+		w.sig[w.pos + i] = chunk[i]
+	}
+	w.pos += len(chunk)
+}
+
+@(private)
+slhdsa_treehash :: proc "contextless" (
+	root:        []u8,
+	writer:      ^Slhdsa_Sig_Writer,
+	hctx:        ^Slhdsa_Ctx,
+	sk_seed:     []u8,
+	base_adrs:   ^[SLHDSA_ADRS_BYTES]u8,
+	key_pair:    u32,
+	signed_leaf: u32,
+	is_fors:     bool,
+) {
+	stack: [(SLHDSA_FORS_HEIGHT + 1) * SLHDSA_N]u8
+	path: [SLHDSA_FORS_HEIGHT * SLHDSA_N]u8
+	tree_adrs: [SLHDSA_ADRS_BYTES]u8
+
+	height := u32(SLHDSA_XMSS_HEIGHT)
+	if is_fors {
+		height = u32(SLHDSA_FORS_HEIGHT)
+		slhdsa_adrs_init(&tree_adrs, base_adrs, SLHDSA_ADRS_FORS_TREE, key_pair)
+	} else {
+		slhdsa_adrs_init(&tree_adrs, base_adrs, SLHDSA_ADRS_TREE, 0)
+	}
+
+	first_leaf := (signed_leaf >> height) << height
+	leaf_count := u32(1) << height
+	seen: u32 = 0
+	depth := 0
+
+	for i in u32(0) ..< leaf_count {
+		idx := first_leaf + i
+		cur_off := depth * SLHDSA_N
+		if is_fors {
+			slhdsa_fors_leaf(stack[cur_off : cur_off + SLHDSA_N], hctx, sk_seed, base_adrs, key_pair, idx)
+		} else {
+			slhdsa_wots_leaf(stack[cur_off : cur_off + SLHDSA_N], hctx, sk_seed, base_adrs, idx)
+		}
+
+		z: u32 = 0
+		for {
+			cur_off = depth * SLHDSA_N
+			if z < height && idx == ((signed_leaf >> z) ~ 1) {
+				path_off := int(z) * SLHDSA_N
+				slhdsa_copy_bytes(path[path_off : path_off + SLHDSA_N], stack[cur_off : cur_off + SLHDSA_N])
+				seen |= u32(1) << z
+			}
+			if ((i >> z) & 1) == 0 {
+				break
+			}
+			idx >>= 1
+			depth -= 1
+			parent_off := depth * SLHDSA_N
+			slhdsa_adrs_set_words(&tree_adrs, z + 1, idx)
+			slhdsa_thash(
+				stack[parent_off : parent_off + SLHDSA_N],
+				hctx,
+				&tree_adrs,
+				stack[parent_off : parent_off + 2 * SLHDSA_N],
+			)
+			z += 1
+		}
+		depth += 1
+	}
+
+	slhdsa_copy_bytes(root[:SLHDSA_N], stack[:SLHDSA_N])
+	if writer != nil {
+		if seen != (u32(1) << height) - 1 {
+			writer.err = true
+		} else {
+			slhdsa_sig_write(writer, path[:int(height) * SLHDSA_N])
+		}
+	}
+}
+
+@(private)
+slhdsa_root_from_path :: proc "contextless" (
+	node:      []u8,
+	hctx:      ^Slhdsa_Ctx,
+	tree_adrs: ^[SLHDSA_ADRS_BYTES]u8,
+	start_idx: u32,
+	path:      []u8,
+	height:    u32,
+) {
+	children: [2 * SLHDSA_N]u8
+	idx := start_idx
+	for z in u32(0) ..< height {
+		p_off := int(z) * SLHDSA_N
+		if (idx & 1) == 0 {
+			slhdsa_copy_bytes(children[:SLHDSA_N], node[:SLHDSA_N])
+			slhdsa_copy_bytes(children[SLHDSA_N:], path[p_off : p_off + SLHDSA_N])
+		} else {
+			slhdsa_copy_bytes(children[:SLHDSA_N], path[p_off : p_off + SLHDSA_N])
+			slhdsa_copy_bytes(children[SLHDSA_N:], node[:SLHDSA_N])
+		}
+		idx >>= 1
+		slhdsa_adrs_set_words(tree_adrs, z + 1, idx)
+		slhdsa_thash(node[:SLHDSA_N], hctx, tree_adrs, children[:])
+	}
+}
+
+@(private)
+slhdsa_verify_core :: proc "contextless" (
+	sig: []u8,
+	msg: []u8,
+	ctx: []u8,
+	pk:  [PUBLIC_KEY_SIZE]u8,
+) -> bool {
+	hctx := slhdsa_ctx_init(pk[:SLHDSA_N])
+	fors_leaves: [SLHDSA_FORS_TREES]u32
+	r := sig[:SLHDSA_N]
+	fors_sig := sig[SLHDSA_N : SLHDSA_N + SLHDSA_FORS_TREES * SLHDSA_FORS_SIGBYTES]
+	ht_sig := sig[SLHDSA_N + SLHDSA_FORS_TREES * SLHDSA_FORS_SIGBYTES :]
+
+	tree, key_pair := slhdsa_select_keys(&fors_leaves, r, pk[:], ctx, msg)
+
+	adrs: [SLHDSA_ADRS_BYTES]u8
+	sub_adrs: [SLHDSA_ADRS_BYTES]u8
+	node: [SLHDSA_N]u8
+
+	slhdsa_adrs_set_layer_tree(&adrs, 0, tree)
+	slhdsa_adrs_init(&sub_adrs, &adrs, SLHDSA_ADRS_FORS_ROOTS, key_pair)
+	roots_st := hctx.seeded
+	sha256.update(&roots_st, sub_adrs[:])
+
+	slhdsa_adrs_init(&sub_adrs, &adrs, SLHDSA_ADRS_FORS_TREE, key_pair)
+	for i in 0 ..< SLHDSA_FORS_TREES {
+		t_off := i * SLHDSA_FORS_SIGBYTES
+		tsig := fors_sig[t_off : t_off + SLHDSA_FORS_SIGBYTES]
+		slhdsa_adrs_set_words(&sub_adrs, 0, fors_leaves[i])
+		slhdsa_thash(node[:], &hctx, &sub_adrs, tsig[:SLHDSA_N])
+		slhdsa_root_from_path(node[:], &hctx, &sub_adrs, fors_leaves[i], tsig[SLHDSA_N:], u32(SLHDSA_FORS_HEIGHT))
+		sha256.update(&roots_st, node[:])
+	}
+	roots_digest := sha256.final(&roots_st)
+	slhdsa_copy_bytes(node[:], roots_digest[:SLHDSA_N])
+
+	nodes: [SLHDSA_WOTS_CHAINS * SLHDSA_N]u8
+	digits: [SLHDSA_WOTS_CHAINS]u32
+	for layer in 0 ..< SLHDSA_D {
+		l_off := layer * SLHDSA_XMSS_SIGBYTES
+		lsig := ht_sig[l_off : l_off + SLHDSA_XMSS_SIGBYTES]
+
+		slhdsa_adrs_set_layer_tree(&adrs, u8(layer), tree)
+		slhdsa_wots_digits(&digits, node[:])
+		slhdsa_copy_bytes(nodes[:], lsig[:SLHDSA_WOTS_CHAINS * SLHDSA_N])
+		slhdsa_wots_pk(node[:], nodes[:], &hctx, &adrs, key_pair, &digits)
+
+		slhdsa_adrs_init(&sub_adrs, &adrs, SLHDSA_ADRS_TREE, 0)
+		slhdsa_root_from_path(
+			node[:],
+			&hctx,
+			&sub_adrs,
+			key_pair,
+			lsig[SLHDSA_WOTS_CHAINS * SLHDSA_N :],
+			u32(SLHDSA_XMSS_HEIGHT),
+		)
+		key_pair = u32(tree) & SLHDSA_XMSS_LEAF_MASK
+		tree >>= SLHDSA_XMSS_HEIGHT
+	}
+
+	return crypto.constant_time_equal(node[:], pk[SLHDSA_N:])
+}
+
+// Derives a FIPS 205 SLH-DSA-SHA2-128s key pair deterministically from a 48-byte seed.
+seed_keypair :: proc "contextless" (
+	seed: [SEED_SIZE]u8,
+) -> (pk: [PUBLIC_KEY_SIZE]u8, sk: [SECRET_KEY_SIZE]u8) {
+	seed_local := seed
+	defer {
+		#secure seed_local = {}
+	}
+	hctx := slhdsa_ctx_init(seed_local[2 * SLHDSA_N : 3 * SLHDSA_N])
+	adrs: [SLHDSA_ADRS_BYTES]u8
+	root: [SLHDSA_N]u8
+
+	slhdsa_adrs_set_layer_tree(&adrs, u8(SLHDSA_D - 1), 0)
+	slhdsa_treehash(root[:], nil, &hctx, seed_local[:SLHDSA_N], &adrs, 0, 0, false)
+
+	for i in 0 ..< SEED_SIZE {
+		sk[i] = seed_local[i]
+	}
+	for i in 0 ..< SLHDSA_N {
+		sk[SEED_SIZE + i] = root[i]
+	}
+	pk = sk_to_pk(sk)
+	return pk, sk
+}
+
+// Extracts the 32-byte SLH-DSA-SHA2-128s public key from its 64-byte secret key.
+sk_to_pk :: proc "contextless" (sk: [SECRET_KEY_SIZE]u8) -> [PUBLIC_KEY_SIZE]u8 {
+	pk: [PUBLIC_KEY_SIZE]u8
+	for i in 0 ..< PUBLIC_KEY_SIZE {
+		pk[i] = sk[2 * SLHDSA_N + i]
+	}
+	return pk
+}
+
+// Signs `msg` with FIPS 205 pure SLH-DSA-SHA2-128s using context string `ctx` and 16-byte randomizer `rnd`.
+// Writes the 7856-byte signature to `sig` and self-verifies it before returning true.
+sign_detached_ctx :: proc "contextless" (
+	sig: ^[SIGNATURE_SIZE]u8,
+	msg: []u8,
+	ctx: []u8,
+	sk:  [SECRET_KEY_SIZE]u8,
+	rnd: [RANDOMIZER_SIZE]u8,
+) -> bool {
+	if sig == nil do return false
+	if len(ctx) > MAX_CONTEXT_SIZE || (u64(len(msg)) >> 60) != 0 {
+		#secure sig^ = {}
+		return false
+	}
+
+	sk_local := sk
+	rnd_local := rnd
+	defer {
+		#secure sk_local = {}
+		#secure rnd_local = {}
+	}
+
+	sk_seed := sk_local[:SLHDSA_N]
+	sk_prf := sk_local[SLHDSA_N : 2 * SLHDSA_N]
+	pk_slice := sk_local[2 * SLHDSA_N : 4 * SLHDSA_N]
+	pk_seed := pk_slice[:SLHDSA_N]
+	pk_root := pk_slice[SLHDSA_N:]
+
+	hctx := slhdsa_ctx_init(pk_seed)
+	writer := Slhdsa_Sig_Writer{sig = sig, pos = 0, err = false}
+
+	r := slhdsa_prf_msg(sk_prf, rnd_local[:], ctx, msg)
+	slhdsa_sig_write(&writer, r[:])
+
+	fors_leaves: [SLHDSA_FORS_TREES]u32
+	tree, key_pair := slhdsa_select_keys(&fors_leaves, r[:], pk_slice, ctx, msg)
+
+	adrs: [SLHDSA_ADRS_BYTES]u8
+	sub_adrs: [SLHDSA_ADRS_BYTES]u8
+	node: [SLHDSA_N]u8
+	secret: [SLHDSA_N]u8
+	defer {
+		#secure secret = {}
+	}
+
+	slhdsa_adrs_set_layer_tree(&adrs, 0, tree)
+	slhdsa_adrs_init(&sub_adrs, &adrs, SLHDSA_ADRS_FORS_ROOTS, key_pair)
+	roots_st := hctx.seeded
+	sha256.update(&roots_st, sub_adrs[:])
+
+	for i in 0 ..< SLHDSA_FORS_TREES {
+		slhdsa_prf(secret[:], &hctx, sk_seed, &adrs, SLHDSA_ADRS_FORS_PRF, key_pair, 0, fors_leaves[i])
+		slhdsa_sig_write(&writer, secret[:])
+		slhdsa_treehash(node[:], &writer, &hctx, sk_seed, &adrs, key_pair, fors_leaves[i], true)
+		sha256.update(&roots_st, node[:])
+	}
+	roots_digest := sha256.final(&roots_st)
+	slhdsa_copy_bytes(node[:], roots_digest[:SLHDSA_N])
+
+	digits: [SLHDSA_WOTS_CHAINS]u32
+	for layer in 0 ..< SLHDSA_D {
+		slhdsa_adrs_set_layer_tree(&adrs, u8(layer), tree)
+		slhdsa_wots_digits(&digits, node[:])
+
+		for i in u32(0) ..< u32(SLHDSA_WOTS_CHAINS) {
+			slhdsa_prf(secret[:], &hctx, sk_seed, &adrs, SLHDSA_ADRS_WOTS_PRF, key_pair, i, 0)
+			slhdsa_wots_chain(secret[:], &hctx, &adrs, key_pair, i, digits[i])
+			slhdsa_sig_write(&writer, secret[:])
+		}
+
+		slhdsa_treehash(node[:], &writer, &hctx, sk_seed, &adrs, key_pair, key_pair, false)
+		key_pair = u32(tree) & SLHDSA_XMSS_LEAF_MASK
+		tree >>= SLHDSA_XMSS_HEIGHT
+	}
+
+	if writer.err || writer.pos != SIGNATURE_SIZE || !crypto.constant_time_equal(node[:], pk_root) {
+		#secure sig^ = {}
+		return false
+	}
+
+	pk := sk_to_pk(sk_local)
+	if !slhdsa_verify_core(sig[:], msg, ctx, pk) {
+		#secure sig^ = {}
+		return false
+	}
+	return true
+}
+
+// Verifies a FIPS 205 pure SLH-DSA-SHA2-128s signature over `msg` with context string `ctx`.
+verify_detached_ctx :: proc "contextless" (
+	sig: []u8,
+	msg: []u8,
+	ctx: []u8,
+	pk:  [PUBLIC_KEY_SIZE]u8,
+) -> bool {
+	if len(sig) != SIGNATURE_SIZE || len(ctx) > MAX_CONTEXT_SIZE || (u64(len(msg)) >> 60) != 0 {
+		return false
+	}
+	return slhdsa_verify_core(sig, msg, ctx, pk)
+}
+
+// Signs `msg` with FIPS 205 pure SLH-DSA-SHA2-128s using an empty context string.
+sign_detached :: proc "contextless" (
+	sig: ^[SIGNATURE_SIZE]u8,
+	msg: []u8,
+	sk:  [SECRET_KEY_SIZE]u8,
+	rnd: [RANDOMIZER_SIZE]u8,
+) -> bool {
+	empty: [0]u8
+	return sign_detached_ctx(sig, msg, empty[:], sk, rnd)
+}
+
+// Verifies a FIPS 205 pure SLH-DSA-SHA2-128s signature over `msg` using an empty context string.
+verify_detached :: proc "contextless" (
+	sig: []u8,
+	msg: []u8,
+	pk:  [PUBLIC_KEY_SIZE]u8,
+) -> bool {
+	empty: [0]u8
+	return verify_detached_ctx(sig, msg, empty[:], pk)
+}

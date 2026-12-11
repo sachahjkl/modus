@@ -1,0 +1,841 @@
+#module zip
+
+// Freestanding PKZIP archive reader (`zip_open`, `zip_find_entry`,
+// `zip_extract_entry`, `zip_extract_by_name`) and writer (`zip_writer_init`,
+// `zip_write_entry`, `zip_writer_finish`) supporting Stored, Deflated, Bzip2,
+// LZMA, and PPMd entries via `std:compress/*` codecs with full IEEE CRC-32
+// verification via `std:hash`. Zero OS imports and strict bounds checks
+// against truncated or hostile archives.
+//
+// ```formula
+// #module example
+//
+// #import "std:memory"
+// #import "std:archive/zip"
+//
+// main :: proc() -> int {
+// 	backing: [65536]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	writer := zip.zip_writer_init(alloc)
+// 	defer zip.zip_writer_destroy(&writer)
+// 	payload := transmute([]u8)string("formula zip archive test payload payload payload!")
+// 	assert(zip.zip_write_entry(&writer, "hello.txt", payload, .Deflated) == .None)
+// 	archive_bytes, finish_error := zip.zip_writer_finish(&writer)
+// 	assert(finish_error == .None)
+//
+// 	archive, open_error := zip.zip_open(archive_bytes, alloc)
+// 	assert(open_error == .None && len(archive.entries) == 1)
+// 	defer zip.zip_archive_destroy(&archive)
+// 	extracted, extract_error := zip.zip_extract_by_name(&archive, "hello.txt", alloc)
+// 	assert(extract_error == .None && memory.bytes_equal(extracted, payload))
+// 	return 0
+// }
+// ```
+
+#import "std:compress/bzip2"
+#import "std:compress/deflate"
+#import "std:compress/lzma"
+#import "std:compress/ppmd"
+#import "std:hash"
+#import "std:memory"
+
+// PKZIP Local File Header signature ("PK\x03\x04").
+ZIP_LOCAL_HEADER_SIGNATURE :: u32(0x04034B50)
+
+// PKZIP Central Directory File Header signature ("PK\x01\x02").
+ZIP_CENTRAL_HEADER_SIGNATURE :: u32(0x02014B50)
+
+// PKZIP End of Central Directory Record signature ("PK\x05\x06").
+ZIP_END_OF_CENTRAL_DIRECTORY_SIGNATURE :: u32(0x06054B50)
+
+// General purpose bit flag indicating UTF-8 encoded entry names and comments.
+ZIP_FLAG_UTF8 :: u16(0x0800)
+
+// General purpose bit flag indicating an encrypted entry.
+ZIP_FLAG_ENCRYPTED :: u16(0x0001)
+
+// General purpose bit flag indicating an LZMA end-of-stream marker is present.
+ZIP_FLAG_LZMA_EOS :: u16(0x0002)
+
+// Complete standard PKWARE APPNOTE compression method identifiers.
+Compression_Method :: enum u16 {
+	Stored     = 0,  // no compression
+	Shrunk     = 1,  // Shrunk
+	Reduced_1  = 2,  // Reduced with compression factor 1
+	Reduced_2  = 3,  // Reduced with compression factor 2
+	Reduced_3  = 4,  // Reduced with compression factor 3
+	Reduced_4  = 5,  // Reduced with compression factor 4
+	Imploded   = 6,  // Imploded
+	Deflated   = 8,  // Deflate (RFC 1951)
+	Deflate64  = 9,  // Enhanced Deflating using Deflate64
+	Pkware_Dcl = 10, // PKWARE Data Compression Library Imploding
+	Bzip2      = 12, // BZIP2
+	Lzma       = 14, // LZMA
+	Ibm_Terse  = 18, // IBM TERSE
+	Ibm_Lz77   = 19, // IBM LZ77 z Architecture
+	Zstd       = 93, // Zstandard
+	Mp3        = 94, // MP3
+	Xz         = 95, // XZ
+	Jpeg       = 96, // JPEG variant
+	Wavpack    = 97, // WavPack
+	Ppmd       = 98, // PPMd version I, Rev 1
+	Ae_x       = 99, // AE-x encryption marker
+}
+
+// Closed error enumeration returned by PKZIP archive reader and writer procedures.
+Zip_Error :: enum u8 {
+	None                      = 0,
+	Invalid_Argument          = 1,
+	Invalid_Signature         = 2,
+	Invalid_Header            = 3,
+	Invalid_Central_Directory = 4,
+	Invalid_Checksum          = 5,
+	Unsupported_Method        = 6,
+	Unsupported_Feature       = 7,
+	Truncated_Archive         = 8,
+	Index_Out_Of_Range        = 9,
+	Entry_Not_Found           = 10,
+	Compression_Failed        = 11,
+	Out_Of_Memory             = 12,
+}
+
+// Metadata for one archive entry parsed from the Central Directory.
+Zip_Entry :: struct {
+	name:                  string,             // entry path inside archive
+	comment:               string,             // optional entry comment
+	compression_method:    Compression_Method, // PKWARE compression method
+	general_purpose_flags: u16,                // general purpose bit flags
+	modification_time:     u16,                // MS-DOS modification time
+	modification_date:     u16,                // MS-DOS modification date
+	crc32:                 u32,                // IEEE CRC-32 of uncompressed payload
+	compressed_size:       u32,                // compressed payload byte count
+	uncompressed_size:     u32,                // uncompressed payload byte count
+	local_header_offset:   u32,                // byte offset of the Local File Header
+	external_attributes:   u32,                // external file attributes
+}
+
+// Parsed PKZIP archive handle referencing caller-owned archive bytes.
+Zip_Archive :: struct {
+	allocator: Allocator,   // allocator owning `entries`
+	data:      []u8,        // complete archive byte slice
+	entries:   []Zip_Entry, // parsed Central Directory entries
+	comment:   string,      // optional archive comment from End of Central Directory
+}
+
+// Growable PKZIP archive writer backed by an `Allocator`.
+Zip_Writer :: struct {
+	allocator:      Allocator,    // allocator used for archive and metadata growth
+	data:           [^]u8,        // backing archive byte buffer
+	length:         int,          // current byte length written
+	capacity:       int,          // allocated byte capacity
+	entries:        [^]Zip_Entry, // recorded Central Directory entry metadata
+	entry_count:    int,          // number of entries written so far
+	entry_capacity: int,          // allocated entry metadata capacity
+	finished:       bool,         // true after `zip_writer_finish` writes Central Directory
+}
+
+// ============================================================================
+// Internal Little-Endian Helpers
+// ============================================================================
+
+@(private)
+zip_read_u16_le :: proc "contextless" (data: []u8, offset: int) -> u16 {
+	return u16(data[offset]) | (u16(data[offset + 1]) << 8)
+}
+
+@(private)
+zip_read_u32_le :: proc "contextless" (data: []u8, offset: int) -> u32 {
+	return u32(data[offset]) |
+		(u32(data[offset + 1]) << 8) |
+		(u32(data[offset + 2]) << 16) |
+		(u32(data[offset + 3]) << 24)
+}
+
+@(private)
+zip_write_u16_le :: proc "contextless" (destination: []u8, offset: int, value: u16) {
+	destination[offset] = u8(value & 0xFF)
+	destination[offset + 1] = u8((value >> 8) & 0xFF)
+}
+
+@(private)
+zip_write_u32_le :: proc "contextless" (destination: []u8, offset: int, value: u32) {
+	destination[offset] = u8(value & 0xFF)
+	destination[offset + 1] = u8((value >> 8) & 0xFF)
+	destination[offset + 2] = u8((value >> 16) & 0xFF)
+	destination[offset + 3] = u8((value >> 24) & 0xFF)
+}
+
+@(private)
+zip_decode_method :: proc "contextless" (raw: u16) -> (method: Compression_Method, known: bool) {
+	switch raw {
+	case u16(Compression_Method.Stored):     return .Stored, true
+	case u16(Compression_Method.Shrunk):     return .Shrunk, true
+	case u16(Compression_Method.Reduced_1):  return .Reduced_1, true
+	case u16(Compression_Method.Reduced_2):  return .Reduced_2, true
+	case u16(Compression_Method.Reduced_3):  return .Reduced_3, true
+	case u16(Compression_Method.Reduced_4):  return .Reduced_4, true
+	case u16(Compression_Method.Imploded):   return .Imploded, true
+	case u16(Compression_Method.Deflated):   return .Deflated, true
+	case u16(Compression_Method.Deflate64):  return .Deflate64, true
+	case u16(Compression_Method.Pkware_Dcl): return .Pkware_Dcl, true
+	case u16(Compression_Method.Bzip2):      return .Bzip2, true
+	case u16(Compression_Method.Lzma):       return .Lzma, true
+	case u16(Compression_Method.Ibm_Terse):  return .Ibm_Terse, true
+	case u16(Compression_Method.Ibm_Lz77):   return .Ibm_Lz77, true
+	case u16(Compression_Method.Zstd):       return .Zstd, true
+	case u16(Compression_Method.Mp3):        return .Mp3, true
+	case u16(Compression_Method.Xz):         return .Xz, true
+	case u16(Compression_Method.Jpeg):       return .Jpeg, true
+	case u16(Compression_Method.Wavpack):    return .Wavpack, true
+	case u16(Compression_Method.Ppmd):       return .Ppmd, true
+	case u16(Compression_Method.Ae_x):       return .Ae_x, true
+	}
+	return .Stored, false
+}
+
+// ============================================================================
+// PKZIP Archive Reader
+// ============================================================================
+
+// Parses the End of Central Directory and Central Directory records of
+// archive_bytes, allocating the entry table with allocator.
+zip_open :: proc(
+	archive_bytes: []u8,
+	allocator:     Allocator = context.allocator,
+	location := #caller_location,
+) -> (archive: Zip_Archive, error: Zip_Error) {
+	if allocator.procedure == nil do return Zip_Archive{}, .Invalid_Argument
+	if len(archive_bytes) < 22 do return Zip_Archive{}, .Truncated_Archive
+
+	// Scan backwards for End of Central Directory (maximum comment length 65535).
+	min_offset := len(archive_bytes) - 22 - 65535
+	if min_offset < 0 do min_offset = 0
+
+	eocd_offset := -1
+	for cursor := len(archive_bytes) - 22; cursor >= min_offset; cursor -= 1 {
+		if zip_read_u32_le(archive_bytes, cursor) == ZIP_END_OF_CENTRAL_DIRECTORY_SIGNATURE {
+			comment_length := int(zip_read_u16_le(archive_bytes, cursor + 20))
+			if cursor + 22 + comment_length == len(archive_bytes) {
+				eocd_offset = cursor
+				break
+			}
+		}
+	}
+	if eocd_offset < 0 do return Zip_Archive{}, .Invalid_Signature
+
+	disk_number := zip_read_u16_le(archive_bytes, eocd_offset + 4)
+	central_disk := zip_read_u16_le(archive_bytes, eocd_offset + 6)
+	entries_on_disk := zip_read_u16_le(archive_bytes, eocd_offset + 8)
+	total_entries := zip_read_u16_le(archive_bytes, eocd_offset + 10)
+	central_size := u64(zip_read_u32_le(archive_bytes, eocd_offset + 12))
+	central_offset := u64(zip_read_u32_le(archive_bytes, eocd_offset + 16))
+	comment_length := int(zip_read_u16_le(archive_bytes, eocd_offset + 20))
+
+	if disk_number != 0 || central_disk != 0 || entries_on_disk != total_entries {
+		return Zip_Archive{}, .Unsupported_Feature
+	}
+	if central_offset > u64(eocd_offset) || central_size > u64(eocd_offset) - central_offset {
+		return Zip_Archive{}, .Invalid_Central_Directory
+	}
+
+	entries, alloc_err := memory.make_slice(Zip_Entry, int(total_entries), allocator, location)
+	if alloc_err != .None do return Zip_Archive{}, .Out_Of_Memory
+	entries_committed := false
+	defer if !entries_committed do memory.free_slice(entries, allocator, location)
+
+	cursor := int(central_offset)
+	central_end := int(central_offset + central_size)
+	for index in 0 ..< int(total_entries) {
+		if cursor + 46 > central_end {
+			return Zip_Archive{}, .Invalid_Central_Directory
+		}
+		if zip_read_u32_le(archive_bytes, cursor) != ZIP_CENTRAL_HEADER_SIGNATURE {
+			return Zip_Archive{}, .Invalid_Central_Directory
+		}
+
+		flags := zip_read_u16_le(archive_bytes, cursor + 8)
+		raw_method := zip_read_u16_le(archive_bytes, cursor + 10)
+		method, known_method := zip_decode_method(raw_method)
+		if !known_method {
+			return Zip_Archive{}, .Unsupported_Method
+		}
+
+		mod_time := zip_read_u16_le(archive_bytes, cursor + 12)
+		mod_date := zip_read_u16_le(archive_bytes, cursor + 14)
+		crc_value := zip_read_u32_le(archive_bytes, cursor + 16)
+		compressed_size := zip_read_u32_le(archive_bytes, cursor + 20)
+		uncompressed_size := zip_read_u32_le(archive_bytes, cursor + 24)
+		name_length := int(zip_read_u16_le(archive_bytes, cursor + 28))
+		extra_length := int(zip_read_u16_le(archive_bytes, cursor + 30))
+		entry_comment_length := int(zip_read_u16_le(archive_bytes, cursor + 32))
+		external_attributes := zip_read_u32_le(archive_bytes, cursor + 38)
+		local_header_offset := zip_read_u32_le(archive_bytes, cursor + 42)
+
+		variable_length := name_length + extra_length + entry_comment_length
+		if cursor + 46 + variable_length > central_end {
+			return Zip_Archive{}, .Invalid_Central_Directory
+		}
+
+		name_start := cursor + 46
+		comment_start := name_start + name_length + extra_length
+		entries[index] = Zip_Entry{
+			name                  = transmute(string)(archive_bytes[name_start : name_start + name_length]),
+			comment               = transmute(string)(archive_bytes[comment_start : comment_start + entry_comment_length]),
+			compression_method    = method,
+			general_purpose_flags = flags,
+			modification_time     = mod_time,
+			modification_date     = mod_date,
+			crc32                 = crc_value,
+			compressed_size       = compressed_size,
+			uncompressed_size     = uncompressed_size,
+			local_header_offset   = local_header_offset,
+			external_attributes   = external_attributes,
+		}
+		cursor = comment_start + entry_comment_length
+	}
+
+	comment_start := eocd_offset + 22
+	archive_comment := transmute(string)(archive_bytes[comment_start : comment_start + comment_length])
+	entries_committed = true
+	return Zip_Archive{
+		allocator = allocator,
+		data      = archive_bytes,
+		entries   = entries,
+		comment   = archive_comment,
+	}, .None
+}
+
+// Frees entry metadata allocated by `zip_open`.
+zip_archive_destroy :: proc(archive: ^Zip_Archive, location := #caller_location) {
+	if archive == nil do return
+	if len(archive.entries) > 0 && archive.allocator.procedure != nil {
+		memory.free_slice(archive.entries, archive.allocator, location)
+	}
+	archive.entries = nil
+	archive.data = nil
+	archive.comment = ""
+}
+
+// Searches archive for an entry whose path matches name exactly.
+zip_find_entry :: proc "contextless" (archive: ^Zip_Archive, name: string) -> (index: int, found: bool) {
+	if archive == nil do return -1, false
+	for entry_index in 0 ..< len(archive.entries) {
+		if archive.entries[entry_index].name == name {
+			return entry_index, true
+		}
+	}
+	return -1, false
+}
+
+@(private)
+zip_version_needed :: proc "contextless" (method: Compression_Method) -> u16 {
+	switch method {
+	case .Stored:   return 10
+	case .Deflated: return 20
+	case .Bzip2:    return 46
+	case .Lzma:     return 63
+	case .Ppmd:     return 63
+	case .Shrunk, .Reduced_1, .Reduced_2, .Reduced_3, .Reduced_4, .Imploded,
+		.Deflate64, .Pkware_Dcl, .Ibm_Terse, .Ibm_Lz77, .Zstd, .Mp3, .Xz,
+		.Jpeg, .Wavpack, .Ae_x:
+		return 20
+	}
+	return 20
+}
+
+// Extracts and verifies entry index from archive into newly allocated bytes using allocator.
+// Supports `Compression_Method.Stored`, `Compression_Method.Deflated`,
+// `Compression_Method.Bzip2`, `Compression_Method.Lzma`, and
+// `Compression_Method.Ppmd` and validates the Local File Header, uncompressed
+// length, and IEEE CRC-32 checksum.
+zip_extract_entry :: proc(
+	archive:   ^Zip_Archive,
+	index:     int,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (contents: []u8, error: Zip_Error) {
+	if archive == nil || allocator.procedure == nil do return nil, .Invalid_Argument
+	if index < 0 || index >= len(archive.entries) do return nil, .Index_Out_Of_Range
+
+	entry := archive.entries[index]
+	if (entry.general_purpose_flags & ZIP_FLAG_ENCRYPTED) != 0 {
+		return nil, .Unsupported_Feature
+	}
+
+	local_offset := int(entry.local_header_offset)
+	if local_offset < 0 || local_offset + 30 > len(archive.data) {
+		return nil, .Truncated_Archive
+	}
+	if zip_read_u32_le(archive.data, local_offset) != ZIP_LOCAL_HEADER_SIGNATURE {
+		return nil, .Invalid_Header
+	}
+
+	local_method := zip_read_u16_le(archive.data, local_offset + 8)
+	if local_method != u16(entry.compression_method) {
+		return nil, .Invalid_Header
+	}
+	local_name_length := int(zip_read_u16_le(archive.data, local_offset + 26))
+	local_extra_length := int(zip_read_u16_le(archive.data, local_offset + 28))
+	payload_offset := local_offset + 30 + local_name_length + local_extra_length
+	if payload_offset < local_offset || payload_offset > len(archive.data) {
+		return nil, .Truncated_Archive
+	}
+	if u64(entry.compressed_size) > u64(len(archive.data) - payload_offset) {
+		return nil, .Truncated_Archive
+	}
+
+	compressed_payload := archive.data[payload_offset : payload_offset + int(entry.compressed_size)]
+	expected_size := int(entry.uncompressed_size)
+	if expected_size < 0 do return nil, .Invalid_Header
+
+	output: []u8
+
+	switch entry.compression_method {
+	case .Stored:
+		if int(entry.compressed_size) != expected_size {
+			return nil, .Invalid_Header
+		}
+		buf, alloc_err := memory.allocate_bytes_non_zeroed(expected_size, 1, allocator, location)
+		if alloc_err != .None do return nil, .Out_Of_Memory
+		if expected_size > 0 {
+			_ = memory.bytes_copy(buf, compressed_payload)
+		}
+		output = buf
+	case .Deflated:
+		buf, alloc_err := memory.allocate_bytes_non_zeroed(expected_size, 1, allocator, location)
+		if alloc_err != .None do return nil, .Out_Of_Memory
+		written, inflate_error := deflate.decompress_into(buf, compressed_payload)
+		if inflate_error != .None || written != expected_size {
+			memory.free_slice(buf, allocator, location)
+			return nil, .Compression_Failed
+		}
+		output = buf
+	case .Bzip2:
+		decoded, bz_error := bzip2.decompress(compressed_payload, expected_size, allocator, location)
+		if bz_error != .None || len(decoded) != expected_size {
+			memory.free_slice(decoded, allocator, location)
+			if bz_error == .Out_Of_Memory do return nil, .Out_Of_Memory
+			return nil, .Compression_Failed
+		}
+		output = decoded
+	case .Lzma:
+		// PKWARE APPNOTE 5.8.8: 2-byte LZMA version + 2-byte props size (5) + 5-byte LZMA props + stream.
+		if len(compressed_payload) < 9 {
+			return nil, .Truncated_Archive
+		}
+		props_size := zip_read_u16_le(compressed_payload, 2)
+		if props_size != 5 {
+			return nil, .Invalid_Header
+		}
+		lzma_props: [5]u8
+		_ = memory.bytes_copy(lzma_props[:], compressed_payload[4:9])
+		unpacked_target := u64(expected_size)
+		if (entry.general_purpose_flags & ZIP_FLAG_LZMA_EOS) != 0 {
+			unpacked_target = lzma.UNKNOWN_SIZE
+		}
+		decoded, lzma_error := lzma.lzma1_decompress(compressed_payload[9:], lzma_props, unpacked_target, expected_size, allocator, location)
+		if lzma_error != .None || len(decoded) != expected_size {
+			memory.free_slice(decoded, allocator, location)
+			if lzma_error == .Out_Of_Memory do return nil, .Out_Of_Memory
+			return nil, .Compression_Failed
+		}
+		output = decoded
+	case .Ppmd:
+		// PKWARE APPNOTE 4.4.4: 2-byte LE PPMd parameter header + PPMd stream.
+		if len(compressed_payload) < 2 {
+			return nil, .Truncated_Archive
+		}
+		packed_params := zip_read_u16_le(compressed_payload, 0)
+		order, mem_mb, restoration, params_ok := ppmd.unpack_params(packed_params)
+		if !params_ok {
+			return nil, .Invalid_Header
+		}
+		options := ppmd.Options{
+			order            = order,
+			memory_megabytes = mem_mb,
+			restoration      = restoration,
+		}
+		decoded, ppmd_error := ppmd.decompress(compressed_payload[2:], options, expected_size, allocator, location)
+		if ppmd_error != .None || len(decoded) != expected_size {
+			memory.free_slice(decoded, allocator, location)
+			if ppmd_error == .Out_Of_Memory do return nil, .Out_Of_Memory
+			return nil, .Compression_Failed
+		}
+		output = decoded
+	case:
+		return nil, .Unsupported_Method
+	}
+
+	actual_crc := hash.crc32(output)
+	if actual_crc != entry.crc32 {
+		memory.free_slice(output, allocator, location)
+		return nil, .Invalid_Checksum
+	}
+
+	return output, .None
+}
+
+// Finds an entry by exact path name and extracts its verified contents using allocator.
+zip_extract_by_name :: proc(
+	archive:   ^Zip_Archive,
+	name:      string,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (contents: []u8, error: Zip_Error) {
+	index, found := zip_find_entry(archive, name)
+	if !found do return nil, .Entry_Not_Found
+	return zip_extract_entry(archive, index, allocator, location)
+}
+
+// ============================================================================
+// PKZIP Archive Writer
+// ============================================================================
+
+@(private)
+zip_writer_reserve_bytes :: proc(writer: ^Zip_Writer, minimum_capacity: int, location: Source_Place) -> bool {
+	if writer == nil || writer.allocator.procedure == nil || minimum_capacity < 0 do return false
+	if minimum_capacity <= writer.capacity do return true
+	new_capacity := writer.capacity
+	if new_capacity < 1024 do new_capacity = 1024
+	for new_capacity < minimum_capacity {
+		if new_capacity > (1 << 62) {
+			new_capacity = minimum_capacity
+			break
+		}
+		new_capacity *= 2
+	}
+	if writer.data != nil {
+		resized, err := memory.resize_bytes_non_zeroed(writer.data[:writer.capacity], new_capacity, 1, writer.allocator, location)
+		if err != .None && new_capacity > minimum_capacity {
+			new_capacity = minimum_capacity
+			resized, err = memory.resize_bytes_non_zeroed(writer.data[:writer.capacity], new_capacity, 1, writer.allocator, location)
+		}
+		if err == .Mode_Not_Implemented {
+			buffer, alloc_err := memory.allocate_bytes_non_zeroed(new_capacity, 1, writer.allocator, location)
+			if alloc_err != .None && new_capacity > minimum_capacity {
+				new_capacity = minimum_capacity
+				buffer, alloc_err = memory.allocate_bytes_non_zeroed(new_capacity, 1, writer.allocator, location)
+			}
+			if alloc_err != .None do return false
+			if writer.length > 0 {
+				_ = memory.bytes_copy(buffer[:writer.length], writer.data[:writer.length])
+			}
+			memory.free_slice(writer.data[:writer.capacity], writer.allocator, location)
+			writer.data = raw_data(buffer)
+			writer.capacity = len(buffer)
+			return true
+		}
+		if err != .None do return false
+		writer.data = raw_data(resized)
+		writer.capacity = len(resized)
+		return true
+	}
+	buffer, err := memory.allocate_bytes_non_zeroed(new_capacity, 1, writer.allocator, location)
+	if err != .None && new_capacity > minimum_capacity {
+		new_capacity = minimum_capacity
+		buffer, err = memory.allocate_bytes_non_zeroed(new_capacity, 1, writer.allocator, location)
+	}
+	if err != .None do return false
+	writer.data = raw_data(buffer)
+	writer.capacity = len(buffer)
+	return true
+}
+
+@(private)
+zip_writer_reserve_entries :: proc(writer: ^Zip_Writer, minimum_count: int, location: Source_Place) -> bool {
+	if writer == nil || writer.allocator.procedure == nil || minimum_count < 0 do return false
+	if minimum_count <= writer.entry_capacity do return true
+	new_capacity := writer.entry_capacity
+	if new_capacity < 8 do new_capacity = 8
+	for new_capacity < minimum_count {
+		if new_capacity > (1 << 61) {
+			new_capacity = minimum_count
+			break
+		}
+		new_capacity *= 2
+	}
+	records, alloc_err := memory.make_slice(Zip_Entry, new_capacity, writer.allocator, location)
+	if alloc_err != .None && new_capacity > minimum_count {
+		new_capacity = minimum_count
+		records, alloc_err = memory.make_slice(Zip_Entry, new_capacity, writer.allocator, location)
+	}
+	if alloc_err != .None do return false
+	for index in 0 ..< writer.entry_count {
+		records[index] = writer.entries[index]
+	}
+	if writer.entries != nil && writer.entry_capacity > 0 {
+		memory.free_slice(writer.entries[:writer.entry_capacity], writer.allocator, location)
+	}
+	writer.entries = raw_data(records)
+	writer.entry_capacity = len(records)
+	return true
+}
+
+// Initializes a new `Zip_Writer` backed by allocator.
+zip_writer_init :: proc(allocator: Allocator = context.allocator) -> Zip_Writer {
+	return Zip_Writer{allocator = allocator}
+}
+
+// Releases all writer buffers and entry metadata still owned by writer before `zip_writer_finish`.
+zip_writer_destroy :: proc(writer: ^Zip_Writer, location := #caller_location) {
+	if writer == nil do return
+	if writer.allocator.procedure != nil {
+		if writer.entries != nil {
+			for index in 0 ..< writer.entry_count {
+				memory.free_string(writer.entries[index].name, writer.allocator, location)
+			}
+			if writer.entry_capacity > 0 {
+				memory.free_slice(writer.entries[:writer.entry_capacity], writer.allocator, location)
+			}
+		}
+		if writer.data != nil && writer.capacity > 0 {
+			memory.free_slice(writer.data[:writer.capacity], writer.allocator, location)
+		}
+	}
+	writer.data = nil
+	writer.length = 0
+	writer.capacity = 0
+	writer.entries = nil
+	writer.entry_count = 0
+	writer.entry_capacity = 0
+}
+
+// Appends one file entry to writer using `Compression_Method.Stored`,
+// `Compression_Method.Deflated`, `Compression_Method.Bzip2`,
+// `Compression_Method.Lzma`, or `Compression_Method.Ppmd`.
+zip_write_entry :: proc(
+	writer:            ^Zip_Writer,
+	name:              string,
+	data:              []u8,
+	method:            Compression_Method = .Deflated,
+	modification_time: u16 = 0,
+	modification_date: u16 = 0x0021, // 1980-01-01
+	location := #caller_location,
+) -> Zip_Error {
+	if writer == nil || writer.allocator.procedure == nil || writer.finished do return .Invalid_Argument
+	if len(name) == 0 || len(name) > 0xFFFF do return .Invalid_Argument
+	if u64(len(data)) > u64(0xFFFF_FFFF) do return .Unsupported_Feature
+	if method != .Stored && method != .Deflated && method != .Bzip2 && method != .Lzma && method != .Ppmd {
+		return .Unsupported_Method
+	}
+
+	if !zip_writer_reserve_entries(writer, writer.entry_count + 1, location) do return .Out_Of_Memory
+
+	// Clone name into writer.allocator so Central Directory writing does not depend on caller lifetime.
+	name_buf, name_err := memory.allocate_bytes_non_zeroed(len(name), 1, writer.allocator, location)
+	if name_err != .None do return .Out_Of_Memory
+	_ = memory.bytes_copy(name_buf, transmute([]u8)name)
+	stored_name := transmute(string)name_buf
+	name_committed := false
+	defer if !name_committed do memory.free_string(stored_name, writer.allocator, location)
+
+	owned_payload: []u8
+	defer if len(owned_payload) > 0 do memory.free_slice(owned_payload, writer.allocator, location)
+
+	crc_value := hash.crc32(data)
+	payload := data
+	switch method {
+	case .Deflated:
+		deflated, deflate_error := deflate.compress(data, allocator = writer.allocator, location = location)
+		if deflate_error != .None {
+			if deflate_error == .Out_Of_Memory do return .Out_Of_Memory
+			return .Compression_Failed
+		}
+		owned_payload = deflated
+		payload = deflated
+	case .Bzip2:
+		compressed, bz_error := bzip2.compress(data, allocator = writer.allocator, location = location)
+		if bz_error != .None {
+			if bz_error == .Out_Of_Memory do return .Out_Of_Memory
+			return .Compression_Failed
+		}
+		owned_payload = compressed
+		payload = compressed
+	case .Lzma:
+		raw_lzma, lzma_props, lzma_error := lzma.lzma1_compress(data, allocator = writer.allocator, location = location)
+		if lzma_error != .None {
+			if lzma_error == .Out_Of_Memory do return .Out_Of_Memory
+			return .Compression_Failed
+		}
+		framed, alloc_err := memory.allocate_bytes_non_zeroed(9 + len(raw_lzma), 1, writer.allocator, location)
+		if alloc_err != .None {
+			memory.free_slice(raw_lzma, writer.allocator, location)
+			return .Out_Of_Memory
+		}
+		framed[0] = 9  // LZMA SDK major version
+		framed[1] = 20 // LZMA SDK minor version
+		zip_write_u16_le(framed, 2, 5)
+		_ = memory.bytes_copy(framed[4:9], lzma_props[:])
+		if len(raw_lzma) > 0 {
+			_ = memory.bytes_copy(framed[9:], raw_lzma)
+		}
+		memory.free_slice(raw_lzma, writer.allocator, location)
+		owned_payload = framed
+		payload = framed
+	case .Ppmd:
+		options := ppmd.Options{
+			order            = ppmd.DEFAULT_ORDER,
+			memory_megabytes = ppmd.DEFAULT_MEMORY_MB,
+			restoration      = .Restart,
+		}
+		packed_params, params_ok := ppmd.pack_params(options.order, options.memory_megabytes, options.restoration)
+		if !params_ok do return .Compression_Failed
+		raw_ppmd, ppmd_error := ppmd.compress(data, options, writer.allocator, location)
+		if ppmd_error != .None {
+			if ppmd_error == .Out_Of_Memory do return .Out_Of_Memory
+			return .Compression_Failed
+		}
+		framed, alloc_err := memory.allocate_bytes_non_zeroed(2 + len(raw_ppmd), 1, writer.allocator, location)
+		if alloc_err != .None {
+			memory.free_slice(raw_ppmd, writer.allocator, location)
+			return .Out_Of_Memory
+		}
+		zip_write_u16_le(framed, 0, packed_params)
+		if len(raw_ppmd) > 0 {
+			_ = memory.bytes_copy(framed[2:], raw_ppmd)
+		}
+		memory.free_slice(raw_ppmd, writer.allocator, location)
+		owned_payload = framed
+		payload = framed
+	case .Stored:
+	case:
+	}
+
+	if u64(len(payload)) > u64(0xFFFF_FFFF) do return .Unsupported_Feature
+	if u64(writer.length) > u64(0xFFFF_FFFF) do return .Unsupported_Feature
+
+	local_header_offset := u32(writer.length)
+	name_bytes := transmute([]u8)stored_name
+	record_size := 30 + len(name_bytes) + len(payload)
+	if !zip_writer_reserve_bytes(writer, writer.length + record_size, location) do return .Out_Of_Memory
+
+	header := writer.data[writer.length : writer.length + 30]
+	version_needed := zip_version_needed(method)
+	flags := ZIP_FLAG_UTF8
+
+	zip_write_u32_le(header, 0, ZIP_LOCAL_HEADER_SIGNATURE)
+	zip_write_u16_le(header, 4, version_needed)
+	zip_write_u16_le(header, 6, flags)
+	zip_write_u16_le(header, 8, u16(method))
+	zip_write_u16_le(header, 10, modification_time)
+	zip_write_u16_le(header, 12, modification_date)
+	zip_write_u32_le(header, 14, crc_value)
+	zip_write_u32_le(header, 18, u32(len(payload)))
+	zip_write_u32_le(header, 22, u32(len(data)))
+	zip_write_u16_le(header, 26, u16(len(name_bytes)))
+	zip_write_u16_le(header, 28, 0) // extra length
+	writer.length += 30
+
+	_ = memory.bytes_copy(writer.data[writer.length : writer.length + len(name_bytes)], name_bytes)
+	writer.length += len(name_bytes)
+
+	if len(payload) > 0 {
+		_ = memory.bytes_copy(writer.data[writer.length : writer.length + len(payload)], payload)
+		writer.length += len(payload)
+	}
+
+	writer.entries[writer.entry_count] = Zip_Entry{
+		name                  = stored_name,
+		compression_method    = method,
+		general_purpose_flags = flags,
+		modification_time     = modification_time,
+		modification_date     = modification_date,
+		crc32                 = crc_value,
+		compressed_size       = u32(len(payload)),
+		uncompressed_size     = u32(len(data)),
+		local_header_offset   = local_header_offset,
+	}
+	writer.entry_count += 1
+	name_committed = true
+	return .None
+}
+
+// Writes the Central Directory and End of Central Directory records, releases
+// internal writer metadata, and returns the completed PKZIP archive byte slice.
+zip_writer_finish :: proc(writer: ^Zip_Writer, comment: string = "", location := #caller_location) -> (archive: []u8, error: Zip_Error) {
+	if writer == nil || writer.allocator.procedure == nil || writer.finished do return nil, .Invalid_Argument
+	if writer.entry_count > 0xFFFF || len(comment) > 0xFFFF do return nil, .Unsupported_Feature
+	if u64(writer.length) > u64(0xFFFF_FFFF) do return nil, .Unsupported_Feature
+
+	central_start := writer.length
+	central_total_bytes := 0
+	for index in 0 ..< writer.entry_count {
+		central_total_bytes += 46 + len(writer.entries[index].name)
+	}
+	comment_bytes := transmute([]u8)comment
+	if !zip_writer_reserve_bytes(writer, writer.length + central_total_bytes + 22 + len(comment_bytes), location) {
+		return nil, .Out_Of_Memory
+	}
+
+	for index in 0 ..< writer.entry_count {
+		entry := writer.entries[index]
+		name_bytes := transmute([]u8)entry.name
+		header := writer.data[writer.length : writer.length + 46]
+		version_needed := zip_version_needed(entry.compression_method)
+
+		zip_write_u32_le(header, 0, ZIP_CENTRAL_HEADER_SIGNATURE)
+		zip_write_u16_le(header, 4, u16(0x0314)) // version made by: Unix, PKZIP 2.0
+		zip_write_u16_le(header, 6, version_needed)
+		zip_write_u16_le(header, 8, entry.general_purpose_flags)
+		zip_write_u16_le(header, 10, u16(entry.compression_method))
+		zip_write_u16_le(header, 12, entry.modification_time)
+		zip_write_u16_le(header, 14, entry.modification_date)
+		zip_write_u32_le(header, 16, entry.crc32)
+		zip_write_u32_le(header, 20, entry.compressed_size)
+		zip_write_u32_le(header, 24, entry.uncompressed_size)
+		zip_write_u16_le(header, 28, u16(len(name_bytes)))
+		zip_write_u16_le(header, 30, 0) // extra length
+		zip_write_u16_le(header, 32, 0) // comment length
+		zip_write_u16_le(header, 34, 0) // disk number start
+		zip_write_u16_le(header, 36, 0) // internal file attributes
+		zip_write_u32_le(header, 38, entry.external_attributes)
+		zip_write_u32_le(header, 42, entry.local_header_offset)
+		writer.length += 46
+
+		_ = memory.bytes_copy(writer.data[writer.length : writer.length + len(name_bytes)], name_bytes)
+		writer.length += len(name_bytes)
+	}
+
+	central_size := writer.length - central_start
+	eocd := writer.data[writer.length : writer.length + 22]
+	zip_write_u32_le(eocd, 0, ZIP_END_OF_CENTRAL_DIRECTORY_SIGNATURE)
+	zip_write_u16_le(eocd, 4, 0)
+	zip_write_u16_le(eocd, 6, 0)
+	zip_write_u16_le(eocd, 8, u16(writer.entry_count))
+	zip_write_u16_le(eocd, 10, u16(writer.entry_count))
+	zip_write_u32_le(eocd, 12, u32(central_size))
+	zip_write_u32_le(eocd, 16, u32(central_start))
+	zip_write_u16_le(eocd, 20, u16(len(comment_bytes)))
+	writer.length += 22
+
+	if len(comment_bytes) > 0 {
+		_ = memory.bytes_copy(writer.data[writer.length : writer.length + len(comment_bytes)], comment_bytes)
+		writer.length += len(comment_bytes)
+	}
+
+	out := writer.data[:writer.length]
+	if writer.length < writer.capacity {
+		shrunk, shrink_err := memory.resize_bytes_non_zeroed(writer.data[:writer.capacity], writer.length, 1, writer.allocator, location)
+		if shrink_err == .None {
+			out = shrunk
+		}
+	}
+
+	if writer.entries != nil {
+		for index in 0 ..< writer.entry_count {
+			memory.free_string(writer.entries[index].name, writer.allocator, location)
+		}
+		if writer.entry_capacity > 0 {
+			memory.free_slice(writer.entries[:writer.entry_capacity], writer.allocator, location)
+		}
+	}
+	writer.data = nil
+	writer.length = 0
+	writer.capacity = 0
+	writer.entries = nil
+	writer.entry_count = 0
+	writer.entry_capacity = 0
+	writer.finished = true
+	return out, .None
+}

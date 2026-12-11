@@ -1,0 +1,1164 @@
+#module sort
+
+// Non-comparison distribution and radix sorts for integers and IEEE 754 floating-point
+// numbers (`counting_sort_u8`, `counting_sort_u16`, `counting_sort_u16_alloc`,
+// `radix_sort_u32`, `radix_sort_i32`, `radix_sort_u64`, `radix_sort_i64`,
+// `radix_sort_f32`, `radix_sort_f64`, their allocator variants, and in-place MSD
+// `american_flag_sort_u32`, `american_flag_sort_u64`, `american_flag_sort_i32`,
+// `american_flag_sort_i64`, `american_flag_sort_f32`, and `american_flag_sort_f64`).
+// Zero OS imports: every routine uses caller scratch buffers, an `Allocator`, or
+// constant auxiliary space.
+
+#import "std:memory"
+
+// ============================================================================
+// Order-Preserving Bit Bijections for Signed Integers and IEEE 754 Floats
+// ============================================================================
+
+@(private)
+signed_to_sortable_u32 :: proc "contextless" (value: i32) -> u32 {
+	return (transmute(u32)value) ~ u32(0x80000000)
+}
+
+@(private)
+sortable_u32_to_signed :: proc "contextless" (key: u32) -> i32 {
+	return transmute(i32)(key ~ u32(0x80000000))
+}
+
+@(private)
+signed_to_sortable_u64 :: proc "contextless" (value: i64) -> u64 {
+	return (transmute(u64)value) ~ u64(0x8000000000000000)
+}
+
+@(private)
+sortable_u64_to_signed :: proc "contextless" (key: u64) -> i64 {
+	return transmute(i64)(key ~ u64(0x8000000000000000))
+}
+
+@(private)
+float_to_sortable_u32 :: proc "contextless" (value: f32) -> u32 {
+	bits := transmute(u32)value
+	if (bits & u32(0x80000000)) != 0 {
+		return ~bits
+	}
+	return bits ~ u32(0x80000000)
+}
+
+@(private)
+sortable_u32_to_float :: proc "contextless" (key: u32) -> f32 {
+	if (key & u32(0x80000000)) != 0 {
+		return transmute(f32)(key ~ u32(0x80000000))
+	}
+	return transmute(f32)(~key)
+}
+
+@(private)
+float_to_sortable_u64 :: proc "contextless" (value: f64) -> u64 {
+	bits := transmute(u64)value
+	if (bits & u64(0x8000000000000000)) != 0 {
+		return ~bits
+	}
+	return bits ~ u64(0x8000000000000000)
+}
+
+@(private)
+sortable_u64_to_float :: proc "contextless" (key: u64) -> f64 {
+	if (key & u64(0x8000000000000000)) != 0 {
+		return transmute(f64)(key ~ u64(0x8000000000000000))
+	}
+	return transmute(f64)(~key)
+}
+
+// ============================================================================
+// Counting Sorts (u8 and u16)
+// ============================================================================
+
+// Sorts unsigned 8-bit integers in place in linear time using a 256-bucket histogram.
+counting_sort_u8 :: proc(items: []u8) {
+	count := len(items)
+	if count <= 1 do return
+	counts: [256]int
+	for value in items {
+		counts[int(value)] += 1
+	}
+	write_index := 0
+	for bucket := 0; bucket < 256; bucket += 1 {
+		repeat := counts[bucket]
+		value := u8(bucket)
+		for repeat > 0 {
+			items[write_index] = value
+			write_index += 1
+			repeat -= 1
+		}
+	}
+}
+
+@(private)
+less_u16 :: proc(left: u16, right: u16) -> bool { return left < right }
+
+@(private)
+american_flag_sort_u16_pass :: proc(items: []u16, shift: u32) {
+	count := len(items)
+	if count <= 32 {
+		insertion_sort(items, less_u16)
+		return
+	}
+	counts: [256]int
+	for value in items {
+		counts[int((value >> shift) & 0xFF)] += 1
+	}
+	first_bucket := int((items[0] >> shift) & 0xFF)
+	if counts[first_bucket] == count {
+		if shift >= 8 {
+			american_flag_sort_u16_pass(items, shift - 8)
+		}
+		return
+	}
+
+	starts: [257]int
+	nexts: [256]int
+	offset := 0
+	for bucket := 0; bucket < 256; bucket += 1 {
+		starts[bucket] = offset
+		nexts[bucket] = offset
+		offset += counts[bucket]
+	}
+	starts[256] = offset
+
+	for bucket := 0; bucket < 256; bucket += 1 {
+		bucket_end := starts[bucket + 1]
+		for nexts[bucket] < bucket_end {
+			origin := nexts[bucket]
+			current := items[origin]
+			target := int((current >> shift) & 0xFF)
+			if target == bucket {
+				nexts[bucket] += 1
+			} else {
+				for target != bucket {
+					destination := nexts[target]
+					nexts[target] += 1
+					displaced := items[destination]
+					items[destination] = current
+					current = displaced
+					target = int((current >> shift) & 0xFF)
+				}
+				items[origin] = current
+				nexts[bucket] += 1
+			}
+		}
+	}
+
+	if shift >= 8 {
+		for bucket := 0; bucket < 256; bucket += 1 {
+			bucket_start := starts[bucket]
+			bucket_end := starts[bucket + 1]
+			if bucket_end - bucket_start > 1 {
+				american_flag_sort_u16_pass(items[bucket_start:bucket_end], shift - 8)
+			}
+		}
+	}
+}
+
+@(private)
+COUNTING_U16_STACK_SPAN :: 4096
+
+// Sorts unsigned 16-bit integers in place with zero heap allocation, using a bounded
+// stack counting histogram for narrow spans and a two-pass in-place radix sort otherwise.
+counting_sort_u16 :: proc(items: []u16) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= 32 {
+		insertion_sort(items, less_u16)
+		return
+	}
+
+	minimum := items[0]
+	maximum := items[0]
+	ascending := true
+	for index := 1; index < count; index += 1 {
+		value := items[index]
+		if value < minimum do minimum = value
+		if value > maximum do maximum = value
+		if value < items[index - 1] do ascending = false
+	}
+	if ascending do return
+
+	span := int(maximum) - int(minimum)
+	if span < COUNTING_U16_STACK_SPAN {
+		counts: [COUNTING_U16_STACK_SPAN]int
+		for value in items {
+			counts[int(value) - int(minimum)] += 1
+		}
+		write_index := 0
+		for offset := 0; offset <= span; offset += 1 {
+			repeat := counts[offset]
+			value := u16(int(minimum) + offset)
+			for repeat > 0 {
+				items[write_index] = value
+				write_index += 1
+				repeat -= 1
+			}
+		}
+		return
+	}
+
+	american_flag_sort_u16_pass(items, 8)
+}
+
+// Sorts unsigned 16-bit integers in place using a full 65536-bucket counting histogram
+// allocated temporarily from `allocator` and freed before returning.
+counting_sort_u16_alloc :: proc(items: []u16, allocator: Allocator = context.allocator, location := #caller_location) -> bool {
+	count := len(items)
+	if count <= 1 do return true
+	if allocator.procedure == nil do return false
+
+	counts, alloc_err := memory.make_slice(int, 65536, allocator, location)
+	if alloc_err != .None do return false
+	defer memory.free_slice(counts, allocator, location)
+	for value in items {
+		counts[int(value)] += 1
+	}
+	write_index := 0
+	for bucket := 0; bucket < 65536; bucket += 1 {
+		repeat := counts[bucket]
+		value := u16(bucket)
+		for repeat > 0 {
+			items[write_index] = value
+			write_index += 1
+			repeat -= 1
+		}
+	}
+	return true
+}
+
+// ============================================================================
+// LSD 8-Bit Radix Sorts with Uniform-Byte Pass Skipping
+// ============================================================================
+
+// Sorts unsigned 32-bit integers using 8-bit LSD radix passes with uniform-byte pass
+// skipping, backed by caller-provided scratch storage. Falls back to
+// `american_flag_sort_u32` when scratch is smaller than items.
+radix_sort_u32 :: proc(items: []u32, scratch: []u32) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= 24 {
+		insertion_sort(items, less_u32)
+		return
+	}
+	if len(scratch) < count {
+		american_flag_sort_u32(items)
+		return
+	}
+
+	histograms: [4][256]int
+	for value in items {
+		histograms[0][int(value & 0xFF)] += 1
+		histograms[1][int((value >> 8) & 0xFF)] += 1
+		histograms[2][int((value >> 16) & 0xFF)] += 1
+		histograms[3][int((value >> 24) & 0xFF)] += 1
+	}
+
+	source := items
+	destination := scratch[:count]
+	in_scratch := false
+	first_value := items[0]
+
+	for pass := 0; pass < 4; pass += 1 {
+		shift := u32(pass * 8)
+		first_byte := int((first_value >> shift) & 0xFF)
+		if histograms[pass][first_byte] == count do continue
+
+		offsets: [256]int
+		running := 0
+		for bucket := 0; bucket < 256; bucket += 1 {
+			offsets[bucket] = running
+			running += histograms[pass][bucket]
+		}
+		for value in source {
+			bucket := int((value >> shift) & 0xFF)
+			destination[offsets[bucket]] = value
+			offsets[bucket] += 1
+		}
+
+		temporary := source
+		source = destination
+		destination = temporary
+		in_scratch = !in_scratch
+	}
+
+	if in_scratch {
+		for index := 0; index < count; index += 1 {
+			items[index] = source[index]
+		}
+	}
+}
+
+// Sorts unsigned 32-bit integers using `radix_sort_u32` with scratch memory allocated
+// from `allocator` and freed before returning.
+radix_sort_u32_alloc :: proc(items: []u32, allocator: Allocator = context.allocator, location := #caller_location) -> bool {
+	count := len(items)
+	if count <= 1 do return true
+	if count <= 24 {
+		insertion_sort(items, less_u32)
+		return true
+	}
+	if allocator.procedure == nil do return false
+
+	scratch, alloc_err := memory.make_slice(u32, count, allocator, location)
+	if alloc_err != .None do return false
+	defer memory.free_slice(scratch, allocator, location)
+	radix_sort_u32(items, scratch)
+	return true
+}
+
+// Sorts signed 32-bit integers using 8-bit LSD radix passes with sign-bit flipping on
+// the most significant byte and uniform-byte pass skipping.
+radix_sort_i32 :: proc(items: []i32, scratch: []i32) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= 24 {
+		insertion_sort(items, less_i32)
+		return
+	}
+	if len(scratch) < count {
+		american_flag_sort_i32(items)
+		return
+	}
+
+	histograms: [4][256]int
+	for value in items {
+		key := signed_to_sortable_u32(value)
+		histograms[0][int(key & 0xFF)] += 1
+		histograms[1][int((key >> 8) & 0xFF)] += 1
+		histograms[2][int((key >> 16) & 0xFF)] += 1
+		histograms[3][int((key >> 24) & 0xFF)] += 1
+	}
+
+	source := items
+	destination := scratch[:count]
+	in_scratch := false
+	first_key := signed_to_sortable_u32(items[0])
+
+	for pass := 0; pass < 4; pass += 1 {
+		shift := u32(pass * 8)
+		first_byte := int((first_key >> shift) & 0xFF)
+		if histograms[pass][first_byte] == count do continue
+
+		offsets: [256]int
+		running := 0
+		for bucket := 0; bucket < 256; bucket += 1 {
+			offsets[bucket] = running
+			running += histograms[pass][bucket]
+		}
+		for value in source {
+			key := signed_to_sortable_u32(value)
+			bucket := int((key >> shift) & 0xFF)
+			destination[offsets[bucket]] = value
+			offsets[bucket] += 1
+		}
+
+		temporary := source
+		source = destination
+		destination = temporary
+		in_scratch = !in_scratch
+	}
+
+	if in_scratch {
+		for index := 0; index < count; index += 1 {
+			items[index] = source[index]
+		}
+	}
+}
+
+// Sorts signed 32-bit integers using `radix_sort_i32` with scratch memory allocated
+// from `allocator` and freed before returning.
+radix_sort_i32_alloc :: proc(items: []i32, allocator: Allocator = context.allocator, location := #caller_location) -> bool {
+	count := len(items)
+	if count <= 1 do return true
+	if count <= 24 {
+		insertion_sort(items, less_i32)
+		return true
+	}
+	if allocator.procedure == nil do return false
+
+	scratch, alloc_err := memory.make_slice(i32, count, allocator, location)
+	if alloc_err != .None do return false
+	defer memory.free_slice(scratch, allocator, location)
+	radix_sort_i32(items, scratch)
+	return true
+}
+
+// Sorts unsigned 64-bit integers using 8-bit LSD radix passes with uniform-byte pass
+// skipping, backed by caller-provided scratch storage.
+radix_sort_u64 :: proc(items: []u64, scratch: []u64) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= 24 {
+		insertion_sort(items, less_u64)
+		return
+	}
+	if len(scratch) < count {
+		american_flag_sort_u64(items)
+		return
+	}
+
+	histograms: [8][256]int
+	for value in items {
+		histograms[0][int(value & 0xFF)] += 1
+		histograms[1][int((value >> 8) & 0xFF)] += 1
+		histograms[2][int((value >> 16) & 0xFF)] += 1
+		histograms[3][int((value >> 24) & 0xFF)] += 1
+		histograms[4][int((value >> 32) & 0xFF)] += 1
+		histograms[5][int((value >> 40) & 0xFF)] += 1
+		histograms[6][int((value >> 48) & 0xFF)] += 1
+		histograms[7][int((value >> 56) & 0xFF)] += 1
+	}
+
+	source := items
+	destination := scratch[:count]
+	in_scratch := false
+	first_value := items[0]
+
+	for pass := 0; pass < 8; pass += 1 {
+		shift := u32(pass * 8)
+		first_byte := int((first_value >> shift) & 0xFF)
+		if histograms[pass][first_byte] == count do continue
+
+		offsets: [256]int
+		running := 0
+		for bucket := 0; bucket < 256; bucket += 1 {
+			offsets[bucket] = running
+			running += histograms[pass][bucket]
+		}
+		for value in source {
+			bucket := int((value >> shift) & 0xFF)
+			destination[offsets[bucket]] = value
+			offsets[bucket] += 1
+		}
+
+		temporary := source
+		source = destination
+		destination = temporary
+		in_scratch = !in_scratch
+	}
+
+	if in_scratch {
+		for index := 0; index < count; index += 1 {
+			items[index] = source[index]
+		}
+	}
+}
+
+// Sorts unsigned 64-bit integers using `radix_sort_u64` with scratch memory allocated
+// from `allocator` and freed before returning.
+radix_sort_u64_alloc :: proc(items: []u64, allocator: Allocator = context.allocator, location := #caller_location) -> bool {
+	count := len(items)
+	if count <= 1 do return true
+	if count <= 24 {
+		insertion_sort(items, less_u64)
+		return true
+	}
+	if allocator.procedure == nil do return false
+
+	scratch, alloc_err := memory.make_slice(u64, count, allocator, location)
+	if alloc_err != .None do return false
+	defer memory.free_slice(scratch, allocator, location)
+	radix_sort_u64(items, scratch)
+	return true
+}
+
+// Sorts signed 64-bit integers using 8-bit LSD radix passes with sign-bit flipping on
+// the most significant byte and uniform-byte pass skipping.
+radix_sort_i64 :: proc(items: []i64, scratch: []i64) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= 24 {
+		insertion_sort(items, less_i64)
+		return
+	}
+	if len(scratch) < count {
+		american_flag_sort_i64(items)
+		return
+	}
+
+	histograms: [8][256]int
+	for value in items {
+		key := signed_to_sortable_u64(value)
+		histograms[0][int(key & 0xFF)] += 1
+		histograms[1][int((key >> 8) & 0xFF)] += 1
+		histograms[2][int((key >> 16) & 0xFF)] += 1
+		histograms[3][int((key >> 24) & 0xFF)] += 1
+		histograms[4][int((key >> 32) & 0xFF)] += 1
+		histograms[5][int((key >> 40) & 0xFF)] += 1
+		histograms[6][int((key >> 48) & 0xFF)] += 1
+		histograms[7][int((key >> 56) & 0xFF)] += 1
+	}
+
+	source := items
+	destination := scratch[:count]
+	in_scratch := false
+	first_key := signed_to_sortable_u64(items[0])
+
+	for pass := 0; pass < 8; pass += 1 {
+		shift := u32(pass * 8)
+		first_byte := int((first_key >> shift) & 0xFF)
+		if histograms[pass][first_byte] == count do continue
+
+		offsets: [256]int
+		running := 0
+		for bucket := 0; bucket < 256; bucket += 1 {
+			offsets[bucket] = running
+			running += histograms[pass][bucket]
+		}
+		for value in source {
+			key := signed_to_sortable_u64(value)
+			bucket := int((key >> shift) & 0xFF)
+			destination[offsets[bucket]] = value
+			offsets[bucket] += 1
+		}
+
+		temporary := source
+		source = destination
+		destination = temporary
+		in_scratch = !in_scratch
+	}
+
+	if in_scratch {
+		for index := 0; index < count; index += 1 {
+			items[index] = source[index]
+		}
+	}
+}
+
+// Sorts signed 64-bit integers using `radix_sort_i64` with scratch memory allocated
+// from `allocator` and freed before returning.
+radix_sort_i64_alloc :: proc(items: []i64, allocator: Allocator = context.allocator, location := #caller_location) -> bool {
+	count := len(items)
+	if count <= 1 do return true
+	if count <= 24 {
+		insertion_sort(items, less_i64)
+		return true
+	}
+	if allocator.procedure == nil do return false
+
+	scratch, alloc_err := memory.make_slice(i64, count, allocator, location)
+	if alloc_err != .None do return false
+	defer memory.free_slice(scratch, allocator, location)
+	radix_sort_i64(items, scratch)
+	return true
+}
+
+// Sorts 32-bit IEEE 754 floats using order-preserving bit flipping and 8-bit LSD radix
+// passes with uniform-byte pass skipping. Negative zero sorts before positive zero.
+radix_sort_f32 :: proc(items: []f32, scratch: []f32) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= 24 {
+		insertion_sort(items, less_f32)
+		return
+	}
+	if len(scratch) < count {
+		american_flag_sort_f32(items)
+		return
+	}
+
+	histograms: [4][256]int
+	for value in items {
+		key := float_to_sortable_u32(value)
+		histograms[0][int(key & 0xFF)] += 1
+		histograms[1][int((key >> 8) & 0xFF)] += 1
+		histograms[2][int((key >> 16) & 0xFF)] += 1
+		histograms[3][int((key >> 24) & 0xFF)] += 1
+	}
+
+	source := items
+	destination := scratch[:count]
+	in_scratch := false
+	first_key := float_to_sortable_u32(items[0])
+
+	for pass := 0; pass < 4; pass += 1 {
+		shift := u32(pass * 8)
+		first_byte := int((first_key >> shift) & 0xFF)
+		if histograms[pass][first_byte] == count do continue
+
+		offsets: [256]int
+		running := 0
+		for bucket := 0; bucket < 256; bucket += 1 {
+			offsets[bucket] = running
+			running += histograms[pass][bucket]
+		}
+		for value in source {
+			key := float_to_sortable_u32(value)
+			bucket := int((key >> shift) & 0xFF)
+			destination[offsets[bucket]] = value
+			offsets[bucket] += 1
+		}
+
+		temporary := source
+		source = destination
+		destination = temporary
+		in_scratch = !in_scratch
+	}
+
+	if in_scratch {
+		for index := 0; index < count; index += 1 {
+			items[index] = source[index]
+		}
+	}
+}
+
+// Sorts 32-bit IEEE 754 floats using `radix_sort_f32` with scratch memory allocated
+// from `allocator` and freed before returning.
+radix_sort_f32_alloc :: proc(items: []f32, allocator: Allocator = context.allocator, location := #caller_location) -> bool {
+	count := len(items)
+	if count <= 1 do return true
+	if count <= 24 {
+		insertion_sort(items, less_f32)
+		return true
+	}
+	if allocator.procedure == nil do return false
+
+	scratch, alloc_err := memory.make_slice(f32, count, allocator, location)
+	if alloc_err != .None do return false
+	defer memory.free_slice(scratch, allocator, location)
+	radix_sort_f32(items, scratch)
+	return true
+}
+
+// Sorts 64-bit IEEE 754 floats using order-preserving bit flipping and 8-bit LSD radix
+// passes with uniform-byte pass skipping. Negative zero sorts before positive zero.
+radix_sort_f64 :: proc(items: []f64, scratch: []f64) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= 24 {
+		insertion_sort(items, less_f64)
+		return
+	}
+	if len(scratch) < count {
+		american_flag_sort_f64(items)
+		return
+	}
+
+	histograms: [8][256]int
+	for value in items {
+		key := float_to_sortable_u64(value)
+		histograms[0][int(key & 0xFF)] += 1
+		histograms[1][int((key >> 8) & 0xFF)] += 1
+		histograms[2][int((key >> 16) & 0xFF)] += 1
+		histograms[3][int((key >> 24) & 0xFF)] += 1
+		histograms[4][int((key >> 32) & 0xFF)] += 1
+		histograms[5][int((key >> 40) & 0xFF)] += 1
+		histograms[6][int((key >> 48) & 0xFF)] += 1
+		histograms[7][int((key >> 56) & 0xFF)] += 1
+	}
+
+	source := items
+	destination := scratch[:count]
+	in_scratch := false
+	first_key := float_to_sortable_u64(items[0])
+
+	for pass := 0; pass < 8; pass += 1 {
+		shift := u32(pass * 8)
+		first_byte := int((first_key >> shift) & 0xFF)
+		if histograms[pass][first_byte] == count do continue
+
+		offsets: [256]int
+		running := 0
+		for bucket := 0; bucket < 256; bucket += 1 {
+			offsets[bucket] = running
+			running += histograms[pass][bucket]
+		}
+		for value in source {
+			key := float_to_sortable_u64(value)
+			bucket := int((key >> shift) & 0xFF)
+			destination[offsets[bucket]] = value
+			offsets[bucket] += 1
+		}
+
+		temporary := source
+		source = destination
+		destination = temporary
+		in_scratch = !in_scratch
+	}
+
+	if in_scratch {
+		for index := 0; index < count; index += 1 {
+			items[index] = source[index]
+		}
+	}
+}
+
+// Sorts 64-bit IEEE 754 floats using `radix_sort_f64` with scratch memory allocated
+// from `allocator` and freed before returning.
+radix_sort_f64_alloc :: proc(items: []f64, allocator: Allocator = context.allocator, location := #caller_location) -> bool {
+	count := len(items)
+	if count <= 1 do return true
+	if count <= 24 {
+		insertion_sort(items, less_f64)
+		return true
+	}
+	if allocator.procedure == nil do return false
+
+	scratch, alloc_err := memory.make_slice(f64, count, allocator, location)
+	if alloc_err != .None do return false
+	defer memory.free_slice(scratch, allocator, location)
+	radix_sort_f64(items, scratch)
+	return true
+}
+
+// ============================================================================
+// In-Place MSD Radix Sort (American Flag Sort)
+// ============================================================================
+
+@(private)
+AMERICAN_FLAG_INSERTION_LIMIT :: 32
+
+@(private)
+american_flag_sort_u32_pass :: proc(items: []u32, shift: u32) {
+	count := len(items)
+	if count <= AMERICAN_FLAG_INSERTION_LIMIT {
+		insertion_sort(items, less_u32)
+		return
+	}
+
+	counts: [256]int
+	for value in items {
+		counts[int((value >> shift) & 0xFF)] += 1
+	}
+	first_bucket := int((items[0] >> shift) & 0xFF)
+	if counts[first_bucket] == count {
+		if shift >= 8 {
+			american_flag_sort_u32_pass(items, shift - 8)
+		}
+		return
+	}
+
+	starts: [257]int
+	nexts: [256]int
+	offset := 0
+	for bucket := 0; bucket < 256; bucket += 1 {
+		starts[bucket] = offset
+		nexts[bucket] = offset
+		offset += counts[bucket]
+	}
+	starts[256] = offset
+
+	for bucket := 0; bucket < 256; bucket += 1 {
+		bucket_end := starts[bucket + 1]
+		for nexts[bucket] < bucket_end {
+			origin := nexts[bucket]
+			current := items[origin]
+			target := int((current >> shift) & 0xFF)
+			if target == bucket {
+				nexts[bucket] += 1
+			} else {
+				for target != bucket {
+					destination := nexts[target]
+					nexts[target] += 1
+					displaced := items[destination]
+					items[destination] = current
+					current = displaced
+					target = int((current >> shift) & 0xFF)
+				}
+				items[origin] = current
+				nexts[bucket] += 1
+			}
+		}
+	}
+
+	if shift >= 8 {
+		for bucket := 0; bucket < 256; bucket += 1 {
+			bucket_start := starts[bucket]
+			bucket_end := starts[bucket + 1]
+			if bucket_end - bucket_start > 1 {
+				american_flag_sort_u32_pass(items[bucket_start:bucket_end], shift - 8)
+			}
+		}
+	}
+}
+
+// Sorts unsigned 32-bit integers in place with constant auxiliary space using
+// McIlroy-Bostic-McIlroy American Flag MSD radix sort.
+american_flag_sort_u32 :: proc(items: []u32) {
+	if len(items) <= 1 do return
+	american_flag_sort_u32_pass(items, 24)
+}
+
+@(private)
+american_flag_sort_u64_pass :: proc(items: []u64, shift: u32) {
+	count := len(items)
+	if count <= AMERICAN_FLAG_INSERTION_LIMIT {
+		insertion_sort(items, less_u64)
+		return
+	}
+
+	counts: [256]int
+	for value in items {
+		counts[int((value >> shift) & 0xFF)] += 1
+	}
+	first_bucket := int((items[0] >> shift) & 0xFF)
+	if counts[first_bucket] == count {
+		if shift >= 8 {
+			american_flag_sort_u64_pass(items, shift - 8)
+		}
+		return
+	}
+
+	starts: [257]int
+	nexts: [256]int
+	offset := 0
+	for bucket := 0; bucket < 256; bucket += 1 {
+		starts[bucket] = offset
+		nexts[bucket] = offset
+		offset += counts[bucket]
+	}
+	starts[256] = offset
+
+	for bucket := 0; bucket < 256; bucket += 1 {
+		bucket_end := starts[bucket + 1]
+		for nexts[bucket] < bucket_end {
+			origin := nexts[bucket]
+			current := items[origin]
+			target := int((current >> shift) & 0xFF)
+			if target == bucket {
+				nexts[bucket] += 1
+			} else {
+				for target != bucket {
+					destination := nexts[target]
+					nexts[target] += 1
+					displaced := items[destination]
+					items[destination] = current
+					current = displaced
+					target = int((current >> shift) & 0xFF)
+				}
+				items[origin] = current
+				nexts[bucket] += 1
+			}
+		}
+	}
+
+	if shift >= 8 {
+		for bucket := 0; bucket < 256; bucket += 1 {
+			bucket_start := starts[bucket]
+			bucket_end := starts[bucket + 1]
+			if bucket_end - bucket_start > 1 {
+				american_flag_sort_u64_pass(items[bucket_start:bucket_end], shift - 8)
+			}
+		}
+	}
+}
+
+// Sorts unsigned 64-bit integers in place with constant auxiliary space using
+// American Flag MSD radix sort.
+american_flag_sort_u64 :: proc(items: []u64) {
+	if len(items) <= 1 do return
+	american_flag_sort_u64_pass(items, 56)
+}
+
+@(private)
+american_flag_sort_i32_pass :: proc(items: []i32, shift: u32) {
+	count := len(items)
+	if count <= AMERICAN_FLAG_INSERTION_LIMIT {
+		insertion_sort(items, less_i32)
+		return
+	}
+
+	counts: [256]int
+	for value in items {
+		counts[int((signed_to_sortable_u32(value) >> shift) & 0xFF)] += 1
+	}
+	first_bucket := int((signed_to_sortable_u32(items[0]) >> shift) & 0xFF)
+	if counts[first_bucket] == count {
+		if shift >= 8 {
+			american_flag_sort_i32_pass(items, shift - 8)
+		}
+		return
+	}
+
+	starts: [257]int
+	nexts: [256]int
+	offset := 0
+	for bucket := 0; bucket < 256; bucket += 1 {
+		starts[bucket] = offset
+		nexts[bucket] = offset
+		offset += counts[bucket]
+	}
+	starts[256] = offset
+
+	for bucket := 0; bucket < 256; bucket += 1 {
+		bucket_end := starts[bucket + 1]
+		for nexts[bucket] < bucket_end {
+			origin := nexts[bucket]
+			current := items[origin]
+			target := int((signed_to_sortable_u32(current) >> shift) & 0xFF)
+			if target == bucket {
+				nexts[bucket] += 1
+			} else {
+				for target != bucket {
+					destination := nexts[target]
+					nexts[target] += 1
+					displaced := items[destination]
+					items[destination] = current
+					current = displaced
+					target = int((signed_to_sortable_u32(current) >> shift) & 0xFF)
+				}
+				items[origin] = current
+				nexts[bucket] += 1
+			}
+		}
+	}
+
+	if shift >= 8 {
+		for bucket := 0; bucket < 256; bucket += 1 {
+			bucket_start := starts[bucket]
+			bucket_end := starts[bucket + 1]
+			if bucket_end - bucket_start > 1 {
+				american_flag_sort_i32_pass(items[bucket_start:bucket_end], shift - 8)
+			}
+		}
+	}
+}
+
+// Sorts signed 32-bit integers in place with constant auxiliary space using
+// sign-flipped American Flag MSD radix sort.
+american_flag_sort_i32 :: proc(items: []i32) {
+	if len(items) <= 1 do return
+	american_flag_sort_i32_pass(items, 24)
+}
+
+@(private)
+american_flag_sort_i64_pass :: proc(items: []i64, shift: u32) {
+	count := len(items)
+	if count <= AMERICAN_FLAG_INSERTION_LIMIT {
+		insertion_sort(items, less_i64)
+		return
+	}
+
+	counts: [256]int
+	for value in items {
+		counts[int((signed_to_sortable_u64(value) >> shift) & 0xFF)] += 1
+	}
+	first_bucket := int((signed_to_sortable_u64(items[0]) >> shift) & 0xFF)
+	if counts[first_bucket] == count {
+		if shift >= 8 {
+			american_flag_sort_i64_pass(items, shift - 8)
+		}
+		return
+	}
+
+	starts: [257]int
+	nexts: [256]int
+	offset := 0
+	for bucket := 0; bucket < 256; bucket += 1 {
+		starts[bucket] = offset
+		nexts[bucket] = offset
+		offset += counts[bucket]
+	}
+	starts[256] = offset
+
+	for bucket := 0; bucket < 256; bucket += 1 {
+		bucket_end := starts[bucket + 1]
+		for nexts[bucket] < bucket_end {
+			origin := nexts[bucket]
+			current := items[origin]
+			target := int((signed_to_sortable_u64(current) >> shift) & 0xFF)
+			if target == bucket {
+				nexts[bucket] += 1
+			} else {
+				for target != bucket {
+					destination := nexts[target]
+					nexts[target] += 1
+					displaced := items[destination]
+					items[destination] = current
+					current = displaced
+					target = int((signed_to_sortable_u64(current) >> shift) & 0xFF)
+				}
+				items[origin] = current
+				nexts[bucket] += 1
+			}
+		}
+	}
+
+	if shift >= 8 {
+		for bucket := 0; bucket < 256; bucket += 1 {
+			bucket_start := starts[bucket]
+			bucket_end := starts[bucket + 1]
+			if bucket_end - bucket_start > 1 {
+				american_flag_sort_i64_pass(items[bucket_start:bucket_end], shift - 8)
+			}
+		}
+	}
+}
+
+// Sorts signed 64-bit integers in place with constant auxiliary space using
+// sign-flipped American Flag MSD radix sort.
+american_flag_sort_i64 :: proc(items: []i64) {
+	if len(items) <= 1 do return
+	american_flag_sort_i64_pass(items, 56)
+}
+
+@(private)
+american_flag_sort_f32_pass :: proc(items: []f32, shift: u32) {
+	count := len(items)
+	if count <= AMERICAN_FLAG_INSERTION_LIMIT {
+		insertion_sort(items, less_f32)
+		return
+	}
+
+	counts: [256]int
+	for value in items {
+		counts[int((float_to_sortable_u32(value) >> shift) & 0xFF)] += 1
+	}
+	first_bucket := int((float_to_sortable_u32(items[0]) >> shift) & 0xFF)
+	if counts[first_bucket] == count {
+		if shift >= 8 {
+			american_flag_sort_f32_pass(items, shift - 8)
+		}
+		return
+	}
+
+	starts: [257]int
+	nexts: [256]int
+	offset := 0
+	for bucket := 0; bucket < 256; bucket += 1 {
+		starts[bucket] = offset
+		nexts[bucket] = offset
+		offset += counts[bucket]
+	}
+	starts[256] = offset
+
+	for bucket := 0; bucket < 256; bucket += 1 {
+		bucket_end := starts[bucket + 1]
+		for nexts[bucket] < bucket_end {
+			origin := nexts[bucket]
+			current := items[origin]
+			target := int((float_to_sortable_u32(current) >> shift) & 0xFF)
+			if target == bucket {
+				nexts[bucket] += 1
+			} else {
+				for target != bucket {
+					destination := nexts[target]
+					nexts[target] += 1
+					displaced := items[destination]
+					items[destination] = current
+					current = displaced
+					target = int((float_to_sortable_u32(current) >> shift) & 0xFF)
+				}
+				items[origin] = current
+				nexts[bucket] += 1
+			}
+		}
+	}
+
+	if shift >= 8 {
+		for bucket := 0; bucket < 256; bucket += 1 {
+			bucket_start := starts[bucket]
+			bucket_end := starts[bucket + 1]
+			if bucket_end - bucket_start > 1 {
+				american_flag_sort_f32_pass(items[bucket_start:bucket_end], shift - 8)
+			}
+		}
+	}
+}
+
+// Sorts 32-bit IEEE 754 floats in place with constant auxiliary space using
+// bit-flipped American Flag MSD radix sort. Negative zero sorts before positive zero.
+american_flag_sort_f32 :: proc(items: []f32) {
+	if len(items) <= 1 do return
+	american_flag_sort_f32_pass(items, 24)
+}
+
+@(private)
+american_flag_sort_f64_pass :: proc(items: []f64, shift: u32) {
+	count := len(items)
+	if count <= AMERICAN_FLAG_INSERTION_LIMIT {
+		insertion_sort(items, less_f64)
+		return
+	}
+
+	counts: [256]int
+	for value in items {
+		counts[int((float_to_sortable_u64(value) >> shift) & 0xFF)] += 1
+	}
+	first_bucket := int((float_to_sortable_u64(items[0]) >> shift) & 0xFF)
+	if counts[first_bucket] == count {
+		if shift >= 8 {
+			american_flag_sort_f64_pass(items, shift - 8)
+		}
+		return
+	}
+
+	starts: [257]int
+	nexts: [256]int
+	offset := 0
+	for bucket := 0; bucket < 256; bucket += 1 {
+		starts[bucket] = offset
+		nexts[bucket] = offset
+		offset += counts[bucket]
+	}
+	starts[256] = offset
+
+	for bucket := 0; bucket < 256; bucket += 1 {
+		bucket_end := starts[bucket + 1]
+		for nexts[bucket] < bucket_end {
+			origin := nexts[bucket]
+			current := items[origin]
+			target := int((float_to_sortable_u64(current) >> shift) & 0xFF)
+			if target == bucket {
+				nexts[bucket] += 1
+			} else {
+				for target != bucket {
+					destination := nexts[target]
+					nexts[target] += 1
+					displaced := items[destination]
+					items[destination] = current
+					current = displaced
+					target = int((float_to_sortable_u64(current) >> shift) & 0xFF)
+				}
+				items[origin] = current
+				nexts[bucket] += 1
+			}
+		}
+	}
+
+	if shift >= 8 {
+		for bucket := 0; bucket < 256; bucket += 1 {
+			bucket_start := starts[bucket]
+			bucket_end := starts[bucket + 1]
+			if bucket_end - bucket_start > 1 {
+				american_flag_sort_f64_pass(items[bucket_start:bucket_end], shift - 8)
+			}
+		}
+	}
+}
+
+// Sorts 64-bit IEEE 754 floats in place with constant auxiliary space using
+// bit-flipped American Flag MSD radix sort. Negative zero sorts before positive zero.
+american_flag_sort_f64 :: proc(items: []f64) {
+	if len(items) <= 1 do return
+	american_flag_sort_f64_pass(items, 56)
+}
+
+// ============================================================================
+// Unified Radix Sort Overload Groups
+// ============================================================================
+
+// Sorts numeric slices (`f32`, `f64`, `i32`, `i64`, `u32`, or `u64`) using 8-bit LSD radix passes with caller-provided scratch storage.
+radix_sort :: proc{
+	radix_sort_f32,
+	radix_sort_f64,
+	radix_sort_i32,
+	radix_sort_i64,
+	radix_sort_u32,
+	radix_sort_u64,
+}
+
+// Sorts numeric slices (`f32`, `f64`, `i32`, `i64`, `u32`, or `u64`) in place using American Flag MSD radix sort.
+american_flag_sort :: proc{
+	american_flag_sort_f32,
+	american_flag_sort_f64,
+	american_flag_sort_i32,
+	american_flag_sort_i64,
+	american_flag_sort_u32,
+	american_flag_sort_u64,
+}

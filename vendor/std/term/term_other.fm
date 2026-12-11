@@ -1,0 +1,24 @@
+#+build !linux !windows
+#module term
+
+#import "std:os"
+#import "std:term/style"
+
+// No terminal on a freestanding target or on Modus: each output is plain.
+
+@(private)
+platform_terminal_enable :: proc(stream: os.Standard_Stream) -> bool {
+	_ = stream
+	return false
+}
+
+@(private)
+platform_terminal_width :: proc(stream: os.Standard_Stream) -> int {
+	_ = stream
+	return 0
+}
+
+@(private)
+platform_console_colors :: proc "contextless" () -> style.Color_Level {
+	return .None
+}

@@ -1,0 +1,232 @@
+#module command_line
+
+#import "std:io"
+#import "std:strings"
+#import "std:term/style"
+#import "std:term/widgets"
+
+// ============================================================================
+// Messages: a name is a marked part, not text between backticks
+// ============================================================================
+
+// The role of a part of a message: a terminal shows each role in its style; plain text writes the same characters;
+// Markdown, the form of JSON, writes a marked part between backticks.
+Role :: enum u8 {
+	Text,
+	Command, // a command, or the program and its command: the accent
+	Flag,    // the flag style
+	Value,   // the number style
+}
+
+// One part of a line of a message.
+Part :: struct {
+	text: string,
+	role: Role,
+}
+
+// The label of a line of a message: the first line is the error, the others its help and its notes.
+Label :: enum u8 {
+	Error,
+	Help,
+	Note,
+}
+
+// The most parts of one line of a message.
+LINE_PARTS :: 8
+
+// One line of a message.
+Message_Line :: struct {
+	label: Label,
+	parts: [LINE_PARTS]Part,
+	count: int,
+}
+
+// An error of a command line as a person reads it: the error, then its help and its notes.
+Message :: struct {
+	lines: [4]Message_Line,
+	count: int,
+}
+
+@(private)
+line_start :: proc "contextless" (message: ^Message, label: Label) {
+	message.lines[message.count] = Message_Line{label = label}
+	message.count += 1
+}
+
+@(private)
+line_add :: proc "contextless" (message: ^Message, text: string, role: Role = .Text) {
+	line := &message.lines[message.count - 1]
+	if len(text) == 0 || line.count >= LINE_PARTS do return
+	line.parts[line.count] = Part{text = text, role = role}
+	line.count += 1
+}
+
+@(private)
+joined :: proc(parts: []string, separator: string, allocator: Allocator, location: Source_Place) -> string {
+	builder := strings.builder_make(0, allocator, location)
+	for part, index in parts {
+		if index > 0 do _, _ = strings.builder_write_string(&builder, separator, location)
+		_, _ = strings.builder_write_string(&builder, part, location)
+	}
+	return strings.to_string(&builder)
+}
+
+@(private)
+help_lists :: proc(command_line: string, what: string, allocator: Allocator, location: Source_Place) -> string {
+	parts := [3]string{command_line, " --help lists each ", what}
+	return joined(parts[:], "", allocator, location)
+}
+
+// Returns the message of error. `program` is the name of the program; the texts that join it to the name of the
+// command come from allocator.
+error_message :: proc(error: Parse_Error, program: string, allocator: Allocator, location := #caller_location) -> Message {
+	message: Message
+	command_line := program
+	if len(error.command) > 0 {
+		parts := [2]string{program, error.command}
+		command_line = joined(parts[:], " ", allocator, location)
+	}
+	line_start(&message, .Error)
+	switch error.kind {
+	case .None:
+	case .Missing_Command:
+		line_add(&message, "no command")
+		line_start(&message, .Note)
+		line_add(&message, help_lists(program, "command", allocator, location))
+	case .Unknown_Command:
+		line_add(&message, "no command is named ")
+		line_add(&message, error.word, .Command)
+		if len(error.suggestion) > 0 {
+			line_start(&message, .Help)
+			line_add(&message, "did you mean ")
+			line_add(&message, error.suggestion, .Command)
+			line_add(&message, "?")
+		}
+	case .Unknown_Flag:
+		line_add(&message, error.word, .Flag)
+		if len(error.command) > 0 {
+			line_add(&message, " is no flag of ")
+			line_add(&message, command_line, .Command)
+		} else {
+			line_add(&message, " is no global flag")
+		}
+		if len(error.suggestion) > 0 {
+			line_start(&message, .Help)
+			line_add(&message, "did you mean ")
+			line_add(&message, error.suggestion, .Flag)
+			if len(error.suggestion_value) > 0 {
+				line_add(&message, " ")
+				line_add(&message, error.suggestion_value, .Value)
+			}
+			line_add(&message, "?")
+		}
+		line_start(&message, .Note)
+		if len(error.command) > 0 {
+			line_add(&message, help_lists(command_line, "flag", allocator, location))
+		} else {
+			line_add(&message, "the flags of a command come after its name")
+		}
+	case .Missing_Value:
+		line_add(&message, error.word, .Flag)
+		line_add(&message, " needs a value")
+		line_start(&message, .Note)
+		line_add(&message, help_lists(command_line, "flag", allocator, location))
+	case .Invalid_Value:
+		line_add(&message, error.word, .Value)
+		line_add(&message, " is no value of ")
+		line_add(&message, error.flag, .Flag)
+		if len(error.suggestion) > 0 {
+			line_start(&message, .Help)
+			line_add(&message, "did you mean ")
+			line_add(&message, error.suggestion, .Value)
+			line_add(&message, "?")
+		}
+		line_start(&message, .Note)
+		if error.value_kind == .Choice {
+			parts := [4]string{"the values of ", error.flag, " are ", joined(error.values, ", ", allocator, location)}
+			line_add(&message, joined(parts[:], "", allocator, location))
+		} else if error.value_kind == .Integer {
+			parts := [2]string{error.flag, " takes a whole number"}
+			line_add(&message, joined(parts[:], "", allocator, location))
+		} else {
+			parts := [2]string{error.flag, " takes no value"}
+			line_add(&message, joined(parts[:], "", allocator, location))
+		}
+	case .Extra_Argument:
+		line_add(&message, error.word, .Value)
+		line_add(&message, " is an argument too many")
+		line_start(&message, .Note)
+		line_add(&message, help_lists(command_line, "argument", allocator, location))
+	case .Missing_Argument:
+		parts := [3]string{"<", error.argument, ">"}
+		line_add(&message, command_line, .Command)
+		line_add(&message, " needs ")
+		line_add(&message, joined(parts[:], "", allocator, location), .Value)
+		line_start(&message, .Note)
+		line_add(&message, help_lists(command_line, "argument", allocator, location))
+	case .Out_Of_Memory:
+		line_add(&message, "the command line does not fit in memory")
+	}
+	return message
+}
+
+// Returns the style of a role in theme.
+role_style :: proc "contextless" (role: Role, theme: widgets.Theme) -> style.Style {
+	switch role {
+	case .Text:
+		return {}
+	case .Command:
+		return style.Style{foreground = theme.accent.foreground, attributes = theme.accent.attributes + {.Bold}}
+	case .Flag:
+		return theme.flag
+	case .Value:
+		return theme.number
+	}
+	return {}
+}
+
+// Writes message as lines: `error: …`, then `    help: …` and `    note: …`. With colors, the label takes the style of
+// its role, the text of the error is strong, and each marked part takes the style of its role; with no escape sequence
+// (a pipe), the same characters.
+write_message :: proc(message: Message, capabilities: style.Capabilities, theme: widgets.Theme, writer: io.Writer) -> io.Error {
+	output := style.Output{writer = writer}
+	for line_index in 0 ..< message.count {
+		line := message.lines[line_index]
+		text_style: style.Style
+		switch line.label {
+		case .Error:
+			style.output_span(&output, theme.error, "error", capabilities)
+			style.output_span(&output, theme.strong, ": ", capabilities)
+			text_style = theme.strong
+		case .Help:
+			style.output_write(&output, "    ")
+			style.output_span(&output, theme.help, "help:", capabilities)
+			style.output_write(&output, " ")
+		case .Note:
+			style.output_write(&output, "    ")
+			style.output_span(&output, theme.strong, "note:", capabilities)
+			style.output_write(&output, " ")
+		}
+		for part_index in 0 ..< line.count {
+			part := line.parts[part_index]
+			part_style := text_style if part.role == .Text else role_style(part.role, theme)
+			if part.role != .Text do part_style.attributes += text_style.attributes
+			style.output_span(&output, part_style, part.text, capabilities)
+		}
+		style.output_write(&output, "\n")
+	}
+	return output.error
+}
+
+// Returns the text of one line of a message in the form of Markdown, the form of JSON: each marked part between
+// backticks. A test names a message in this form.
+line_markdown :: proc(line: Message_Line, allocator: Allocator, location := #caller_location) -> string {
+	builder := strings.builder_make(0, allocator, location)
+	for part_index in 0 ..< line.count {
+		part := line.parts[part_index]
+		if part.role != .Text do _ = strings.builder_write_byte(&builder, '\x60', location)
+		_, _ = strings.builder_write_string(&builder, part.text, location)
+		if part.role != .Text do _ = strings.builder_write_byte(&builder, '\x60', location)
+	}
+	return strings.to_string(&builder)
+}

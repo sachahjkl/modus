@@ -1,0 +1,570 @@
+#module sync
+
+// Zero-initialization-is-valid (ZII) synchronization primitives built on
+// Formula's native `Atomic(T)` and `base:intrinsics`: `Spin_Lock`,
+// `Ticket_Lock`, `Once`, `Wait_Group`, `Seq_Lock`, `Spsc_Ring($Element)`,
+// `Futex`, `Mutex`, `Cond`, `Sema`, and `RW_Mutex`, plus unified `lock`,
+// `unlock`, `try_lock`, `lock_scope`, and `guard` helpers. Blocking
+// primitives park in the OS kernel on Linux and Windows and fall back to
+// `intrinsics.cpu_relax()` on freestanding and Modus targets.
+//
+// ```formula
+// #module example
+//
+// #import "std:sync"
+//
+// main :: proc() -> int {
+// 	spin: sync.Spin_Lock
+// 	assert(sync.try_lock(&spin))
+// 	assert(sync.spin_lock_is_locked(&spin))
+// 	sync.unlock(&spin)
+// 	assert(!sync.spin_lock_is_locked(&spin))
+//
+// 	if sync.guard(&spin) {
+// 		assert(sync.spin_lock_is_locked(&spin))
+// 	}
+// 	assert(!sync.spin_lock_is_locked(&spin))
+//
+// 	once: sync.Once
+// 	initialized := 0
+// 	if sync.once_begin(&once) {
+// 		initialized += 1
+// 		sync.once_complete(&once)
+// 	}
+// 	assert(sync.once_is_done(&once) && !sync.once_begin(&once) && initialized == 1)
+//
+// 	storage: [4]u32
+// 	ring, ok := sync.spsc_make(storage[:])
+// 	assert(ok && sync.spsc_capacity(&ring) == 4 && sync.spsc_is_empty(&ring))
+// 	assert(sync.spsc_try_push(&ring, 10) && sync.spsc_try_push(&ring, 20))
+// 	first, popped := sync.spsc_try_pop(&ring)
+// 	assert(popped && first == 10 && sync.spsc_count(&ring) == 1)
+// 	return 0
+// }
+// ```
+
+#import "base:intrinsics"
+
+// ============================================================================
+// Futex
+// ============================================================================
+
+// Low-level 32-bit atomic wait/wake word backed by OS futex on Linux,
+// kernel-parked condition variable buckets on Windows, and atomic spin
+// fallbacks on freestanding and Modus targets.
+// Callers manipulate the word using Formula's native `Atomic(u32)` methods.
+// The zero value is ready for immediate use.
+Futex :: Atomic(u32)
+
+// ============================================================================
+// Spin_Lock
+// ============================================================================
+
+// Unfair test-and-test-and-set mutual exclusion spin lock.
+// The zero value is unlocked and ready for immediate use.
+Spin_Lock :: struct {
+	locked: Atomic(u32),
+}
+
+// Acquires lock, spinning with `intrinsics.cpu_relax()` until available.
+spin_lock_acquire :: proc "contextless" (lock: ^Spin_Lock) {
+	if lock == nil do return
+	for {
+		_, acquired := lock.locked.compare_exchange(0, 1, .Acquire, .Relaxed)
+		if acquired do return
+		for lock.locked.load(.Relaxed) != 0 {
+			intrinsics.cpu_relax()
+		}
+	}
+}
+
+// Attempts to acquire lock once without spinning, returning true on success.
+spin_lock_try_acquire :: proc "contextless" (lock: ^Spin_Lock) -> bool {
+	if lock == nil do return false
+	_, acquired := lock.locked.compare_exchange(0, 1, .Acquire, .Relaxed)
+	return acquired
+}
+
+// Releases lock with release memory ordering.
+spin_lock_release :: proc "contextless" (lock: ^Spin_Lock) {
+	if lock == nil do return
+	lock.locked.store(0, .Release)
+}
+
+// Reports whether lock is currently held.
+spin_lock_is_locked :: proc "contextless" (lock: ^Spin_Lock) -> bool {
+	if lock == nil do return false
+	return lock.locked.load(.Acquire) != 0
+}
+
+// ============================================================================
+// Ticket_Lock
+// ============================================================================
+
+// Fair FIFO ticket spin lock that grants ownership in arrival order.
+// The zero value is unlocked and ready for immediate use.
+Ticket_Lock :: struct {
+	next_ticket: Atomic(u32),
+	now_serving: Atomic(u32),
+}
+
+// Acquires lock in strict FIFO order, spinning until its ticket is served.
+ticket_lock_acquire :: proc "contextless" (lock: ^Ticket_Lock) {
+	if lock == nil do return
+	ticket := lock.next_ticket.add(1, .Relaxed)
+	for lock.now_serving.load(.Acquire) != ticket {
+		intrinsics.cpu_relax()
+	}
+}
+
+// Attempts to acquire lock immediately without taking a queued ticket.
+ticket_lock_try_acquire :: proc "contextless" (lock: ^Ticket_Lock) -> bool {
+	if lock == nil do return false
+	serving := lock.now_serving.load(.Acquire)
+	_, acquired := lock.next_ticket.compare_exchange(serving, serving + 1, .Acquire, .Relaxed)
+	return acquired
+}
+
+// Releases lock and advances `now_serving` to wake the next queued waiter.
+ticket_lock_release :: proc "contextless" (lock: ^Ticket_Lock) {
+	if lock == nil do return
+	serving := lock.now_serving.load(.Relaxed)
+	lock.now_serving.store(serving + 1, .Release)
+}
+
+// ============================================================================
+// Once
+// ============================================================================
+
+// Lifecycle state of a one-time initialization guard (`Once`).
+Once_State :: enum u32 {
+	Uninitialized = 0,
+	Running       = 1,
+	Done          = 2,
+	Contended     = 3,
+}
+
+// One-time initialization guard safe for concurrent callers.
+// Contended waiters park on `Futex` on OS targets instead of busy-spinning.
+// The zero value is `.Uninitialized` and ready for immediate use.
+Once :: struct {
+	state: Atomic(Once_State),
+}
+
+// Claims one-time initialization of once.
+// Returns true for exactly one caller, which must finish by calling `once_complete`.
+// Concurrent callers park via `futex_wait` until `once_complete` runs and then return false.
+once_begin :: proc "contextless" (once: ^Once) -> bool {
+	if once == nil do return false
+	state := once.state.load(.Acquire)
+	if state == .Done do return false
+	if state == .Uninitialized {
+		previous, claimed := once.state.compare_exchange(.Uninitialized, .Running, .Acquire, .Acquire)
+		if claimed do return true
+		state = previous
+	}
+	for state != .Done {
+		if state == .Running {
+			previous, swapped := once.state.compare_exchange(.Running, .Contended, .Acquire, .Acquire)
+			if !swapped {
+				state = previous
+				continue
+			}
+		}
+		futex_wait((^Futex)(rawptr(&once.state)), u32(Once_State.Contended))
+		state = once.state.load(.Acquire)
+	}
+	return false
+}
+
+// Publishes completion of once with release ordering and wakes any parked waiters.
+once_complete :: proc "contextless" (once: ^Once) {
+	if once == nil do return
+	// Capture the wake address before storing `.Done` so we never dereference once after waking.
+	wake_pointer := (^Futex)(rawptr(&once.state))
+	previous := once.state.exchange(.Done, .Release)
+	if previous == .Contended {
+		futex_broadcast(wake_pointer)
+	}
+}
+
+// Reports whether once has completed initialization.
+once_is_done :: proc "contextless" (once: ^Once) -> bool {
+	if once == nil do return false
+	return once.state.load(.Acquire) == .Done
+}
+
+// Runs initializer exactly once across concurrent callers sharing once.
+once_do :: proc(once: ^Once, initializer: proc()) {
+	if once == nil || initializer == nil do return
+	if once_begin(once) {
+		defer once_complete(once)
+		initializer()
+	}
+}
+
+// ============================================================================
+// Wait_Group
+// ============================================================================
+
+// Counter barrier that waits until a dynamic set of tasks finishes.
+// Waiting threads park on `Futex` on OS targets instead of busy-spinning.
+// The zero value has count 0 and is ready for immediate use.
+Wait_Group :: struct {
+	state: Atomic(u64), // high 32 bits: signed i32 counter; low 32 bits: u32 parked waiters
+	epoch: Futex,       // incremented when counter transitions to <= 0 while waiters > 0
+}
+
+// Adds delta to group's active task count and wakes parked waiters when count reaches zero or less.
+wait_group_add :: proc "contextless" (group: ^Wait_Group, delta: int) {
+	if group == nil || delta == 0 do return
+	delta_i32 := i32(delta)
+	delta_bits := u64(u32(delta_i32)) << 32
+	previous := group.state.add(delta_bits, .Acq_Rel)
+	old_count := i32(previous >> 32)
+	new_count := old_count + delta_i32
+	waiters := u32(previous)
+	if old_count > 0 && new_count <= 0 && waiters > 0 {
+		// Capture the wake address before advancing epoch so we never dereference group after waking.
+		wake_pointer := &group.epoch
+		_ = group.epoch.add(1, .Release)
+		futex_broadcast(wake_pointer)
+	}
+}
+
+// Decrements group's active task count by one and wakes parked waiters on completion.
+wait_group_done :: proc "contextless" (group: ^Wait_Group) {
+	wait_group_add(group, -1)
+}
+
+// Returns the current active task count of group.
+wait_group_count :: proc "contextless" (group: ^Wait_Group) -> int {
+	if group == nil do return 0
+	return int(i32(group.state.load(.Acquire) >> 32))
+}
+
+// Blocks via `futex_wait` until group's active task count reaches zero or less.
+wait_group_wait :: proc "contextless" (group: ^Wait_Group) {
+	if group == nil do return
+	for {
+		observed_epoch := group.epoch.load(.Acquire)
+		current_state := group.state.load(.Acquire)
+		if i32(current_state >> 32) <= 0 do return
+		_, registered := group.state.compare_exchange(current_state, current_state + 1, .Acq_Rel, .Relaxed)
+		if !registered do continue
+		futex_wait(&group.epoch, observed_epoch)
+		_ = group.state.sub(1, .Acq_Rel)
+	}
+}
+
+// ============================================================================
+// Seq_Lock
+// ============================================================================
+
+// Optimistic sequence lock for lock-free concurrent readers and serialized writers.
+// Even sequence numbers indicate consistent state; odd values indicate an active write.
+// The zero value is consistent (sequence 0) and ready for immediate use.
+Seq_Lock :: struct {
+	sequence: Atomic(u64),
+}
+
+// Enters a write critical section, serializing concurrent writers and marking the
+// sequence odd before protected fields are modified.
+seq_lock_write_begin :: proc "contextless" (lock: ^Seq_Lock) {
+	if lock == nil do return
+	for {
+		current := lock.sequence.load(.Relaxed)
+		if (current & 1) != 0 {
+			intrinsics.cpu_relax()
+			continue
+		}
+		_, acquired := lock.sequence.compare_exchange(current, current + 1, .Acquire, .Relaxed)
+		if acquired {
+			// Ensure readers observe the odd sequence before any payload store.
+			intrinsics.atomic_thread_fence(.Release)
+			return
+		}
+	}
+}
+
+// Exits a write critical section, publishing all payload stores and advancing
+// the sequence to the next even number.
+seq_lock_write_end :: proc "contextless" (lock: ^Seq_Lock) {
+	if lock == nil do return
+	current := lock.sequence.load(.Relaxed)
+	lock.sequence.store(current + 1, .Release)
+}
+
+// Waits for a consistent (even) sequence number and returns it to begin an
+// optimistic read section.
+seq_lock_read_begin :: proc "contextless" (lock: ^Seq_Lock) -> u64 {
+	if lock == nil do return 0
+	for {
+		seq := lock.sequence.load(.Acquire)
+		if (seq & 1) == 0 do return seq
+		intrinsics.cpu_relax()
+	}
+}
+
+// Validates an optimistic read that started at start_sequence.
+// Returns true if a writer started or completed concurrently and the reader must retry.
+seq_lock_read_retry :: proc "contextless" (lock: ^Seq_Lock, start_sequence: u64) -> bool {
+	if lock == nil do return false
+	// Prevent payload loads from reordering past the closing sequence check.
+	intrinsics.atomic_thread_fence(.Acquire)
+	return lock.sequence.load(.Relaxed) != start_sequence
+}
+
+// ============================================================================
+// Spsc_Ring
+// ============================================================================
+
+// Wait-free bounded single-producer single-consumer ring buffer backed by a
+// caller-owned power-of-two slice. Uses acquire/release monotonic 64-bit indices
+// separated by cache-line padding to avoid false sharing.
+// The zero value has capacity 0, is empty and full, and rejects pushes/pops cleanly.
+Spsc_Ring :: struct($Element: typeid) {
+	buffer:    []Element,
+	mask:      u64,
+	head:      Atomic(u64),
+	_pad_head: [56]u8,
+	tail:      Atomic(u64),
+}
+
+// Creates an empty `Spsc_Ring` over storage.
+// Returns false when len(storage) is zero or not a power of two.
+spsc_make :: proc "contextless" (storage: []$Element) -> (ring: Spsc_Ring(Element), ok: bool) {
+	length := len(storage)
+	if length <= 0 || (length & (length - 1)) != 0 {
+		return Spsc_Ring(Element){}, false
+	}
+	return Spsc_Ring(Element){
+		buffer = storage,
+		mask   = u64(length - 1),
+	}, true
+}
+
+// Attempts to push value into ring from the producer side.
+// Returns false when ring is nil, uninitialized, or full.
+spsc_try_push :: proc "contextless" (ring: ^Spsc_Ring($Element), value: Element) -> bool {
+	if ring == nil || len(ring.buffer) == 0 do return false
+	capacity := u64(len(ring.buffer))
+	tail := ring.tail.load(.Relaxed)
+	head := ring.head.load(.Acquire)
+	if tail - head >= capacity do return false
+	ring.buffer[int(tail & ring.mask)] = value
+	ring.tail.store(tail + 1, .Release)
+	return true
+}
+
+// Attempts to pop the oldest element from ring on the consumer side.
+// Returns `(zero, false)` when ring is nil, uninitialized, or empty.
+spsc_try_pop :: proc "contextless" (ring: ^Spsc_Ring($Element)) -> (value: Element, ok: bool) {
+	zero: Element
+	if ring == nil || len(ring.buffer) == 0 do return zero, false
+	head := ring.head.load(.Relaxed)
+	tail := ring.tail.load(.Acquire)
+	if head == tail do return zero, false
+	value = ring.buffer[int(head & ring.mask)]
+	ring.head.store(head + 1, .Release)
+	return value, true
+}
+
+// Returns the approximate number of elements currently buffered in ring.
+spsc_count :: proc "contextless" (ring: ^Spsc_Ring($Element)) -> int {
+	if ring == nil || len(ring.buffer) == 0 do return 0
+	head := ring.head.load(.Acquire)
+	tail := ring.tail.load(.Acquire)
+	diff := tail - head
+	capacity := u64(len(ring.buffer))
+	if diff > capacity do return int(capacity)
+	return int(diff)
+}
+
+// Returns the fixed power-of-two capacity of ring.
+spsc_capacity :: proc "contextless" (ring: ^Spsc_Ring($Element)) -> int {
+	if ring == nil do return 0
+	return len(ring.buffer)
+}
+
+// Reports whether ring currently holds zero elements.
+spsc_is_empty :: proc "contextless" (ring: ^Spsc_Ring($Element)) -> bool {
+	if ring == nil || len(ring.buffer) == 0 do return true
+	return ring.head.load(.Acquire) == ring.tail.load(.Acquire)
+}
+
+// Reports whether ring is currently full (or has capacity 0).
+spsc_is_full :: proc "contextless" (ring: ^Spsc_Ring($Element)) -> bool {
+	if ring == nil || len(ring.buffer) == 0 do return true
+	head := ring.head.load(.Acquire)
+	tail := ring.tail.load(.Acquire)
+	return tail - head >= u64(len(ring.buffer))
+}
+
+// ============================================================================
+// RW_Mutex (Writer-Preferring Reader/Writer Lock Built Over Mutex and Cond)
+// ============================================================================
+
+// Reader/writer mutual exclusion lock built over `Mutex` and `Cond`.
+// Allows concurrent shared readers or one exclusive writer, giving waiting
+// writers priority over newly arriving readers to prevent writer starvation.
+// The zero value is unlocked and ready for immediate use on all targets.
+RW_Mutex :: struct {
+	mutex:           Mutex,
+	condition:       Cond,
+	readers:         int,
+	writer:          bool,
+	writers_waiting: int,
+	readers_waiting: int,
+}
+
+// Acquires lock exclusively for writing, blocking until active readers and writers finish.
+rw_mutex_lock :: proc "contextless" (lock: ^RW_Mutex) {
+	if lock == nil do return
+	mutex_lock(&lock.mutex)
+	lock.writers_waiting += 1
+	for lock.writer || lock.readers > 0 {
+		cond_wait(&lock.condition, &lock.mutex)
+	}
+	lock.writers_waiting -= 1
+	lock.writer = true
+	mutex_unlock(&lock.mutex)
+}
+
+// Attempts to acquire lock exclusively for writing without blocking, returning true on success.
+rw_mutex_try_lock :: proc "contextless" (lock: ^RW_Mutex) -> bool {
+	if lock == nil do return false
+	mutex_lock(&lock.mutex)
+	acquired := false
+	if !lock.writer && lock.readers == 0 {
+		lock.writer = true
+		acquired = true
+	}
+	mutex_unlock(&lock.mutex)
+	return acquired
+}
+
+// Releases an exclusive write lock and wakes waiting writers or readers.
+rw_mutex_unlock :: proc "contextless" (lock: ^RW_Mutex) {
+	if lock == nil do return
+	mutex_lock(&lock.mutex)
+	lock.writer = false
+	if lock.writers_waiting > 0 || lock.readers_waiting > 0 {
+		cond_broadcast(&lock.condition)
+	}
+	mutex_unlock(&lock.mutex)
+}
+
+// Acquires lock in shared read mode, blocking while a writer holds or waits for lock.
+rw_mutex_shared_lock :: proc "contextless" (lock: ^RW_Mutex) {
+	if lock == nil do return
+	mutex_lock(&lock.mutex)
+	if lock.writer || lock.writers_waiting > 0 {
+		lock.readers_waiting += 1
+		for lock.writer || lock.writers_waiting > 0 {
+			cond_wait(&lock.condition, &lock.mutex)
+		}
+		lock.readers_waiting -= 1
+	}
+	lock.readers += 1
+	mutex_unlock(&lock.mutex)
+}
+
+// Attempts to acquire lock in shared read mode without blocking, returning true on success.
+rw_mutex_try_shared_lock :: proc "contextless" (lock: ^RW_Mutex) -> bool {
+	if lock == nil do return false
+	mutex_lock(&lock.mutex)
+	acquired := false
+	if !lock.writer && lock.writers_waiting == 0 {
+		lock.readers += 1
+		acquired = true
+	}
+	mutex_unlock(&lock.mutex)
+	return acquired
+}
+
+// Releases one shared read lock and wakes waiting writers when the last reader leaves.
+rw_mutex_shared_unlock :: proc "contextless" (lock: ^RW_Mutex) {
+	if lock == nil do return
+	mutex_lock(&lock.mutex)
+	if lock.readers > 0 {
+		lock.readers -= 1
+		if lock.readers == 0 && lock.writers_waiting > 0 {
+			// Broadcast so a waiting writer is guaranteed to wake even when readers share condition.
+			cond_broadcast(&lock.condition)
+		}
+	}
+	mutex_unlock(&lock.mutex)
+}
+
+// ============================================================================
+// Unified Lock Overload Groups and Scoped Guards
+// ============================================================================
+
+// Acquires an exclusive lock on `^Mutex`, `^RW_Mutex`, `^Spin_Lock`, or `^Ticket_Lock`.
+lock :: proc{
+	mutex_lock,
+	rw_mutex_lock,
+	spin_lock_acquire,
+	ticket_lock_acquire,
+}
+
+// Releases an exclusive lock on `^Mutex`, `^RW_Mutex`, `^Spin_Lock`, or `^Ticket_Lock`.
+unlock :: proc{
+	mutex_unlock,
+	rw_mutex_unlock,
+	spin_lock_release,
+	ticket_lock_release,
+}
+
+// Attempts to acquire an exclusive lock without blocking on `^Mutex`, `^RW_Mutex`, `^Spin_Lock`, or `^Ticket_Lock`.
+try_lock :: proc{
+	mutex_try_lock,
+	rw_mutex_try_lock,
+	spin_lock_try_acquire,
+	ticket_lock_try_acquire,
+}
+
+// Acquires a shared read lock on `^RW_Mutex`.
+read_lock :: proc{
+	rw_mutex_shared_lock,
+}
+
+// Attempts to acquire a shared read lock on `^RW_Mutex` without blocking.
+try_read_lock :: proc{
+	rw_mutex_try_shared_lock,
+}
+
+// Releases a shared read lock on `^RW_Mutex`.
+read_unlock :: proc{
+	rw_mutex_shared_unlock,
+}
+
+// Acquires target exclusively and defers `unlock(target)` to the end of the caller's enclosing block.
+// Supports `^Mutex`, `^RW_Mutex`, `^Spin_Lock`, and `^Ticket_Lock`.
+lock_scope :: proc(target: ^$Lock) #expand {
+	lock(target)
+	defer unlock(target)
+}
+
+// Acquires target exclusively, defers `unlock(target)` to the end of the enclosing scope, and returns true.
+// Supports `if sync.guard(&target) { ... }` for `^Mutex`, `^RW_Mutex`, `^Spin_Lock`, and `^Ticket_Lock`.
+guard :: proc(target: ^$Lock) -> bool #expand {
+	lock(target)
+	defer unlock(target)
+	return true
+}
+
+// Acquires target in shared read mode and defers `read_unlock(target)` to the end of the caller's enclosing block.
+read_lock_scope :: proc(target: ^RW_Mutex) #expand {
+	rw_mutex_shared_lock(target)
+	defer rw_mutex_shared_unlock(target)
+}
+
+// Acquires target in shared read mode, defers `read_unlock(target)` to the end of the enclosing scope, and returns true.
+// Supports `if sync.read_guard(&rw) { ... }`.
+read_guard :: proc(target: ^RW_Mutex) -> bool #expand {
+	rw_mutex_shared_lock(target)
+	defer rw_mutex_shared_unlock(target)
+	return true
+}

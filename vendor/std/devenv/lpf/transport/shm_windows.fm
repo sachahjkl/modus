@@ -1,0 +1,112 @@
+#+build windows
+#module transport
+
+// Windows shared-memory transport using inheritable pagefile-backed section handles
+// (CreateFileMappingW + MapViewOfFile) and bounded doorbell wait for LPF v1.0.
+
+#import "std:sys/windows"
+
+Shm_Mapping :: struct {
+	buf:    []u8,
+	fd:     i32,
+	handle: windows.HANDLE,
+}
+
+shm_create :: proc(size: u64) -> (m: Shm_Mapping, ok: bool) {
+	if size == 0 do return Shm_Mapping{fd = -1}, false
+
+	// Inheritable anonymous pagefile-backed mapping so the child provider can map
+	// the handle passed via --descriptor while the parent closes its own handle copy.
+	sa := windows.SECURITY_ATTRIBUTES{
+		nLength              = windows.DWORD(size_of(windows.SECURITY_ATTRIBUTES)),
+		lpSecurityDescriptor = nil,
+		bInheritHandle       = windows.TRUE,
+	}
+	h := windows.CreateFileMappingW(
+		windows.INVALID_HANDLE_VALUE,
+		&sa,
+		windows.PAGE_READWRITE,
+		windows.DWORD(size >> 32),
+		windows.DWORD(size & 0xFFFF_FFFF),
+		nil,
+	)
+	if h == nil || h == windows.INVALID_HANDLE_VALUE {
+		return Shm_Mapping{fd = -1}, false
+	}
+
+	view := windows.MapViewOfFile(h, windows.FILE_MAP_ALL_ACCESS, 0, 0, windows.SIZE_T(size))
+	if view == nil {
+		_ = windows.CloseHandle(h)
+		return Shm_Mapping{fd = -1}, false
+	}
+
+	ptr := ([^]u8)(view)
+	return Shm_Mapping{
+		buf    = ptr[:size],
+		fd     = i32(uintptr(h)),
+		handle = h,
+	}, true
+}
+
+shm_attach_fd :: proc(fd: i32, size: u64) -> (m: Shm_Mapping, ok: bool) {
+	if fd < 0 || size == 0 do return Shm_Mapping{fd = -1}, false
+
+	h := windows.HANDLE(uintptr(u32(fd)))
+	if h == nil || h == windows.INVALID_HANDLE_VALUE {
+		return Shm_Mapping{fd = -1}, false
+	}
+
+	view := windows.MapViewOfFile(h, windows.FILE_MAP_ALL_ACCESS, 0, 0, windows.SIZE_T(size))
+	if view == nil {
+		return Shm_Mapping{fd = -1}, false
+	}
+
+	ptr := ([^]u8)(view)
+	return Shm_Mapping{
+		buf    = ptr[:size],
+		fd     = fd,
+		handle = h,
+	}, true
+}
+
+shm_close_fd :: proc(m: ^Shm_Mapping) {
+	if m == nil do return
+	if m.handle != nil && m.handle != windows.INVALID_HANDLE_VALUE {
+		_ = windows.CloseHandle(m.handle)
+		m.handle = nil
+	}
+	m.fd = -1
+}
+
+shm_destroy :: proc(m: ^Shm_Mapping) {
+	if m == nil do return
+	if len(m.buf) > 0 {
+		_ = windows.UnmapViewOfFile(windows.LPCVOID(raw_data(m.buf)))
+		m.buf = nil
+	}
+	shm_close_fd(m)
+}
+
+doorbell_wake :: proc "contextless" (word: ^Atomic(u32)) {
+	_ = word
+}
+
+doorbell_wait :: proc "contextless" (word: ^Atomic(u32), expected: u32, timeout_ms: i64) -> bool {
+	if word == nil do return false
+	if word.load(.Acquire) != expected do return true
+	if timeout_ms == 0 do return false
+	limit := timeout_ms
+	if limit < 0 do limit = 10
+	if limit > 10 do limit = 10
+	for elapsed := i64(0); elapsed < limit; elapsed += 1 {
+		windows.Sleep(1)
+		if word.load(.Acquire) != expected do return true
+	}
+	return word.load(.Acquire) != expected
+}
+
+set_parent_death_signal :: proc "contextless" () {}
+
+current_pid :: proc "contextless" () -> u32 {
+	return u32(windows.GetCurrentProcessId())
+}

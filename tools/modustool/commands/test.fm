@@ -62,6 +62,7 @@ is_ident_byte :: proc "contextless" (b: u8) -> bool {
 detect_test_entry :: proc "contextless" (source: string) -> (mode: Test_Mode, entry_proc: string) {
 	bytes := transmute([]u8)source
 	prev_private := false
+	has_test_attr := false
 	pos := 0
 	for pos < len(bytes) {
 		line_start := pos
@@ -79,6 +80,11 @@ detect_test_entry :: proc "contextless" (source: string) -> (mode: Test_Mode, en
 		trimmed := strings.trim_space(line)
 		if strings.has_prefix(trimmed, "// run:") {
 			return .Formula_Test, ""
+		}
+		if trimmed == "@(test)" {
+			has_test_attr = true
+			prev_private = false
+			continue
 		}
 		if strings.has_prefix(trimmed, "@(private") {
 			prev_private = true
@@ -101,6 +107,9 @@ detect_test_entry :: proc "contextless" (source: string) -> (mode: Test_Mode, en
 				}
 			}
 		}
+	}
+	if has_test_attr {
+		return .Formula_Test, ""
 	}
 	return .Invalid, ""
 }
@@ -319,17 +328,10 @@ run_runtime_asm_test :: proc(
 
 	// 1. Compile Formula test suite to ET_REL object `test.o` with C-ABI `main`.
 	fcmd := collections.array_make(string, 0, memory.arena_allocator(worker_arena))
-	if len(tc.formula_library) > 0 {
-		lb := strings.builder_make(0, memory.arena_allocator(worker_arena))
-		_ = sb_append_str(&lb, "std=")
-		_ = sb_append_str(&lb, tc.formula_library)
-		_ = collections.append(&fcmd, "--collection")
-		_ = collections.append(&fcmd, strings.to_string(&lb))
-	}
-	_ = collections.append(&fcmd, "--out")
-	_ = collections.append(&fcmd, work_dir)
 	_ = collections.append(&fcmd, "build")
 	_ = collections.append(&fcmd, build_fm)
+	_ = collections.append(&fcmd, "--out")
+	_ = collections.append(&fcmd, work_dir)
 	fres, fran := run_capture(worker_arena, tc.formula_bin, collections.to_slice(&fcmd))
 	if !fran || fres.exit_code != 0 {
 		res.passed = false
@@ -439,33 +441,31 @@ run_one_test_worker :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ct
 	}
 
 	cmd := collections.array_make(string, 0, memory.arena_allocator(worker_arena))
-	if len(ctx.tc.formula_library) > 0 {
-		b := strings.builder_make(0, memory.arena_allocator(worker_arena))
-		_ = sb_append_str(&b, "std=")
-		_ = sb_append_str(&b, ctx.tc.formula_library)
-		_ = collections.append(&cmd, "--collection")
-		_ = collections.append(&cmd, strings.to_string(&b))
-	}
 
 	if tc_case.mode == .Formula_Test {
 		_ = collections.append(&cmd, "test")
 		_ = collections.append(&cmd, tc_case.file_path)
 	} else {
-		_ = collections.append(&cmd, "--collection")
-		_ = collections.append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
-		_ = collections.append(&cmd, "--collection")
-		_ = collections.append(&cmd, "driver=" + WORK_SRC_VIEW + "/library/driver")
-		_ = collections.append(&cmd, "--collection")
-		_ = collections.append(&cmd, "internal=" + WORK_SRC_VIEW + "/library/internal")
-		_ = collections.append(&cmd, "--collection")
-		_ = collections.append(&cmd, "lex=" + WORK_SRC_VIEW + "/library/lex")
-		_ = collections.append(&cmd, "--collection")
-		_ = collections.append(&cmd, "modulus=" + WORK_SRC_VIEW + "/modulus")
-		_ = collections.append(&cmd, "--define")
-		_ = collections.append(&cmd, "TARGET_OS=Linux")
 		_ = collections.append(&cmd, "run")
-		_ = collections.append(&cmd, tc_case.dir_path)
-		_ = collections.append(&cmd, tc_case.entry_proc)
+		if tc_case.domain == .Tool {
+			_ = collections.append(&cmd, tc_case.file_path)
+			_ = collections.append(&cmd, tc_case.entry_proc)
+		} else {
+			_ = collections.append(&cmd, tc_case.dir_path)
+			_ = collections.append(&cmd, tc_case.entry_proc)
+			_ = collections.append(&cmd, "--collection")
+			_ = collections.append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
+			_ = collections.append(&cmd, "--collection")
+			_ = collections.append(&cmd, "driver=" + WORK_SRC_VIEW + "/library/driver")
+			_ = collections.append(&cmd, "--collection")
+			_ = collections.append(&cmd, "internal=" + WORK_SRC_VIEW + "/library/internal")
+			_ = collections.append(&cmd, "--collection")
+			_ = collections.append(&cmd, "lex=" + WORK_SRC_VIEW + "/library/lex")
+			_ = collections.append(&cmd, "--collection")
+			_ = collections.append(&cmd, "modulus=" + WORK_SRC_VIEW + "/modulus")
+			_ = collections.append(&cmd, "--define")
+			_ = collections.append(&cmd, "TARGET_OS=Linux")
+		}
 	}
 
 	proc_res, ran := run_capture(worker_arena, ctx.tc.formula_bin, collections.to_slice(&cmd))

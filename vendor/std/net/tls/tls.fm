@@ -1,0 +1,2698 @@
+#module tls
+
+// Pure-Formula freestanding TLS 1.3 (RFC 8446) record layer, key schedule,
+// minimal DER and X.509 certificate parser and self-signed Ed25519 generator,
+// and explicit `Client_State` and `Server_State` handshake state machines.
+// Supports `Cipher_Suite.Tls_Aes_128_Gcm_Sha256` and
+// `Cipher_Suite.Tls_Chacha20_Poly1305_Sha256` with X25519 key exchange and
+// Ed25519 authentication. Core protocol files import zero OS modules and run
+// identically in `#run`, Linux, Windows, UEFI, and Modus; `Tls_Stream` adds a
+// thin `std:net/socket` transport wrapper.
+//
+// ```formula
+// #module example
+//
+// #import "std:net/tls"
+//
+// main :: proc() -> int {
+// 	assert(tls.alert_description_name(.Close_Notify) == "close_notify")
+// 	assert(tls.Protocol_Version.Tls_1_3 == tls.Protocol_Version(0x0304))
+// 	assert(tls.Cipher_Suite.Tls_Aes_128_Gcm_Sha256 == tls.Cipher_Suite(0x1301))
+// 	assert(tls.Cipher_Suite.Tls_Chacha20_Poly1305_Sha256 == tls.Cipher_Suite(0x1303))
+// 	return 0
+// }
+// ```
+
+byte_codec :: #import "std:bytes"
+#import "std:crypto"
+#import "std:crypto/aes"
+#import "std:crypto/chacha20poly1305"
+#import "std:crypto/ed25519"
+#import "std:crypto/hkdf"
+#import "std:crypto/hmac"
+#import "std:crypto/p256"
+#import "std:crypto/p384"
+#import "std:crypto/rsa"
+#import "std:crypto/sha256"
+#import "std:crypto/sha512"
+#import "std:crypto/x25519"
+#import "std:memory"
+#import "std:net/address"
+
+// Size in bytes of the 5-byte TLS record header.
+RECORD_HEADER_SIZE :: 5
+
+// Maximum unencrypted record payload length per RFC 8446 Section 5.1 (16 KiB).
+MAX_PLAINTEXT_SIZE :: 16384
+
+// Maximum encrypted record payload length per RFC 8446 Section 5.2 (16 KiB + 256).
+MAX_CIPHERTEXT_SIZE :: 16384 + 256
+
+// Size in bytes of the AEAD authentication tag used by TLS 1.3 cipher suites.
+AUTH_TAG_SIZE :: 16
+
+// Recommended temporary handshake reassembly buffer size in bytes (64 KiB, holds full public certificate chains).
+HANDSHAKE_BUFFER_CAPACITY :: 65536
+
+// Compact inline reassembly buffer kept inside `Client_State` when no external handshake buffer is attached.
+CLIENT_INLINE_HANDSHAKE_CAPACITY :: 2048
+
+// Internal server handshake reassembly buffer capacity in bytes.
+SERVER_HANDSHAKE_BUFFER_CAPACITY :: 4096
+
+// Maximum DER certificate size held inside `Server_State`.
+MAX_CERTIFICATE_SIZE :: 2048
+
+// ============================================================================
+// Complete IANA / RFC 8446 Protocol Enumerations
+// ============================================================================
+
+// Complete TLS protocol version numbers (SSL 3.0 through TLS 1.3).
+Protocol_Version :: enum u16 {
+	Ssl_3_0 = 0x0300,
+	Tls_1_0 = 0x0301,
+	Tls_1_1 = 0x0302,
+	Tls_1_2 = 0x0303,
+	Tls_1_3 = 0x0304,
+}
+
+// Complete IANA TLS record layer content types (RFC 8446 Section 5.1).
+Content_Type :: enum u8 {
+	Invalid            = 0,
+	Change_Cipher_Spec = 20,
+	Alert              = 21,
+	Handshake          = 22,
+	Application_Data   = 23,
+	Heartbeat          = 24,
+}
+
+// Complete TLS alert severity levels (RFC 8446 Section 6).
+Alert_Level :: enum u8 {
+	Warning = 1,
+	Fatal   = 2,
+}
+
+// Complete standard IANA TLS alert descriptions (RFC 8446 Section 6.2).
+Alert_Description :: enum u8 {
+	Close_Notify                  = 0,
+	Unexpected_Message            = 10,
+	Bad_Record_Mac                = 20,
+	Decryption_Failed             = 21,
+	Record_Overflow               = 22,
+	Decompression_Failure         = 30,
+	Handshake_Failure             = 40,
+	No_Certificate                = 41,
+	Bad_Certificate               = 42,
+	Unsupported_Certificate       = 43,
+	Certificate_Revoked           = 44,
+	Certificate_Expired           = 45,
+	Certificate_Unknown           = 46,
+	Illegal_Parameter             = 47,
+	Unknown_Ca                    = 48,
+	Access_Denied                 = 49,
+	Decode_Error                  = 50,
+	Decrypt_Error                 = 51,
+	Export_Restriction            = 60,
+	Protocol_Version              = 70,
+	Insufficient_Security         = 71,
+	Internal_Error                = 80,
+	Inappropriate_Fallback        = 86,
+	User_Canceled                 = 90,
+	No_Renegotiation              = 100,
+	Missing_Extension             = 109,
+	Unsupported_Extension         = 110,
+	Certificate_Unobtainable      = 111,
+	Unrecognized_Name             = 112,
+	Bad_Certificate_Status_Response = 113,
+	Bad_Certificate_Hash_Value    = 114,
+	Unknown_Psk_Identity          = 115,
+	Certificate_Required          = 116,
+	No_Application_Protocol       = 120,
+}
+
+// Returns the canonical RFC 8446 snake_case name for an `Alert_Description`.
+alert_description_name :: proc "contextless" (description: Alert_Description) -> string {
+	switch description {
+	case .Close_Notify:                    return "close_notify"
+	case .Unexpected_Message:              return "unexpected_message"
+	case .Bad_Record_Mac:                  return "bad_record_mac"
+	case .Decryption_Failed:               return "decryption_failed"
+	case .Record_Overflow:                 return "record_overflow"
+	case .Decompression_Failure:           return "decompression_failure"
+	case .Handshake_Failure:               return "handshake_failure"
+	case .No_Certificate:                  return "no_certificate"
+	case .Bad_Certificate:                 return "bad_certificate"
+	case .Unsupported_Certificate:         return "unsupported_certificate"
+	case .Certificate_Revoked:             return "certificate_revoked"
+	case .Certificate_Expired:             return "certificate_expired"
+	case .Certificate_Unknown:             return "certificate_unknown"
+	case .Illegal_Parameter:               return "illegal_parameter"
+	case .Unknown_Ca:                      return "unknown_ca"
+	case .Access_Denied:                   return "access_denied"
+	case .Decode_Error:                    return "decode_error"
+	case .Decrypt_Error:                   return "decrypt_error"
+	case .Export_Restriction:              return "export_restriction"
+	case .Protocol_Version:                return "protocol_version"
+	case .Insufficient_Security:           return "insufficient_security"
+	case .Internal_Error:                  return "internal_error"
+	case .Inappropriate_Fallback:          return "inappropriate_fallback"
+	case .User_Canceled:                   return "user_canceled"
+	case .No_Renegotiation:                return "no_renegotiation"
+	case .Missing_Extension:               return "missing_extension"
+	case .Unsupported_Extension:           return "unsupported_extension"
+	case .Certificate_Unobtainable:        return "certificate_unobtainable"
+	case .Unrecognized_Name:               return "unrecognized_name"
+	case .Bad_Certificate_Status_Response: return "bad_certificate_status_response"
+	case .Bad_Certificate_Hash_Value:      return "bad_certificate_hash_value"
+	case .Unknown_Psk_Identity:            return "unknown_psk_identity"
+	case .Certificate_Required:            return "certificate_required"
+	case .No_Application_Protocol:         return "no_application_protocol"
+	}
+	return "unknown_alert"
+}
+
+// Complete RFC 8446 and IANA handshake message types.
+Handshake_Type :: enum u8 {
+	Hello_Request        = 0,
+	Client_Hello         = 1,
+	Server_Hello         = 2,
+	Hello_Verify_Request = 3,
+	New_Session_Ticket   = 4,
+	End_Of_Early_Data    = 5,
+	Hello_Retry_Request  = 6,
+	Encrypted_Extensions = 8,
+	Certificate          = 11,
+	Server_Key_Exchange  = 12,
+	Certificate_Request  = 13,
+	Server_Hello_Done    = 14,
+	Certificate_Verify   = 15,
+	Client_Key_Exchange  = 16,
+	Finished             = 20,
+	Certificate_Url      = 21,
+	Certificate_Status   = 22,
+	Supplemental_Data    = 23,
+	Key_Update           = 24,
+	Message_Hash         = 254,
+}
+
+// Supported RFC 8446 TLS 1.3 and RFC 5246/5288/7905 TLS 1.2 AEAD cipher suites.
+Cipher_Suite :: enum u16 {
+	Tls_Aes_128_Gcm_Sha256                       = 0x1301,
+	Tls_Aes_256_Gcm_Sha384                       = 0x1302,
+	Tls_Chacha20_Poly1305_Sha256                 = 0x1303,
+	Tls_Aes_128_Ccm_Sha256                       = 0x1304,
+	Tls_Aes_128_Ccm_8_Sha256                     = 0x1305,
+	Tls_Ecdhe_Ecdsa_With_Aes_128_Gcm_Sha256      = 0xC02B,
+	Tls_Ecdhe_Ecdsa_With_Aes_256_Gcm_Sha384      = 0xC02C,
+	Tls_Ecdhe_Rsa_With_Aes_128_Gcm_Sha256        = 0xC02F,
+	Tls_Ecdhe_Rsa_With_Aes_256_Gcm_Sha384        = 0xC030,
+	Tls_Ecdhe_Rsa_With_Chacha20_Poly1305_Sha256  = 0xCCA8,
+	Tls_Ecdhe_Ecdsa_With_Chacha20_Poly1305_Sha256 = 0xCCA9,
+}
+
+// Complete standard IANA named key exchange groups (ECDHE, FFDHE, and hybrid PQ).
+Named_Group :: enum u16 {
+	Secp256r1         = 0x0017,
+	Secp384r1         = 0x0018,
+	Secp521r1         = 0x0019,
+	X25519            = 0x001D,
+	X448              = 0x001E,
+	Ffdhe2048         = 0x0100,
+	Ffdhe3072         = 0x0101,
+	Ffdhe4096         = 0x0102,
+	Ffdhe6144         = 0x0103,
+	Ffdhe8192         = 0x0104,
+	X25519_Ml_Kem_768 = 0x11EC,
+}
+
+// Complete RFC 8446 Section 4.2.3 signature schemes.
+Signature_Scheme :: enum u16 {
+	// Legacy SHA-1
+	Rsa_Pkcs1_Sha1        = 0x0201,
+	Ecdsa_Sha1            = 0x0203,
+
+	// RSASSA-PKCS1-v1_5
+	Rsa_Pkcs1_Sha256      = 0x0401,
+	Rsa_Pkcs1_Sha384      = 0x0501,
+	Rsa_Pkcs1_Sha512      = 0x0601,
+
+	// ECDSA
+	Ecdsa_Secp256r1_Sha256 = 0x0403,
+	Ecdsa_Secp384r1_Sha384 = 0x0503,
+	Ecdsa_Secp521r1_Sha512 = 0x0603,
+
+	// RSASSA-PSS with public key OID rsaEncryption
+	Rsa_Pss_Rsae_Sha256   = 0x0804,
+	Rsa_Pss_Rsae_Sha384   = 0x0805,
+	Rsa_Pss_Rsae_Sha512   = 0x0806,
+
+	// EdDSA
+	Ed25519               = 0x0807,
+	Ed448                 = 0x0808,
+
+	// RSASSA-PSS with public key OID RSASSA-PSS
+	Rsa_Pss_Pss_Sha256    = 0x0809,
+	Rsa_Pss_Pss_Sha384    = 0x080A,
+	Rsa_Pss_Pss_Sha512    = 0x080B,
+}
+
+// Complete RFC 8446 Section 4.2 TLS extension types.
+Extension_Type :: enum u16 {
+	Server_Name                            = 0,
+	Max_Fragment_Length                    = 1,
+	Status_Request                         = 5,
+	Supported_Groups                       = 10,
+	Ec_Point_Formats                       = 11,
+	Signature_Algorithms                   = 13,
+	Use_Srtp                               = 14,
+	Heartbeat                              = 15,
+	Application_Layer_Protocol_Negotiation = 16,
+	Signed_Certificate_Timestamp           = 18,
+	Client_Certificate_Type                = 19,
+	Server_Certificate_Type                = 20,
+	Padding                                = 21,
+	Extended_Master_Secret                 = 23,
+	Pre_Shared_Key                         = 41,
+	Early_Data                             = 42,
+	Supported_Versions                     = 43,
+	Cookie                                 = 44,
+	Psk_Key_Exchange_Modes                 = 45,
+	Certificate_Authorities                = 47,
+	Oid_Filters                            = 48,
+	Post_Handshake_Auth                    = 49,
+	Signature_Algorithms_Cert              = 50,
+	Key_Share                              = 51,
+	Renegotiation_Info                     = 0xFF01,
+}
+
+// Closed error enumeration returned by all fallible procedures in `std:net/tls`.
+Tls_Error :: enum u8 {
+	None                      = 0,
+	Incomplete                = 1,
+	Buffer_Too_Small          = 2,
+	Invalid_Argument          = 3,
+	Invalid_Record            = 4,
+	Record_Overflow           = 5,
+	Unsupported_Version       = 6,
+	Unsupported_Cipher_Suite  = 7,
+	Unsupported_Group         = 8,
+	Unsupported_Signature     = 9,
+	Decode_Error              = 10,
+	Decrypt_Error             = 11,
+	Bad_Record_Mac            = 12,
+	Unexpected_Message        = 13,
+	Handshake_Failure         = 14,
+	Bad_Certificate           = 15,
+	Certificate_Verify_Failed = 16,
+	Finished_Verify_Failed    = 17,
+	Alert_Received            = 18,
+	Closed                    = 19,
+	Transport_Error           = 20,
+	Unknown_Ca                = 21,
+	Certificate_Expired       = 22,
+	Out_Of_Memory             = 23,
+	Unsupported_Platform      = 24,
+}
+
+// Explicit state machine phases for `Client_State` and `Server_State`.
+Handshake_Phase :: enum u8 {
+	Initial                   = 0,
+	Wait_Server_Hello         = 1,
+	Wait_Encrypted_Extensions = 2,
+	Wait_Certificate          = 3,
+	Wait_Certificate_Verify   = 4,
+	Wait_Server_Finished      = 5,
+	Wait_Client_Hello         = 6,
+	Wait_Client_Finished      = 7,
+	Connected                      = 8,
+	Closed                         = 9,
+	Failed                         = 10,
+	Wait_Server_Key_Exchange       = 11,
+	Wait_Server_Hello_Done         = 12,
+	Wait_Server_Change_Cipher_Spec = 13,
+}
+
+// ============================================================================
+// Private Big-Endian Helpers
+// ============================================================================
+
+@(private)
+read_u24_be :: proc "contextless" (bytes: []u8, offset: int) -> int {
+	return (int(bytes[offset]) << 16) | (int(bytes[offset + 1]) << 8) | int(bytes[offset + 2])
+}
+
+@(private)
+write_u24_be :: proc "contextless" (bytes: []u8, offset: int, value: int) {
+	bytes[offset] = u8((value >> 16) & 0xFF)
+	bytes[offset + 1] = u8((value >> 8) & 0xFF)
+	bytes[offset + 2] = u8(value & 0xFF)
+}
+
+@(private)
+cipher_suite_is_supported :: proc "contextless" (suite: Cipher_Suite) -> bool {
+	return suite == .Tls_Aes_128_Gcm_Sha256 || suite == .Tls_Aes_256_Gcm_Sha384 || suite == .Tls_Chacha20_Poly1305_Sha256
+}
+
+@(private)
+cipher_suite_uses_sha384 :: proc "contextless" (suite: Cipher_Suite) -> bool {
+	return suite == .Tls_Aes_256_Gcm_Sha384
+}
+
+@(private)
+cipher_suite_hash_length :: proc "contextless" (suite: Cipher_Suite) -> int {
+	return sha512.DIGEST_384_SIZE if cipher_suite_uses_sha384(suite) else sha256.DIGEST_SIZE
+}
+
+@(private)
+cipher_suite_key_length :: proc "contextless" (suite: Cipher_Suite) -> int {
+	if suite == .Tls_Aes_128_Gcm_Sha256 do return 16
+	if suite == .Tls_Aes_256_Gcm_Sha384 || suite == .Tls_Chacha20_Poly1305_Sha256 do return 32
+	return 0
+}
+
+// Hash-agile TLS 1.3 secret buffer (32 bytes for SHA-256 suites, 48 bytes for SHA-384 suites).
+@(private)
+Secret_Buf :: [48]u8
+
+// Dual SHA-256 / SHA-384 transcript hasher updated in lockstep until ServerHello selects the suite.
+@(private)
+Transcript_Hash :: struct {
+	sha256_state: sha256.State,
+	sha384_state: sha512.State,
+}
+
+@(private)
+transcript_init :: proc "contextless" () -> Transcript_Hash {
+	return Transcript_Hash{
+		sha256_state = sha256.init(),
+		sha384_state = sha512.init_384(),
+	}
+}
+
+@(private)
+transcript_update :: proc "contextless" (t: ^Transcript_Hash, data: []u8) {
+	sha256.update(&t.sha256_state, data)
+	sha512.update(&t.sha384_state, data)
+}
+
+@(private)
+transcript_finish_copy :: proc "contextless" (t: ^Transcript_Hash, use_sha384: bool) -> (out: Secret_Buf, length: int) {
+	if use_sha384 {
+		c := t.sha384_state
+		d := sha512.final_384(&c)
+		for i in 0 ..< 48 do out[i] = d[i]
+		return out, 48
+	}
+	c := t.sha256_state
+	d := sha256.final(&c)
+	for i in 0 ..< 32 do out[i] = d[i]
+	return out, 32
+}
+
+@(private)
+ks_hkdf_expand_label :: proc "contextless" (
+	output:       []u8,
+	secret:       []u8,
+	label:        string,
+	context_hash: []u8,
+	use_sha384:   bool,
+) -> bool {
+	if len(output) > 65535 || len(label) + 6 > 255 || len(context_hash) > 255 do return false
+	hkdf_label: [516]u8
+	cursor := 0
+	byte_codec.unchecked_put_u16_be(hkdf_label[cursor:], u16(len(output)))
+	cursor += 2
+	hkdf_label[cursor] = u8(6 + len(label))
+	cursor += 1
+	prefix := "tls13 "
+	for i in 0 ..< 6 do hkdf_label[cursor + i] = prefix[i]
+	cursor += 6
+	for i in 0 ..< len(label) do hkdf_label[cursor + i] = label[i]
+	cursor += len(label)
+	hkdf_label[cursor] = u8(len(context_hash))
+	cursor += 1
+	for i in 0 ..< len(context_hash) do hkdf_label[cursor + i] = context_hash[i]
+	cursor += len(context_hash)
+	if use_sha384 {
+		return hkdf.expand_384(output, secret, hkdf_label[:cursor])
+	}
+	return hkdf.expand(output, secret, hkdf_label[:cursor])
+}
+
+@(private)
+ks_derive_secret :: proc "contextless" (secret: Secret_Buf, label: string, transcript_hash: []u8, use_sha384: bool) -> Secret_Buf {
+	hlen := 48 if use_sha384 else 32
+	out: Secret_Buf
+	_ = ks_hkdf_expand_label(out[:hlen], secret[:hlen], label, transcript_hash, use_sha384)
+	return out
+}
+
+@(private)
+ks_early_secret :: proc "contextless" (use_sha384: bool) -> Secret_Buf {
+	out: Secret_Buf
+	zeros: Secret_Buf
+	if use_sha384 {
+		d := hkdf.extract_384(zeros[:48], zeros[:48])
+		for i in 0 ..< 48 do out[i] = d[i]
+		#secure d = {}
+	} else {
+		d := hkdf.extract(zeros[:32], zeros[:32])
+		for i in 0 ..< 32 do out[i] = d[i]
+		#secure d = {}
+	}
+	return out
+}
+
+@(private)
+ks_handshake_secret :: proc "contextless" (early: Secret_Buf, shared_secret: []u8, use_sha384: bool) -> Secret_Buf {
+	out: Secret_Buf
+	if use_sha384 {
+		empty_h := sha512.hash_384_string("")
+		derived := ks_derive_secret(early, "derived", empty_h[:], true)
+		defer { #secure derived = {} }
+		d := hkdf.extract_384(derived[:48], shared_secret)
+		for i in 0 ..< 48 do out[i] = d[i]
+		#secure d = {}
+	} else {
+		empty_h := sha256.hash_string("")
+		derived := ks_derive_secret(early, "derived", empty_h[:], false)
+		defer { #secure derived = {} }
+		d := hkdf.extract(derived[:32], shared_secret)
+		for i in 0 ..< 32 do out[i] = d[i]
+		#secure d = {}
+	}
+	return out
+}
+
+@(private)
+ks_master_secret :: proc "contextless" (hs: Secret_Buf, use_sha384: bool) -> Secret_Buf {
+	out: Secret_Buf
+	zeros: Secret_Buf
+	if use_sha384 {
+		empty_h := sha512.hash_384_string("")
+		derived := ks_derive_secret(hs, "derived", empty_h[:], true)
+		defer { #secure derived = {} }
+		d := hkdf.extract_384(derived[:48], zeros[:48])
+		for i in 0 ..< 48 do out[i] = d[i]
+		#secure d = {}
+	} else {
+		empty_h := sha256.hash_string("")
+		derived := ks_derive_secret(hs, "derived", empty_h[:], false)
+		defer { #secure derived = {} }
+		d := hkdf.extract(derived[:32], zeros[:32])
+		for i in 0 ..< 32 do out[i] = d[i]
+		#secure d = {}
+	}
+	return out
+}
+
+@(private)
+ks_derive_traffic_keys :: proc "contextless" (traffic_secret: Secret_Buf, suite: Cipher_Suite) -> Traffic_Keys {
+	use_sha384 := cipher_suite_uses_sha384(suite)
+	hlen := 48 if use_sha384 else 32
+	keys := Traffic_Keys{cipher_suite = suite, active = true}
+	key_len := cipher_suite_key_length(suite)
+	empty: [0]u8
+	if key_len > 0 {
+		_ = ks_hkdf_expand_label(keys.key[:key_len], traffic_secret[:hlen], "key", empty[:], use_sha384)
+		_ = ks_hkdf_expand_label(keys.iv[:], traffic_secret[:hlen], "iv", empty[:], use_sha384)
+	}
+	return keys
+}
+
+@(private)
+ks_compute_finished :: proc "contextless" (base_secret: Secret_Buf, transcript_hash: []u8, use_sha384: bool) -> (verify: Secret_Buf, length: int) {
+	hlen := 48 if use_sha384 else 32
+	fin_key: Secret_Buf
+	empty: [0]u8
+	_ = ks_hkdf_expand_label(fin_key[:hlen], base_secret[:hlen], "finished", empty[:], use_sha384)
+	defer { #secure fin_key = {} }
+	if use_sha384 {
+		m := hmac.mac_384(fin_key[:48], transcript_hash)
+		for i in 0 ..< 48 do verify[i] = m[i]
+		#secure m = {}
+		return verify, 48
+	}
+	m := hmac.mac(fin_key[:32], transcript_hash)
+	for i in 0 ..< 32 do verify[i] = m[i]
+	#secure m = {}
+	return verify, 32
+}
+
+@(private)
+ks_next_traffic_secret :: proc "contextless" (current: Secret_Buf, use_sha384: bool) -> Secret_Buf {
+	hlen := 48 if use_sha384 else 32
+	next: Secret_Buf
+	empty: [0]u8
+	_ = ks_hkdf_expand_label(next[:hlen], current[:hlen], "traffic upd", empty[:], use_sha384)
+	return next
+}
+
+// ============================================================================
+// RFC 8446 Section 7.1 Key Schedule
+// ============================================================================
+
+// Per-direction AEAD traffic protection keys and sequence counter.
+Traffic_Keys :: struct {
+	cipher_suite:    Cipher_Suite,
+	key:             [32]u8,
+	iv:              [12]u8,
+	sequence_number: u64,
+	active:          bool,
+	is_tls_1_2:      bool,
+}
+
+// Implements RFC 8446 Section 7.1 HKDF-Expand-Label over SHA-256.
+@(require_results)
+hkdf_expand_label :: proc "contextless" (
+	output:       []u8,
+	secret:       sha256.Digest,
+	label:        string,
+	context_hash: []u8,
+) -> bool {
+	if len(output) > 65535 || len(label) + 6 > 255 || len(context_hash) > 255 {
+		return false
+	}
+	// HkdfLabel = uint16 length || uint8 len("tls13 "+label) || "tls13 " || label || uint8 len(ctx) || ctx
+	hkdf_label: [516]u8
+	cursor := 0
+	byte_codec.unchecked_put_u16_be(hkdf_label[cursor:], u16(len(output)))
+	cursor += 2
+
+	full_label_length := 6 + len(label)
+	hkdf_label[cursor] = u8(full_label_length)
+	cursor += 1
+	prefix := "tls13 "
+	for index in 0 ..< 6 {
+		hkdf_label[cursor + index] = prefix[index]
+	}
+	cursor += 6
+	for index in 0 ..< len(label) {
+		hkdf_label[cursor + index] = label[index]
+	}
+	cursor += len(label)
+
+	hkdf_label[cursor] = u8(len(context_hash))
+	cursor += 1
+	for index in 0 ..< len(context_hash) {
+		hkdf_label[cursor + index] = context_hash[index]
+	}
+	cursor += len(context_hash)
+
+	return hkdf.expand(output, secret[:], hkdf_label[:cursor])
+}
+
+// Implements RFC 8446 Section 7.1 Derive-Secret for SHA-256 transcripts.
+derive_secret :: proc "contextless" (
+	secret:          sha256.Digest,
+	label:           string,
+	transcript_hash: sha256.Digest,
+) -> sha256.Digest {
+	derived: sha256.Digest
+	_ = hkdf_expand_label(derived[:], secret, label, transcript_hash[:])
+	return derived
+}
+
+// Derives `Traffic_Keys` (symmetric key and 12-byte IV) from a traffic secret.
+derive_traffic_keys :: proc "contextless" (
+	traffic_secret: sha256.Digest,
+	cipher_suite:   Cipher_Suite,
+) -> Traffic_Keys {
+	keys := Traffic_Keys{
+		cipher_suite = cipher_suite,
+		active       = true,
+	}
+	key_length := cipher_suite_key_length(cipher_suite)
+	empty: [0]u8
+	if key_length > 0 {
+		_ = hkdf_expand_label(keys.key[:key_length], traffic_secret, "key", empty[:])
+		_ = hkdf_expand_label(keys.iv[:], traffic_secret, "iv", empty[:])
+	}
+	return keys
+}
+
+// Derives the Finished MAC key from a handshake or application base secret.
+derive_finished_key :: proc "contextless" (base_secret: sha256.Digest) -> sha256.Digest {
+	finished_key: sha256.Digest
+	empty: [0]u8
+	_ = hkdf_expand_label(finished_key[:], base_secret, "finished", empty[:])
+	return finished_key
+}
+
+// Computes the 32-byte RFC 8446 Section 4.4.4 Finished verify_data MAC.
+compute_finished_verify_data :: proc "contextless" (
+	base_secret:     sha256.Digest,
+	transcript_hash: sha256.Digest,
+) -> sha256.Digest {
+	finished_key := derive_finished_key(base_secret)
+	defer {
+		#secure finished_key = {}
+	}
+	return hmac.mac(finished_key[:], transcript_hash[:])
+}
+
+// Advances an application traffic secret per RFC 8446 Section 7.2 KeyUpdate.
+derive_next_traffic_secret :: proc "contextless" (current_secret: sha256.Digest) -> sha256.Digest {
+	next_secret: sha256.Digest
+	empty: [0]u8
+	_ = hkdf_expand_label(next_secret[:], current_secret, "traffic upd", empty[:])
+	return next_secret
+}
+
+// Computes the RFC 8446 Section 7.1 Early Secret (without PSK, IKM = 32 zero bytes).
+key_schedule_early_secret :: proc "contextless" () -> sha256.Digest {
+	zeros: sha256.Digest
+	return hkdf.extract(zeros[:], zeros[:])
+}
+
+// Advances from Early Secret to Handshake Secret using the X25519 shared secret.
+key_schedule_handshake_secret :: proc "contextless" (
+	early_secret:  sha256.Digest,
+	shared_secret: x25519.Key,
+) -> sha256.Digest {
+	empty_hash := sha256.hash("")
+	derived := derive_secret(early_secret, "derived", empty_hash)
+	defer {
+		#secure derived = {}
+	}
+	return hkdf.extract(derived[:], shared_secret[:])
+}
+
+// Advances from Handshake Secret to Master Secret per RFC 8446 Section 7.1.
+key_schedule_master_secret :: proc "contextless" (handshake_secret: sha256.Digest) -> sha256.Digest {
+	empty_hash := sha256.hash("")
+	derived := derive_secret(handshake_secret, "derived", empty_hash)
+	zeros: sha256.Digest
+	defer {
+		#secure derived = {}
+	}
+	return hkdf.extract(derived[:], zeros[:])
+}
+
+// ============================================================================
+// Record Layer Framing and AEAD Protection (RFC 8446 Section 5)
+// ============================================================================
+
+@(private)
+record_build_nonce :: proc "contextless" (iv: [12]u8, sequence_number: u64) -> [12]u8 {
+	nonce := iv
+	nonce[4] ~= u8((sequence_number >> 56) & 0xFF)
+	nonce[5] ~= u8((sequence_number >> 48) & 0xFF)
+	nonce[6] ~= u8((sequence_number >> 40) & 0xFF)
+	nonce[7] ~= u8((sequence_number >> 32) & 0xFF)
+	nonce[8] ~= u8((sequence_number >> 24) & 0xFF)
+	nonce[9] ~= u8((sequence_number >> 16) & 0xFF)
+	nonce[10] ~= u8((sequence_number >> 8) & 0xFF)
+	nonce[11] ~= u8(sequence_number & 0xFF)
+	return nonce
+}
+
+// Inspects the 5-byte TLS record header at the start of `wire` and returns
+// the total byte length of the first record (`RECORD_HEADER_SIZE + payload_length`).
+@(require_results)
+record_peek_length :: proc "contextless" (wire: []u8) -> (total_length: int, err: Tls_Error) {
+	if len(wire) < RECORD_HEADER_SIZE do return 0, .Incomplete
+	payload_length := int(byte_codec.unchecked_get_u16_be(wire[3:]))
+	if payload_length > MAX_CIPHERTEXT_SIZE do return 0, .Record_Overflow
+	total := RECORD_HEADER_SIZE + payload_length
+	if len(wire) < total do return total, .Incomplete
+	return total, .None
+}
+
+// Writes an unencrypted TLS record into `output`.
+@(require_results)
+record_write_plaintext :: proc "contextless" (
+	output:         []u8,
+	content_type:   Content_Type,
+	legacy_version: Protocol_Version,
+	payload:        []u8,
+) -> (written: []u8, err: Tls_Error) {
+	if len(payload) > MAX_PLAINTEXT_SIZE do return nil, .Record_Overflow
+	total := RECORD_HEADER_SIZE + len(payload)
+	if len(output) < total do return nil, .Buffer_Too_Small
+
+	output[0] = u8(content_type)
+	byte_codec.unchecked_put_u16_be(output[1:], u16(legacy_version))
+	byte_codec.unchecked_put_u16_be(output[3:], u16(len(payload)))
+	for index in 0 ..< len(payload) {
+		output[RECORD_HEADER_SIZE + index] = payload[index]
+	}
+	return output[:total], .None
+}
+
+// Encrypts `plaintext` with `inner_type` into a TLS 1.3 protected record in `output`
+// using `keys` and increments `keys.sequence_number`.
+@(require_results)
+record_encrypt :: proc "contextless" (
+	output:     []u8,
+	keys:       ^Traffic_Keys,
+	inner_type: Content_Type,
+	plaintext:  []u8,
+) -> (written: []u8, err: Tls_Error) {
+	if keys == nil || !keys.active do return nil, .Invalid_Argument
+	if keys.is_tls_1_2 do return tls12_record_encrypt(output, keys, inner_type, plaintext)
+	if len(plaintext) > MAX_PLAINTEXT_SIZE do return nil, .Record_Overflow
+	if keys.sequence_number == ~u64(0) do return nil, .Invalid_Record
+
+	inner_length := len(plaintext) + 1
+	encrypted_length := inner_length + AUTH_TAG_SIZE
+	total := RECORD_HEADER_SIZE + encrypted_length
+	if len(output) < total do return nil, .Buffer_Too_Small
+
+	// Outer header acts as AEAD additional authenticated data (RFC 8446 Section 5.2).
+	output[0] = u8(Content_Type.Application_Data)
+	byte_codec.unchecked_put_u16_be(output[1:], u16(Protocol_Version.Tls_1_2))
+	byte_codec.unchecked_put_u16_be(output[3:], u16(encrypted_length))
+	aad := output[:RECORD_HEADER_SIZE]
+
+	// Stage TLSInnerPlaintext (content || inner_type) directly in output payload slice for in-place seal.
+	body := output[RECORD_HEADER_SIZE : RECORD_HEADER_SIZE + inner_length]
+	for index in 0 ..< len(plaintext) {
+		body[index] = plaintext[index]
+	}
+	body[len(plaintext)] = u8(inner_type)
+
+	nonce := record_build_nonce(keys.iv, keys.sequence_number)
+	defer {
+		#secure nonce = {}
+	}
+	tag: [16]u8
+	seal_ok := false
+
+	if keys.cipher_suite == .Tls_Aes_128_Gcm_Sha256 {
+		aes_key: aes.Key_128
+		for index in 0 ..< 16 do aes_key[index] = keys.key[index]
+		aes_tag, aes_err := aes.gcm_seal_128(body, aes_key, nonce, aad, body)
+		tag = aes_tag
+		seal_ok = aes_err == .None
+		#secure aes_key = {}
+	} else if keys.cipher_suite == .Tls_Aes_256_Gcm_Sha384 {
+		aes_key: aes.Key_256
+		for index in 0 ..< 32 do aes_key[index] = keys.key[index]
+		aes_tag, aes_err := aes.gcm_seal_256(body, aes_key, nonce, aad, body)
+		tag = aes_tag
+		seal_ok = aes_err == .None
+		#secure aes_key = {}
+	} else if keys.cipher_suite == .Tls_Chacha20_Poly1305_Sha256 {
+		chacha_key: chacha20poly1305.Key
+		for index in 0 ..< 32 do chacha_key[index] = keys.key[index]
+		chacha_tag, chacha_err := chacha20poly1305.seal(body, chacha_key, nonce, aad, body)
+		tag = chacha_tag
+		seal_ok = chacha_err == .None
+		#secure chacha_key = {}
+	} else {
+		return nil, .Unsupported_Cipher_Suite
+	}
+	if !seal_ok do return nil, .Invalid_Record
+
+	tag_offset := RECORD_HEADER_SIZE + inner_length
+	for index in 0 ..< AUTH_TAG_SIZE {
+		output[tag_offset + index] = tag[index]
+	}
+	keys.sequence_number += 1
+	return output[:total], .None
+}
+
+// Decrypts a TLS 1.3 protected record from `wire` into `output_plaintext` using `keys`,
+// strips trailing zero padding, and returns the unpadded slice, inner `Content_Type`,
+// and total wire bytes consumed.
+@(require_results)
+record_decrypt :: proc "contextless" (
+	output_plaintext: []u8,
+	keys:             ^Traffic_Keys,
+	wire:             []u8,
+) -> (plaintext: []u8, inner_type: Content_Type, consumed: int, err: Tls_Error) {
+	if keys == nil || !keys.active do return nil, .Invalid, 0, .Invalid_Argument
+	if keys.is_tls_1_2 do return tls12_record_decrypt(output_plaintext, keys, wire)
+	total, peek_err := record_peek_length(wire)
+	if peek_err != .None do return nil, .Invalid, 0, peek_err
+	if wire[0] != u8(Content_Type.Application_Data) do return nil, .Invalid, 0, .Unexpected_Message
+	if keys.sequence_number == ~u64(0) do return nil, .Invalid, 0, .Invalid_Record
+
+	payload_length := total - RECORD_HEADER_SIZE
+	if payload_length < AUTH_TAG_SIZE + 1 do return nil, .Invalid, 0, .Decode_Error
+	ciphertext_length := payload_length - AUTH_TAG_SIZE
+	if len(output_plaintext) < ciphertext_length do return nil, .Invalid, 0, .Buffer_Too_Small
+
+	aad := wire[:RECORD_HEADER_SIZE]
+	ciphertext := wire[RECORD_HEADER_SIZE : RECORD_HEADER_SIZE + ciphertext_length]
+	expected_tag: [16]u8
+	tag_offset := RECORD_HEADER_SIZE + ciphertext_length
+	for index in 0 ..< AUTH_TAG_SIZE {
+		expected_tag[index] = wire[tag_offset + index]
+	}
+
+	nonce := record_build_nonce(keys.iv, keys.sequence_number)
+	defer {
+		#secure nonce = {}
+	}
+	open_ok := false
+	if keys.cipher_suite == .Tls_Aes_128_Gcm_Sha256 {
+		aes_key: aes.Key_128
+		for index in 0 ..< 16 do aes_key[index] = keys.key[index]
+		open_ok = aes.gcm_open_128(output_plaintext[:ciphertext_length], aes_key, nonce, aad, ciphertext, expected_tag) == .None
+		#secure aes_key = {}
+	} else if keys.cipher_suite == .Tls_Aes_256_Gcm_Sha384 {
+		aes_key: aes.Key_256
+		for index in 0 ..< 32 do aes_key[index] = keys.key[index]
+		open_ok = aes.gcm_open_256(output_plaintext[:ciphertext_length], aes_key, nonce, aad, ciphertext, expected_tag) == .None
+		#secure aes_key = {}
+	} else if keys.cipher_suite == .Tls_Chacha20_Poly1305_Sha256 {
+		chacha_key: chacha20poly1305.Key
+		for index in 0 ..< 32 do chacha_key[index] = keys.key[index]
+		open_ok = chacha20poly1305.open(output_plaintext[:ciphertext_length], chacha_key, nonce, aad, ciphertext, expected_tag) == .None
+		#secure chacha_key = {}
+	} else {
+		return nil, .Invalid, 0, .Unsupported_Cipher_Suite
+	}
+	if !open_ok do return nil, .Invalid, 0, .Bad_Record_Mac
+
+	keys.sequence_number += 1
+
+	// Strip trailing zero padding to locate the inner content_type byte (RFC 8446 Section 5.4).
+	end := ciphertext_length
+	for end > 0 && output_plaintext[end - 1] == 0 {
+		end -= 1
+	}
+	if end == 0 do return nil, .Invalid, total, .Unexpected_Message
+	real_type := Content_Type(output_plaintext[end - 1])
+	real_length := end - 1
+	if real_length > MAX_PLAINTEXT_SIZE do return nil, .Invalid, total, .Record_Overflow
+	return output_plaintext[:real_length], real_type, total, .None
+}
+
+// ============================================================================
+// Handshake Helpers (Transcript & CertificateVerify Context)
+// ============================================================================
+
+@(private)
+build_certificate_verify_input :: proc "contextless" (
+	transcript_hash: []u8,
+	is_server:       bool,
+	out:             ^[146]u8,
+) -> []u8 {
+	// RFC 8446 Section 4.4.3: 64 spaces || context string (33 bytes) || 0x00 || transcript_hash
+	for index in 0 ..< 64 {
+		out[index] = 0x20
+	}
+	context_label := "TLS 1.3, server CertificateVerify" if is_server else "TLS 1.3, client CertificateVerify"
+	for index in 0 ..< 33 {
+		out[64 + index] = context_label[index]
+	}
+	out[97] = 0x00
+	hlen := len(transcript_hash)
+	for index in 0 ..< hlen {
+		out[98 + index] = transcript_hash[index]
+	}
+	return out[:98 + hlen]
+}
+
+// HelloRetryRequest special ServerHello.random sentinel (RFC 8446 Section 4.1.3).
+@(private)
+HELLO_RETRY_REQUEST_RANDOM :: [32]u8{
+	0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11,
+	0xBE, 0x1D, 0x8C, 0x02, 0x1E, 0x65, 0xB8, 0x91,
+	0xC2, 0xA2, 0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E,
+	0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C,
+}
+
+// Outcome returned by `client_process_record` and `server_process_record`.
+Process_Result :: struct {
+	consumed:         int,               // wire bytes consumed from the input buffer
+	response:         []u8,              // outgoing handshake or alert record bytes to send to peer
+	application_data: []u8,              // decrypted application payload bytes (when `content_type == .Application_Data`)
+	content_type:     Content_Type,      // logical inner content type processed
+	alert:            Alert_Description, // alert description when `content_type == .Alert`
+}
+
+// ============================================================================
+// Freestanding TLS 1.3 Client State Machine
+// ============================================================================
+
+// Caller-owned freestanding TLS 1.3 client connection state.
+Client_State :: struct {
+	phase:                        Handshake_Phase,
+	negotiated_version:           Protocol_Version,
+	max_version:                  Protocol_Version,
+	preferred_cipher_suite:       Cipher_Suite,
+	negotiated_cipher_suite:      Cipher_Suite,
+	tls12_extended_master_secret: bool,
+	tls12_server_random:          [32]u8,
+	tls12_peer_ecdhe_pub:         [65]u8,
+	tls12_peer_ecdhe_pub_len:     int,
+	tls12_master_secret:          [48]u8,
+	tls12_pending_read_keys:      Traffic_Keys,
+	verify_server_hostname:    bool,
+	verify_peer:               bool,
+	trust_roots:               []X509_Certificate,
+	current_unix_time:         i64,
+	has_peer_public_key:       bool,
+	received_hrr:              bool,
+	client_cert_requested:     bool,
+	cert_req_context:          [64]u8,
+	cert_req_context_len:      int,
+	hrr_cookie:                [256]u8,
+	hrr_cookie_len:            int,
+	selected_group:            Named_Group,
+	last_alert:                Alert_Description,
+	server_name:               [256]u8,
+	server_name_length:        int,
+	alpn_protocol:             [64]u8,
+	alpn_protocol_length:      int,
+	negotiated_alpn:           [64]u8,
+	negotiated_alpn_length:    int,
+	client_random:             [32]u8,
+	legacy_session_id:         [32]u8,
+	ephemeral_private:         x25519.Key,
+	ephemeral_public:          x25519.Key,
+	ephemeral_p256_private:    p256.Scalar,
+	ephemeral_p256_public:     p256.Public_Key,
+	has_p256_key:              bool,
+	peer_key_kind:             X509_Public_Key_Kind,
+	peer_ed25519_public_key:   ed25519.Public_Key,
+	peer_ec_public_key:        [97]u8,
+	peer_ec_public_key_len:    int,
+	peer_rsa_modulus:          [rsa.MAX_MODULUS_BYTES]u8,
+	peer_rsa_modulus_len:      int,
+	peer_rsa_exponent:         u64,
+	transcript:                Transcript_Hash,
+	handshake_secret:          Secret_Buf,
+	client_handshake_secret:   Secret_Buf,
+	server_handshake_secret:   Secret_Buf,
+	client_application_secret: Secret_Buf,
+	server_application_secret: Secret_Buf,
+	read_keys:                 Traffic_Keys,
+	write_keys:                Traffic_Keys,
+	handshake_buffer:          []u8,
+	handshake_inline:          [CLIENT_INLINE_HANDSHAKE_CAPACITY]u8,
+	handshake_reassembly_len:  int,
+}
+
+// Initializes a freestanding `Client_State` from 64 bytes of caller-supplied
+// entropy (32 bytes for ClientHello.random + 32 bytes for ephemeral key exchange).
+client_init :: proc "contextless" (
+	state:                  ^Client_State,
+	entropy:                [64]u8,
+	server_name:            string = "",
+	preferred_cipher_suite: Cipher_Suite = .Tls_Aes_128_Gcm_Sha256,
+	alpn:                   string = "",
+	verify_hostname:        bool = false,
+) {
+	if state == nil do return
+	state^ = {}
+	state.phase = .Initial
+	state.max_version = .Tls_1_3
+	state.preferred_cipher_suite = preferred_cipher_suite
+	if !cipher_suite_is_supported(state.preferred_cipher_suite) {
+		state.preferred_cipher_suite = .Tls_Aes_128_Gcm_Sha256
+	}
+	state.verify_server_hostname = verify_hostname
+	state.selected_group = .X25519
+	state.transcript = transcript_init()
+
+	for index in 0 ..< 32 {
+		state.client_random[index] = entropy[index]
+		state.ephemeral_private[index] = entropy[32 + index]
+	}
+	// Derive legacy_session_id deterministically from client_random for middlebox compatibility.
+	sid_digest := sha256.hash(state.client_random[:])
+	for index in 0 ..< 32 {
+		state.legacy_session_id[index] = sid_digest[index]
+	}
+	state.ephemeral_public = x25519.public_key(state.ephemeral_private)
+
+	// Derive a deterministic P-256 ephemeral scalar from entropy in case a server sends HelloRetryRequest for P-256.
+	p256_seed := sha256.hash(entropy[:])
+	p256_seed[0] &= 0x7F // guarantees scalar < n_p256
+	if (p256_seed[31] | p256_seed[0]) == 0 do p256_seed[31] = 1
+	state.ephemeral_p256_private = p256_seed
+	#secure p256_seed = {}
+
+	sni_len := len(server_name)
+	if sni_len > len(state.server_name) do sni_len = len(state.server_name)
+	for index in 0 ..< sni_len {
+		state.server_name[index] = server_name[index]
+	}
+	state.server_name_length = sni_len
+
+	alpn_len := len(alpn)
+	if alpn_len > len(state.alpn_protocol) do alpn_len = len(state.alpn_protocol)
+	for index in 0 ..< alpn_len {
+		state.alpn_protocol[index] = alpn[index]
+	}
+	state.alpn_protocol_length = alpn_len
+}
+
+// Configures full X.509 certificate chain verification against `trust_roots`
+// and optional Unix timestamp `now_unix` (0 disables expiration checks).
+client_set_trust_roots :: proc "contextless" (
+	state:       ^Client_State,
+	trust_roots: []X509_Certificate,
+	now_unix:    i64 = 0,
+) {
+	if state == nil do return
+	state.trust_roots = trust_roots
+	state.verify_peer = true
+	state.verify_server_hostname = true
+	state.current_unix_time = now_unix
+}
+
+// Attaches an optional temporary handshake reassembly buffer (for example 64 KiB
+// during the handshake) to `state`. Pass `nil` once connected to detach and allow
+// the caller to release the scratch buffer immediately.
+client_set_handshake_buffer :: proc "contextless" (state: ^Client_State, buffer: []u8) {
+	if state == nil do return
+	// If detaching while buffered bytes are empty, simply clear the slice.
+	if len(buffer) == 0 {
+		state.handshake_buffer = nil
+		if state.handshake_reassembly_len > len(state.handshake_inline) {
+			state.handshake_reassembly_len = 0
+		}
+		return
+	}
+	state.handshake_buffer = buffer
+}
+
+@(private = "file")
+client_handshake_buf :: proc "contextless" (state: ^Client_State) -> []u8 {
+	if len(state.handshake_buffer) > 0 do return state.handshake_buffer
+	return state.handshake_inline[:]
+}
+
+// Wipes all secret key material inside `Client_State` using `#secure`.
+client_wipe :: proc "contextless" (state: ^Client_State) {
+	crypto.wipe_value(state)
+}
+
+@(private = "file")
+client_build_client_hello :: proc "contextless" (
+	state:  ^Client_State,
+	output: []u8,
+) -> (written: []u8, err: Tls_Error) {
+	msg: [1024]u8
+	cursor := 4 // reserve 4-byte Handshake header
+
+	// legacy_version = 0x0303 (TLS 1.2)
+	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Protocol_Version.Tls_1_2))
+	cursor += 2
+
+	// random (32 bytes)
+	for index in 0 ..< 32 do msg[cursor + index] = state.client_random[index]
+	cursor += 32
+
+	// legacy_session_id (32 bytes)
+	msg[cursor] = 32
+	cursor += 1
+	for index in 0 ..< 32 do msg[cursor + index] = state.legacy_session_id[index]
+	cursor += 32
+
+	// cipher_suites: TLS 1.3 suites (when max_version >= TLS 1.3) followed by TLS 1.2 AEAD ECDHE suites.
+	suites: [9]Cipher_Suite
+	suite_count := 0
+	offer_tls13 := state.max_version != .Tls_1_2
+	if offer_tls13 {
+		suites[0] = state.preferred_cipher_suite
+		suite_count = 1
+		tls13_suites := [3]Cipher_Suite{.Tls_Aes_128_Gcm_Sha256, .Tls_Aes_256_Gcm_Sha384, .Tls_Chacha20_Poly1305_Sha256}
+		for s in tls13_suites {
+			if s != suites[0] {
+				suites[suite_count] = s
+				suite_count += 1
+			}
+		}
+	}
+	tls12_suites := [6]Cipher_Suite{
+		.Tls_Ecdhe_Ecdsa_With_Aes_128_Gcm_Sha256,
+		.Tls_Ecdhe_Rsa_With_Aes_128_Gcm_Sha256,
+		.Tls_Ecdhe_Ecdsa_With_Aes_256_Gcm_Sha384,
+		.Tls_Ecdhe_Rsa_With_Aes_256_Gcm_Sha384,
+		.Tls_Ecdhe_Ecdsa_With_Chacha20_Poly1305_Sha256,
+		.Tls_Ecdhe_Rsa_With_Chacha20_Poly1305_Sha256,
+	}
+	for s in tls12_suites {
+		suites[suite_count] = s
+		suite_count += 1
+	}
+	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(suite_count * 2))
+	cursor += 2
+	for i in 0 ..< suite_count {
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(suites[i]))
+		cursor += 2
+	}
+
+	// legacy_compression_methods = [0x00]
+	msg[cursor] = 1
+	msg[cursor + 1] = 0
+	cursor += 2
+
+	// Extensions length placeholder.
+	ext_len_offset := cursor
+	cursor += 2
+	ext_start := cursor
+
+	// 1. server_name (SNI) extension if configured and not an IP literal (RFC 6066 Section 3).
+	if state.server_name_length > 0 {
+		sni_str := transmute(string)state.server_name[:state.server_name_length]
+		_, ip_err := address.parse_ip(sni_str)
+		if ip_err != .None {
+			sni_len := state.server_name_length
+			byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Server_Name))
+			cursor += 2
+			byte_codec.unchecked_put_u16_be(msg[cursor:], u16(sni_len + 5))
+			cursor += 2
+			byte_codec.unchecked_put_u16_be(msg[cursor:], u16(sni_len + 3))
+			cursor += 2
+			msg[cursor] = 0 // host_name
+			cursor += 1
+			byte_codec.unchecked_put_u16_be(msg[cursor:], u16(sni_len))
+			cursor += 2
+			for index in 0 ..< sni_len do msg[cursor + index] = state.server_name[index]
+			cursor += sni_len
+		}
+	}
+
+	// 2. supported_versions = [TLS 1.3, TLS 1.2] when TLS 1.3 is enabled (omitted for strict TLS 1.2).
+	if offer_tls13 {
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Supported_Versions))
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], 5)
+		cursor += 2
+		msg[cursor] = 4
+		cursor += 1
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Protocol_Version.Tls_1_3))
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Protocol_Version.Tls_1_2))
+		cursor += 2
+	}
+
+	// 2b. TLS 1.2 compatibility extensions: ec_point_formats ([uncompressed]), extended_master_secret (RFC 7627), renegotiation_info (RFC 5746).
+	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Ec_Point_Formats))
+	cursor += 2
+	byte_codec.unchecked_put_u16_be(msg[cursor:], 2)
+	cursor += 2
+	msg[cursor] = 1
+	msg[cursor + 1] = 0
+	cursor += 2
+
+	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Extended_Master_Secret))
+	cursor += 2
+	byte_codec.unchecked_put_u16_be(msg[cursor:], 0)
+	cursor += 2
+
+	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Renegotiation_Info))
+	cursor += 2
+	byte_codec.unchecked_put_u16_be(msg[cursor:], 1)
+	cursor += 2
+	msg[cursor] = 0
+	cursor += 1
+
+	// 3. supported_groups = [X25519 (0x001D), Secp256r1 (0x0017)]
+	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Supported_Groups))
+	cursor += 2
+	byte_codec.unchecked_put_u16_be(msg[cursor:], 6)
+	cursor += 2
+	byte_codec.unchecked_put_u16_be(msg[cursor:], 4)
+	cursor += 2
+	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Named_Group.X25519))
+	cursor += 2
+	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Named_Group.Secp256r1))
+	cursor += 2
+
+	// 4. signature_algorithms (TLS 1.3 + TLS 1.2 schemes)
+	sig_algs := [12]Signature_Scheme{
+		.Ecdsa_Secp256r1_Sha256,
+		.Ecdsa_Secp384r1_Sha384,
+		.Rsa_Pss_Rsae_Sha256,
+		.Rsa_Pss_Rsae_Sha384,
+		.Rsa_Pss_Rsae_Sha512,
+		.Rsa_Pkcs1_Sha256,
+		.Rsa_Pkcs1_Sha384,
+		.Rsa_Pkcs1_Sha512,
+		.Ed25519,
+		.Rsa_Pss_Pss_Sha256,
+		.Rsa_Pss_Pss_Sha384,
+		.Rsa_Pss_Pss_Sha512,
+	}
+	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Signature_Algorithms))
+	cursor += 2
+	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(2 + len(sig_algs) * 2))
+	cursor += 2
+	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(len(sig_algs) * 2))
+	cursor += 2
+	for s in sig_algs {
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(s))
+		cursor += 2
+	}
+
+	// 5. signature_algorithms_cert (includes RSA-PKCS1-v1_5 for X.509 CA chains)
+	cert_sig_algs := [12]Signature_Scheme{
+		.Ecdsa_Secp256r1_Sha256,
+		.Ecdsa_Secp384r1_Sha384,
+		.Rsa_Pss_Rsae_Sha256,
+		.Rsa_Pss_Rsae_Sha384,
+		.Rsa_Pss_Rsae_Sha512,
+		.Rsa_Pkcs1_Sha256,
+		.Rsa_Pkcs1_Sha384,
+		.Rsa_Pkcs1_Sha512,
+		.Ed25519,
+		.Rsa_Pss_Pss_Sha256,
+		.Rsa_Pss_Pss_Sha384,
+		.Rsa_Pss_Pss_Sha512,
+	}
+	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Signature_Algorithms_Cert))
+	cursor += 2
+	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(2 + len(cert_sig_algs) * 2))
+	cursor += 2
+	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(len(cert_sig_algs) * 2))
+	cursor += 2
+	for s in cert_sig_algs {
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(s))
+		cursor += 2
+	}
+
+	// 6. key_share for state.selected_group (TLS 1.3 only; X25519 by default, or Secp256r1 after HRR)
+	if !offer_tls13 {
+		// Omitted for TLS 1.2-only ClientHello.
+	} else if state.selected_group == .Secp256r1 {
+		if !state.has_p256_key {
+			pub, ok := p256.public_key(state.ephemeral_p256_private)
+			if !ok do return nil, .Handshake_Failure
+			state.ephemeral_p256_public = pub
+			state.has_p256_key = true
+		}
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Key_Share))
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], 71)
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], 69)
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Named_Group.Secp256r1))
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], 65)
+		cursor += 2
+		for index in 0 ..< 65 do msg[cursor + index] = state.ephemeral_p256_public[index]
+		cursor += 65
+	} else {
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Key_Share))
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], 38)
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], 36)
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Named_Group.X25519))
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], 32)
+		cursor += 2
+		for index in 0 ..< 32 do msg[cursor + index] = state.ephemeral_public[index]
+		cursor += 32
+	}
+
+	// 7. Optional Cookie extension echoed from HelloRetryRequest.
+	if state.hrr_cookie_len > 0 {
+		clen := state.hrr_cookie_len
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Cookie))
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(2 + clen))
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(clen))
+		cursor += 2
+		for index in 0 ..< clen do msg[cursor + index] = state.hrr_cookie[index]
+		cursor += clen
+	}
+
+	// 8. Optional ALPN extension.
+	if state.alpn_protocol_length > 0 {
+		proto_len := state.alpn_protocol_length
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Application_Layer_Protocol_Negotiation))
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(proto_len + 3))
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(proto_len + 1))
+		cursor += 2
+		msg[cursor] = u8(proto_len)
+		cursor += 1
+		for index in 0 ..< proto_len do msg[cursor + index] = state.alpn_protocol[index]
+		cursor += proto_len
+	}
+
+	byte_codec.unchecked_put_u16_be(msg[ext_len_offset:], u16(cursor - ext_start))
+
+	// Fill 4-byte Handshake header.
+	msg[0] = u8(Handshake_Type.Client_Hello)
+	write_u24_be(msg[:], 1, cursor - 4)
+
+	transcript_update(&state.transcript, msg[:cursor])
+	legacy_rec_ver := Protocol_Version.Tls_1_2 if state.received_hrr else Protocol_Version.Tls_1_0
+	return record_write_plaintext(output, .Handshake, legacy_rec_ver, msg[:cursor])
+}
+
+// Writes the TLS 1.3 ClientHello record into `output` and advances `Client_State`
+// to `Handshake_Phase.Wait_Server_Hello`.
+@(require_results)
+client_write_client_hello :: proc "contextless" (
+	state:  ^Client_State,
+	output: []u8,
+) -> (written: []u8, err: Tls_Error) {
+	if state == nil || state.phase != .Initial do return nil, .Unexpected_Message
+	record, w_err := client_build_client_hello(state, output)
+	if w_err != .None do return nil, w_err
+	state.phase = .Wait_Server_Hello
+	return record, .None
+}
+
+@(private)
+client_handle_server_hello :: proc "contextless" (
+	state:        ^Client_State,
+	msg:          []u8,
+	response_out: []u8,
+) -> (response: []u8, err: Tls_Error) {
+	if len(msg) < 4 + 2 + 32 + 1 + 2 + 1 + 2 do return nil, .Decode_Error
+	body := msg[4:]
+	cursor := 0
+	legacy_ver := byte_codec.unchecked_get_u16_be(body[cursor:])
+	cursor += 2
+	if legacy_ver != u16(Protocol_Version.Tls_1_2) do return nil, .Unsupported_Version
+
+	server_random := body[cursor : cursor + 32]
+	for i in 0 ..< 32 do state.tls12_server_random[i] = server_random[i]
+	hrr := HELLO_RETRY_REQUEST_RANDOM
+	is_hrr := crypto.constant_time_equal(server_random, hrr[:])
+	cursor += 32
+
+	sid_len := int(body[cursor])
+	cursor += 1
+	if cursor + sid_len + 3 > len(body) do return nil, .Decode_Error
+	server_sid := body[cursor : cursor + sid_len]
+	cursor += sid_len
+
+	suite := Cipher_Suite(byte_codec.unchecked_get_u16_be(body[cursor:]))
+	cursor += 2
+
+	compression := body[cursor]
+	cursor += 1
+	if compression != 0 do return nil, .Decode_Error
+
+	ext_total := 0
+	if cursor < len(body) {
+		if cursor + 2 > len(body) do return nil, .Decode_Error
+		ext_total = int(byte_codec.unchecked_get_u16_be(body[cursor:]))
+		cursor += 2
+		if cursor + ext_total != len(body) do return nil, .Decode_Error
+	}
+
+	saw_tls13 := false
+	saw_key_share := false
+	server_group := Named_Group(0)
+	server_key_data: []u8
+	hrr_selected_group := Named_Group(0)
+
+	ext_end := cursor + ext_total
+	for cursor < ext_end {
+		if cursor + 4 > ext_end do return nil, .Decode_Error
+		ext_type := Extension_Type(byte_codec.unchecked_get_u16_be(body[cursor:]))
+		ext_len := int(byte_codec.unchecked_get_u16_be(body[cursor + 2:]))
+		cursor += 4
+		if cursor + ext_len > ext_end do return nil, .Decode_Error
+		ext_data := body[cursor : cursor + ext_len]
+		cursor += ext_len
+
+		if ext_type == .Supported_Versions {
+			if ext_len != 2 do return nil, .Decode_Error
+			if Protocol_Version(byte_codec.unchecked_get_u16_be(ext_data)) == .Tls_1_3 {
+				saw_tls13 = true
+			}
+		} else if ext_type == .Key_Share {
+			if is_hrr {
+				if ext_len != 2 do return nil, .Decode_Error
+				hrr_selected_group = Named_Group(byte_codec.unchecked_get_u16_be(ext_data))
+			} else {
+				if ext_len < 4 do return nil, .Decode_Error
+				server_group = Named_Group(byte_codec.unchecked_get_u16_be(ext_data))
+				key_len := int(byte_codec.unchecked_get_u16_be(ext_data[2:]))
+				if 4 + key_len != ext_len do return nil, .Decode_Error
+				server_key_data = ext_data[4 : 4 + key_len]
+				saw_key_share = true
+			}
+		} else if ext_type == .Cookie && is_hrr {
+			if ext_len < 2 do return nil, .Decode_Error
+			clen := int(byte_codec.unchecked_get_u16_be(ext_data))
+			if 2 + clen != ext_len || clen > len(state.hrr_cookie) do return nil, .Decode_Error
+			for i in 0 ..< clen do state.hrr_cookie[i] = ext_data[2 + i]
+			state.hrr_cookie_len = clen
+		} else if ext_type == .Extended_Master_Secret {
+			if ext_len != 0 do return nil, .Decode_Error
+			state.tls12_extended_master_secret = true
+		} else if ext_type == .Application_Layer_Protocol_Negotiation {
+			if ext_len >= 4 {
+				list_len := int(byte_codec.unchecked_get_u16_be(ext_data))
+				proto_len := int(ext_data[2])
+				if 2 + list_len == ext_len && 3 + proto_len == ext_len && proto_len <= len(state.negotiated_alpn) {
+					for i in 0 ..< proto_len do state.negotiated_alpn[i] = ext_data[3 + i]
+					state.negotiated_alpn_length = proto_len
+				}
+			}
+		}
+	}
+
+	// Branch 1: TLS 1.2 ServerHello (no supported_versions = 0x0304).
+	if !saw_tls13 {
+		if is_hrr do return nil, .Handshake_Failure
+		// RFC 8446 Section 4.1.3 downgrade protection when we offered TLS 1.3.
+		if state.max_version != .Tls_1_2 {
+			dg12 := TLS13_DOWNGRADE_SENTINEL_12
+			dg11 := TLS13_DOWNGRADE_SENTINEL_11
+			if crypto.constant_time_equal(server_random[24:32], dg12[:]) ||
+			   crypto.constant_time_equal(server_random[24:32], dg11[:]) {
+				return nil, .Handshake_Failure
+			}
+		}
+		if !tls12_suite_is_supported(suite) do return nil, .Unsupported_Cipher_Suite
+		state.negotiated_version = .Tls_1_2
+		state.negotiated_cipher_suite = suite
+		transcript_update(&state.transcript, msg)
+		state.phase = .Wait_Certificate
+		return nil, .None
+	}
+
+	// Branch 2: TLS 1.3 ServerHello / HelloRetryRequest.
+	if state.max_version == .Tls_1_2 do return nil, .Unsupported_Version
+	if sid_len != 32 || !crypto.constant_time_equal(server_sid, state.legacy_session_id[:]) {
+		return nil, .Handshake_Failure
+	}
+	if !cipher_suite_is_supported(suite) do return nil, .Unsupported_Cipher_Suite
+	state.negotiated_version = .Tls_1_3
+	state.negotiated_cipher_suite = suite
+	use_sha384 := cipher_suite_uses_sha384(suite)
+
+	// RFC 8446 Section 4.1.4 & 4.4.1: Handle HelloRetryRequest by replacing transcript with Message_Hash + HRR + ClientHello2.
+	if is_hrr {
+		if state.received_hrr do return nil, .Unexpected_Message
+		state.received_hrr = true
+		if hrr_selected_group != Named_Group(0) {
+			if hrr_selected_group != .X25519 && hrr_selected_group != .Secp256r1 {
+				return nil, .Unsupported_Group
+			}
+			state.selected_group = hrr_selected_group
+		}
+		ch1_hash, ch1_len := transcript_finish_copy(&state.transcript, use_sha384)
+		msg_hash_hdr: [52]u8
+		msg_hash_hdr[0] = u8(Handshake_Type.Message_Hash)
+		write_u24_be(msg_hash_hdr[:], 1, ch1_len)
+		for i in 0 ..< ch1_len do msg_hash_hdr[4 + i] = ch1_hash[i]
+
+		state.transcript = transcript_init()
+		transcript_update(&state.transcript, msg_hash_hdr[:4 + ch1_len])
+		transcript_update(&state.transcript, msg)
+		return client_build_client_hello(state, response_out)
+	}
+
+	if !saw_key_share do return nil, .Unsupported_Group
+
+	shared_secret: [32]u8
+	defer {
+		#secure shared_secret = {}
+	}
+	if server_group == .X25519 {
+		if len(server_key_data) != 32 do return nil, .Unsupported_Group
+		peer_x: x25519.Key
+		for i in 0 ..< 32 do peer_x[i] = server_key_data[i]
+		ss, x_ok := x25519.scalar_mult(state.ephemeral_private, peer_x)
+		crypto.wipe_value(&state.ephemeral_private)
+		crypto.wipe_value(&state.ephemeral_p256_private)
+		if !x_ok do return nil, .Handshake_Failure
+		shared_secret = ss
+		#secure ss = {}
+	} else if server_group == .Secp256r1 {
+		if !state.has_p256_key || len(server_key_data) != p256.PUBLIC_KEY_SIZE do return nil, .Unsupported_Group
+		ss, p_ok := p256.ecdh(state.ephemeral_p256_private, server_key_data)
+		crypto.wipe_value(&state.ephemeral_private)
+		crypto.wipe_value(&state.ephemeral_p256_private)
+		if !p_ok do return nil, .Handshake_Failure
+		shared_secret = ss
+		#secure ss = {}
+	} else {
+		return nil, .Unsupported_Group
+	}
+
+	transcript_update(&state.transcript, msg)
+	ch_sh_hash, hlen := transcript_finish_copy(&state.transcript, use_sha384)
+
+	early := ks_early_secret(use_sha384)
+	state.handshake_secret = ks_handshake_secret(early, shared_secret[:], use_sha384)
+	#secure early = {}
+	state.client_handshake_secret = ks_derive_secret(state.handshake_secret, "c hs traffic", ch_sh_hash[:hlen], use_sha384)
+	state.server_handshake_secret = ks_derive_secret(state.handshake_secret, "s hs traffic", ch_sh_hash[:hlen], use_sha384)
+	state.write_keys = ks_derive_traffic_keys(state.client_handshake_secret, state.negotiated_cipher_suite)
+	state.read_keys = ks_derive_traffic_keys(state.server_handshake_secret, state.negotiated_cipher_suite)
+	state.phase = .Wait_Encrypted_Extensions
+	return nil, .None
+}
+
+@(private)
+client_handle_encrypted_extensions :: proc "contextless" (state: ^Client_State, msg: []u8) -> Tls_Error {
+	if len(msg) < 6 do return .Decode_Error
+	body := msg[4:]
+	ext_total := int(byte_codec.unchecked_get_u16_be(body))
+	if 2 + ext_total != len(body) do return .Decode_Error
+
+	cursor := 2
+	for cursor < len(body) {
+		if cursor + 4 > len(body) do return .Decode_Error
+		ext_type := Extension_Type(byte_codec.unchecked_get_u16_be(body[cursor:]))
+		ext_len := int(byte_codec.unchecked_get_u16_be(body[cursor + 2:]))
+		cursor += 4
+		if cursor + ext_len > len(body) do return .Decode_Error
+		ext_data := body[cursor : cursor + ext_len]
+		cursor += ext_len
+
+		if ext_type == .Application_Layer_Protocol_Negotiation {
+			if ext_len < 4 do return .Decode_Error
+			list_len := int(byte_codec.unchecked_get_u16_be(ext_data))
+			if 2 + list_len != ext_len || list_len < 2 do return .Decode_Error
+			proto_len := int(ext_data[2])
+			if 3 + proto_len != ext_len || proto_len > len(state.negotiated_alpn) do return .Decode_Error
+			for index in 0 ..< proto_len {
+				state.negotiated_alpn[index] = ext_data[3 + index]
+			}
+			state.negotiated_alpn_length = proto_len
+		}
+	}
+
+	transcript_update(&state.transcript, msg)
+	state.phase = .Wait_Certificate
+	return .None
+}
+
+@(private)
+client_handle_certificate_request :: proc "contextless" (state: ^Client_State, msg: []u8) -> Tls_Error {
+	if len(msg) < 5 do return .Decode_Error
+	body := msg[4:]
+	ctx_len := int(body[0])
+	if 1 + ctx_len + 2 > len(body) || ctx_len > len(state.cert_req_context) do return .Decode_Error
+	for i in 0 ..< ctx_len do state.cert_req_context[i] = body[1 + i]
+	state.cert_req_context_len = ctx_len
+	state.client_cert_requested = true
+	transcript_update(&state.transcript, msg)
+	return .None
+}
+
+@(private)
+client_handle_certificate :: proc "contextless" (state: ^Client_State, msg: []u8) -> Tls_Error {
+	if len(msg) < 4 + 1 + 3 do return .Decode_Error
+	body := msg[4:]
+	ctx_len := int(body[0])
+	cursor := 1 + ctx_len
+	if cursor + 3 > len(body) do return .Decode_Error
+	list_len := read_u24_be(body, cursor)
+	cursor += 3
+	if cursor + list_len != len(body) || list_len < 5 do return .Bad_Certificate
+
+	// Extract all DER certificates from the TLS 1.3 CertificateEntry list.
+	chain_ders: [MAX_CHAIN_CERTIFICATES][]u8
+	chain_count := 0
+	list_end := cursor + list_len
+	for cursor < list_end {
+		if cursor + 3 > list_end do return .Decode_Error
+		cert_len := read_u24_be(body, cursor)
+		cursor += 3
+		if cert_len == 0 || cursor + cert_len + 2 > list_end do return .Decode_Error
+		cert_der := body[cursor : cursor + cert_len]
+		cursor += cert_len
+		entry_ext_len := int(byte_codec.unchecked_get_u16_be(body[cursor:]))
+		cursor += 2
+		if cursor + entry_ext_len > list_end do return .Decode_Error
+		cursor += entry_ext_len
+		if chain_count < MAX_CHAIN_CERTIFICATES {
+			chain_ders[chain_count] = cert_der
+			chain_count += 1
+		}
+	}
+	if chain_count == 0 do return .Bad_Certificate
+
+	leaf, p_err := x509_parse(chain_ders[0])
+	if p_err != .None || leaf.public_key_kind == .Unknown do return .Bad_Certificate
+
+	host := transmute(string)state.server_name[:state.server_name_length] if state.server_name_length > 0 else ""
+	if state.verify_peer {
+		chain_err := x509_verify_chain(chain_ders[:chain_count], state.trust_roots, host, state.current_unix_time)
+		if chain_err != .None do return chain_err
+	} else if state.verify_server_hostname && len(host) > 0 {
+		if !x509_matches_hostname(&leaf, host) do return .Bad_Certificate
+	}
+
+	// Copy leaf public key material into Client_State so it outlives the reassembly slice.
+	state.peer_key_kind = leaf.public_key_kind
+	switch leaf.public_key_kind {
+	case .Ed25519:
+		state.peer_ed25519_public_key = leaf.ed25519_public_key
+	case .Ecdsa_P256, .Ecdsa_P384:
+		if len(leaf.public_key_bytes) > len(state.peer_ec_public_key) do return .Bad_Certificate
+		for i in 0 ..< len(leaf.public_key_bytes) do state.peer_ec_public_key[i] = leaf.public_key_bytes[i]
+		state.peer_ec_public_key_len = len(leaf.public_key_bytes)
+	case .Rsa:
+		mlen := len(leaf.rsa_public_key.modulus)
+		if mlen == 0 || mlen > len(state.peer_rsa_modulus) do return .Bad_Certificate
+		for i in 0 ..< mlen do state.peer_rsa_modulus[i] = leaf.rsa_public_key.modulus[i]
+		state.peer_rsa_modulus_len = mlen
+		state.peer_rsa_exponent = leaf.rsa_public_key.exponent
+	case .Unknown:
+		return .Bad_Certificate
+	}
+	state.has_peer_public_key = true
+	transcript_update(&state.transcript, msg)
+	state.phase = .Wait_Certificate_Verify
+	return .None
+}
+
+@(private)
+client_handle_certificate_verify :: proc "contextless" (state: ^Client_State, msg: []u8) -> Tls_Error {
+	if !state.has_peer_public_key do return .Bad_Certificate
+	if len(msg) < 4 + 4 do return .Decode_Error
+	body := msg[4:]
+	scheme := Signature_Scheme(byte_codec.unchecked_get_u16_be(body))
+	sig_len := int(byte_codec.unchecked_get_u16_be(body[2:]))
+	if 4 + sig_len != len(body) || sig_len == 0 do return .Decode_Error
+	sig_bytes := body[4 : 4 + sig_len]
+
+	use_sha384 := cipher_suite_uses_sha384(state.negotiated_cipher_suite)
+	transcript_hash, hlen := transcript_finish_copy(&state.transcript, use_sha384)
+	cv_buf: [146]u8
+	signed_content := build_certificate_verify_input(transcript_hash[:hlen], true, &cv_buf)
+
+	verified := false
+	#partial switch scheme {
+	case .Ed25519:
+		if state.peer_key_kind != .Ed25519 do return .Unsupported_Signature
+		if sig_len != ed25519.SIGNATURE_SIZE do return .Decode_Error
+		signature: ed25519.Signature
+		for i in 0 ..< 64 do signature[i] = sig_bytes[i]
+		verified = ed25519.verify(state.peer_ed25519_public_key, signed_content, signature)
+	case .Ecdsa_Secp256r1_Sha256:
+		if state.peer_key_kind != .Ecdsa_P256 do return .Unsupported_Signature
+		verified = p256.verify_der(state.peer_ec_public_key[:state.peer_ec_public_key_len], signed_content, sig_bytes)
+	case .Ecdsa_Secp384r1_Sha384:
+		if state.peer_key_kind != .Ecdsa_P384 do return .Unsupported_Signature
+		verified = p384.verify_der(state.peer_ec_public_key[:state.peer_ec_public_key_len], signed_content, sig_bytes)
+	case .Rsa_Pss_Rsae_Sha256, .Rsa_Pss_Pss_Sha256:
+		if state.peer_key_kind != .Rsa do return .Unsupported_Signature
+		key := rsa.Public_Key{modulus = state.peer_rsa_modulus[:state.peer_rsa_modulus_len], exponent = state.peer_rsa_exponent}
+		verified = rsa.verify_pss(key, .Sha256, signed_content, sig_bytes)
+	case .Rsa_Pss_Rsae_Sha384, .Rsa_Pss_Pss_Sha384:
+		if state.peer_key_kind != .Rsa do return .Unsupported_Signature
+		key := rsa.Public_Key{modulus = state.peer_rsa_modulus[:state.peer_rsa_modulus_len], exponent = state.peer_rsa_exponent}
+		verified = rsa.verify_pss(key, .Sha384, signed_content, sig_bytes)
+	case .Rsa_Pss_Rsae_Sha512, .Rsa_Pss_Pss_Sha512:
+		if state.peer_key_kind != .Rsa do return .Unsupported_Signature
+		key := rsa.Public_Key{modulus = state.peer_rsa_modulus[:state.peer_rsa_modulus_len], exponent = state.peer_rsa_exponent}
+		verified = rsa.verify_pss(key, .Sha512, signed_content, sig_bytes)
+	case:
+		return .Unsupported_Signature
+	}
+	if !verified do return .Certificate_Verify_Failed
+
+	transcript_update(&state.transcript, msg)
+	state.phase = .Wait_Server_Finished
+	return .None
+}
+
+@(private)
+client_handle_server_finished :: proc "contextless" (
+	state:        ^Client_State,
+	msg:          []u8,
+	response_out: []u8,
+) -> (response: []u8, err: Tls_Error) {
+	use_sha384 := cipher_suite_uses_sha384(state.negotiated_cipher_suite)
+	hlen := 48 if use_sha384 else 32
+	if len(msg) != 4 + hlen do return nil, .Decode_Error
+	transcript_before, _ := transcript_finish_copy(&state.transcript, use_sha384)
+	expected, _ := ks_compute_finished(state.server_handshake_secret, transcript_before[:hlen], use_sha384)
+	defer {
+		#secure expected = {}
+	}
+	if !crypto.constant_time_equal(msg[4 : 4 + hlen], expected[:hlen]) {
+		return nil, .Finished_Verify_Failed
+	}
+
+	// Update transcript with Server Finished -> derive application traffic secrets!
+	transcript_update(&state.transcript, msg)
+	ch_sf_hash, _ := transcript_finish_copy(&state.transcript, use_sha384)
+
+	master := ks_master_secret(state.handshake_secret, use_sha384)
+	state.client_application_secret = ks_derive_secret(master, "c ap traffic", ch_sf_hash[:hlen], use_sha384)
+	state.server_application_secret = ks_derive_secret(master, "s ap traffic", ch_sf_hash[:hlen], use_sha384)
+	#secure master = {}
+
+	out_cursor := 0
+	// If the server sent CertificateRequest, emit an empty client Certificate message first (RFC 8446 Section 4.4.2).
+	if state.client_cert_requested {
+		cert_msg: [72]u8
+		body_len := 1 + state.cert_req_context_len + 3
+		cert_msg[0] = u8(Handshake_Type.Certificate)
+		write_u24_be(cert_msg[:], 1, body_len)
+		cert_msg[4] = u8(state.cert_req_context_len)
+		for i in 0 ..< state.cert_req_context_len do cert_msg[5 + i] = state.cert_req_context[i]
+		write_u24_be(cert_msg[:], 5 + state.cert_req_context_len, 0)
+		cert_slice := cert_msg[:4 + body_len]
+		transcript_update(&state.transcript, cert_slice)
+		cert_rec, c_enc_err := record_encrypt(response_out[out_cursor:], &state.write_keys, .Handshake, cert_slice)
+		if c_enc_err != .None do return nil, c_enc_err
+		out_cursor += len(cert_rec)
+	}
+
+	// Emit Client Finished encrypted with client handshake keys.
+	fin_hash, _ := transcript_finish_copy(&state.transcript, use_sha384)
+	client_verify, _ := ks_compute_finished(state.client_handshake_secret, fin_hash[:hlen], use_sha384)
+	client_fin_msg: [52]u8
+	client_fin_msg[0] = u8(Handshake_Type.Finished)
+	write_u24_be(client_fin_msg[:], 1, hlen)
+	for index in 0 ..< hlen do client_fin_msg[4 + index] = client_verify[index]
+	#secure client_verify = {}
+
+	fin_record, enc_err := record_encrypt(response_out[out_cursor:], &state.write_keys, .Handshake, client_fin_msg[:4 + hlen])
+	if enc_err != .None do return nil, enc_err
+	out_cursor += len(fin_record)
+	transcript_update(&state.transcript, client_fin_msg[:4 + hlen])
+
+	// Switch both directions to application traffic keys and wipe handshake secrets.
+	crypto.wipe_value(&state.handshake_secret)
+	crypto.wipe_value(&state.client_handshake_secret)
+	crypto.wipe_value(&state.server_handshake_secret)
+	crypto.wipe_value(&state.write_keys)
+	crypto.wipe_value(&state.read_keys)
+	state.write_keys = ks_derive_traffic_keys(state.client_application_secret, state.negotiated_cipher_suite)
+	state.read_keys = ks_derive_traffic_keys(state.server_application_secret, state.negotiated_cipher_suite)
+	state.phase = .Connected
+	return response_out[:out_cursor], .None
+}
+
+@(private)
+client_drain_handshake_messages :: proc "contextless" (
+	state:        ^Client_State,
+	response_out: []u8,
+) -> (response: []u8, err: Tls_Error) {
+	hs_buf := client_handshake_buf(state)
+	offset := 0
+	final_response: []u8
+	for offset + 4 <= state.handshake_reassembly_len {
+		msg_type := Handshake_Type(hs_buf[offset])
+		msg_body_len := read_u24_be(hs_buf, offset + 1)
+		msg_total := 4 + msg_body_len
+		if offset + msg_total > state.handshake_reassembly_len do break
+
+		msg := hs_buf[offset : offset + msg_total]
+		offset += msg_total
+
+		switch state.phase {
+		case .Wait_Server_Hello:
+			if msg_type != .Server_Hello do return nil, .Unexpected_Message
+			resp, e := client_handle_server_hello(state, msg, response_out)
+			if e != .None do return nil, e
+			if len(resp) > 0 do final_response = resp
+		case .Wait_Encrypted_Extensions:
+			if msg_type != .Encrypted_Extensions do return nil, .Unexpected_Message
+			e := client_handle_encrypted_extensions(state, msg)
+			if e != .None do return nil, e
+		case .Wait_Certificate:
+			if state.negotiated_version == .Tls_1_2 {
+				if msg_type != .Certificate do return nil, .Unexpected_Message
+				e := client_handle_tls12_certificate(state, msg)
+				if e != .None do return nil, e
+			} else if msg_type == .Certificate_Request {
+				e := client_handle_certificate_request(state, msg)
+				if e != .None do return nil, e
+			} else if msg_type == .Certificate {
+				e := client_handle_certificate(state, msg)
+				if e != .None do return nil, e
+			} else {
+				return nil, .Unexpected_Message
+			}
+		case .Wait_Server_Key_Exchange:
+			if msg_type == .Certificate_Status {
+				// Ignore optional OCSP stapling CertificateStatus message in TLS 1.2 (still hashed in transcript!).
+				transcript_update(&state.transcript, msg)
+			} else if msg_type == .Server_Key_Exchange {
+				e := client_handle_tls12_server_key_exchange(state, msg)
+				if e != .None do return nil, e
+			} else {
+				return nil, .Unexpected_Message
+			}
+		case .Wait_Server_Hello_Done:
+			if msg_type == .Certificate_Request {
+				state.client_cert_requested = true
+				transcript_update(&state.transcript, msg)
+			} else if msg_type == .Server_Hello_Done {
+				resp, e := client_handle_tls12_server_hello_done(state, msg, response_out)
+				if e != .None do return nil, e
+				final_response = resp
+			} else {
+				return nil, .Unexpected_Message
+			}
+		case .Wait_Server_Change_Cipher_Spec:
+			if msg_type == .New_Session_Ticket {
+				// RFC 5077 TLS 1.2 NewSessionTicket arrives before ChangeCipherSpec; hashed in transcript.
+				transcript_update(&state.transcript, msg)
+			} else {
+				return nil, .Unexpected_Message
+			}
+		case .Wait_Certificate_Verify:
+			if msg_type != .Certificate_Verify do return nil, .Unexpected_Message
+			e := client_handle_certificate_verify(state, msg)
+			if e != .None do return nil, e
+		case .Wait_Server_Finished:
+			if msg_type != .Finished do return nil, .Unexpected_Message
+			if state.negotiated_version == .Tls_1_2 {
+				e := client_handle_tls12_server_finished(state, msg)
+				if e != .None do return nil, e
+			} else {
+				resp, e := client_handle_server_finished(state, msg, response_out)
+				if e != .None do return nil, e
+				final_response = resp
+			}
+		case .Connected:
+			if msg_type == .New_Session_Ticket {
+				// Ignore post-handshake session tickets cleanly.
+			} else if msg_type == .Key_Update {
+				if msg_body_len != 1 do return nil, .Decode_Error
+				update_req := msg[4]
+				if update_req > 1 do return nil, .Decode_Error
+				use_sha384 := cipher_suite_uses_sha384(state.negotiated_cipher_suite)
+				next_server_secret := ks_next_traffic_secret(state.server_application_secret, use_sha384)
+				crypto.wipe_value(&state.server_application_secret)
+				state.server_application_secret = next_server_secret
+				crypto.wipe_value(&next_server_secret)
+				crypto.wipe_value(&state.read_keys)
+				state.read_keys = ks_derive_traffic_keys(state.server_application_secret, state.negotiated_cipher_suite)
+				if update_req == 1 {
+					ku_msg := [5]u8{u8(Handshake_Type.Key_Update), 0, 0, 1, 0}
+					resp, enc_err := record_encrypt(response_out, &state.write_keys, .Handshake, ku_msg[:])
+					if enc_err != .None do return nil, enc_err
+					next_client_secret := ks_next_traffic_secret(state.client_application_secret, use_sha384)
+					crypto.wipe_value(&state.client_application_secret)
+					state.client_application_secret = next_client_secret
+					crypto.wipe_value(&next_client_secret)
+					crypto.wipe_value(&state.write_keys)
+					state.write_keys = ks_derive_traffic_keys(state.client_application_secret, state.negotiated_cipher_suite)
+					final_response = resp
+				}
+			} else {
+				return nil, .Unexpected_Message
+			}
+		case:
+			return nil, .Unexpected_Message
+		}
+	}
+
+	if offset > 0 {
+		remaining := state.handshake_reassembly_len - offset
+		for index in 0 ..< remaining {
+			hs_buf[index] = hs_buf[offset + index]
+		}
+		state.handshake_reassembly_len = remaining
+	}
+	return final_response, .None
+}
+// Feeds one incoming TLS record from `wire` into `Client_State`.
+// Returns bytes consumed, any outgoing handshake response (such as Client Finished),
+// and any decrypted application data written into `app_data_out`.
+@(require_results)
+client_process_record :: proc "contextless" (
+	state:                  ^Client_State,
+	wire:                   []u8,
+	handshake_response_out: []u8,
+	app_data_out:           []u8,
+) -> (result: Process_Result, err: Tls_Error) {
+	if state == nil do return {}, .Invalid_Argument
+	if state.phase == .Failed do return {}, .Handshake_Failure
+	if state.phase == .Closed do return {}, .Closed
+
+	total, peek_err := record_peek_length(wire)
+	if peek_err != .None do return {}, peek_err
+	outer_type := Content_Type(wire[0])
+	payload := wire[RECORD_HEADER_SIZE:total]
+
+	// ChangeCipherSpec: in TLS 1.2 activates server read keys; in TLS 1.3 ignored for middlebox compatibility.
+	if outer_type == .Change_Cipher_Spec {
+		if len(payload) != 1 || payload[0] != 1 {
+			state.phase = .Failed
+			return Process_Result{consumed = total}, .Unexpected_Message
+		}
+		if state.negotiated_version == .Tls_1_2 && state.phase == .Wait_Server_Change_Cipher_Spec {
+			if state.handshake_reassembly_len != 0 {
+				state.phase = .Failed
+				return Process_Result{consumed = total}, .Unexpected_Message
+			}
+			state.read_keys = state.tls12_pending_read_keys
+			crypto.wipe_value(&state.tls12_pending_read_keys)
+			state.phase = .Wait_Server_Finished
+		}
+		return Process_Result{consumed = total, content_type = .Change_Cipher_Spec}, .None
+	}
+
+	// Unencrypted phase (Wait_Server_Hello): expect plaintext Handshake or Alert.
+	if !state.read_keys.active {
+		if outer_type == .Alert {
+			if len(payload) != 2 {
+				state.phase = .Failed
+				return Process_Result{consumed = total}, .Decode_Error
+			}
+			desc := Alert_Description(payload[1])
+			state.last_alert = desc
+			state.phase = .Closed if desc == .Close_Notify else .Failed
+			return Process_Result{consumed = total, content_type = .Alert, alert = desc}, .Closed if desc == .Close_Notify else .Alert_Received
+		}
+		if outer_type != .Handshake {
+			state.phase = .Failed
+			return Process_Result{consumed = total}, .Unexpected_Message
+		}
+		hs_buf := client_handshake_buf(state)
+		if state.handshake_reassembly_len + len(payload) > len(hs_buf) {
+			state.phase = .Failed
+			return Process_Result{consumed = total}, .Record_Overflow
+		}
+		for index in 0 ..< len(payload) {
+			hs_buf[state.handshake_reassembly_len + index] = payload[index]
+		}
+		state.handshake_reassembly_len += len(payload)
+		resp, d_err := client_drain_handshake_messages(state, handshake_response_out)
+		if d_err != .None {
+			state.phase = .Failed
+			return Process_Result{consumed = total}, d_err
+		}
+		return Process_Result{consumed = total, response = resp, content_type = .Handshake}, .None
+	}
+
+	// Encrypted phase (handshake or connected).
+	if state.phase != .Connected {
+		// Decrypt directly into handshake reassembly tail.
+		hs_buf := client_handshake_buf(state)
+		dest := hs_buf[state.handshake_reassembly_len:]
+		plain, inner_type, consumed, dec_err := record_decrypt(dest, &state.read_keys, wire[:total])
+		if dec_err != .None {
+			state.phase = .Failed
+			return Process_Result{consumed = consumed}, dec_err
+		}
+		if inner_type == .Alert {
+			if len(plain) != 2 {
+				state.phase = .Failed
+				return Process_Result{consumed = consumed}, .Decode_Error
+			}
+			desc := Alert_Description(plain[1])
+			state.last_alert = desc
+			state.phase = .Closed if desc == .Close_Notify else .Failed
+			return Process_Result{consumed = consumed, content_type = .Alert, alert = desc}, .Closed if desc == .Close_Notify else .Alert_Received
+		}
+		if inner_type != .Handshake {
+			state.phase = .Failed
+			return Process_Result{consumed = consumed}, .Unexpected_Message
+		}
+		state.handshake_reassembly_len += len(plain)
+		resp, d_err := client_drain_handshake_messages(state, handshake_response_out)
+		if d_err != .None {
+			state.phase = .Failed
+			return Process_Result{consumed = consumed}, d_err
+		}
+		return Process_Result{consumed = consumed, response = resp, content_type = .Handshake}, .None
+	}
+
+	// Connected application phase: decrypt directly into caller's app_data_out.
+	plain, inner_type, consumed, dec_err := record_decrypt(app_data_out, &state.read_keys, wire[:total])
+	if dec_err != .None {
+		state.phase = .Failed
+		return Process_Result{consumed = consumed}, dec_err
+	}
+	if inner_type == .Application_Data {
+		return Process_Result{consumed = consumed, application_data = plain, content_type = .Application_Data}, .None
+	}
+	if inner_type == .Alert {
+		if len(plain) != 2 {
+			state.phase = .Failed
+			return Process_Result{consumed = consumed}, .Decode_Error
+		}
+		desc := Alert_Description(plain[1])
+		state.last_alert = desc
+		state.phase = .Closed if desc == .Close_Notify else .Failed
+		return Process_Result{consumed = consumed, content_type = .Alert, alert = desc}, .Closed if desc == .Close_Notify else .Alert_Received
+	}
+	if inner_type == .Handshake {
+		hs_buf := client_handshake_buf(state)
+		if state.handshake_reassembly_len + len(plain) > len(hs_buf) {
+			state.phase = .Failed
+			return Process_Result{consumed = consumed}, .Record_Overflow
+		}
+		for index in 0 ..< len(plain) {
+			hs_buf[state.handshake_reassembly_len + index] = plain[index]
+		}
+		state.handshake_reassembly_len += len(plain)
+		resp, d_err := client_drain_handshake_messages(state, handshake_response_out)
+		if d_err != .None {
+			state.phase = .Failed
+			return Process_Result{consumed = consumed}, d_err
+		}
+		return Process_Result{consumed = consumed, response = resp, content_type = .Handshake}, .None
+	}
+	state.phase = .Failed
+	return Process_Result{consumed = consumed}, .Unexpected_Message
+}
+
+// Encrypts `plaintext` as an application data record from a connected `Client_State`.
+@(require_results)
+client_write_application_data :: proc "contextless" (
+	state:     ^Client_State,
+	output:    []u8,
+	plaintext: []u8,
+) -> (written: []u8, err: Tls_Error) {
+	if state == nil || state.phase != .Connected do return nil, .Unexpected_Message
+	return record_encrypt(output, &state.write_keys, .Application_Data, plaintext)
+}
+
+// Emits an encrypted `Alert_Description.Close_Notify` alert record from `Client_State`.
+@(require_results)
+client_write_close_notify :: proc "contextless" (
+	state:  ^Client_State,
+	output: []u8,
+) -> (written: []u8, err: Tls_Error) {
+	if state == nil || !state.write_keys.active do return nil, .Unexpected_Message
+	alert_bytes := [2]u8{u8(Alert_Level.Warning), u8(Alert_Description.Close_Notify)}
+	record, enc_err := record_encrypt(output, &state.write_keys, .Alert, alert_bytes[:])
+	if enc_err != .None do return nil, enc_err
+	state.phase = .Closed
+	return record, .None
+}
+
+// ============================================================================
+// Freestanding TLS 1.3 Server State Machine
+// ============================================================================
+
+// Caller-owned freestanding TLS 1.3 server connection state.
+Server_State :: struct {
+	phase:                     Handshake_Phase,
+	negotiated_cipher_suite:   Cipher_Suite,
+	last_alert:                Alert_Description,
+	server_seed:               ed25519.Seed,
+	server_certificate_der:    [MAX_CERTIFICATE_SIZE]u8,
+	server_certificate_len:    int,
+	alpn_protocol:             [64]u8,
+	alpn_protocol_length:      int,
+	client_sni:                [256]u8,
+	client_sni_length:         int,
+	negotiated_alpn:           [64]u8,
+	negotiated_alpn_length:    int,
+	server_random:             [32]u8,
+	ephemeral_private:         x25519.Key,
+	ephemeral_public:          x25519.Key,
+	transcript:                Transcript_Hash,
+	handshake_secret:          Secret_Buf,
+	client_handshake_secret:   Secret_Buf,
+	server_handshake_secret:   Secret_Buf,
+	client_application_secret: Secret_Buf,
+	server_application_secret: Secret_Buf,
+	read_keys:                 Traffic_Keys,
+	write_keys:                Traffic_Keys,
+	handshake_reassembly:      [SERVER_HANDSHAKE_BUFFER_CAPACITY]u8,
+	handshake_reassembly_len:  int,
+}
+
+// Initializes a freestanding `Server_State` with 64 bytes of caller-supplied
+// entropy, an Ed25519 signing seed, and its matching DER-encoded X.509 certificate.
+@(require_results)
+server_init :: proc "contextless" (
+	state:           ^Server_State,
+	entropy:         [64]u8,
+	server_seed:     ed25519.Seed,
+	certificate_der: []u8,
+	alpn:            string = "",
+) -> Tls_Error {
+	if state == nil || len(certificate_der) == 0 || len(certificate_der) > MAX_CERTIFICATE_SIZE {
+		return .Invalid_Argument
+	}
+	state^ = {}
+	state.phase = .Wait_Client_Hello
+	state.server_seed = server_seed
+	state.transcript = transcript_init()
+
+	for index in 0 ..< len(certificate_der) {
+		state.server_certificate_der[index] = certificate_der[index]
+	}
+	state.server_certificate_len = len(certificate_der)
+
+	for index in 0 ..< 32 {
+		state.server_random[index] = entropy[index]
+		state.ephemeral_private[index] = entropy[32 + index]
+	}
+	state.ephemeral_public = x25519.public_key(state.ephemeral_private)
+
+	alpn_len := len(alpn)
+	if alpn_len > len(state.alpn_protocol) do alpn_len = len(state.alpn_protocol)
+	for index in 0 ..< alpn_len {
+		state.alpn_protocol[index] = alpn[index]
+	}
+	state.alpn_protocol_length = alpn_len
+	return .None
+}
+
+// Wipes all secret key material inside `Server_State` using `#secure`.
+server_wipe :: proc "contextless" (state: ^Server_State) {
+	crypto.wipe_value(state)
+}
+
+@(private)
+server_handle_client_hello :: proc "contextless" (
+	state:        ^Server_State,
+	msg:          []u8,
+	response_out: []u8,
+) -> (response: []u8, err: Tls_Error) {
+	if len(msg) < 4 + 2 + 32 + 1 + 2 + 2 + 2 do return nil, .Decode_Error
+	body := msg[4:]
+	cursor := 0
+	// legacy_version (2) + random (32)
+	cursor += 34
+
+	sid_len := int(body[cursor])
+	cursor += 1
+	if sid_len > 32 || cursor + sid_len + 2 > len(body) do return nil, .Decode_Error
+	client_sid := body[cursor : cursor + sid_len]
+	cursor += sid_len
+
+	suites_len := int(byte_codec.unchecked_get_u16_be(body[cursor:]))
+	cursor += 2
+	if suites_len < 2 || (suites_len & 1) != 0 || cursor + suites_len + 1 > len(body) do return nil, .Decode_Error
+
+	chosen_suite := Cipher_Suite(0)
+	for offset := 0; offset < suites_len; offset += 2 {
+		candidate := Cipher_Suite(byte_codec.unchecked_get_u16_be(body[cursor + offset:]))
+		if chosen_suite == Cipher_Suite(0) && cipher_suite_is_supported(candidate) {
+			chosen_suite = candidate
+		}
+	}
+	cursor += suites_len
+	if chosen_suite == Cipher_Suite(0) do return nil, .Unsupported_Cipher_Suite
+	state.negotiated_cipher_suite = chosen_suite
+
+	comp_len := int(body[cursor])
+	cursor += 1
+	if comp_len < 1 || cursor + comp_len + 2 > len(body) do return nil, .Decode_Error
+	cursor += comp_len
+
+	ext_total := int(byte_codec.unchecked_get_u16_be(body[cursor:]))
+	cursor += 2
+	if cursor + ext_total != len(body) do return nil, .Decode_Error
+
+	saw_tls13 := false
+	saw_x25519 := false
+	client_pub: x25519.Key
+
+	ext_end := cursor + ext_total
+	for cursor < ext_end {
+		if cursor + 4 > ext_end do return nil, .Decode_Error
+		ext_type := Extension_Type(byte_codec.unchecked_get_u16_be(body[cursor:]))
+		ext_len := int(byte_codec.unchecked_get_u16_be(body[cursor + 2:]))
+		cursor += 4
+		if cursor + ext_len > ext_end do return nil, .Decode_Error
+		ext_data := body[cursor : cursor + ext_len]
+		cursor += ext_len
+
+		switch ext_type {
+		case .Supported_Versions:
+			if ext_len < 3 do return nil, .Decode_Error
+			v_len := int(ext_data[0])
+			if 1 + v_len != ext_len || (v_len & 1) != 0 do return nil, .Decode_Error
+			for offset := 1; offset < 1 + v_len; offset += 2 {
+				if Protocol_Version(byte_codec.unchecked_get_u16_be(ext_data[offset:])) == .Tls_1_3 {
+					saw_tls13 = true
+				}
+			}
+		case .Key_Share:
+			if ext_len < 2 do return nil, .Decode_Error
+			ks_len := int(byte_codec.unchecked_get_u16_be(ext_data))
+			if 2 + ks_len != ext_len do return nil, .Decode_Error
+			ks_cursor := 2
+			for ks_cursor + 4 <= ext_len {
+				group := Named_Group(byte_codec.unchecked_get_u16_be(ext_data[ks_cursor:]))
+				k_len := int(byte_codec.unchecked_get_u16_be(ext_data[ks_cursor + 2:]))
+				ks_cursor += 4
+				if ks_cursor + k_len > ext_len do return nil, .Decode_Error
+				if group == .X25519 && k_len == 32 && !saw_x25519 {
+					for index in 0 ..< 32 do client_pub[index] = ext_data[ks_cursor + index]
+					saw_x25519 = true
+				}
+				ks_cursor += k_len
+			}
+		case .Server_Name:
+			if ext_len >= 5 {
+				list_len := int(byte_codec.unchecked_get_u16_be(ext_data))
+				if 2 + list_len == ext_len && ext_data[2] == 0 {
+					host_len := int(byte_codec.unchecked_get_u16_be(ext_data[3:]))
+					if 5 + host_len <= ext_len {
+						take := host_len
+						if take > len(state.client_sni) do take = len(state.client_sni)
+						for index in 0 ..< take do state.client_sni[index] = ext_data[5 + index]
+						state.client_sni_length = take
+					}
+				}
+			}
+		case .Application_Layer_Protocol_Negotiation:
+			if state.alpn_protocol_length > 0 && ext_len >= 4 {
+				list_len := int(byte_codec.unchecked_get_u16_be(ext_data))
+				if 2 + list_len == ext_len {
+					a_cursor := 2
+					want := state.alpn_protocol[:state.alpn_protocol_length]
+					for a_cursor < ext_len {
+						p_len := int(ext_data[a_cursor])
+						a_cursor += 1
+						if a_cursor + p_len > ext_len do break
+						if memory.bytes_equal(ext_data[a_cursor : a_cursor + p_len], want) {
+							for index in 0 ..< p_len do state.negotiated_alpn[index] = want[index]
+							state.negotiated_alpn_length = p_len
+							break
+						}
+						a_cursor += p_len
+					}
+				}
+			}
+		case:
+		}
+	}
+
+	if !saw_tls13 do return nil, .Unsupported_Version
+	if !saw_x25519 do return nil, .Unsupported_Group
+
+	shared_secret, x_ok := x25519.scalar_mult(state.ephemeral_private, client_pub)
+	crypto.wipe_value(&state.ephemeral_private)
+	defer {
+		#secure shared_secret = {}
+	}
+	if !x_ok do return nil, .Handshake_Failure
+
+	// Add ClientHello to server transcript.
+	transcript_update(&state.transcript, msg)
+
+	out_cursor := 0
+
+	// 1. Build and emit plaintext ServerHello record.
+	sh: [256]u8
+	sh_cursor := 4
+	byte_codec.unchecked_put_u16_be(sh[sh_cursor:], u16(Protocol_Version.Tls_1_2))
+	sh_cursor += 2
+	for index in 0 ..< 32 do sh[sh_cursor + index] = state.server_random[index]
+	sh_cursor += 32
+	sh[sh_cursor] = u8(sid_len)
+	sh_cursor += 1
+	for index in 0 ..< sid_len do sh[sh_cursor + index] = client_sid[index]
+	sh_cursor += sid_len
+	byte_codec.unchecked_put_u16_be(sh[sh_cursor:], u16(state.negotiated_cipher_suite))
+	sh_cursor += 2
+	sh[sh_cursor] = 0 // legacy_compression_method
+	sh_cursor += 1
+	// Extensions: supported_versions (6 bytes) + key_share (40 bytes) = 46 bytes
+	byte_codec.unchecked_put_u16_be(sh[sh_cursor:], 46)
+	sh_cursor += 2
+	byte_codec.unchecked_put_u16_be(sh[sh_cursor:], u16(Extension_Type.Supported_Versions))
+	sh_cursor += 2
+	byte_codec.unchecked_put_u16_be(sh[sh_cursor:], 2)
+	sh_cursor += 2
+	byte_codec.unchecked_put_u16_be(sh[sh_cursor:], u16(Protocol_Version.Tls_1_3))
+	sh_cursor += 2
+	byte_codec.unchecked_put_u16_be(sh[sh_cursor:], u16(Extension_Type.Key_Share))
+	sh_cursor += 2
+	byte_codec.unchecked_put_u16_be(sh[sh_cursor:], 36)
+	sh_cursor += 2
+	byte_codec.unchecked_put_u16_be(sh[sh_cursor:], u16(Named_Group.X25519))
+	sh_cursor += 2
+	byte_codec.unchecked_put_u16_be(sh[sh_cursor:], 32)
+	sh_cursor += 2
+	for index in 0 ..< 32 do sh[sh_cursor + index] = state.ephemeral_public[index]
+	sh_cursor += 32
+
+	sh[0] = u8(Handshake_Type.Server_Hello)
+	write_u24_be(sh[:], 1, sh_cursor - 4)
+
+	transcript_update(&state.transcript, sh[:sh_cursor])
+	sh_rec, sh_err := record_write_plaintext(response_out[out_cursor:], .Handshake, .Tls_1_2, sh[:sh_cursor])
+	if sh_err != .None do return nil, sh_err
+	out_cursor += len(sh_rec)
+
+	// Derive handshake keys from transcript(CH || SH).
+	use_sha384 := cipher_suite_uses_sha384(state.negotiated_cipher_suite)
+	hlen := 48 if use_sha384 else 32
+	ch_sh_hash, _ := transcript_finish_copy(&state.transcript, use_sha384)
+	early := ks_early_secret(use_sha384)
+	state.handshake_secret = ks_handshake_secret(early, shared_secret[:], use_sha384)
+	#secure early = {}
+	state.client_handshake_secret = ks_derive_secret(state.handshake_secret, "c hs traffic", ch_sh_hash[:hlen], use_sha384)
+	state.server_handshake_secret = ks_derive_secret(state.handshake_secret, "s hs traffic", ch_sh_hash[:hlen], use_sha384)
+	state.write_keys = ks_derive_traffic_keys(state.server_handshake_secret, state.negotiated_cipher_suite)
+	state.read_keys = ks_derive_traffic_keys(state.client_handshake_secret, state.negotiated_cipher_suite)
+
+	// 2. Build and encrypt EncryptedExtensions.
+	ee: [128]u8
+	ee_cursor := 4
+	if state.negotiated_alpn_length > 0 {
+		p_len := state.negotiated_alpn_length
+		byte_codec.unchecked_put_u16_be(ee[ee_cursor:], u16(7 + p_len))
+		ee_cursor += 2
+		byte_codec.unchecked_put_u16_be(ee[ee_cursor:], u16(Extension_Type.Application_Layer_Protocol_Negotiation))
+		ee_cursor += 2
+		byte_codec.unchecked_put_u16_be(ee[ee_cursor:], u16(3 + p_len))
+		ee_cursor += 2
+		byte_codec.unchecked_put_u16_be(ee[ee_cursor:], u16(1 + p_len))
+		ee_cursor += 2
+		ee[ee_cursor] = u8(p_len)
+		ee_cursor += 1
+		for index in 0 ..< p_len do ee[ee_cursor + index] = state.negotiated_alpn[index]
+		ee_cursor += p_len
+	} else {
+		byte_codec.unchecked_put_u16_be(ee[ee_cursor:], 0)
+		ee_cursor += 2
+	}
+	ee[0] = u8(Handshake_Type.Encrypted_Extensions)
+	write_u24_be(ee[:], 1, ee_cursor - 4)
+	transcript_update(&state.transcript, ee[:ee_cursor])
+
+	ee_rec, ee_err := record_encrypt(response_out[out_cursor:], &state.write_keys, .Handshake, ee[:ee_cursor])
+	if ee_err != .None do return nil, ee_err
+	out_cursor += len(ee_rec)
+
+	// 3. Build Certificate message into state.handshake_reassembly (reusing it cleanly: zero large stack array!) and encrypt.
+	cert_entry_len := 3 + state.server_certificate_len + 2
+	cert_body_len := 1 + 3 + cert_entry_len
+	cert_msg_len := 4 + cert_body_len
+	if cert_msg_len > SERVER_HANDSHAKE_BUFFER_CAPACITY do return nil, .Buffer_Too_Small
+	cert_buf := state.handshake_reassembly[:cert_msg_len]
+	cert_buf[0] = u8(Handshake_Type.Certificate)
+	write_u24_be(cert_buf, 1, cert_body_len)
+	cert_buf[4] = 0 // certificate_request_context len = 0
+	write_u24_be(cert_buf, 5, cert_entry_len)
+	write_u24_be(cert_buf, 8, state.server_certificate_len)
+	for index in 0 ..< state.server_certificate_len {
+		cert_buf[11 + index] = state.server_certificate_der[index]
+	}
+	byte_codec.unchecked_put_u16_be(cert_buf[11 + state.server_certificate_len:], 0) // entry extensions len = 0
+	transcript_update(&state.transcript, cert_buf)
+
+	cert_rec, cert_err := record_encrypt(response_out[out_cursor:], &state.write_keys, .Handshake, cert_buf)
+	if cert_err != .None do return nil, cert_err
+	out_cursor += len(cert_rec)
+
+	// 4. Build and encrypt CertificateVerify with real Ed25519 signature over RFC 8446 Section 4.4.3 content.
+	cv_transcript, _ := transcript_finish_copy(&state.transcript, use_sha384)
+	cv_buf: [146]u8
+	cv_input := build_certificate_verify_input(cv_transcript[:hlen], true, &cv_buf)
+	cv_sig := ed25519.sign(state.server_seed, cv_input)
+	cv: [72]u8
+	cv[0] = u8(Handshake_Type.Certificate_Verify)
+	write_u24_be(cv[:], 1, 68)
+	byte_codec.unchecked_put_u16_be(cv[4:], u16(Signature_Scheme.Ed25519))
+	byte_codec.unchecked_put_u16_be(cv[6:], 64)
+	for index in 0 ..< 64 do cv[8 + index] = cv_sig[index]
+	transcript_update(&state.transcript, cv[:])
+
+	cv_rec, cv_err := record_encrypt(response_out[out_cursor:], &state.write_keys, .Handshake, cv[:])
+	if cv_err != .None do return nil, cv_err
+	out_cursor += len(cv_rec)
+
+	// 5. Build and encrypt Server Finished.
+	sf_transcript, _ := transcript_finish_copy(&state.transcript, use_sha384)
+	sf_verify, _ := ks_compute_finished(state.server_handshake_secret, sf_transcript[:hlen], use_sha384)
+	sf: [52]u8
+	sf[0] = u8(Handshake_Type.Finished)
+	write_u24_be(sf[:], 1, hlen)
+	for index in 0 ..< hlen do sf[4 + index] = sf_verify[index]
+	#secure sf_verify = {}
+	transcript_update(&state.transcript, sf[:4 + hlen])
+
+	sf_rec, sf_err := record_encrypt(response_out[out_cursor:], &state.write_keys, .Handshake, sf[:4 + hlen])
+	if sf_err != .None do return nil, sf_err
+	out_cursor += len(sf_rec)
+
+	// Derive Application traffic secrets from transcript(CH..SF); switch server write_keys now.
+	ch_sf_hash, _ := transcript_finish_copy(&state.transcript, use_sha384)
+	master := ks_master_secret(state.handshake_secret, use_sha384)
+	state.client_application_secret = ks_derive_secret(master, "c ap traffic", ch_sf_hash[:hlen], use_sha384)
+	state.server_application_secret = ks_derive_secret(master, "s ap traffic", ch_sf_hash[:hlen], use_sha384)
+	#secure master = {}
+
+	crypto.wipe_value(&state.handshake_secret)
+	crypto.wipe_value(&state.server_handshake_secret)
+	crypto.wipe_value(&state.write_keys)
+	state.write_keys = ks_derive_traffic_keys(state.server_application_secret, state.negotiated_cipher_suite)
+	state.phase = .Wait_Client_Finished
+	return response_out[:out_cursor], .None
+}
+
+@(private)
+server_handle_client_finished :: proc "contextless" (state: ^Server_State, msg: []u8) -> Tls_Error {
+	use_sha384 := cipher_suite_uses_sha384(state.negotiated_cipher_suite)
+	hlen := 48 if use_sha384 else 32
+	if len(msg) != 4 + hlen do return .Decode_Error
+	transcript_before, _ := transcript_finish_copy(&state.transcript, use_sha384)
+	expected, _ := ks_compute_finished(state.client_handshake_secret, transcript_before[:hlen], use_sha384)
+	defer {
+		#secure expected = {}
+	}
+	if !crypto.constant_time_equal(msg[4 : 4 + hlen], expected[:hlen]) {
+		return .Finished_Verify_Failed
+	}
+
+	transcript_update(&state.transcript, msg)
+	crypto.wipe_value(&state.client_handshake_secret)
+	crypto.wipe_value(&state.read_keys)
+	state.read_keys = ks_derive_traffic_keys(state.client_application_secret, state.negotiated_cipher_suite)
+	state.phase = .Connected
+	return .None
+}
+
+@(private)
+server_drain_handshake_messages :: proc "contextless" (
+	state:        ^Server_State,
+	response_out: []u8,
+) -> (response: []u8, err: Tls_Error) {
+	offset := 0
+	final_response: []u8
+	for offset + 4 <= state.handshake_reassembly_len {
+		msg_type := Handshake_Type(state.handshake_reassembly[offset])
+		msg_body_len := read_u24_be(state.handshake_reassembly[:], offset + 1)
+		msg_total := 4 + msg_body_len
+		if offset + msg_total > state.handshake_reassembly_len do break
+
+		// Copy message out if we need to reuse handshake_reassembly during server_handle_client_hello.
+		if state.phase == .Wait_Client_Hello {
+			if msg_type != .Client_Hello do return nil, .Unexpected_Message
+			if msg_total > 1024 do return nil, .Record_Overflow
+			ch_copy: [1024]u8
+			for index in 0 ..< msg_total do ch_copy[index] = state.handshake_reassembly[offset + index]
+			offset += msg_total
+			// Compact remaining reassembly before server_handle_client_hello uses scratch space.
+			remaining := state.handshake_reassembly_len - offset
+			for index in 0 ..< remaining {
+				state.handshake_reassembly[index] = state.handshake_reassembly[offset + index]
+			}
+			state.handshake_reassembly_len = remaining
+			offset = 0
+			resp, e := server_handle_client_hello(state, ch_copy[:msg_total], response_out)
+			if e != .None do return nil, e
+			final_response = resp
+			break
+		}
+
+		msg := state.handshake_reassembly[offset : offset + msg_total]
+		offset += msg_total
+
+		if state.phase == .Wait_Client_Finished {
+			if msg_type != .Finished do return nil, .Unexpected_Message
+			e := server_handle_client_finished(state, msg)
+			if e != .None do return nil, e
+		} else if state.phase == .Connected {
+			if msg_type == .Key_Update {
+				if msg_body_len != 1 do return nil, .Decode_Error
+				update_req := msg[4]
+				if update_req > 1 do return nil, .Decode_Error
+				use_sha384 := cipher_suite_uses_sha384(state.negotiated_cipher_suite)
+				next_client_secret := ks_next_traffic_secret(state.client_application_secret, use_sha384)
+				crypto.wipe_value(&state.client_application_secret)
+				state.client_application_secret = next_client_secret
+				crypto.wipe_value(&next_client_secret)
+				crypto.wipe_value(&state.read_keys)
+				state.read_keys = ks_derive_traffic_keys(state.client_application_secret, state.negotiated_cipher_suite)
+				if update_req == 1 {
+					ku_msg := [5]u8{u8(Handshake_Type.Key_Update), 0, 0, 1, 0}
+					resp, enc_err := record_encrypt(response_out, &state.write_keys, .Handshake, ku_msg[:])
+					if enc_err != .None do return nil, enc_err
+					next_server_secret := ks_next_traffic_secret(state.server_application_secret, use_sha384)
+					crypto.wipe_value(&state.server_application_secret)
+					state.server_application_secret = next_server_secret
+					crypto.wipe_value(&next_server_secret)
+					crypto.wipe_value(&state.write_keys)
+					state.write_keys = ks_derive_traffic_keys(state.server_application_secret, state.negotiated_cipher_suite)
+					final_response = resp
+				}
+			} else {
+				return nil, .Unexpected_Message
+			}
+		} else {
+			return nil, .Unexpected_Message
+		}
+	}
+
+	if offset > 0 {
+		remaining := state.handshake_reassembly_len - offset
+		for index in 0 ..< remaining {
+			state.handshake_reassembly[index] = state.handshake_reassembly[offset + index]
+		}
+		state.handshake_reassembly_len = remaining
+	}
+	return final_response, .None
+}
+
+// Feeds one incoming TLS record from `wire` into `Server_State`.
+// On ClientHello, writes the entire server handshake flight into `handshake_response_out`.
+@(require_results)
+server_process_record :: proc "contextless" (
+	state:                  ^Server_State,
+	wire:                   []u8,
+	handshake_response_out: []u8,
+	app_data_out:           []u8,
+) -> (result: Process_Result, err: Tls_Error) {
+	if state == nil do return {}, .Invalid_Argument
+	if state.phase == .Failed do return {}, .Handshake_Failure
+	if state.phase == .Closed do return {}, .Closed
+
+	total, peek_err := record_peek_length(wire)
+	if peek_err != .None do return {}, peek_err
+	outer_type := Content_Type(wire[0])
+	payload := wire[RECORD_HEADER_SIZE:total]
+
+	// Ignore RFC 8446 Section 5 middlebox compatibility ChangeCipherSpec records.
+	if outer_type == .Change_Cipher_Spec {
+		if len(payload) != 1 || payload[0] != 1 {
+			state.phase = .Failed
+			return Process_Result{consumed = total}, .Unexpected_Message
+		}
+		return Process_Result{consumed = total, content_type = .Change_Cipher_Spec}, .None
+	}
+
+	// Plaintext phase (Wait_Client_Hello).
+	if !state.read_keys.active {
+		if outer_type == .Alert {
+			if len(payload) != 2 {
+				state.phase = .Failed
+				return Process_Result{consumed = total}, .Decode_Error
+			}
+			desc := Alert_Description(payload[1])
+			state.last_alert = desc
+			state.phase = .Closed if desc == .Close_Notify else .Failed
+			return Process_Result{consumed = total, content_type = .Alert, alert = desc}, .Closed if desc == .Close_Notify else .Alert_Received
+		}
+		if outer_type != .Handshake {
+			state.phase = .Failed
+			return Process_Result{consumed = total}, .Unexpected_Message
+		}
+		if state.handshake_reassembly_len + len(payload) > SERVER_HANDSHAKE_BUFFER_CAPACITY {
+			state.phase = .Failed
+			return Process_Result{consumed = total}, .Record_Overflow
+		}
+		for index in 0 ..< len(payload) {
+			state.handshake_reassembly[state.handshake_reassembly_len + index] = payload[index]
+		}
+		state.handshake_reassembly_len += len(payload)
+		resp, d_err := server_drain_handshake_messages(state, handshake_response_out)
+		if d_err != .None {
+			state.phase = .Failed
+			return Process_Result{consumed = total}, d_err
+		}
+		return Process_Result{consumed = total, response = resp, content_type = .Handshake}, .None
+	}
+
+	// Encrypted Wait_Client_Finished phase.
+	if state.phase != .Connected {
+		dest := state.handshake_reassembly[state.handshake_reassembly_len:]
+		plain, inner_type, consumed, dec_err := record_decrypt(dest, &state.read_keys, wire[:total])
+		if dec_err != .None {
+			state.phase = .Failed
+			return Process_Result{consumed = consumed}, dec_err
+		}
+		if inner_type == .Alert {
+			if len(plain) != 2 {
+				state.phase = .Failed
+				return Process_Result{consumed = consumed}, .Decode_Error
+			}
+			desc := Alert_Description(plain[1])
+			state.last_alert = desc
+			state.phase = .Closed if desc == .Close_Notify else .Failed
+			return Process_Result{consumed = consumed, content_type = .Alert, alert = desc}, .Closed if desc == .Close_Notify else .Alert_Received
+		}
+		if inner_type != .Handshake {
+			state.phase = .Failed
+			return Process_Result{consumed = consumed}, .Unexpected_Message
+		}
+		state.handshake_reassembly_len += len(plain)
+		resp, d_err := server_drain_handshake_messages(state, handshake_response_out)
+		if d_err != .None {
+			state.phase = .Failed
+			return Process_Result{consumed = consumed}, d_err
+		}
+		return Process_Result{consumed = consumed, response = resp, content_type = .Handshake}, .None
+	}
+
+	// Connected application phase.
+	plain, inner_type, consumed, dec_err := record_decrypt(app_data_out, &state.read_keys, wire[:total])
+	if dec_err != .None {
+		state.phase = .Failed
+		return Process_Result{consumed = consumed}, dec_err
+	}
+	if inner_type == .Application_Data {
+		return Process_Result{consumed = consumed, application_data = plain, content_type = .Application_Data}, .None
+	}
+	if inner_type == .Alert {
+		if len(plain) != 2 {
+			state.phase = .Failed
+			return Process_Result{consumed = consumed}, .Decode_Error
+		}
+		desc := Alert_Description(plain[1])
+		state.last_alert = desc
+		state.phase = .Closed if desc == .Close_Notify else .Failed
+		return Process_Result{consumed = consumed, content_type = .Alert, alert = desc}, .Closed if desc == .Close_Notify else .Alert_Received
+	}
+	if inner_type == .Handshake {
+		if state.handshake_reassembly_len + len(plain) > SERVER_HANDSHAKE_BUFFER_CAPACITY {
+			state.phase = .Failed
+			return Process_Result{consumed = consumed}, .Record_Overflow
+		}
+		for index in 0 ..< len(plain) {
+			state.handshake_reassembly[state.handshake_reassembly_len + index] = plain[index]
+		}
+		state.handshake_reassembly_len += len(plain)
+		resp, d_err := server_drain_handshake_messages(state, handshake_response_out)
+		if d_err != .None {
+			state.phase = .Failed
+			return Process_Result{consumed = consumed}, d_err
+		}
+		return Process_Result{consumed = consumed, response = resp, content_type = .Handshake}, .None
+	}
+	state.phase = .Failed
+	return Process_Result{consumed = consumed}, .Unexpected_Message
+}
+
+// Encrypts `plaintext` as an application data record from a connected `Server_State`.
+@(require_results)
+server_write_application_data :: proc "contextless" (
+	state:     ^Server_State,
+	output:    []u8,
+	plaintext: []u8,
+) -> (written: []u8, err: Tls_Error) {
+	if state == nil || state.phase != .Connected do return nil, .Unexpected_Message
+	return record_encrypt(output, &state.write_keys, .Application_Data, plaintext)
+}
+
+// Emits an encrypted `Alert_Description.Close_Notify` alert record from `Server_State`.
+@(require_results)
+server_write_close_notify :: proc "contextless" (
+	state:  ^Server_State,
+	output: []u8,
+) -> (written: []u8, err: Tls_Error) {
+	if state == nil || !state.write_keys.active do return nil, .Unexpected_Message
+	alert_bytes := [2]u8{u8(Alert_Level.Warning), u8(Alert_Description.Close_Notify)}
+	record, enc_err := record_encrypt(output, &state.write_keys, .Alert, alert_bytes[:])
+	if enc_err != .None do return nil, enc_err
+	state.phase = .Closed
+	return record, .None
+}

@@ -1,0 +1,90 @@
+#module collections
+
+// Fixed-capacity circular queue over a caller-provided slice with zero allocations.
+// Zero-initialized value is valid, empty, and has capacity 0.
+Ring_Buffer :: struct($Element: typeid) {
+	buffer: []Element,
+	head:   int,
+	count:  int,
+}
+
+// Wraps caller-provided buffer as an empty zero-allocation `Ring_Buffer`.
+ring_buffer_make :: proc "contextless" (buffer: []$Element) -> Ring_Buffer(Element) {
+	return Ring_Buffer(Element){buffer = buffer}
+}
+
+// Appends value to the back of ring, returning false when ring is full.
+ring_push :: proc "contextless" (ring: ^Ring_Buffer($Element), value: Element) -> bool {
+	if ring == nil || len(ring.buffer) == 0 || ring.count >= len(ring.buffer) do return false
+	tail := ring.head + ring.count
+	if tail >= len(ring.buffer) do tail -= len(ring.buffer)
+	ring.buffer[tail] = value
+	ring.count += 1
+	return true
+}
+
+// Removes and returns the front element of ring.
+ring_pop :: proc "contextless" (ring: ^Ring_Buffer($Element)) -> (value: Element, ok: bool) {
+	zero: Element
+	if ring == nil || ring.count <= 0 || len(ring.buffer) == 0 do return zero, false
+	value = ring.buffer[ring.head]
+	ring.buffer[ring.head] = zero
+	ring.head += 1
+	if ring.head == len(ring.buffer) do ring.head = 0
+	ring.count -= 1
+	return value, true
+}
+
+// Returns the front element of ring without removing it.
+ring_peek_front :: proc "contextless" (ring: ^Ring_Buffer($Element)) -> (value: Element, ok: bool) {
+	zero: Element
+	if ring == nil || ring.count <= 0 || len(ring.buffer) == 0 do return zero, false
+	return ring.buffer[ring.head], true
+}
+
+// Returns the back element of ring without removing it.
+ring_peek_back :: proc "contextless" (ring: ^Ring_Buffer($Element)) -> (value: Element, ok: bool) {
+	zero: Element
+	if ring == nil || ring.count <= 0 || len(ring.buffer) == 0 do return zero, false
+	tail := ring.head + ring.count - 1
+	if tail >= len(ring.buffer) do tail -= len(ring.buffer)
+	return ring.buffer[tail], true
+}
+
+// Returns the number of elements currently stored in ring.
+ring_len :: proc "contextless" (ring: ^Ring_Buffer($Element)) -> int {
+	if ring == nil do return 0
+	return ring.count
+}
+
+// Returns the fixed capacity of ring.
+ring_capacity :: proc "contextless" (ring: ^Ring_Buffer($Element)) -> int {
+	if ring == nil do return 0
+	return len(ring.buffer)
+}
+
+// Reports whether ring holds zero elements.
+ring_is_empty :: proc "contextless" (ring: ^Ring_Buffer($Element)) -> bool {
+	return ring == nil || ring.count == 0
+}
+
+// Reports whether ring has reached its capacity.
+ring_is_full :: proc "contextless" (ring: ^Ring_Buffer($Element)) -> bool {
+	return ring == nil || ring.count >= len(ring.buffer)
+}
+
+// Resets ring to empty while retaining its caller-provided buffer.
+ring_clear :: proc "contextless" (ring: ^Ring_Buffer($Element)) {
+	if ring == nil do return
+	if len(ring.buffer) > 0 && ring.count > 0 && size_of(Element) > 0 {
+		zero: Element
+		index := ring.head
+		for _ in 0 ..< ring.count {
+			ring.buffer[index] = zero
+			index += 1
+			if index == len(ring.buffer) do index = 0
+		}
+	}
+	ring.head = 0
+	ring.count = 0
+}

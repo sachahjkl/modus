@@ -1,0 +1,35 @@
+#module term
+
+#import "std:os"
+#import "std:sys/linux"
+#import "std:term/style"
+
+@(private = "file")
+descriptor_of :: proc "contextless" (stream: os.Standard_Stream) -> i32 {
+	switch stream {
+	case .Input:
+		return linux.STDIN
+	case .Output:
+		return linux.STDOUT
+	case .Error:
+		return linux.STDERR
+	}
+	return linux.STDOUT
+}
+
+@(private)
+platform_terminal_enable :: proc(stream: os.Standard_Stream) -> bool {
+	return os.stream_is_terminal(stream)
+}
+
+@(private)
+platform_terminal_width :: proc(stream: os.Standard_Stream) -> int {
+	size: linux.Window_Size
+	if linux.descriptor_ioctl(descriptor_of(stream), linux.TIOCGWINSZ, u64(uintptr(&size))) != 0 do return 0
+	return int(size.columns)
+}
+
+@(private)
+platform_console_colors :: proc "contextless" () -> style.Color_Level {
+	return .None
+}

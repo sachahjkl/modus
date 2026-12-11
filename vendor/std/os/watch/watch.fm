@@ -1,0 +1,67 @@
+#module watch
+
+// Cross-platform directory filesystem watcher.
+// Uses Linux inotify + poll on Linux and Windows directory change notifications on Windows.
+
+#import "std:memory"
+
+// Category of filesystem change reported by `watcher_poll`.
+Watch_Event_Kind :: enum {
+	Created,
+	Modified,
+	Deleted,
+	Renamed,
+}
+
+// Single filesystem change event returned by `watcher_poll`.
+// `name` is allocated using the allocator passed to `watcher_poll`.
+Watch_Event :: struct {
+	kind: Watch_Event_Kind,
+	name: string,
+}
+
+// Error returned by watcher creation and polling procedures.
+Watch_Error :: enum {
+	None,
+	Open_Failed,
+	Watch_Failed,
+	Read_Failed,
+	Unsupported,
+	Out_Of_Memory,
+}
+
+// Active directory watcher state.
+Watcher :: struct {
+	platform: Platform_Watcher,
+}
+
+// Creates a watcher monitoring directory `path` for create, modify, delete, and rename events.
+watcher_create :: proc(path: string, allocator: Allocator, location := #caller_location) -> (Watcher, Watch_Error) {
+	return platform_watcher_create(path, allocator, location)
+}
+
+// Releases all OS handles and internal buffers owned by `watcher`.
+watcher_destroy :: proc(watcher: ^Watcher, location := #caller_location) {
+	if watcher == nil do return
+	platform_watcher_destroy(watcher, location)
+}
+
+// Waits up to `timeout_milliseconds` for filesystem events on `watcher`.
+// Returns an empty slice with `.None` when the timeout expires without events.
+// Both the returned slice and each event's `name` are allocated from `allocator`.
+watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allocator: Allocator, location := #caller_location) -> ([]Watch_Event, Watch_Error) {
+	if watcher == nil do return nil, .Read_Failed
+	return platform_watcher_poll(watcher, timeout_milliseconds, allocator, location)
+}
+
+// Frees all event names and the slice returned by `watcher_poll`.
+watch_events_destroy :: proc(events: []Watch_Event, allocator: Allocator, location := #caller_location) {
+	for index in 0 ..< len(events) {
+		if len(events[index].name) > 0 {
+			memory.free_string(events[index].name, allocator, location)
+		}
+	}
+	if len(events) > 0 {
+		memory.free_slice(events, allocator, location)
+	}
+}

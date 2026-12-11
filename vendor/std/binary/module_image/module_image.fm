@@ -1,0 +1,247 @@
+#module module_image
+
+// The module of modus for the image of a `compiler.Workspace`: the parts of the
+// image (its segments, its rebases, and the `entry` export), written by
+// `std:binary/modus`, the one writer of the format. A build program runs `write`.
+//
+// ```formula
+// #module example
+//
+// #import "std:binary/module_image"
+//
+// main :: proc() -> int {
+// 	assert(module_image.pages_round(1) == 4096)
+// 	assert(module_image.pages_round(4096) == 4096)
+// 	assert(module_image.STACK_PAGES == 16)
+// 	return 0
+// }
+// ```
+
+#import "base:compiler"
+#import "std:binary/image"
+modus :: #import "std:binary/modus"
+#import "std:memory"
+#import "std:sys/linux"
+
+// The pages of the stack of the one thread of the process, which the floor
+// adds to the pages of the module.
+STACK_PAGES :: 16
+
+// pages_round gives the first multiple of a page at or after a size.
+pages_round :: proc(size: u64) -> u64 {
+	return (size + modus.PAGE_SIZE - 1) & ~u64(modus.PAGE_SIZE - 1)
+}
+
+// segment_add adds the segment of the image from start to end, if it has a
+// byte. Each part of the image starts on its own page. When trim_tail_zeros
+// is true, trailing zero bytes are omitted from the stored payload while
+// preserving the full page-rounded `memory_size` for `.bss`.
+segment_add :: proc(segments: []modus.Segment_Part, count: int, image: []u8, start: int, end: int, flags: modus.Segment_Flags, trim_tail_zeros: bool = false) -> int {
+	result := count
+	if end > start {
+		data_end := end
+		if trim_tail_zeros && data_end > start {
+			base := raw_data(image)
+			for data_end - start >= 64 {
+				words := ([^]u64)(&base[data_end - 64])
+				combined := words[0] | words[1] | words[2] | words[3] | words[4] | words[5] | words[6] | words[7]
+				if combined != 0 do break
+				data_end -= 64
+			}
+			for data_end - start >= 8 {
+				if (^u64)(&base[data_end - 8])^ != 0 do break
+				data_end -= 8
+			}
+			for data_end > start && image[data_end - 1] == 0 {
+				data_end -= 1
+			}
+		}
+		segments[count] = modus.Segment_Part{
+			memory_offset = u64(start),
+			memory_size = pages_round(u64(end - start)),
+			flags = flags,
+			data = image[start:data_end],
+		}
+		result = count + 1
+	}
+	return result
+}
+
+// The parts of the module of the image of a workspace (`image_parts`): one export `entry` at the procedure entry_name,
+// whose result is an integer of 64 bits, and the imports of `std:sys/linux` when the image holds `linux_slots`. Their
+// memory comes from `compiler.bytes_new`.
+parts :: proc(w: compiler.Workspace, entry_name: string, about: string) -> modus.Module_Parts {
+	allocator := image.compiler_bytes_allocator()
+	entry := compiler.procedure_place(w, entry_name)
+	assert(entry >= 0)
+	program, program_ok := image.from_workspace(w)
+	assert(program_ok)
+	exports := ([^]modus.Export_Part)(raw_data(compiler.bytes_new(size_of(modus.Export_Part))))[:1]
+	exports[0] = modus.Export_Part{
+		name = modus.ENTRY_EXPORT_NAME,
+		code_offset = u64(entry),
+		about = about,
+		result = .Integer,
+	}
+	// If the module references `std:sys/linux`'s `linux_slots`, emit the
+	// `.Imports` and `.Import_Slots` records for all 24 Linux syscall slots.
+	imports_slice: [][modus.HASH_SIZE]u8
+	slots_slice: []modus.Import_Slot
+	slots_place := compiler.global_place(w, "linux_slots")
+	if slots_place >= 0 {
+		imports_slice = ([^][modus.HASH_SIZE]u8)(raw_data(compiler.bytes_new(modus.HASH_SIZE)))[:1]
+		imports_slice[0] = linux.IMPORT_HASH
+		slots_slice = ([^]modus.Import_Slot)(raw_data(compiler.bytes_new(linux.EXPORT_COUNT * size_of(modus.Import_Slot))))[:linux.EXPORT_COUNT]
+		for index in 0 ..< linux.EXPORT_COUNT {
+			slots_slice[index] = modus.Import_Slot{
+				memory_offset = u64(slots_place + index * 8),
+				import_index = 1,
+				export_index = u32(index + 1),
+			}
+		}
+	}
+	module_parts, parts_ok := image_parts(program, exports, imports_slice, slots_slice, about, .Test, true, allocator)
+	assert(parts_ok)
+	return module_parts
+}
+
+// write gives the module file of the image of a workspace (`parts`). The
+// refusal of the writer is None when the file is written.
+write :: proc(w: compiler.Workspace, entry_name: string, about: string) -> (file: []u8, refusal: modus.Refusal_Record) {
+	module_parts := parts(w, entry_name, about)
+	size: u64
+	size, refusal = modus.file_size_needed(module_parts)
+	if refusal.refusal == .None {
+		file = compiler.bytes_new(int(size))
+		_, refusal = modus.write(module_parts, file)
+	}
+	return file, refusal
+}
+
+// The parts of the module of `program`: its three segments, its rebases, `exports`, `imports` and `import_slots`, the
+// line `about`, `category`, and the floor of one process with its stack when `has_floor`. The segments and the rebases
+// take memory of `allocator`.
+image_parts :: proc(program: image.Image, exports: []modus.Export_Part, imports: [][modus.HASH_SIZE]u8, import_slots: []modus.Import_Slot, about: string, category: modus.Module_Category, has_floor: bool, allocator: Allocator, location := #caller_location) -> (parts: modus.Module_Parts, ok: bool) {
+	segments, segments_error := memory.make_slice(modus.Segment_Part, 3, allocator, location)
+	rebases, rebases_error := memory.make_slice(u64, len(program.rebases), allocator, location)
+	if segments_error != .None || rebases_error != .None do return {}, false
+	// The code runs; the constant data holds the rebases that point into the image, so the loader writes it once: the
+	// writer removes Write and Read_Only_After_Load when no rebase is there. The data is written.
+	end := program.data_start + program.data_size
+	count := 0
+	count = segment_add(segments, count, program.bytes, 0, program.rodata_start, {.Read, .Execute})
+	count = segment_add(segments, count, program.bytes, program.rodata_start, program.data_start, {.Read, .Write, .Read_Only_After_Load})
+	count = segment_add(segments, count, program.bytes, program.data_start, end, {.Read, .Write}, true)
+	for place, index in program.rebases do rebases[index] = u64(place)
+	memory_pages := pages_round(u64(end)) / modus.PAGE_SIZE
+	parts = modus.Module_Parts{
+		segments     = segments[:count],
+		exports      = exports,
+		imports      = imports,
+		import_slots = import_slots,
+		rebases      = rebases,
+		about        = about,
+		category     = category,
+		has_floor    = has_floor,
+	}
+	if has_floor do parts.floor = {pages = memory_pages + STACK_PAGES, processes = 1, threads = 1}
+	return parts, true
+}
+
+// The module file of the image of a module of modus (`formula build --target modus`): an export for each export of the
+// image, each parameter and the result an integer of 64 bits, as the compiler gave them; a module with the export
+// `entry` is a test with the floor of one process, another one a library. The refusal of the writer is None when the
+// file is written.
+module_file :: proc(program: image.Image, about: string, allocator: Allocator, location := #caller_location) -> (file: []u8, refusal: modus.Refusal_Record) {
+	exports, exports_error := memory.make_slice(modus.Export_Part, len(program.exports), allocator, location)
+	if exports_error != .None do return nil, {refusal = .Output_Too_Small}
+	has_entry := false
+	for export, index in program.exports {
+		count := min(len(export.parameters), modus.PARAMETER_CAPACITY)
+		types, types_error := memory.make_slice(modus.Type, count, allocator, location)
+		names, names_error := memory.make_slice(string, count, allocator, location)
+		if types_error != .None || names_error != .None do return nil, {refusal = .Output_Too_Small}
+		for parameter in 0 ..< count {
+			types[parameter] = .Integer
+			names[parameter] = export.parameters[parameter] if len(export.parameters[parameter]) > 0 else "arg"
+		}
+		exports[index] = modus.Export_Part{
+			name            = export.name,
+			code_offset     = u64(export.place),
+			parameters      = types,
+			parameter_names = names,
+			result          = .Integer if export.has_result else .None,
+		}
+		if export.name == modus.ENTRY_EXPORT_NAME do has_entry = true
+	}
+	parts, parts_ok := image_parts(program, exports, nil, nil, about, .Test if has_entry else .Library, has_entry, allocator, location)
+	if !parts_ok do return nil, {refusal = .Output_Too_Small}
+	size: u64
+	size, refusal = modus.file_size_needed(parts)
+	if refusal.refusal != .None do return nil, refusal
+	bytes, bytes_error := memory.make_slice(u8, int(size), allocator, location)
+	if bytes_error != .None do return nil, {refusal = .Output_Too_Small, value = size}
+	_, refusal = modus.write(parts, bytes)
+	return bytes, refusal
+}
+
+// The version of the debug annex of a module.
+DEBUG_VERSION :: 1
+
+// The debug annex of the module of `program` (`<module>.debug`, magic "FMDB"), which no byte of the module holds: a
+// header of 24 bytes (the magic, the version, the counts of files, procedures and lines, the bytes of the strings), the
+// files (8 bytes each: the place and the length of the path), the procedures (24 bytes each: the place and the length of
+// the name, the place and the size of the code, the file and the line), the lines (16 bytes each: the place, the file,
+// the line and the column), then the strings. Nil when `program` has no debug data.
+debug_file :: proc(program: image.Image, allocator: Allocator, location := #caller_location) -> []u8 {
+	procedure_count := 0
+	strings_size := 1 // offset 0 is the empty string
+	for file in program.files do strings_size += len(file) + 1
+	for procedure in program.procedures {
+		if procedure.size <= 0 || procedure.foreign do continue
+		procedure_count += 1
+		strings_size += len(procedure.name) + 1
+	}
+	size := 24 + 8 * len(program.files) + 24 * procedure_count + 16 * len(program.lines) + strings_size
+	bytes, bytes_error := memory.make_slice(u8, size, allocator, location)
+	if bytes_error != .None do return nil
+	put :: proc(bytes: []u8, at: int, value: int) {
+		for index in 0 ..< 4 do bytes[at + index] = u8(value >> uint(8 * index))
+	}
+	bytes[0], bytes[1], bytes[2], bytes[3] = 'F', 'M', 'D', 'B'
+	put(bytes, 4, DEBUG_VERSION)
+	put(bytes, 8, len(program.files))
+	put(bytes, 12, procedure_count)
+	put(bytes, 16, len(program.lines))
+	put(bytes, 20, strings_size)
+	strings_at := size - strings_size
+	string_cursor := 1
+	cursor := 24
+	for file in program.files {
+		put(bytes, cursor, string_cursor)
+		put(bytes, cursor + 4, len(file))
+		copy(bytes[strings_at + string_cursor:], file)
+		string_cursor += len(file) + 1
+		cursor += 8
+	}
+	for procedure in program.procedures {
+		if procedure.size <= 0 || procedure.foreign do continue
+		put(bytes, cursor, string_cursor)
+		put(bytes, cursor + 4, len(procedure.name))
+		put(bytes, cursor + 8, procedure.place)
+		put(bytes, cursor + 12, procedure.size)
+		put(bytes, cursor + 16, max(procedure.file, 0))
+		put(bytes, cursor + 20, procedure.line)
+		copy(bytes[strings_at + string_cursor:], procedure.name)
+		string_cursor += len(procedure.name) + 1
+		cursor += 24
+	}
+	for row in program.lines {
+		put(bytes, cursor, row.place)
+		put(bytes, cursor + 4, row.file)
+		put(bytes, cursor + 8, row.line)
+		put(bytes, cursor + 12, row.column)
+		cursor += 16
+	}
+	return bytes
+}

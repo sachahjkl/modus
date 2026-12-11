@@ -1,0 +1,120 @@
+#module wire
+
+// Control block initialization, host-private geometry, and lock-free superseding
+// primitives for LPF v1.0.
+
+// Host- or provider-private copy of immutable ring geometry.
+// The host never re-reads geometry from shared memory after initialization.
+Control_Geometry :: struct {
+	total_size: u64,
+	ed_off:     u32,
+	ed_cap:     u32,
+	prov_off:   u32,
+	prov_cap:   u32,
+}
+
+region_required_size :: proc "contextless" (ed_cap: u32, prov_cap: u32) -> (size: u64, ok: bool) {
+	if ed_cap < MIN_RING_CAPACITY || prov_cap < MIN_RING_CAPACITY do return 0, false
+	if !is_power_of_two(ed_cap) || !is_power_of_two(prov_cap) do return 0, false
+	return u64(CONTROL_HEADER_SIZE) + u64(ed_cap) + u64(prov_cap), true
+}
+
+control_ptr :: proc "contextless" (buf: []u8) -> ^Control_Header {
+	if len(buf) < int(CONTROL_HEADER_SIZE) do return nil
+	return (^Control_Header)(raw_data(buf))
+}
+
+// Zeroes and formats the shared region header on the host side before spawning or attaching a provider.
+control_init :: proc "contextless" (buf: []u8, ed_cap: u32, prov_cap: u32) -> (geom: Control_Geometry, ok: bool) {
+	req_size, size_ok := region_required_size(ed_cap, prov_cap)
+	if !size_ok || u64(len(buf)) < req_size do return {}, false
+
+	// Zero the 16 KiB control block so all atomics and reserved fields start at 0.
+	for i in 0 ..< int(CONTROL_HEADER_SIZE) {
+		buf[i] = 0
+	}
+
+	ctrl := control_ptr(buf)
+	ctrl.magic = CONTROL_MAGIC
+	ctrl.version_major = PROTO_MAJOR
+	ctrl.version_minor = PROTO_MINOR
+	ctrl.total_size = req_size
+	ctrl.ed_ring_offset = CONTROL_HEADER_SIZE
+	ctrl.ed_ring_capacity = ed_cap
+	ctrl.prov_ring_offset = CONTROL_HEADER_SIZE + ed_cap
+	ctrl.prov_ring_capacity = prov_cap
+	ctrl.max_docs = MAX_DOCS
+	ctrl.flags = 0
+	ctrl.host_state.store(u32(Host_State.Init), .Release)
+	ctrl.provider_state.store(u32(Provider_State.Init), .Release)
+
+	return Control_Geometry{
+		total_size = req_size,
+		ed_off     = CONTROL_HEADER_SIZE,
+		ed_cap     = ed_cap,
+		prov_off   = CONTROL_HEADER_SIZE + ed_cap,
+		prov_cap   = prov_cap,
+	}, true
+}
+
+// Validates an existing control header when a provider attaches to shared memory.
+control_attach :: proc "contextless" (buf: []u8) -> (geom: Control_Geometry, ok: bool) {
+	if len(buf) < int(CONTROL_HEADER_SIZE) do return {}, false
+	ctrl := control_ptr(buf)
+	if ctrl.magic != CONTROL_MAGIC do return {}, false
+	if ctrl.version_major != PROTO_MAJOR do return {}, false
+	if ctrl.max_docs != MAX_DOCS do return {}, false
+	if ctrl.ed_ring_offset != CONTROL_HEADER_SIZE do return {}, false
+
+	ed_cap := ctrl.ed_ring_capacity
+	prov_cap := ctrl.prov_ring_capacity
+	req_size, size_ok := region_required_size(ed_cap, prov_cap)
+	if !size_ok do return {}, false
+	if ctrl.prov_ring_offset != CONTROL_HEADER_SIZE + ed_cap do return {}, false
+	if ctrl.total_size != req_size || u64(len(buf)) < req_size do return {}, false
+
+	return Control_Geometry{
+		total_size = req_size,
+		ed_off     = ctrl.ed_ring_offset,
+		ed_cap     = ed_cap,
+		prov_off   = ctrl.prov_ring_offset,
+		prov_cap   = prov_cap,
+	}, true
+}
+
+// ---- Lock-free superseding and cancellation ----
+
+doc_publish_rev :: proc "contextless" (ctrl: ^Control_Header, doc_id: u32, rev: u64) {
+	slot := doc_id_slot(doc_id)
+	ctrl.doc_rev[slot].store(rev, .Release)
+}
+
+doc_latest_rev :: proc "contextless" (ctrl: ^Control_Header, doc_id: u32) -> u64 {
+	slot := doc_id_slot(doc_id)
+	return ctrl.doc_rev[slot].load(.Acquire)
+}
+
+doc_is_stale :: proc "contextless" (ctrl: ^Control_Header, doc_id: u32, rev: u64) -> bool {
+	return doc_latest_rev(ctrl, doc_id) > rev
+}
+
+query_publish :: proc "contextless" (ctrl: ^Control_Header, slot: Query_Slot, req_id: u64) {
+	idx := u32(slot)
+	if idx >= MAX_QUERY_SLOTS do return
+	ctrl.latest_req[idx].store(req_id, .Release)
+}
+
+query_is_stale :: proc "contextless" (ctrl: ^Control_Header, slot: Query_Slot, req_id: u64) -> bool {
+	idx := u32(slot)
+	if idx >= MAX_QUERY_SLOTS do return false
+	return ctrl.latest_req[idx].load(.Acquire) > req_id
+}
+
+cancel_publish :: proc "contextless" (ctrl: ^Control_Header, req_id: u64) {
+	ctrl.cancel_req_id.store(req_id, .Release)
+}
+
+req_is_cancelled :: proc "contextless" (ctrl: ^Control_Header, req_id: u64) -> bool {
+	if req_id == 0 do return false
+	return ctrl.cancel_req_id.load(.Acquire) == req_id
+}

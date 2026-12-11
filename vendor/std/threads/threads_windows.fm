@@ -1,0 +1,117 @@
+#module threads
+
+#import "std:memory"
+#import "std:os"
+#import "std:sys/windows"
+#import "std:temporal"
+#import "std:text/utf16"
+#import "std:text/utf8"
+
+@(private)
+Windows_Thread_Start :: struct {
+	entry:     Thread_Entry,
+	user_data: rawptr,
+}
+
+@(private)
+windows_thread_trampoline :: proc "win64" (raw: rawptr) -> u32 {
+	start := (^Windows_Thread_Start)(raw)
+	if start != nil {
+		entry := start.entry
+		user_data := start.user_data
+		push_context() {
+			memory.free(start, os.heap_allocator())
+			if entry != nil {
+				thread_temp := memory.growing_arena_make(os.page_allocator())
+				defer memory.growing_arena_destroy(&thread_temp)
+				push_context(allocator = os.heap_allocator(), temp_allocator = memory.growing_arena_allocator(&thread_temp)) {
+					entry(user_data)
+				}
+			}
+		}
+	}
+	return 0
+}
+
+// Sets the OS-visible name of the calling thread (truncated to 15 bytes on Linux, to 127 bytes at the start of a code
+// point on Windows).
+set_current_thread_name :: proc "contextless" (name: string) {
+	if len(name) == 0 do return
+	// SetThreadDescription is of Windows 10 1607, older than the oldest Windows of each program
+	// (src/md/features/windows_availability.md), so the program imports it.
+	name_utf16: [128]u16
+	text := name
+	if len(text) >= len(name_utf16) {
+		// A byte gives at most one unit, so 127 bytes and the NUL fit.
+		end := len(name_utf16) - 1
+		for end > 0 && !utf8.rune_start(text[end]) do end -= 1
+		text = text[:end]
+	}
+	if _, fits := utf16.encode_terminated(name_utf16[:], text); !fits do return
+	_ = windows.SetThreadDescription(windows.GetCurrentThread(), windows.wstring(raw_data(name_utf16[:])))
+}
+
+// Spawns a new host OS worker thread running `entry(user_data)` on a stack of `stack_size` bytes. The system reserves
+// the stack and gives its pages as the thread uses them, so a large stack costs address space, not memory: a compiler
+// that walks deep expressions recursively takes one.
+// Returns a joinable `Thread` handle that must be joined via `thread_join`.
+thread_spawn :: proc(entry: Thread_Entry, user_data: rawptr, stack_size: int = THREAD_STACK_SIZE, location := #caller_location) -> (thread: Thread, ok: bool) {
+	if entry == nil || stack_size <= 0 do return {}, false
+	start, alloc_err := memory.new(Windows_Thread_Start, os.heap_allocator(), location)
+	if alloc_err != .None || start == nil do return {}, false
+	start.entry = entry
+	start.user_data = user_data
+	handle, created := windows.thread_create(windows_thread_trampoline, rawptr(start), stack_size)
+	if !created {
+		memory.free(start, os.heap_allocator(), location)
+		return {}, false
+	}
+	return Thread{
+		handle = rawptr(handle),
+	}, true
+}
+
+// Blocks until `thread` finishes executing, releases its OS resources and stack,
+// and resets `thread` to the zero value.
+thread_join :: proc(thread: ^Thread) -> bool {
+	if thread == nil || thread.handle == nil do return false
+	handle := windows.Handle(thread.handle)
+	wait_status := windows.wait_single_object(handle, windows.INFINITE)
+	closed := windows.file_close(handle)
+	thread.handle = nil
+	thread.backing = nil
+	return wait_status == windows.WAIT_OBJECT_0 && closed
+}
+
+// Suspends execution of the calling thread for at least `duration`.
+sleep :: proc "contextless" (duration: temporal.Duration) {
+	nanoseconds := i64(duration)
+	if nanoseconds <= 0 do return
+	// Round sub-millisecond requests up to 1 ms so callers never wake early.
+	remaining := (nanoseconds + 999_999) / 1_000_000
+	for remaining > 0 {
+		chunk := remaining
+		if chunk > i64(0x7FFF_FFFF) do chunk = i64(0x7FFF_FFFF)
+		windows.Sleep(u32(chunk))
+		remaining -= chunk
+	}
+}
+
+// Yields the processor so another runnable thread can execute.
+yield :: proc "contextless" () {
+	windows.thread_yield()
+}
+
+// A Windows thread closes its own handle (`detached_release`), so no stack waits for a sweep.
+@(private)
+detached_reap_sweep :: proc() {
+}
+
+// Closes the handle of a self-cleaning thread from the thread itself, after its `Thread` is freed.
+@(private)
+detached_release :: proc(handle: rawptr, backing: []u8) {
+	_ = backing
+	if handle != nil {
+		_ = windows.file_close(windows.Handle(handle))
+	}
+}

@@ -1,0 +1,50 @@
+#+build windows
+#module http
+
+// Windows OS hostname resolver via Winsock `GetAddrInfoW`.
+// Handles Tailscale MagicDNS, DNS search suffixes, `hosts` file, mDNS, IPv4, and IPv6.
+
+net :: #import "std:net/address"
+#import "std:sync"
+#import "std:sys/windows"
+#import "std:text/utf16"
+
+@(private = "file") wsa_resolve_once: sync.Once
+@(private = "file") wsa_resolve_ok:   bool
+
+@(private)
+resolve_host_os :: proc(host: string) -> (address: net.Ip_Address, ok: bool) {
+	if len(host) == 0 || len(host) > 255 do return {}, false
+	sync.once_do(&wsa_resolve_once, proc() {
+		data: windows.WSAData
+		wsa_resolve_ok = windows.WSAStartup(0x0202, &data) == 0
+	})
+	if !wsa_resolve_ok do return {}, false
+
+	// A host of at most 255 bytes takes at most 255 units and the NUL.
+	host_utf16: [256]u16
+	if _, fits := utf16.encode_terminated(host_utf16[:], host); !fits do return {}, false
+
+	hints := windows.ADDRINFOW{ai_family = windows.AF_UNSPEC, ai_socktype = windows.SOCK_STREAM}
+	res: ^windows.ADDRINFOW
+	if windows.GetAddrInfoW(windows.PCWSTR(raw_data(host_utf16[:])), nil, &hints, &res) != 0 || res == nil {
+		return {}, false
+	}
+	defer windows.FreeAddrInfoW(res)
+
+	has_v6 := false
+	v6_addr: net.Ip6
+	for ai := res; ai != nil; ai = ai.ai_next {
+		if ai.ai_addr == nil do continue
+		b := ([^]u8)(ai.ai_addr)
+		if ai.ai_family == windows.AF_INET && ai.ai_addrlen >= 8 {
+			return net.Ip4{b[4], b[5], b[6], b[7]}, true
+		}
+		if ai.ai_family == windows.AF_INET6 && ai.ai_addrlen >= 24 && !has_v6 {
+			for i in 0 ..< 16 { v6_addr[i] = b[8 + i] }
+			has_v6 = true
+		}
+	}
+	if has_v6 do return v6_addr, true
+	return {}, false
+}

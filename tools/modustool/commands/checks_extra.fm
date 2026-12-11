@@ -12,12 +12,17 @@
 #import "std:collections"
 #import "std:crypto/sha256"
 #import "std:hash/blake3"
+#import "std:hash/tree"
 encoding :: #import "std:encoding/base"
 #import "std:encoding/json"
 #import "std:memory"
 #import "std:os"
 #import "std:path"
 #import "std:strings"
+#import "std:vendor"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/lexicon_pins"
+#import "lex:lex_evaluator"
 
 // ============================================================================
 // 1. Library Import Boundary Checker
@@ -217,11 +222,11 @@ library_import_is_allowed :: proc "contextless" (imp: string, form: Library_Sour
 			return true
 		}
 	case .Contract:
-		if import_has_prefix(imp, "modus:contract/") {
+		if import_has_prefix(imp, "modus:contract/") || imp == "std:binary/modus" {
 			return true
 		}
 	case .Public_Sdk:
-		if import_has_prefix(imp, "modus:") do return true
+		if import_has_prefix(imp, "modus:") || imp == "std:binary/modus" do return true
 		if form.is_test && import_has_prefix(imp, "internal:") do return true
 	case .Lex:
 		if lex_allows_modus_import(imp) || import_has_prefix(imp, "lex:") {
@@ -232,16 +237,16 @@ library_import_is_allowed :: proc "contextless" (imp: string, form: Library_Sour
 			return true
 		}
 	case .Application:
-		if import_has_prefix(imp, "modus:") || import_has_prefix(imp, "lex:") || import_has_prefix(imp, "internal:") {
+		if import_has_prefix(imp, "modus:") || import_has_prefix(imp, "lex:") || import_has_prefix(imp, "internal:") || imp == "std:binary/modus" {
 			return true
 		}
 	case .Public_Module:
-		if import_has_prefix(imp, "modus:") || import_has_prefix(imp, "internal:") {
+		if import_has_prefix(imp, "modus:") || import_has_prefix(imp, "internal:") || imp == "std:binary/modus" {
 			return true
 		}
 	case .System:
 		if import_has_prefix(imp, "modus:") || import_has_prefix(imp, "driver:") ||
-			import_has_prefix(imp, "lex:") || import_has_prefix(imp, "internal:") {
+			import_has_prefix(imp, "lex:") || import_has_prefix(imp, "internal:") || imp == "std:binary/modus" {
 			return true
 		}
 	}
@@ -1431,64 +1436,6 @@ parse_flake_components_json :: proc(
 }
 
 @(private = "file")
-parse_pins_json_components :: proc(
-	arena: ^memory.Arena,
-	pins_json: string,
-	comps: ^collections.Array(Sbom_Component),
-	probs: ^collections.Array(string),
-) {
-	tape, perr := json.tape_parse(pins_json, json.Parse_Options{}, memory.arena_allocator(arena))
-	if perr.kind != .None do return
-	root_idx := json.tape_root(&tape)
-	if json.tape_kind(&tape, root_idx) != .Object do return
-	k, v, ok := json.tape_object_first(&tape, root_idx)
-	for ok {
-		if json.tape_kind(&tape, v) == .Object {
-			addr, _ := json_obj_str(&tape, v, "address")
-			commit, _ := json_obj_str(&tape, v, "commit")
-			nix_hash, _ := json_obj_str(&tape, v, "nix_archive_hash")
-			sha, sha_ok := sri_sha256_to_hex(arena, nix_hash)
-			b3 := ""
-			if tree_obj, has_t := json.tape_object_get(&tape, v, "tree"); has_t && json.tape_kind(&tape, tree_obj) == .Object {
-				if htxt, hok := json_obj_str(&tape, tree_obj, "$hash"); hok && strings.has_prefix(htxt, "blake3:") {
-					b3 = htxt[len("blake3:"):]
-				}
-			}
-			if !sha_ok || len(addr) == 0 || len(commit) == 0 || !is_lower_hex_64(b3) {
-				if msg, mok := fmt_arena(arena, "pins.lex: pin `{}` has missing address/commit/hash", k); mok {
-					_ = collections.append(probs, msg)
-				}
-			} else {
-				purl := purl_of_download(arena, k, commit, addr)
-				if strings.has_prefix(addr, "https://github.com/") {
-					rest := strings.trim_suffix(addr[len("https://github.com/"):], ".git")
-					if sl := strings.index_byte(rest, '/'); sl > 0 && sl + 1 < len(rest) {
-						purl = purl_of_github(arena, rest[:sl], rest[sl + 1:], commit)
-					}
-				}
-				ref_b := strings.builder_make(0, memory.arena_allocator(arena))
-				_ = sb_append_str(&ref_b, "pin:")
-				_ = sb_append_str(&ref_b, k)
-				_ = collections.append(comps, Sbom_Component{
-					reference = strings.to_string(&ref_b),
-					comp_type = "library",
-					name      = k,
-					version   = commit,
-					purl      = purl,
-					address   = addr,
-					sha256    = sha,
-					sha256_of = "nix_output",
-					blake3    = b3,
-					blake3_of = "tree",
-					needs_row = true,
-				})
-			}
-		}
-		k, v, ok = json.tape_object_next(&tape, root_idx, v)
-	}
-}
-
-@(private = "file")
 sort_sbom_components :: proc(comps: []Sbom_Component) {
 	for i := 1; i < len(comps); i += 1 {
 		key := comps[i]
@@ -1590,55 +1537,70 @@ sbom_collect_repo :: proc(arena: ^memory.Arena) -> Sbom_Document {
 		_ = collections.append(&probs, "docs/CREDITS.md: cannot read file")
 	}
 
-	// 5. pins.lex (via `lex eval pins.lex --json`, or fallback parser if `lex` absent)
+	// 5. pins.lex (parsed directly through `std:vendor`, supporting both Nix-fetched and vendored pins)
 	if is_regular_file(PINS_FILE) {
-		tc := discover_toolchain(arena)
-		if len(tc.lex_bin) > 0 {
-			largs := [3]string{"eval", PINS_FILE, "--json"}
-			lres, lran := run_capture(arena, tc.lex_bin, largs[:])
-			if lran && lres.exit_code == 0 {
-				parse_pins_json_components(arena, transmute(string)lres.stdout_bytes, &comps, &probs)
-			} else {
-				_ = collections.append(&probs, "pins.lex: `lex eval pins.lex --json` failed")
+		ptable, _, perr, pok := vendor.pins_load_file(PINS_FILE, memory.arena_allocator(arena))
+		if !pok {
+			if msg, mok := fmt_arena(arena, "pins.lex: {}", perr); mok {
+				_ = collections.append(&probs, msg)
 			}
-		} else if ptxt, pok := read_text_file(arena, PINS_FILE); pok {
-			// Lightweight fallback parser for `pins.lex` when `lex` is not on PATH.
-			if strings.contains(ptxt, "lexpkgs") {
-				// Extract address, commit, nix_archive_hash, tree fields directly.
-				extract_pin_str :: proc(txt: string, key: string) -> string {
-					idx := strings.index_string(txt, key)
-					if idx < 0 do return ""
-					rest := txt[idx + len(key):]
-					q1 := strings.index_byte(rest, '"')
-					if q1 < 0 do return ""
-					rest = rest[q1 + 1:]
-					q2 := strings.index_byte(rest, '"')
-					if q2 <= 0 do return ""
-					return rest[:q2]
+		} else {
+			for idx in 0 ..< int(ptable.pin_count) {
+				pin := ptable.pins[idx]
+				b3 := strings.trim_prefix(pin.tree_hex, "blake3:")
+				sha := ""
+				sha_of := ""
+				if len(pin.nix_archive_hash) > 0 {
+					decoded, sha_ok := sri_sha256_to_hex(arena, pin.nix_archive_hash)
+					if !sha_ok {
+						if msg, mok := fmt_arena(arena, "pins.lex: pin `{}` has invalid nix_archive_hash", pin.name); mok {
+							_ = collections.append(&probs, msg)
+						}
+						continue
+					}
+					sha = decoded
+					sha_of = "nix_output"
+				} else {
+					vdir, _ := join_path(arena, "vendor", pin.name)
+					vsha, _, vcov, verr := place_hashes_of_repo(arena, vdir)
+					if len(verr) > 0 {
+						if msg, mok := fmt_arena(arena, "pins.lex: vendored pin `{}` failed hashing `{}`: {}", pin.name, vdir, verr); mok {
+							_ = collections.append(&probs, msg)
+						}
+						continue
+					}
+					sha = vsha
+					sha_of = vcov
 				}
-				addr := extract_pin_str(ptxt, "address")
-				commit := extract_pin_str(ptxt, "commit")
-				nhash := extract_pin_str(ptxt, "nix_archive_hash")
-				sha, sha_ok := sri_sha256_to_hex(arena, nhash)
-				b3 := ""
-				if bi := strings.index_string(ptxt, "blake3:"); bi >= 0 && bi + 7 + 64 <= len(ptxt) {
-					b3 = ptxt[bi + 7 : bi + 7 + 64]
+				if len(pin.address) == 0 || len(pin.commit) == 0 || !is_lower_hex_64(b3) || !is_lower_hex_64(sha) {
+					if msg, mok := fmt_arena(arena, "pins.lex: pin `{}` has missing address/commit/hash", pin.name); mok {
+						_ = collections.append(&probs, msg)
+					}
+					continue
 				}
-				if sha_ok && len(addr) > 0 && len(commit) > 0 && is_lower_hex_64(b3) {
-					_ = collections.append(&comps, Sbom_Component{
-						reference = "pin:lexpkgs",
-						comp_type = "library",
-						name      = "lexpkgs",
-						version   = commit,
-						purl      = purl_of_github(arena, "sachahjkl", "lexpkgs", commit),
-						address   = addr,
-						sha256    = sha,
-						sha256_of = "nix_output",
-						blake3    = b3,
-						blake3_of = "tree",
-						needs_row = true,
-					})
+				purl := purl_of_download(arena, pin.name, pin.commit, pin.address)
+				if strings.has_prefix(pin.address, "https://github.com/") {
+					rest := strings.trim_suffix(pin.address[len("https://github.com/"):], ".git")
+					if sl := strings.index_byte(rest, '/'); sl > 0 && sl + 1 < len(rest) {
+						purl = purl_of_github(arena, rest[:sl], rest[sl + 1:], pin.commit)
+					}
 				}
+				ref_b := strings.builder_make(0, memory.arena_allocator(arena))
+				_ = sb_append_str(&ref_b, "pin:")
+				_ = sb_append_str(&ref_b, pin.name)
+				_ = collections.append(&comps, Sbom_Component{
+					reference = strings.to_string(&ref_b),
+					comp_type = "library",
+					name      = pin.name,
+					version   = pin.commit,
+					purl      = purl,
+					address   = pin.address,
+					sha256    = sha,
+					sha256_of = sha_of,
+					blake3    = b3,
+					blake3_of = "tree",
+					needs_row = true,
+				})
 			}
 		}
 	}
@@ -1854,4 +1816,308 @@ cmd_sbom :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_OK
 	}
 	return EXIT_OK if run_check_sbom(arena, out_path) else EXIT_FAILURE
+}
+
+// ============================================================================
+// 4. Host Pins & Vendored Tree Checker (`modustool check pins` / `pins check`)
+// ============================================================================
+
+LEXICON_FILE :: "lexicon.lex"
+
+@(private = "file")
+Declared_Input_Spec :: struct {
+	name:       string,
+	kind:       string,
+	repository: string,
+	path:       string,
+	branch:     string,
+	tag:        string,
+	commit:     string,
+	newest_tag: string,
+}
+
+@(private = "file")
+read_declared_inputs_output :: proc(
+	arena: ^memory.Arena,
+	output: []u8,
+	probs: ^collections.Array(string),
+) -> []Declared_Input_Spec {
+	out := collections.array_make(Declared_Input_Spec, 0, memory.arena_allocator(arena))
+	header, reader, href := declaration_eval.output_read_header(output)
+	if href != .None {
+		_ = collections.append(probs, "lexicon.lex: evaluation output header is invalid")
+		return nil
+	}
+	if header.status != .Ok {
+		detail, _ := declaration_eval.output_read_string(&reader)
+		if msg, mok := fmt_arena(arena, "lexicon.lex:{}:{}: evaluation refused: {}", int(header.line), int(header.column), detail); mok {
+			_ = collections.append(probs, msg)
+		}
+		return nil
+	}
+	root_tag, tr := declaration_eval.output_read_tag(&reader)
+	if tr != .None || root_tag != .Record {
+		_ = collections.append(probs, "lexicon.lex: `inputs` must evaluate to a record")
+		return nil
+	}
+	count, cr := declaration_eval.output_read_u32(&reader)
+	if cr != .None {
+		_ = collections.append(probs, "lexicon.lex: cannot read `inputs` record count")
+		return nil
+	}
+	for _ in 0 ..< int(count) {
+		name, nr := declaration_eval.output_read_string(&reader)
+		if nr != .None {
+			_ = collections.append(probs, "lexicon.lex: cannot read input name")
+			return nil
+		}
+		itag, itr := declaration_eval.output_read_tag(&reader)
+		if itr != .None || itag != .Record {
+			if msg, mok := fmt_arena(arena, "lexicon.lex: input `{}` is not an input source record", name); mok {
+				_ = collections.append(probs, msg)
+			}
+			return nil
+		}
+		fcount, fcr := declaration_eval.output_read_u32(&reader)
+		if fcr != .None {
+			_ = collections.append(probs, "lexicon.lex: cannot read input source field count")
+			return nil
+		}
+		spec := Declared_Input_Spec{name = name}
+		for _ in 0 ..< int(fcount) {
+			fname, fnr := declaration_eval.output_read_string(&reader)
+			if fnr != .None {
+				_ = collections.append(probs, "lexicon.lex: cannot read input source field name")
+				return nil
+			}
+			ftag, ftr := declaration_eval.output_read_tag(&reader)
+			if ftr != .None {
+				_ = collections.append(probs, "lexicon.lex: cannot read input source field tag")
+				return nil
+			}
+			if ftag == .Text {
+				fval, fvr := declaration_eval.output_read_string(&reader)
+				if fvr != .None {
+					_ = collections.append(probs, "lexicon.lex: cannot read input source field text")
+					return nil
+				}
+				switch fname {
+				case "kind":       spec.kind = fval
+				case "repository": spec.repository = fval
+				case "path":       spec.path = fval
+				case "branch":     spec.branch = fval
+				case "tag":        spec.tag = fval
+				case "commit":     spec.commit = fval
+				case "newest_tag": spec.newest_tag = fval
+				}
+			} else if ftag == .Member {
+				_, _ = declaration_eval.output_read_string(&reader)
+			} else {
+				if msg, mok := fmt_arena(arena, "lexicon.lex: input `{}` field `{}` has unsupported value kind", name, fname); mok {
+					_ = collections.append(probs, msg)
+				}
+				return nil
+			}
+		}
+		_ = collections.append(&out, spec)
+	}
+	return collections.to_slice(&out)
+}
+
+// Validates `lexicon.lex` inputs, canonical `pins.lex`, and `MODTREEC` v3 tree
+// hashes of every vendored folder `vendor/<name>` with zero network access.
+run_check_pins :: proc(arena: ^memory.Arena) -> bool {
+	t0 := os.monotonic_nanoseconds()
+	alloc := memory.arena_allocator(arena)
+	probs := collections.array_make(string, 0, alloc)
+
+	lexicon_src, lex_ok := read_text_file(arena, LEXICON_FILE)
+	if !lex_ok {
+		err_str("modustool: [FAIL] pins: cannot read lexicon.lex\n")
+		return false
+	}
+	pins_src, pins_ok := read_text_file(arena, PINS_FILE)
+	if !pins_ok {
+		err_str("modustool: [FAIL] pins: cannot read pins.lex\n")
+		return false
+	}
+
+	// Carve one declaration evaluation workspace from the arena.
+	ws, ws_ok := memory.arena_allocate(arena, lex_evaluator.Declaration_Workspace)
+	pools := lex_evaluator.declaration_pools_of_scale(0)
+	ws_mem, wm_ok := memory.arena_allocate_bytes(arena, lex_evaluator.declaration_workspace_bytes(pools), 64)
+	if !ws_ok || !wm_ok || !lex_evaluator.declaration_workspace_carve(ws, ws_mem, pools) {
+		err_str("modustool: [FAIL] pins: cannot allocate Lex evaluation workspace\n")
+		return false
+	}
+	eval_cfg := lex_evaluator.Declaration_Config{stack_bytes = 2 * 1024 * 1024}
+
+	// 1. Evaluate `pins.lex` through the one Lex evaluator + `lexicon_pins` contract.
+	pins_out, po_ok := memory.arena_allocate_bytes(arena, lexicon_pins.PINS_OUTPUT_BYTES_MOST, 8)
+	if !po_ok {
+		err_str("modustool: [FAIL] pins: out of memory allocating pins output buffer\n")
+		return false
+	}
+	pins_written, _ := lex_evaluator.declaration_evaluate_to_buffer(ws, pins_src, "", eval_cfg, pins_out)
+	pins_arr, pa_ok := memory.arena_allocate_slice(arena, lexicon_pins.Pin, lexicon_pins.PINS_MOST)
+	if !pa_ok {
+		err_str("modustool: [FAIL] pins: out of memory allocating pins array\n")
+		return false
+	}
+	pin_count, pin_prob := lexicon_pins.pins_read(pins_out[:pins_written], pins_arr)
+	if pin_prob.refusal != .None {
+		if msg, mok := fmt_arena(arena, "pins.lex: refusal {} on pin `{}` field `{}` ({})", int(pin_prob.refusal), pin_prob.pin, pin_prob.field, pin_prob.detail); mok {
+			_ = collections.append(&probs, msg)
+		}
+	} else {
+		canon_buf, cb_ok := memory.arena_allocate_bytes(arena, lexicon_pins.PINS_TEXT_BYTES_MOST, 8)
+		if cb_ok {
+			cw, cp := lexicon_pins.pins_write_text(pins_arr[:pin_count], canon_buf)
+			if cp.refusal != .None {
+				if msg, mok := fmt_arena(arena, "pins.lex: canonical write failed (refusal {})", int(cp.refusal)); mok {
+					_ = collections.append(&probs, msg)
+				}
+			} else if string(canon_buf[:cw]) != pins_src {
+				_ = collections.append(&probs, "pins.lex: file is not byte-for-byte in canonical pins form")
+			}
+		}
+	}
+
+	// 2. Evaluate `lexicon.lex` `inputs` and cross-check every input against `pins.lex`.
+	inputs_out, io_ok := memory.arena_allocate_bytes(arena, 256 * 1024, 8)
+	declared: []Declared_Input_Spec
+	if io_ok {
+		in_written, _ := lex_evaluator.declaration_evaluate_to_buffer(ws, lexicon_src, "inputs", eval_cfg, inputs_out)
+		declared = read_declared_inputs_output(arena, inputs_out[:in_written], &probs)
+	}
+
+	if pin_prob.refusal == .None {
+		pins := pins_arr[:pin_count]
+		// Every declared input must have a matching pin with matching address, path, and fixed commit.
+		for spec in declared {
+			if spec.kind != "github" {
+				if msg, mok := fmt_arena(arena, "lexicon.lex: input `{}` uses unsupported host-tier source kind `{}`", spec.name, spec.kind); mok {
+					_ = collections.append(&probs, msg)
+				}
+				continue
+			}
+			ref_count := 0
+			if len(spec.branch) > 0 do ref_count += 1
+			if len(spec.tag) > 0 do ref_count += 1
+			if len(spec.commit) > 0 do ref_count += 1
+			if len(spec.newest_tag) > 0 do ref_count += 1
+			if ref_count != 1 {
+				if msg, mok := fmt_arena(arena, "lexicon.lex: input `{}` must specify exactly one reference (branch, tag, commit, or newest_tag)", spec.name); mok {
+					_ = collections.append(&probs, msg)
+				}
+			}
+			found_idx := -1
+			for i in 0 ..< len(pins) {
+				if lexicon_pins.pin_name(&pins[i]) == spec.name {
+					found_idx = i
+					break
+				}
+			}
+			if found_idx < 0 {
+				if msg, mok := fmt_arena(arena, "pins.lex: declared input `{}` has no pin", spec.name); mok {
+					_ = collections.append(&probs, msg)
+				}
+				continue
+			}
+			pin := &pins[found_idx]
+			expected_addr, _ := fmt_arena(arena, "https://github.com/{}", spec.repository)
+			if lexicon_pins.pin_address(pin) != expected_addr {
+				if msg, mok := fmt_arena(arena, "pins.lex: pin `{}` address `{}` does not match declared `{}`", spec.name, lexicon_pins.pin_address(pin), expected_addr); mok {
+					_ = collections.append(&probs, msg)
+				}
+			}
+			if lexicon_pins.pin_path(pin) != spec.path {
+				if msg, mok := fmt_arena(arena, "pins.lex: pin `{}` path `{}` does not match declared `{}`", spec.name, lexicon_pins.pin_path(pin), spec.path); mok {
+					_ = collections.append(&probs, msg)
+				}
+			}
+			if len(spec.commit) > 0 && lexicon_pins.pin_commit(pin) != spec.commit {
+				if msg, mok := fmt_arena(arena, "pins.lex: pin `{}` commit `{}` does not match declared commit `{}`", spec.name, lexicon_pins.pin_commit(pin), spec.commit); mok {
+					_ = collections.append(&probs, msg)
+				}
+			}
+		}
+
+		// Every pin in `pins.lex` must be declared in `lexicon.lex`, and any vendored copy must match `pin.tree`.
+		vendored_checked := 0
+		for i in 0 ..< len(pins) {
+			pin := &pins[i]
+			pname := lexicon_pins.pin_name(pin)
+			is_declared := false
+			for spec in declared {
+				if spec.name == pname {
+					is_declared = true
+					break
+				}
+			}
+			if !is_declared {
+				if msg, mok := fmt_arena(arena, "pins.lex: pin `{}` is not declared in lexicon.lex", pname); mok {
+					_ = collections.append(&probs, msg)
+				}
+			}
+			vdir, _ := join_path(arena, "vendor", pname)
+			is_vendored := os.is_dir(vdir) || pin.nix_archive_hash_length == 0
+			if is_vendored {
+				if !os.is_dir(vdir) {
+					if msg, mok := fmt_arena(arena, "pins.lex: vendored pin `{}` (no nix_archive_hash) is missing folder `{}`", pname, vdir); mok {
+						_ = collections.append(&probs, msg)
+					}
+					continue
+				}
+				actual, place, err := tree.hash_folder(vdir, alloc)
+				if err != .None {
+					if msg, mok := fmt_arena(arena, "vendor/{}: tree hash failed at `{}`: {}", pname, place, tree.error_text(err)); mok {
+						_ = collections.append(&probs, msg)
+					}
+					continue
+				}
+				match_ok := true
+				for bidx in 0 ..< 32 {
+					if actual[bidx] != pin.tree[bidx] {
+						match_ok = false
+						break
+					}
+				}
+				if !match_ok {
+					exp_hex, _ := blake3_hex(arena, pin.tree)
+					got_hex, _ := blake3_hex(arena, actual)
+					if msg, mok := fmt_arena(arena, "vendor/{}: tree hash mismatch (expected blake3:{}, got blake3:{})", pname, exp_hex, got_hex); mok {
+						_ = collections.append(&probs, msg)
+					}
+				}
+				vendored_checked += 1
+			}
+		}
+
+		elapsed := os.monotonic_nanoseconds() - t0
+		pslice := collections.to_slice(&probs)
+		if len(pslice) > 0 {
+			for p in pslice {
+				err_fmt(arena, "  FAIL: {}\n", p)
+			}
+			err_fmt(arena, "modustool: [FAIL] pins: {} problems found\n", len(pslice))
+			return false
+		}
+		out_fmt(arena, "modustool: [PASS] pins: {} pins verified ({} vendored tree hash checked) ({})\n", pin_count, vendored_checked, format_duration_ms(arena, elapsed))
+		return true
+	}
+
+	for p in collections.to_slice(&probs) {
+		err_fmt(arena, "  FAIL: {}\n", p)
+	}
+	err_fmt(arena, "modustool: [FAIL] pins: {} problems found\n", probs.count)
+	return false
+}
+
+cmd_pins :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	if len(opts.subcommand) == 0 || opts.subcommand == "check" {
+		return EXIT_OK if run_check_pins(arena) else EXIT_FAILURE
+	}
+	err_fmt(arena, "modustool: unknown pins subcommand `{}` (expected check)\n", opts.subcommand)
+	return EXIT_USAGE
 }

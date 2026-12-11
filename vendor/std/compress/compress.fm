@@ -1,0 +1,206 @@
+#module compress
+
+// Shared freestanding compression types and allocator-backed growable byte writer:
+// closed error enumeration (`Error`) and growable output buffer (`Byte_Writer`,
+// `writer_make`, `writer_reserve`, `writer_push_byte`, `writer_push_bytes`,
+// `writer_slice`, `writer_finish`, `writer_destroy`).
+// Individual codecs live in dedicated submodules (`std:compress/deflate`,
+// `std:compress/zlib`, `std:compress/gzip`, `std:compress/lz4`,
+// `std:compress/bzip2`, `std:compress/lzma`, `std:compress/ppmd`, and
+// `std:compress/xz`). Zero OS imports.
+//
+// ```formula
+// #module example
+//
+// #import "std:compress"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	backing: [4096]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	writer := compress.writer_make(0, alloc)
+// 	defer compress.writer_destroy(&writer)
+// 	assert(compress.writer_push_bytes(&writer, transmute([]u8)string("abc")))
+// 	assert(compress.writer_push_byte(&writer, '!'))
+// 	expected := transmute([]u8)string("abc!")
+// 	assert(memory.bytes_equal(compress.writer_slice(&writer), expected))
+// 	finished, ok := compress.writer_finish(&writer)
+// 	assert(ok && memory.bytes_equal(finished, expected))
+// 	memory.free_slice(finished, alloc)
+// 	err := compress.Error.None
+// 	assert(err == .None)
+// 	return 0
+// }
+// ```
+
+#import "std:memory"
+
+// Closed error enumeration returned by compression and decompression codecs.
+Error :: enum u8 {
+	None               = 0,
+	Invalid_Argument   = 1,
+	Invalid_Header     = 2,
+	Invalid_Data       = 3,
+	Invalid_Checksum   = 4,
+	Unsupported_Format = 5,
+	Truncated_Input    = 6,
+	Output_Too_Small   = 7,
+	Out_Of_Memory      = 8,
+}
+
+// Growable allocator-backed output byte buffer shared by variable-size codecs.
+Byte_Writer :: struct {
+	allocator: Allocator, // allocator used for buffer growth (defaults to context.allocator if zero)
+	data:      [^]u8,     // base pointer of the current backing allocation
+	length:    int,       // number of written bytes
+	capacity:  int,       // allocated capacity in bytes
+	failed:    bool,      // sticky failure flag set when allocation fails
+}
+
+// Creates a `Byte_Writer` backed by `allocator`, optionally reserving `capacity` bytes.
+writer_make :: proc(capacity: int = 0, allocator: Allocator = context.allocator, location := #caller_location) -> Byte_Writer {
+	writer := Byte_Writer{allocator = allocator}
+	if capacity > 0 {
+		_ = writer_reserve(&writer, capacity, location)
+	}
+	return writer
+}
+
+// Releases any buffer currently owned by `writer` back to `writer.allocator`.
+writer_destroy :: proc(writer: ^Byte_Writer, location := #caller_location) {
+	if writer == nil do return
+	if writer.data != nil && writer.capacity > 0 && writer.allocator.procedure != nil {
+		memory.free_slice(writer.data[:writer.capacity], writer.allocator, location)
+	}
+	writer.data = nil
+	writer.length = 0
+	writer.capacity = 0
+}
+
+@(private)
+writer_alloc_or_grow :: proc(writer: ^Byte_Writer, target_capacity: int, location: Source_Place) -> (buffer: []u8, err: memory.Allocator_Error) {
+	if writer.data == nil {
+		buf, alloc_err := memory.allocate_bytes_non_zeroed(target_capacity, 1, writer.allocator, location)
+		if alloc_err == .Mode_Not_Implemented {
+			buf, alloc_err = memory.allocate_bytes(target_capacity, 1, writer.allocator, location)
+		}
+		return buf, alloc_err
+	}
+	buf, resize_err := memory.resize_bytes_non_zeroed(writer.data[:writer.capacity], target_capacity, 1, writer.allocator, location)
+	if resize_err == .Mode_Not_Implemented {
+		buf, resize_err = memory.allocate_bytes_non_zeroed(target_capacity, 1, writer.allocator, location)
+		if resize_err == .Mode_Not_Implemented {
+			buf, resize_err = memory.allocate_bytes(target_capacity, 1, writer.allocator, location)
+		}
+		if resize_err == .None {
+			if writer.length > 0 {
+				_ = memory.bytes_copy(buf[:writer.length], writer.data[:writer.length])
+			}
+			memory.free_slice(writer.data[:writer.capacity], writer.allocator, location)
+		}
+	}
+	return buf, resize_err
+}
+
+@(private, force_no_inline)
+writer_grow :: proc(writer: ^Byte_Writer, additional: int, location: Source_Place) -> bool {
+	if writer == nil || writer.failed || additional < 0 do return false
+	if additional == 0 do return true
+	if writer.allocator.procedure == nil {
+		writer.allocator = context.allocator
+	}
+	if writer.allocator.procedure == nil {
+		writer.failed = true
+		return false
+	}
+	if additional > (1 << 30) - writer.length {
+		writer.failed = true
+		return false
+	}
+	needed := writer.length + additional
+	if needed <= writer.capacity do return true
+	new_capacity := writer.capacity
+	if new_capacity < 1024 do new_capacity = 1024
+	for new_capacity < needed {
+		if new_capacity > (1 << 29) {
+			new_capacity = needed
+			break
+		}
+		new_capacity *= 2
+	}
+	buffer, alloc_err := writer_alloc_or_grow(writer, new_capacity, location)
+	if alloc_err == .Out_Of_Memory && new_capacity > needed {
+		// Fall back to exact fit so tight fixed-capacity arenas succeed when exact bytes fit.
+		new_capacity = needed
+		buffer, alloc_err = writer_alloc_or_grow(writer, new_capacity, location)
+	}
+	if alloc_err != .None {
+		writer.failed = true
+		return false
+	}
+	writer.data = raw_data(buffer)
+	writer.capacity = new_capacity
+	return true
+}
+
+// Ensures space for at least `additional` more bytes in `writer`.
+writer_reserve :: proc(writer: ^Byte_Writer, additional: int, location := #caller_location) -> bool {
+	if writer == nil || writer.failed || additional < 0 do return false
+	if additional == 0 do return true
+	if additional <= writer.capacity - writer.length do return true
+	return writer_grow(writer, additional, location)
+}
+
+// Appends one byte to `writer`, growing its backing slice if needed.
+writer_push_byte :: proc(writer: ^Byte_Writer, value: u8, location := #caller_location) -> bool {
+	if writer == nil || writer.failed do return false
+	if writer.length >= writer.capacity {
+		if !writer_grow(writer, 1, location) do return false
+	}
+	writer.data[writer.length] = value
+	writer.length += 1
+	return true
+}
+
+// Appends `data` to `writer`, growing its backing slice if needed.
+writer_push_bytes :: proc(writer: ^Byte_Writer, data: []u8, location := #caller_location) -> bool {
+	if writer == nil || writer.failed do return false
+	if len(data) == 0 do return true
+	if len(data) > writer.capacity - writer.length {
+		if !writer_grow(writer, len(data), location) do return false
+	}
+	_ = memory.bytes_copy(writer.data[writer.length : writer.length + len(data)], data)
+	writer.length += len(data)
+	return true
+}
+
+// Returns a slice view of all bytes written to `writer` while `writer` retains ownership.
+writer_slice :: proc "contextless" (writer: ^Byte_Writer) -> []u8 {
+	if writer == nil || writer.length == 0 || writer.data == nil do return nil
+	return writer.data[:writer.length]
+}
+
+// Shrinks `writer` to its exact written length, transfers ownership of the
+// returned slice to the caller, and resets `writer`.
+writer_finish :: proc(writer: ^Byte_Writer, location := #caller_location) -> (data: []u8, ok: bool) {
+	if writer == nil || writer.failed {
+		writer_destroy(writer, location)
+		return nil, false
+	}
+	if writer.length == 0 || writer.data == nil {
+		writer_destroy(writer, location)
+		return nil, true
+	}
+	result := writer.data[:writer.length]
+	if writer.length < writer.capacity && writer.allocator.procedure != nil {
+		shrunk, shrink_err := memory.resize_bytes_non_zeroed(writer.data[:writer.capacity], writer.length, 1, writer.allocator, location)
+		if shrink_err == .None {
+			result = shrunk
+		}
+	}
+	writer.data = nil
+	writer.length = 0
+	writer.capacity = 0
+	return result, true
+}

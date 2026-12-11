@@ -158,7 +158,7 @@ layer_set_input_region :: proc "contextless" (window: ^Window, region: wm_protoc
 	}
 	// Check ring room up front so a multi-part region update never sends a partial batch.
 	free_slots := ring.capacity(&window.ring.commands) - ring.count(&window.ring.commands)
-	if free_slots < part_count {
+	if free_slots < u32(part_count) {
 		return false
 	}
 	for i in 0 ..< part_count {

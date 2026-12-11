@@ -1,0 +1,11 @@
+#+build windows
+#module abi
+
+// Default Formula calling convention on Windows x86-64.
+Formula :: Formula_Win64
+
+// Contextless calling convention on Windows x86-64.
+Contextless :: Win64
+
+// Standard C calling convention on Windows x86-64.
+C :: Win64

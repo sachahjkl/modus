@@ -1,0 +1,15 @@
+#+build !linux !windows
+#module processor
+
+// A target with no processors to choose: freestanding, Modus.
+
+@(private)
+platform_performance_processors :: proc() -> (processors: Set, err: Error) {
+	return {}, .Not_Supported
+}
+
+@(private)
+platform_pin_process :: proc(processors: Set) -> Error {
+	_ = processors
+	return .Not_Supported
+}

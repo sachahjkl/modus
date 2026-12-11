@@ -1,0 +1,495 @@
+#module p384
+
+// Freestanding NIST P-384 (FIPS 186-4 / SEC 2 secp384r1) elliptic curve
+// arithmetic and ECDSA-SHA384 signature verification with zero heap allocation,
+// zero OS imports, and `#secure` secret zeroing.
+//
+// ```formula
+// #module example
+//
+// #import "std:crypto/p384"
+//
+// main :: proc() -> int {
+// 	priv: p384.Scalar
+// 	priv[47] = 7
+// 	pub, ok := p384.public_key(priv)
+// 	assert(ok && pub[0] == 0x04)
+// 	return 0
+// }
+// ```
+
+byte_codec :: #import "std:bytes"
+#import "std:crypto/sha512"
+
+// Size in bytes of a P-384 field coordinate or scalar.
+COORDINATE_SIZE :: 48
+
+// Size in bytes of an uncompressed SEC1 P-384 public key (`0x04 || x || y`).
+PUBLIC_KEY_SIZE :: 97
+
+// 384-bit P-384 scalar.
+Scalar :: [48]u8
+
+// 97-byte uncompressed SEC1 P-384 public point (`0x04 || x || y`).
+Public_Key :: [97]u8
+
+@(private = "file")
+Word_6 :: [6]u64
+
+@(private = "file")
+P_MOD :: Word_6{0x00000000FFFFFFFF, 0xFFFFFFFF00000000, 0xFFFFFFFFFFFFFFFE, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF}
+@(private = "file")
+P_R1 :: Word_6{0xFFFFFFFF00000001, 0x00000000FFFFFFFF, 0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000}
+@(private = "file")
+P_R2 :: Word_6{0xFFFFFFFE00000001, 0x0000000200000000, 0xFFFFFFFE00000000, 0x0000000200000000, 0x0000000000000001, 0x0000000000000000}
+@(private = "file")
+P_N0 :: u64(0x0000000100000001)
+
+@(private = "file")
+N_MOD :: Word_6{0xECEC196ACCC52973, 0x581A0DB248B0A77A, 0xC7634D81F4372DDF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF}
+@(private = "file")
+N_R1 :: Word_6{0x1313E695333AD68D, 0xA7E5F24DB74F5885, 0x389CB27E0BC8D220, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000}
+@(private = "file")
+N_R2 :: Word_6{0x2D319B2419B409A9, 0xFF3D81E5DF1AA419, 0xBC3E483AFCB82947, 0xD40D49174AAB1CC5, 0x3FB05B7A28266895, 0x0C84EE012B39BF21}
+@(private = "file")
+N_N0 :: u64(0x6ED46089E88FDC45)
+
+@(private = "file")
+CURVE_B :: Word_6{0x2A85C8EDD3EC2AEF, 0xC656398D8A2ED19D, 0x0314088F5013875A, 0x181D9C6EFE814112, 0x988E056BE3F82D19, 0xB3312FA7E23EE7E4}
+@(private = "file")
+CURVE_GX :: Word_6{0x3A545E3872760AB7, 0x5502F25DBF55296C, 0x59F741E082542A38, 0x6E1D3B628BA79B98, 0x8EB1C71EF320AD74, 0xAA87CA22BE8B0537}
+@(private = "file")
+CURVE_GY :: Word_6{0x7A431D7C90EA0E5F, 0x0A60B1CE1D7E819D, 0xE9DA3113B5F0B8C0, 0xF8F41DBD289A147C, 0x5D9E98BF9292DC29, 0x3617DE4A96262C6F}
+
+@(private = "file")
+w6_is_zero :: proc "contextless" (value: Word_6) -> bool {
+	return (value[0] | value[1] | value[2] | value[3] | value[4] | value[5]) == 0
+}
+
+@(private = "file")
+w6_equal :: proc "contextless" (left: Word_6, right: Word_6) -> bool {
+	diff: u64 = 0
+	for i in 0 ..< 6 do diff |= left[i] ~ right[i]
+	return diff == 0
+}
+
+@(private = "file")
+w6_gte :: proc "contextless" (left: Word_6, right: Word_6) -> bool {
+	for idx := 5; idx >= 0; idx -= 1 {
+		if left[idx] > right[idx] do return true
+		if left[idx] < right[idx] do return false
+	}
+	return true
+}
+
+@(private = "file")
+w6_from_be :: proc "contextless" (data: []u8) -> Word_6 {
+	padded: [48]u8
+	defer {
+		#secure padded = {}
+	}
+	offset := 48 - len(data)
+	for i in 0 ..< len(data) {
+		padded[offset + i] = data[i]
+	}
+	return Word_6{
+		byte_codec.unchecked_get_u64_be(padded[40:]),
+		byte_codec.unchecked_get_u64_be(padded[32:]),
+		byte_codec.unchecked_get_u64_be(padded[24:]),
+		byte_codec.unchecked_get_u64_be(padded[16:]),
+		byte_codec.unchecked_get_u64_be(padded[8:]),
+		byte_codec.unchecked_get_u64_be(padded[0:]),
+	}
+}
+
+@(private = "file")
+w6_to_be :: proc "contextless" (value: Word_6) -> [48]u8 {
+	out: [48]u8
+	byte_codec.unchecked_put_u64_be(out[0:], value[5])
+	byte_codec.unchecked_put_u64_be(out[8:], value[4])
+	byte_codec.unchecked_put_u64_be(out[16:], value[3])
+	byte_codec.unchecked_put_u64_be(out[24:], value[2])
+	byte_codec.unchecked_put_u64_be(out[32:], value[1])
+	byte_codec.unchecked_put_u64_be(out[40:], value[0])
+	return out
+}
+
+@(private = "file")
+w6_add_mod :: proc "contextless" (left: Word_6, right: Word_6, modulus: Word_6) -> Word_6 {
+	r: Word_6
+	carry: u128 = 0
+	for i in 0 ..< 6 {
+		sum := u128(left[i]) + u128(right[i]) + carry
+		r[i] = u64(sum)
+		carry = sum >> 64
+	}
+	sub: Word_6
+	borrow: u128 = 0
+	for i in 0 ..< 6 {
+		diff := u128(r[i]) - u128(modulus[i]) - borrow
+		sub[i] = u64(diff)
+		borrow = (diff >> 127) & 1
+	}
+	use_sub := (carry != 0) || (borrow == 0)
+	return sub if use_sub else r
+}
+
+@(private = "file")
+w6_sub_mod :: proc "contextless" (left: Word_6, right: Word_6, modulus: Word_6) -> Word_6 {
+	r: Word_6
+	borrow: u128 = 0
+	for i in 0 ..< 6 {
+		diff := u128(left[i]) - u128(right[i]) - borrow
+		r[i] = u64(diff)
+		borrow = (diff >> 127) & 1
+	}
+	if borrow == 0 do return r
+	out: Word_6
+	carry: u128 = 0
+	for i in 0 ..< 6 {
+		sum := u128(r[i]) + u128(modulus[i]) + carry
+		out[i] = u64(sum)
+		carry = sum >> 64
+	}
+	return out
+}
+
+@(private = "file")
+w6_mont_mul :: proc "contextless" (left: Word_6, right: Word_6, modulus: Word_6, n0_inv: u64) -> Word_6 {
+	t: [8]u64
+	for i in 0 ..< 6 {
+		carry: u128 = 0
+		ai := u128(left[i])
+		for j in 0 ..< 6 {
+			prod := u128(t[j]) + ai * u128(right[j]) + carry
+			t[j] = u64(prod)
+			carry = prod >> 64
+		}
+		sum := u128(t[6]) + carry
+		t[6] = u64(sum)
+		t[7] = u64(sum >> 64)
+
+		m := t[0] * n0_inv
+		m128 := u128(m)
+		carry = (u128(t[0]) + m128 * u128(modulus[0])) >> 64
+		for j in 1 ..< 6 {
+			prod := u128(t[j]) + m128 * u128(modulus[j]) + carry
+			t[j - 1] = u64(prod)
+			carry = prod >> 64
+		}
+		sum = u128(t[6]) + carry
+		t[5] = u64(sum)
+		t[6] = t[7] + u64(sum >> 64)
+	}
+	r := Word_6{t[0], t[1], t[2], t[3], t[4], t[5]}
+	if t[6] != 0 || w6_gte(r, modulus) {
+		borrow: u128 = 0
+		for i in 0 ..< 6 {
+			diff := u128(r[i]) - u128(modulus[i]) - borrow
+			r[i] = u64(diff)
+			borrow = (diff >> 127) & 1
+		}
+	}
+	return r
+}
+
+@(private = "file")
+w6_mont_pow :: proc "contextless" (base_mont: Word_6, exponent: Word_6, modulus: Word_6, r1: Word_6, n0_inv: u64) -> Word_6 {
+	result := r1
+	for limb := 5; limb >= 0; limb -= 1 {
+		word := exponent[limb]
+		for bit := 63; bit >= 0; bit -= 1 {
+			result = w6_mont_mul(result, result, modulus, n0_inv)
+			if ((word >> u64(bit)) & 1) != 0 {
+				result = w6_mont_mul(result, base_mont, modulus, n0_inv)
+			}
+		}
+	}
+	return result
+}
+
+@(private = "file")
+fp_to_mont :: proc "contextless" (v: Word_6) -> Word_6 {
+	return w6_mont_mul(v, P_R2, P_MOD, P_N0)
+}
+
+@(private = "file")
+fp_from_mont :: proc "contextless" (v: Word_6) -> Word_6 {
+	return w6_mont_mul(v, Word_6{1, 0, 0, 0, 0, 0}, P_MOD, P_N0)
+}
+
+@(private = "file")
+fp_add :: proc "contextless" (a: Word_6, b: Word_6) -> Word_6 {
+	return w6_add_mod(a, b, P_MOD)
+}
+
+@(private = "file")
+fp_sub :: proc "contextless" (a: Word_6, b: Word_6) -> Word_6 {
+	return w6_sub_mod(a, b, P_MOD)
+}
+
+@(private = "file")
+fp_mul :: proc "contextless" (a: Word_6, b: Word_6) -> Word_6 {
+	return w6_mont_mul(a, b, P_MOD, P_N0)
+}
+
+@(private = "file")
+fp_sq :: proc "contextless" (a: Word_6) -> Word_6 {
+	return w6_mont_mul(a, a, P_MOD, P_N0)
+}
+
+@(private = "file")
+fp_inv :: proc "contextless" (a_mont: Word_6) -> Word_6 {
+	// p - 2
+	exp := Word_6{0x00000000FFFFFFFD, 0xFFFFFFFF00000000, 0xFFFFFFFFFFFFFFFE, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF}
+	return w6_mont_pow(a_mont, exp, P_MOD, P_R1, P_N0)
+}
+
+@(private = "file")
+fn_to_mont :: proc "contextless" (v: Word_6) -> Word_6 {
+	return w6_mont_mul(v, N_R2, N_MOD, N_N0)
+}
+
+@(private = "file")
+fn_from_mont :: proc "contextless" (v: Word_6) -> Word_6 {
+	return w6_mont_mul(v, Word_6{1, 0, 0, 0, 0, 0}, N_MOD, N_N0)
+}
+
+@(private = "file")
+fn_mul :: proc "contextless" (a: Word_6, b: Word_6) -> Word_6 {
+	return w6_mont_mul(a, b, N_MOD, N_N0)
+}
+
+@(private = "file")
+fn_inv :: proc "contextless" (a_mont: Word_6) -> Word_6 {
+	// n - 2
+	exp := Word_6{0xECEC196ACCC52971, 0x581A0DB248B0A77A, 0xC7634D81F4372DDF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF}
+	return w6_mont_pow(a_mont, exp, N_MOD, N_R1, N_N0)
+}
+
+@(private = "file")
+Point :: struct {
+	x: Word_6,
+	y: Word_6,
+	z: Word_6,
+}
+
+@(private = "file")
+point_double :: proc "contextless" (p: Point) -> Point {
+	if w6_is_zero(p.z) || w6_is_zero(p.y) do return Point{}
+	delta := fp_sq(p.z)
+	gamma := fp_sq(p.y)
+	beta := fp_mul(p.x, gamma)
+	t1 := fp_sub(p.x, delta)
+	t2 := fp_add(p.x, delta)
+	alpha_1 := fp_mul(t1, t2)
+	alpha := fp_add(fp_add(alpha_1, alpha_1), alpha_1)
+
+	beta2 := fp_add(beta, beta)
+	beta4 := fp_add(beta2, beta2)
+	beta8 := fp_add(beta4, beta4)
+	x3 := fp_sub(fp_sq(alpha), beta8)
+
+	yz := fp_add(p.y, p.z)
+	z3 := fp_sub(fp_sub(fp_sq(yz), gamma), delta)
+
+	gamma_sq := fp_sq(gamma)
+	g2 := fp_add(gamma_sq, gamma_sq)
+	g4 := fp_add(g2, g2)
+	g8 := fp_add(g4, g4)
+	y3 := fp_sub(fp_mul(alpha, fp_sub(beta4, x3)), g8)
+	return Point{x = x3, y = y3, z = z3}
+}
+
+@(private = "file")
+point_add :: proc "contextless" (p: Point, q: Point) -> Point {
+	if w6_is_zero(p.z) do return q
+	if w6_is_zero(q.z) do return p
+
+	z1z1 := fp_sq(p.z)
+	z2z2 := fp_sq(q.z)
+	u1 := fp_mul(p.x, z2z2)
+	u2 := fp_mul(q.x, z1z1)
+	s1 := fp_mul(p.y, fp_mul(q.z, z2z2))
+	s2 := fp_mul(q.y, fp_mul(p.z, z1z1))
+
+	h := fp_sub(u2, u1)
+	r_raw := fp_sub(s2, s1)
+	if w6_is_zero(h) {
+		if w6_is_zero(r_raw) {
+			return point_double(p)
+		}
+		return Point{}
+	}
+	hh := fp_sq(h)
+	i := fp_add(hh, hh)
+	i = fp_add(i, i)
+	j := fp_mul(h, i)
+	r := fp_add(r_raw, r_raw)
+	v := fp_mul(u1, i)
+
+	x3 := fp_sub(fp_sub(fp_sq(r), j), fp_add(v, v))
+	s1j := fp_mul(s1, j)
+	y3 := fp_sub(fp_mul(r, fp_sub(v, x3)), fp_add(s1j, s1j))
+	z1z2 := fp_add(p.z, q.z)
+	z3 := fp_mul(fp_sub(fp_sub(fp_sq(z1z2), z1z1), z2z2), h)
+	return Point{x = x3, y = y3, z = z3}
+}
+
+@(private = "file")
+point_scalar_mul :: proc "contextless" (base: Point, scalar: Word_6) -> Point {
+	acc: Point
+	for limb := 5; limb >= 0; limb -= 1 {
+		word := scalar[limb]
+		for bit := 63; bit >= 0; bit -= 1 {
+			acc = point_double(acc)
+			if ((word >> u64(bit)) & 1) != 0 {
+				acc = point_add(acc, base)
+			}
+		}
+	}
+	return acc
+}
+
+@(private = "file")
+point_generator :: proc "contextless" () -> Point {
+	return Point{
+		x = fp_to_mont(CURVE_GX),
+		y = fp_to_mont(CURVE_GY),
+		z = P_R1,
+	}
+}
+
+@(private = "file")
+point_to_affine :: proc "contextless" (p: Point) -> (x: Word_6, y: Word_6, ok: bool) {
+	if w6_is_zero(p.z) do return {}, {}, false
+	z_inv := fp_inv(p.z)
+	z_inv2 := fp_sq(z_inv)
+	z_inv3 := fp_mul(z_inv2, z_inv)
+	ax := fp_from_mont(fp_mul(p.x, z_inv2))
+	ay := fp_from_mont(fp_mul(p.y, z_inv3))
+	return ax, ay, true
+}
+
+@(private = "file")
+parse_uncompressed_point :: proc "contextless" (encoded: []u8) -> (p: Point, ok: bool) {
+	if len(encoded) != PUBLIC_KEY_SIZE || encoded[0] != 0x04 do return {}, false
+	x := w6_from_be(encoded[1:49])
+	y := w6_from_be(encoded[49:97])
+	if w6_gte(x, P_MOD) || w6_gte(y, P_MOD) do return {}, false
+
+	xm := fp_to_mont(x)
+	ym := fp_to_mont(y)
+	bm := fp_to_mont(CURVE_B)
+	lhs := fp_sq(ym)
+	x3 := fp_mul(fp_sq(xm), xm)
+	three_x := fp_add(fp_add(xm, xm), xm)
+	rhs := fp_add(fp_sub(x3, three_x), bm)
+	if !w6_equal(lhs, rhs) do return {}, false
+
+	return Point{x = xm, y = ym, z = P_R1}, true
+}
+
+// Derives the 97-byte uncompressed SEC1 public key for a 48-byte private scalar.
+@(require_results)
+public_key :: proc "contextless" (private_key: Scalar) -> (pub: Public_Key, ok: bool) {
+	s := w6_from_be(private_key[:])
+	defer {
+		#secure s = {}
+	}
+	if w6_is_zero(s) || w6_gte(s, N_MOD) do return {}, false
+	pt := point_scalar_mul(point_generator(), s)
+	ax, ay, a_ok := point_to_affine(pt)
+	if !a_ok do return {}, false
+	xb := w6_to_be(ax)
+	yb := w6_to_be(ay)
+	pub[0] = 0x04
+	for i in 0 ..< 48 {
+		pub[1 + i] = xb[i]
+		pub[49 + i] = yb[i]
+	}
+	return pub, true
+}
+
+// Verifies a P-384 ECDSA signature `(r_bytes, s_bytes)` over a 48-byte SHA-384 `digest`.
+@(require_results)
+verify_raw :: proc "contextless" (
+	public_key_bytes: []u8,
+	digest:           sha512.Digest_384,
+	r_bytes:          []u8,
+	s_bytes:          []u8,
+) -> bool {
+	if len(r_bytes) == 0 || len(r_bytes) > 48 || len(s_bytes) == 0 || len(s_bytes) > 48 do return false
+	q, q_ok := parse_uncompressed_point(public_key_bytes)
+	if !q_ok do return false
+
+	r := w6_from_be(r_bytes)
+	s := w6_from_be(s_bytes)
+	if w6_is_zero(r) || w6_gte(r, N_MOD) do return false
+	if w6_is_zero(s) || w6_gte(s, N_MOD) do return false
+
+	z := w6_from_be(digest[:])
+	if w6_gte(z, N_MOD) do z = w6_sub_mod(z, N_MOD, N_MOD)
+
+	s_inv := fn_inv(fn_to_mont(s))
+	u1 := fn_from_mont(fn_mul(fn_to_mont(z), s_inv))
+	u2 := fn_from_mont(fn_mul(fn_to_mont(r), s_inv))
+
+	p1 := point_scalar_mul(point_generator(), u1)
+	p2 := point_scalar_mul(q, u2)
+	sum := point_add(p1, p2)
+	ax, _, a_ok := point_to_affine(sum)
+	if !a_ok do return false
+
+	if w6_gte(ax, N_MOD) do ax = w6_sub_mod(ax, N_MOD, N_MOD)
+	return w6_equal(ax, r)
+}
+
+@(private = "file")
+parse_der_integer :: proc "contextless" (input: []u8) -> (value: []u8, rest: []u8, ok: bool) {
+	if len(input) < 3 || input[0] != 0x02 do return nil, nil, false
+	length := int(input[1])
+	if (length & 0x80) != 0 || length == 0 || 2 + length > len(input) do return nil, nil, false
+	raw := input[2 : 2 + length]
+	if (raw[0] & 0x80) != 0 do return nil, nil, false
+	if len(raw) > 1 && raw[0] == 0 && (raw[1] & 0x80) == 0 do return nil, nil, false
+	trimmed := raw[1:] if (len(raw) > 1 && raw[0] == 0) else raw
+	return trimmed, input[2 + length:], true
+}
+
+// Verifies an ASN.1 DER-encoded ECDSA signature (`SEQUENCE { INTEGER r, INTEGER s }`)
+// over a 48-byte SHA-384 `digest`.
+@(require_results)
+verify_der_digest :: proc "contextless" (
+	public_key_bytes: []u8,
+	digest:           sha512.Digest_384,
+	der_signature:    []u8,
+) -> bool {
+	if len(der_signature) < 8 || der_signature[0] != 0x30 do return false
+	seq_len := int(der_signature[1])
+	offset := 2
+	if (seq_len & 0x80) != 0 {
+		octets := seq_len & 0x7F
+		if octets != 1 || len(der_signature) < 3 do return false
+		seq_len = int(der_signature[2])
+		offset = 3
+	}
+	if offset + seq_len != len(der_signature) do return false
+	body := der_signature[offset:]
+	r_bytes, after_r, r_ok := parse_der_integer(body)
+	if !r_ok do return false
+	s_bytes, after_s, s_ok := parse_der_integer(after_r)
+	if !s_ok || len(after_s) != 0 do return false
+	return verify_raw(public_key_bytes, digest, r_bytes, s_bytes)
+}
+
+// Hashes `message` with SHA-384 and verifies an ASN.1 DER-encoded P-384 ECDSA signature.
+@(require_results)
+verify_der :: proc "contextless" (
+	public_key_bytes: []u8,
+	message:          []u8,
+	der_signature:    []u8,
+) -> bool {
+	digest := sha512.hash_384_bytes(message)
+	return verify_der_digest(public_key_bytes, digest, der_signature)
+}

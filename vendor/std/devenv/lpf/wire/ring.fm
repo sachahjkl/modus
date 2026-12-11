@@ -1,0 +1,187 @@
+#module wire
+
+// Lock-free 32-byte-aligned contiguous SPSC byte ring for LPF v1.0.
+// Because every frame stride rounds up to 32 bytes (exact size of Msg_Header) and
+// capacity is a power of two >= 4096, any trailing gap at the end of the ring is
+// always >= 32 bytes and holds a Pad sentinel so real frames never split across wrap.
+
+Ring_Error :: enum u8 {
+	None             = 0,
+	Full             = 1,
+	Too_Large        = 2,
+	Empty            = 3,
+	Corrupt_Cursor   = 4,
+	Corrupt_Frame    = 5,
+	Buffer_Too_Small = 6,
+}
+
+Ring_View :: struct {
+	data:     []u8,
+	capacity: u32,
+	mask:     u32,
+	head:     ^Atomic(u64),
+	tail:     ^Atomic(u64),
+}
+
+ring_ed_to_prov :: proc "contextless" (buf: []u8, geom: Control_Geometry) -> Ring_View {
+	ctrl := control_ptr(buf)
+	start := int(geom.ed_off)
+	end := start + int(geom.ed_cap)
+	return Ring_View{
+		data     = buf[start:end],
+		capacity = geom.ed_cap,
+		mask     = geom.ed_cap - 1,
+		head     = &ctrl.ed_ring_head,
+		tail     = &ctrl.ed_ring_tail,
+	}
+}
+
+ring_prov_to_ed :: proc "contextless" (buf: []u8, geom: Control_Geometry) -> Ring_View {
+	ctrl := control_ptr(buf)
+	start := int(geom.prov_off)
+	end := start + int(geom.prov_cap)
+	return Ring_View{
+		data     = buf[start:end],
+		capacity = geom.prov_cap,
+		mask     = geom.prov_cap - 1,
+		head     = &ctrl.prov_ring_head,
+		tail     = &ctrl.prov_ring_tail,
+	}
+}
+
+// Maximum payload guaranteed to fit in a single contiguous frame.
+ring_max_payload :: proc "contextless" (r: Ring_View) -> u32 {
+	if r.capacity < 128 do return 0
+	return (r.capacity / 2) - u32(size_of(Msg_Header))
+}
+
+ring_has_data :: proc "contextless" (r: Ring_View) -> bool {
+	head := r.head.load(.Relaxed)
+	tail := r.tail.load(.Acquire)
+	return tail != head
+}
+
+// Pushes one complete frame into the SPSC ring.
+// Caller is the sole producer for this ring.
+ring_try_push :: proc "contextless" (r: Ring_View, header: Msg_Header, payload: []u8) -> Ring_Error {
+	payload_len := u32(len(payload))
+	if payload_len > ring_max_payload(r) do return .Too_Large
+
+	stride := align32(u32(size_of(Msg_Header)) + payload_len)
+	tail := r.tail.load(.Relaxed)
+	head := r.head.load(.Acquire)
+
+	// Validate cursors in case an untrusted peer corrupted its head counter.
+	if tail < head || (tail - head) > u64(r.capacity) || (head & 31) != 0 || (tail & 31) != 0 {
+		return .Corrupt_Cursor
+	}
+
+	used := u32(tail - head)
+	free := r.capacity - used
+	write_off := u32(tail) & r.mask
+	remaining := r.capacity - write_off
+
+	need_pad := remaining < stride
+	total_advance := stride
+	if need_pad {
+		total_advance = remaining + stride
+	}
+	if free < total_advance do return .Full
+
+	// Insert a Pad frame covering [write_off, capacity) so the real frame begins contiguously at 0.
+	if need_pad {
+		pad_hdr := Msg_Header{
+			magic       = MSG_MAGIC,
+			kind        = .Pad,
+			flags       = 0,
+			payload_len = remaining - u32(size_of(Msg_Header)),
+			doc_id      = 0,
+			req_id      = 0,
+			rev         = 0,
+		}
+		pad_dst := (^Msg_Header)(&r.data[write_off])
+		pad_dst^ = pad_hdr
+		write_off = 0
+	}
+
+	hdr := header
+	hdr.magic = MSG_MAGIC
+	hdr.payload_len = payload_len
+
+	hdr_dst := (^Msg_Header)(&r.data[write_off])
+	hdr_dst^ = hdr
+
+	payload_off := write_off + u32(size_of(Msg_Header))
+	for i in 0 ..< int(payload_len) {
+		r.data[int(payload_off) + i] = payload[i]
+	}
+
+	// Zero trailing alignment bytes so no stale data leaks across frames.
+	end_payload := payload_off + payload_len
+	end_stride := write_off + stride
+	for i in int(end_payload) ..< int(end_stride) {
+		r.data[i] = 0
+	}
+
+	// Seq_Cst orders the tail publication before the Dekker wait-flag check.
+	r.tail.store(tail + u64(total_advance), .Seq_Cst)
+	return .None
+}
+
+// Pops one frame from the SPSC ring into caller-owned `scratch`, preventing TOCTOU
+// double-fetch races against an untrusted out-of-process peer.
+// Transparently skips Pad wrap-around frames.
+ring_try_pop_copy :: proc "contextless" (r: Ring_View, scratch: []u8) -> (hdr: Msg_Header, payload: []u8, err: Ring_Error) {
+	head := r.head.load(.Relaxed)
+	tail := r.tail.load(.Acquire)
+
+	if tail < head || (tail - head) > u64(r.capacity) || (head & 31) != 0 || (tail & 31) != 0 {
+		return {}, nil, .Corrupt_Cursor
+	}
+	if tail == head do return {}, nil, .Empty
+
+	// At most two iterations: optional Pad sentinel, then the real frame.
+	for _ in 0 ..< 2 {
+		avail := u32(tail - head)
+		if avail < u32(size_of(Msg_Header)) do return {}, nil, .Corrupt_Frame
+
+		read_off := u32(head) & r.mask
+		remaining := r.capacity - read_off
+		if remaining < u32(size_of(Msg_Header)) do return {}, nil, .Corrupt_Frame
+
+		// Copy header by value once so peer cannot mutate fields between validation and use.
+		local_hdr := ((^Msg_Header)(&r.data[read_off]))^
+		if local_hdr.magic != MSG_MAGIC do return {}, nil, .Corrupt_Frame
+
+		if local_hdr.kind == .Pad {
+			// A Pad frame must span exactly to the end of the ring buffer.
+			if local_hdr.payload_len != remaining - u32(size_of(Msg_Header)) do return {}, nil, .Corrupt_Frame
+			if u64(remaining) > (tail - head) do return {}, nil, .Corrupt_Frame
+			head += u64(remaining)
+			if head == tail {
+				// Advance past trailing Pad even if producer hasn't published the wrapped frame yet.
+				r.head.store(head, .Release)
+				return {}, nil, .Empty
+			}
+			continue
+		}
+
+		if local_hdr.payload_len > ring_max_payload(r) do return {}, nil, .Corrupt_Frame
+		stride := align32(u32(size_of(Msg_Header)) + local_hdr.payload_len)
+		if stride > avail || stride > remaining do return {}, nil, .Corrupt_Frame
+
+		if len(scratch) < int(local_hdr.payload_len) {
+			return local_hdr, nil, .Buffer_Too_Small
+		}
+
+		payload_off := read_off + u32(size_of(Msg_Header))
+		for i in 0 ..< int(local_hdr.payload_len) {
+			scratch[i] = r.data[int(payload_off) + i]
+		}
+
+		r.head.store(head + u64(stride), .Release)
+		return local_hdr, scratch[:local_hdr.payload_len], .None
+	}
+
+	return {}, nil, .Corrupt_Frame
+}

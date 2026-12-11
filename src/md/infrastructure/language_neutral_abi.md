@@ -13,7 +13,7 @@ The module contract is in [`docs/MODULE_CONTRACT.md`](../../../docs/MODULE_CONTR
 
 ## Constraints
 
-- **One module format.** Every language produces the exact same module file format, validated by `module.validate` and written by `modus:contract/module_file_writer` ([`docs/MODULE_CONTRACT.md`](../../../docs/MODULE_CONTRACT.md), "The module file writer").
+- **One module format.** Every language produces the exact same module file format, validated by `module.validate` and written by `std:binary/modus` ([`docs/MODULE_CONTRACT.md`](../../../docs/MODULE_CONTRACT.md), "The module file writer").
 - **No language runtime at the border.** Exports and import slots use only the System V AMD64 C call form with flat fixed-layout records. No compiler-specific runtime type information, slice layout, tagged union, or allocator pointer crosses a module border.
 - **Freestanding code only.** No libc, no host system calls, no dynamic linker, no thread-local storage, and no runtime global offset table exist inside a modus process.
 - **Strict borders.** Every ELF field, symbol index, section offset, relocation target, and manifest line is checked before use. Unknown keys, unknown types, unresolved symbols, and forbidden relocations stop conversion with a specific error message.
@@ -40,7 +40,7 @@ The language-neutral converter takes a 64-bit little-endian x86-64 ELF relocatab
 
 1. **Code (`Read`, `Execute`)**: `SHF_EXECINSTR` sections without `SHF_WRITE`, followed by any 6-byte indirect jump stubs for `PLT32` calls to imported functions.
 2. **Read-only data (`Read`)**: `SHF_ALLOC` sections without `SHF_WRITE` and without `SHF_EXECINSTR` (such as `.rodata`, `.rodata.str*`, `.rodata.cst*`).
-3. **Read-only after load (`Read`, `Write`, `Read_Only_After_Load`)**: `.data.rel.ro` and `.data.rel.ro.*` sections, followed by 8-byte synthetic import slots and rebased address slots. If no rebase or import slot targets this segment, `module_file_writer` strips `Write` and `Read_Only_After_Load`.
+3. **Read-only after load (`Read`, `Write`, `Read_Only_After_Load`)**: `.data.rel.ro` and `.data.rel.ro.*` sections, followed by 8-byte synthetic import slots and rebased address slots. If no rebase or import slot targets this segment, `std:binary/modus` strips `Write` and `Read_Only_After_Load`.
 4. **Writable data (`Read`, `Write`)**: writable `SHT_PROGBITS` sections (`.data*`), followed by writable `SHT_NOBITS` sections (`.bss*`) at the tail so trailing zero bytes occupy no file space.
 
 Zero-size allocated sections retain a valid offset for section symbols without emitting an empty segment. Valid `SHT_GROUP` (COMDAT) metadata sections are verified and skipped. Non-allocated sections (`.comment`, `.debug_*`, `.llvm_addrsig`, `.note.GNU-stack`) and their `.rela.*` sections are skipped.
@@ -75,7 +75,7 @@ With `-fno-plt`, compilers emit `call *fn@GOTPCREL(%rip)` (`R_X86_64_GOTPCRELX` 
 
 ### 3. Language-neutral `Module_Manifest` format
 
-A plain-text manifest describes a module independently of its source language. Both `manifest_parse` and Odin's `describe_package` produce the same `Module_Manifest` / `Module_Description` intermediate structure, which feeds one shared conversion pipeline into `module_file_writer`.
+A plain-text manifest describes a module independently of its source language. Both `manifest_parse` and Odin's `describe_package` produce the same `Module_Manifest` / `Module_Description` intermediate structure, which feeds one shared conversion pipeline into `std:binary/modus`.
 
 The manifest uses strict line-oriented blocks (blank lines and `#` comment lines are skipped; any unknown key, unknown type, duplicate key, or malformed value is refused with its line number):
 
@@ -117,7 +117,7 @@ Block directives (`enum`, `record`, `export`):
 
 ### 4. Hardening of the linked-ELF (`ET_DYN`) path
 
-System Odin modules still pass through `ld.lld -shared` and `convert` (`ET_DYN`). The converter now shares the same strict bounds checks and `module_file_writer` finalizer:
+System Odin modules still pass through `ld.lld -shared` and `convert` (`ET_DYN`). The converter now shares the same strict bounds checks and `std:binary/modus` finalizer:
 
 - Bounded string table reads (`elf_section_bytes` and `text_until_zero`) replace unbounded `cstring` scans.
 - Explicit checks verify `SHT_DYNSYM` presence, symbol table entry counts, relocation symbol index bounds, `PT_INTERP` refusal, `SHF_TLS` refusal, `SHT_REL`/`SHT_RELR` refusal, `file_size <= memory_size` before allocation, checked addition without wraparound, zero-size section handling, non-zero addend refusal on import slots, and duplicate rebase refusal.

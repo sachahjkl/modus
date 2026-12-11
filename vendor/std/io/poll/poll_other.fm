@@ -1,0 +1,9 @@
+#+build !linux !windows
+#module poll
+
+@(private)
+platform_poll_wait :: proc(entries: []Poll_Entry, timeout_milliseconds: int) -> (int, Poll_Error) {
+	_ = entries
+	_ = timeout_milliseconds
+	return 0, .Unsupported
+}

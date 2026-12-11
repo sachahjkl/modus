@@ -4,7 +4,7 @@
 #import "std:memory"
 #import "std:testing"
 #import "modus:contract/module"
-#import "modus:contract/module_file_writer"
+module_file_writer :: #import "std:binary/modus"
 #import "modus:contract/role_contract"
 
 @(private = "file")

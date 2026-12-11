@@ -1,0 +1,116 @@
+#module style
+
+// The lowering of a 24-bit color to a smaller palette. Both choices read
+// the color in OKLab, where a distance follows the eye:
+//
+// - 256 colors: the closest point of the 6x6x6 cube on each channel, or the
+//   closest grey of the ramp, whichever is nearer in OKLab. The first 16
+//   colors follow the theme of the terminal, so they are no target.
+// - 16 colors: a grey (black, dark grey, light grey or white) by lightness
+//   when the chroma is low, else the primary of the closest OKLCH hue, bright
+//   when the color is light. A plain distance sends each pastel color of a
+//   theme to a grey; the hue keeps an error red and a success green.
+
+#import "std:math"
+#import "std:media/color"
+
+// The six levels of each channel in the 6x6x6 cube of the 256-color palette.
+@(private = "file")
+CUBE_LEVELS :: [6]int{0, 95, 135, 175, 215, 255}
+
+// Below this OKLCH chroma a color reads as a grey.
+@(private = "file")
+GREY_CHROMA :: f32(0.04)
+
+// From this OKLab lightness on, a color takes the bright form of its primary.
+@(private = "file")
+BRIGHT_LIGHTNESS :: f32(0.62)
+
+@(private = "file")
+oklab_of :: proc "contextless" (value: u32) -> color.Oklab {
+	return color.oklab_from_srgb8(color.Srgb8{r = u8(value >> 16), g = u8(value >> 8), b = u8(value), a = 255})
+}
+
+@(private = "file")
+oklab_distance :: proc "contextless" (first: color.Oklab, second: color.Oklab) -> f32 {
+	lightness := first.lightness - second.lightness
+	green_red := first.green_red - second.green_red
+	blue_yellow := first.blue_yellow - second.blue_yellow
+	return lightness * lightness + green_red * green_red + blue_yellow * blue_yellow
+}
+
+@(private = "file")
+cube_level_index :: proc "contextless" (channel: int) -> int {
+	levels := CUBE_LEVELS
+	best := 0
+	for index in 1 ..< len(levels) {
+		if abs(levels[index] - channel) < abs(levels[best] - channel) do best = index
+	}
+	return best
+}
+
+// Returns the index (16..255) of the 256-color palette for the color 0xRRGGBB.
+palette_256_index :: proc "contextless" (value: u32) -> int {
+	levels := CUBE_LEVELS
+	red := int((value >> 16) & 0xFF)
+	green := int((value >> 8) & 0xFF)
+	blue := int(value & 0xFF)
+	red_index := cube_level_index(red)
+	green_index := cube_level_index(green)
+	blue_index := cube_level_index(blue)
+	cube := u32(levels[red_index] << 16 | levels[green_index] << 8 | levels[blue_index])
+
+	// The grey ramp holds 8, 18, ..., 238.
+	average := (red + green + blue) / 3
+	grey_index := 23
+	if average < 8 {
+		grey_index = 0
+	} else if average < 238 {
+		grey_index = (average - 8 + 5) / 10
+		if grey_index > 23 do grey_index = 23
+	}
+	grey_level := u32(8 + 10 * grey_index)
+	grey := grey_level << 16 | grey_level << 8 | grey_level
+
+	target := oklab_of(value)
+	if oklab_distance(target, oklab_of(grey)) < oklab_distance(target, oklab_of(cube)) do return 232 + grey_index
+	return 16 + 36 * red_index + 6 * green_index + blue_index
+}
+
+// The OKLCH hue, in turns, of the bright primaries of the 16-color palette, in the order of their indices 1..6.
+@(private = "file")
+primary_hues_make :: proc() -> [6]f64 {
+	primaries := [6]u32{0xFF0000, 0x00FF00, 0xFFFF00, 0x0000FF, 0xFF00FF, 0x00FFFF}
+	hues: [6]f64
+	for primary, index in primaries {
+		hues[index] = f64(color.oklch_from_oklab(oklab_of(primary)).hue)
+	}
+	return hues
+}
+
+@(private = "file")
+PRIMARY_HUES :: #run primary_hues_make()
+
+// Returns the index (0..15) of the 16-color palette for the color 0xRRGGBB.
+palette_16_index :: proc "contextless" (value: u32) -> int {
+	lab := oklab_of(value)
+	lch := color.oklch_from_oklab(lab)
+	if lch.chroma < GREY_CHROMA {
+		if lab.lightness < 0.30 do return 0
+		if lab.lightness < BRIGHT_LIGHTNESS do return 8
+		if lab.lightness < 0.86 do return 7
+		return 15
+	}
+	hues := PRIMARY_HUES
+	best := 0
+	best_distance := 1.0
+	for hue, index in hues {
+		distance := abs(f64(math.shortest_turn_delta(lch.hue, math.Turns(hue))))
+		if distance < best_distance {
+			best = index
+			best_distance = distance
+		}
+	}
+	if lab.lightness >= BRIGHT_LIGHTNESS do return 9 + best
+	return 1 + best
+}

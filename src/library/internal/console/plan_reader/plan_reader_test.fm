@@ -10,7 +10,7 @@ _rt :: #import "base:runtime"
 #import "modus:contract/blake3"
 #import "modus:contract/chosen_values"
 mod :: #import "modus:contract/module"
-#import "modus:contract/module_file_writer"
+module_file_writer :: #import "std:binary/modus"
 description :: #import "modus:contract/plan_value_description"
 pr :: #import "modus:contract/plans_recipes"
 #import "modus:contract/role_contract"
@@ -47,7 +47,7 @@ fake_of_hash :: proc "contextless" (user: rawptr, hash: blake3.Hash) -> []u8 {
 }
 
 @(private = "file")
-file_of_parts :: proc(t: ^testing.T, arena: ^memory.Arena, exports: []module_file_writer.Export_Part, records: []module_file_writer.Record_Description = nil, enums: []module_file_writer.Enum_Description = nil, settings: []mod.Parameter_Setting = nil) -> []u8 {
+file_of_parts :: proc(t: ^testing.T, arena: ^memory.Arena, exports: []module_file_writer.Export_Part, records: []module_file_writer.Record_Description = nil, enums: []module_file_writer.Enum_Description = nil, settings: []module_file_writer.Parameter_Setting = nil) -> []u8 {
 	code := [16]u8{0 = 0xC3}
 	segments := [1]module_file_writer.Segment_Part{{memory_offset = 0, memory_size = mod.PAGE_SIZE, flags = {.Read, .Execute}, data = code[:]}}
 	parts := module_file_writer.Module_Parts{segments = segments[:], exports = exports, records = records, enums = enums, parameter_settings = settings}
@@ -67,26 +67,26 @@ fake_image_make :: proc(t: ^testing.T, arena: ^memory.Arena) -> ^Fake_Image {
 	role_contract.display_module_parts_write(display_parts)
 	image.display = file_of_parts(t, arena, display_parts.exports[:], display_parts.records[:], display_parts.enums[:], display_parts.set_ranges[:])
 	// Another holder of Display whose setter has only bar_edge.
-	other_types := [1]mod.Type{.Enum}
+	other_types := [1]module_file_writer.Type{.Enum}
 	other_names := [1]string{"bar_edge"}
-	other_needs := [1]mod.Parameter_Need{.Optional}
+	other_needs := [1]module_file_writer.Parameter_Need{.Optional}
 	other_details := [1]u32{}
 	other_details[0], _ = mod.enum_detail_make(1, 0)
 	other_exports := [1]module_file_writer.Export_Part{{name = "set", parameters = other_types[:], parameter_names = other_names[:], parameter_details = other_details[:], parameter_needs = other_needs[:], result = .Integer}}
 	image.other_display = file_of_parts(t, arena, other_exports[:], nil, display_parts.enums[:1], nil)
 	image.other_hash[0] = 0xAB
-	browser_types := [1]mod.Type{.Text}
+	browser_types := [1]module_file_writer.Type{.Text}
 	browser_names := [1]string{"home"}
-	browser_needs := [1]mod.Parameter_Need{.Optional}
+	browser_needs := [1]module_file_writer.Parameter_Need{.Optional}
 	browser_exports := [1]module_file_writer.Export_Part{{name = "set", parameters = browser_types[:], parameter_names = browser_names[:], parameter_needs = browser_needs[:], result = .Integer}}
 	// A bound of 40 bytes: both of its ends fit a line of the console.
-	browser_bound := [1]mod.Parameter_Setting{{export_index = 1, parameter = 0, has_range = 1, least = 1, most = 40}}
+	browser_bound := [1]module_file_writer.Parameter_Setting{{export_index = 1, parameter = 0, has_range = 1, least = 1, most = 40}}
 	image.browser = file_of_parts(t, arena, browser_exports[:], nil, nil, browser_bound[:])
-	storage_types := [2]mod.Type{.Integer, .Integer}
+	storage_types := [2]module_file_writer.Type{.Integer, .Integer}
 	storage_names := [2]string{"keep_all_minutes", "hours_end_hours"}
-	storage_needs := [2]mod.Parameter_Need{.Optional, .Optional}
+	storage_needs := [2]module_file_writer.Parameter_Need{.Optional, .Optional}
 	storage_exports := [1]module_file_writer.Export_Part{{name = "plan_only", parameters = storage_types[:], parameter_names = storage_names[:], parameter_needs = storage_needs[:], result = .Integer}}
-	storage_ranges := [2]mod.Parameter_Setting{{export_index = 1, parameter = 0, has_range = 1, least = 1, most = 1440}, {export_index = 1, parameter = 1, has_range = 1, least = 1, most = 720}}
+	storage_ranges := [2]module_file_writer.Parameter_Setting{{export_index = 1, parameter = 0, has_range = 1, least = 1, most = 1440}, {export_index = 1, parameter = 1, has_range = 1, least = 1, most = 720}}
 	image.storage = file_of_parts(t, arena, storage_exports[:], nil, nil, storage_ranges[:])
 	return image
 }
@@ -502,9 +502,9 @@ the_layout_of_the_rows_is_checked :: proc(t: ^testing.T) {
 
 	fields: [len(ROW_FIELDS)]module_file_writer.Field_Description
 	for item, idx in ROW_FIELDS {
-		type := mod.Type.Integer
+		type := module_file_writer.Type.Integer
 		detail := u32(0) // An Integer of 8 bytes.
-		kind := value_kinds.Field_Kind.Plain
+		kind := module_file_writer.Field_Kind.Plain
 		switch item.name {
 		case "module_hash", "interposed_over_hash", "recipe_hash":
 			type, detail, kind = .Bytes, 32, .Hash

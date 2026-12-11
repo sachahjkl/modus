@@ -1,0 +1,789 @@
+#module audio
+
+// Freestanding RIFF WAVE reader and writer (`wav_decode_header`,
+// `wav_decode_f32`, `wav_decode_i16`, `wav_encode_f32`, `wav_encode_i16`)
+// supporting 8-bit unsigned, 16-bit/24-bit/32-bit signed little-endian integer
+// and 32-bit IEEE float formats, plus deterministic waveform generators
+// (`wave_sine`, `wave_square`, `wave_triangle`, `wave_sawtooth`, `wave_noise`),
+// mixing (`mix_add`, `apply_gain`), and linear resampling (`linear_resample`).
+// Zero OS imports and strict bounds checks against truncated or hostile inputs.
+//
+// ```formula
+// #module example
+//
+// #import "std:media/audio"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	backing: [65536]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	samples, err := memory.make_slice(f32, 441, alloc)
+// 	assert(err == .None)
+// 	_ = audio.wave_sine(samples, 44100, 440.0, 0.5)
+// 	source := audio.Audio_Buffer{
+// 		samples     = samples,
+// 		channels    = 1,
+// 		sample_rate = 44100,
+// 		frame_count = 441,
+// 	}
+// 	wav_bytes, encode_error := audio.wav_encode_f32(source, .Pcm, 16, alloc)
+// 	assert(encode_error == .None)
+// 	decoded, decode_error := audio.wav_decode_f32(wav_bytes, alloc)
+// 	assert(decode_error == .None && decoded.frame_count == 441 && decoded.channels == 1)
+// 	return 0
+// }
+// ```
+
+#import "std:math"
+#import "std:memory"
+
+// Maximum audio buffer size accepted without rejecting hostile headers (256 MiB).
+MAX_AUDIO_BYTES :: 256 * 1024 * 1024
+
+// Standard RIFF WAVE audio format tags.
+Format_Tag :: enum u16 {
+	Unknown    = 0x0000, // unknown format
+	Pcm        = 0x0001, // uncompressed integer linear PCM
+	Adpcm      = 0x0002, // Microsoft ADPCM
+	Ieee_Float = 0x0003, // 32-bit or 64-bit IEEE 754 floating-point PCM
+	Alaw       = 0x0006, // ITU-T G.711 A-law logarithmic PCM
+	Mulaw      = 0x0007, // ITU-T G.711 mu-law logarithmic PCM
+	Extensible = 0xFFFE, // WAVEFORMATEXTENSIBLE header with subformat GUID
+}
+
+// Closed error enumeration returned by audio codecs and DSP procedures.
+Audio_Error :: enum u8 {
+	None               = 0,
+	Invalid_Argument   = 1,
+	Invalid_Signature  = 2,
+	Invalid_Header     = 3,
+	Unsupported_Format = 4,
+	Truncated_Input    = 5,
+	Invalid_Data       = 6,
+	Out_Of_Memory      = 7,
+}
+
+// Parsed RIFF WAVE container metadata returned by `wav_decode_header`.
+Wav_Header :: struct {
+	format_tag:      Format_Tag, // effective sample encoding (resolved from Extensible subformat when present)
+	raw_format_tag:  Format_Tag, // raw format tag stored in the fmt chunk
+	channels:        u16,        // interleaved channel count
+	sample_rate:     u32,        // sample frames per second
+	bits_per_sample: u16,        // container bit depth per sample (8, 16, 24, or 32)
+	block_align:     u16,        // bytes per interleaved sample frame
+	frame_count:     int,        // number of complete sample frames in the data chunk
+	data_offset:     int,        // byte offset of the raw sample payload inside input
+	data_size:       int,        // byte length of the raw sample payload
+}
+
+// Interleaved normalized 32-bit floating-point audio buffer (nominal range [-1.0, 1.0]).
+Audio_Buffer :: struct {
+	samples:     []f32, // interleaved samples (`frame_count * int(channels)`)
+	channels:    u16,   // interleaved channel count
+	sample_rate: u32,   // sample frames per second
+	frame_count: int,   // number of frames
+}
+
+// Interleaved signed 16-bit integer PCM audio buffer.
+Audio_Buffer_I16 :: struct {
+	samples:     []i16, // interleaved samples (`frame_count * int(channels)`)
+	channels:    u16,   // interleaved channel count
+	sample_rate: u32,   // sample frames per second
+	frame_count: int,   // number of frames
+}
+
+// ============================================================================
+// Internal Endian and Conversion Helpers
+// ============================================================================
+
+@(private)
+audio_read_u16_le :: proc "contextless" (data: []u8, offset: int) -> u16 {
+	return u16(data[offset]) | (u16(data[offset + 1]) << 8)
+}
+
+@(private)
+audio_read_u32_le :: proc "contextless" (data: []u8, offset: int) -> u32 {
+	return u32(data[offset]) |
+		(u32(data[offset + 1]) << 8) |
+		(u32(data[offset + 2]) << 16) |
+		(u32(data[offset + 3]) << 24)
+}
+
+@(private)
+audio_write_u16_le :: proc "contextless" (destination: []u8, offset: int, value: u16) {
+	destination[offset] = u8(value & 0xFF)
+	destination[offset + 1] = u8((value >> 8) & 0xFF)
+}
+
+@(private)
+audio_write_u32_le :: proc "contextless" (destination: []u8, offset: int, value: u32) {
+	destination[offset] = u8(value & 0xFF)
+	destination[offset + 1] = u8((value >> 8) & 0xFF)
+	destination[offset + 2] = u8((value >> 16) & 0xFF)
+	destination[offset + 3] = u8((value >> 24) & 0xFF)
+}
+
+@(private)
+audio_fourcc_equals :: proc "contextless" (data: []u8, offset: int, a: u8, b: u8, c: u8, d: u8) -> bool {
+	return data[offset] == a && data[offset + 1] == b && data[offset + 2] == c && data[offset + 3] == d
+}
+
+@(private)
+audio_decode_format_tag :: proc "contextless" (raw: u16) -> (tag: Format_Tag, known: bool) {
+	switch raw {
+	case u16(Format_Tag.Unknown):    return .Unknown, true
+	case u16(Format_Tag.Pcm):        return .Pcm, true
+	case u16(Format_Tag.Adpcm):      return .Adpcm, true
+	case u16(Format_Tag.Ieee_Float): return .Ieee_Float, true
+	case u16(Format_Tag.Alaw):       return .Alaw, true
+	case u16(Format_Tag.Mulaw):      return .Mulaw, true
+	case u16(Format_Tag.Extensible): return .Extensible, true
+	}
+	return .Unknown, false
+}
+
+@(private)
+audio_clamp_f32 :: proc "contextless" (value: f32) -> f32 {
+	if value < -1.0 do return -1.0
+	if value > 1.0 do return 1.0
+	return value
+}
+
+@(private)
+audio_f32_to_u8 :: proc "contextless" (sample: f32) -> u8 {
+	clamped := audio_clamp_f32(sample)
+	if clamped <= -1.0 do return 0
+	if clamped >= 1.0 do return 255
+	scaled := f64(clamped) * 127.0 + 128.5
+	if scaled < 0.0 do return 0
+	if scaled > 255.0 do return 255
+	return u8(i32(scaled))
+}
+
+@(private)
+audio_f32_to_i16 :: proc "contextless" (sample: f32) -> i16 {
+	clamped := audio_clamp_f32(sample)
+	if clamped <= -1.0 do return -32768
+	if clamped >= 1.0 do return 32767
+	scaled := f64(clamped) * 32767.0
+	if scaled >= 0.0 {
+		return i16(i32(scaled + 0.5))
+	}
+	return i16(i32(scaled - 0.5))
+}
+
+@(private)
+audio_f32_to_i24 :: proc "contextless" (sample: f32) -> i32 {
+	clamped := audio_clamp_f32(sample)
+	if clamped <= -1.0 do return -8388608
+	if clamped >= 1.0 do return 8388607
+	scaled := f64(clamped) * 8388607.0
+	if scaled >= 0.0 {
+		return i32(scaled + 0.5)
+	}
+	return i32(scaled - 0.5)
+}
+
+@(private)
+audio_f32_to_i32 :: proc "contextless" (sample: f32) -> i32 {
+	clamped := audio_clamp_f32(sample)
+	if clamped <= -1.0 do return -2147483648
+	if clamped >= 1.0 do return 2147483647
+	scaled := f64(clamped) * 2147483647.0
+	if scaled >= 0.0 {
+		return i32(i64(scaled + 0.5))
+	}
+	return i32(i64(scaled - 0.5))
+}
+
+@(private)
+audio_read_sample_f32 :: proc "contextless" (data: []u8, offset: int, format_tag: Format_Tag, bits_per_sample: u16) -> f32 {
+	if format_tag == .Ieee_Float {
+		return transmute(f32)audio_read_u32_le(data, offset)
+	}
+	switch bits_per_sample {
+	case 8:
+		return (f32(data[offset]) - 128.0) / 128.0
+	case 16:
+		signed_16 := transmute(i16)audio_read_u16_le(data, offset)
+		return f32(signed_16) / 32768.0
+	case 24:
+		raw := u32(data[offset]) | (u32(data[offset + 1]) << 8) | (u32(data[offset + 2]) << 16)
+		if (raw & 0x0080_0000) != 0 do raw |= 0xFF00_0000
+		signed_24 := transmute(i32)raw
+		return f32(f64(signed_24) / 8388608.0)
+	case 32:
+		signed_32 := transmute(i32)audio_read_u32_le(data, offset)
+		return f32(f64(signed_32) / 2147483648.0)
+	}
+	return 0.0
+}
+
+@(private)
+audio_write_sample_f32 :: proc "contextless" (
+	destination:     []u8,
+	offset:          int,
+	sample:          f32,
+	format_tag:      Format_Tag,
+	bits_per_sample: u16,
+) {
+	if format_tag == .Ieee_Float {
+		audio_write_u32_le(destination, offset, transmute(u32)sample)
+		return
+	}
+	switch bits_per_sample {
+	case 8:
+		destination[offset] = audio_f32_to_u8(sample)
+	case 16:
+		audio_write_u16_le(destination, offset, transmute(u16)audio_f32_to_i16(sample))
+	case 24:
+		packed := transmute(u32)audio_f32_to_i24(sample)
+		destination[offset] = u8(packed & 0xFF)
+		destination[offset + 1] = u8((packed >> 8) & 0xFF)
+		destination[offset + 2] = u8((packed >> 16) & 0xFF)
+	case 32:
+		audio_write_u32_le(destination, offset, transmute(u32)audio_f32_to_i32(sample))
+	}
+}
+
+// ============================================================================
+// RIFF WAVE Reader and Writer
+// ============================================================================
+
+// Parses and validates the RIFF WAVE container header, fmt chunk, and data
+// chunk bounds without copying or converting sample frames.
+wav_decode_header :: proc "contextless" (data: []u8) -> (header: Wav_Header, error: Audio_Error) {
+	if len(data) < 12 {
+		if len(data) >= 4 && !audio_fourcc_equals(data, 0, 'R', 'I', 'F', 'F') {
+			return Wav_Header{}, .Invalid_Signature
+		}
+		return Wav_Header{}, .Truncated_Input
+	}
+	if !audio_fourcc_equals(data, 0, 'R', 'I', 'F', 'F') || !audio_fourcc_equals(data, 8, 'W', 'A', 'V', 'E') {
+		return Wav_Header{}, .Invalid_Signature
+	}
+
+	riff_size := u64(audio_read_u32_le(data, 4))
+	container_end := len(data)
+	if riff_size + 8 < u64(container_end) {
+		container_end = int(riff_size + 8)
+	}
+	if container_end < 12 do return Wav_Header{}, .Truncated_Input
+
+	seen_fmt := false
+	seen_data := false
+	parsed := Wav_Header{}
+
+	cursor := 12
+	for cursor + 8 <= container_end {
+		chunk_size_u32 := audio_read_u32_le(data, cursor + 4)
+		payload_offset := cursor + 8
+		if u64(chunk_size_u32) > u64(container_end - payload_offset) {
+			return Wav_Header{}, .Truncated_Input
+		}
+		chunk_size := int(chunk_size_u32)
+
+		if audio_fourcc_equals(data, cursor, 'f', 'm', 't', ' ') {
+			if chunk_size < 16 do return Wav_Header{}, .Invalid_Header
+			raw_tag_u16 := audio_read_u16_le(data, payload_offset)
+			raw_tag, known := audio_decode_format_tag(raw_tag_u16)
+			if !known do return Wav_Header{}, .Unsupported_Format
+
+			channels := audio_read_u16_le(data, payload_offset + 2)
+			sample_rate := audio_read_u32_le(data, payload_offset + 4)
+			block_align := audio_read_u16_le(data, payload_offset + 12)
+			bits_per_sample := audio_read_u16_le(data, payload_offset + 14)
+
+			if channels == 0 || sample_rate == 0 || block_align == 0 || bits_per_sample == 0 {
+				return Wav_Header{}, .Invalid_Header
+			}
+
+			effective_tag := raw_tag
+			if raw_tag == .Extensible {
+				if chunk_size < 40 do return Wav_Header{}, .Invalid_Header
+				extension_size := audio_read_u16_le(data, payload_offset + 16)
+				if extension_size < 22 do return Wav_Header{}, .Invalid_Header
+				subformat_u16 := audio_read_u16_le(data, payload_offset + 24)
+				subformat_tag, sub_known := audio_decode_format_tag(subformat_u16)
+				if !sub_known do return Wav_Header{}, .Unsupported_Format
+				effective_tag = subformat_tag
+			}
+
+			if effective_tag == .Pcm {
+				if bits_per_sample != 8 && bits_per_sample != 16 && bits_per_sample != 24 && bits_per_sample != 32 {
+					return Wav_Header{}, .Unsupported_Format
+				}
+			} else if effective_tag == .Ieee_Float {
+				if bits_per_sample != 32 do return Wav_Header{}, .Unsupported_Format
+			} else {
+				return Wav_Header{}, .Unsupported_Format
+			}
+
+			expected_block_align := u32(channels) * u32(bits_per_sample / 8)
+			if u32(block_align) != expected_block_align {
+				return Wav_Header{}, .Invalid_Header
+			}
+
+			parsed.format_tag = effective_tag
+			parsed.raw_format_tag = raw_tag
+			parsed.channels = channels
+			parsed.sample_rate = sample_rate
+			parsed.bits_per_sample = bits_per_sample
+			parsed.block_align = block_align
+			seen_fmt = true
+		} else if audio_fourcc_equals(data, cursor, 'd', 'a', 't', 'a') {
+			parsed.data_offset = payload_offset
+			parsed.data_size = chunk_size
+			seen_data = true
+		}
+
+		// RIFF chunks are padded to an even byte boundary.
+		advance := chunk_size + (chunk_size & 1)
+		if advance > container_end - payload_offset {
+			cursor = container_end
+		} else {
+			cursor = payload_offset + advance
+		}
+	}
+
+	if !seen_fmt || !seen_data do return Wav_Header{}, .Invalid_Header
+	if parsed.data_size % int(parsed.block_align) != 0 do return Wav_Header{}, .Invalid_Data
+
+	parsed.frame_count = parsed.data_size / int(parsed.block_align)
+	if parsed.frame_count > MAX_AUDIO_BYTES / int(parsed.channels) / 4 {
+		return Wav_Header{}, .Invalid_Header
+	}
+	return parsed, .None
+}
+
+// Decodes a RIFF WAVE byte stream (8/16/24/32-bit integer PCM or 32-bit IEEE
+// float) into an interleaved normalized `Audio_Buffer` allocated using `allocator`.
+wav_decode_f32 :: proc(data: []u8, allocator: Allocator = context.allocator, location := #caller_location) -> (buffer: Audio_Buffer, error: Audio_Error) {
+	if allocator.procedure == nil do return Audio_Buffer{}, .Invalid_Argument
+	header, header_error := wav_decode_header(data)
+	if header_error != .None do return Audio_Buffer{}, header_error
+
+	total_samples := header.frame_count * int(header.channels)
+	samples, alloc_err := memory.make_slice_non_zeroed(f32, total_samples, allocator, location)
+	if alloc_err == .Mode_Not_Implemented {
+		samples, alloc_err = memory.make_slice(f32, total_samples, allocator, location)
+	}
+	if alloc_err != .None {
+		if alloc_err == .Invalid_Argument do return Audio_Buffer{}, .Invalid_Argument
+		return Audio_Buffer{}, .Out_Of_Memory
+	}
+
+	bytes_per_sample := int(header.bits_per_sample / 8)
+	cursor := header.data_offset
+	for index in 0 ..< total_samples {
+		samples[index] = audio_read_sample_f32(data, cursor, header.format_tag, header.bits_per_sample)
+		cursor += bytes_per_sample
+	}
+
+	return Audio_Buffer{
+		samples     = samples,
+		channels    = header.channels,
+		sample_rate = header.sample_rate,
+		frame_count = header.frame_count,
+	}, .None
+}
+
+// Decodes a RIFF WAVE byte stream into interleaved signed 16-bit PCM frames
+// allocated using `allocator`. 16-bit integer PCM passes through without loss.
+wav_decode_i16 :: proc(data: []u8, allocator: Allocator = context.allocator, location := #caller_location) -> (buffer: Audio_Buffer_I16, error: Audio_Error) {
+	if allocator.procedure == nil do return Audio_Buffer_I16{}, .Invalid_Argument
+	header, header_error := wav_decode_header(data)
+	if header_error != .None do return Audio_Buffer_I16{}, header_error
+
+	total_samples := header.frame_count * int(header.channels)
+	samples, alloc_err := memory.make_slice_non_zeroed(i16, total_samples, allocator, location)
+	if alloc_err == .Mode_Not_Implemented {
+		samples, alloc_err = memory.make_slice(i16, total_samples, allocator, location)
+	}
+	if alloc_err != .None {
+		if alloc_err == .Invalid_Argument do return Audio_Buffer_I16{}, .Invalid_Argument
+		return Audio_Buffer_I16{}, .Out_Of_Memory
+	}
+
+	bytes_per_sample := int(header.bits_per_sample / 8)
+	cursor := header.data_offset
+	if header.format_tag == .Pcm && header.bits_per_sample == 16 {
+		for index in 0 ..< total_samples {
+			samples[index] = transmute(i16)audio_read_u16_le(data, cursor)
+			cursor += 2
+		}
+	} else {
+		for index in 0 ..< total_samples {
+			normalized := audio_read_sample_f32(data, cursor, header.format_tag, header.bits_per_sample)
+			samples[index] = audio_f32_to_i16(normalized)
+			cursor += bytes_per_sample
+		}
+	}
+
+	return Audio_Buffer_I16{
+		samples     = samples,
+		channels    = header.channels,
+		sample_rate = header.sample_rate,
+		frame_count = header.frame_count,
+	}, .None
+}
+
+@(private)
+wav_validate_encode_params :: proc "contextless" (
+	channels:        u16,
+	sample_rate:     u32,
+	frame_count:     int,
+	sample_len:      int,
+	format_tag:      Format_Tag,
+	bits_per_sample: u16,
+) -> (data_size: int, error: Audio_Error) {
+	if channels == 0 || sample_rate == 0 || frame_count < 0 do return 0, .Invalid_Argument
+	if frame_count > MAX_AUDIO_BYTES / int(channels) / 4 do return 0, .Invalid_Argument
+	expected_samples := frame_count * int(channels)
+	if sample_len < expected_samples do return 0, .Invalid_Argument
+
+	if format_tag == .Pcm {
+		if bits_per_sample != 8 && bits_per_sample != 16 && bits_per_sample != 24 && bits_per_sample != 32 {
+			return 0, .Unsupported_Format
+		}
+	} else if format_tag == .Ieee_Float {
+		if bits_per_sample != 32 do return 0, .Unsupported_Format
+	} else {
+		return 0, .Unsupported_Format
+	}
+
+	bytes_per_sample := int(bits_per_sample / 8)
+	if expected_samples > MAX_AUDIO_BYTES / bytes_per_sample do return 0, .Invalid_Argument
+	return expected_samples * bytes_per_sample, .None
+}
+
+@(private)
+wav_write_standard_header :: proc "contextless" (
+	output:          []u8,
+	channels:        u16,
+	sample_rate:     u32,
+	format_tag:      Format_Tag,
+	bits_per_sample: u16,
+	data_size:       int,
+) {
+	block_align := channels * (bits_per_sample / 8)
+	byte_rate := sample_rate * u32(block_align)
+	padded_data_size := data_size + (data_size & 1)
+	riff_chunk_size := u32(4 + 24 + 8 + padded_data_size)
+
+	output[0] = 'R'
+	output[1] = 'I'
+	output[2] = 'F'
+	output[3] = 'F'
+	audio_write_u32_le(output, 4, riff_chunk_size)
+	output[8] = 'W'
+	output[9] = 'A'
+	output[10] = 'V'
+	output[11] = 'E'
+
+	output[12] = 'f'
+	output[13] = 'm'
+	output[14] = 't'
+	output[15] = ' '
+	audio_write_u32_le(output, 16, 16)
+	audio_write_u16_le(output, 20, u16(format_tag))
+	audio_write_u16_le(output, 22, channels)
+	audio_write_u32_le(output, 24, sample_rate)
+	audio_write_u32_le(output, 28, byte_rate)
+	audio_write_u16_le(output, 32, block_align)
+	audio_write_u16_le(output, 34, bits_per_sample)
+
+	output[36] = 'd'
+	output[37] = 'a'
+	output[38] = 't'
+	output[39] = 'a'
+	audio_write_u32_le(output, 40, u32(data_size))
+}
+
+// Encodes an interleaved normalized `Audio_Buffer` into a RIFF WAVE byte stream
+// allocated using `allocator`. Supports 8/16/24/32-bit `Format_Tag.Pcm` and 32-bit
+// `Format_Tag.Ieee_Float`.
+wav_encode_f32 :: proc(
+	buffer:          Audio_Buffer,
+	format_tag:      Format_Tag = .Pcm,
+	bits_per_sample: u16 = 16,
+	allocator:       Allocator = context.allocator,
+	location := #caller_location,
+) -> (encoded: []u8, error: Audio_Error) {
+	if allocator.procedure == nil do return nil, .Invalid_Argument
+	data_size, valid_error := wav_validate_encode_params(
+		buffer.channels,
+		buffer.sample_rate,
+		buffer.frame_count,
+		len(buffer.samples),
+		format_tag,
+		bits_per_sample,
+	)
+	if valid_error != .None do return nil, valid_error
+
+	padded_data_size := data_size + (data_size & 1)
+	total_size := 44 + padded_data_size
+	output, alloc_err := memory.allocate_bytes(total_size, 1, allocator, location)
+	if alloc_err != .None {
+		if alloc_err == .Invalid_Argument do return nil, .Invalid_Argument
+		return nil, .Out_Of_Memory
+	}
+
+	wav_write_standard_header(output, buffer.channels, buffer.sample_rate, format_tag, bits_per_sample, data_size)
+
+	total_samples := buffer.frame_count * int(buffer.channels)
+	bytes_per_sample := int(bits_per_sample / 8)
+	cursor := 44
+	for index in 0 ..< total_samples {
+		audio_write_sample_f32(output, cursor, buffer.samples[index], format_tag, bits_per_sample)
+		cursor += bytes_per_sample
+	}
+	return output, .None
+}
+
+// Encodes an interleaved signed 16-bit `Audio_Buffer_I16` into a RIFF WAVE byte
+// stream allocated using `allocator`. 16-bit integer PCM encodes without requantization.
+wav_encode_i16 :: proc(
+	buffer:          Audio_Buffer_I16,
+	format_tag:      Format_Tag = .Pcm,
+	bits_per_sample: u16 = 16,
+	allocator:       Allocator = context.allocator,
+	location := #caller_location,
+) -> (encoded: []u8, error: Audio_Error) {
+	if allocator.procedure == nil do return nil, .Invalid_Argument
+	data_size, valid_error := wav_validate_encode_params(
+		buffer.channels,
+		buffer.sample_rate,
+		buffer.frame_count,
+		len(buffer.samples),
+		format_tag,
+		bits_per_sample,
+	)
+	if valid_error != .None do return nil, valid_error
+
+	padded_data_size := data_size + (data_size & 1)
+	total_size := 44 + padded_data_size
+	output, alloc_err := memory.allocate_bytes(total_size, 1, allocator, location)
+	if alloc_err != .None {
+		if alloc_err == .Invalid_Argument do return nil, .Invalid_Argument
+		return nil, .Out_Of_Memory
+	}
+
+	wav_write_standard_header(output, buffer.channels, buffer.sample_rate, format_tag, bits_per_sample, data_size)
+
+	total_samples := buffer.frame_count * int(buffer.channels)
+	bytes_per_sample := int(bits_per_sample / 8)
+	cursor := 44
+	if format_tag == .Pcm && bits_per_sample == 16 {
+		for index in 0 ..< total_samples {
+			audio_write_u16_le(output, cursor, transmute(u16)buffer.samples[index])
+			cursor += 2
+		}
+	} else {
+		for index in 0 ..< total_samples {
+			normalized := f32(buffer.samples[index]) / 32768.0
+			audio_write_sample_f32(output, cursor, normalized, format_tag, bits_per_sample)
+			cursor += bytes_per_sample
+		}
+	}
+	return output, .None
+}
+
+// ============================================================================
+// Waveform Generators and DSP Helpers
+// ============================================================================
+
+@(private)
+audio_wrap_phase :: proc "contextless" (phase: f64) -> f64 {
+	return f64(math.wrap_turns(math.Turns(phase)))
+}
+
+// Fills destination with a mono sine wave and returns the final phase in turns [0.0, 1.0).
+wave_sine :: proc "contextless" (
+	destination:     []f32,
+	sample_rate:     u32,
+	frequency_hertz: f64,
+	amplitude:       f32 = 1.0,
+	phase_turns:     f64 = 0.0,
+) -> f64 {
+	if len(destination) == 0 || sample_rate == 0 do return audio_wrap_phase(phase_turns)
+	phase := audio_wrap_phase(phase_turns)
+	step := frequency_hertz / f64(sample_rate)
+	for index in 0 ..< len(destination) {
+		destination[index] = f32(math.sine(math.Turns(phase))) * amplitude
+		phase = audio_wrap_phase(phase + step)
+	}
+	return phase
+}
+
+// Fills destination with a mono square wave of the given duty_cycle in (0.0, 1.0)
+// and returns the final phase in turns [0.0, 1.0).
+wave_square :: proc "contextless" (
+	destination:     []f32,
+	sample_rate:     u32,
+	frequency_hertz: f64,
+	amplitude:       f32 = 1.0,
+	phase_turns:     f64 = 0.0,
+	duty_cycle:      f64 = 0.5,
+) -> f64 {
+	if len(destination) == 0 || sample_rate == 0 do return audio_wrap_phase(phase_turns)
+	phase := audio_wrap_phase(phase_turns)
+	step := frequency_hertz / f64(sample_rate)
+	for index in 0 ..< len(destination) {
+		destination[index] = amplitude if phase < duty_cycle else -amplitude
+		phase = audio_wrap_phase(phase + step)
+	}
+	return phase
+}
+
+// Fills destination with a mono triangle wave and returns the final phase in turns [0.0, 1.0).
+wave_triangle :: proc "contextless" (
+	destination:     []f32,
+	sample_rate:     u32,
+	frequency_hertz: f64,
+	amplitude:       f32 = 1.0,
+	phase_turns:     f64 = 0.0,
+) -> f64 {
+	if len(destination) == 0 || sample_rate == 0 do return audio_wrap_phase(phase_turns)
+	phase := audio_wrap_phase(phase_turns)
+	step := frequency_hertz / f64(sample_rate)
+	for index in 0 ..< len(destination) {
+		value := 0.0
+		if phase < 0.25 {
+			value = phase * 4.0
+		} else if phase < 0.75 {
+			value = 2.0 - phase * 4.0
+		} else {
+			value = phase * 4.0 - 4.0
+		}
+		destination[index] = f32(value) * amplitude
+		phase = audio_wrap_phase(phase + step)
+	}
+	return phase
+}
+
+// Fills destination with a mono rising sawtooth wave in [-amplitude, +amplitude)
+// and returns the final phase in turns [0.0, 1.0).
+wave_sawtooth :: proc "contextless" (
+	destination:     []f32,
+	sample_rate:     u32,
+	frequency_hertz: f64,
+	amplitude:       f32 = 1.0,
+	phase_turns:     f64 = 0.0,
+) -> f64 {
+	if len(destination) == 0 || sample_rate == 0 do return audio_wrap_phase(phase_turns)
+	phase := audio_wrap_phase(phase_turns)
+	step := frequency_hertz / f64(sample_rate)
+	for index in 0 ..< len(destination) {
+		destination[index] = f32(phase * 2.0 - 1.0) * amplitude
+		phase = audio_wrap_phase(phase + step)
+	}
+	return phase
+}
+
+// Fills destination with deterministic white noise in [-amplitude, +amplitude]
+// using a caller-owned xorshift64* state seed.
+wave_noise :: proc "contextless" (destination: []f32, seed: ^u64, amplitude: f32 = 1.0) {
+	if len(destination) == 0 || seed == nil do return
+	state := seed^
+	if state == 0 do state = u64(0x9E3779B97F4A7C15)
+	for index in 0 ..< len(destination) {
+		state ~= state >> 12
+		state ~= state << 25
+		state ~= state >> 27
+		mixed := state * u64(2685821657736338717)
+		// Map upper 24 bits linearly onto [-1.0, +1.0].
+		unit := f64(mixed >> 40) / f64(16777215.0)
+		destination[index] = f32(unit * 2.0 - 1.0) * amplitude
+	}
+	seed^ = state
+}
+
+// Adds source scaled by gain into destination sample-by-sample over the shorter slice.
+mix_add :: proc "contextless" (destination: []f32, source: []f32, gain: f32 = 1.0) {
+	count := len(destination)
+	if len(source) < count do count = len(source)
+	for index in 0 ..< count {
+		destination[index] += source[index] * gain
+	}
+}
+
+// Scales every sample in samples by gain in place.
+apply_gain :: proc "contextless" (samples: []f32, gain: f32) {
+	for index in 0 ..< len(samples) {
+		samples[index] *= gain
+	}
+}
+
+// Resamples an interleaved `Audio_Buffer` to target_sample_rate using linear
+// interpolation, allocating the output samples using `allocator`.
+linear_resample :: proc(
+	source:             Audio_Buffer,
+	target_sample_rate: u32,
+	allocator:          Allocator = context.allocator,
+	location := #caller_location,
+) -> (resampled: Audio_Buffer, error: Audio_Error) {
+	if allocator.procedure == nil || source.channels == 0 || source.sample_rate == 0 || target_sample_rate == 0 || source.frame_count < 0 {
+		return Audio_Buffer{}, .Invalid_Argument
+	}
+	if len(source.samples) < source.frame_count * int(source.channels) {
+		return Audio_Buffer{}, .Invalid_Argument
+	}
+	if source.frame_count == 0 {
+		return Audio_Buffer{
+			samples     = nil,
+			channels    = source.channels,
+			sample_rate = target_sample_rate,
+			frame_count = 0,
+		}, .None
+	}
+
+	channels := int(source.channels)
+	target_frames_u64 := (u64(source.frame_count) * u64(target_sample_rate) + u64(source.sample_rate / 2)) / u64(source.sample_rate)
+	if target_frames_u64 == 0 do target_frames_u64 = 1
+	if target_frames_u64 > u64(MAX_AUDIO_BYTES / channels / 4) do return Audio_Buffer{}, .Invalid_Argument
+	target_frames := int(target_frames_u64)
+
+	output, alloc_err := memory.make_slice_non_zeroed(f32, target_frames * channels, allocator, location)
+	if alloc_err == .Mode_Not_Implemented {
+		output, alloc_err = memory.make_slice(f32, target_frames * channels, allocator, location)
+	}
+	if alloc_err != .None {
+		if alloc_err == .Invalid_Argument do return Audio_Buffer{}, .Invalid_Argument
+		return Audio_Buffer{}, .Out_Of_Memory
+	}
+
+	ratio := f64(source.sample_rate) / f64(target_sample_rate)
+	last_source_frame := source.frame_count - 1
+
+	for frame in 0 ..< target_frames {
+		source_position := f64(frame) * ratio
+		base_frame := int(source_position)
+		if base_frame >= last_source_frame {
+			source_offset := last_source_frame * channels
+			target_offset := frame * channels
+			for channel in 0 ..< channels {
+				output[target_offset + channel] = source.samples[source_offset + channel]
+			}
+		} else {
+			fraction := f32(source_position - f64(base_frame))
+			next_frame := base_frame + 1
+			offset_a := base_frame * channels
+			offset_b := next_frame * channels
+			target_offset := frame * channels
+			for channel in 0 ..< channels {
+				sample_a := source.samples[offset_a + channel]
+				sample_b := source.samples[offset_b + channel]
+				output[target_offset + channel] = sample_a + (sample_b - sample_a) * fraction
+			}
+		}
+	}
+
+	return Audio_Buffer{
+		samples     = output,
+		channels    = source.channels,
+		sample_rate = target_sample_rate,
+		frame_count = target_frames,
+	}, .None
+}

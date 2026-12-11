@@ -1,0 +1,30 @@
+#+build !linux !windows
+#module watch
+
+// Placeholder watcher state for unsupported platforms.
+Platform_Watcher :: struct {
+	unused: u8,
+}
+
+@(private)
+platform_watcher_create :: proc(path: string, allocator: Allocator, location: Source_Place) -> (Watcher, Watch_Error) {
+	_ = path
+	_ = allocator
+	_ = location
+	return Watcher{}, .Unsupported
+}
+
+@(private)
+platform_watcher_destroy :: proc(watcher: ^Watcher, location: Source_Place) {
+	_ = watcher
+	_ = location
+}
+
+@(private)
+platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allocator: Allocator, location: Source_Place) -> ([]Watch_Event, Watch_Error) {
+	_ = watcher
+	_ = timeout_milliseconds
+	_ = allocator
+	_ = location
+	return nil, .Unsupported
+}

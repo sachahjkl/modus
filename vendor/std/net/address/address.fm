@@ -1,0 +1,1240 @@
+#module address
+
+// Freestanding networking primitives with zero OS imports and zero hidden
+// allocations: IPv4/IPv6 addresses (`Ip4`, `Ip6`, `Ip_Address`), socket
+// endpoints (`Socket_Address`), CIDR prefix ranges (`Cidr4`, `Cidr6`), strict
+// RFC 3986 URL parsing, building, and percent-encoding (`Url`, `parse_url`,
+// `format_url`, `percent_encode`, `percent_decode`), and RFC 1035 DNS wire
+// query encoding and response decoding with bounded compression pointer
+// traversal (`dns_encode_query`, `dns_decode_header`,
+// `dns_decode_first_a_record`). Works identically in `#run`, Linux, Windows,
+// UEFI, and Modus.
+//
+// ```formula
+// #module example
+//
+// #import "std:net/address"
+//
+// main :: proc() -> int {
+// 	endpoint, ep_err := address.parse_socket_address("127.0.0.1:8080")
+// 	assert(ep_err == .None && endpoint.port == 8080)
+// 	ip_buf: [64]u8
+// 	formatted, fmt_err := address.format_socket_address(ip_buf[:], endpoint)
+// 	assert(fmt_err == .None && formatted == "127.0.0.1:8080")
+//
+// 	subnet, cidr_err := address.parse_cidr4("10.0.0.0/8")
+// 	assert(cidr_err == .None)
+// 	assert(address.cidr_contains(subnet, address.Ip4{10, 42, 0, 1}))
+// 	assert(!address.cidr_contains(subnet, address.Ip4{192, 168, 1, 1}))
+//
+// 	parsed_url, url_err := address.parse_url("https://example.com:8443/api/v1?q=hello#top")
+// 	assert(url_err == .None && parsed_url.scheme == "https" && parsed_url.host == "example.com" && parsed_url.port == 8443)
+//
+// 	dns_buf: [128]u8
+// 	query, dns_err := address.dns_encode_query(dns_buf[:], 0x1234, "example.com")
+// 	assert(dns_err == .None && len(query) > address.DNS_HEADER_SIZE)
+// 	header, hdr_err := address.dns_decode_header(query)
+// 	assert(hdr_err == .None && header.id == 0x1234 && header.question_count == 1)
+// 	return 0
+// }
+// ```
+
+byte_codec :: #import "std:bytes"
+#import "std:memory"
+#import "std:strings"
+
+// Four-octet IPv4 address in network byte order.
+Ip4 :: [4]u8
+
+// Sixteen-octet IPv6 address in network byte order.
+Ip6 :: [16]u8
+
+// Tagged union holding either an `Ip4` or an `Ip6` address.
+Ip_Address :: union {
+	Ip4, // IPv4 address
+	Ip6, // IPv6 address
+}
+
+// Network endpoint pairing an `Ip_Address` with a 16-bit port number.
+Socket_Address :: struct {
+	address: Ip_Address, // IPv4 or IPv6 host address
+	port:    u16,        // TCP or UDP port number in host byte order
+}
+
+// Network endpoint pairing an `Ip_Address` with an integer port number (0..=65535).
+Endpoint :: struct {
+	address: Ip_Address, // IPv4 or IPv6 host address
+	port:    int,        // TCP or UDP port number in host byte order
+}
+
+// IPv4 CIDR prefix block (`prefix_length` in 0..=32).
+Cidr4 :: struct {
+	network:       Ip4, // base IPv4 address
+	prefix_length: u8,  // leading network bits (0..=32)
+}
+
+// IPv6 CIDR prefix block (`prefix_length` in 0..=128).
+Cidr6 :: struct {
+	network:       Ip6, // base IPv6 address
+	prefix_length: u8,  // leading network bits (0..=128)
+}
+
+// Parsed RFC 3986 URL borrowing slices from its source string.
+Url :: struct {
+	scheme:       string, // scheme component without trailing `:`
+	userinfo:     string, // optional userinfo before `@`
+	host:         string, // hostname, IPv4 literal, or IPv6 literal without brackets
+	port:         u16,    // parsed port number (check `has_port`)
+	has_port:     bool,   // true when an explicit `:port` was present
+	path:         string, // path component (may be empty)
+	query:        string, // query component without leading `?`
+	has_query:    bool,   // true when `?` was present
+	fragment:     string, // fragment component without leading `#`
+	has_fragment: bool,   // true when `#` was present
+	is_ip6_host:  bool,   // true when `host` was enclosed in `[` and `]`
+}
+
+// Decoded 12-byte RFC 1035 DNS message header.
+Dns_Header :: struct {
+	id:               u16, // transaction identifier
+	flags:            u16, // protocol flags and response code
+	question_count:   u16, // number of entries in the question section
+	answer_count:     u16, // number of resource records in the answer section
+	authority_count:  u16, // number of name server resource records
+	additional_count: u16, // number of additional resource records
+}
+
+// Closed error enumeration returned by fallible procedures in `std:net/address`.
+Net_Error :: enum u8 {
+	None                 = 0,
+	Invalid_Argument     = 1,
+	Buffer_Too_Small     = 2,
+	Invalid_Ip           = 3,
+	Invalid_Port         = 4,
+	Invalid_Cidr         = 5,
+	Invalid_Url          = 6,
+	Invalid_Percent      = 7,
+	Invalid_Dns_Name     = 8,
+	Invalid_Dns_Packet   = 9,
+	Dns_Compression_Loop = 10,
+	Record_Not_Found     = 11,
+}
+
+// Standard IPv4 loopback address (`127.0.0.1`).
+IP4_LOOPBACK :: Ip4{127, 0, 0, 1}
+
+// Alias for `IP4_LOOPBACK` (`127.0.0.1`).
+IP4_Loopback :: IP4_LOOPBACK
+
+// Standard IPv4 unspecified address (`0.0.0.0`).
+IP4_UNSPECIFIED :: Ip4{0, 0, 0, 0}
+
+// Standard IPv4 limited broadcast address (`255.255.255.255`).
+IP4_BROADCAST :: Ip4{255, 255, 255, 255}
+
+// Standard IPv6 loopback address (`::1`).
+IP6_LOOPBACK :: Ip6{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}
+
+// Standard IPv6 unspecified address (`::`).
+IP6_UNSPECIFIED :: Ip6{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+
+// Fixed byte length of an RFC 1035 DNS message header.
+DNS_HEADER_SIZE :: 12
+
+// Maximum byte length of a wire-encoded RFC 1035 domain name including root label.
+DNS_MAX_NAME_LENGTH :: 255
+
+// Maximum compression pointer indirections permitted while decoding a DNS name.
+DNS_MAX_POINTER_JUMPS :: 16
+
+// DNS IPv4 host address record type (RFC 1035).
+DNS_TYPE_A      :: u16(1)
+// DNS authoritative name server record type (RFC 1035).
+DNS_TYPE_NS     :: u16(2)
+// DNS canonical name alias record type (RFC 1035).
+DNS_TYPE_CNAME  :: u16(5)
+// DNS start of zone authority record type (RFC 1035).
+DNS_TYPE_SOA    :: u16(6)
+// DNS domain name pointer record type (RFC 1035).
+DNS_TYPE_PTR    :: u16(12)
+// DNS host information record type (RFC 1035).
+DNS_TYPE_HINFO  :: u16(13)
+// DNS mail exchange record type (RFC 1035).
+DNS_TYPE_MX     :: u16(15)
+// DNS text strings record type (RFC 1035).
+DNS_TYPE_TXT    :: u16(16)
+// DNS IPv6 host address record type (RFC 3596).
+DNS_TYPE_AAAA   :: u16(28)
+// DNS service locator record type (RFC 2782).
+DNS_TYPE_SRV    :: u16(33)
+// DNS naming authority pointer record type (RFC 3403).
+DNS_TYPE_NAPTR  :: u16(35)
+// DNS EDNS0 pseudo-record option type (RFC 6891).
+DNS_TYPE_OPT    :: u16(41)
+// DNS delegation signer record type (RFC 4034).
+DNS_TYPE_DS     :: u16(43)
+// DNS SSH public key fingerprint record type (RFC 4255).
+DNS_TYPE_SSHFP  :: u16(44)
+// DNSSEC resource record signature type (RFC 4034).
+DNS_TYPE_RRSIG  :: u16(46)
+// DNSSEC next secure record type (RFC 4034).
+DNS_TYPE_NSEC   :: u16(47)
+// DNSSEC public key record type (RFC 4034).
+DNS_TYPE_DNSKEY :: u16(48)
+// DNSSEC hashed next secure record type (RFC 5155).
+DNS_TYPE_NSEC3  :: u16(50)
+// DNS DANE TLS certificate association record type (RFC 6698).
+DNS_TYPE_TLSA   :: u16(52)
+// DNS service binding record type (RFC 9460).
+DNS_TYPE_SVCB   :: u16(64)
+// DNS HTTPS service binding record type (RFC 9460).
+DNS_TYPE_HTTPS  :: u16(65)
+// DNS wildcard query type matching all record types (RFC 1035).
+DNS_TYPE_ANY    :: u16(255)
+// DNS uniform resource identifier record type (RFC 7553).
+DNS_TYPE_URI    :: u16(256)
+// DNS certification authority authorization record type (RFC 8659).
+DNS_TYPE_CAA    :: u16(257)
+
+// Complete IANA DNS response codes (RFC 1035 / 2136 / 2930 / 6891 / 6895 / 7873 / 8490 / 8945).
+Dns_Rcode :: enum u8 {
+	No_Error                 = 0,
+	Format_Error             = 1,
+	Server_Failure           = 2,
+	Name_Error               = 3,
+	Not_Implemented          = 4,
+	Refused                  = 5,
+	Yx_Domain                = 6,
+	Yx_Rrset                 = 7,
+	Nx_Rrset                 = 8,
+	Not_Auth                 = 9,
+	Not_Zone                 = 10,
+	Dso_Type_Not_Implemented = 11,
+	Bad_Vers                 = 16,
+	Bad_Sig                  = Bad_Vers,
+	Bad_Key                  = 17,
+	Bad_Time                 = 18,
+	Bad_Mode                 = 19,
+	Bad_Name                 = 20,
+	Bad_Alg                  = 21,
+	Bad_Trunc                = 22,
+	Bad_Cookie               = 23,
+}
+
+// DNS Internet class (RFC 1035).
+DNS_CLASS_IN   :: u16(1)
+// DNS Chaosnet class (RFC 1035).
+DNS_CLASS_CH   :: u16(3)
+// DNS Hesiod class (RFC 1035).
+DNS_CLASS_HS   :: u16(4)
+// DNS update NONE class (RFC 2136).
+DNS_CLASS_NONE :: u16(254)
+// DNS wildcard ANY class (RFC 1035).
+DNS_CLASS_ANY  :: u16(255)
+
+// DNS header flag bit distinguishing queries (0) from responses (1).
+DNS_FLAG_QR :: u16(0x8000)
+// DNS header flag bit marking an authoritative answer.
+DNS_FLAG_AA :: u16(0x0400)
+// DNS header flag bit marking a truncated message.
+DNS_FLAG_TC :: u16(0x0200)
+// DNS header flag bit requesting recursive resolution.
+DNS_FLAG_RD :: u16(0x0100)
+// DNS header flag bit indicating recursion availability.
+DNS_FLAG_RA :: u16(0x0080)
+// DNSSEC header flag bit marking authentic data (RFC 4035).
+DNS_FLAG_AD :: u16(0x0020)
+// DNSSEC header flag bit disabling signature checking (RFC 4035).
+DNS_FLAG_CD :: u16(0x0010)
+
+// Extracts the 4-bit `Dns_Rcode` from a DNS header `flags` word.
+dns_header_rcode :: proc "contextless" (flags: u16) -> Dns_Rcode {
+	return Dns_Rcode(flags & 0x000F)
+}
+
+// ============================================================================
+// Address Constructors and Comparisons
+// ============================================================================
+
+// Constructs an `Ip4` value from four octets.
+ip4 :: proc "contextless" (a, b, c, d: u8) -> Ip4 {
+	return Ip4{a, b, c, d}
+}
+
+// Constructs a `Socket_Address` from an `Ip4` address and port.
+socket_address_ip4 :: proc "contextless" (address: Ip4, port: u16) -> Socket_Address {
+	return Socket_Address{address = address, port = port}
+}
+
+// Constructs a `Socket_Address` from an `Ip6` address and port.
+socket_address_ip6 :: proc "contextless" (address: Ip6, port: u16) -> Socket_Address {
+	return Socket_Address{address = address, port = port}
+}
+
+// Constructs a `Socket_Address` from an `Ip4` or `Ip6` address and port.
+socket_address :: proc{socket_address_ip4, socket_address_ip6}
+
+// Reports whether two `Ip_Address` values represent the same IP version and bytes.
+ip_equal :: proc "contextless" (left: Ip_Address, right: Ip_Address) -> bool {
+	switch a in left {
+	case Ip4:
+		b, ok := right.(Ip4)
+		if !ok do return false
+		for index in 0 ..< 4 {
+			if a[index] != b[index] do return false
+		}
+		return true
+	case Ip6:
+		b, ok := right.(Ip6)
+		if !ok do return false
+		for index in 0 ..< 16 {
+			if a[index] != b[index] do return false
+		}
+		return true
+	case nil:
+		return right == nil
+	}
+	return false
+}
+
+// Reports whether two `Socket_Address` endpoints have the same address and port.
+socket_address_equal :: proc "contextless" (left: Socket_Address, right: Socket_Address) -> bool {
+	return left.port == right.port && ip_equal(left.address, right.address)
+}
+
+// ============================================================================
+// Internal Formatting and Parsing Helpers
+// ============================================================================
+
+@(private)
+parse_u8_strict :: proc "contextless" (text: string) -> (value: u8, ok: bool) {
+	bytes := transmute([]u8)text
+	if len(bytes) == 0 || len(bytes) > 3 do return 0, false
+	if len(bytes) > 1 && bytes[0] == '0' do return 0, false
+	accumulator := 0
+	for ch in bytes {
+		if ch < '0' || ch > '9' do return 0, false
+		accumulator = accumulator * 10 + int(ch - '0')
+	}
+	if accumulator > 255 do return 0, false
+	return u8(accumulator), true
+}
+
+@(private)
+parse_port_strict :: proc "contextless" (text: string) -> (port: u16, ok: bool) {
+	bytes := transmute([]u8)text
+	if len(bytes) == 0 || len(bytes) > 5 do return 0, false
+	if len(bytes) > 1 && bytes[0] == '0' do return 0, false
+	accumulator := 0
+	for ch in bytes {
+		if ch < '0' || ch > '9' do return 0, false
+		accumulator = accumulator * 10 + int(ch - '0')
+	}
+	if accumulator > 65535 do return 0, false
+	return u16(accumulator), true
+}
+
+@(private)
+hex_digit_value :: proc "contextless" (ch: u8) -> (value: u8, ok: bool) {
+	if ch >= '0' && ch <= '9' do return ch - '0', true
+	if ch >= 'a' && ch <= 'f' do return 10 + (ch - 'a'), true
+	if ch >= 'A' && ch <= 'F' do return 10 + (ch - 'A'), true
+	return 0, false
+}
+
+@(private)
+parse_hextet :: proc "contextless" (text: string) -> (value: u16, ok: bool) {
+	bytes := transmute([]u8)text
+	if len(bytes) == 0 || len(bytes) > 4 do return 0, false
+	accumulator := u16(0)
+	for ch in bytes {
+		digit, digit_ok := hex_digit_value(ch)
+		if !digit_ok do return 0, false
+		accumulator = (accumulator << 4) | u16(digit)
+	}
+	return accumulator, true
+}
+
+@(private)
+buf_write_byte :: proc "contextless" (destination: []u8, cursor: ^int, value: u8) -> bool {
+	if cursor^ >= len(destination) do return false
+	destination[cursor^] = value
+	cursor^ += 1
+	return true
+}
+
+@(private)
+buf_write_string :: proc "contextless" (destination: []u8, cursor: ^int, text: string) -> bool {
+	bytes := transmute([]u8)text
+	if len(bytes) == 0 do return true
+	if cursor^ + len(bytes) > len(destination) do return false
+	_ = memory.bytes_copy(destination[cursor^ : cursor^ + len(bytes)], bytes)
+	cursor^ += len(bytes)
+	return true
+}
+
+@(private)
+buf_write_uint :: proc "contextless" (destination: []u8, cursor: ^int, value: u64) -> bool {
+	digits: [24]u8
+	count := 0
+	current := value
+	if current == 0 {
+		digits[0] = '0'
+		count = 1
+	} else {
+		for current > 0 {
+			digits[count] = u8('0' + (current % 10))
+			count += 1
+			current /= 10
+		}
+	}
+	if cursor^ + count > len(destination) do return false
+	for index := count - 1; index >= 0; index -= 1 {
+		destination[cursor^] = digits[index]
+		cursor^ += 1
+	}
+	return true
+}
+
+@(private)
+buf_write_hex_u16 :: proc "contextless" (destination: []u8, cursor: ^int, value: u16) -> bool {
+	hex_chars := transmute([]u8)string("0123456789abcdef")
+	digits: [4]u8
+	count := 0
+	current := value
+	if current == 0 {
+		digits[0] = '0'
+		count = 1
+	} else {
+		for current > 0 {
+			digits[count] = hex_chars[current & 0xF]
+			count += 1
+			current >>= 4
+		}
+	}
+	if cursor^ + count > len(destination) do return false
+	for index := count - 1; index >= 0; index -= 1 {
+		destination[cursor^] = digits[index]
+		cursor^ += 1
+	}
+	return true
+}
+
+// ============================================================================
+// IPv4, IPv6, Socket_Address, and CIDR Parsing / Formatting
+// ============================================================================
+
+// Strictly parses a dotted-decimal IPv4 address string (rejecting leading zeros).
+@(require_results)
+parse_ip4 :: proc "contextless" (text: string) -> (address: Ip4, err: Net_Error) {
+	bytes := transmute([]u8)text
+	if len(bytes) < 7 || len(bytes) > 15 do return {}, .Invalid_Ip
+
+	octet_index := 0
+	part_start := 0
+	for index in 0 ..= len(bytes) {
+		at_end := index == len(bytes)
+		if at_end || bytes[index] == '.' {
+			if octet_index >= 4 do return {}, .Invalid_Ip
+			octet, ok := parse_u8_strict(text[part_start:index])
+			if !ok do return {}, .Invalid_Ip
+			address[octet_index] = octet
+			octet_index += 1
+			part_start = index + 1
+		}
+	}
+	if octet_index != 4 do return {}, .Invalid_Ip
+	return address, .None
+}
+
+// Formats an `Ip4` address in dotted-decimal notation into destination.
+@(require_results)
+format_ip4 :: proc "contextless" (destination: []u8, address: Ip4) -> (text: string, err: Net_Error) {
+	cursor := 0
+	for index in 0 ..< 4 {
+		if index > 0 {
+			if !buf_write_byte(destination, &cursor, '.') do return "", .Buffer_Too_Small
+		}
+		if !buf_write_uint(destination, &cursor, u64(address[index])) do return "", .Buffer_Too_Small
+	}
+	return transmute(string)(destination[:cursor]), .None
+}
+
+// Parses an RFC 4291 IPv6 address string, supporting `::` compression and
+// embedded IPv4 tails (such as `::ffff:192.0.2.128`).
+@(require_results)
+parse_ip6 :: proc "contextless" (text: string) -> (address: Ip6, err: Net_Error) {
+	bytes := transmute([]u8)text
+	if len(bytes) < 2 || len(bytes) > 45 do return {}, .Invalid_Ip
+
+	groups: [8]u16
+	group_count := 0
+	compress_at := -1
+	cursor := 0
+
+	if bytes[0] == ':' {
+		if bytes[1] != ':' do return {}, .Invalid_Ip
+		compress_at = 0
+		cursor = 2
+		if cursor == len(bytes) {
+			return {}, .None
+		}
+	}
+
+	for cursor < len(bytes) {
+		if group_count >= 8 do return {}, .Invalid_Ip
+
+		// Scan up to the next ':' or end of input to inspect the current segment.
+		seg_start := cursor
+		has_dot := false
+		for cursor < len(bytes) && bytes[cursor] != ':' {
+			if bytes[cursor] == '.' do has_dot = true
+			cursor += 1
+		}
+
+		if has_dot {
+			// Embedded IPv4 suffix must sit at the end of the address and take 2 groups.
+			if cursor != len(bytes) || group_count > 6 do return {}, .Invalid_Ip
+			v4, v4_err := parse_ip4(text[seg_start:])
+			if v4_err != .None do return {}, .Invalid_Ip
+			groups[group_count] = (u16(v4[0]) << 8) | u16(v4[1])
+			groups[group_count + 1] = (u16(v4[2]) << 8) | u16(v4[3])
+			group_count += 2
+			break
+		}
+
+		value, hex_ok := parse_hextet(text[seg_start:cursor])
+		if !hex_ok do return {}, .Invalid_Ip
+		groups[group_count] = value
+		group_count += 1
+
+		if cursor == len(bytes) do break
+
+		// Current byte is ':'.
+		cursor += 1
+		if cursor == len(bytes) do return {}, .Invalid_Ip // trailing single ':'
+		if bytes[cursor] == ':' {
+			if compress_at >= 0 do return {}, .Invalid_Ip // second '::'
+			compress_at = group_count
+			cursor += 1
+			if cursor == len(bytes) do break
+			if bytes[cursor] == ':' do return {}, .Invalid_Ip // triple ':::'
+		}
+	}
+
+	final_groups: [8]u16
+	if compress_at >= 0 {
+		if group_count >= 8 do return {}, .Invalid_Ip
+		zero_fill := 8 - group_count
+		for index in 0 ..< compress_at {
+			final_groups[index] = groups[index]
+		}
+		tail_count := group_count - compress_at
+		for index in 0 ..< tail_count {
+			final_groups[compress_at + zero_fill + index] = groups[compress_at + index]
+		}
+	} else {
+		if group_count != 8 do return {}, .Invalid_Ip
+		final_groups = groups
+	}
+
+	for index in 0 ..< 8 {
+		address[index * 2] = u8(final_groups[index] >> 8)
+		address[index * 2 + 1] = u8(final_groups[index] & 0xFF)
+	}
+	return address, .None
+}
+
+// Formats an `Ip6` address in canonical RFC 5952 compressed lowercase notation into destination.
+@(require_results)
+format_ip6 :: proc "contextless" (destination: []u8, address: Ip6) -> (text: string, err: Net_Error) {
+	groups: [8]u16
+	for index in 0 ..< 8 {
+		groups[index] = (u16(address[index * 2]) << 8) | u16(address[index * 2 + 1])
+	}
+
+	// RFC 5952 §4.2: compress the longest run of at least two consecutive zero groups.
+	best_start := -1
+	best_len := 0
+	run_start := -1
+	run_len := 0
+	for index in 0 ..< 8 {
+		if groups[index] == 0 {
+			if run_start < 0 {
+				run_start = index
+				run_len = 1
+			} else {
+				run_len += 1
+			}
+			if run_len >= 2 && run_len > best_len {
+				best_start = run_start
+				best_len = run_len
+			}
+		} else {
+			run_start = -1
+			run_len = 0
+		}
+	}
+
+	cursor := 0
+	index := 0
+	for index < 8 {
+		if index == best_start {
+			if !buf_write_string(destination, &cursor, "::") do return "", .Buffer_Too_Small
+			index += best_len
+			continue
+		}
+		if index > 0 && !(best_start >= 0 && index == best_start + best_len) {
+			if !buf_write_byte(destination, &cursor, ':') do return "", .Buffer_Too_Small
+		}
+		if !buf_write_hex_u16(destination, &cursor, groups[index]) do return "", .Buffer_Too_Small
+		index += 1
+	}
+	return transmute(string)(destination[:cursor]), .None
+}
+
+// Parses either an IPv4 or IPv6 literal string into an `Ip_Address`.
+@(require_results)
+parse_ip :: proc "contextless" (text: string) -> (address: Ip_Address, err: Net_Error) {
+	if strings.index_byte(text, ':') >= 0 {
+		v6, v6_err := parse_ip6(text)
+		if v6_err != .None do return nil, v6_err
+		return v6, .None
+	}
+	v4, v4_err := parse_ip4(text)
+	if v4_err != .None do return nil, v4_err
+	return v4, .None
+}
+
+// Formats an `Ip_Address` into destination.
+@(require_results)
+format_ip :: proc "contextless" (destination: []u8, address: Ip_Address) -> (text: string, err: Net_Error) {
+	switch value in address {
+	case Ip4:
+		return format_ip4(destination, value)
+	case Ip6:
+		return format_ip6(destination, value)
+	case nil:
+		return "", .Invalid_Ip
+	}
+	return "", .Invalid_Ip
+}
+
+// Parses an endpoint string in `ipv4:port` or `[ipv6]:port` notation.
+@(require_results)
+parse_socket_address :: proc "contextless" (text: string) -> (endpoint: Socket_Address, err: Net_Error) {
+	bytes := transmute([]u8)text
+	if len(bytes) == 0 do return {}, .Invalid_Ip
+	if bytes[0] == '[' {
+		close_bracket := strings.index_byte(text, ']')
+		if close_bracket < 2 || close_bracket + 2 >= len(bytes) || bytes[close_bracket + 1] != ':' {
+			return {}, .Invalid_Ip
+		}
+		v6, v6_err := parse_ip6(text[1:close_bracket])
+		if v6_err != .None do return {}, v6_err
+		port, port_ok := parse_port_strict(text[close_bracket + 2:])
+		if !port_ok do return {}, .Invalid_Port
+		return Socket_Address{address = v6, port = port}, .None
+	}
+
+	colon := strings.last_index_byte(text, ':')
+	if colon <= 0 || colon + 1 >= len(bytes) do return {}, .Invalid_Ip
+	// Reject unbracketed IPv6 strings with multiple colons.
+	if strings.index_byte(text[:colon], ':') >= 0 do return {}, .Invalid_Ip
+	v4, v4_err := parse_ip4(text[:colon])
+	if v4_err != .None do return {}, v4_err
+	port, port_ok := parse_port_strict(text[colon + 1:])
+	if !port_ok do return {}, .Invalid_Port
+	return Socket_Address{address = v4, port = port}, .None
+}
+
+// Formats a `Socket_Address` as `ipv4:port` or `[ipv6]:port` into destination.
+@(require_results)
+format_socket_address :: proc "contextless" (destination: []u8, endpoint: Socket_Address) -> (text: string, err: Net_Error) {
+	cursor := 0
+	switch addr in endpoint.address {
+	case Ip4:
+		formatted, fmt_err := format_ip4(destination, addr)
+		if fmt_err != .None do return "", fmt_err
+		cursor = len(formatted)
+	case Ip6:
+		if !buf_write_byte(destination, &cursor, '[') do return "", .Buffer_Too_Small
+		formatted, fmt_err := format_ip6(destination[cursor:], addr)
+		if fmt_err != .None do return "", fmt_err
+		cursor += len(formatted)
+		if !buf_write_byte(destination, &cursor, ']') do return "", .Buffer_Too_Small
+	case nil:
+		return "", .Invalid_Ip
+	}
+	if !buf_write_byte(destination, &cursor, ':') do return "", .Buffer_Too_Small
+	if !buf_write_uint(destination, &cursor, u64(endpoint.port)) do return "", .Buffer_Too_Small
+	return transmute(string)(destination[:cursor]), .None
+}
+
+// Parses an IPv4 CIDR string such as `10.0.0.0/8`.
+@(require_results)
+parse_cidr4 :: proc "contextless" (text: string) -> (cidr: Cidr4, err: Net_Error) {
+	addr_part, prefix_part, found := strings.cut_byte(text, '/')
+	if !found do return {}, .Invalid_Cidr
+	addr, ip_err := parse_ip4(addr_part)
+	if ip_err != .None do return {}, .Invalid_Cidr
+	prefix, prefix_ok := parse_u8_strict(prefix_part)
+	if !prefix_ok || prefix > 32 do return {}, .Invalid_Cidr
+	return Cidr4{network = addr, prefix_length = prefix}, .None
+}
+
+// Parses an IPv6 CIDR string such as `2001:db8::/32`.
+@(require_results)
+parse_cidr6 :: proc "contextless" (text: string) -> (cidr: Cidr6, err: Net_Error) {
+	addr_part, prefix_part, found := strings.cut_byte(text, '/')
+	if !found do return {}, .Invalid_Cidr
+	addr, ip_err := parse_ip6(addr_part)
+	if ip_err != .None do return {}, .Invalid_Cidr
+	prefix, prefix_ok := parse_u8_strict(prefix_part)
+	if !prefix_ok || prefix > 128 do return {}, .Invalid_Cidr
+	return Cidr6{network = addr, prefix_length = prefix}, .None
+}
+
+// Reports whether IPv4 address falls inside `cidr`.
+cidr4_contains :: proc "contextless" (cidr: Cidr4, address: Ip4) -> bool {
+	if cidr.prefix_length > 32 do return false
+	if cidr.prefix_length == 0 do return true
+	full_bytes := int(cidr.prefix_length / 8)
+	rem_bits := cidr.prefix_length % 8
+	for index in 0 ..< full_bytes {
+		if cidr.network[index] != address[index] do return false
+	}
+	if rem_bits > 0 {
+		mask := u8(0xFF) << uint(8 - rem_bits)
+		if (cidr.network[full_bytes] & mask) != (address[full_bytes] & mask) do return false
+	}
+	return true
+}
+
+// Reports whether IPv6 address falls inside `cidr`.
+cidr6_contains :: proc "contextless" (cidr: Cidr6, address: Ip6) -> bool {
+	if cidr.prefix_length > 128 do return false
+	if cidr.prefix_length == 0 do return true
+	full_bytes := int(cidr.prefix_length / 8)
+	rem_bits := cidr.prefix_length % 8
+	for index in 0 ..< full_bytes {
+		if cidr.network[index] != address[index] do return false
+	}
+	if rem_bits > 0 {
+		mask := u8(0xFF) << uint(8 - rem_bits)
+		if (cidr.network[full_bytes] & mask) != (address[full_bytes] & mask) do return false
+	}
+	return true
+}
+
+// Reports whether an IPv4 or IPv6 address falls inside the corresponding CIDR block.
+cidr_contains :: proc{cidr4_contains, cidr6_contains}
+
+// ============================================================================
+// RFC 3986 Percent-Encoding and URL Parser / Builder
+// ============================================================================
+
+@(private)
+is_url_unreserved :: proc "contextless" (ch: u8) -> bool {
+	if ch >= 'A' && ch <= 'Z' do return true
+	if ch >= 'a' && ch <= 'z' do return true
+	if ch >= '0' && ch <= '9' do return true
+	return ch == '-' || ch == '.' || ch == '_' || ch == '~'
+}
+
+@(private)
+is_ascii_alpha :: proc "contextless" (ch: u8) -> bool {
+	return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+}
+
+@(private)
+is_scheme_char :: proc "contextless" (ch: u8) -> bool {
+	return is_ascii_alpha(ch) || (ch >= '0' && ch <= '9') || ch == '+' || ch == '-' || ch == '.'
+}
+
+@(private)
+validate_percent_triplets :: proc "contextless" (text: string) -> bool {
+	bytes := transmute([]u8)text
+	index := 0
+	for index < len(bytes) {
+		if bytes[index] == '%' {
+			if index + 2 >= len(bytes) do return false
+			_, hi_ok := hex_digit_value(bytes[index + 1])
+			_, lo_ok := hex_digit_value(bytes[index + 2])
+			if !hi_ok || !lo_ok do return false
+			index += 3
+		} else {
+			index += 1
+		}
+	}
+	return true
+}
+
+// Percent-encodes source into destination according to RFC 3986 unreserved rules.
+@(require_results)
+percent_encode :: proc "contextless" (destination: []u8, source: string) -> (encoded: string, err: Net_Error) {
+	hex_upper := transmute([]u8)string("0123456789ABCDEF")
+	bytes := transmute([]u8)source
+	cursor := 0
+	for ch in bytes {
+		if is_url_unreserved(ch) {
+			if !buf_write_byte(destination, &cursor, ch) do return "", .Buffer_Too_Small
+		} else {
+			if cursor + 3 > len(destination) do return "", .Buffer_Too_Small
+			destination[cursor] = '%'
+			destination[cursor + 1] = hex_upper[ch >> 4]
+			destination[cursor + 2] = hex_upper[ch & 0x0F]
+			cursor += 3
+		}
+	}
+	return transmute(string)(destination[:cursor]), .None
+}
+
+// Strictly percent-decodes source into destination, rejecting malformed `%` sequences.
+@(require_results)
+percent_decode :: proc "contextless" (destination: []u8, source: string) -> (decoded: string, err: Net_Error) {
+	bytes := transmute([]u8)source
+	cursor := 0
+	index := 0
+	for index < len(bytes) {
+		ch := bytes[index]
+		if ch == '%' {
+			if index + 2 >= len(bytes) do return "", .Invalid_Percent
+			hi, hi_ok := hex_digit_value(bytes[index + 1])
+			lo, lo_ok := hex_digit_value(bytes[index + 2])
+			if !hi_ok || !lo_ok do return "", .Invalid_Percent
+			if !buf_write_byte(destination, &cursor, (hi << 4) | lo) do return "", .Buffer_Too_Small
+			index += 3
+		} else {
+			if !buf_write_byte(destination, &cursor, ch) do return "", .Buffer_Too_Small
+			index += 1
+		}
+	}
+	return transmute(string)(destination[:cursor]), .None
+}
+
+// Strictly percent-decodes source into a string allocated with allocator.
+// Returns `("", false)` on malformed `%` escape sequences or allocation failure.
+percent_decode_alloc :: proc(source: string, allocator: Allocator = context.allocator, location := #caller_location) -> (decoded: string, ok: bool) {
+	if len(source) == 0 do return "", true
+	if allocator.procedure == nil do return "", false
+	bytes := transmute([]u8)source
+	decoded_length := 0
+	index := 0
+	for index < len(bytes) {
+		if bytes[index] == '%' {
+			if index + 2 >= len(bytes) do return "", false
+			_, hi_ok := hex_digit_value(bytes[index + 1])
+			_, lo_ok := hex_digit_value(bytes[index + 2])
+			if !hi_ok || !lo_ok do return "", false
+			index += 3
+		} else {
+			index += 1
+		}
+		decoded_length += 1
+	}
+	buffer, alloc_err := memory.allocate_bytes_non_zeroed(decoded_length, 1, allocator, location)
+	if alloc_err != .None do return "", false
+	result, err := percent_decode(buffer, source)
+	if err != .None {
+		memory.free(buffer, allocator, location)
+		return "", false
+	}
+	return result, true
+}
+
+// Strictly parses an RFC 3986 absolute URL without allocating memory.
+@(require_results)
+parse_url :: proc "contextless" (text: string) -> (url: Url, err: Net_Error) {
+	bytes := transmute([]u8)text
+	if len(bytes) == 0 do return {}, .Invalid_Url
+
+	// Reject ASCII control characters, spaces, and non-ASCII bytes in raw URLs.
+	for ch in bytes {
+		if ch <= 0x20 || ch >= 0x7F do return {}, .Invalid_Url
+	}
+
+	// Scheme: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":"
+	colon := strings.index_byte(text, ':')
+	if colon <= 0 || !is_ascii_alpha(bytes[0]) do return {}, .Invalid_Url
+	for index in 1 ..< colon {
+		if !is_scheme_char(bytes[index]) do return {}, .Invalid_Url
+	}
+	url.scheme = text[:colon]
+	rest := text[colon + 1:]
+
+	// Strip optional fragment (#...) from the right.
+	if hash_pos := strings.index_byte(rest, '#'); hash_pos >= 0 {
+		url.fragment = rest[hash_pos + 1:]
+		url.has_fragment = true
+		if !validate_percent_triplets(url.fragment) do return {}, .Invalid_Percent
+		rest = rest[:hash_pos]
+	}
+
+	// Strip optional query (?...) from the right.
+	if query_pos := strings.index_byte(rest, '?'); query_pos >= 0 {
+		url.query = rest[query_pos + 1:]
+		url.has_query = true
+		if !validate_percent_triplets(url.query) do return {}, .Invalid_Percent
+		rest = rest[:query_pos]
+	}
+
+	// Parse optional `//authority` prefix.
+	if strings.has_prefix(rest, "//") {
+		after_slashes := rest[2:]
+		slash_pos := strings.index_byte(after_slashes, '/')
+		authority := after_slashes
+		if slash_pos >= 0 {
+			authority = after_slashes[:slash_pos]
+			url.path = after_slashes[slash_pos:]
+		} else {
+			url.path = ""
+		}
+
+		// Split optional `userinfo@host[:port]`.
+		host_port := authority
+		if at_pos := strings.index_byte(authority, '@'); at_pos >= 0 {
+			url.userinfo = authority[:at_pos]
+			if !validate_percent_triplets(url.userinfo) do return {}, .Invalid_Percent
+			host_port = authority[at_pos + 1:]
+			// Reject second '@' in authority.
+			if strings.index_byte(host_port, '@') >= 0 do return {}, .Invalid_Url
+		}
+		if len(host_port) == 0 do return {}, .Invalid_Url
+
+		hp_bytes := transmute([]u8)host_port
+		if hp_bytes[0] == '[' {
+			close_pos := strings.index_byte(host_port, ']')
+			if close_pos < 2 do return {}, .Invalid_Url
+			inner := host_port[1:close_pos]
+			_, v6_err := parse_ip6(inner)
+			if v6_err != .None do return {}, .Invalid_Ip
+			url.host = inner
+			url.is_ip6_host = true
+			tail := host_port[close_pos + 1:]
+			if len(tail) > 0 {
+				if tail[0] != ':' do return {}, .Invalid_Url
+				port, port_ok := parse_port_strict(tail[1:])
+				if !port_ok do return {}, .Invalid_Port
+				url.port = port
+				url.has_port = true
+			}
+		} else {
+			if strings.index_byte(host_port, '[') >= 0 || strings.index_byte(host_port, ']') >= 0 {
+				return {}, .Invalid_Url
+			}
+			host_part, port_part, has_colon := strings.cut_byte(host_port, ':')
+			if len(host_part) == 0 do return {}, .Invalid_Url
+			if !validate_percent_triplets(host_part) do return {}, .Invalid_Percent
+			url.host = host_part
+			if has_colon {
+				port, port_ok := parse_port_strict(port_part)
+				if !port_ok do return {}, .Invalid_Port
+				url.port = port
+				url.has_port = true
+			}
+		}
+	} else {
+		url.path = rest
+	}
+
+	if !validate_percent_triplets(url.path) do return {}, .Invalid_Percent
+	return url, .None
+}
+
+// Formats a `Url` into caller-provided destination buffer.
+@(require_results)
+format_url :: proc "contextless" (destination: []u8, url: Url) -> (text: string, err: Net_Error) {
+	if len(url.scheme) == 0 do return "", .Invalid_Url
+	cursor := 0
+	if !buf_write_string(destination, &cursor, url.scheme) do return "", .Buffer_Too_Small
+	if !buf_write_byte(destination, &cursor, ':') do return "", .Buffer_Too_Small
+
+	if len(url.host) > 0 {
+		if !buf_write_string(destination, &cursor, "//") do return "", .Buffer_Too_Small
+		if len(url.userinfo) > 0 {
+			if !buf_write_string(destination, &cursor, url.userinfo) do return "", .Buffer_Too_Small
+			if !buf_write_byte(destination, &cursor, '@') do return "", .Buffer_Too_Small
+		}
+		need_brackets := url.is_ip6_host || strings.index_byte(url.host, ':') >= 0
+		if need_brackets {
+			if !buf_write_byte(destination, &cursor, '[') do return "", .Buffer_Too_Small
+		}
+		if !buf_write_string(destination, &cursor, url.host) do return "", .Buffer_Too_Small
+		if need_brackets {
+			if !buf_write_byte(destination, &cursor, ']') do return "", .Buffer_Too_Small
+		}
+		if url.has_port || url.port > 0 {
+			if !buf_write_byte(destination, &cursor, ':') do return "", .Buffer_Too_Small
+			if !buf_write_uint(destination, &cursor, u64(url.port)) do return "", .Buffer_Too_Small
+		}
+		if len(url.path) > 0 && url.path[0] != '/' {
+			if !buf_write_byte(destination, &cursor, '/') do return "", .Buffer_Too_Small
+		}
+	}
+
+	if len(url.path) > 0 {
+		if !buf_write_string(destination, &cursor, url.path) do return "", .Buffer_Too_Small
+	}
+	if url.has_query || len(url.query) > 0 {
+		if !buf_write_byte(destination, &cursor, '?') do return "", .Buffer_Too_Small
+		if !buf_write_string(destination, &cursor, url.query) do return "", .Buffer_Too_Small
+	}
+	if url.has_fragment || len(url.fragment) > 0 {
+		if !buf_write_byte(destination, &cursor, '#') do return "", .Buffer_Too_Small
+		if !buf_write_string(destination, &cursor, url.fragment) do return "", .Buffer_Too_Small
+	}
+	return transmute(string)(destination[:cursor]), .None
+}
+
+// ============================================================================
+// RFC 1035 DNS Wire Query Encoder and Response Decoder
+// ============================================================================
+
+// Encodes a single-question RFC 1035 DNS query packet into destination.
+@(require_results)
+dns_encode_query :: proc "contextless" (
+	destination:    []u8,
+	transaction_id: u16,
+	domain_name:    string,
+	query_type:     u16 = DNS_TYPE_A,
+	query_class:    u16 = DNS_CLASS_IN,
+) -> (packet: []u8, err: Net_Error) {
+	if len(domain_name) == 0 do return nil, .Invalid_Dns_Name
+	if len(destination) < DNS_HEADER_SIZE + 5 do return nil, .Buffer_Too_Small
+
+	trimmed := domain_name
+	if trimmed[len(trimmed) - 1] == '.' {
+		trimmed = trimmed[:len(trimmed) - 1]
+	}
+	if len(trimmed) == 0 do return nil, .Invalid_Dns_Name
+
+	// Write 12-byte RFC 1035 header: standard query with Recursion Desired.
+	byte_codec.unchecked_put_u16_be(destination, transaction_id)
+	byte_codec.unchecked_put_u16_be(destination[2:], DNS_FLAG_RD)
+	byte_codec.unchecked_put_u16_be(destination[4:], 1) // QDCOUNT
+	byte_codec.unchecked_put_u16_be(destination[6:], 0) // ANCOUNT
+	byte_codec.unchecked_put_u16_be(destination[8:], 0) // NSCOUNT
+	byte_codec.unchecked_put_u16_be(destination[10:], 0) // ARCOUNT
+
+	cursor := DNS_HEADER_SIZE
+	name_bytes := transmute([]u8)trimmed
+	label_start := 0
+	wire_name_len := 0
+
+	for index in 0 ..= len(name_bytes) {
+		at_end := index == len(name_bytes)
+		if at_end || name_bytes[index] == '.' {
+			label_len := index - label_start
+			if label_len == 0 || label_len > 63 do return nil, .Invalid_Dns_Name
+			wire_name_len += 1 + label_len
+			if wire_name_len + 1 > DNS_MAX_NAME_LENGTH do return nil, .Invalid_Dns_Name
+			if cursor + 1 + label_len + 5 > len(destination) do return nil, .Buffer_Too_Small
+			destination[cursor] = u8(label_len)
+			cursor += 1
+			for pos in label_start ..< index {
+				ch := name_bytes[pos]
+				if ch <= 0x20 || ch >= 0x7F do return nil, .Invalid_Dns_Name
+				destination[cursor] = ch
+				cursor += 1
+			}
+			label_start = index + 1
+		}
+	}
+
+	// Root zero label + QTYPE + QCLASS.
+	if cursor + 5 > len(destination) do return nil, .Buffer_Too_Small
+	destination[cursor] = 0
+	cursor += 1
+	byte_codec.unchecked_put_u16_be(destination[cursor:], query_type)
+	cursor += 2
+	byte_codec.unchecked_put_u16_be(destination[cursor:], query_class)
+	cursor += 2
+	return destination[:cursor], .None
+}
+
+// Decodes the 12-byte header of an RFC 1035 DNS packet.
+@(require_results)
+dns_decode_header :: proc "contextless" (packet: []u8) -> (header: Dns_Header, err: Net_Error) {
+	if len(packet) < DNS_HEADER_SIZE do return {}, .Invalid_Dns_Packet
+	header = Dns_Header{
+		id               = byte_codec.unchecked_get_u16_be(packet),
+		flags            = byte_codec.unchecked_get_u16_be(packet[2:]),
+		question_count   = byte_codec.unchecked_get_u16_be(packet[4:]),
+		answer_count     = byte_codec.unchecked_get_u16_be(packet[6:]),
+		authority_count  = byte_codec.unchecked_get_u16_be(packet[8:]),
+		additional_count = byte_codec.unchecked_get_u16_be(packet[10:]),
+	}
+	return header, .None
+}
+
+// Decodes a wire-encoded RFC 1035 domain name starting at offset into destination,
+// safely following compression pointers with bounded jump count and length guards.
+@(require_results)
+dns_decode_name :: proc "contextless" (
+	packet:      []u8,
+	offset:      int,
+	destination: []u8,
+) -> (name: string, next_offset: int, err: Net_Error) {
+	if offset < 0 || offset >= len(packet) do return "", 0, .Invalid_Dns_Packet
+
+	cursor := offset
+	after_first_pointer := -1
+	jumps := 0
+	total_wire_bytes := 0
+	out_cursor := 0
+
+	for {
+		if cursor < 0 || cursor >= len(packet) do return "", 0, .Invalid_Dns_Packet
+		tag := packet[cursor]
+		if tag == 0 {
+			if after_first_pointer < 0 do after_first_pointer = cursor + 1
+			break
+		}
+		top_bits := tag & 0xC0
+		if top_bits == 0xC0 {
+			if cursor + 1 >= len(packet) do return "", 0, .Invalid_Dns_Packet
+			pointer := (int(tag & 0x3F) << 8) | int(packet[cursor + 1])
+			if pointer >= len(packet) do return "", 0, .Invalid_Dns_Packet
+			if pointer == cursor do return "", 0, .Dns_Compression_Loop
+			if after_first_pointer < 0 do after_first_pointer = cursor + 2
+			jumps += 1
+			if jumps > DNS_MAX_POINTER_JUMPS do return "", 0, .Dns_Compression_Loop
+			cursor = pointer
+			continue
+		}
+		if top_bits != 0 do return "", 0, .Invalid_Dns_Packet
+
+		label_len := int(tag)
+		cursor += 1
+		if cursor + label_len > len(packet) do return "", 0, .Invalid_Dns_Packet
+		total_wire_bytes += 1 + label_len
+		if total_wire_bytes >= DNS_MAX_NAME_LENGTH do return "", 0, .Dns_Compression_Loop
+
+		if out_cursor > 0 {
+			if !buf_write_byte(destination, &out_cursor, '.') do return "", 0, .Buffer_Too_Small
+		}
+		if out_cursor + label_len > len(destination) do return "", 0, .Buffer_Too_Small
+		_ = memory.bytes_copy(destination[out_cursor : out_cursor + label_len], packet[cursor : cursor + label_len])
+		out_cursor += label_len
+		cursor += label_len
+	}
+
+	return transmute(string)(destination[:out_cursor]), after_first_pointer, .None
+}
+
+// Validates and skips a wire-encoded RFC 1035 domain name starting at offset,
+// returning the byte offset immediately following the name in packet.
+@(require_results)
+dns_skip_name :: proc "contextless" (packet: []u8, offset: int) -> (next_offset: int, err: Net_Error) {
+	if offset < 0 || offset >= len(packet) do return 0, .Invalid_Dns_Packet
+
+	cursor := offset
+	after_first_pointer := -1
+	jumps := 0
+	total_wire_bytes := 0
+
+	for {
+		if cursor < 0 || cursor >= len(packet) do return 0, .Invalid_Dns_Packet
+		tag := packet[cursor]
+		if tag == 0 {
+			if after_first_pointer < 0 do after_first_pointer = cursor + 1
+			return after_first_pointer, .None
+		}
+		top_bits := tag & 0xC0
+		if top_bits == 0xC0 {
+			if cursor + 1 >= len(packet) do return 0, .Invalid_Dns_Packet
+			pointer := (int(tag & 0x3F) << 8) | int(packet[cursor + 1])
+			if pointer >= len(packet) do return 0, .Invalid_Dns_Packet
+			if pointer == cursor do return 0, .Dns_Compression_Loop
+			if after_first_pointer < 0 do after_first_pointer = cursor + 2
+			jumps += 1
+			if jumps > DNS_MAX_POINTER_JUMPS do return 0, .Dns_Compression_Loop
+			cursor = pointer
+			continue
+		}
+		if top_bits != 0 do return 0, .Invalid_Dns_Packet
+
+		label_len := int(tag)
+		cursor += 1
+		if cursor + label_len > len(packet) do return 0, .Invalid_Dns_Packet
+		total_wire_bytes += 1 + label_len
+		if total_wire_bytes >= DNS_MAX_NAME_LENGTH do return 0, .Dns_Compression_Loop
+		cursor += label_len
+	}
+}
+
+// Decodes the first IPv4 A resource record (`DNS_TYPE_A`, `DNS_CLASS_IN`) from an
+// RFC 1035 DNS response packet, skipping questions and non-A answers safely.
+@(require_results)
+dns_decode_first_a_record :: proc "contextless" (packet: []u8) -> (address: Ip4, ttl: u32, err: Net_Error) {
+	header, hdr_err := dns_decode_header(packet)
+	if hdr_err != .None do return {}, 0, hdr_err
+
+	cursor := DNS_HEADER_SIZE
+	for _ in 0 ..< int(header.question_count) {
+		after_name, name_err := dns_skip_name(packet, cursor)
+		if name_err != .None do return {}, 0, name_err
+		if after_name + 4 > len(packet) do return {}, 0, .Invalid_Dns_Packet
+		cursor = after_name + 4
+	}
+
+	for _ in 0 ..< int(header.answer_count) {
+		after_name, name_err := dns_skip_name(packet, cursor)
+		if name_err != .None do return {}, 0, name_err
+		if after_name + 10 > len(packet) do return {}, 0, .Invalid_Dns_Packet
+		record_type := byte_codec.unchecked_get_u16_be(packet[after_name:])
+		record_class := byte_codec.unchecked_get_u16_be(packet[after_name + 2:])
+		record_ttl := byte_codec.unchecked_get_u32_be(packet[after_name + 4:])
+		data_length := int(byte_codec.unchecked_get_u16_be(packet[after_name + 8:]))
+		data_start := after_name + 10
+		if data_start + data_length > len(packet) do return {}, 0, .Invalid_Dns_Packet
+		if record_type == DNS_TYPE_A && record_class == DNS_CLASS_IN && data_length == 4 {
+			return Ip4{
+				packet[data_start + 0],
+				packet[data_start + 1],
+				packet[data_start + 2],
+				packet[data_start + 3],
+			}, record_ttl, .None
+		}
+		cursor = data_start + data_length
+	}
+	return {}, 0, .Record_Not_Found
+}
+
+// Decodes the first IPv6 AAAA resource record (`DNS_TYPE_AAAA`, `DNS_CLASS_IN`)
+// from an RFC 1035 DNS response packet.
+@(require_results)
+dns_decode_first_aaaa_record :: proc "contextless" (packet: []u8) -> (address: Ip6, ttl: u32, err: Net_Error) {
+	header, hdr_err := dns_decode_header(packet)
+	if hdr_err != .None do return {}, 0, hdr_err
+
+	cursor := DNS_HEADER_SIZE
+	for _ in 0 ..< int(header.question_count) {
+		after_name, name_err := dns_skip_name(packet, cursor)
+		if name_err != .None do return {}, 0, name_err
+		if after_name + 4 > len(packet) do return {}, 0, .Invalid_Dns_Packet
+		cursor = after_name + 4
+	}
+
+	for _ in 0 ..< int(header.answer_count) {
+		after_name, name_err := dns_skip_name(packet, cursor)
+		if name_err != .None do return {}, 0, name_err
+		if after_name + 10 > len(packet) do return {}, 0, .Invalid_Dns_Packet
+		record_type := byte_codec.unchecked_get_u16_be(packet[after_name:])
+		record_class := byte_codec.unchecked_get_u16_be(packet[after_name + 2:])
+		record_ttl := byte_codec.unchecked_get_u32_be(packet[after_name + 4:])
+		data_length := int(byte_codec.unchecked_get_u16_be(packet[after_name + 8:]))
+		data_start := after_name + 10
+		if data_start + data_length > len(packet) do return {}, 0, .Invalid_Dns_Packet
+		if record_type == DNS_TYPE_AAAA && record_class == DNS_CLASS_IN && data_length == 16 {
+			result: Ip6
+			for index in 0 ..< 16 {
+				result[index] = packet[data_start + index]
+			}
+			return result, record_ttl, .None
+		}
+		cursor = data_start + data_length
+	}
+	return {}, 0, .Record_Not_Found
+}

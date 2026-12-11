@@ -1,0 +1,681 @@
+#module pe
+
+// The resources of a Windows program, from one `Program_Identity`: the icon,
+// the version information and the manifest that Explorer, Task Manager, the
+// taskbar and the loader read. `file_windows` writes them as the section
+// `.rsrc` of an executable, `file_object` as the sections `.rsrc$01` (the
+// tree) and `.rsrc$02` (the data) of an object, as `cvtres` writes them.
+// No resource compiler runs.
+//
+// The section holds the tree first: the table of the types, one table of ids
+// for each type, one table of one language for each resource, and one data
+// entry for each resource. The data of each resource follows, on 8 bytes, in
+// the order of the tree. The documentation of the module (pe.fm) shows its use.
+
+#import "std:text/utf16"
+
+// Resource type of one image of an icon.
+RT_ICON :: 3
+// Resource type of the directory of an icon: the size and the id of each image.
+RT_GROUP_ICON :: 14
+// Resource type of the version information (VS_VERSIONINFO).
+RT_VERSION :: 16
+// Resource type of the application manifest; id 1 is the manifest of the process.
+RT_MANIFEST :: 24
+// Language of each resource and of the strings of the version: U.S. English.
+RESOURCE_LANGUAGE :: 0x0409
+// Code page of the strings of the version: UTF-16.
+VERSION_CODE_PAGE :: 1200
+// Bytes of one directory table of the resource tree, before its entries.
+RESOURCE_TABLE_SIZE :: 16
+// Bytes of one entry of a directory table: an id and an offset.
+RESOURCE_TABLE_ENTRY_SIZE :: 8
+// Bytes of one data entry: the address, the size and the code page of the data.
+RESOURCE_DATA_ENTRY_SIZE :: 16
+// High bit of the offset of a directory entry that names another table.
+RESOURCE_SUBDIRECTORY :: 0x80000000
+// Largest width or height of an image of an icon: a group entry writes 256 as 0.
+ICON_SIZE_MOST :: 256
+
+// The identity of a Windows program: what Explorer, Task Manager, the Start
+// menu and the taskbar show of it, and how Windows runs it. The zero value
+// writes no resource; any other value writes `RT_VERSION` and `RT_MANIFEST`,
+// and the icon when `icon` holds an image. An empty string writes no value.
+Program_Identity :: struct {
+	name:        string,   // the file name without `.exe`: InternalName, OriginalFilename with `.exe`, and the assembly of the manifest
+	title:       string,   // the product name: ProductName, and FileDescription, which Task Manager shows
+	description: string,   // Comments
+	publisher:   string,   // CompanyName
+	copyright:   string,   // LegalCopyright
+	version:     [4]u16,   // the file and product version, major first: FileVersion and ProductVersion as `a.b.c.d`
+	icon:        [][]u8,   // the icon: each item the bytes of a PNG of 1 to 256 pixels, or of an `.ico` file, which the writer splits
+	manifest:    Manifest, // how Windows runs the program
+}
+
+// The settings of the application manifest. The zero value is the default of
+// a new program: per monitor DPI (v2), UTF-8 as the code page, long paths, as
+// the user who starts it, and no common controls of version 6. The manifest
+// always names Windows 10 and 11, which share one identifier, as the systems
+// that the program supports.
+Manifest :: struct {
+	dpi_awareness:             Dpi_Awareness,   // `dpiAware` and `dpiAwareness`
+	code_page:                 Code_Page,       // `activeCodePage`
+	path_length:               Path_Length,     // `longPathAware`
+	execution_level:           Execution_Level, // `requestedExecutionLevel`
+	common_controls_version_6: bool,            // a dependency on `Microsoft.Windows.Common-Controls` 6.0.0.0
+}
+
+// How the windows of the program follow the DPI of a display.
+Dpi_Awareness :: enum u8 {
+	Per_Monitor_V2, // the program scales each window to its monitor; Windows scales the dialogs and the non-client area
+	Per_Monitor,    // the program scales each window to its monitor
+	System,         // one scale: the DPI of the main display when the program starts
+	Unaware,        // Windows scales the bitmap of each window
+}
+
+// The code page of the A functions and of the C runtime.
+Code_Page :: enum u8 {
+	Utf8,   // UTF-8
+	Legacy, // the code page of the locale of the system
+}
+
+// The length of the paths that the program can pass to the file functions.
+Path_Length :: enum u8 {
+	Long,     // up to 32,767 characters, where the system enables long paths
+	Max_Path, // up to 260 characters
+}
+
+// The rights with which Windows starts the program.
+Execution_Level :: enum u8 {
+	As_Invoker,            // the rights of the user who starts it
+	Highest_Available,     // the highest rights of that user, after a prompt
+	Require_Administrator, // the rights of an administrator, after a prompt
+}
+
+// What makes a `Program_Identity` unwritable.
+Identity_Problem :: enum u8 {
+	None,
+	Icon_Unknown_Format,  // an item of the icon is neither a PNG nor an `.ico` file
+	Icon_Truncated,       // the header of a PNG or the directory of an `.ico` reaches past its bytes
+	Icon_Size,            // a PNG of 0 pixels, or wider or taller than 256 pixels
+	Icon_Without_Images,  // an `.ico` file with no image
+	Too_Many_Icon_Images, // more than 65,535 images: an id has 16 bits
+	Version_Too_Long,     // the version information passes 65,535 bytes: its lengths have 16 bits
+}
+
+// The problem of a `Program_Identity`, and the item of its icon at fault.
+Identity_Error :: struct {
+	problem: Identity_Problem,
+	icon:    int, // the index in `Program_Identity.icon` of the item at fault, or -1
+}
+
+// The sizes of the resources of one identity, from `resources_layout`.
+Resource_Layout :: struct {
+	image_count:    int, // images of the icon: `RT_ICON` ids 1 to `image_count`, and `RT_GROUP_ICON` id 1 when not 0
+	group_size:     int, // bytes of the `RT_GROUP_ICON` resource
+	version_size:   int, // bytes of the `RT_VERSION` resource
+	manifest_size:  int, // bytes of the `RT_MANIFEST` resource
+	resource_count: int, // resources of the tree: one data entry each
+	entries_at:     int, // offset in the tree of the first data entry
+	tree_size:      int, // bytes of the tree: the tables and the data entries
+	data_size:      int, // bytes of the data of the resources, each on 8 bytes
+}
+
+// One image of the icon: its bytes and the first 12 bytes of its entry in the
+// group (width, height, colors, reserved, planes, bits for each pixel, size).
+@(private)
+Icon_Image :: struct {
+	bytes: []u8,
+	entry: [12]u8,
+}
+
+// The place of the next image of the icon: the item of `Program_Identity.icon`
+// and the image in an `.ico` file.
+@(private)
+Icon_Cursor :: struct {
+	item:  int,
+	image: int,
+}
+
+// A cursor over the bytes of one resource. With no bytes it only counts them,
+// so one procedure gives both the size of a resource and its bytes.
+@(private)
+Resource_Writer :: struct {
+	bytes: []u8, // the resource, or nil while counting
+	at:    int,  // the offset of the next byte from the start of the resource
+}
+
+// Writes one byte and moves on.
+@(private)
+writer_u8 :: proc "contextless" (writer: ^Resource_Writer, value: int) {
+	if len(writer.bytes) > 0 do writer.bytes[writer.at] = u8(value & 0xFF)
+	writer.at += 1
+}
+
+// Writes a 16-bit little-endian integer and moves on.
+@(private)
+writer_u16 :: proc "contextless" (writer: ^Resource_Writer, value: int) {
+	if len(writer.bytes) > 0 do put_u16(writer.bytes, writer.at, value)
+	writer.at += 2
+}
+
+// Writes a 32-bit little-endian integer and moves on.
+@(private)
+writer_u32 :: proc "contextless" (writer: ^Resource_Writer, value: int) {
+	if len(writer.bytes) > 0 do put_u32(writer.bytes, writer.at, value)
+	writer.at += 4
+}
+
+// Writes the bytes of `text` as they are: the UTF-8 of the manifest.
+@(private)
+writer_text :: proc "contextless" (writer: ^Resource_Writer, text: string) {
+	if len(writer.bytes) > 0 {
+		for index in 0 ..< len(text) do writer.bytes[writer.at + index] = text[index]
+	}
+	writer.at += len(text)
+}
+
+// Writes UTF-8 `text` as UTF-16 code units, with no final 0, by the rule of
+// std:text/utf16: a byte that is not UTF-8 becomes U+FFFD.
+@(private)
+writer_utf16 :: proc "contextless" (writer: ^Resource_Writer, text: string) {
+	rest := text
+	for len(rest) > 0 {
+		units, count, width := utf16.encode_next(rest)
+		for index in 0 ..< count do writer_u16(writer, int(units[index]))
+		rest = rest[width:]
+	}
+}
+
+// Writes `value` in decimal digits: as UTF-16 code units for the version
+// information, as bytes for the manifest.
+@(private)
+writer_decimal :: proc "contextless" (writer: ^Resource_Writer, value: int, utf16: bool) {
+	divisor := 1
+	for divisor * 10 <= value do divisor *= 10
+	for divisor > 0 {
+		digit := '0' + (value / divisor) % 10
+		if utf16 {
+			writer_u16(writer, digit)
+		} else {
+			writer_u8(writer, digit)
+		}
+		divisor /= 10
+	}
+}
+
+// Writes the version as `a.b.c.d`: as UTF-16 code units or as bytes.
+@(private)
+writer_version :: proc "contextless" (writer: ^Resource_Writer, version: [4]u16, utf16: bool) {
+	for number, index in version {
+		if index > 0 {
+			if utf16 {
+				writer_u16(writer, '.')
+			} else {
+				writer_u8(writer, '.')
+			}
+		}
+		writer_decimal(writer, int(number), utf16)
+	}
+}
+
+// Writes zero bytes up to the next multiple of `alignment` from the start of the resource.
+@(private)
+writer_align :: proc "contextless" (writer: ^Resource_Writer, alignment: int) {
+	for writer.at % alignment != 0 do writer_u8(writer, 0)
+}
+
+// Reads a 32-bit big-endian integer: the width and the height of a PNG.
+@(private)
+get_u32_big_endian :: proc "contextless" (bytes: []u8, at: int) -> int {
+	return (int(bytes[at]) << 24) | (int(bytes[at + 1]) << 16) | (int(bytes[at + 2]) << 8) | int(bytes[at + 3])
+}
+
+// Reports whether `bytes` start with the signature of a PNG.
+@(private)
+png_is :: proc "contextless" (bytes: []u8) -> bool {
+	signature := [8]u8{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
+	if len(bytes) < len(signature) do return false
+	for value, index in signature {
+		if bytes[index] != value do return false
+	}
+	return true
+}
+
+// Reports whether `bytes` start with the directory of an `.ico` file: reserved 0, type 1.
+@(private)
+ico_is :: proc "contextless" (bytes: []u8) -> bool {
+	return len(bytes) >= 4 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 1 && bytes[3] == 0
+}
+
+// Checks one item of the icon and gives its count of images.
+@(private)
+icon_item_check :: proc "contextless" (bytes: []u8) -> (problem: Identity_Problem, images: int) {
+	if png_is(bytes) {
+		// The signature (8 bytes), then the IHDR chunk: its length (4), its
+		// type (4) and its 13 bytes, of which the width and the height come first.
+		if len(bytes) < 8 + 8 + 13 || bytes[12] != 'I' || bytes[13] != 'H' || bytes[14] != 'D' || bytes[15] != 'R' {
+			return .Icon_Truncated, 0
+		}
+		width := get_u32_big_endian(bytes, 16)
+		height := get_u32_big_endian(bytes, 20)
+		if width < 1 || width > ICON_SIZE_MOST || height < 1 || height > ICON_SIZE_MOST do return .Icon_Size, 0
+		return .None, 1
+	}
+	if !ico_is(bytes) do return .Icon_Unknown_Format, 0
+	if len(bytes) < 6 do return .Icon_Truncated, 0
+	count := get_u16(bytes, 4)
+	if count == 0 do return .Icon_Without_Images, 0
+	if len(bytes) < 6 + 16 * count do return .Icon_Truncated, 0
+	for index in 0 ..< count {
+		entry := 6 + 16 * index
+		size := get_u32(bytes, entry + 8)
+		offset := get_u32(bytes, entry + 12)
+		if size == 0 || offset > len(bytes) || size > len(bytes) - offset do return .Icon_Truncated, 0
+	}
+	return .None, count
+}
+
+// The group entry of a PNG: its width and its height from IHDR (256 is 0),
+// one plane, the bits of a pixel from the bit depth and the color type, and the
+// colors of a palette of less than 8 bits.
+@(private)
+png_icon_image :: proc "contextless" (bytes: []u8) -> Icon_Image {
+	image := Icon_Image{bytes = bytes}
+	depth := int(bytes[24])
+	color_type := int(bytes[25])
+	channels := 1
+	switch color_type {
+	case 2: channels = 3
+	case 4: channels = 2
+	case 6: channels = 4
+	}
+	colors := 0
+	if color_type == 3 && depth < 8 do colors = 1 << uint(depth)
+	image.entry[0] = u8(get_u32_big_endian(bytes, 16) & 0xFF)
+	image.entry[1] = u8(get_u32_big_endian(bytes, 20) & 0xFF)
+	image.entry[2] = u8(colors)
+	image.entry[4] = 1
+	image.entry[6] = u8(channels * depth)
+	size := len(bytes)
+	for index in 0 ..< 4 do image.entry[8 + index] = u8((size >> uint(8 * index)) & 0xFF)
+	return image
+}
+
+// Gives the next image of the icon of a checked identity: a PNG as it is, or
+// each image of an `.ico` file with a copy of its directory entry, as `rc.exe`
+// copies it.
+@(private)
+icon_next :: proc "contextless" (icon: [][]u8, cursor: ^Icon_Cursor) -> (image: Icon_Image, ok: bool) {
+	for cursor.item < len(icon) {
+		bytes := icon[cursor.item]
+		if png_is(bytes) {
+			cursor.item += 1
+			return png_icon_image(bytes), true
+		}
+		if cursor.image < get_u16(bytes, 4) {
+			entry := 6 + 16 * cursor.image
+			cursor.image += 1
+			offset := get_u32(bytes, entry + 12)
+			image.bytes = bytes[offset:offset + get_u32(bytes, entry + 8)]
+			for index in 0 ..< 12 do image.entry[index] = bytes[entry + index]
+			return image, true
+		}
+		cursor.item += 1
+		cursor.image = 0
+	}
+	return image, false
+}
+
+// Reports whether `identity` is the zero value, which writes no resource.
+identity_is_empty :: proc "contextless" (identity: Program_Identity) -> bool {
+	empty := len(identity.name) == 0 && len(identity.title) == 0 && len(identity.description) == 0 &&
+	         len(identity.publisher) == 0 && len(identity.copyright) == 0 && len(identity.icon) == 0
+	for number in identity.version {
+		if number != 0 do empty = false
+	}
+	manifest := identity.manifest
+	return empty && manifest.dpi_awareness == .Per_Monitor_V2 && manifest.code_page == .Utf8 &&
+	       manifest.path_length == .Long && manifest.execution_level == .As_Invoker && !manifest.common_controls_version_6
+}
+
+// Writes the `RT_GROUP_ICON` resource: the header of 6 bytes, then for each
+// image its entry and its id.
+@(private)
+group_write :: proc "contextless" (writer: ^Resource_Writer, icon: [][]u8, image_count: int) {
+	writer_u16(writer, 0) // reserved
+	writer_u16(writer, 1) // an icon, not a cursor
+	writer_u16(writer, image_count)
+	cursor := Icon_Cursor{}
+	id := 1
+	for {
+		image, ok := icon_next(icon, &cursor)
+		if !ok do break
+		for value in image.entry do writer_u8(writer, int(value))
+		writer_u16(writer, id)
+		id += 1
+	}
+}
+
+// Starts a block of VS_VERSIONINFO on 4 bytes: its length and the length of
+// its value (both set by `version_block_end`), its type (1 for text, 0 for
+// bytes) and its key; returns the offset of the block.
+@(private)
+version_block_begin :: proc "contextless" (writer: ^Resource_Writer, key: string, value_type: int) -> int {
+	writer_align(writer, 4)
+	start := writer.at
+	writer_u16(writer, 0)
+	writer_u16(writer, 0)
+	writer_u16(writer, value_type)
+	writer_utf16(writer, key)
+	writer_u16(writer, 0)
+	writer_align(writer, 4)
+	return start
+}
+
+// Ends the block at `start`: its length runs to the last byte of its last
+// child, without the padding after it, as `llvm-rc` writes it.
+@(private)
+version_block_end :: proc "contextless" (writer: ^Resource_Writer, start: int, value_length: int) {
+	if len(writer.bytes) > 0 {
+		put_u16(writer.bytes, start, writer.at - start)
+		put_u16(writer.bytes, start + 2, value_length)
+	}
+}
+
+// Writes one string of StringFileInfo: `value` then `suffix`, with the
+// length of the value in UTF-16 units with the final 0. An empty value writes nothing.
+@(private)
+version_string_write :: proc "contextless" (writer: ^Resource_Writer, key: string, value: string, suffix: string) {
+	if len(value) == 0 do return
+	start := version_block_begin(writer, key, 1)
+	value_at := writer.at
+	writer_utf16(writer, value)
+	writer_utf16(writer, suffix)
+	writer_u16(writer, 0)
+	version_block_end(writer, start, (writer.at - value_at) / 2)
+}
+
+// Writes one string of StringFileInfo that holds the version as `a.b.c.d`.
+@(private)
+version_number_write :: proc "contextless" (writer: ^Resource_Writer, key: string, version: [4]u16) {
+	start := version_block_begin(writer, key, 1)
+	value_at := writer.at
+	writer_version(writer, version, true)
+	writer_u16(writer, 0)
+	version_block_end(writer, start, (writer.at - value_at) / 2)
+}
+
+// Writes the `RT_VERSION` resource: VS_VERSIONINFO with VS_FIXEDFILEINFO,
+// the strings of StringFileInfo under `040904B0`, and VarFileInfo, which
+// names that one translation.
+@(private)
+version_write :: proc "contextless" (writer: ^Resource_Writer, identity: Program_Identity) {
+	version := identity.version
+	most_significant := (int(version[0]) << 16) | int(version[1])
+	least_significant := (int(version[2]) << 16) | int(version[3])
+	root := version_block_begin(writer, "VS_VERSION_INFO", 0)
+	writer_u32(writer, 0xFEEF04BD)        // the signature of VS_FIXEDFILEINFO
+	writer_u32(writer, 0x00010000)        // its version, 1.0
+	writer_u32(writer, most_significant)  // the file version
+	writer_u32(writer, least_significant)
+	writer_u32(writer, most_significant)  // the product version
+	writer_u32(writer, least_significant)
+	writer_u32(writer, 0x3F)              // the mask of the flags: all of them
+	writer_u32(writer, 0)                 // no flag: not a debug, patched or private build
+	writer_u32(writer, 0x00040004)        // VOS_NT_WINDOWS32
+	writer_u32(writer, 1)                 // VFT_APP
+	writer_u32(writer, 0)                 // no subtype
+	writer_u32(writer, 0)                 // no date: the same bytes at each build
+	writer_u32(writer, 0)
+
+	string_file_info := version_block_begin(writer, "StringFileInfo", 1)
+	string_table := version_block_begin(writer, "040904B0", 1)
+	version_string_write(writer, "CompanyName", identity.publisher, "")
+	version_string_write(writer, "FileDescription", identity.title, "")
+	version_number_write(writer, "FileVersion", version)
+	version_string_write(writer, "InternalName", identity.name, "")
+	version_string_write(writer, "LegalCopyright", identity.copyright, "")
+	version_string_write(writer, "OriginalFilename", identity.name, ".exe")
+	version_string_write(writer, "ProductName", identity.title, "")
+	version_number_write(writer, "ProductVersion", version)
+	version_string_write(writer, "Comments", identity.description, "")
+	version_block_end(writer, string_table, 0)
+	version_block_end(writer, string_file_info, 0)
+
+	var_file_info := version_block_begin(writer, "VarFileInfo", 1)
+	translation := version_block_begin(writer, "Translation", 0)
+	writer_u16(writer, RESOURCE_LANGUAGE)
+	writer_u16(writer, VERSION_CODE_PAGE)
+	version_block_end(writer, translation, 4)
+	version_block_end(writer, var_file_info, 0)
+	version_block_end(writer, root, 52)
+}
+
+// Writes the `RT_MANIFEST` resource: the XML of the manifest of `identity`,
+// in UTF-8. Its first element names the program as an assembly, which the
+// documentation of Microsoft requires: the name keeps only the ASCII letters,
+// the digits, the dots and the hyphens of `identity.name`, as the manifest of
+// `trame:toolbox` that runs on Windows, so no character can make Windows refuse
+// the manifest (error 14001); "program" when none is left.
+@(private)
+manifest_write :: proc "contextless" (writer: ^Resource_Writer, identity: Program_Identity) {
+	manifest := identity.manifest
+	writer_text(writer, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n")
+	writer_text(writer, "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">\n")
+	writer_text(writer, "  <assemblyIdentity type=\"win32\" name=\"")
+	kept := 0
+	for index in 0 ..< len(identity.name) {
+		character := identity.name[index]
+		if (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
+		   (character >= '0' && character <= '9') || character == '.' || character == '-' {
+			writer_u8(writer, int(character))
+			kept += 1
+		}
+	}
+	if kept == 0 do writer_text(writer, "program")
+	writer_text(writer, "\" version=\"")
+	writer_version(writer, identity.version, false)
+	writer_text(writer, "\" processorArchitecture=\"amd64\"/>\n")
+	writer_text(writer, "  <trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\">\n")
+	writer_text(writer, "    <security>\n")
+	writer_text(writer, "      <requestedPrivileges>\n")
+	writer_text(writer, "        <requestedExecutionLevel level=\"")
+	switch manifest.execution_level {
+	case .As_Invoker:            writer_text(writer, "asInvoker")
+	case .Highest_Available:     writer_text(writer, "highestAvailable")
+	case .Require_Administrator: writer_text(writer, "requireAdministrator")
+	}
+	writer_text(writer, "\" uiAccess=\"false\"/>\n")
+	writer_text(writer, "      </requestedPrivileges>\n")
+	writer_text(writer, "    </security>\n")
+	writer_text(writer, "  </trustInfo>\n")
+	writer_text(writer, "  <compatibility xmlns=\"urn:schemas-microsoft-com:compatibility.v1\">\n")
+	writer_text(writer, "    <application>\n")
+	// Windows 10 and Windows 11 share this identifier.
+	writer_text(writer, "      <supportedOS Id=\"{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}\"/>\n")
+	writer_text(writer, "    </application>\n")
+	writer_text(writer, "  </compatibility>\n")
+	writer_text(writer, "  <application xmlns=\"urn:schemas-microsoft-com:asm.v3\">\n")
+	writer_text(writer, "    <windowsSettings>\n")
+	// `dpiAware` is for the systems before Windows 10 1607, which ignore `dpiAwareness`.
+	writer_text(writer, "      <dpiAware xmlns=\"http://schemas.microsoft.com/SMI/2005/WindowsSettings\">")
+	switch manifest.dpi_awareness {
+	case .Per_Monitor_V2, .Per_Monitor: writer_text(writer, "true/pm")
+	case .System:                       writer_text(writer, "true")
+	case .Unaware:                      writer_text(writer, "false")
+	}
+	writer_text(writer, "</dpiAware>\n")
+	writer_text(writer, "      <dpiAwareness xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">")
+	switch manifest.dpi_awareness {
+	case .Per_Monitor_V2: writer_text(writer, "PerMonitorV2")
+	case .Per_Monitor:    writer_text(writer, "PerMonitor")
+	case .System:         writer_text(writer, "System")
+	case .Unaware:        writer_text(writer, "Unaware")
+	}
+	writer_text(writer, "</dpiAwareness>\n")
+	if manifest.code_page == .Utf8 {
+		writer_text(writer, "      <activeCodePage xmlns=\"http://schemas.microsoft.com/SMI/2019/WindowsSettings\">UTF-8</activeCodePage>\n")
+	}
+	if manifest.path_length == .Long {
+		writer_text(writer, "      <longPathAware xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">true</longPathAware>\n")
+	}
+	writer_text(writer, "    </windowsSettings>\n")
+	writer_text(writer, "  </application>\n")
+	if manifest.common_controls_version_6 {
+		writer_text(writer, "  <dependency>\n")
+		writer_text(writer, "    <dependentAssembly>\n")
+		writer_text(writer, "      <assemblyIdentity type=\"win32\" name=\"Microsoft.Windows.Common-Controls\" version=\"6.0.0.0\" processorArchitecture=\"*\" publicKeyToken=\"6595b64144ccf1df\" language=\"*\"/>\n")
+		writer_text(writer, "    </dependentAssembly>\n")
+		writer_text(writer, "  </dependency>\n")
+	}
+	writer_text(writer, "</assembly>\n")
+}
+
+// The sizes of the resources of `identity`, or the error that names what the
+// writer cannot write: each item of the icon is checked before a byte is
+// written. The zero value gives a layout of zero sizes, which writes nothing.
+resources_layout :: proc "contextless" (identity: Program_Identity) -> (layout: Resource_Layout, error: Identity_Error) {
+	error.icon = -1
+	if identity_is_empty(identity) do return
+	for bytes, index in identity.icon {
+		problem, images := icon_item_check(bytes)
+		if problem != .None {
+			error.problem = problem
+			error.icon = index
+			return Resource_Layout{}, error
+		}
+		layout.image_count += images
+	}
+	if layout.image_count > 0xFFFF {
+		error.problem = .Too_Many_Icon_Images
+		return Resource_Layout{}, error
+	}
+	counter := Resource_Writer{}
+	version_write(&counter, identity)
+	layout.version_size = counter.at
+	if layout.version_size > 0xFFFF {
+		error.problem = .Version_Too_Long
+		return Resource_Layout{}, error
+	}
+	counter = Resource_Writer{}
+	manifest_write(&counter, identity)
+	layout.manifest_size = counter.at
+
+	type_count := 2
+	layout.resource_count = 2
+	// One table of ids for each type, of one id each, but the images.
+	tables_size := 2 * (RESOURCE_TABLE_SIZE + RESOURCE_TABLE_ENTRY_SIZE)
+	if layout.image_count > 0 {
+		type_count += 2
+		layout.resource_count += layout.image_count + 1
+		layout.group_size = 6 + 14 * layout.image_count
+		tables_size += RESOURCE_TABLE_SIZE + RESOURCE_TABLE_ENTRY_SIZE * layout.image_count
+		tables_size += RESOURCE_TABLE_SIZE + RESOURCE_TABLE_ENTRY_SIZE
+	}
+	// The root, the tables of ids, then one table of one language for each resource.
+	tables_size += RESOURCE_TABLE_SIZE + RESOURCE_TABLE_ENTRY_SIZE * type_count
+	tables_size += (RESOURCE_TABLE_SIZE + RESOURCE_TABLE_ENTRY_SIZE) * layout.resource_count
+	layout.entries_at = tables_size
+	layout.tree_size = tables_size + RESOURCE_DATA_ENTRY_SIZE * layout.resource_count
+
+	cursor := Icon_Cursor{}
+	for {
+		image, ok := icon_next(identity.icon, &cursor)
+		if !ok do break
+		layout.data_size += align_up(len(image.bytes), 8)
+	}
+	layout.data_size += align_up(layout.group_size, 8) + align_up(layout.version_size, 8) + align_up(layout.manifest_size, 8)
+	return
+}
+
+// Writes one data entry of the tree: the address and the size of the data.
+@(private)
+resource_data_entry_put :: proc "contextless" (tree: []u8, resource: int, layout: Resource_Layout, place: int, size: int) {
+	at := layout.entries_at + RESOURCE_DATA_ENTRY_SIZE * resource
+	put_u32(tree, at, place)
+	put_u32(tree, at + 4, size)
+	put_u32(tree, at + 8, 0)  // the code page of the data: none
+	put_u32(tree, at + 12, 0)
+}
+
+// Writes the resources of `identity` with its `layout` from `resources_layout`:
+// the tree into `tree` (`layout.tree_size` bytes) and the data into `data`
+// (`layout.data_size` bytes). Each data entry holds `data_place` plus the
+// offset of its data in `data`: the address of `data` in the image for an
+// executable, 0 for an object, whose relocations add the address of `data`.
+resources_write :: proc "contextless" (tree: []u8, data: []u8, identity: Program_Identity, layout: Resource_Layout, data_place: int) {
+	for index in 0 ..< len(tree) do tree[index] = 0
+	for index in 0 ..< len(data) do data[index] = 0
+	if layout.resource_count == 0 do return
+
+	// The types in ascending order, each with its count of ids.
+	types: [4]int
+	counts: [4]int
+	type_count := 0
+	if layout.image_count > 0 {
+		types[0] = RT_ICON
+		counts[0] = layout.image_count
+		types[1] = RT_GROUP_ICON
+		counts[1] = 1
+		type_count = 2
+	}
+	types[type_count] = RT_VERSION
+	counts[type_count] = 1
+	types[type_count + 1] = RT_MANIFEST
+	counts[type_count + 1] = 1
+	type_count += 2
+
+	// The root, then the tables of ids, then the tables of languages: the order
+	// of a walk by level, as `cvtres` writes it. Every name is an id.
+	put_u16(tree, 14, type_count)
+	table_at := RESOURCE_TABLE_SIZE + RESOURCE_TABLE_ENTRY_SIZE * type_count
+	languages_at := table_at
+	for index in 0 ..< type_count do languages_at += RESOURCE_TABLE_SIZE + RESOURCE_TABLE_ENTRY_SIZE * counts[index]
+	resource := 0
+	for type_index in 0 ..< type_count {
+		root_entry := RESOURCE_TABLE_SIZE + RESOURCE_TABLE_ENTRY_SIZE * type_index
+		put_u32(tree, root_entry, types[type_index])
+		put_u32(tree, root_entry + 4, RESOURCE_SUBDIRECTORY | table_at)
+		put_u16(tree, table_at + 14, counts[type_index])
+		for id_index in 0 ..< counts[type_index] {
+			entry := table_at + RESOURCE_TABLE_SIZE + RESOURCE_TABLE_ENTRY_SIZE * id_index
+			language := languages_at + (RESOURCE_TABLE_SIZE + RESOURCE_TABLE_ENTRY_SIZE) * resource
+			put_u32(tree, entry, id_index + 1)
+			put_u32(tree, entry + 4, RESOURCE_SUBDIRECTORY | language)
+			put_u16(tree, language + 14, 1)
+			put_u32(tree, language + RESOURCE_TABLE_SIZE, RESOURCE_LANGUAGE)
+			put_u32(tree, language + RESOURCE_TABLE_SIZE + 4, layout.entries_at + RESOURCE_DATA_ENTRY_SIZE * resource)
+			resource += 1
+		}
+		table_at += RESOURCE_TABLE_SIZE + RESOURCE_TABLE_ENTRY_SIZE * counts[type_index]
+	}
+
+	// The data, in the order of the tree, each on 8 bytes.
+	at := 0
+	resource = 0
+	cursor := Icon_Cursor{}
+	for {
+		image, ok := icon_next(identity.icon, &cursor)
+		if !ok do break
+		copy(data[at:at + len(image.bytes)], image.bytes)
+		resource_data_entry_put(tree, resource, layout, data_place + at, len(image.bytes))
+		at = align_up(at + len(image.bytes), 8)
+		resource += 1
+	}
+	if layout.image_count > 0 {
+		writer := Resource_Writer{bytes = data[at:at + layout.group_size]}
+		group_write(&writer, identity.icon, layout.image_count)
+		resource_data_entry_put(tree, resource, layout, data_place + at, layout.group_size)
+		at = align_up(at + layout.group_size, 8)
+		resource += 1
+	}
+	version := Resource_Writer{bytes = data[at:at + layout.version_size]}
+	version_write(&version, identity)
+	resource_data_entry_put(tree, resource, layout, data_place + at, layout.version_size)
+	at = align_up(at + layout.version_size, 8)
+	resource += 1
+	manifest := Resource_Writer{bytes = data[at:at + layout.manifest_size]}
+	manifest_write(&manifest, identity)
+	resource_data_entry_put(tree, resource, layout, data_place + at, layout.manifest_size)
+}

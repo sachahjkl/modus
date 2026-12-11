@@ -1,0 +1,147 @@
+#module collections
+
+#import "std:math"
+#import "std:memory"
+
+// Word-at-a-time dense bitset backed by an `Allocator`.
+// Zero-initialized value is valid, empty (0 bits), and lazily adopts `context.allocator` on resize.
+Bit_Array :: struct {
+	words:     []u64,
+	bit_count: int,
+	allocator: Allocator,
+}
+
+// Creates a zero-initialized `Bit_Array` holding bit_count bits backed by allocator.
+bit_array_make :: proc(bit_count: int = 0, allocator: Allocator = context.allocator, location := #caller_location) -> Bit_Array {
+	result := Bit_Array{allocator = allocator}
+	if bit_count > 0 {
+		_ = bit_array_resize(&result, bit_count, location)
+	}
+	return result
+}
+
+// Resizes bits to hold new_bit_count bits, zero-initializing any newly added bits
+// and clearing any truncated trailing bits.
+bit_array_resize :: proc(bits: ^Bit_Array, new_bit_count: int, location := #caller_location) -> memory.Allocator_Error {
+	if bits == nil || new_bit_count < 0 do return .Invalid_Argument
+	if bits.allocator.procedure == nil {
+		bits.allocator = context.allocator
+	}
+	if new_bit_count == bits.bit_count do return .None
+
+	if new_bit_count < bits.bit_count {
+		new_words := (new_bit_count + 63) / 64
+		remainder := new_bit_count & 63
+		if remainder != 0 && new_words > 0 {
+			bits.words[new_words - 1] &= (u64(1) << u64(remainder)) - 1
+		}
+		for word_index in new_words ..< len(bits.words) {
+			bits.words[word_index] = 0
+		}
+		bits.bit_count = new_bit_count
+		return .None
+	}
+
+	if new_bit_count > int(0x7FFF_FFFF_FFFF_FFFF) - 63 do return .Out_Of_Memory
+	needed_words := (new_bit_count + 63) / 64
+	if needed_words > len(bits.words) {
+		if bits.allocator.procedure == nil do return .Invalid_Argument
+		new_words, alloc_err := memory.make_slice(u64, needed_words, bits.allocator, location)
+		if alloc_err != .None do return alloc_err
+		for index in 0 ..< len(bits.words) {
+			new_words[index] = bits.words[index]
+		}
+		if len(bits.words) > 0 {
+			memory.free(bits.words, bits.allocator, location)
+		}
+		bits.words = new_words
+	}
+	bits.bit_count = new_bit_count
+	return .None
+}
+
+// Sets the bit at index to value (default true), returning false if index is out of range.
+bit_array_set :: proc "contextless" (bits: ^Bit_Array, index: int, value: bool = true) -> bool {
+	if bits == nil || index < 0 || index >= bits.bit_count do return false
+	mask := u64(1) << u64(index & 63)
+	if value {
+		bits.words[index >> 6] |= mask
+	} else {
+		bits.words[index >> 6] &~= mask
+	}
+	return true
+}
+
+// Clears the bit at index to false, returning false if index is out of range.
+bit_array_unset :: proc "contextless" (bits: ^Bit_Array, index: int) -> bool {
+	return bit_array_set(bits, index, false)
+}
+
+// Reports whether the bit at index is set (returns false if out of range).
+bit_array_get :: proc "contextless" (bits: ^Bit_Array, index: int) -> bool {
+	if bits == nil || index < 0 || index >= bits.bit_count do return false
+	return (bits.words[index >> 6] & (u64(1) << u64(index & 63))) != 0
+}
+
+// Clears all bits in bits back to 0 while keeping bit_count and backing words.
+bit_array_clear :: proc "contextless" (bits: ^Bit_Array) {
+	if bits == nil do return
+	for index in 0 ..< len(bits.words) {
+		bits.words[index] = 0
+	}
+}
+
+// Returns the number of addressable bits in bits.
+bit_array_len :: proc "contextless" (bits: ^Bit_Array) -> int {
+	if bits == nil do return 0
+	return bits.bit_count
+}
+
+// Returns the total number of set 1-bits in bits using word-level popcount.
+bit_array_count_ones :: proc "contextless" (bits: ^Bit_Array) -> int {
+	if bits == nil do return 0
+	total := 0
+	for word in bits.words {
+		total += int(math.population_count(word))
+	}
+	return total
+}
+
+// Finds the smallest set bit index >= start_index using word-level trailing-zero scans.
+bit_array_next_set_bit :: proc "contextless" (bits: ^Bit_Array, start_index: int) -> (bit_index: int, found: bool) {
+	if bits == nil || bits.bit_count <= 0 do return -1, false
+	start := start_index
+	if start < 0 do start = 0
+	if start >= bits.bit_count do return -1, false
+
+	word_index := start >> 6
+	bit_offset := u64(start & 63)
+	word := bits.words[word_index] & (~u64(0) << bit_offset)
+	if word != 0 {
+		candidate := (word_index << 6) + int(math.trailing_zeros(word))
+		if candidate < bits.bit_count do return candidate, true
+		return -1, false
+	}
+
+	word_index += 1
+	for word_index < len(bits.words) {
+		word = bits.words[word_index]
+		if word != 0 {
+			candidate := (word_index << 6) + int(math.trailing_zeros(word))
+			if candidate < bits.bit_count do return candidate, true
+			return -1, false
+		}
+		word_index += 1
+	}
+	return -1, false
+}
+
+// Releases the backing word slice of bits through its Allocator and resets it to empty.
+bit_array_destroy :: proc(bits: ^Bit_Array, location := #caller_location) {
+	if bits == nil do return
+	if len(bits.words) > 0 {
+		memory.free(bits.words, bits.allocator, location)
+	}
+	bits.words = nil
+	bits.bit_count = 0
+}

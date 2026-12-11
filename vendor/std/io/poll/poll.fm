@@ -1,0 +1,38 @@
+#module poll
+
+// Cross-platform non-blocking readiness poller.
+// Waits on file descriptors (Linux) or kernel wait handles (Windows) without heap allocation.
+
+// Readiness event bit positions for `Event_Flags`.
+Event_Flag :: enum u32 {
+	Readable = 0,
+	Writable = 1,
+	Error    = 2,
+	Hangup   = 3,
+}
+
+// Bit set of requested or observed readiness events.
+Event_Flags :: bit_set[Event_Flag; u32]
+
+// One descriptor or handle monitored by `poll_wait`.
+Poll_Entry :: struct {
+	handle:   uintptr,
+	events:   Event_Flags,
+	ready:    Event_Flags,
+	user_tag: u64,
+}
+
+// Error returned by `poll_wait`.
+Poll_Error :: enum {
+	None,
+	Invalid_Argument,
+	System_Error,
+	Unsupported,
+}
+
+// Waits up to `timeout_milliseconds` for any entry in `entries` to become ready.
+// A negative timeout waits indefinitely; zero performs a non-blocking poll.
+// Populates `entry.ready` for every entry and returns the count of ready entries.
+poll_wait :: proc(entries: []Poll_Entry, timeout_milliseconds: int) -> (int, Poll_Error) {
+	return platform_poll_wait(entries, timeout_milliseconds)
+}

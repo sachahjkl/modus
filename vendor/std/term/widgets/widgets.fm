@@ -1,0 +1,189 @@
+#module widgets
+
+// Widgets of the terminal as pure procedures: each turns its state, a
+// `Theme` and the `Capabilities` of the output into text that it writes to
+// an `io.Writer`. A widget never writes to the terminal itself, so a test
+// compares its text and a live region (`std:term`) draws it. Each widget
+// writes a block: lines separated by a newline, none after the last line.
+//
+// ```formula
+// #module example
+//
+// #import "std:strings"
+// #import "std:term/widgets"
+//
+// main :: proc() -> int {
+// 	buffer: [256]u8
+// 	builder := strings.builder_from_bytes(buffer[:])
+// 	pairs := [2]widgets.Key_Value{{"procedure", "main"}, {"line", "4"}}
+// 	assert(widgets.key_values(pairs[:], widgets.THEME, {}, strings.builder_to_writer(&builder)) == .None)
+// 	assert(strings.to_string(&builder) == "procedure  main\nline       4")
+// 	return 0
+// }
+// ```
+
+#import "std:temporal"
+#import "std:term/style"
+
+// The styles that the widgets use, by role.
+Theme :: struct {
+	accent:             style.Style, // spinners, the filled part of a bar
+	muted:              style.Style, // units, times, separators, the gutter and the connectors
+	strong:             style.Style, // headings and the message of a diagnostic
+	number:             style.Style, // counts and sizes
+	path:               style.Style, // places in files
+	success:            style.Style,
+	warning:            style.Style,
+	error:              style.Style,
+	help:               style.Style, // `help:` lines
+	flag:               style.Style, // the flags of a command line
+	track:              style.Style, // the empty part of a bar
+	removed_background: style.Style, // a changed word of a removed line of a diff, over the color of its line
+	added_background:   style.Style, // a changed word of an added line of a diff, over the color of its line
+}
+
+// The default theme: the colors of Tokyo Night on a dark background and of Tokyo Night Day on a light one.
+THEME :: Theme{
+	accent             = {foreground = {dark = 0xBB9AF7, light = 0x9854F1, defined = true}},
+	muted              = {foreground = {dark = 0x6B7089, light = 0x848CB5, defined = true}},
+	strong             = {attributes = {.Bold}},
+	number             = {foreground = {dark = 0xFF9E64, light = 0xB15C00, defined = true}},
+	path               = {foreground = {dark = 0x7AA2F7, light = 0x2E7DE9, defined = true}},
+	success            = {foreground = {dark = 0x9ECE6A, light = 0x587539, defined = true}, attributes = {.Bold}},
+	warning            = {foreground = {dark = 0xE0AF68, light = 0x8C6C3E, defined = true}, attributes = {.Bold}},
+	error              = {foreground = {dark = 0xF7768E, light = 0xF52A65, defined = true}, attributes = {.Bold}},
+	help               = {foreground = {dark = 0x73DACA, light = 0x118C74, defined = true}},
+	flag               = {foreground = {dark = 0x7DCFFF, light = 0x007197, defined = true}},
+	track              = {foreground = {dark = 0x2F3349, light = 0xD0D5E3, defined = true}},
+	removed_background = {background = {dark = 0x5C2632, light = 0xF6CCD4, defined = true}},
+	added_background   = {background = {dark = 0x2E4A2B, light = 0xD2E8C8, defined = true}},
+}
+
+// The separator between the parts of a status line.
+SEPARATOR :: "  ·  "
+
+// ============================================================================
+// Numbers as people read them
+// ============================================================================
+
+@(private)
+Text_Buffer :: struct {
+	bytes:  []u8,
+	length: int,
+}
+
+@(private)
+text_add :: proc "contextless" (text: ^Text_Buffer, piece: string) {
+	for index in 0 ..< len(piece) {
+		if text.length >= len(text.bytes) do return
+		text.bytes[text.length] = piece[index]
+		text.length += 1
+	}
+}
+
+@(private)
+text_add_unsigned :: proc "contextless" (text: ^Text_Buffer, value: u64, minimum_digits: int = 1) {
+	digits: [24]u8
+	count := 0
+	remaining := value
+	for remaining > 0 || count < minimum_digits {
+		digits[count] = u8('0' + remaining % 10)
+		count += 1
+		remaining /= 10
+		if count == len(digits) do break
+	}
+	for count > 0 {
+		count -= 1
+		text_add(text, string(digits[count:count + 1]))
+	}
+}
+
+@(private)
+text_string :: proc "contextless" (text: ^Text_Buffer) -> string {
+	return string(text.bytes[:text.length])
+}
+
+// Writes value with a comma between groups of three digits ("1,604") into buffer and returns that text.
+format_count :: proc "contextless" (buffer: []u8, value: i64) -> string {
+	text := Text_Buffer{bytes = buffer}
+	magnitude := u64(value)
+	if value < 0 {
+		text_add(&text, "-")
+		magnitude = u64(-value)
+	}
+	digits: [24]u8
+	count := 0
+	for {
+		digits[count] = u8('0' + magnitude % 10)
+		count += 1
+		magnitude /= 10
+		if magnitude == 0 do break
+	}
+	for count > 0 {
+		count -= 1
+		text_add(&text, string(digits[count:count + 1]))
+		if count > 0 && count % 3 == 0 do text_add(&text, ",")
+	}
+	return text_string(&text)
+}
+
+// Writes tenths as a number with one decimal ("14.2"), the decimal dropped when it is 0 and drop_zero is set.
+@(private)
+text_add_tenths :: proc "contextless" (text: ^Text_Buffer, tenths: u64, drop_zero: bool) {
+	text_add_unsigned(text, tenths / 10)
+	if drop_zero && tenths % 10 == 0 do return
+	text_add(text, ".")
+	text_add_unsigned(text, tenths % 10)
+}
+
+// Writes a size in bytes with a binary unit ("512 B", "14.2 MiB") into buffer and returns that text.
+format_size :: proc "contextless" (buffer: []u8, bytes: i64) -> string {
+	text := Text_Buffer{bytes = buffer}
+	value := u64(bytes) if bytes > 0 else 0
+	units := [4]string{"KiB", "MiB", "GiB", "TiB"}
+	if value < 1024 {
+		text_add_unsigned(&text, value)
+		text_add(&text, " B")
+		return text_string(&text)
+	}
+	scale := u64(1024)
+	unit := 0
+	for unit + 1 < len(units) && value >= scale * 1024 {
+		scale *= 1024
+		unit += 1
+	}
+	text_add_tenths(&text, (value * 10 + scale / 2) / scale, false)
+	text_add(&text, " ")
+	text_add(&text, units[unit])
+	return text_string(&text)
+}
+
+// Writes a duration as people read it into buffer and returns that text:
+// "58 ms" below a second, "2.4 s" or "6 s" below a minute, "1:05" below an
+// hour, then "1:02:03".
+format_duration :: proc "contextless" (buffer: []u8, duration: temporal.Duration) -> string {
+	text := Text_Buffer{bytes = buffer}
+	nanoseconds := i64(duration)
+	if nanoseconds < 0 do nanoseconds = 0
+	if nanoseconds < 1_000_000_000 {
+		text_add_unsigned(&text, u64(nanoseconds / 1_000_000))
+		text_add(&text, " ms")
+		return text_string(&text)
+	}
+	if nanoseconds < 59_950_000_000 {
+		text_add_tenths(&text, u64((nanoseconds + 50_000_000) / 100_000_000), true)
+		text_add(&text, " s")
+		return text_string(&text)
+	}
+	seconds := u64((nanoseconds + 500_000_000) / 1_000_000_000)
+	if seconds >= 3600 {
+		text_add_unsigned(&text, seconds / 3600)
+		text_add(&text, ":")
+		text_add_unsigned(&text, (seconds / 60) % 60, 2)
+	} else {
+		text_add_unsigned(&text, seconds / 60)
+	}
+	text_add(&text, ":")
+	text_add_unsigned(&text, seconds % 60, 2)
+	return text_string(&text)
+}

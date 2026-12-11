@@ -1,0 +1,517 @@
+#module ed25519
+
+// Freestanding RFC 8032 Ed25519 digital signatures over twisted Edwards
+// Curve25519 with zero heap allocation, zero OS imports, strict canonical
+// point and scalar validation, and `#secure` secret zeroing.
+//
+// ```formula
+// #module example
+//
+// #import "std:crypto/ed25519"
+//
+// main :: proc() -> int {
+// 	seed := ed25519.Seed{0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60, 0xba, 0x84, 0x4a, 0xf4, 0x92, 0xec, 0x2c, 0xc4, 0x44, 0x49, 0xc5, 0x69, 0x7b, 0x32, 0x69, 0x19, 0x70, 0x3b, 0xac, 0x03, 0x1c, 0xae, 0x7f, 0x60}
+// 	pub := ed25519.public_key(seed)
+// 	msg := transmute([]u8)string("hello ed25519")
+// 	sig := ed25519.sign(seed, msg)
+// 	assert(ed25519.verify(pub, msg, sig))
+// 	return 0
+// }
+// ```
+
+#import "std:bytes"
+#import "std:crypto"
+#import "std:crypto/sha512"
+
+// Seed size in bytes for Ed25519 private keys.
+SEED_SIZE :: 32
+
+// Public key size in bytes for Ed25519.
+PUBLIC_KEY_SIZE :: 32
+
+// Signature size in bytes for Ed25519.
+SIGNATURE_SIZE :: 64
+
+// 32-byte Ed25519 secret seed.
+Seed :: [32]u8
+
+// 32-byte compressed Ed25519 public key.
+Public_Key :: [32]u8
+
+// 64-byte Ed25519 signature (R || S).
+Signature :: [64]u8
+
+// Ed25519 private signing key storing its 32-byte seed and derived 32-byte public key.
+Private_Key :: struct {
+	seed:       Seed,
+	public_key: Public_Key,
+}
+
+@(private)
+Fe25519 :: crypto.Fe25519
+
+// Curve constant d = -121665 / 121666 mod (2^255 - 19).
+@(private)
+CURVE_D :: Fe25519{
+	0x34DCA135978A3, 0x1A8283B156EBD, 0x5E7A26001C029, 0x739C663A03CBB, 0x52036CEE2B6FF,
+}
+
+// Curve constant 2*d mod (2^255 - 19).
+@(private)
+CURVE_2D :: Fe25519{
+	0x69B9426B2F159, 0x35050762ADD7A, 0x3CF44C0038052, 0x6738CC7407977, 0x2406D9DC56DFF,
+}
+
+// Principal square root of -1 mod (2^255 - 19): 2^((p - 1) / 4).
+@(private)
+CURVE_SQRT_M1 :: Fe25519{
+	0x61B274A0EA0B0, 0x0D5A5FC8F189D, 0x7EF5E9CBD0C60, 0x78595A6804C9E, 0x2B8324804FC1D,
+}
+
+// Basepoint B = (Bx, By, 1, Bx*By) in extended twisted Edwards coordinates.
+@(private)
+BASE_X :: Fe25519{
+	0x62D608F25D51A, 0x412A4B4F6592A, 0x75B7171A4B31D, 0x1FF60527118FE, 0x216936D3CD6E5,
+}
+@(private)
+BASE_Y :: Fe25519{
+	0x6666666666658, 0x4CCCCCCCCCCCC, 0x1999999999999, 0x3333333333333, 0x6666666666666,
+}
+@(private)
+BASE_T :: Fe25519{
+	0x68AB3A5B7DDA3, 0x00EEA2A5EADBB, 0x2AF8DF483C27E, 0x332B375274732, 0x67875F0FD78B7,
+}
+
+// Subgroup order L = 2^252 + 27742317777372353535851937790883648493 in 4 little-endian u64 words.
+@(private)
+ORDER_L0 :: u64(0x5812631A5CF5D3ED)
+@(private)
+ORDER_L1 :: u64(0x14DEF9DEA2F79CD6)
+@(private)
+ORDER_L2 :: u64(0x0000000000000000)
+@(private)
+ORDER_L3 :: u64(0x1000000000000000)
+
+@(private)
+Point :: struct {
+	x: Fe25519,
+	y: Fe25519,
+	z: Fe25519,
+	t: Fe25519,
+}
+
+
+@(private)
+point_identity :: proc "contextless" () -> Point {
+	return Point{
+		x = crypto.fe25519_zero(),
+		y = crypto.fe25519_one(),
+		z = crypto.fe25519_one(),
+		t = crypto.fe25519_zero(),
+	}
+}
+
+@(private)
+point_base :: proc "contextless" () -> Point {
+	return Point{
+		x = BASE_X,
+		y = BASE_Y,
+		z = crypto.fe25519_one(),
+		t = BASE_T,
+	}
+}
+
+@(private)
+point_cswap :: proc "contextless" (left: ^Point, right: ^Point, swap: u64) {
+	crypto.fe25519_cswap(&left.x, &right.x, swap)
+	crypto.fe25519_cswap(&left.y, &right.y, swap)
+	crypto.fe25519_cswap(&left.z, &right.z, swap)
+	crypto.fe25519_cswap(&left.t, &right.t, swap)
+}
+
+@(private)
+point_add :: proc "contextless" (p: Point, q: Point) -> Point {
+	// Complete extended twisted Edwards addition (RFC 8032 Section 5.1.4).
+	a := crypto.fe25519_mul(crypto.fe25519_sub(p.y, p.x), crypto.fe25519_sub(q.y, q.x))
+	b := crypto.fe25519_mul(crypto.fe25519_add(p.y, p.x), crypto.fe25519_add(q.y, q.x))
+	c := crypto.fe25519_mul(crypto.fe25519_mul(p.t, CURVE_2D), q.t)
+	d := crypto.fe25519_mul(crypto.fe25519_add(p.z, p.z), q.z)
+	e := crypto.fe25519_sub(b, a)
+	f := crypto.fe25519_sub(d, c)
+	g := crypto.fe25519_add(d, c)
+	h := crypto.fe25519_add(b, a)
+	return Point{
+		x = crypto.fe25519_mul(e, f),
+		y = crypto.fe25519_mul(g, h),
+		z = crypto.fe25519_mul(f, g),
+		t = crypto.fe25519_mul(e, h),
+	}
+}
+
+@(private)
+point_double :: proc "contextless" (p: Point) -> Point {
+	// Extended twisted Edwards doubling (RFC 8032 Section 5.1.4).
+	a := crypto.fe25519_sq(p.x)
+	b := crypto.fe25519_sq(p.y)
+	c := crypto.fe25519_sq(p.z)
+	c = crypto.fe25519_add(c, c)
+	h := crypto.fe25519_add(a, b)
+	xy := crypto.fe25519_add(p.x, p.y)
+	e := crypto.fe25519_sub(h, crypto.fe25519_sq(xy))
+	g := crypto.fe25519_sub(a, b)
+	f := crypto.fe25519_add(c, g)
+	return Point{
+		x = crypto.fe25519_mul(e, f),
+		y = crypto.fe25519_mul(g, h),
+		z = crypto.fe25519_mul(f, g),
+		t = crypto.fe25519_mul(e, h),
+	}
+}
+
+@(private)
+scalar_mult :: proc "contextless" (point: Point, scalar: [32]u8) -> Point {
+	// Constant-time double-and-add (Montgomery ladder on Edwards curve).
+	r0 := point_identity()
+	r1 := point
+	for bit_index := 255; bit_index >= 0; bit_index -= 1 {
+		bit := u64((scalar[bit_index >> 3] >> u8(bit_index & 7)) & 1)
+		point_cswap(&r0, &r1, bit)
+		r1 = point_add(r0, r1)
+		r0 = point_double(r0)
+		point_cswap(&r0, &r1, bit)
+	}
+	return r0
+}
+
+@(private)
+point_encode :: proc "contextless" (point: Point) -> [32]u8 {
+	z_inv := crypto.fe25519_invert(point.z)
+	x := crypto.fe25519_mul(point.x, z_inv)
+	y := crypto.fe25519_mul(point.y, z_inv)
+	x_bytes := crypto.fe25519_to_bytes(x)
+	y_bytes := crypto.fe25519_to_bytes(y)
+	y_bytes[31] |= (x_bytes[0] & 1) << 7
+	return y_bytes
+}
+
+@(private)
+point_decode :: proc "contextless" (encoded: [32]u8) -> (point: Point, ok: bool) {
+	// Reject non-canonical y >= p per RFC 8032 Section 5.1.3.
+	sign_bit := (encoded[31] >> 7) & 1
+	y_raw := encoded
+	y_raw[31] &= 0x7F
+
+	y := crypto.fe25519_from_bytes(y_raw)
+	y_canonical := crypto.fe25519_to_bytes(y)
+	if !crypto.constant_time_equal(y_raw[:], y_canonical[:]) do return {}, false
+
+	// x^2 = u / v where u = y^2 - 1, v = d*y^2 + 1.
+	y2 := crypto.fe25519_sq(y)
+	u := crypto.fe25519_sub(y2, crypto.fe25519_one())
+	v := crypto.fe25519_add(crypto.fe25519_mul(CURVE_D, y2), crypto.fe25519_one())
+
+	// Candidate root: x = u * v^3 * (u * v^7)^((p - 5) / 8)
+	v3 := crypto.fe25519_mul(crypto.fe25519_sq(v), v)
+	v7 := crypto.fe25519_mul(crypto.fe25519_sq(v3), v)
+	uv3 := crypto.fe25519_mul(u, v3)
+	uv7 := crypto.fe25519_mul(u, v7)
+	x := crypto.fe25519_mul(uv3, crypto.fe25519_pow_2_252_3(uv7))
+
+	// Check v * x^2 == u or v * x^2 == -u.
+	vx2 := crypto.fe25519_mul(v, crypto.fe25519_sq(x))
+	if !crypto.fe25519_equal(vx2, u) {
+		if !crypto.fe25519_equal(vx2, crypto.fe25519_neg(u)) do return {}, false
+		x = crypto.fe25519_mul(x, CURVE_SQRT_M1)
+	}
+
+	x_bytes := crypto.fe25519_to_bytes(x)
+	is_zero := true
+	for index in 0 ..< 32 {
+		if x_bytes[index] != 0 {
+			is_zero = false
+			break
+		}
+	}
+	if is_zero && sign_bit == 1 do return {}, false
+	if (x_bytes[0] & 1) != sign_bit {
+		x = crypto.fe25519_neg(x)
+	}
+
+	return Point{
+		x = x,
+		y = y,
+		z = crypto.fe25519_one(),
+		t = crypto.fe25519_mul(x, y),
+	}, true
+}
+
+@(private)
+scalar_is_canonical :: proc "contextless" (scalar: [32]u8) -> bool {
+	// Strict check: scalar < L.
+	w0 := bytes.unchecked_get_u64_le(scalar[0:])
+	w1 := bytes.unchecked_get_u64_le(scalar[8:])
+	w2 := bytes.unchecked_get_u64_le(scalar[16:])
+	w3 := bytes.unchecked_get_u64_le(scalar[24:])
+	if w3 != ORDER_L3 do return w3 < ORDER_L3
+	if w2 != ORDER_L2 do return w2 < ORDER_L2
+	if w1 != ORDER_L1 do return w1 < ORDER_L1
+	return w0 < ORDER_L0
+}
+
+@(private)
+reduce_words_mod_l :: proc "contextless" (words: [8]u64) -> [32]u8 {
+	// Constant-time 512-bit modular reduction modulo L using 5x64-bit remainder.
+	rem: [5]u64
+	l := [5]u64{ORDER_L0, ORDER_L1, ORDER_L2, ORDER_L3, 0}
+
+	for bit_index := 511; bit_index >= 0; bit_index -= 1 {
+		in_bit := (words[bit_index >> 6] >> u64(bit_index & 63)) & 1
+		rem[4] = (rem[4] << 1) | (rem[3] >> 63)
+		rem[3] = (rem[3] << 1) | (rem[2] >> 63)
+		rem[2] = (rem[2] << 1) | (rem[1] >> 63)
+		rem[1] = (rem[1] << 1) | (rem[0] >> 63)
+		rem[0] = (rem[0] << 1) | in_bit
+
+		// Compute diff = rem - L with borrow.
+		diff: [5]u64
+		borrow: u64 = 0
+		for index in 0 ..< 5 {
+			sub1 := rem[index] - l[index]
+			b1 := u64(0)
+			if rem[index] < l[index] do b1 = 1
+			sub2 := sub1 - borrow
+			b2 := u64(0)
+			if sub1 < borrow do b2 = 1
+			diff[index] = sub2
+			borrow = b1 | b2
+		}
+
+		// If borrow == 0 (rem >= L), select diff; else keep rem.
+		keep_diff := u64(0) - (1 - borrow)
+		keep_rem := ~keep_diff
+		for index in 0 ..< 5 {
+			rem[index] = (rem[index] & keep_rem) | (diff[index] & keep_diff)
+		}
+	}
+
+	out: [32]u8
+	bytes.unchecked_put_u64_le(out[0:], rem[0])
+	bytes.unchecked_put_u64_le(out[8:], rem[1])
+	bytes.unchecked_put_u64_le(out[16:], rem[2])
+	bytes.unchecked_put_u64_le(out[24:], rem[3])
+	return out
+}
+
+@(private)
+scalar_reduce_64 :: proc "contextless" (wide: [64]u8) -> [32]u8 {
+	words: [8]u64
+	for index in 0 ..< 8 {
+		words[index] = bytes.unchecked_get_u64_le(wide[index * 8:])
+	}
+	return reduce_words_mod_l(words)
+}
+
+@(private)
+scalar_muladd :: proc "contextless" (a_bytes: [32]u8, b_bytes: [32]u8, c_bytes: [32]u8) -> [32]u8 {
+	// Computes (a * b + c) mod L where a, b, c are 256-bit little-endian scalars.
+	a: [4]u64
+	b: [4]u64
+	c: [4]u64
+	for index in 0 ..< 4 {
+		a[index] = bytes.unchecked_get_u64_le(a_bytes[index * 8:])
+		b[index] = bytes.unchecked_get_u64_le(b_bytes[index * 8:])
+		c[index] = bytes.unchecked_get_u64_le(c_bytes[index * 8:])
+	}
+
+	acc: [8]u64
+	for index in 0 ..< 4 {
+		acc[index] = c[index]
+	}
+
+	for i in 0 ..< 4 {
+		carry: u128 = 0
+		for j in 0 ..< 4 {
+			prod := u128(a[i]) * u128(b[j]) + u128(acc[i + j]) + carry
+			acc[i + j] = u64(prod)
+			carry = prod >> 64
+		}
+		k := i + 4
+		for carry != 0 && k < 8 {
+			sum := u128(acc[k]) + carry
+			acc[k] = u64(sum)
+			carry = sum >> 64
+			k += 1
+		}
+	}
+
+	defer {
+		#secure a = {}
+		#secure b = {}
+		#secure c = {}
+		#secure acc = {}
+	}
+	return reduce_words_mod_l(acc)
+}
+
+// Derives the 32-byte RFC 8032 Ed25519 public key from a 32-byte secret `seed`.
+public_key :: proc "contextless" (seed: Seed) -> Public_Key {
+	digest := sha512.hash(seed[:])
+	scalar: [32]u8
+	defer {
+		#secure digest = {}
+		#secure scalar = {}
+	}
+	for index in 0 ..< 32 {
+		scalar[index] = digest[index]
+	}
+	scalar[0] &= 248
+	scalar[31] &= 127
+	scalar[31] |= 64
+	point := scalar_mult(point_base(), scalar)
+	return point_encode(point)
+}
+
+// Signs `message` with a 32-byte Ed25519 secret `seed` per RFC 8032 Section 5.1.6.
+sign :: proc "contextless" (seed: Seed, message: []u8) -> Signature {
+	digest := sha512.hash(seed[:])
+	secret_scalar: [32]u8
+	prefix: [32]u8
+	defer {
+		#secure digest = {}
+		#secure secret_scalar = {}
+		#secure prefix = {}
+	}
+	for index in 0 ..< 32 {
+		secret_scalar[index] = digest[index]
+		prefix[index] = digest[32 + index]
+	}
+	secret_scalar[0] &= 248
+	secret_scalar[31] &= 127
+	secret_scalar[31] |= 64
+
+	derived_pub := point_encode(scalar_mult(point_base(), secret_scalar))
+
+	// r = SHA-512(prefix || message) mod L
+	r_hasher := sha512.init()
+	sha512.update(&r_hasher, prefix[:])
+	sha512.update(&r_hasher, message)
+	r_digest := sha512.final(&r_hasher)
+	r_scalar := scalar_reduce_64(r_digest)
+	defer {
+		#secure r_digest = {}
+		#secure r_scalar = {}
+	}
+
+	r_encoded := point_encode(scalar_mult(point_base(), r_scalar))
+
+	// k = SHA-512(R || A || message) mod L
+	k_hasher := sha512.init()
+	sha512.update(&k_hasher, r_encoded[:])
+	sha512.update(&k_hasher, derived_pub[:])
+	sha512.update(&k_hasher, message)
+	k_digest := sha512.final(&k_hasher)
+	k_scalar := scalar_reduce_64(k_digest)
+
+	// S = (r + k * a) mod L
+	s_scalar := scalar_muladd(k_scalar, secret_scalar, r_scalar)
+
+	signature: Signature
+	for index in 0 ..< 32 {
+		signature[index] = r_encoded[index]
+		signature[32 + index] = s_scalar[index]
+	}
+	return signature
+}
+
+// Verifies an RFC 8032 Ed25519 `signature` over `message` under `pub`.
+// Strictly rejects non-canonical point encodings and malleable scalars S >= L.
+@(require_results)
+verify :: proc "contextless" (
+	pub:       Public_Key,
+	message:   []u8,
+	signature: Signature,
+) -> bool {
+	r_bytes: [32]u8
+	s_bytes: [32]u8
+	for index in 0 ..< 32 {
+		r_bytes[index] = signature[index]
+		s_bytes[index] = signature[32 + index]
+	}
+	if !scalar_is_canonical(s_bytes) do return false
+
+	point_a, a_ok := point_decode(pub)
+	if !a_ok do return false
+	point_r, r_ok := point_decode(r_bytes)
+	if !r_ok do return false
+
+	// k = SHA-512(R || A || message) mod L
+	k_hasher := sha512.init()
+	sha512.update(&k_hasher, r_bytes[:])
+	sha512.update(&k_hasher, pub[:])
+	sha512.update(&k_hasher, message)
+	k_digest := sha512.final(&k_hasher)
+	k_scalar := scalar_reduce_64(k_digest)
+
+	left := scalar_mult(point_base(), s_bytes)
+	right := point_add(point_r, scalar_mult(point_a, k_scalar))
+
+	// Check [S]B == R + [k]A via projective equality (X1*Z2 == X2*Z1 && Y1*Z2 == Y2*Z1).
+	x_equal := crypto.fe25519_equal(crypto.fe25519_mul(left.x, right.z), crypto.fe25519_mul(right.x, left.z))
+	y_equal := crypto.fe25519_equal(crypto.fe25519_mul(left.y, right.z), crypto.fe25519_mul(right.y, left.z))
+	return x_equal && y_equal
+}
+
+// Initializes key from a 32-byte Ed25519 secret seed slice, deriving its public key.
+private_key_set_bytes :: proc "contextless" (key: ^Private_Key, seed_bytes: []u8) -> bool {
+	if key == nil || len(seed_bytes) != SEED_SIZE do return false
+	for index in 0 ..< SEED_SIZE {
+		key.seed[index] = seed_bytes[index]
+	}
+	key.public_key = public_key(key.seed)
+	return true
+}
+
+// Securely wipes all secret key material stored in key.
+private_key_clear :: proc "contextless" (key: ^Private_Key) {
+	if key == nil do return
+	#secure key^ = {}
+}
+
+// Copies the 32-byte Ed25519 public key derived from key into destination.
+private_key_public_bytes :: proc "contextless" (key: ^Private_Key, destination: []u8) -> bool {
+	if key == nil || len(destination) < PUBLIC_KEY_SIZE do return false
+	for index in 0 ..< PUBLIC_KEY_SIZE {
+		destination[index] = key.public_key[index]
+	}
+	return true
+}
+
+// Loads a 32-byte Ed25519 public key from public_bytes into key.
+public_key_set_bytes :: proc "contextless" (key: ^Public_Key, public_bytes: []u8) -> bool {
+	if key == nil || len(public_bytes) != PUBLIC_KEY_SIZE do return false
+	for index in 0 ..< PUBLIC_KEY_SIZE {
+		key^[index] = public_bytes[index]
+	}
+	return true
+}
+
+// Signs message using key and writes the 64-byte signature into signature_out.
+sign_bytes :: proc "contextless" (key: ^Private_Key, message: []u8, signature_out: []u8) -> bool {
+	if key == nil || len(signature_out) < SIGNATURE_SIZE do return false
+	signature := sign(key.seed, message)
+	for index in 0 ..< SIGNATURE_SIZE {
+		signature_out[index] = signature[index]
+	}
+	return true
+}
+
+// Verifies a 64-byte Ed25519 signature slice over message under pub.
+@(require_results)
+verify_bytes :: proc "contextless" (pub: ^Public_Key, message: []u8, signature_bytes: []u8) -> bool {
+	if pub == nil || len(signature_bytes) != SIGNATURE_SIZE do return false
+	signature: Signature
+	for index in 0 ..< SIGNATURE_SIZE {
+		signature[index] = signature_bytes[index]
+	}
+	return verify(pub^, message, signature)
+}

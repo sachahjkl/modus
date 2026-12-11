@@ -1,0 +1,882 @@
+#module json
+
+#import "std:collections"
+#import "std:io"
+#import "std:memory"
+#import "std:slice"
+#import "std:strings"
+
+// JSON null sentinel stored inside `Value`.
+Null :: struct {}
+
+// JSON integer scalar alias matching the integer variant of `Value`.
+Integer :: i64
+
+// JSON floating-point scalar alias matching the floating-point variant of `Value`.
+Float :: f64
+
+// JSON boolean scalar alias matching the boolean variant of `Value`.
+Boolean :: bool
+
+// JSON string scalar alias matching the string variant of `Value`.
+String :: string
+
+// Allocator-backed JSON array backed by `collections.Array(Value)`.
+Array :: struct {
+	items: collections.Array(Value),
+}
+
+// Allocator-backed JSON object backed by `collections.Map(string, Value)`.
+// Zero-initialized value is valid and lazily allocates its backing map via `context.allocator`.
+Object :: struct {
+	members:   ^collections.Map(string, Value),
+	allocator: Allocator,
+}
+
+// Allocator-backed JSON DOM value returned by `parse` and released by `destroy`.
+Value :: union {
+	Null,
+	i64,
+	f64,
+	bool,
+	string,
+	Array,
+	Object,
+}
+
+// Single step in a JSON path traversal: an object member key (`string`) or an array index (`int`).
+Path_Step :: union {
+	string,
+	int,
+}
+
+// ============================================================================
+// DOM Container Construction and Mutation
+// ============================================================================
+
+// Creates an empty JSON `Array` backed by allocator, optionally reserving capacity elements.
+array_make :: proc(capacity: int = 0, allocator: Allocator = context.allocator, location := #caller_location) -> Array {
+	return Array{items = collections.array_make(Value, capacity, allocator, location)}
+}
+
+@(private)
+object_ensure_members :: proc(object: ^Object, location: Source_Place) -> memory.Allocator_Error {
+	if object == nil do return .Invalid_Argument
+	if object.allocator.procedure == nil {
+		object.allocator = context.allocator
+		if object.allocator.procedure == nil do return .Invalid_Argument
+	}
+	if object.members != nil do return .None
+	table, alloc_err := memory.new(collections.Map(string, Value), object.allocator, location)
+	if alloc_err != .None do return alloc_err
+	table^ = collections.map_make(string, Value, 0, object.allocator, location)
+	object.members = table
+	return .None
+}
+
+// Creates an empty JSON `Object` backed by allocator, optionally reserving capacity members.
+object_make :: proc(capacity: int = 0, allocator: Allocator = context.allocator, location := #caller_location) -> Object {
+	result := Object{allocator = allocator}
+	if capacity > 0 {
+		if object_ensure_members(&result, location) == .None {
+			_ = collections.map_reserve(result.members, capacity, location)
+		}
+	}
+	return result
+}
+
+// Returns a slice view over the live elements of a JSON `Array`.
+array_slice :: proc "contextless" (array: ^Array) -> []Value {
+	if array == nil do return nil
+	return collections.array_to_slice(&array.items)
+}
+
+// Returns the number of live elements in a JSON `Array`.
+array_len :: proc "contextless" (array: ^Array) -> int {
+	if array == nil do return 0
+	return collections.array_len(&array.items)
+}
+
+// Appends element to a JSON `Array`, growing its backing buffer through its allocator.
+// Ownership of element transfers to array.
+array_append :: proc(array: ^Array, element: Value, location := #caller_location) -> memory.Allocator_Error {
+	if array == nil do return .Invalid_Argument
+	return collections.array_append(&array.items, element, location)
+}
+
+// Returns the backing bucket entries of a JSON `Object` (filter by `entry.state == .Occupied`).
+object_entries :: proc "contextless" (object: ^Object) -> []collections.Map_Entry(string, Value) {
+	if object == nil || object.members == nil do return nil
+	return object.members.entries
+}
+
+// Returns the number of members stored in a JSON `Object`.
+object_len :: proc "contextless" (object: ^Object) -> int {
+	if object == nil || object.members == nil do return 0
+	return collections.map_len(object.members)
+}
+
+// Looks up key in a JSON `Object`, returning its `Value` and whether it was found.
+object_get :: proc(object: ^Object, key: string) -> (value: Value, found: bool) {
+	if object == nil || object.members == nil do return nil, false
+	return collections.map_get(object.members, key)
+}
+
+// Looks up key in a JSON `Object`, returning a mutable pointer to its `Value` slot or nil when absent.
+object_get_ptr :: proc(object: ^Object, key: string) -> ^Value {
+	if object == nil || object.members == nil do return nil
+	return collections.get_ptr(object.members, key)
+}
+
+// Reports whether key exists in a JSON `Object`.
+object_has :: proc(object: ^Object, key: string) -> bool {
+	if object == nil || object.members == nil do return false
+	return collections.map_has(object.members, key)
+}
+
+// Inserts or updates key with value in a JSON `Object`.
+// Clones key into object's allocator when inserting a new entry, and destroys any replaced value.
+// Ownership of value transfers to object.
+object_set :: proc(object: ^Object, key: string, value: Value, location := #caller_location) -> memory.Allocator_Error {
+	if ensure_err := object_ensure_members(object, location); ensure_err != .None do return ensure_err
+	if existing := collections.get_ptr(object.members, key); existing != nil {
+		destroy(existing, object.allocator, location)
+		existing^ = value
+		return .None
+	}
+	owned_key, clone_err := strings.clone(key, object.allocator, location)
+	if clone_err != .None do return clone_err
+	set_err := collections.map_set(object.members, owned_key, value, location)
+	if set_err != .None {
+		memory.free_string(owned_key, object.allocator, location)
+		return set_err
+	}
+	return .None
+}
+
+// Internal variant used by the parser when owned_key is already allocated with object.allocator.
+@(private)
+object_set_owned_key :: proc(object: ^Object, owned_key: string, value: Value, location: Source_Place) -> memory.Allocator_Error {
+	if ensure_err := object_ensure_members(object, location); ensure_err != .None do return ensure_err
+	if existing := collections.get_ptr(object.members, owned_key); existing != nil {
+		destroy(existing, object.allocator, location)
+		existing^ = value
+		memory.free_string(owned_key, object.allocator, location)
+		return .None
+	}
+	return collections.map_set(object.members, owned_key, value, location)
+}
+
+// Removes key from a JSON `Object`, releasing its owned key and destroying its removed value.
+// Returns true if key existed and was removed.
+object_delete :: proc(object: ^Object, key: string, location := #caller_location) -> bool {
+	if object == nil || object.members == nil do return false
+	removed_key, removed_value, found := collections.remove_kv(object.members, key)
+	if !found do return false
+	alloc := object.allocator
+	if alloc.procedure == nil do alloc = object.members.allocator
+	if alloc.procedure == nil do alloc = context.allocator
+	memory.free_string(removed_key, alloc, location)
+	destroy(&removed_value, alloc, location)
+	return true
+}
+
+// ============================================================================
+// DOM Parsing, Destruction, and Cloning
+// ============================================================================
+
+@(private)
+dom_decode_string :: proc(raw_text: string, has_escapes: bool, keep_unpaired_surrogates: bool, allocator: Allocator, location: Source_Place) -> (decoded: string, ok: bool) {
+	if !has_escapes {
+		cloned, clone_err := strings.clone(raw_text, allocator, location)
+		return cloned, clone_err == .None
+	}
+	return unescape_string(raw_text, keep_unpaired_surrogates, allocator, location)
+}
+
+@(private)
+dom_parse_token :: proc(scanner: ^Scanner, first_token: Token, allocator: Allocator, location: Source_Place) -> (value: Value, err: Parse_Error) {
+	switch first_token.kind {
+	case .Null:
+		return Null{}, Parse_Error{}
+
+	case .Bool_True:
+		return true, Parse_Error{}
+
+	case .Bool_False:
+		return false, Parse_Error{}
+
+	case .String:
+		decoded, ok := dom_decode_string(first_token.text, first_token.has_escapes, scanner.keep_unpaired_surrogates, allocator, location)
+		if !ok do return {}, make_error(scanner.source, .Out_Of_Memory, first_token.offset)
+		return decoded, Parse_Error{}
+
+	case .Number:
+		if int_value, int_ok := parse_number_i64(first_token.text); int_ok {
+			return int_value, Parse_Error{}
+		}
+		float_value, float_ok := parse_number_f64(first_token.text)
+		if !float_ok do return {}, make_error(scanner.source, .Invalid_Number, first_token.offset)
+		return float_value, Parse_Error{}
+
+	case .Array_Start:
+		items := array_make(0, allocator, location)
+		for {
+			token, scan_err := scanner_next(scanner)
+			if scan_err.kind != .None {
+				items_value: Value = items
+				destroy(&items_value, allocator, location)
+				return {}, scan_err
+			}
+			if token.kind == .Array_End {
+				return items, Parse_Error{}
+			}
+			element, element_err := dom_parse_token(scanner, token, allocator, location)
+			if element_err.kind != .None {
+				items_value: Value = items
+				destroy(&items_value, allocator, location)
+				return {}, element_err
+			}
+			if array_append(&items, element, location) != .None {
+				destroy(&element, allocator, location)
+				items_value: Value = items
+				destroy(&items_value, allocator, location)
+				return {}, make_error(scanner.source, .Out_Of_Memory, token.offset)
+			}
+		}
+
+	case .Object_Start:
+		members := object_make(0, allocator, location)
+		for {
+			key_token, key_err := scanner_next(scanner)
+			if key_err.kind != .None {
+				members_value: Value = members
+				destroy(&members_value, allocator, location)
+				return {}, key_err
+			}
+			if key_token.kind == .Object_End {
+				return members, Parse_Error{}
+			}
+			key_text, key_ok := dom_decode_string(key_token.text, key_token.has_escapes, scanner.keep_unpaired_surrogates, allocator, location)
+			if !key_ok {
+				members_value: Value = members
+				destroy(&members_value, allocator, location)
+				return {}, make_error(scanner.source, .Out_Of_Memory, key_token.offset)
+			}
+			value_token, value_scan_err := scanner_next(scanner)
+			if value_scan_err.kind != .None {
+				memory.free_string(key_text, allocator, location)
+				members_value: Value = members
+				destroy(&members_value, allocator, location)
+				return {}, value_scan_err
+			}
+			member_value, member_err := dom_parse_token(scanner, value_token, allocator, location)
+			if member_err.kind != .None {
+				memory.free_string(key_text, allocator, location)
+				members_value: Value = members
+				destroy(&members_value, allocator, location)
+				return {}, member_err
+			}
+			if object_set_owned_key(&members, key_text, member_value, location) != .None {
+				memory.free_string(key_text, allocator, location)
+				destroy(&member_value, allocator, location)
+				members_value: Value = members
+				destroy(&members_value, allocator, location)
+				return {}, make_error(scanner.source, .Out_Of_Memory, key_token.offset)
+			}
+		}
+
+	case .Object_End, .Array_End, .End_Of_Input:
+		return {}, make_error(scanner.source, .Unexpected_Character, first_token.offset)
+	}
+	return {}, make_error(scanner.source, .Unexpected_Character, first_token.offset)
+}
+
+// Parses a UTF-8 RFC 8259 JSON string (or JSONC when options enable extensions)
+// into an allocator-owned `Value` DOM tree. Release the returned tree with `destroy`.
+parse_string :: proc(
+	text:      string,
+	options:   Parse_Options = {},
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (value: Value, err: Parse_Error) {
+	if allocator.procedure == nil {
+		return {}, make_error(text, .Out_Of_Memory, 0)
+	}
+	scanner := scanner_make(text, options)
+	first_token, first_err := scanner_next(&scanner)
+	if first_err.kind != .None {
+		return {}, first_err
+	}
+	root, root_err := dom_parse_token(&scanner, first_token, allocator, location)
+	if root_err.kind != .None {
+		return {}, root_err
+	}
+	end_token, end_err := scanner_next(&scanner)
+	if end_err.kind != .None {
+		destroy(&root, allocator, location)
+		return {}, end_err
+	}
+	if end_token.kind != .End_Of_Input {
+		destroy(&root, allocator, location)
+		return {}, make_error(text, .Trailing_Data, end_token.offset)
+	}
+	return root, Parse_Error{}
+}
+
+// Parses UTF-8 RFC 8259 JSON bytes (or JSONC when options enable extensions)
+// into an allocator-owned `Value` DOM tree. Release the returned tree with `destroy`.
+parse_bytes :: proc(
+	data:      []u8,
+	options:   Parse_Options = {},
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (value: Value, err: Parse_Error) {
+	return parse_string(transmute(string)data, options, allocator, location)
+}
+
+// Parses UTF-8 JSON bytes or a JSON string into an allocator-owned `Value` DOM tree.
+parse :: proc{parse_bytes, parse_string}
+
+// Recursively releases all strings, arrays, and objects owned by value using allocator
+// and resets `value^` to nil.
+destroy :: proc(value: ^Value, allocator: Allocator = context.allocator, location := #caller_location) {
+	if value == nil do return
+	switch variant in value^ {
+	case Null, i64, f64, bool:
+		// Scalar variants own no heap memory.
+	case string:
+		if allocator.procedure != nil {
+			memory.free_string(variant, allocator, location)
+		}
+	case Array:
+		array := &value.(Array)
+		array_allocator := allocator
+		if array_allocator.procedure == nil do array_allocator = array.items.allocator
+		items := collections.array_to_slice(&array.items)
+		for &item in items {
+			destroy(&item, array_allocator, location)
+		}
+		if array.items.allocator.procedure == nil do array.items.allocator = array_allocator
+		collections.array_destroy(&array.items, location)
+	case Object:
+		object := &value.(Object)
+		if object.members != nil {
+			object_allocator := allocator
+			if object_allocator.procedure == nil do object_allocator = object.allocator
+			if object_allocator.procedure == nil do object_allocator = object.members.allocator
+			for &entry in object.members.entries {
+				if entry.state == .Occupied {
+					memory.free_string(entry.key, object_allocator, location)
+					destroy(&entry.value, object_allocator, location)
+				}
+			}
+			if object.members.allocator.procedure == nil do object.members.allocator = object_allocator
+			collections.map_destroy(object.members, location)
+			memory.free_ptr(object.members, object_allocator, location)
+			object.members = nil
+		}
+	}
+	value^ = nil
+}
+
+// Deep-clones a JSON `Value` (including strings, arrays, and objects) using allocator.
+// Release the returned clone with `destroy`.
+clone :: proc(value: Value, allocator: Allocator = context.allocator, location := #caller_location) -> (cloned: Value, err: memory.Allocator_Error) {
+	switch variant in value {
+	case Null:
+		return Null{}, .None
+	case i64:
+		return variant, .None
+	case f64:
+		return variant, .None
+	case bool:
+		return variant, .None
+	case string:
+		if len(variant) == 0 do return "", .None
+		copied, copy_err := strings.clone(variant, allocator, location)
+		if copy_err != .None do return nil, copy_err
+		return copied, .None
+	case Array:
+		if allocator.procedure == nil do return nil, .Invalid_Argument
+		source := variant
+		destination := array_make(0, allocator, location)
+		if source.items.count > 0 {
+			if reserve_err := collections.array_reserve(&destination.items, source.items.count, location); reserve_err != .None {
+				return nil, reserve_err
+			}
+		}
+		for item in array_slice(&source) {
+			cloned_item, item_err := clone(item, allocator, location)
+			if item_err != .None {
+				destination_value: Value = destination
+				destroy(&destination_value, allocator, location)
+				return nil, item_err
+			}
+			if append_err := array_append(&destination, cloned_item, location); append_err != .None {
+				destroy(&cloned_item, allocator, location)
+				destination_value: Value = destination
+				destroy(&destination_value, allocator, location)
+				return nil, append_err
+			}
+		}
+		return destination, .None
+	case Object:
+		if allocator.procedure == nil do return nil, .Invalid_Argument
+		source := variant
+		destination := object_make(0, allocator, location)
+		if source.members != nil && source.members.count > 0 {
+			if ensure_err := object_ensure_members(&destination, location); ensure_err != .None {
+				return nil, ensure_err
+			}
+			if reserve_err := collections.map_reserve(destination.members, source.members.count, location); reserve_err != .None {
+				destination_value: Value = destination
+				destroy(&destination_value, allocator, location)
+				return nil, reserve_err
+			}
+			for entry in source.members.entries {
+				if entry.state != .Occupied do continue
+				cloned_value, value_err := clone(entry.value, allocator, location)
+				if value_err != .None {
+					destination_value: Value = destination
+					destroy(&destination_value, allocator, location)
+					return nil, value_err
+				}
+				if set_err := object_set(&destination, entry.key, cloned_value, location); set_err != .None {
+					destroy(&cloned_value, allocator, location)
+					destination_value: Value = destination
+					destroy(&destination_value, allocator, location)
+					return nil, set_err
+				}
+			}
+		}
+		return destination, .None
+	}
+	return nil, .None
+}
+
+// ============================================================================
+// DOM Serialization
+// ============================================================================
+
+@(private = "file")
+json_key_less :: proc(a, b: string) -> bool {
+	return strings.compare(a, b) < 0
+}
+
+// Writes a DOM `Value` into an open streaming `Writer`.
+// An unset (nil) `Value` serializes as JSON `null`.
+write_value :: proc(writer: ^Writer, value: Value, location := #caller_location) -> Marshal_Error {
+	if writer == nil do return .Invalid_Argument
+	if writer.err != .None do return writer.err
+	switch variant in value {
+	case Null:
+		return write_null(writer)
+	case bool:
+		return write_bool(writer, variant)
+	case i64:
+		return write_int(writer, variant)
+	case f64:
+		return write_float(writer, variant)
+	case string:
+		return write_string(writer, variant)
+	case Array:
+		if err := write_array_begin(writer); err != .None do return err
+		array := variant
+		for item in array_slice(&array) {
+			if err := write_value(writer, item, location); err != .None do return err
+		}
+		return write_array_end(writer)
+	case Object:
+		if err := write_object_begin(writer); err != .None do return err
+		object := variant
+		count := object_len(&object)
+		if writer.sort_keys && count > 1 {
+			stack_keys: [64]string
+			keys: []string
+			allocated := false
+			if count <= len(stack_keys) {
+				keys = stack_keys[:count]
+			} else {
+				buf, alloc_err := memory.make_slice(string, count, context.allocator, location)
+				if alloc_err != .None do return writer_fail(writer, .Out_Of_Memory)
+				keys = buf
+				allocated = true
+			}
+			defer if allocated {
+				memory.free_slice(keys, context.allocator, location)
+			}
+			idx := 0
+			for entry in object_entries(&object) {
+				if entry.state != .Occupied do continue
+				keys[idx] = entry.key
+				idx += 1
+			}
+			slice.sort_by(keys, json_key_less)
+			for key in keys {
+				if err := write_key(writer, key); err != .None do return err
+				val, _ := object_get(&object, key)
+				if err := write_value(writer, val, location); err != .None do return err
+			}
+		} else {
+			for entry in object_entries(&object) {
+				if entry.state != .Occupied do continue
+				if err := write_key(writer, entry.key); err != .None do return err
+				if err := write_value(writer, entry.value, location); err != .None do return err
+			}
+		}
+		return write_object_end(writer)
+	}
+	return write_null(writer)
+}
+
+@(private = "file")
+Marshal_Buffer :: struct {
+	target: io.Writer,
+	used:   int,
+	buf:    [4096]u8,
+}
+
+@(private = "file")
+marshal_buffer_flush :: proc(mb: ^Marshal_Buffer) -> io.Error {
+	if mb.used <= 0 do return .None
+	_, err := io.write_all(mb.target, mb.buf[:mb.used])
+	mb.used = 0
+	return err
+}
+
+@(private = "file")
+marshal_buffer_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        io.Stream_Mode,
+	p:           []u8,
+	offset:      i64,
+	whence:      io.Seek_From,
+) -> (n: i64, err: io.Error) {
+	_ = offset
+	_ = whence
+	mb := (^Marshal_Buffer)(stream_data)
+	switch mode {
+	case .Write:
+		src_len := len(p)
+		if src_len == 0 do return 0, .None
+		if mb.used + src_len <= len(mb.buf) {
+			_ = memory.bytes_copy(mb.buf[mb.used : mb.used + src_len], p)
+			mb.used += src_len
+			return i64(src_len), .None
+		}
+		if ferr := marshal_buffer_flush(mb); ferr != .None do return 0, ferr
+		if src_len >= len(mb.buf) {
+			written, werr := io.write_all(mb.target, p)
+			return i64(written), werr
+		}
+		_ = memory.bytes_copy(mb.buf[:src_len], p)
+		mb.used = src_len
+		return i64(src_len), .None
+	case .Write_Byte:
+		if len(p) == 0 do return 0, .Invalid_Argument
+		if mb.used >= len(mb.buf) {
+			if ferr := marshal_buffer_flush(mb); ferr != .None do return 0, ferr
+		}
+		mb.buf[mb.used] = p[0]
+		mb.used += 1
+		return 1, .None
+	case .Flush:
+		return 0, marshal_buffer_flush(mb)
+	case .Close, .Destroy:
+		return 0, .None
+	case .Read, .Read_Byte, .Seek, .Size:
+		return 0, .Unsupported
+	}
+	return 0, .Unsupported
+}
+
+@(private = "file")
+Marshal_Builder_Sink :: struct {
+	builder:  ^strings.Builder,
+	location: Source_Place,
+}
+
+@(private = "file")
+marshal_builder_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        io.Stream_Mode,
+	p:           []u8,
+	offset:      i64,
+	whence:      io.Seek_From,
+) -> (n: i64, err: io.Error) {
+	_ = offset
+	_ = whence
+	sink := (^Marshal_Builder_Sink)(stream_data)
+	if sink == nil || sink.builder == nil do return 0, .Invalid_Argument
+	switch mode {
+	case .Write:
+		written, status := strings.builder_write_bytes(sink.builder, p, sink.location)
+		return i64(written), status
+	case .Write_Byte:
+		if len(p) == 0 do return 0, .Invalid_Argument
+		status := strings.builder_write_byte(sink.builder, p[0], sink.location)
+		if status != .None do return 0, status
+		return 1, .None
+	case .Flush, .Close:
+		return 0, .None
+	case .Size:
+		return i64(strings.builder_len(sink.builder)), .None
+	case .Destroy:
+		strings.destroy(sink.builder, sink.location)
+		return 0, .None
+	case .Read, .Read_Byte, .Seek:
+		return 0, .Unsupported
+	}
+	return 0, .Unsupported
+}
+
+// Serializes a JSON `Value` DOM tree directly to writer.
+// Set `options.pretty = true` for indented output (`options.indent` defaults to 2 spaces).
+marshal_to_writer :: proc(writer: io.Writer, value: Value, options: Marshal_Options = {}, location := #caller_location) -> Marshal_Error {
+	if io.Stream(writer).procedure == nil do return .Invalid_Argument
+	indent_spaces := 0
+	if options.pretty {
+		indent_spaces = options.indent
+		if indent_spaces <= 0 do indent_spaces = 2
+	}
+	mb := Marshal_Buffer{target = writer}
+	buffered := io.Writer(io.Stream{
+		procedure = marshal_buffer_stream_proc,
+		data      = rawptr(&mb),
+	})
+	json_writer := writer_make_io(buffered, indent_spaces)
+	json_writer.sort_keys = options.sort_keys
+	if err := write_value(&json_writer, value, location); err != .None do return err
+	if ferr := marshal_buffer_flush(&mb); ferr != .None {
+		return io_error_to_marshal_error(ferr)
+	}
+	return .None
+}
+
+// Serializes a JSON `Value` DOM tree into UTF-8 JSON bytes allocated with allocator.
+// Set `options.pretty = true` for indented output (`options.indent` defaults to 2 spaces).
+marshal :: proc(
+	value:     Value,
+	options:   Marshal_Options = {},
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (data: []u8, err: Marshal_Error) {
+	if allocator.procedure == nil do return nil, .Invalid_Argument
+	builder := strings.builder_make(0, allocator, location)
+	defer strings.destroy(&builder, location)
+
+	sink := Marshal_Builder_Sink{builder = &builder, location = location}
+	marshal_err := marshal_to_writer(io.Writer(io.Stream{procedure = marshal_builder_stream_proc, data = rawptr(&sink)}), value, options, location)
+	if marshal_err != .None do return nil, marshal_err
+
+	written := transmute([]u8)strings.to_string(&builder)
+	if len(written) == 0 do return nil, .None
+	output, alloc_err := memory.allocate_bytes_non_zeroed(len(written), 1, allocator, location)
+	if alloc_err != .None do return nil, .Out_Of_Memory
+	_ = memory.bytes_copy(output, written)
+	return output, .None
+}
+
+// Serializes a JSON `Value` DOM tree into a UTF-8 JSON string allocated with allocator.
+marshal_string :: proc(
+	value:     Value,
+	options:   Marshal_Options = {},
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (text: string, err: Marshal_Error) {
+	data, marshal_err := marshal(value, options, allocator, location)
+	if marshal_err != .None do return "", marshal_err
+	return transmute(string)data, .None
+}
+
+// ============================================================================
+// Path Navigation and Typed Extraction Helpers
+// ============================================================================
+
+// Looks up a single object member by key under value.
+get :: proc(value: Value, key: string) -> (result: Value, found: bool) {
+	object, is_object := value.(Object)
+	if !is_object do return nil, false
+	return object_get(&object, key)
+}
+
+// Looks up a single array element by 0-based index under value.
+at :: proc "contextless" (value: Value, index: int) -> (result: Value, found: bool) {
+	array, is_array := value.(Array)
+	if !is_array || index < 0 || index >= array.items.count || array.items.data == nil do return nil, false
+	return array.items.data[index], true
+}
+
+// Walks a sequence of object keys (`string`) and array indices (`int`) starting from value.
+// Returns `(Null{}, true)` for an explicit JSON null and `(nil, false)` when any step is missing.
+path :: proc(value: Value, steps: ..Path_Step) -> (result: Value, found: bool) {
+	if value == nil do return nil, false
+	current := value
+	for step in steps {
+		switch selector in step {
+		case string:
+			next, ok := get(current, selector)
+			if !ok do return nil, false
+			current = next
+		case int:
+			next, ok := at(current, selector)
+			if !ok do return nil, false
+			current = next
+		case:
+			return nil, false
+		}
+	}
+	return current, true
+}
+
+// Walks a sequence of object keys and array indices starting from value, returning a
+// mutable pointer into the DOM tree.
+path_ptr :: proc(value: ^Value, steps: ..Path_Step) -> (result: ^Value, found: bool) {
+	if value == nil || value^ == nil do return nil, false
+	current := value
+	for step in steps {
+		switch selector in step {
+		case string:
+			object, is_object := as_object(current)
+			if !is_object do return nil, false
+			next := object_get_ptr(object, selector)
+			if next == nil do return nil, false
+			current = next
+		case int:
+			_, is_array := current.(Array)
+			if !is_array do return nil, false
+			array := &current.(Array)
+			if selector < 0 || selector >= array.items.count || array.items.data == nil do return nil, false
+			current = &array.items.data[selector]
+		case:
+			return nil, false
+		}
+	}
+	return current, true
+}
+
+// Reports whether steps resolves to a value under value (an explicit JSON `null` counts as present).
+has :: proc(value: Value, steps: ..Path_Step) -> bool {
+	_, found := path(value, ..steps)
+	return found
+}
+
+// Reports whether value is an explicit JSON `null` (`Null{}`).
+is_null :: proc "contextless" (value: Value) -> bool {
+	_, ok := value.(Null)
+	return ok
+}
+
+// Extracts a boolean from value.
+as_bool :: proc "contextless" (value: Value) -> (result: bool, ok: bool) {
+	flag, is_bool := value.(bool)
+	return flag, is_bool
+}
+
+// Extracts a 64-bit signed integer from value.
+// Accepts both `i64` values and finite whole `f64` values in `[-2^63, 2^63)`.
+as_i64 :: proc "contextless" (value: Value) -> (result: i64, ok: bool) {
+	#partial switch variant in value {
+	case i64:
+		return variant, true
+	case f64:
+		// Both -2^63 and +2^63 are exact in IEEE 754 binary64; reject NaN, Inf, and out-of-range values.
+		if !(variant >= -9223372036854775808.0 && variant < 9223372036854775808.0) {
+			return 0, false
+		}
+		truncated := i64(variant)
+		// Any f64 with |x| >= 2^52 has no fractional bits; below 2^52, f64(i64(x)) == x iff whole.
+		if variant >= 4503599627370496.0 || variant <= -4503599627370496.0 {
+			return truncated, true
+		}
+		if f64(truncated) == variant {
+			return truncated, true
+		}
+	}
+	return 0, false
+}
+
+// Extracts a 64-bit float from value, converting `i64` numbers to `f64`.
+as_f64 :: proc "contextless" (value: Value) -> (result: f64, ok: bool) {
+	#partial switch variant in value {
+	case f64:
+		return variant, true
+	case i64:
+		return f64(variant), true
+	}
+	return 0.0, false
+}
+
+// Extracts a string from value.
+as_string :: proc "contextless" (value: Value) -> (result: string, ok: bool) {
+	text, is_string := value.(string)
+	return text, is_string
+}
+
+// Extracts a slice view over the elements of a JSON `Array` value.
+as_array :: proc "contextless" (value: Value) -> (items: []Value, ok: bool) {
+	array, is_array := value.(Array)
+	if !is_array do return nil, false
+	return collections.array_to_slice(&array.items), true
+}
+
+// Extracts a mutable pointer to the `Object` variant stored inside value.
+as_object :: proc "contextless" (value: ^Value) -> (object: ^Object, ok: bool) {
+	if value == nil do return nil, false
+	_, is_object := value.(Object)
+	if !is_object do return nil, false
+	return &value.(Object), true
+}
+
+// Walks steps under value and returns the string at that path, or default if absent or not a string.
+text :: proc(value: Value, steps: ..Path_Step, default: string = "") -> string {
+	target, found := path(value, ..steps)
+	if !found do return default
+	result, ok := as_string(target)
+	if ok do return result
+	return default
+}
+
+// Walks steps under value and returns the number (integer or float) at that path, or default.
+number :: proc(value: Value, steps: ..Path_Step, default: f64 = 0.0) -> f64 {
+	target, found := path(value, ..steps)
+	if !found do return default
+	result, ok := as_f64(target)
+	if ok do return result
+	return default
+}
+
+// Walks steps under value and returns the 64-bit integer at that path (including whole floats), or default.
+integer :: proc(value: Value, steps: ..Path_Step, default: i64 = 0) -> i64 {
+	target, found := path(value, ..steps)
+	if !found do return default
+	result, ok := as_i64(target)
+	if ok do return result
+	return default
+}
+
+// Walks steps under value and returns the boolean at that path, or default.
+boolean :: proc(value: Value, steps: ..Path_Step, default: bool = false) -> bool {
+	target, found := path(value, ..steps)
+	if !found do return default
+	result, ok := as_bool(target)
+	if ok do return result
+	return default
+}
+
+// Walks steps under value and returns the `Array` at that path, or an empty `Array`.
+array :: proc(value: Value, steps: ..Path_Step) -> Array {
+	target, found := path(value, ..steps)
+	if !found do return Array{}
+	result, _ := target.(Array)
+	return result
+}
+
+// Walks steps under value and returns the `Object` at that path, or an empty `Object`.
+object :: proc(value: Value, steps: ..Path_Step) -> Object {
+	target, found := path(value, ..steps)
+	if !found do return Object{}
+	result, _ := target.(Object)
+	return result
+}

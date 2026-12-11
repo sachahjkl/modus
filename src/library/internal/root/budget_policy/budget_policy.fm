@@ -69,6 +69,7 @@ SYSTEM_MODULES := [?]string {
 	"module_files",
 	"monitor",
 	"network",
+	"notifications",
 	"pages",
 	"plans",
 	"powerbox",

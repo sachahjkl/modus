@@ -1,0 +1,29 @@
+#+build !linux !windows
+#module fiber
+
+// Freestanding / Modus / UEFI fallback stubs for `std:threads/fiber`.
+
+@(private)
+Platform_Reactor :: struct {
+	open: bool,
+}
+
+@(private)
+Platform_Fault_Guard :: struct {
+	installed: bool,
+}
+
+// No fiber runs here (fiber_windows.fm).
+@(private)
+FIBER_ENTRY_SHADOW_BYTES :: 0
+
+@(private) platform_stack_alloc :: proc(total_size: int) -> rawptr { _ = total_size; return nil }
+@(private) platform_stack_free :: proc(base: rawptr, total_size: int) { _ = base; _ = total_size }
+@(private) platform_fault_guard_install :: proc(guard: ^Platform_Fault_Guard) -> bool { _ = guard; return false }
+@(private) platform_fault_guard_uninstall :: proc(guard: ^Platform_Fault_Guard) { _ = guard }
+@(private) platform_reactor_init :: proc(reactor: ^Platform_Reactor) -> bool { _ = reactor; return false }
+@(private) platform_reactor_destroy :: proc(reactor: ^Platform_Reactor) { _ = reactor }
+@(private) platform_reactor_wake :: proc(reactor: ^Platform_Reactor) { _ = reactor }
+@(private) platform_reactor_arm :: proc(reactor: ^Platform_Reactor, descriptor: uintptr, writable: bool, item: ^Fiber) -> bool { _ = reactor; _ = descriptor; _ = writable; _ = item; return false }
+@(private) platform_reactor_disarm :: proc(reactor: ^Platform_Reactor, descriptor: uintptr) { _ = reactor; _ = descriptor }
+@(private) platform_reactor_poll :: proc(scheduler: ^Scheduler, timeout_milliseconds: i32) { _ = scheduler; _ = timeout_milliseconds }

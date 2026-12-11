@@ -1,0 +1,285 @@
+#module output
+
+// Semantic CLI output adapter separating logical text styles from rendering
+// backends (`Output_Format`: plain UTF-8, ANSI SGR, and structured
+// (offset, length, style) runs for rich terminals and Modus panes). Backed by
+// `std:strings.Builder` and `std:collections.Array`, and exposes a `std:io.Writer`
+// adapter via `writer_to_io_writer`. Zero OS dependencies.
+//
+// ```formula
+// #module example
+//
+// #import "std:memory"
+// #import "std:text/output"
+//
+// main :: proc() -> int {
+// 	backing: [2048]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	writer := output.writer_make(.Runs, alloc)
+// 	defer output.writer_destroy(&writer)
+// 	assert(output.write_styled(&writer, .Error, "error") == .None)
+// 	assert(output.write_plain(&writer, ": missing token") == .None)
+// 	assert(output.writer_text(&writer) == "error: missing token")
+// 	runs := output.writer_runs(&writer)
+// 	assert(len(runs) == 1 && runs[0].offset == 0 && runs[0].length == 5 && runs[0].style == .Error)
+// 	return 0
+// }
+// ```
+
+#import "std:collections"
+#import "std:io"
+#import "std:memory"
+#import "std:strings"
+#import "std:text/strconv"
+
+// Semantic presentation role attached to a text span.
+Output_Style :: enum u8 {
+	Plain    = 0,
+	Heading  = 1,
+	Accent   = 2,
+	Command  = 3,
+	Muted    = 4,
+	Location = 5,
+	Error    = 6,
+	Success  = 7,
+}
+
+// Rendering backend for an `Output_Writer`.
+Output_Format :: enum u8 {
+	Plain = 0, // raw UTF-8 text without escape codes
+	Ansi  = 1, // ANSI SGR escape sequences for interactive terminals
+	Runs  = 2, // plain UTF-8 buffer plus structured `Style_Run` spans
+}
+
+// Styled byte span recorded in `Output_Format.Runs` mode.
+Style_Run :: struct {
+	offset: int,          // starting byte offset in the plain text buffer
+	length: int,          // byte length of the styled span
+	style:  Output_Style, // semantic style of the span
+}
+
+// Semantic text writer backed by `strings.Builder` and `collections.Array(Style_Run)`.
+// Zero-initialized value is valid in `.Plain` mode and lazily adopts `context.allocator`.
+Output_Writer :: struct {
+	format:        Output_Format,
+	builder:       strings.Builder,
+	runs:          collections.Array(Style_Run),
+	active_style:  Output_Style,
+	active_offset: int,
+}
+
+@(private)
+allocator_error_to_io_error :: proc "contextless" (err: memory.Allocator_Error) -> io.Error {
+	switch err {
+	case .None:
+		return .None
+	case .Out_Of_Memory:
+		return .Out_Of_Memory
+	case .Invalid_Pointer, .Invalid_Argument:
+		return .Invalid_Argument
+	case .Mode_Not_Implemented:
+		return .Unsupported
+	}
+	return .IO_Error
+}
+
+// Returns the ANSI SGR prefix sequence for style, or empty string for `.Plain`.
+ansi_sequence_for :: proc "contextless" (style: Output_Style) -> string {
+	switch style {
+	case .Heading:  return "\x1b[1;37m"
+	case .Accent:   return "\x1b[1;31m"
+	case .Command:  return "\x1b[1;36m"
+	case .Muted:    return "\x1b[90m"
+	case .Location: return "\x1b[1m"
+	case .Error:    return "\x1b[1;31m"
+	case .Success:  return "\x1b[1;32m"
+	case .Plain:    return ""
+	}
+	return ""
+}
+
+// Creates an empty `Output_Writer` using format and allocator.
+writer_make :: proc(format: Output_Format = .Plain, allocator: Allocator = context.allocator, location := #caller_location) -> Output_Writer {
+	return Output_Writer{
+		format       = format,
+		builder      = strings.builder_make(0, allocator, location),
+		runs         = collections.array_make(Style_Run, 0, allocator, location),
+		active_style = .Plain,
+	}
+}
+
+// Resets writer text, recorded runs, and active style while retaining allocated capacity.
+writer_clear :: proc "contextless" (writer: ^Output_Writer) {
+	if writer == nil do return
+	strings.clear(&writer.builder)
+	collections.array_clear(&writer.runs)
+	writer.active_style = .Plain
+	writer.active_offset = 0
+}
+
+// Releases backing storage owned by writer and resets it to empty.
+writer_destroy :: proc(writer: ^Output_Writer, location := #caller_location) {
+	if writer == nil do return
+	strings.destroy(&writer.builder, location)
+	collections.array_destroy(&writer.runs, location)
+	writer.active_style = .Plain
+	writer.active_offset = 0
+}
+
+// Begins an active semantic style span on writer.
+style_begin :: proc(writer: ^Output_Writer, style: Output_Style, location := #caller_location) -> io.Error {
+	if writer == nil do return .Invalid_Argument
+	if style == writer.active_style do return .None
+	if writer.active_style != .Plain {
+		if err := style_end(writer, location); err != .None do return err
+	}
+	if style == .Plain do return .None
+	writer.active_style = style
+	writer.active_offset = strings.builder_len(&writer.builder)
+	if writer.format == .Ansi {
+		_, err := strings.builder_write_string(&writer.builder, ansi_sequence_for(style), location)
+		return err
+	}
+	return .None
+}
+
+// Ends the currently active semantic style span on writer.
+style_end :: proc(writer: ^Output_Writer, location := #caller_location) -> io.Error {
+	if writer == nil do return .Invalid_Argument
+	if writer.active_style == .Plain do return .None
+	ended_style := writer.active_style
+	writer.active_style = .Plain
+	if writer.format == .Ansi {
+		_, err := strings.builder_write_string(&writer.builder, "\x1b[0m", location)
+		return err
+	}
+	if writer.format == .Runs {
+		span_length := strings.builder_len(&writer.builder) - writer.active_offset
+		if span_length > 0 {
+			alloc_err := collections.array_append(&writer.runs, Style_Run{
+				offset = writer.active_offset,
+				length = span_length,
+				style  = ended_style,
+			}, location)
+			return allocator_error_to_io_error(alloc_err)
+		}
+	}
+	return .None
+}
+
+// Writes raw bytes under the currently active style.
+write_bytes :: proc(writer: ^Output_Writer, data: []u8, location := #caller_location) -> (written: int, err: io.Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	return strings.builder_write_bytes(&writer.builder, data, location)
+}
+
+// Writes a single byte under the currently active style.
+write_byte :: proc(writer: ^Output_Writer, value: u8, location := #caller_location) -> io.Error {
+	if writer == nil do return .Invalid_Argument
+	return strings.builder_write_byte(&writer.builder, value, location)
+}
+
+// Writes plain text under the currently active style.
+write_plain :: proc(writer: ^Output_Writer, text: string, location := #caller_location) -> io.Error {
+	if writer == nil do return .Invalid_Argument
+	_, err := strings.builder_write_string(&writer.builder, text, location)
+	return err
+}
+
+// Writes text wrapped in style, restoring `.Plain` afterward.
+write_styled :: proc(writer: ^Output_Writer, style: Output_Style, text: string, location := #caller_location) -> io.Error {
+	if writer == nil do return .Invalid_Argument
+	if err := style_begin(writer, style, location); err != .None do return err
+	if _, err := strings.builder_write_string(&writer.builder, text, location); err != .None do return err
+	return style_end(writer, location)
+}
+
+// Writes signed decimal integer value under the currently active style.
+write_int :: proc(writer: ^Output_Writer, value: i64, location := #caller_location) -> io.Error {
+	if writer == nil do return .Invalid_Argument
+	_, err := strings.builder_write_i64(&writer.builder, value, location = location)
+	return err
+}
+
+// Writes unsigned decimal integer value under the currently active style.
+write_uint :: proc(writer: ^Output_Writer, value: u64, location := #caller_location) -> io.Error {
+	if writer == nil do return .Invalid_Argument
+	_, err := strings.builder_write_u64(&writer.builder, value, location = location)
+	return err
+}
+
+// Writes fixed-point decimal formatting of value with precision fractional digits (0..9)
+// under the currently active style.
+write_float :: proc(writer: ^Output_Writer, value: f64, precision: int = 2, location := #caller_location) -> io.Error {
+	if writer == nil do return .Invalid_Argument
+	digits := precision
+	if digits < 0 do digits = 0
+	if digits > 9 do digits = 9
+	scratch: [128]u8
+	formatted, ok := strconv.format_f64(scratch[:], value, .Fixed, digits)
+	if !ok do return .Invalid_Argument
+	_, err := strings.builder_write_string(&writer.builder, formatted, location)
+	return err
+}
+
+// Writes a newline byte to writer.
+write_newline :: proc(writer: ^Output_Writer, location := #caller_location) -> io.Error {
+	if writer == nil do return .Invalid_Argument
+	return strings.builder_write_byte(&writer.builder, '\n', location)
+}
+
+@(private)
+output_writer_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        io.Stream_Mode,
+	p:           []u8,
+	offset:      i64,
+	whence:      io.Seek_From,
+) -> (n: i64, err: io.Error) {
+	_ = offset
+	_ = whence
+	writer := (^Output_Writer)(stream_data)
+	if writer == nil do return 0, .Invalid_Argument
+	switch mode {
+	case .Write:
+		written, status := write_bytes(writer, p)
+		return i64(written), status
+	case .Write_Byte:
+		if len(p) == 0 do return 0, .Invalid_Argument
+		status := write_byte(writer, p[0])
+		if status != .None do return 0, status
+		return 1, .None
+	case .Flush, .Close:
+		return 0, .None
+	case .Size:
+		return i64(strings.builder_len(&writer.builder)), .None
+	case .Destroy:
+		writer_destroy(writer)
+		return 0, .None
+	case .Read, .Read_Byte, .Seek:
+		return 0, .Unsupported
+	}
+	return 0, .Unsupported
+}
+
+// Wraps writer as a dynamic `io.Writer` writing under writer's currently active style.
+writer_to_io_writer :: proc "contextless" (writer: ^Output_Writer) -> io.Writer {
+	if writer == nil do return io.Writer{}
+	return io.Writer(io.Stream{
+		procedure = output_writer_stream_proc,
+		data      = rawptr(writer),
+	})
+}
+
+// Returns the accumulated UTF-8 text of writer.
+writer_text :: proc "contextless" (writer: ^Output_Writer) -> string {
+	if writer == nil do return ""
+	return strings.to_string(&writer.builder)
+}
+
+// Returns the structured `Style_Run` spans recorded in `.Runs` mode.
+writer_runs :: proc "contextless" (writer: ^Output_Writer) -> []Style_Run {
+	if writer == nil do return nil
+	return collections.array_to_slice(&writer.runs)
+}

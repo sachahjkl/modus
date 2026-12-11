@@ -1,0 +1,752 @@
+#module utf8
+
+// SWAR (64-bit word) and `#simd[16]u8` accelerated UTF-8 validation, ASCII
+// fast paths, rune counting, rune decoding/encoding, and double-ended
+// `Rune_Iterator`. Zero OS imports and zero allocations.
+//
+// ```formula
+// #module example
+//
+// #import "std:text/utf8"
+//
+// main :: proc() -> int {
+// 	text := "Hello, monde! \xE2\x9C\x93 \xF0\x9F\x9A\x80"
+// 	assert(utf8.is_valid(text))
+// 	assert(utf8.count_ascii_prefix(text) == 14)
+// 	assert(utf8.rune_count(text) == 17)
+// 	iterator := utf8.iterator_make(text)
+// 	first, offset, ok := utf8.iterator_next(&iterator)
+// 	assert(ok && first == 'H' && offset == 0)
+// 	last, last_offset, last_ok := utf8.iterator_previous(&iterator)
+// 	assert(last_ok && last == 0x1F680 && last_offset == len(text) - 4)
+// 	return 0
+// }
+// ```
+
+#import "base:compiler"
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:simd"
+
+// Unicode replacement character U+FFFD returned on malformed UTF-8 input.
+REPLACEMENT_RUNE :: u32(0xFFFD)
+
+// Unicode replacement character U+FFFD as a `rune`, returned on malformed UTF-8 input.
+RUNE_ERROR :: rune(0xFFFD)
+
+// Highest valid Unicode scalar value (U+10FFFF).
+MAXIMUM_RUNE :: u32(0x10FFFF)
+
+// Maximum number of UTF-8 bytes required to encode a single Unicode scalar value.
+MAXIMUM_ENCODED_BYTES :: 4
+
+// Maximum number of UTF-8 bytes required to encode a single Unicode scalar value.
+UTF_MAX :: MAXIMUM_ENCODED_BYTES
+
+// Mask selecting the most significant bit of each byte inside a 64-bit word.
+ASCII_HIGH_BITS_64 :: u64(0x8080_8080_8080_8080)
+
+// Reports whether code_point is a valid Unicode scalar value (not a surrogate and <= U+10FFFF).
+is_valid_rune :: proc "contextless" (code_point: u32) -> bool {
+	if code_point > MAXIMUM_RUNE do return false
+	if code_point >= 0xD800 && code_point <= 0xDFFF do return false
+	return true
+}
+
+// Reports whether `bytes` begins with a complete UTF-8 encoding of a rune.
+// Returns `true` for invalid byte sequences that cannot become valid by appending more bytes.
+full_rune :: proc "contextless" (bytes: []u8) -> bool {
+	length := len(bytes)
+	if length == 0 do return false
+	first := bytes[0]
+	if first < 0x80 do return true
+	if first < 0xC2 || first > 0xF4 do return true
+	if first < 0xE0 do return length >= 2
+	if length < 2 do return false
+	second := bytes[1]
+	if first < 0xF0 {
+		if first == 0xE0 {
+			if second < 0xA0 || second > 0xBF do return true
+		} else if first == 0xED {
+			if second < 0x80 || second > 0x9F do return true
+		} else {
+			if second < 0x80 || second > 0xBF do return true
+		}
+		return length >= 3
+	}
+	if first == 0xF0 {
+		if second < 0x90 || second > 0xBF do return true
+	} else if first == 0xF4 {
+		if second < 0x80 || second > 0x8F do return true
+	} else {
+		if second < 0x80 || second > 0xBF do return true
+	}
+	if length < 3 do return false
+	third := bytes[2]
+	if third < 0x80 || third > 0xBF do return true
+	return length >= 4
+}
+
+// Returns the number of UTF-8 bytes (1..4) required to encode code_point, or -1 if invalid.
+rune_width :: proc "contextless" (code_point: u32) -> int {
+	if code_point < 0x80 do return 1
+	if code_point < 0x800 do return 2
+	if code_point >= 0xD800 && code_point <= 0xDFFF do return -1
+	if code_point < 0x10000 do return 3
+	if code_point <= MAXIMUM_RUNE do return 4
+	return -1
+}
+
+// Returns the UTF-8 encoded byte length (1..4) of code_point (`u32`), or -1 if invalid.
+rune_size_u32 :: proc "contextless" (code_point: u32) -> int {
+	return rune_width(code_point)
+}
+
+// Returns the UTF-8 encoded byte length (1..4) of code_point (`rune`), or -1 if invalid.
+rune_size_rune :: proc "contextless" (code_point: rune) -> int {
+	if code_point < 0 do return -1
+	return rune_width(u32(code_point))
+}
+
+// Returns the UTF-8 encoded byte length (1..4) of code_point (`int`), or -1 if invalid.
+rune_size_int :: proc "contextless" (code_point: int) -> int {
+	if code_point < 0 || code_point > int(MAXIMUM_RUNE) do return -1
+	return rune_width(u32(code_point))
+}
+
+// Returns the UTF-8 encoded byte length (1..4) of code_point (`u32`, `rune`, or `int`), or -1 if invalid.
+rune_size :: proc{rune_size_u32, rune_size_rune, rune_size_int}
+
+// Reports whether byte_value is the first byte of a UTF-8 encoded rune (not a continuation byte).
+rune_start :: proc "contextless" (byte_value: u8) -> bool {
+	return (byte_value & 0xC0) != 0x80
+}
+
+// Returns the length in bytes of the leading pure-ASCII prefix of data.
+count_ascii_prefix_bytes :: proc "contextless" (data: []u8) -> int {
+	length := len(data)
+	offset := 0
+	#if compiler.HAS_SIMD {
+		for offset + 16 <= length {
+			chunk := simd.load_u8_16(data, offset)
+			mask := simd.mask_u8(chunk)
+			if mask != 0 {
+				return offset + int(intrinsics.count_trailing_zeros(mask))
+			}
+			offset += 16
+		}
+	}
+	for offset + 8 <= length {
+		word := intrinsics.unaligned_load((^u64)(&data[offset]))
+		high := word & ASCII_HIGH_BITS_64
+		if high != 0 {
+			return offset + int(intrinsics.count_trailing_zeros(high) >> 3)
+		}
+		offset += 8
+	}
+	for offset < length {
+		if data[offset] >= 0x80 do return offset
+		offset += 1
+	}
+	return length
+}
+
+// Returns the length in bytes of the leading pure-ASCII prefix of text.
+count_ascii_prefix_string :: proc "contextless" (text: string) -> int {
+	return count_ascii_prefix_bytes(transmute([]u8)text)
+}
+
+// Returns the length in bytes of the leading pure-ASCII prefix of a `[]u8` or `string`
+// using 16-byte `#simd[16]u8` and 64-bit SWAR fast paths.
+count_ascii_prefix :: proc{count_ascii_prefix_bytes, count_ascii_prefix_string}
+
+// Reports whether every byte in data is 7-bit ASCII (< 0x80).
+is_ascii_bytes :: proc "contextless" (data: []u8) -> bool {
+	return count_ascii_prefix_bytes(data) == len(data)
+}
+
+// Reports whether every byte in text is 7-bit ASCII (< 0x80).
+is_ascii_string :: proc "contextless" (text: string) -> bool {
+	return count_ascii_prefix_bytes(transmute([]u8)text) == len(text)
+}
+
+// Reports whether every byte in a `[]u8` or `string` is 7-bit ASCII (< 0x80).
+is_ascii :: proc{is_ascii_bytes, is_ascii_string}
+
+// Returns the length in bytes of the longest valid RFC 3629 UTF-8 prefix of data.
+validate_prefix_bytes :: proc "contextless" (data: []u8) -> int {
+	length := len(data)
+	offset := 0
+	for offset < length {
+		// Fast-path over pure ASCII runs with 16-byte SIMD and 64-bit SWAR.
+		#if compiler.HAS_SIMD {
+			for offset + 16 <= length {
+				chunk := simd.load_u8_16(data, offset)
+				mask := simd.mask_u8(chunk)
+				if mask != 0 {
+					offset += int(intrinsics.count_trailing_zeros(mask))
+					break
+				}
+				offset += 16
+			}
+		}
+		if offset >= length do break
+		if data[offset] < 0x80 {
+			for offset + 8 <= length {
+				word := intrinsics.unaligned_load((^u64)(&data[offset]))
+				high := word & ASCII_HIGH_BITS_64
+				if high != 0 {
+					offset += int(intrinsics.count_trailing_zeros(high) >> 3)
+					break
+				}
+				offset += 8
+			}
+			for offset < length && data[offset] < 0x80 {
+				offset += 1
+			}
+			if offset >= length do break
+		}
+
+		first := data[offset]
+		if first >= 0xC2 && first <= 0xDF {
+			if offset + 2 > length do return offset
+			second := data[offset + 1]
+			if (second & 0xC0) != 0x80 do return offset
+			offset += 2
+		} else if first >= 0xE0 && first <= 0xEF {
+			if offset + 3 > length do return offset
+			second := data[offset + 1]
+			third := data[offset + 2]
+			if (third & 0xC0) != 0x80 do return offset
+			if first == 0xE0 {
+				if second < 0xA0 || second > 0xBF do return offset
+			} else if first == 0xED {
+				if second < 0x80 || second > 0x9F do return offset
+			} else {
+				if (second & 0xC0) != 0x80 do return offset
+			}
+			offset += 3
+		} else if first >= 0xF0 && first <= 0xF4 {
+			if offset + 4 > length do return offset
+			second := data[offset + 1]
+			third := data[offset + 2]
+			fourth := data[offset + 3]
+			if (third & 0xC0) != 0x80 || (fourth & 0xC0) != 0x80 do return offset
+			if first == 0xF0 {
+				if second < 0x90 || second > 0xBF do return offset
+			} else if first == 0xF4 {
+				if second < 0x80 || second > 0x8F do return offset
+			} else {
+				if (second & 0xC0) != 0x80 do return offset
+			}
+			offset += 4
+		} else {
+			return offset
+		}
+	}
+	return offset
+}
+
+// Returns the length in bytes of the longest valid RFC 3629 UTF-8 prefix of text.
+validate_prefix_string :: proc "contextless" (text: string) -> int {
+	return validate_prefix_bytes(transmute([]u8)text)
+}
+
+// Returns the length in bytes of the longest valid RFC 3629 UTF-8 prefix of a `[]u8` or `string`.
+// Truncated trailing multi-byte sequences stop before their lead byte.
+validate_prefix :: proc{validate_prefix_bytes, validate_prefix_string}
+
+#if compiler.HAS_SIMD {
+@(private = "file")
+Sixteen_Bytes :: #simd[16]u8
+
+@(private = "file")
+Sixteen_Signed_Bytes :: #simd[16]i8
+
+// Bytes that a 2-, 3-, or 4-byte lead leaves pending in bit 7 of a saturating subtraction:
+// the final lane from C0, the lane before it from E0, and the lane before that from F0.
+@(private = "file")
+INCOMPLETE_SUBTRAHENDS :: Sixteen_Bytes{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x70, 0x60, 0x40}
+
+@(private = "file")
+lanes_equal :: proc "contextless" (group: Sixteen_Bytes, value: u8) -> Sixteen_Bytes {
+	return intrinsics.simd_lanes_eq(group, Sixteen_Bytes(value))
+}
+
+@(private = "file")
+control_bytes :: proc "contextless" (group: Sixteen_Bytes) -> Sixteen_Bytes {
+	below_space := intrinsics.simd_lanes_le(group, Sixteen_Bytes(0x1F))
+	return intrinsics.simd_bit_or(below_space, lanes_equal(group, 0x7F))
+}
+
+// Keiser-Lemire 16-byte SIMD RFC 3629 UTF-8 validation step.
+// Bit 7 of each lane is set where a byte violates UTF-8 (or control rules when reject_controls).
+@(private = "file")
+group_errors :: proc "contextless" (
+	group, previous_group: Sixteen_Bytes,
+	previous_incomplete:   ^Sixteen_Bytes,
+	reject_controls:       bool,
+) -> Sixteen_Bytes {
+	if intrinsics.simd_extract_msbs(group) == {} {
+		errors := previous_incomplete^
+		if reject_controls {
+			errors = intrinsics.simd_bit_or(control_bytes(group), errors)
+		}
+		previous_incomplete^ = 0
+		return errors
+	}
+	one_before := intrinsics.simd_shuffle(previous_group, group, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30)
+	two_before := intrinsics.simd_shuffle(previous_group, group, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29)
+	three_before := intrinsics.simd_shuffle(previous_group, group, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28)
+
+	// Continuation bytes are 10xxxxxx: bit 7 of (group & ~(group + group)) is 1 iff 10xxxxxx.
+	continuation := intrinsics.simd_bit_and_not(group, group + group)
+	expected := intrinsics.simd_bit_or(
+		intrinsics.simd_saturating_sub(one_before, Sixteen_Bytes(0xC0 - 0x80)),
+		intrinsics.simd_bit_or(
+			intrinsics.simd_saturating_sub(two_before, Sixteen_Bytes(0xE0 - 0x80)),
+			intrinsics.simd_saturating_sub(three_before, Sixteen_Bytes(0xF0 - 0x80)),
+		),
+	)
+	count_errors := intrinsics.simd_bit_xor(continuation, expected)
+
+	// C0 and C1 start only overlong forms; F5..FF are never valid UTF-8.
+	no_lead := intrinsics.simd_bit_or(
+		lanes_equal(intrinsics.simd_bit_and(group, Sixteen_Bytes(0xFE)), 0xC0),
+		intrinsics.simd_saturating_sub(group, Sixteen_Bytes(0xF5 - 0x80)),
+	)
+
+	// Second-byte bounds via signed compare: as i8, 0x80..0x9F < -0x60 (0xA0) and 0x80..0x8F < -0x70 (0x90).
+	below_a0_bytes := intrinsics.simd_lanes_lt(transmute(Sixteen_Signed_Bytes)group, Sixteen_Signed_Bytes(-0x60))
+	below_90_bytes := intrinsics.simd_lanes_lt(transmute(Sixteen_Signed_Bytes)group, Sixteen_Signed_Bytes(-0x70))
+	lead_below_a0 := lanes_equal(one_before, 0xE0)
+	if reject_controls {
+		lead_below_a0 = intrinsics.simd_bit_or(lead_below_a0, lanes_equal(one_before, 0xC2))
+	}
+	bound_errors := intrinsics.simd_bit_or(
+		intrinsics.simd_bit_or(
+			intrinsics.simd_bit_and(lead_below_a0, below_a0_bytes),
+			intrinsics.simd_bit_and_not(lanes_equal(one_before, 0xED), below_a0_bytes),
+		),
+		intrinsics.simd_bit_or(
+			intrinsics.simd_bit_and(lanes_equal(one_before, 0xF0), below_90_bytes),
+			intrinsics.simd_bit_and_not(lanes_equal(one_before, 0xF4), below_90_bytes),
+		),
+	)
+
+	previous_incomplete^ = intrinsics.simd_saturating_sub(group, INCOMPLETE_SUBTRAHENDS)
+	out := intrinsics.simd_bit_or(intrinsics.simd_bit_or(count_errors, no_lead), bound_errors)
+	if reject_controls {
+		out = intrinsics.simd_bit_or(out, control_bytes(group))
+	}
+	return out
+}
+
+@(private = "file")
+is_valid_simd :: proc "contextless" (bytes: []u8, reject_controls: bool) -> bool #no_bounds_check {
+	n := len(bytes)
+	// Fast scalar ASCII check for short strings (< 16 bytes) before falling back to padded SIMD.
+	if n < 16 {
+		has_non_ascii := false
+		if reject_controls {
+			for i := 0; i < n; i += 1 {
+				b := bytes[i]
+				if b >= 0x80 {
+					has_non_ascii = true
+					break
+				}
+				if b <= 0x1F || b == 0x7F do return false
+			}
+		} else {
+			for i := 0; i < n; i += 1 {
+				if bytes[i] >= 0x80 {
+					has_non_ascii = true
+					break
+				}
+			}
+		}
+		if !has_non_ascii do return true
+	}
+
+	previous_group := Sixteen_Bytes(0)
+	previous_incomplete := Sixteen_Bytes(0)
+	place := 0
+	for ; place + 16 <= n; place += 16 {
+		group := intrinsics.unaligned_load((^Sixteen_Bytes)(&bytes[place]))
+		if intrinsics.simd_extract_msbs(intrinsics.simd_bit_or(group, previous_incomplete)) == {} {
+			if reject_controls && intrinsics.simd_extract_msbs(control_bytes(group)) != {} do return false
+			previous_group = group
+			continue
+		}
+		errors := group_errors(group, previous_group, &previous_incomplete, reject_controls)
+		if intrinsics.simd_extract_msbs(errors) != {} do return false
+		previous_group = group
+	}
+	if place < n {
+		last_bytes: [16]u8 = ' '
+		for i := place; i < n; i += 1 {
+			last_bytes[i - place] = bytes[i]
+		}
+		errors := group_errors(transmute(Sixteen_Bytes)last_bytes, previous_group, &previous_incomplete, reject_controls)
+		return intrinsics.simd_extract_msbs(errors) == {}
+	}
+	return intrinsics.simd_extract_msbs(previous_incomplete) == {}
+}
+}
+
+// Reports whether data is completely valid RFC 3629 UTF-8.
+// When `reject_controls` is true, also rejects C0 controls (U+0000..U+001F), DEL (U+007F),
+// and C1 controls (U+0080..U+009F) in the same 16-byte SIMD pass.
+is_valid_bytes :: proc "contextless" (data: []u8, reject_controls: bool = false) -> bool {
+	#if compiler.HAS_SIMD {
+		if reject_controls do return is_valid_simd(data, true)
+		return is_valid_simd(data, false)
+	} else {
+		if validate_prefix_bytes(data) != len(data) do return false
+		if reject_controls {
+			for i := 0; i < len(data); i += 1 {
+				b := data[i]
+				if b <= 0x1F || b == 0x7F do return false
+				if b == 0xC2 && i + 1 < len(data) && data[i + 1] <= 0x9F do return false
+			}
+		}
+		return true
+	}
+}
+
+// Reports whether text is completely valid RFC 3629 UTF-8.
+// When `reject_controls` is true, also rejects C0 controls, DEL, and C1 controls.
+is_valid_string :: proc "contextless" (text: string, reject_controls: bool = false) -> bool {
+	return is_valid_bytes(transmute([]u8)text, reject_controls)
+}
+
+// Reports whether a `[]u8` or `string` is completely valid RFC 3629 UTF-8.
+// Pass `reject_controls = true` to reject C0, DEL, and C1 control characters in the same pass.
+is_valid :: proc{is_valid_bytes, is_valid_string}
+
+// Decodes the first UTF-8 rune in data, returning the code point and byte width.
+decode_rune_bytes :: proc "contextless" (data: []u8) -> (code_point: u32, width: int) {
+	length := len(data)
+	if length == 0 do return REPLACEMENT_RUNE, 0
+	first := data[0]
+	if first < 0x80 do return u32(first), 1
+	if first >= 0xC2 && first <= 0xDF {
+		if length < 2 do return REPLACEMENT_RUNE, 1
+		second := data[1]
+		if (second & 0xC0) != 0x80 do return REPLACEMENT_RUNE, 1
+		return (u32(first & 0x1F) << 6) | u32(second & 0x3F), 2
+	}
+	if first >= 0xE0 && first <= 0xEF {
+		if length < 3 do return REPLACEMENT_RUNE, 1
+		second := data[1]
+		third := data[2]
+		if (third & 0xC0) != 0x80 do return REPLACEMENT_RUNE, 1
+		if first == 0xE0 {
+			if second < 0xA0 || second > 0xBF do return REPLACEMENT_RUNE, 1
+		} else if first == 0xED {
+			if second < 0x80 || second > 0x9F do return REPLACEMENT_RUNE, 1
+		} else {
+			if (second & 0xC0) != 0x80 do return REPLACEMENT_RUNE, 1
+		}
+		return (u32(first & 0x0F) << 12) | (u32(second & 0x3F) << 6) | u32(third & 0x3F), 3
+	}
+	if first >= 0xF0 && first <= 0xF4 {
+		if length < 4 do return REPLACEMENT_RUNE, 1
+		second := data[1]
+		third := data[2]
+		fourth := data[3]
+		if (third & 0xC0) != 0x80 || (fourth & 0xC0) != 0x80 do return REPLACEMENT_RUNE, 1
+		if first == 0xF0 {
+			if second < 0x90 || second > 0xBF do return REPLACEMENT_RUNE, 1
+		} else if first == 0xF4 {
+			if second < 0x80 || second > 0x8F do return REPLACEMENT_RUNE, 1
+		} else {
+			if (second & 0xC0) != 0x80 do return REPLACEMENT_RUNE, 1
+		}
+		return (u32(first & 0x07) << 18) | (u32(second & 0x3F) << 12) | (u32(third & 0x3F) << 6) | u32(fourth & 0x3F), 4
+	}
+	return REPLACEMENT_RUNE, 1
+}
+
+// Decodes the first UTF-8 rune in text, returning the code point and byte width.
+decode_rune_string :: proc "contextless" (text: string) -> (code_point: u32, width: int) {
+	return decode_rune_bytes(transmute([]u8)text)
+}
+
+// Decodes the first UTF-8 rune in text, returning the `rune` value and its byte width.
+// Empty input returns `(RUNE_ERROR, 0)`. Malformed bytes return `(RUNE_ERROR, 1)`.
+decode_rune_in_string :: proc "contextless" (text: string) -> (code_point: rune, width: int) {
+	decoded, decoded_width := decode_rune_bytes(transmute([]u8)text)
+	return rune(decoded), decoded_width
+}
+
+// Decodes the first UTF-8 rune in a `[]u8` or `string`, returning the code point and byte width.
+// Empty input returns `(REPLACEMENT_RUNE, 0)`. Invalid sequences return `(REPLACEMENT_RUNE, 1)`.
+decode_rune :: proc{decode_rune_bytes, decode_rune_string}
+
+// Decodes the final UTF-8 rune in data, returning the code point and byte width.
+decode_last_rune_bytes :: proc "contextless" (data: []u8) -> (code_point: u32, width: int) {
+	length := len(data)
+	if length == 0 do return REPLACEMENT_RUNE, 0
+	last_byte := data[length - 1]
+	if last_byte < 0x80 do return u32(last_byte), 1
+
+	start := length - 1
+	limit := length - 4
+	if limit < 0 do limit = 0
+	for start > limit && (data[start] & 0xC0) == 0x80 {
+		start -= 1
+	}
+	expected_width := length - start
+	decoded, decoded_width := decode_rune_bytes(data[start:])
+	if decoded_width != expected_width do return REPLACEMENT_RUNE, 1
+	return decoded, decoded_width
+}
+
+// Decodes the final UTF-8 rune in text, returning the code point and byte width.
+decode_last_rune_string :: proc "contextless" (text: string) -> (code_point: u32, width: int) {
+	return decode_last_rune_bytes(transmute([]u8)text)
+}
+
+// Decodes the final UTF-8 rune in text, returning the `rune` value and its byte width.
+// Empty input returns `(RUNE_ERROR, 0)`. Malformed trailing bytes return `(RUNE_ERROR, 1)`.
+decode_last_rune_in_string :: proc "contextless" (text: string) -> (code_point: rune, width: int) {
+	decoded, decoded_width := decode_last_rune_bytes(transmute([]u8)text)
+	return rune(decoded), decoded_width
+}
+
+// Decodes the final UTF-8 rune in a `[]u8` or `string`, returning the code point and byte width.
+// Empty input returns `(REPLACEMENT_RUNE, 0)`. Malformed trailing bytes return `(REPLACEMENT_RUNE, 1)`.
+decode_last_rune :: proc{decode_last_rune_bytes, decode_last_rune_string}
+
+// Encodes a `u32` code point into UTF-8 bytes and returns the array and byte length.
+encode_rune_u32 :: proc "contextless" (code_point: u32) -> (encoded: [4]u8, width: int) {
+	value := code_point
+	if !is_valid_rune(value) do value = REPLACEMENT_RUNE
+	if value < 0x80 {
+		encoded[0] = u8(value)
+		return encoded, 1
+	}
+	if value < 0x800 {
+		encoded[0] = u8(0xC0 | (value >> 6))
+		encoded[1] = u8(0x80 | (value & 0x3F))
+		return encoded, 2
+	}
+	if value < 0x10000 {
+		encoded[0] = u8(0xE0 | (value >> 12))
+		encoded[1] = u8(0x80 | ((value >> 6) & 0x3F))
+		encoded[2] = u8(0x80 | (value & 0x3F))
+		return encoded, 3
+	}
+	encoded[0] = u8(0xF0 | (value >> 18))
+	encoded[1] = u8(0x80 | ((value >> 12) & 0x3F))
+	encoded[2] = u8(0x80 | ((value >> 6) & 0x3F))
+	encoded[3] = u8(0x80 | (value & 0x3F))
+	return encoded, 4
+}
+
+// Encodes a `rune` code point into UTF-8 bytes and returns the array and byte length.
+encode_rune_rune :: proc "contextless" (code_point: rune) -> (encoded: [4]u8, width: int) {
+	if code_point < 0 do return encode_rune_u32(REPLACEMENT_RUNE)
+	return encode_rune_u32(u32(code_point))
+}
+
+// Encodes an `int` code point into UTF-8 bytes and returns the array and byte length.
+encode_rune_int :: proc "contextless" (code_point: int) -> (encoded: [4]u8, width: int) {
+	if code_point < 0 || code_point > int(MAXIMUM_RUNE) do return encode_rune_u32(REPLACEMENT_RUNE)
+	return encode_rune_u32(u32(code_point))
+}
+
+// Encodes code_point (`u32`, `rune`, or `int`) into UTF-8 bytes and returns the encoded array and byte length (1..4).
+// Invalid code points encode `REPLACEMENT_RUNE`.
+encode_rune :: proc{encode_rune_u32, encode_rune_rune, encode_rune_int}
+
+// Encodes code_point directly into destination, returning bytes written and success.
+encode_rune_into :: proc "contextless" (destination: []u8, code_point: u32) -> (width: int, ok: bool) {
+	encoded, count := encode_rune(code_point)
+	if len(destination) < count do return 0, false
+	for index in 0 ..< count {
+		destination[index] = encoded[index]
+	}
+	return count, true
+}
+
+// Encodes runes into a UTF-8 string allocated with allocator.
+runes_to_string :: proc(runes: []rune, allocator: Allocator = context.allocator, location := #caller_location) -> string {
+	if len(runes) == 0 do return ""
+	total := 0
+	for code_point in runes {
+		width := rune_size_rune(code_point)
+		if width < 0 do width = 3
+		total += width
+	}
+	if total == 0 do return ""
+	buffer, alloc_err := memory.allocate_bytes_non_zeroed(total, 1, allocator, location)
+	if alloc_err != .None do return ""
+	offset := 0
+	for code_point in runes {
+		encoded, width := encode_rune_rune(code_point)
+		for index in 0 ..< width {
+			buffer[offset + index] = encoded[index]
+		}
+		offset += width
+	}
+	return transmute(string)(buffer[:offset])
+}
+
+// Decodes text into a slice of runes allocated with allocator.
+string_to_runes :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) -> []rune {
+	if len(text) == 0 do return nil
+	count := rune_count_string(text)
+	if count == 0 do return nil
+	result, alloc_err := memory.make_slice_non_zeroed(rune, count, allocator, location)
+	if alloc_err != .None do return nil
+	offset := 0
+	slot := 0
+	for offset < len(text) && slot < count {
+		decoded, width := decode_rune_in_string(text[offset:])
+		if width <= 0 do break
+		result[slot] = decoded
+		slot += 1
+		offset += width
+	}
+	return result[:slot]
+}
+
+// Counts non-continuation UTF-8 bytes using `#simd[16]u8` masks.
+// For already-validated UTF-8 slices this equals the exact rune count.
+count_non_continuation_bytes :: proc "contextless" (data: []u8) -> int {
+	length := len(data)
+	offset := 0
+	total := 0
+	#if compiler.HAS_SIMD {
+		mask_c0 := simd.splat(u8(0xC0))
+		pattern_80 := simd.splat(u8(0x80))
+		for offset + 16 <= length {
+			chunk := simd.load_u8_16(data, offset)
+			continuation := intrinsics.simd_lanes_eq(intrinsics.simd_bit_and(chunk, mask_c0), pattern_80)
+			continuation_bits := simd.mask_u8(continuation)
+			total += 16 - int(intrinsics.count_ones(continuation_bits))
+			offset += 16
+		}
+	}
+	for offset < length {
+		if (data[offset] & 0xC0) != 0x80 do total += 1
+		offset += 1
+	}
+	return total
+}
+
+// Counts the number of UTF-8 runes in data.
+rune_count_bytes :: proc "contextless" (data: []u8) -> int {
+	length := len(data)
+	offset := 0
+	total := 0
+	for offset < length {
+		#if compiler.HAS_SIMD {
+			for offset + 16 <= length {
+				chunk := simd.load_u8_16(data, offset)
+				mask := simd.mask_u8(chunk)
+				if mask != 0 {
+					ascii_run := int(intrinsics.count_trailing_zeros(mask))
+					offset += ascii_run
+					total += ascii_run
+					break
+				}
+				offset += 16
+				total += 16
+			}
+		}
+		if offset >= length do break
+		if data[offset] < 0x80 {
+			for offset + 8 <= length {
+				word := intrinsics.unaligned_load((^u64)(&data[offset]))
+				high := word & ASCII_HIGH_BITS_64
+				if high != 0 {
+					ascii_run := int(intrinsics.count_trailing_zeros(high) >> 3)
+					offset += ascii_run
+					total += ascii_run
+					break
+				}
+				offset += 8
+				total += 8
+			}
+			for offset < length && data[offset] < 0x80 {
+				offset += 1
+				total += 1
+			}
+			if offset >= length do break
+		}
+		_, width := decode_rune_bytes(data[offset:])
+		offset += width
+		total += 1
+	}
+	return total
+}
+
+// Counts the number of UTF-8 runes in text.
+rune_count_string :: proc "contextless" (text: string) -> int {
+	return rune_count_bytes(transmute([]u8)text)
+}
+
+// Counts the number of UTF-8 runes in text.
+rune_count_in_string :: proc "contextless" (text: string) -> int {
+	return rune_count_bytes(transmute([]u8)text)
+}
+
+// Counts the number of UTF-8 runes in a `[]u8` or `string`.
+// Uses SIMD and SWAR fast paths over ASCII runs while matching `Rune_Iterator`
+// identically on malformed byte sequences.
+rune_count :: proc{rune_count_bytes, rune_count_string}
+
+// Double-ended UTF-8 rune iterator over a caller-owned byte slice.
+// The zero value is an empty exhausted iterator.
+Rune_Iterator :: struct {
+	data:  []u8,
+	start: int,
+	end:   int,
+}
+
+// Creates a `Rune_Iterator` spanning all of data.
+iterator_make_bytes :: proc "contextless" (data: []u8) -> Rune_Iterator {
+	return Rune_Iterator{data = data, start = 0, end = len(data)}
+}
+
+// Creates a `Rune_Iterator` spanning all of text.
+iterator_make_string :: proc "contextless" (text: string) -> Rune_Iterator {
+	return iterator_make_bytes(transmute([]u8)text)
+}
+
+// Creates a `Rune_Iterator` spanning all of a `[]u8` or `string`.
+iterator_make :: proc{iterator_make_bytes, iterator_make_string}
+
+// Returns the remaining unconsumed byte slice inside iterator.
+iterator_remaining :: proc "contextless" (iterator: ^Rune_Iterator) -> []u8 {
+	if iterator == nil || iterator.start < 0 || iterator.end > len(iterator.data) || iterator.start >= iterator.end {
+		return nil
+	}
+	return iterator.data[iterator.start:iterator.end]
+}
+
+// Decodes and advances past the next rune from the front of iterator.
+iterator_next :: proc "contextless" (iterator: ^Rune_Iterator) -> (code_point: u32, offset: int, ok: bool) {
+	if iterator == nil || iterator.start < 0 || iterator.end > len(iterator.data) || iterator.start >= iterator.end {
+		return 0, 0, false
+	}
+	current := iterator.start
+	rune_value, width := decode_rune_bytes(iterator.data[current:iterator.end])
+	if width <= 0 do return 0, 0, false
+	iterator.start = current + width
+	return rune_value, current, true
+}
+
+// Decodes and retreats past the previous rune from the back of iterator.
+iterator_previous :: proc "contextless" (iterator: ^Rune_Iterator) -> (code_point: u32, offset: int, ok: bool) {
+	if iterator == nil || iterator.start < 0 || iterator.end > len(iterator.data) || iterator.start >= iterator.end {
+		return 0, 0, false
+	}
+	rune_value, width := decode_last_rune_bytes(iterator.data[iterator.start:iterator.end])
+	if width <= 0 do return 0, 0, false
+	iterator.end -= width
+	return rune_value, iterator.end, true
+}

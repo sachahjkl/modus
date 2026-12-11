@@ -1,0 +1,388 @@
+#module http
+
+// High-level client extensions: RFC 6455 WebSocket client (`ws://` and `wss://` over
+// `std:net/socket` + `std:net/tls` + `std:net/websocket`) and redirect-following HTTP
+// requests (`http_request_follow`) with cross-origin credential stripping.
+
+#import "std:crypto"
+#import "std:encoding/base"
+#import "std:memory"
+net :: #import "std:net/address"
+#import "std:net/socket"
+#import "std:net/tls"
+#import "std:net/websocket"
+#import "std:os"
+#import "std:strings"
+#import "std:temporal"
+
+// Connects a pure-Formula RFC 6455 WebSocket client to a `ws://` or `wss://` URL.
+// Uses `std:net/tls` (TLS 1.3) for `wss://` with zero external C libraries.
+// Close with `websocket_close` and release transport storage with `websocket_connection_destroy`.
+@(require_results)
+websocket_connect :: proc(
+	url:       string,
+	options:   Client_Options = {},
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (ws: WebSocket_Connection, err: Client_Error) {
+	parsed, url_ok := parse_url(url)
+	if !url_ok do return {}, .Invalid_Url
+
+	is_tls := false
+	default_port := u16(80)
+	if strings.ascii_equal_fold(parsed.scheme, "wss") {
+		is_tls = true
+		default_port = 443
+	} else if !strings.ascii_equal_fold(parsed.scheme, "ws") {
+		return {}, .Unsupported_Scheme
+	}
+	port := parsed.has_port ? parsed.port : default_port
+
+	timeout_ms := options.timeout_milliseconds > 0 ? options.timeout_milliseconds : DEFAULT_CLIENT_TIMEOUT_MS
+	timeout := temporal.Duration(i64(timeout_ms)) * temporal.Millisecond
+
+	ip, dns_err := resolve_host(parsed.host, timeout_ms)
+	if dns_err != .None do return {}, dns_err
+	resolved := net.Socket_Address{address = ip, port = port}
+
+	tcp, conn_err := socket.tcp_connect(resolved)
+	if conn_err != .None do return {}, .Connect_Failed
+	_ = socket.tcp_set_timeout(tcp, timeout)
+
+	tls_stream: ^tls.Tls_Stream = nil
+	tls_backing: []u8 = nil
+	if is_tls {
+		backing, alloc_err := memory.make_slice(u8, size_of(tls.Tls_Stream), allocator, location)
+		if alloc_err != .None {
+			socket.tcp_close(&tcp)
+			return {}, .Out_Of_Memory
+		}
+		tls_backing = backing
+		tls_stream = (^tls.Tls_Stream)(raw_data(backing))
+		sni := len(options.tls_server_name) > 0 ? options.tls_server_name : parsed.host
+		entropy := options.tls_entropy
+		if !options.has_tls_entropy {
+			crypto.rand_bytes(entropy[:])
+		}
+		defer crypto.wipe(entropy[:])
+
+		ws_tls_err := tls.Tls_Error.None
+		if options.tls_backend.connect != nil {
+			ws_tls_err = options.tls_backend.connect(
+				options.tls_backend.user_data,
+				tls_stream,
+				tcp,
+				sni,
+				"",
+				!options.insecure_skip_verify,
+				options.verify_tls_hostname || !options.insecure_skip_verify,
+				options.tls_trust_store,
+			)
+		} else {
+			hs_buf, hs_ok := os.memory_allocate(tls.HANDSHAKE_BUFFER_CAPACITY)
+			if !hs_ok {
+				memory.free_slice(tls_backing, allocator, location)
+				socket.tcp_close(&tcp)
+				return {}, .Out_Of_Memory
+			}
+			defer _ = os.memory_free(hs_buf)
+
+			owned_store: tls.Trust_Store
+			has_owned_store := false
+			defer if has_owned_store do tls.trust_store_destroy(&owned_store, location)
+
+			active_store: ^tls.Trust_Store = nil
+			now_unix: i64 = 0
+			if !options.insecure_skip_verify {
+				if options.tls_trust_store != nil {
+					active_store = options.tls_trust_store
+				} else {
+					loaded, load_err := tls.trust_store_load_system(allocator, location)
+					if load_err != .None {
+						memory.free_slice(tls_backing, allocator, location)
+						socket.tcp_close(&tcp)
+						return {}, .Tls_Handshake_Failed
+					}
+					owned_store = loaded
+					has_owned_store = true
+					active_store = &owned_store
+				}
+				now_unix, _ = temporal.instant_to_unix_seconds(temporal.instant_now())
+			}
+			ws_tls_err = tls.tls_connect(tls_stream, tcp, sni, entropy, options.tls_cipher_suite, "", options.verify_tls_hostname || active_store != nil, active_store, now_unix, hs_buf)
+		}
+		if ws_tls_err != .None {
+			memory.free_slice(tls_backing, allocator, location)
+			socket.tcp_close(&tcp)
+			return {}, .Tls_Handshake_Failed
+		}
+	}
+
+	// Build 16-byte Sec-WebSocket-Key (Base64-encoded).
+	nonce: [16]u8
+	seed := u64(os.monotonic_nanoseconds()) ~ 0x9E37_79B9_7F4A_7C15
+	for i in 0 ..< 16 {
+		seed = seed * 6364136223846793005 + 1442695040888963407
+		nonce[i] = u8(seed >> 56)
+	}
+	key_buf: [32]u8
+	key_bytes, key_err := base.base64_encode_into(key_buf[:], nonce[:])
+	if key_err != .None {
+		if tls_stream != nil { tls.tls_close(tls_stream); memory.free_slice(tls_backing, allocator, location) }
+		socket.tcp_close(&tcp)
+		return {}, .Invalid_Argument
+	}
+	ws_key := transmute(string)key_bytes
+
+	// Build request target (`path` + optional `?query`).
+	target_buf: [2048]u8
+	target_cursor := 0
+	if !write_string(target_buf[:], &target_cursor, parsed.path) {
+		if tls_stream != nil { tls.tls_close(tls_stream); memory.free_slice(tls_backing, allocator, location) }
+		socket.tcp_close(&tcp)
+		return {}, .Invalid_Url
+	}
+	if len(parsed.query) > 0 {
+		if !write_string(target_buf[:], &target_cursor, "?") || !write_string(target_buf[:], &target_cursor, parsed.query) {
+			if tls_stream != nil { tls.tls_close(tls_stream); memory.free_slice(tls_backing, allocator, location) }
+			socket.tcp_close(&tcp)
+			return {}, .Invalid_Url
+		}
+	}
+	target := transmute(string)target_buf[:target_cursor]
+
+	// Build Host header (`host` or `host:port`).
+	host_buf: [320]u8
+	host_cursor := 0
+	_ = write_string(host_buf[:], &host_cursor, parsed.host)
+	if parsed.has_port && parsed.port != default_port {
+		_ = write_string(host_buf[:], &host_cursor, ":")
+		_ = write_uint_dec(host_buf[:], &host_cursor, u64(parsed.port))
+	}
+	host_header := transmute(string)host_buf[:host_cursor]
+
+	req_headers: [32]Header
+	hdr_count := 0
+	req_headers[hdr_count] = Header{name = "Host", value = host_header}; hdr_count += 1
+	req_headers[hdr_count] = Header{name = "Upgrade", value = "websocket"}; hdr_count += 1
+	req_headers[hdr_count] = Header{name = "Connection", value = "Upgrade"}; hdr_count += 1
+	req_headers[hdr_count] = Header{name = "Sec-WebSocket-Key", value = ws_key}; hdr_count += 1
+	req_headers[hdr_count] = Header{name = "Sec-WebSocket-Version", value = "13"}; hdr_count += 1
+	for extra in options.headers {
+		if hdr_count >= len(req_headers) do break
+		req_headers[hdr_count] = extra
+		hdr_count += 1
+	}
+
+	wire_buf: [4096]u8
+	wire, w_err := write_request(wire_buf[:], .Get, target, req_headers[:hdr_count])
+	if w_err != .None {
+		if tls_stream != nil { tls.tls_close(tls_stream); memory.free_slice(tls_backing, allocator, location) }
+		socket.tcp_close(&tcp)
+		return {}, .Buffer_Too_Small
+	}
+
+	write_err: socket.Socket_Error
+	if is_tls {
+		write_err = tls_write_all(tls_stream, wire)
+	} else {
+		write_err = socket.tcp_write_all(tcp, wire)
+	}
+	if write_err != .None {
+		if tls_stream != nil { tls.tls_close(tls_stream); memory.free_slice(tls_backing, allocator, location) }
+		socket.tcp_close(&tcp)
+		return {}, .Transport_Error
+	}
+
+	// Read 101 Switching Protocols response and validate Sec-WebSocket-Accept.
+	resp_buf: [4096]u8
+	resp_headers: [32]Header
+	total := 0
+	parsed_resp: Response
+	for {
+		if total >= len(resp_buf) {
+			if tls_stream != nil { tls.tls_close(tls_stream); memory.free_slice(tls_backing, allocator, location) }
+			socket.tcp_close(&tcp)
+			return {}, .Malformed_Response
+		}
+		n := 0
+		r_err := socket.Socket_Error.None
+		if is_tls {
+			tn, te := tls.tls_read(tls_stream, resp_buf[total:])
+			if te != .None do r_err = .Io_Error
+			n = tn
+		} else {
+			n, r_err = socket.tcp_read(tcp, resp_buf[total:])
+		}
+		if r_err != .None || n <= 0 {
+			if tls_stream != nil { tls.tls_close(tls_stream); memory.free_slice(tls_backing, allocator, location) }
+			socket.tcp_close(&tcp)
+			return {}, .Incomplete_Response
+		}
+		total += n
+		resp, p_err := parse_response(resp_buf[:total], resp_headers[:])
+		if p_err == .None {
+			parsed_resp = resp
+			break
+		}
+		if p_err != .Incomplete {
+			if tls_stream != nil { tls.tls_close(tls_stream); memory.free_slice(tls_backing, allocator, location) }
+			socket.tcp_close(&tcp)
+			return {}, .Malformed_Response
+		}
+	}
+
+	if parsed_resp.status != .Switching_Protocols {
+		if tls_stream != nil { tls.tls_close(tls_stream); memory.free_slice(tls_backing, allocator, location) }
+		socket.tcp_close(&tcp)
+		return {}, .Malformed_Response
+	}
+
+	expected_buf: [websocket.WEBSOCKET_ACCEPT_KEY_LEN]u8
+	expected_accept, exp_err := websocket.websocket_accept_key(expected_buf[:], ws_key)
+	actual_accept, has_accept := header_get(parsed_resp.headers, "Sec-WebSocket-Accept")
+	if exp_err != .None || !has_accept || actual_accept != expected_accept {
+		if tls_stream != nil { tls.tls_close(tls_stream); memory.free_slice(tls_backing, allocator, location) }
+		socket.tcp_close(&tcp)
+		return {}, .Malformed_Response
+	}
+
+	result := WebSocket_Connection{
+		stream        = tcp,
+		tls_stream    = tls_stream,
+		is_tls        = is_tls,
+		is_client     = true,
+		open          = true,
+		write_timeout = timeout,
+	}
+	// Preserve any initial WebSocket frame bytes that arrived in the same packet as the 101 response.
+	leftover := total - parsed_resp.consumed
+	if leftover > 0 && leftover <= len(result.read_buffer) {
+		_ = memory.bytes_copy(result.read_buffer[:leftover], resp_buf[parsed_resp.consumed:total])
+		result.read_filled = leftover
+	}
+	return result, .None
+}
+
+// Closes the underlying TCP/TLS transport of a client `WebSocket_Connection` and frees TLS storage.
+websocket_connection_destroy :: proc(ws: ^WebSocket_Connection, allocator: Allocator = context.allocator, location := #caller_location) {
+	if ws == nil do return
+	if ws.open {
+		websocket_close(ws, .Normal_Closure)
+	}
+	if ws.tls_stream != nil {
+		tls.tls_close(ws.tls_stream)
+		backing := ([^]u8)(ws.tls_stream)[:size_of(tls.Tls_Stream)]
+		memory.free_slice(backing, allocator, location)
+		ws.tls_stream = nil
+	}
+	socket.tcp_close(&ws.stream)
+	ws^ = {}
+}
+
+// Performs an HTTP/1.1 or HTTPS request following 301/302/303/307/308 redirects up to `max_redirects`.
+// Strips the Authorization and Cookie headers on cross-origin redirects.
+@(require_results)
+http_request_follow :: proc(
+	method:        Method,
+	url:           string,
+	body:          []u8 = nil,
+	options:       Client_Options = {},
+	max_redirects: int = 10,
+	allocator:     Allocator = context.allocator,
+	location := #caller_location,
+) -> (response: Client_Response, err: Client_Error) {
+	current_method := method
+	current_body := body
+	current_options := options
+
+	url_storage: [2048]u8
+	if len(url) > len(url_storage) do return {}, .Invalid_Url
+	_ = memory.bytes_copy(url_storage[:len(url)], transmute([]u8)url)
+	current_url := transmute(string)url_storage[:len(url)]
+
+	filtered_headers: [64]Header
+
+	hops := 0
+	for {
+		resp, req_err := http_request(current_method, current_url, current_body, current_options, allocator, location)
+		if req_err != .None do return {}, req_err
+
+		is_redirect := resp.status == .Moved_Permanently ||
+			resp.status == .Found ||
+			resp.status == .See_Other ||
+			resp.status == .Temporary_Redirect ||
+			resp.status == .Permanent_Redirect
+
+		if !is_redirect || hops >= max_redirects {
+			return resp, .None
+		}
+
+		redirect_location, has_location := header_get(resp.headers, "Location")
+		if !has_location || len(redirect_location) == 0 {
+			return resp, .None
+		}
+
+		// Copy Location before destroying `resp`.
+		next_buf: [2048]u8
+		next_len := 0
+		prev_parsed, prev_ok := parse_url(current_url)
+		if strings.has_prefix(redirect_location, "http://") || strings.has_prefix(redirect_location, "https://") {
+			if len(redirect_location) > len(next_buf) {
+				response_destroy(&resp, location)
+				return {}, .Invalid_Url
+			}
+			_ = memory.bytes_copy(next_buf[:len(redirect_location)], transmute([]u8)redirect_location)
+			next_len = len(redirect_location)
+		} else if prev_ok && len(redirect_location) > 0 && redirect_location[0] == '/' {
+			cursor := 0
+			_ = write_string(next_buf[:], &cursor, prev_parsed.scheme)
+			_ = write_string(next_buf[:], &cursor, "://")
+			_ = write_string(next_buf[:], &cursor, prev_parsed.host)
+			if prev_parsed.has_port {
+				_ = write_string(next_buf[:], &cursor, ":")
+				_ = write_uint_dec(next_buf[:], &cursor, u64(prev_parsed.port))
+			}
+			if !write_string(next_buf[:], &cursor, redirect_location) {
+				response_destroy(&resp, location)
+				return {}, .Invalid_Url
+			}
+			next_len = cursor
+		} else {
+			return resp, .None
+		}
+
+		// Strip Authorization / Cookie on cross-origin redirect.
+		next_url_str := transmute(string)next_buf[:next_len]
+		next_parsed, next_ok := parse_url(next_url_str)
+		if prev_ok && next_ok {
+			same_origin := strings.ascii_equal_fold(prev_parsed.scheme, next_parsed.scheme) &&
+				strings.ascii_equal_fold(prev_parsed.host, next_parsed.host) &&
+				prev_parsed.port == next_parsed.port
+			if !same_origin && len(current_options.headers) > 0 {
+				kept := 0
+				for h in current_options.headers {
+					if strings.ascii_equal_fold(h.name, "Authorization") || strings.ascii_equal_fold(h.name, "Cookie") {
+						continue
+					}
+					if kept < len(filtered_headers) {
+						filtered_headers[kept] = h
+						kept += 1
+					}
+				}
+				current_options.headers = filtered_headers[:kept]
+			}
+		}
+
+		// RFC 9110 §15.4: 303 (and 301/302 on POST) switches to GET without body.
+		if resp.status == .See_Other || ((resp.status == .Moved_Permanently || resp.status == .Found) && current_method == .Post) {
+			current_method = .Get
+			current_body = nil
+		}
+
+		response_destroy(&resp, location)
+		_ = memory.bytes_copy(url_storage[:next_len], next_buf[:next_len])
+		current_url = transmute(string)url_storage[:next_len]
+		hops += 1
+	}
+}

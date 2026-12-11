@@ -1,0 +1,1631 @@
+#module io
+
+// Unified byte-stream interface (`Error`, `Seek_From`, `Stream_Mode`, `Stream_Proc`,
+// `Stream`, `Reader`, `Writer`, `Read_Writer`), zero-virtual-dispatch concrete adapters
+// (`Slice_Reader`, `Slice_Writer`, `Counting_Writer`, `Fixed_Pipe`, `Buffered_Reader`,
+// `Buffered_Writer`), and universal stream helpers (`read`, `write`, `read_byte`,
+// `write_byte`, `write_string`, `flush`, `seek`, `size`, `close`, `read_exact`,
+// `write_all`, `copy_buffer`, `copy`, `read_all`). Zero OS imports.
+//
+// ```formula
+// #module example
+//
+// #import "std:io"
+//
+// main :: proc() -> int {
+// 	source_reader := io.slice_reader_make(transmute([]u8)string("formula stream"))
+// 	output_backing: [64]u8
+// 	target_writer := io.slice_writer_make(output_backing[:])
+// 	copied, err := io.copy(&target_writer, &source_reader)
+// 	assert(err == .None && copied == 14)
+// 	assert(transmute(string)io.slice_writer_written(&target_writer) == "formula stream")
+// 	return 0
+// }
+// ```
+
+#import "std:memory"
+
+// ============================================================================
+// Core Stream Protocol
+// ============================================================================
+
+// Unified error code returned by all concrete and dynamic stream operations.
+Error :: enum u8 {
+	None             = 0,
+	EOF              = 1,
+	Short_Write      = 2,
+	Short_Buffer     = 3,
+	Unexpected_EOF   = 4,
+	Unsupported      = 5,
+	Closed           = 6,
+	Invalid_Argument = 7,
+	Out_Of_Memory    = 8,
+	IO_Error         = 9,
+}
+
+// Origin reference point for stream seek operations.
+Seek_From :: enum u8 {
+	Start   = 0,
+	Current = 1,
+	End     = 2,
+}
+
+// Operation selector passed to a `Stream_Proc` callback.
+Stream_Mode :: enum u8 {
+	Read       = 0,
+	Write      = 1,
+	Read_Byte  = 2,
+	Write_Byte = 3,
+	Flush      = 4,
+	Seek       = 5,
+	Size       = 6,
+	Close      = 7,
+	Destroy    = 8,
+}
+
+// Callback signature implementing all operations of a `Stream`.
+Stream_Proc :: #type proc(
+	stream_data: rawptr,
+	mode:        Stream_Mode,
+	p:           []u8,
+	offset:      i64,
+	whence:      Seek_From,
+) -> (n: i64, err: Error)
+
+// Dynamic callback-backed byte stream pairing a `Stream_Proc` with opaque caller state.
+Stream :: struct {
+	procedure: Stream_Proc,
+	data:      rawptr,
+}
+
+// Input-capable distinct `Stream` handle.
+Reader :: distinct Stream
+
+// Output-capable distinct `Stream` handle.
+Writer :: distinct Stream
+
+// Bidirectional distinct `Stream` handle.
+Read_Writer :: distinct Stream
+
+// Converts a `Stream` to a `Reader`.
+stream_to_reader :: proc "contextless" (stream: Stream) -> Reader {
+	return Reader(stream)
+}
+
+// Converts a `Read_Writer` to a `Reader`.
+read_writer_to_reader :: proc "contextless" (stream: Read_Writer) -> Reader {
+	return Reader(Stream(stream))
+}
+
+// Returns reader unchanged so generic callers can invoke `to_reader` uniformly.
+reader_to_reader :: proc "contextless" (reader: Reader) -> Reader {
+	return reader
+}
+
+// Converts a `Stream` to a `Writer`.
+stream_to_writer :: proc "contextless" (stream: Stream) -> Writer {
+	return Writer(stream)
+}
+
+// Converts a `Read_Writer` to a `Writer`.
+read_writer_to_writer :: proc "contextless" (stream: Read_Writer) -> Writer {
+	return Writer(Stream(stream))
+}
+
+// Returns writer unchanged so generic callers can invoke `to_writer` uniformly.
+writer_to_writer :: proc "contextless" (writer: Writer) -> Writer {
+	return writer
+}
+
+// Converts a `Stream` to a `Read_Writer`.
+stream_to_read_writer :: proc "contextless" (stream: Stream) -> Read_Writer {
+	return Read_Writer(stream)
+}
+
+// ============================================================================
+// Dynamic Stream Dispatch
+// ============================================================================
+
+@(private)
+dispatch_read :: proc(stream: Stream, destination: []u8) -> (count: int, err: Error) {
+	if stream.procedure == nil do return 0, .Invalid_Argument
+	n, status := stream.procedure(stream.data, .Read, destination, 0, .Start)
+	return int(n), status
+}
+
+@(private)
+dispatch_write :: proc(stream: Stream, source: []u8) -> (count: int, err: Error) {
+	if stream.procedure == nil do return 0, .Invalid_Argument
+	n, status := stream.procedure(stream.data, .Write, source, 0, .Start)
+	return int(n), status
+}
+
+@(private)
+dispatch_read_byte :: proc(stream: Stream) -> (value: u8, err: Error) {
+	if stream.procedure == nil do return 0, .Invalid_Argument
+	single: [1]u8
+	n, status := stream.procedure(stream.data, .Read_Byte, single[:], 0, .Start)
+	if status == .Unsupported {
+		n, status = stream.procedure(stream.data, .Read, single[:], 0, .Start)
+	}
+	if status != .None do return 0, status
+	if n <= 0 do return 0, .EOF
+	return single[0], .None
+}
+
+@(private)
+dispatch_write_byte :: proc(stream: Stream, value: u8) -> Error {
+	if stream.procedure == nil do return .Invalid_Argument
+	single := [1]u8{value}
+	n, status := stream.procedure(stream.data, .Write_Byte, single[:], 0, .Start)
+	if status == .Unsupported {
+		n, status = stream.procedure(stream.data, .Write, single[:], 0, .Start)
+	}
+	if status != .None do return status
+	if n <= 0 do return .Short_Write
+	return .None
+}
+
+@(private)
+dispatch_flush :: proc(stream: Stream) -> Error {
+	if stream.procedure == nil do return .Invalid_Argument
+	_, status := stream.procedure(stream.data, .Flush, nil, 0, .Start)
+	return status
+}
+
+@(private)
+dispatch_seek :: proc(stream: Stream, offset: i64, whence: Seek_From) -> (position: i64, err: Error) {
+	if stream.procedure == nil do return 0, .Invalid_Argument
+	return stream.procedure(stream.data, .Seek, nil, offset, whence)
+}
+
+@(private)
+dispatch_size :: proc(stream: Stream) -> (total: i64, err: Error) {
+	if stream.procedure == nil do return 0, .Invalid_Argument
+	return stream.procedure(stream.data, .Size, nil, 0, .Start)
+}
+
+@(private)
+dispatch_close :: proc(stream: Stream) -> Error {
+	if stream.procedure == nil do return .Invalid_Argument
+	_, status := stream.procedure(stream.data, .Close, nil, 0, .Start)
+	return status
+}
+
+@(private)
+dispatch_destroy :: proc(stream: Stream) -> Error {
+	if stream.procedure == nil do return .Invalid_Argument
+	_, status := stream.procedure(stream.data, .Destroy, nil, 0, .Start)
+	return status
+}
+
+// Reads bytes from a `Reader` into destination.
+stream_read :: proc(reader: Reader, destination: []u8) -> (count: int, err: Error) {
+	return dispatch_read(Stream(reader), destination)
+}
+
+// Reads bytes from a pointer to `Reader` into destination.
+stream_read_ptr :: proc(reader: ^Reader, destination: []u8) -> (count: int, err: Error) {
+	if reader == nil do return 0, .Invalid_Argument
+	return dispatch_read(Stream(reader^), destination)
+}
+
+// Reads bytes from a `Read_Writer` into destination.
+read_writer_read :: proc(stream: Read_Writer, destination: []u8) -> (count: int, err: Error) {
+	return dispatch_read(Stream(stream), destination)
+}
+
+// Reads bytes from a pointer to `Read_Writer` into destination.
+read_writer_read_ptr :: proc(stream: ^Read_Writer, destination: []u8) -> (count: int, err: Error) {
+	if stream == nil do return 0, .Invalid_Argument
+	return dispatch_read(Stream(stream^), destination)
+}
+
+// Reads bytes from a `Stream` into destination.
+raw_stream_read :: proc(stream: Stream, destination: []u8) -> (count: int, err: Error) {
+	return dispatch_read(stream, destination)
+}
+
+// Reads bytes from a pointer to `Stream` into destination.
+raw_stream_read_ptr :: proc(stream: ^Stream, destination: []u8) -> (count: int, err: Error) {
+	if stream == nil do return 0, .Invalid_Argument
+	return dispatch_read(stream^, destination)
+}
+
+// Writes bytes from source into a `Writer`.
+stream_write :: proc(writer: Writer, source: []u8) -> (count: int, err: Error) {
+	return dispatch_write(Stream(writer), source)
+}
+
+// Writes bytes from source into a pointer to `Writer`.
+stream_write_ptr :: proc(writer: ^Writer, source: []u8) -> (count: int, err: Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	return dispatch_write(Stream(writer^), source)
+}
+
+// Writes bytes from source into a `Read_Writer`.
+read_writer_write :: proc(stream: Read_Writer, source: []u8) -> (count: int, err: Error) {
+	return dispatch_write(Stream(stream), source)
+}
+
+// Writes bytes from source into a pointer to `Read_Writer`.
+read_writer_write_ptr :: proc(stream: ^Read_Writer, source: []u8) -> (count: int, err: Error) {
+	if stream == nil do return 0, .Invalid_Argument
+	return dispatch_write(Stream(stream^), source)
+}
+
+// Writes bytes from source into a `Stream`.
+raw_stream_write :: proc(stream: Stream, source: []u8) -> (count: int, err: Error) {
+	return dispatch_write(stream, source)
+}
+
+// Writes bytes from source into a pointer to `Stream`.
+raw_stream_write_ptr :: proc(stream: ^Stream, source: []u8) -> (count: int, err: Error) {
+	if stream == nil do return 0, .Invalid_Argument
+	return dispatch_write(stream^, source)
+}
+
+// Reads a single byte from a `Reader`, falling back to `.Read` when `.Read_Byte` is unsupported.
+stream_read_byte :: proc(reader: Reader) -> (value: u8, err: Error) {
+	return dispatch_read_byte(Stream(reader))
+}
+
+// Reads a single byte from a pointer to `Reader`.
+stream_read_byte_ptr :: proc(reader: ^Reader) -> (value: u8, err: Error) {
+	if reader == nil do return 0, .Invalid_Argument
+	return dispatch_read_byte(Stream(reader^))
+}
+
+// Reads a single byte from a `Read_Writer`.
+read_writer_read_byte :: proc(stream: Read_Writer) -> (value: u8, err: Error) {
+	return dispatch_read_byte(Stream(stream))
+}
+
+// Reads a single byte from a pointer to `Read_Writer`.
+read_writer_read_byte_ptr :: proc(stream: ^Read_Writer) -> (value: u8, err: Error) {
+	if stream == nil do return 0, .Invalid_Argument
+	return dispatch_read_byte(Stream(stream^))
+}
+
+// Reads a single byte from a `Stream`.
+raw_stream_read_byte :: proc(stream: Stream) -> (value: u8, err: Error) {
+	return dispatch_read_byte(stream)
+}
+
+// Reads a single byte from a pointer to `Stream`.
+raw_stream_read_byte_ptr :: proc(stream: ^Stream) -> (value: u8, err: Error) {
+	if stream == nil do return 0, .Invalid_Argument
+	return dispatch_read_byte(stream^)
+}
+
+// Writes a single byte into a `Writer`, falling back to `.Write` when `.Write_Byte` is unsupported.
+stream_write_byte :: proc(writer: Writer, value: u8) -> Error {
+	return dispatch_write_byte(Stream(writer), value)
+}
+
+// Writes a single byte into a pointer to `Writer`.
+stream_write_byte_ptr :: proc(writer: ^Writer, value: u8) -> Error {
+	if writer == nil do return .Invalid_Argument
+	return dispatch_write_byte(Stream(writer^), value)
+}
+
+// Writes a single byte into a `Read_Writer`.
+read_writer_write_byte :: proc(stream: Read_Writer, value: u8) -> Error {
+	return dispatch_write_byte(Stream(stream), value)
+}
+
+// Writes a single byte into a pointer to `Read_Writer`.
+read_writer_write_byte_ptr :: proc(stream: ^Read_Writer, value: u8) -> Error {
+	if stream == nil do return .Invalid_Argument
+	return dispatch_write_byte(Stream(stream^), value)
+}
+
+// Writes a single byte into a `Stream`.
+raw_stream_write_byte :: proc(stream: Stream, value: u8) -> Error {
+	return dispatch_write_byte(stream, value)
+}
+
+// Writes a single byte into a pointer to `Stream`.
+raw_stream_write_byte_ptr :: proc(stream: ^Stream, value: u8) -> Error {
+	if stream == nil do return .Invalid_Argument
+	return dispatch_write_byte(stream^, value)
+}
+
+// Flushes buffered data on a `Writer`.
+stream_flush :: proc(writer: Writer) -> Error {
+	return dispatch_flush(Stream(writer))
+}
+
+// Flushes buffered data on a pointer to `Writer`.
+stream_flush_ptr :: proc(writer: ^Writer) -> Error {
+	if writer == nil do return .Invalid_Argument
+	return dispatch_flush(Stream(writer^))
+}
+
+// Flushes buffered data on a `Read_Writer`.
+read_writer_flush :: proc(stream: Read_Writer) -> Error {
+	return dispatch_flush(Stream(stream))
+}
+
+// Flushes buffered data on a pointer to `Read_Writer`.
+read_writer_flush_ptr :: proc(stream: ^Read_Writer) -> Error {
+	if stream == nil do return .Invalid_Argument
+	return dispatch_flush(Stream(stream^))
+}
+
+// Flushes buffered data on a `Stream`.
+raw_stream_flush :: proc(stream: Stream) -> Error {
+	return dispatch_flush(stream)
+}
+
+// Flushes buffered data on a pointer to `Stream`.
+raw_stream_flush_ptr :: proc(stream: ^Stream) -> Error {
+	if stream == nil do return .Invalid_Argument
+	return dispatch_flush(stream^)
+}
+
+// Seeks a `Stream` to offset relative to whence.
+stream_seek :: proc(stream: Stream, offset: i64, whence: Seek_From) -> (position: i64, err: Error) {
+	return dispatch_seek(stream, offset, whence)
+}
+
+// Seeks a pointer to `Stream`.
+stream_seek_ptr :: proc(stream: ^Stream, offset: i64, whence: Seek_From) -> (position: i64, err: Error) {
+	if stream == nil do return 0, .Invalid_Argument
+	return dispatch_seek(stream^, offset, whence)
+}
+
+// Seeks a `Reader`.
+reader_seek :: proc(reader: Reader, offset: i64, whence: Seek_From) -> (position: i64, err: Error) {
+	return dispatch_seek(Stream(reader), offset, whence)
+}
+
+// Seeks a pointer to `Reader`.
+reader_seek_ptr :: proc(reader: ^Reader, offset: i64, whence: Seek_From) -> (position: i64, err: Error) {
+	if reader == nil do return 0, .Invalid_Argument
+	return dispatch_seek(Stream(reader^), offset, whence)
+}
+
+// Seeks a `Writer`.
+writer_seek :: proc(writer: Writer, offset: i64, whence: Seek_From) -> (position: i64, err: Error) {
+	return dispatch_seek(Stream(writer), offset, whence)
+}
+
+// Seeks a pointer to `Writer`.
+writer_seek_ptr :: proc(writer: ^Writer, offset: i64, whence: Seek_From) -> (position: i64, err: Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	return dispatch_seek(Stream(writer^), offset, whence)
+}
+
+// Seeks a `Read_Writer`.
+read_writer_seek :: proc(stream: Read_Writer, offset: i64, whence: Seek_From) -> (position: i64, err: Error) {
+	return dispatch_seek(Stream(stream), offset, whence)
+}
+
+// Seeks a pointer to `Read_Writer`.
+read_writer_seek_ptr :: proc(stream: ^Read_Writer, offset: i64, whence: Seek_From) -> (position: i64, err: Error) {
+	if stream == nil do return 0, .Invalid_Argument
+	return dispatch_seek(Stream(stream^), offset, whence)
+}
+
+// Queries the byte size of a `Stream`.
+stream_size :: proc(stream: Stream) -> (total: i64, err: Error) {
+	return dispatch_size(stream)
+}
+
+// Queries the byte size of a pointer to `Stream`.
+stream_size_ptr :: proc(stream: ^Stream) -> (total: i64, err: Error) {
+	if stream == nil do return 0, .Invalid_Argument
+	return dispatch_size(stream^)
+}
+
+// Queries the byte size of a `Reader`.
+reader_size :: proc(reader: Reader) -> (total: i64, err: Error) {
+	return dispatch_size(Stream(reader))
+}
+
+// Queries the byte size of a pointer to `Reader`.
+reader_size_ptr :: proc(reader: ^Reader) -> (total: i64, err: Error) {
+	if reader == nil do return 0, .Invalid_Argument
+	return dispatch_size(Stream(reader^))
+}
+
+// Queries the byte size of a `Writer`.
+writer_size :: proc(writer: Writer) -> (total: i64, err: Error) {
+	return dispatch_size(Stream(writer))
+}
+
+// Queries the byte size of a pointer to `Writer`.
+writer_size_ptr :: proc(writer: ^Writer) -> (total: i64, err: Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	return dispatch_size(Stream(writer^))
+}
+
+// Queries the byte size of a `Read_Writer`.
+read_writer_size :: proc(stream: Read_Writer) -> (total: i64, err: Error) {
+	return dispatch_size(Stream(stream))
+}
+
+// Queries the byte size of a pointer to `Read_Writer`.
+read_writer_size_ptr :: proc(stream: ^Read_Writer) -> (total: i64, err: Error) {
+	if stream == nil do return 0, .Invalid_Argument
+	return dispatch_size(Stream(stream^))
+}
+
+// Closes a `Stream`.
+stream_close :: proc(stream: Stream) -> Error {
+	return dispatch_close(stream)
+}
+
+// Closes a pointer to `Stream`.
+stream_close_ptr :: proc(stream: ^Stream) -> Error {
+	if stream == nil do return .Invalid_Argument
+	return dispatch_close(stream^)
+}
+
+// Closes a `Reader`.
+reader_close :: proc(reader: Reader) -> Error {
+	return dispatch_close(Stream(reader))
+}
+
+// Closes a pointer to `Reader`.
+reader_close_ptr :: proc(reader: ^Reader) -> Error {
+	if reader == nil do return .Invalid_Argument
+	return dispatch_close(Stream(reader^))
+}
+
+// Closes a `Writer`.
+writer_close :: proc(writer: Writer) -> Error {
+	return dispatch_close(Stream(writer))
+}
+
+// Closes a pointer to `Writer`.
+writer_close_ptr :: proc(writer: ^Writer) -> Error {
+	if writer == nil do return .Invalid_Argument
+	return dispatch_close(Stream(writer^))
+}
+
+// Closes a `Read_Writer`.
+read_writer_close :: proc(stream: Read_Writer) -> Error {
+	return dispatch_close(Stream(stream))
+}
+
+// Closes a pointer to `Read_Writer`.
+read_writer_close_ptr :: proc(stream: ^Read_Writer) -> Error {
+	if stream == nil do return .Invalid_Argument
+	return dispatch_close(Stream(stream^))
+}
+
+// Destroys a `Stream`, releasing any stream-owned resources.
+stream_destroy :: proc(stream: Stream) -> Error {
+	return dispatch_destroy(stream)
+}
+
+// Destroys a pointer to `Stream`.
+stream_destroy_ptr :: proc(stream: ^Stream) -> Error {
+	if stream == nil do return .Invalid_Argument
+	return dispatch_destroy(stream^)
+}
+
+// Destroys a `Reader`.
+reader_destroy :: proc(reader: Reader) -> Error {
+	return dispatch_destroy(Stream(reader))
+}
+
+// Destroys a pointer to `Reader`.
+reader_destroy_ptr :: proc(reader: ^Reader) -> Error {
+	if reader == nil do return .Invalid_Argument
+	return dispatch_destroy(Stream(reader^))
+}
+
+// Destroys a `Writer`.
+writer_destroy :: proc(writer: Writer) -> Error {
+	return dispatch_destroy(Stream(writer))
+}
+
+// Destroys a pointer to `Writer`.
+writer_destroy_ptr :: proc(writer: ^Writer) -> Error {
+	if writer == nil do return .Invalid_Argument
+	return dispatch_destroy(Stream(writer^))
+}
+
+// Destroys a `Read_Writer`.
+read_writer_destroy :: proc(stream: Read_Writer) -> Error {
+	return dispatch_destroy(Stream(stream))
+}
+
+// Destroys a pointer to `Read_Writer`.
+read_writer_destroy_ptr :: proc(stream: ^Read_Writer) -> Error {
+	if stream == nil do return .Invalid_Argument
+	return dispatch_destroy(Stream(stream^))
+}
+
+// ============================================================================
+// Concrete Zero-Virtual-Dispatch Adapters
+// ============================================================================
+
+// Zero-copy reader over a caller-owned byte slice.
+Slice_Reader :: struct {
+	data:     []u8,
+	position: int,
+}
+
+// Creates a `Slice_Reader` positioned at the start of data.
+slice_reader_make :: proc "contextless" (data: []u8) -> Slice_Reader {
+	return Slice_Reader{data = data, position = 0}
+}
+
+// Returns the number of unread bytes remaining in reader.
+slice_reader_remaining :: proc "contextless" (reader: ^Slice_Reader) -> int {
+	if reader == nil || reader.position < 0 || reader.position >= len(reader.data) do return 0
+	return len(reader.data) - reader.position
+}
+
+// Returns a zero-copy slice of the unread bytes in reader.
+slice_reader_unread :: proc "contextless" (reader: ^Slice_Reader) -> []u8 {
+	if reader == nil || reader.position < 0 || reader.position >= len(reader.data) do return nil
+	return reader.data[reader.position:]
+}
+
+// Rebinds reader to data starting at position zero.
+slice_reader_reset :: proc "contextless" (reader: ^Slice_Reader, data: []u8) {
+	if reader == nil do return
+	reader.data = data
+	reader.position = 0
+}
+
+// Reads up to len(destination) bytes from reader into destination.
+slice_reader_read :: proc "contextless" (reader: ^Slice_Reader, destination: []u8) -> (count: int, err: Error) {
+	if reader == nil do return 0, .Invalid_Argument
+	if len(destination) == 0 do return 0, .None
+	remaining := slice_reader_remaining(reader)
+	if remaining <= 0 do return 0, .EOF
+	to_copy := len(destination)
+	if remaining < to_copy do to_copy = remaining
+	_ = memory.bytes_copy(destination[:to_copy], reader.data[reader.position : reader.position + to_copy])
+	reader.position += to_copy
+	return to_copy, .None
+}
+
+// Reads a single byte from reader.
+slice_reader_read_byte :: proc "contextless" (reader: ^Slice_Reader) -> (value: u8, err: Error) {
+	if reader == nil do return 0, .Invalid_Argument
+	if reader.position < 0 || reader.position >= len(reader.data) do return 0, .EOF
+	value = reader.data[reader.position]
+	reader.position += 1
+	return value, .None
+}
+
+// Moves the read position of reader relative to whence, returning the new byte offset.
+slice_reader_seek :: proc "contextless" (reader: ^Slice_Reader, offset: i64, whence: Seek_From) -> (position: i64, err: Error) {
+	if reader == nil do return 0, .Invalid_Argument
+	base: i64 = 0
+	switch whence {
+	case .Start:
+		base = 0
+	case .Current:
+		base = i64(reader.position)
+	case .End:
+		base = i64(len(reader.data))
+	case:
+		return 0, .Invalid_Argument
+	}
+	if offset > 0 && base > i64(0x7FFF_FFFF_FFFF_FFFF) - offset do return 0, .Invalid_Argument
+	if offset < 0 && base < -offset do return 0, .Invalid_Argument
+	target := base + offset
+	if target < 0 do return 0, .Invalid_Argument
+	reader.position = int(target)
+	return target, .None
+}
+
+// Returns the total byte length of the slice backing reader.
+slice_reader_size :: proc "contextless" (reader: ^Slice_Reader) -> (total: i64, err: Error) {
+	if reader == nil do return 0, .Invalid_Argument
+	return i64(len(reader.data)), .None
+}
+
+@(private)
+slice_reader_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        Stream_Mode,
+	p:           []u8,
+	offset:      i64,
+	whence:      Seek_From,
+) -> (n: i64, err: Error) {
+	reader := (^Slice_Reader)(stream_data)
+	if reader == nil do return 0, .Invalid_Argument
+	switch mode {
+	case .Read:
+		read_count, status := slice_reader_read(reader, p)
+		return i64(read_count), status
+	case .Read_Byte:
+		if len(p) == 0 do return 0, .Short_Buffer
+		byte_value, status := slice_reader_read_byte(reader)
+		if status != .None do return 0, status
+		p[0] = byte_value
+		return 1, .None
+	case .Seek:
+		return slice_reader_seek(reader, offset, whence)
+	case .Size:
+		return slice_reader_size(reader)
+	case .Close, .Destroy:
+		return 0, .None
+	case .Write, .Write_Byte, .Flush:
+		return 0, .Unsupported
+	}
+	return 0, .Unsupported
+}
+
+// Wraps reader as a dynamic `Reader` without copying its backing slice.
+slice_reader_to_reader :: proc "contextless" (reader: ^Slice_Reader) -> Reader {
+	if reader == nil do return Reader{}
+	return Reader(Stream{
+		procedure = slice_reader_stream_proc,
+		data      = rawptr(reader),
+	})
+}
+
+// Zero-copy writer into a caller-owned fixed byte slice.
+Slice_Writer :: struct {
+	data:     []u8,
+	position: int,
+}
+
+// Creates a `Slice_Writer` positioned at the start of data.
+slice_writer_make :: proc "contextless" (data: []u8) -> Slice_Writer {
+	return Slice_Writer{data = data, position = 0}
+}
+
+// Returns the slice of bytes written so far into writer.
+slice_writer_written :: proc "contextless" (writer: ^Slice_Writer) -> []u8 {
+	if writer == nil || writer.position <= 0 do return nil
+	limit := writer.position
+	if limit > len(writer.data) do limit = len(writer.data)
+	return writer.data[:limit]
+}
+
+// Returns the number of writable bytes remaining in writer.
+slice_writer_remaining :: proc "contextless" (writer: ^Slice_Writer) -> int {
+	if writer == nil || writer.position < 0 || writer.position >= len(writer.data) do return 0
+	return len(writer.data) - writer.position
+}
+
+// Resets writer position back to zero without changing its backing slice.
+slice_writer_reset :: proc "contextless" (writer: ^Slice_Writer) {
+	if writer == nil do return
+	writer.position = 0
+}
+
+// Writes bytes from source into writer, returning `.Short_Write` if space runs out.
+slice_writer_write :: proc "contextless" (writer: ^Slice_Writer, source: []u8) -> (count: int, err: Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	if len(source) == 0 do return 0, .None
+	remaining := slice_writer_remaining(writer)
+	if remaining <= 0 do return 0, .Short_Write
+	if len(source) <= remaining {
+		_ = memory.bytes_copy(writer.data[writer.position : writer.position + len(source)], source)
+		writer.position += len(source)
+		return len(source), .None
+	}
+	_ = memory.bytes_copy(writer.data[writer.position : writer.position + remaining], source[:remaining])
+	writer.position += remaining
+	return remaining, .Short_Write
+}
+
+// Writes a single byte into writer.
+slice_writer_write_byte :: proc "contextless" (writer: ^Slice_Writer, value: u8) -> Error {
+	if writer == nil do return .Invalid_Argument
+	if slice_writer_remaining(writer) <= 0 do return .Short_Write
+	writer.data[writer.position] = value
+	writer.position += 1
+	return .None
+}
+
+// No-op flush for unbuffered `Slice_Writer`.
+slice_writer_flush :: proc "contextless" (writer: ^Slice_Writer) -> Error {
+	if writer == nil do return .Invalid_Argument
+	return .None
+}
+
+// Returns the number of bytes written so far into writer.
+slice_writer_size :: proc "contextless" (writer: ^Slice_Writer) -> (total: i64, err: Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	return i64(len(slice_writer_written(writer))), .None
+}
+
+@(private)
+slice_writer_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        Stream_Mode,
+	p:           []u8,
+	offset:      i64,
+	whence:      Seek_From,
+) -> (n: i64, err: Error) {
+	_ = offset
+	_ = whence
+	writer := (^Slice_Writer)(stream_data)
+	if writer == nil do return 0, .Invalid_Argument
+	switch mode {
+	case .Write:
+		written, status := slice_writer_write(writer, p)
+		return i64(written), status
+	case .Write_Byte:
+		if len(p) == 0 do return 0, .Invalid_Argument
+		status := slice_writer_write_byte(writer, p[0])
+		if status != .None do return 0, status
+		return 1, .None
+	case .Flush, .Close, .Destroy:
+		return 0, .None
+	case .Size:
+		return slice_writer_size(writer)
+	case .Read, .Read_Byte, .Seek:
+		return 0, .Unsupported
+	}
+	return 0, .Unsupported
+}
+
+// Wraps writer as a dynamic `Writer`.
+slice_writer_to_writer :: proc "contextless" (writer: ^Slice_Writer) -> Writer {
+	if writer == nil do return Writer{}
+	return Writer(Stream{
+		procedure = slice_writer_stream_proc,
+		data      = rawptr(writer),
+	})
+}
+
+// Discard sink that counts every byte written to it with zero storage.
+// The zero value is ready for immediate use.
+Counting_Writer :: struct {
+	bytes_written: int,
+}
+
+// Creates a zeroed `Counting_Writer`.
+counting_writer_make :: proc "contextless" () -> Counting_Writer {
+	return Counting_Writer{bytes_written = 0}
+}
+
+// Discards source and adds len(source) to writer.bytes_written.
+counting_writer_write :: proc "contextless" (writer: ^Counting_Writer, source: []u8) -> (count: int, err: Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	writer.bytes_written += len(source)
+	return len(source), .None
+}
+
+// Counts one byte written to writer.
+counting_writer_write_byte :: proc "contextless" (writer: ^Counting_Writer, value: u8) -> Error {
+	_ = value
+	if writer == nil do return .Invalid_Argument
+	writer.bytes_written += 1
+	return .None
+}
+
+// No-op flush for `Counting_Writer`.
+counting_writer_flush :: proc "contextless" (writer: ^Counting_Writer) -> Error {
+	if writer == nil do return .Invalid_Argument
+	return .None
+}
+
+// Returns the number of bytes counted by writer.
+counting_writer_size :: proc "contextless" (writer: ^Counting_Writer) -> (total: i64, err: Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	return i64(writer.bytes_written), .None
+}
+
+// Resets the byte counter of writer back to zero.
+counting_writer_reset :: proc "contextless" (writer: ^Counting_Writer) {
+	if writer == nil do return
+	writer.bytes_written = 0
+}
+
+@(private)
+counting_writer_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        Stream_Mode,
+	p:           []u8,
+	offset:      i64,
+	whence:      Seek_From,
+) -> (n: i64, err: Error) {
+	_ = offset
+	_ = whence
+	writer := (^Counting_Writer)(stream_data)
+	if writer == nil do return 0, .Invalid_Argument
+	switch mode {
+	case .Write:
+		written, status := counting_writer_write(writer, p)
+		return i64(written), status
+	case .Write_Byte:
+		if len(p) == 0 do return 0, .Invalid_Argument
+		status := counting_writer_write_byte(writer, p[0])
+		if status != .None do return 0, status
+		return 1, .None
+	case .Flush, .Close, .Destroy:
+		return 0, .None
+	case .Size:
+		return counting_writer_size(writer)
+	case .Read, .Read_Byte, .Seek:
+		return 0, .Unsupported
+	}
+	return 0, .Unsupported
+}
+
+// Wraps writer as a dynamic `Writer`.
+counting_writer_to_writer :: proc "contextless" (writer: ^Counting_Writer) -> Writer {
+	if writer == nil do return Writer{}
+	return Writer(Stream{
+		procedure = counting_writer_stream_proc,
+		data      = rawptr(writer),
+	})
+}
+
+// Synchronous circular byte pipe backed by a caller-owned byte slice.
+Fixed_Pipe :: struct {
+	buffer: []u8,
+	head:   int,  // index of the oldest unread byte
+	count:  int,  // number of unread bytes currently buffered
+	closed: bool, // true after the writer closes the pipe
+}
+
+// Creates an empty open `Fixed_Pipe` backed by buffer.
+fixed_pipe_make :: proc "contextless" (buffer: []u8) -> Fixed_Pipe {
+	return Fixed_Pipe{buffer = buffer}
+}
+
+// Returns the number of unread bytes currently buffered in pipe.
+fixed_pipe_readable :: proc "contextless" (pipe: ^Fixed_Pipe) -> int {
+	if pipe == nil || pipe.count < 0 do return 0
+	return pipe.count
+}
+
+// Returns the number of free bytes currently writable into pipe.
+fixed_pipe_writable :: proc "contextless" (pipe: ^Fixed_Pipe) -> int {
+	if pipe == nil || pipe.closed || pipe.count >= len(pipe.buffer) do return 0
+	return len(pipe.buffer) - pipe.count
+}
+
+// Marks pipe closed so subsequent reads drain remaining bytes and then return `.EOF`.
+fixed_pipe_close :: proc "contextless" (pipe: ^Fixed_Pipe) -> Error {
+	if pipe == nil do return .Invalid_Argument
+	pipe.closed = true
+	return .None
+}
+
+// No-op flush for `Fixed_Pipe`.
+fixed_pipe_flush :: proc "contextless" (pipe: ^Fixed_Pipe) -> Error {
+	if pipe == nil do return .Invalid_Argument
+	return .None
+}
+
+// Resets pipe to empty and open without changing its backing buffer.
+fixed_pipe_reset :: proc "contextless" (pipe: ^Fixed_Pipe) {
+	if pipe == nil do return
+	pipe.head = 0
+	pipe.count = 0
+	pipe.closed = false
+}
+
+// Writes up to the available circular capacity of pipe from source.
+fixed_pipe_write :: proc "contextless" (pipe: ^Fixed_Pipe, source: []u8) -> (count: int, err: Error) {
+	if pipe == nil do return 0, .Invalid_Argument
+	if pipe.closed do return 0, .Closed
+	if len(source) == 0 do return 0, .None
+	capacity := len(pipe.buffer)
+	if capacity <= 0 || pipe.count >= capacity do return 0, .Short_Write
+
+	available := capacity - pipe.count
+	to_write := len(source)
+	status := Error.None
+	if to_write > available {
+		to_write = available
+		status = .Short_Write
+	}
+
+	tail := (pipe.head + pipe.count) % capacity
+	first_part := capacity - tail
+	if to_write < first_part do first_part = to_write
+	_ = memory.bytes_copy(pipe.buffer[tail : tail + first_part], source[:first_part])
+	second_part := to_write - first_part
+	if second_part > 0 {
+		_ = memory.bytes_copy(pipe.buffer[:second_part], source[first_part : first_part + second_part])
+	}
+	pipe.count += to_write
+	return to_write, status
+}
+
+// Writes a single byte into pipe.
+fixed_pipe_write_byte :: proc "contextless" (pipe: ^Fixed_Pipe, value: u8) -> Error {
+	single := [1]u8{value}
+	_, status := fixed_pipe_write(pipe, single[:])
+	return status
+}
+
+// Reads up to len(destination) buffered bytes from pipe.
+fixed_pipe_read :: proc "contextless" (pipe: ^Fixed_Pipe, destination: []u8) -> (count: int, err: Error) {
+	if pipe == nil do return 0, .Invalid_Argument
+	if len(destination) == 0 do return 0, .None
+	if pipe.count <= 0 {
+		if pipe.closed do return 0, .EOF
+		return 0, .None
+	}
+
+	capacity := len(pipe.buffer)
+	to_read := len(destination)
+	if pipe.count < to_read do to_read = pipe.count
+
+	first_part := capacity - pipe.head
+	if to_read < first_part do first_part = to_read
+	_ = memory.bytes_copy(destination[:first_part], pipe.buffer[pipe.head : pipe.head + first_part])
+	second_part := to_read - first_part
+	if second_part > 0 {
+		_ = memory.bytes_copy(destination[first_part : first_part + second_part], pipe.buffer[:second_part])
+	}
+	pipe.head = (pipe.head + to_read) % capacity
+	pipe.count -= to_read
+	return to_read, .None
+}
+
+// Reads a single byte from pipe.
+fixed_pipe_read_byte :: proc "contextless" (pipe: ^Fixed_Pipe) -> (value: u8, err: Error) {
+	single: [1]u8
+	read_count, status := fixed_pipe_read(pipe, single[:])
+	if status != .None do return 0, status
+	if read_count <= 0 do return 0, .EOF
+	return single[0], .None
+}
+
+@(private)
+fixed_pipe_reader_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        Stream_Mode,
+	p:           []u8,
+	offset:      i64,
+	whence:      Seek_From,
+) -> (n: i64, err: Error) {
+	_ = offset
+	_ = whence
+	pipe := (^Fixed_Pipe)(stream_data)
+	if pipe == nil do return 0, .Invalid_Argument
+	switch mode {
+	case .Read:
+		read_count, status := fixed_pipe_read(pipe, p)
+		return i64(read_count), status
+	case .Read_Byte:
+		if len(p) == 0 do return 0, .Short_Buffer
+		byte_value, status := fixed_pipe_read_byte(pipe)
+		if status != .None do return 0, status
+		p[0] = byte_value
+		return 1, .None
+	case .Close:
+		return 0, fixed_pipe_close(pipe)
+	case .Destroy:
+		return 0, .None
+	case .Write, .Write_Byte, .Flush, .Seek, .Size:
+		return 0, .Unsupported
+	}
+	return 0, .Unsupported
+}
+
+@(private)
+fixed_pipe_writer_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        Stream_Mode,
+	p:           []u8,
+	offset:      i64,
+	whence:      Seek_From,
+) -> (n: i64, err: Error) {
+	_ = offset
+	_ = whence
+	pipe := (^Fixed_Pipe)(stream_data)
+	if pipe == nil do return 0, .Invalid_Argument
+	switch mode {
+	case .Write:
+		written, status := fixed_pipe_write(pipe, p)
+		return i64(written), status
+	case .Write_Byte:
+		if len(p) == 0 do return 0, .Invalid_Argument
+		status := fixed_pipe_write_byte(pipe, p[0])
+		if status != .None do return 0, status
+		return 1, .None
+	case .Flush:
+		return 0, .None
+	case .Close:
+		return 0, fixed_pipe_close(pipe)
+	case .Destroy:
+		return 0, .None
+	case .Read, .Read_Byte, .Seek, .Size:
+		return 0, .Unsupported
+	}
+	return 0, .Unsupported
+}
+
+@(private)
+fixed_pipe_read_writer_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        Stream_Mode,
+	p:           []u8,
+	offset:      i64,
+	whence:      Seek_From,
+) -> (n: i64, err: Error) {
+	_ = offset
+	_ = whence
+	pipe := (^Fixed_Pipe)(stream_data)
+	if pipe == nil do return 0, .Invalid_Argument
+	switch mode {
+	case .Read:
+		read_count, status := fixed_pipe_read(pipe, p)
+		return i64(read_count), status
+	case .Read_Byte:
+		if len(p) == 0 do return 0, .Short_Buffer
+		byte_value, status := fixed_pipe_read_byte(pipe)
+		if status != .None do return 0, status
+		p[0] = byte_value
+		return 1, .None
+	case .Write:
+		written, status := fixed_pipe_write(pipe, p)
+		return i64(written), status
+	case .Write_Byte:
+		if len(p) == 0 do return 0, .Invalid_Argument
+		status := fixed_pipe_write_byte(pipe, p[0])
+		if status != .None do return 0, status
+		return 1, .None
+	case .Flush:
+		return 0, .None
+	case .Close:
+		return 0, fixed_pipe_close(pipe)
+	case .Destroy:
+		return 0, .None
+	case .Seek, .Size:
+		return 0, .Unsupported
+	}
+	return 0, .Unsupported
+}
+
+// Wraps the read end of pipe as a dynamic `Reader`.
+fixed_pipe_to_reader :: proc "contextless" (pipe: ^Fixed_Pipe) -> Reader {
+	if pipe == nil do return Reader{}
+	return Reader(Stream{
+		procedure = fixed_pipe_reader_stream_proc,
+		data      = rawptr(pipe),
+	})
+}
+
+// Wraps the write end of pipe as a dynamic `Writer`.
+fixed_pipe_to_writer :: proc "contextless" (pipe: ^Fixed_Pipe) -> Writer {
+	if pipe == nil do return Writer{}
+	return Writer(Stream{
+		procedure = fixed_pipe_writer_stream_proc,
+		data      = rawptr(pipe),
+	})
+}
+
+// Wraps both ends of pipe as a dynamic `Read_Writer`.
+fixed_pipe_to_read_writer :: proc "contextless" (pipe: ^Fixed_Pipe) -> Read_Writer {
+	if pipe == nil do return Read_Writer{}
+	return Read_Writer(Stream{
+		procedure = fixed_pipe_read_writer_stream_proc,
+		data      = rawptr(pipe),
+	})
+}
+
+// ============================================================================
+// Generic Buffered Adapters (Concrete Pointers and Dynamic Streams)
+// ============================================================================
+
+// Buffered pull reader over any concrete reader pointer (`^Slice_Reader`, `^Fixed_Pipe`, ...)
+// or dynamic stream (`Reader`, `^Reader`, `Read_Writer`, `Stream`).
+Buffered_Reader :: struct($Inner: typeid) {
+	inner:  Inner,
+	buffer: []u8,
+	start:  int,
+	end:    int,
+}
+
+// Creates a `Buffered_Reader` wrapping inner with caller-provided buffer.
+buffered_reader_make :: proc(inner: $Inner, buffer: []u8) -> Buffered_Reader(Inner) {
+	return Buffered_Reader(Inner){
+		inner  = inner,
+		buffer = buffer,
+	}
+}
+
+// Returns the number of unread bytes currently held inside reader's buffer.
+buffered_reader_buffered :: proc "contextless" (reader: ^Buffered_Reader($Inner)) -> int {
+	if reader == nil || reader.end <= reader.start do return 0
+	return reader.end - reader.start
+}
+
+// Refills reader's internal buffer when empty and returns a slice view of up to maximum_bytes
+// without consuming them.
+buffered_reader_peek :: proc(reader: ^Buffered_Reader($Inner), maximum_bytes: int) -> (bytes: []u8, err: Error) {
+	if reader == nil do return nil, .Invalid_Argument
+	if maximum_bytes <= 0 do return nil, .None
+	if reader.start >= reader.end {
+		if len(reader.buffer) == 0 do return nil, .Short_Buffer
+		reader.start = 0
+		reader.end = 0
+		filled, fill_err := read(reader.inner, reader.buffer)
+		reader.end = filled
+		if filled <= 0 {
+			if fill_err != .None do return nil, fill_err
+			return nil, .EOF
+		}
+	}
+	available := reader.end - reader.start
+	take := maximum_bytes
+	if available < take do take = available
+	return reader.buffer[reader.start : reader.start + take], .None
+}
+
+// Reads up to len(destination) bytes from reader, serving from its buffer first.
+buffered_reader_read :: proc(reader: ^Buffered_Reader($Inner), destination: []u8) -> (count: int, err: Error) {
+	if reader == nil do return 0, .Invalid_Argument
+	if len(destination) == 0 do return 0, .None
+
+	if reader.start < reader.end {
+		available := reader.end - reader.start
+		to_copy := len(destination)
+		if available < to_copy do to_copy = available
+		_ = memory.bytes_copy(destination[:to_copy], reader.buffer[reader.start : reader.start + to_copy])
+		reader.start += to_copy
+		if reader.start == reader.end {
+			reader.start = 0
+			reader.end = 0
+		}
+		return to_copy, .None
+	}
+
+	if len(reader.buffer) == 0 || len(destination) >= len(reader.buffer) {
+		return read(reader.inner, destination)
+	}
+
+	reader.start = 0
+	reader.end = 0
+	filled, fill_err := read(reader.inner, reader.buffer)
+	if filled <= 0 do return 0, fill_err
+	to_copy := len(destination)
+	if filled < to_copy do to_copy = filled
+	_ = memory.bytes_copy(destination[:to_copy], reader.buffer[:to_copy])
+	reader.start = to_copy
+	reader.end = filled
+	if reader.start == reader.end {
+		reader.start = 0
+		reader.end = 0
+	}
+	return to_copy, .None
+}
+
+// Reads a single byte from reader.
+buffered_reader_read_byte :: proc(reader: ^Buffered_Reader($Inner)) -> (value: u8, err: Error) {
+	if reader == nil do return 0, .Invalid_Argument
+	if reader.start < reader.end {
+		value = reader.buffer[reader.start]
+		reader.start += 1
+		if reader.start == reader.end {
+			reader.start = 0
+			reader.end = 0
+		}
+		return value, .None
+	}
+	single: [1]u8
+	read_count, status := buffered_reader_read(reader, single[:])
+	if read_count <= 0 {
+		if status == .None do return 0, .EOF
+		return 0, status
+	}
+	return single[0], .None
+}
+
+// Reads bytes from reader into destination until delimiter (inclusive), `.EOF`,
+// or destination fills up (`.Short_Buffer`).
+buffered_reader_read_until :: proc(
+	reader:      ^Buffered_Reader($Inner),
+	delimiter:   u8,
+	destination: []u8,
+) -> (count: int, err: Error) {
+	if reader == nil do return 0, .Invalid_Argument
+	written := 0
+	for {
+		if written >= len(destination) do return written, .Short_Buffer
+		byte_value, status := buffered_reader_read_byte(reader)
+		if status != .None {
+			return written, status
+		}
+		destination[written] = byte_value
+		written += 1
+		if byte_value == delimiter do return written, .None
+	}
+}
+
+// Buffered push writer over any concrete writer pointer (`^Slice_Writer`, `^Fixed_Pipe`, ...)
+// or dynamic stream (`Writer`, `^Writer`, `Read_Writer`, `Stream`).
+Buffered_Writer :: struct($Inner: typeid) {
+	inner:  Inner,
+	buffer: []u8,
+	used:   int,
+}
+
+// Creates a `Buffered_Writer` wrapping inner with caller-provided buffer.
+buffered_writer_make :: proc(inner: $Inner, buffer: []u8) -> Buffered_Writer(Inner) {
+	return Buffered_Writer(Inner){
+		inner  = inner,
+		buffer = buffer,
+	}
+}
+
+// Returns the number of unflushed bytes currently buffered in writer.
+buffered_writer_buffered :: proc "contextless" (writer: ^Buffered_Writer($Inner)) -> int {
+	if writer == nil || writer.used < 0 do return 0
+	return writer.used
+}
+
+// Returns the remaining free byte space inside writer's internal buffer.
+buffered_writer_available :: proc "contextless" (writer: ^Buffered_Writer($Inner)) -> int {
+	if writer == nil || writer.used >= len(writer.buffer) do return 0
+	return len(writer.buffer) - writer.used
+}
+
+// Flushes all buffered bytes in writer to its underlying sink.
+// Preserves any unwritten tail inside writer.buffer if the sink stops accepting bytes.
+buffered_writer_flush :: proc(writer: ^Buffered_Writer($Inner)) -> Error {
+	if writer == nil do return .Invalid_Argument
+	if writer.used <= 0 do return .None
+	total_flushed := 0
+	for total_flushed < writer.used {
+		written, write_err := write(writer.inner, writer.buffer[total_flushed:writer.used])
+		total_flushed += written
+		if write_err != .None || written <= 0 {
+			remaining := writer.used - total_flushed
+			if total_flushed > 0 && remaining > 0 {
+				_ = memory.bytes_copy(writer.buffer[:remaining], writer.buffer[total_flushed:writer.used])
+			}
+			writer.used = remaining
+			if write_err == .None do return .Short_Write
+			return write_err
+		}
+	}
+	writer.used = 0
+	return .None
+}
+
+// Writes source through writer's buffer, flushing to the underlying sink as needed.
+buffered_writer_write :: proc(writer: ^Buffered_Writer($Inner), source: []u8) -> (count: int, err: Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	if len(source) == 0 do return 0, .None
+	if len(writer.buffer) == 0 {
+		return write_all(writer.inner, source)
+	}
+	if len(source) <= len(writer.buffer) - writer.used {
+		_ = memory.bytes_copy(writer.buffer[writer.used : writer.used + len(source)], source)
+		writer.used += len(source)
+		return len(source), .None
+	}
+
+	flush_err := buffered_writer_flush(writer)
+	if flush_err != .None {
+		return 0, flush_err
+	}
+
+	if len(source) >= len(writer.buffer) {
+		return write_all(writer.inner, source)
+	}
+	_ = memory.bytes_copy(writer.buffer[:len(source)], source)
+	writer.used = len(source)
+	return len(source), .None
+}
+
+// Writes a single byte into writer, flushing first if the buffer is full.
+buffered_writer_write_byte :: proc(writer: ^Buffered_Writer($Inner), value: u8) -> Error {
+	if writer == nil do return .Invalid_Argument
+	if writer.used < len(writer.buffer) {
+		writer.buffer[writer.used] = value
+		writer.used += 1
+		return .None
+	}
+	single := [1]u8{value}
+	_, status := buffered_writer_write(writer, single[:])
+	return status
+}
+
+// ============================================================================
+// Universal Overload Sets
+// ============================================================================
+
+// Pull read overload set across all concrete `std:io` readers and dynamic streams.
+read :: proc{
+	slice_reader_read,
+	fixed_pipe_read,
+	buffered_reader_read,
+	stream_read,
+	stream_read_ptr,
+	read_writer_read,
+	read_writer_read_ptr,
+	raw_stream_read,
+	raw_stream_read_ptr,
+}
+
+// Push write overload set across all concrete `std:io` writers and dynamic streams.
+write :: proc{
+	slice_writer_write,
+	counting_writer_write,
+	fixed_pipe_write,
+	buffered_writer_write,
+	stream_write,
+	stream_write_ptr,
+	read_writer_write,
+	read_writer_write_ptr,
+	raw_stream_write,
+	raw_stream_write_ptr,
+}
+
+// Converts a concrete reader or stream handle into a dynamic `Reader`.
+to_reader :: proc{
+	reader_to_reader,
+	stream_to_reader,
+	read_writer_to_reader,
+	slice_reader_to_reader,
+	fixed_pipe_to_reader,
+}
+
+// Converts a concrete writer or stream handle into a dynamic `Writer`.
+to_writer :: proc{
+	writer_to_writer,
+	stream_to_writer,
+	read_writer_to_writer,
+	slice_writer_to_writer,
+	counting_writer_to_writer,
+	fixed_pipe_to_writer,
+}
+
+// Single-byte read overload set across all concrete `std:io` readers and dynamic streams.
+read_byte :: proc{
+	slice_reader_read_byte,
+	fixed_pipe_read_byte,
+	buffered_reader_read_byte,
+	stream_read_byte,
+	stream_read_byte_ptr,
+	read_writer_read_byte,
+	read_writer_read_byte_ptr,
+	raw_stream_read_byte,
+	raw_stream_read_byte_ptr,
+}
+
+// Single-byte write overload set across all concrete `std:io` writers and dynamic streams.
+write_byte :: proc{
+	slice_writer_write_byte,
+	counting_writer_write_byte,
+	fixed_pipe_write_byte,
+	buffered_writer_write_byte,
+	stream_write_byte,
+	stream_write_byte_ptr,
+	read_writer_write_byte,
+	read_writer_write_byte_ptr,
+	raw_stream_write_byte,
+	raw_stream_write_byte_ptr,
+}
+
+// Flush overload set across buffered writers, concrete writers, and dynamic streams.
+flush :: proc{
+	buffered_writer_flush,
+	slice_writer_flush,
+	counting_writer_flush,
+	fixed_pipe_flush,
+	stream_flush,
+	stream_flush_ptr,
+	read_writer_flush,
+	read_writer_flush_ptr,
+	raw_stream_flush,
+	raw_stream_flush_ptr,
+}
+
+// Seek dispatch overload set across seekable concrete readers and dynamic streams.
+@(private)
+seek_dispatch :: proc{
+	slice_reader_seek,
+	stream_seek,
+	stream_seek_ptr,
+	reader_seek,
+	reader_seek_ptr,
+	writer_seek,
+	writer_seek_ptr,
+	read_writer_seek,
+	read_writer_seek_ptr,
+}
+
+// Moves the position of stream to offset relative to whence, returning the new byte offset.
+// Accepts seekable concrete adapters (`^Slice_Reader`) and dynamic streams.
+seek :: proc(stream: $S, offset: i64, whence: Seek_From) -> (position: i64, err: Error) {
+	return seek_dispatch(stream, offset, whence)
+}
+
+// Size query overload set across concrete adapters and dynamic streams.
+size :: proc{
+	slice_reader_size,
+	slice_writer_size,
+	counting_writer_size,
+	stream_size,
+	stream_size_ptr,
+	reader_size,
+	reader_size_ptr,
+	writer_size,
+	writer_size_ptr,
+	read_writer_size,
+	read_writer_size_ptr,
+}
+
+// Close overload set across closeable concrete adapters and dynamic streams.
+close :: proc{
+	fixed_pipe_close,
+	stream_close,
+	stream_close_ptr,
+	reader_close,
+	reader_close_ptr,
+	writer_close,
+	writer_close_ptr,
+	read_writer_close,
+	read_writer_close_ptr,
+}
+
+// Destroy overload set across dynamic streams.
+destroy :: proc{
+	stream_destroy,
+	stream_destroy_ptr,
+	reader_destroy,
+	reader_destroy_ptr,
+	writer_destroy,
+	writer_destroy_ptr,
+	read_writer_destroy,
+	read_writer_destroy_ptr,
+}
+
+// Reset overload set across resettable concrete adapters.
+reset :: proc{
+	slice_reader_reset,
+	slice_writer_reset,
+	counting_writer_reset,
+	fixed_pipe_reset,
+}
+
+// ============================================================================
+// Universal Generic Helpers
+// ============================================================================
+
+// Writes all UTF-8 bytes of text into writer.
+write_string :: proc(writer: $W, text: string) -> (count: int, err: Error) {
+	if len(text) == 0 do return 0, .None
+	return write_all(writer, transmute([]u8)text)
+}
+
+// Repeatedly pulls from reader until destination is completely filled, `.EOF`, or an error occurs.
+// Returns `.EOF` when zero bytes were read before end of stream, or `.Unexpected_EOF` when
+// fewer than len(destination) bytes were read before end of stream.
+read_exact :: proc(reader: $R, destination: []u8) -> (count: int, err: Error) {
+	total := 0
+	for total < len(destination) {
+		step, read_err := read(reader, destination[total:])
+		total += step
+		if total >= len(destination) {
+			return total, .None
+		}
+		if read_err == .EOF {
+			if total == 0 do return 0, .EOF
+			return total, .Unexpected_EOF
+		}
+		if read_err != .None {
+			return total, read_err
+		}
+		if step <= 0 {
+			if total == 0 do return 0, .EOF
+			return total, .Unexpected_EOF
+		}
+	}
+	return total, .None
+}
+
+// Repeatedly pushes source into writer until every byte is written or an error occurs.
+write_all :: proc(writer: $W, source: []u8) -> (count: int, err: Error) {
+	total := 0
+	for total < len(source) {
+		step, write_err := write(writer, source[total:])
+		total += step
+		if write_err != .None {
+			return total, write_err
+		}
+		if step <= 0 {
+			return total, .Short_Write
+		}
+	}
+	return total, .None
+}
+
+// Copies all bytes from source to destination using caller-provided scratch buffer until `.EOF`.
+copy_buffer :: proc(destination: $W, source: $R, scratch: []u8) -> (copied: int, err: Error) {
+	if len(scratch) == 0 do return 0, .Short_Buffer
+	total := 0
+	for {
+		pulled, read_err := read(source, scratch)
+		if pulled > 0 {
+			pushed, write_err := write_all(destination, scratch[:pulled])
+			total += pushed
+			if write_err != .None {
+				return total, write_err
+			}
+		}
+		if read_err == .EOF {
+			return total, .None
+		}
+		if read_err != .None {
+			return total, read_err
+		}
+		if pulled <= 0 {
+			return total, .None
+		}
+	}
+}
+
+// Copies all bytes from source to destination using a 4096-byte stack scratch buffer until `.EOF`.
+copy :: proc(destination: $W, source: $R) -> (copied: int, err: Error) {
+	scratch: [4096]u8
+	return copy_buffer(destination, source, scratch[:])
+}
+
+// Reads all remaining bytes from reader until `.EOF`, returning a newly allocated byte slice.
+// Frees partial allocations and returns `(nil, err)` on failure.
+read_all :: proc(reader: $R, allocator: Allocator = context.allocator, location := #caller_location) -> (data: []u8, err: Error) {
+	if allocator.procedure == nil do return nil, .Invalid_Argument
+
+	buffer: []u8 = nil
+	total := 0
+	chunk: [512]u8
+
+	for {
+		pulled, read_err := read(reader, chunk[:])
+		if pulled > 0 {
+			needed := total + pulled
+			if buffer == nil {
+				allocated, alloc_err := memory.allocate_bytes_non_zeroed(needed, 1, allocator, location)
+				if alloc_err != .None {
+					return nil, .Out_Of_Memory
+				}
+				buffer = allocated
+			} else if needed > len(buffer) {
+				grown_capacity := len(buffer) * 2
+				if grown_capacity < needed do grown_capacity = needed
+				resized, resize_err := memory.resize_bytes_non_zeroed(buffer, grown_capacity, 1, allocator, location)
+				if resize_err != .None && grown_capacity > needed {
+					// Fall back to exact fit so tight fixed-capacity arenas succeed when exact bytes fit.
+					resized, resize_err = memory.resize_bytes_non_zeroed(buffer, needed, 1, allocator, location)
+				}
+				if resize_err != .None {
+					memory.free(buffer, allocator, location)
+					return nil, .Out_Of_Memory
+				}
+				buffer = resized
+			}
+			_ = memory.bytes_copy(buffer[total : total + pulled], chunk[:pulled])
+			total += pulled
+		}
+
+		if read_err == .EOF {
+			break
+		}
+		if read_err != .None {
+			memory.free(buffer, allocator, location)
+			return nil, read_err
+		}
+		if pulled <= 0 {
+			break
+		}
+	}
+
+	if total == 0 {
+		memory.free(buffer, allocator, location)
+		return nil, .None
+	}
+	if total < len(buffer) {
+		shrunk, shrunk_err := memory.resize_bytes_non_zeroed(buffer, total, 1, allocator, location)
+		if shrunk_err == .None {
+			return shrunk, .None
+		}
+		return buffer[:total], .None
+	}
+	return buffer, .None
+}

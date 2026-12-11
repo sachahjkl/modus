@@ -1,0 +1,274 @@
+#module ascii
+
+// Freestanding ASCII case folding, natural ordering, and `#simd[16]u8` byte
+// scanning for protocol identifiers, headers, extensions, and display sorting.
+// Only ASCII A-Z and a-z fold (unlike `std:strings` Unicode case folding).
+// Zero OS imports; works identically in `#run`, Linux, Windows, UEFI, and Modus.
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:simd"
+#import "std:text/unicode"
+#import "std:text/utf8"
+#import "base:compiler"
+
+// Converts an ASCII uppercase byte (`A`..`Z`) to lowercase; leaves all other bytes unchanged.
+lower_byte :: proc "contextless" (c: u8) -> u8 {
+	if c >= 'A' && c <= 'Z' do return c + ('a' - 'A')
+	return c
+}
+
+// Converts an ASCII lowercase byte (`a`..`z`) to uppercase; leaves all other bytes unchanged.
+upper_byte :: proc "contextless" (c: u8) -> u8 {
+	if c >= 'a' && c <= 'z' do return c - ('a' - 'A')
+	return c
+}
+
+// Returns an ASCII-lowercased copy of text allocated with allocator.
+lower :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: memory.Allocator_Error) {
+	if len(text) == 0 do return "", .None
+	out, alloc_err := memory.allocate_bytes_non_zeroed(len(text), 1, allocator, location)
+	if alloc_err != .None do return "", alloc_err
+	src := transmute([]u8)text
+	for index in 0 ..< len(src) {
+		out[index] = lower_byte(src[index])
+	}
+	return transmute(string)out, .None
+}
+
+// Returns an ASCII-uppercased copy of text allocated with allocator.
+upper :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: memory.Allocator_Error) {
+	if len(text) == 0 do return "", .None
+	out, alloc_err := memory.allocate_bytes_non_zeroed(len(text), 1, allocator, location)
+	if alloc_err != .None do return "", alloc_err
+	src := transmute([]u8)text
+	for index in 0 ..< len(src) {
+		out[index] = upper_byte(src[index])
+	}
+	return transmute(string)out, .None
+}
+
+// Reports whether a and b are equal under ASCII case folding.
+equal_fold :: proc "contextless" (a, b: string) -> bool {
+	if len(a) != len(b) do return false
+	for index in 0 ..< len(a) {
+		if a[index] != b[index] && lower_byte(a[index]) != lower_byte(b[index]) {
+			return false
+		}
+	}
+	return true
+}
+
+// Reports whether text begins with prefix under ASCII case folding.
+has_prefix_fold :: proc "contextless" (text, prefix: string) -> bool {
+	return len(text) >= len(prefix) && equal_fold(text[:len(prefix)], prefix)
+}
+
+// Reports whether text ends with suffix under ASCII case folding.
+has_suffix_fold :: proc "contextless" (text, suffix: string) -> bool {
+	return len(text) >= len(suffix) && equal_fold(text[len(text) - len(suffix):], suffix)
+}
+
+// Reports whether haystack contains needle under ASCII case folding.
+contains_fold :: proc "contextless" (haystack, needle: string) -> bool {
+	if len(needle) == 0 do return true
+	if len(needle) > len(haystack) do return false
+	for index := 0; index + len(needle) <= len(haystack); index += 1 {
+		if equal_fold(haystack[index : index + len(needle)], needle) do return true
+	}
+	return false
+}
+
+// Compares a and b under ASCII case folding, breaking ties by raw byte order.
+// Returns < 0 when a precedes b, 0 only when the bytes are identical, > 0 otherwise.
+compare_fold :: proc "contextless" (a, b: string) -> int {
+	limit := len(a)
+	if len(b) < limit do limit = len(b)
+	for index in 0 ..< limit {
+		x := lower_byte(a[index])
+		y := lower_byte(b[index])
+		if x != y do return int(x) - int(y)
+	}
+	if len(a) != len(b) do return len(a) - len(b)
+	for index in 0 ..< len(a) {
+		if a[index] != b[index] do return int(a[index]) - int(b[index])
+	}
+	return 0
+}
+
+// Compares a and b in natural order: ASCII digit runs compare numerically ("file 2" before "file 10"),
+// other bytes compare under ASCII case folding. Ties break by fewer leading zeros ("a1" before "a01"),
+// then by `compare_fold`.
+compare_natural :: proc "contextless" (a, b: string) -> int {
+	is_digit :: proc "contextless" (c: u8) -> bool { return c >= '0' && c <= '9' }
+	i, j := 0, 0
+	zeros := 0
+	for i < len(a) && j < len(b) {
+		x, y := a[i], b[j]
+		if is_digit(x) && is_digit(y) {
+			ia, ib := i, j
+			for ia < len(a) && a[ia] == '0' { ia += 1 }
+			for ib < len(b) && b[ib] == '0' { ib += 1 }
+			ea, eb := ia, ib
+			for ea < len(a) && is_digit(a[ea]) { ea += 1 }
+			for eb < len(b) && is_digit(b[eb]) { eb += 1 }
+			if ea - ia != eb - ib do return (ea - ia) - (eb - ib)
+			for k in 0 ..< ea - ia {
+				if a[ia + k] != b[ib + k] do return int(a[ia + k]) - int(b[ib + k])
+			}
+			if zeros == 0 do zeros = (ia - i) - (ib - j)
+			i, j = ea, eb
+			continue
+		}
+		lx, ly := lower_byte(x), lower_byte(y)
+		if lx != ly do return int(lx) - int(ly)
+		i += 1
+		j += 1
+	}
+	if i < len(a) do return 1
+	if j < len(b) do return -1
+	if zeros != 0 do return zeros
+	return compare_fold(a, b)
+}
+
+// Base letters for U+00C0..U+00FF and U+0100..U+017F ('.' marks non-letter signs kept as-is).
+@(private = "file")
+LATIN_1_BASE :: "aaaaaaaceeeeiiiidnooooo.ouuuuy.saaaaaaaceeeeiiiidnooooo.ouuuuy.y"
+@(private = "file")
+LATIN_A_BASE :: "aaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiiiijjkkkllllllllllnnnnnnnnnoooooooorrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs"
+#assert(len(LATIN_1_BASE) == 0x40)
+#assert(len(LATIN_A_BASE) == 0x80)
+
+@(private = "file")
+fold_latin :: proc "contextless" (r: rune) -> rune {
+	switch {
+	case r < 0x80:
+		if r >= 'A' && r <= 'Z' do return r + ('a' - 'A')
+		return r
+	case r >= 0xC0 && r < 0x100:
+		bases := LATIN_1_BASE
+		if c := bases[r - 0xC0]; c != '.' do return rune(c)
+	case r >= 0x100 && r < 0x180:
+		bases := LATIN_A_BASE
+		return rune(bases[r - 0x100])
+	}
+	return unicode.to_lower(r)
+}
+
+// Compares a and b in natural display order, folding Latin-1 and Latin Extended-A diacritics
+// and Unicode case ("été" before "Étude", "file 2" before "file 10").
+compare_natural_latin :: proc "contextless" (a, b: string) -> int {
+	is_digit :: proc "contextless" (c: u8) -> bool { return c >= '0' && c <= '9' }
+	i, j := 0, 0
+	zeros := 0
+	for i < len(a) && j < len(b) {
+		ca, cb := a[i], b[j]
+		if is_digit(ca) && is_digit(cb) {
+			ia, ib := i, j
+			for ia < len(a) && a[ia] == '0' { ia += 1 }
+			for ib < len(b) && b[ib] == '0' { ib += 1 }
+			ea, eb := ia, ib
+			for ea < len(a) && is_digit(a[ea]) { ea += 1 }
+			for eb < len(b) && is_digit(b[eb]) { eb += 1 }
+			if ea - ia != eb - ib do return (ea - ia) - (eb - ib)
+			for k in 0 ..< ea - ia {
+				if a[ia + k] != b[ib + k] do return int(a[ia + k]) - int(b[ib + k])
+			}
+			if zeros == 0 do zeros = (ia - i) - (ib - j)
+			i, j = ea, eb
+			continue
+		}
+		ra, wa := rune(ca), 1
+		rb, wb := rune(cb), 1
+		if ca >= 0x80 { ra, wa = utf8.decode_rune_in_string(a[i:]) }
+		if cb >= 0x80 { rb, wb = utf8.decode_rune_in_string(b[j:]) }
+		la, lb := fold_latin(ra), fold_latin(rb)
+		if la != lb {
+			if la < lb do return -1
+			return 1
+		}
+		i += wa
+		j += wb
+	}
+	if i < len(a) do return 1
+	if j < len(b) do return -1
+	if zeros != 0 do return zeros
+	limit := len(a)
+	if len(b) < limit do limit = len(b)
+	for k in 0 ..< limit {
+		if a[k] != b[k] do return int(a[k]) - int(b[k])
+	}
+	return len(a) - len(b)
+}
+
+@(private)
+LANES :: 16
+
+#if compiler.HAS_SIMD {
+@(private)
+Bytes :: #simd[LANES]u8
+}
+
+// Lowers the leading pure-ASCII prefix of text into dst (`A`..`Z` to `a`..`z`) and returns its byte length.
+// Stops at the first byte >= 0x80 or at `min(len(dst), len(text))`.
+lower_run :: proc "contextless" (dst: []u8, text: string) -> int {
+	n := len(dst)
+	if len(text) < n do n = len(text)
+	if n == 0 do return 0
+	src, out := raw_data(text), raw_data(dst)
+	i := 0
+	#if compiler.HAS_SIMD {
+		for ; i + LANES <= n; i += LANES {
+			v := intrinsics.unaligned_load((^Bytes)(&src[i]))
+			if simd.mask_u8(v) != 0 do break
+			upper_mask := (v - Bytes(0x41)) < Bytes(26)
+			intrinsics.unaligned_store((^Bytes)(&out[i]), intrinsics.simd_select(upper_mask, v + Bytes(0x20), v))
+		}
+	}
+	for ; i < n && src[i] < 0x80; i += 1 {
+		out[i] = lower_byte(src[i])
+	}
+	return i
+}
+
+// Maximum set length accelerated by the 16-byte SIMD scan in `index_any_byte`.
+INDEX_ANY_SET_MAX :: 8
+
+// Returns the index of the first byte in text that is in set, strictly below `below`,
+// or >= 0x80 when `non_ascii` is true. Returns -1 when no byte matches.
+index_any_byte :: proc "contextless" (text: string, set: string, below: u8 = 0, non_ascii: bool = false) -> int {
+	if len(text) == 0 do return -1
+	src := raw_data(text)
+	i := 0
+	#if compiler.HAS_SIMD {
+		if len(set) <= INDEX_ANY_SET_MAX {
+			wanted: [INDEX_ANY_SET_MAX]Bytes
+			for k in 0 ..< len(set) {
+				wanted[k] = set[k]
+			}
+			low: Bytes = below
+			high: Bytes = 0x80
+			for ; i + LANES <= len(text); i += LANES {
+				v := intrinsics.unaligned_load((^Bytes)(&src[i]))
+				hit := v < low
+				if non_ascii {
+					hit |= v >= high
+				}
+				for k in 0 ..< len(set) {
+					hit |= v == wanted[k]
+				}
+				if m := simd.mask_u8(hit); m != 0 {
+					return i + int(intrinsics.count_trailing_zeros(m))
+				}
+			}
+		}
+	}
+	for ; i < len(text); i += 1 {
+		c := src[i]
+		if c < below || (non_ascii && c >= 0x80) do return i
+		for k in 0 ..< len(set) {
+			if set[k] == c do return i
+		}
+	}
+	return -1
+}

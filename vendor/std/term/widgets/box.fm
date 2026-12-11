@@ -1,0 +1,71 @@
+#module widgets
+
+#import "std:io"
+#import "std:term/style"
+
+// A box: a border with a title in its top line around a body of text.
+Box :: struct {
+	title:         string,
+	body:          string,            // can hold styled spans and newlines
+	border:        style.Border_Kind, // `.None` draws `.Rounded`
+	maximum_width: int,               // the most columns of the whole box, its border included; 0 for no limit but the terminal
+	border_style:  style.Style,       // the colors of the border and of the title
+}
+
+// Writes a box: `╭─ title ──╮`, then each line of the body between `│ ` and
+// ` │`, then the bottom line. The box takes the width of its widest line and
+// of its title, up to its maximum width and the width of the terminal; only a
+// line wider than that wraps.
+box :: proc(content: Box, theme: Theme, capabilities: style.Capabilities, writer: io.Writer) -> io.Error {
+	_ = theme
+	kind := content.border if content.border != .None else .Rounded
+	glyphs := style.border_glyphs(kind)
+	title_width := style.display_width(content.title)
+	// The columns inside the border: the padding and the widest line, or "─ title ─".
+	inner := style.display_width(content.body) + 2
+	if len(content.title) > 0 && title_width + 4 > inner do inner = title_width + 4
+	if content.maximum_width > 0 && inner > content.maximum_width - 2 do inner = content.maximum_width - 2
+	if capabilities.width > 0 && inner > capabilities.width - 2 do inner = capabilities.width - 2
+	if inner < 3 do inner = 3
+
+	output := style.Output{writer = writer}
+	border := style.Style{foreground = content.border_style.foreground, background = content.border_style.background}
+	sequence: style.Sequence
+	style.sequence_make(&sequence, border.foreground, border.background, {}, capabilities)
+	reset := style.RESET if sequence.length > 0 else ""
+
+	// The top line: the title, cut when the box is narrower than it.
+	style.output_write(&output, style.sequence_text(&sequence))
+	style.output_write(&output, glyphs.top_left)
+	used := 0
+	if len(content.title) > 0 {
+		style.output_write(&output, glyphs.top)
+		style.output_write(&output, " ")
+		style.output_write(&output, reset)
+		titles := style.line_iterator_make(content.title, max(inner - 3, 1), .Cut)
+		title_line, _ := style.line_next(&titles)
+		title_sequence: style.Sequence
+		style.sequence_make(&title_sequence, content.border_style.foreground, content.border_style.background, content.border_style.attributes, capabilities)
+		style.output_write(&output, style.sequence_text(&title_sequence))
+		style.output_line(&output, title_line, 0, .Left, "")
+		if title_sequence.length > 0 do style.output_write(&output, style.RESET)
+		style.output_write(&output, style.sequence_text(&sequence))
+		style.output_write(&output, " ")
+		used = title_line.width + 3
+	}
+	style.output_repeat(&output, glyphs.top, inner - used)
+	style.output_write(&output, glyphs.top_right)
+	style.output_write(&output, reset)
+
+	// The body is a block with the three other sides of the border.
+	body := style.Style{
+		border       = kind,
+		border_sides = {.Left, .Right, .Bottom},
+		border_color = content.border_style.foreground,
+		padding      = {0, 1, 0, 1},
+		width        = inner - 2,
+	}
+	style.output_write(&output, "\n")
+	style.output_block(&output, body, content.body, capabilities)
+	return output.error
+}

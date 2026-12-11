@@ -1,0 +1,134 @@
+#+build !linux !windows
+#module threads
+
+#import "base:intrinsics"
+#import "base:target"
+#import "std:sys/modus"
+#import "std:temporal"
+
+// Direct Modus kernel threading (`Operation.Thread_Create` + `Word_Wait` join +
+// `kernel_enter` sleep/yield), with safe failure stubs on bare freestanding.
+
+@(private = "file")
+Modus_Thread_Control :: struct {
+	entry:     Thread_Entry,
+	user_data: rawptr,
+	handle:    modus.Handle,
+	done:      u32,
+}
+
+@(private = "file")
+modus_thread_trampoline :: proc "c" (parameter: rawptr) {
+	ctrl := (^Modus_Thread_Control)(parameter)
+	if ctrl != nil && ctrl.entry != nil {
+		ctrl.entry(ctrl.user_data)
+	}
+	if ctrl != nil {
+		intrinsics.atomic_store_explicit(&ctrl.done, 1, .Release)
+		modus.word_wake(&ctrl.done, 1)
+	}
+	modus.thread_stop()
+}
+
+// Sets the OS-visible name of the calling thread.
+set_current_thread_name :: proc "contextless" (name: string) {
+	_ = name
+}
+
+// Spawns a new Modus kernel thread running `entry(user_data)` on a newly mapped
+// stack of at least `stack_size` bytes. Returns `false` on bare freestanding.
+thread_spawn :: proc(entry: Thread_Entry, user_data: rawptr, stack_size: int = THREAD_STACK_SIZE, location := #caller_location) -> (thread: Thread, ok: bool) {
+	_ = location
+	#if target.OS == .Modus {
+		if entry == nil do return {}, false
+		// Reserve one extra page at the bottom of the mapping for the control
+		// block so `thread_spawn` needs zero heap allocation.
+		req_stack := stack_size if stack_size >= 16 * modus.PAGE_SIZE else 16 * modus.PAGE_SIZE
+		total_bytes := ((req_stack + modus.PAGE_SIZE - 1) / modus.PAGE_SIZE + 1) * modus.PAGE_SIZE
+		backing, alloc_ok := modus.memory_allocate(total_bytes)
+		if !alloc_ok || len(backing) < 2 * modus.PAGE_SIZE {
+			return {}, false
+		}
+		ctrl := (^Modus_Thread_Control)(raw_data(backing))
+		ctrl^ = {
+			entry     = entry,
+			user_data = user_data,
+			done      = 0,
+		}
+		stack_top := uintptr(raw_data(backing)) + uintptr(len(backing))
+		handle, created := modus.thread_create(modus_thread_trampoline, stack_top, rawptr(ctrl))
+		if !created {
+			_ = modus.memory_free(backing)
+			return {}, false
+		}
+		ctrl.handle = handle
+		return Thread{
+			handle  = rawptr(ctrl),
+			backing = backing,
+		}, true
+	} else {
+		_ = entry
+		_ = user_data
+		_ = stack_size
+		return {}, false
+	}
+}
+
+// Blocks until `thread` finishes executing via Modus `Word_Wait`, closes its
+// thread handle, unmaps its stack, and resets `thread` to the zero value.
+thread_join :: proc(thread: ^Thread) -> bool {
+	if thread == nil || thread.handle == nil do return false
+	#if target.OS == .Modus {
+		ctrl := (^Modus_Thread_Control)(thread.handle)
+		for intrinsics.atomic_load_explicit(&ctrl.done, .Acquire) == 0 {
+			modus.word_wait(&ctrl.done, 0, modus.WAIT_FOREVER)
+		}
+		_ = modus.handle_close(ctrl.handle)
+		if len(thread.backing) > 0 {
+			_ = modus.memory_free(thread.backing)
+		}
+		thread^ = {}
+		return true
+	} else {
+		return false
+	}
+}
+
+// Suspends execution of the calling thread for at least `duration`.
+sleep :: proc "contextless" (duration: temporal.Duration) {
+	if duration <= 0 do return
+	#if target.OS == .Modus {
+		ms := u64(i64(duration) / 1_000_000)
+		if ms == 0 {
+			ms = 1
+		}
+		modus.sleep_milliseconds(ms)
+	}
+}
+
+// Yields the processor so another runnable thread can execute.
+yield :: proc "contextless" () {
+	#if target.OS == .Modus {
+		_ = modus.kernel_enter(0)
+	}
+}
+
+@(private)
+detached_reap_sweep :: proc() {
+}
+
+@(private)
+detached_release :: proc(handle: rawptr, backing: []u8) {
+	#if target.OS == .Modus {
+		if handle != nil {
+			ctrl := (^Modus_Thread_Control)(handle)
+			_ = modus.handle_close(ctrl.handle)
+		}
+		if len(backing) > 0 {
+			_ = modus.memory_free(backing)
+		}
+	} else {
+		_ = handle
+		_ = backing
+	}
+}

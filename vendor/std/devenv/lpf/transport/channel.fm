@@ -1,0 +1,352 @@
+#module transport
+
+// Shared-memory channels, child-process supervisor, and document store for LPF v1.0.
+//
+// `std:devenv/lpf/transport` implements the host OS transport layer for Language
+// Provider Fabric (LPF) v1.0: heap and OS shared-memory channels (Linux `memfd_create`
+// with process-shared futexes, Windows inheritable pagefile-backed sections),
+// Dekker zero-syscall doorbells, chunked document transfers, an out-of-process
+// provider supervisor with crash recovery, a C-ABI in-process plugin interface,
+// and a provider-side UTF-8 document store.
+//
+// ```formula
+// #module example
+//
+// #import "std:devenv/lpf/transport"
+// #import "std:devenv/lpf/wire"
+//
+// main :: proc() -> int {
+// 	ch, ok := transport.channel_create_heap(4096, 4096)
+// 	assert(ok)
+// 	defer transport.channel_destroy(&ch)
+//
+// 	tx: [128]u8
+// 	rx: [128]u8
+// 	payload, enc_ok := wire.encode_hello(tx[:], wire.CAP_DIAGNOSTICS, "host", ".")
+// 	assert(enc_ok)
+// 	assert(transport.host_push(&ch, wire.Msg_Header{kind = .Hello, req_id = 1}, payload) == .None)
+//
+// 	hdr, got, pop_err := transport.provider_pop(&ch, rx[:])
+// 	assert(pop_err == .None)
+// 	assert(hdr.kind == .Hello && hdr.req_id == 1)
+// 	hello, dec_ok := wire.decode_hello(got)
+// 	assert(dec_ok && hello.client_name == "host")
+// 	return 0
+// }
+// ```
+
+#import "std:memory"
+#import "std:os"
+wire :: #import "../wire"
+
+Channel_Kind :: enum u8 {
+	None     = 0,
+	Heap     = 1,
+	Shm      = 2,
+	Borrowed = 3, // attached to externally owned memory (in-process plugin side)
+}
+
+Channel :: struct {
+	kind:      Channel_Kind,
+	is_host:   bool,
+	buf:       []u8,
+	shm:       Shm_Mapping,
+	geom:      wire.Control_Geometry, // private copy: never re-read from shared memory
+	ctrl:      ^wire.Control_Header,
+	ed_ring:   wire.Ring_View,
+	prov_ring: wire.Ring_View,
+}
+
+channel_create_heap :: proc(ed_cap: u32 = wire.DEFAULT_RING_CAP, prov_cap: u32 = wire.DEFAULT_RING_CAP, location := #caller_location) -> (ch: Channel, ok: bool) {
+	req_size, size_ok := wire.region_required_size(ed_cap, prov_cap)
+	if !size_ok do return {}, false
+
+	buf, alloc_err := memory.make_slice(u8, int(req_size), os.heap_allocator(), location)
+	if alloc_err != .None do return {}, false
+
+	geom, init_ok := wire.control_init(buf, ed_cap, prov_cap)
+	if !init_ok {
+		memory.free(buf, os.heap_allocator(), location)
+		return {}, false
+	}
+
+	ctrl := wire.control_ptr(buf)
+	ctrl.host_state.store(u32(wire.Host_State.Running), .Release)
+
+	return Channel{
+		kind      = .Heap,
+		is_host   = true,
+		buf       = buf,
+		shm       = Shm_Mapping{fd = -1},
+		geom      = geom,
+		ctrl      = ctrl,
+		ed_ring   = wire.ring_ed_to_prov(buf, geom),
+		prov_ring = wire.ring_prov_to_ed(buf, geom),
+	}, true
+}
+
+channel_create_shm :: proc(ed_cap: u32 = wire.DEFAULT_RING_CAP, prov_cap: u32 = wire.DEFAULT_RING_CAP) -> (ch: Channel, ok: bool) {
+	req_size, size_ok := wire.region_required_size(ed_cap, prov_cap)
+	if !size_ok do return {}, false
+
+	shm, shm_ok := shm_create(req_size)
+	if !shm_ok do return {}, false
+
+	geom, init_ok := wire.control_init(shm.buf, ed_cap, prov_cap)
+	if !init_ok {
+		shm_destroy(&shm)
+		return {}, false
+	}
+
+	ctrl := wire.control_ptr(shm.buf)
+	ctrl.host_state.store(u32(wire.Host_State.Running), .Release)
+
+	return Channel{
+		kind      = .Shm,
+		is_host   = true,
+		buf       = shm.buf,
+		shm       = shm,
+		geom      = geom,
+		ctrl      = ctrl,
+		ed_ring   = wire.ring_ed_to_prov(shm.buf, geom),
+		prov_ring = wire.ring_prov_to_ed(shm.buf, geom),
+	}, true
+}
+
+channel_attach_shm :: proc(fd: i32, size: u64) -> (ch: Channel, ok: bool) {
+	shm, shm_ok := shm_attach_fd(fd, size)
+	if !shm_ok do return {}, false
+
+	geom, att_ok := wire.control_attach(shm.buf)
+	if !att_ok {
+		shm_destroy(&shm)
+		return {}, false
+	}
+
+	return Channel{
+		kind      = .Shm,
+		is_host   = false,
+		buf       = shm.buf,
+		shm       = shm,
+		geom      = geom,
+		ctrl      = wire.control_ptr(shm.buf),
+		ed_ring   = wire.ring_ed_to_prov(shm.buf, geom),
+		prov_ring = wire.ring_prov_to_ed(shm.buf, geom),
+	}, true
+}
+
+channel_attach_memory :: proc(buf: []u8) -> (ch: Channel, ok: bool) {
+	geom, att_ok := wire.control_attach(buf)
+	if !att_ok do return {}, false
+
+	return Channel{
+		kind      = .Borrowed,
+		is_host   = false,
+		buf       = buf,
+		shm       = Shm_Mapping{fd = -1},
+		geom      = geom,
+		ctrl      = wire.control_ptr(buf),
+		ed_ring   = wire.ring_ed_to_prov(buf, geom),
+		prov_ring = wire.ring_prov_to_ed(buf, geom),
+	}, true
+}
+
+channel_destroy :: proc(ch: ^Channel, location := #caller_location) {
+	if ch == nil do return
+	switch ch.kind {
+	case .Heap:
+		if len(ch.buf) > 0 {
+			memory.free(ch.buf, os.heap_allocator(), location)
+		}
+	case .Shm:
+		shm_destroy(&ch.shm)
+	case .Borrowed, .None:
+	}
+	ch^ = {}
+}
+
+// ---- Host-side Dekker push / pop / wait ----
+
+host_wake_provider :: proc "contextless" (ch: ^Channel) {
+	if ch == nil || ch.ctrl == nil do return
+	_ = ch.ctrl.prov_doorbell.add(1, .Release)
+	doorbell_wake(&ch.ctrl.prov_doorbell)
+}
+
+host_push :: proc "contextless" (ch: ^Channel, hdr: wire.Msg_Header, payload: []u8) -> wire.Ring_Error {
+	err := wire.ring_try_push(ch.ed_ring, hdr, payload)
+	if err != .None do return err
+	// Dekker fast path: skip kernel wake when provider is already active.
+	if ch.ctrl.prov_wait_flag.load(.Seq_Cst) != 0 {
+		host_wake_provider(ch)
+	}
+	return .None
+}
+
+host_pop :: proc "contextless" (ch: ^Channel, scratch: []u8) -> (hdr: wire.Msg_Header, payload: []u8, err: wire.Ring_Error) {
+	return wire.ring_try_pop_copy(ch.prov_ring, scratch)
+}
+
+// Waits until Ring_B has data, the provider crashes/closes, or timeout_ms expires.
+// Returns true if data is available or provider state changed, false on timeout.
+host_wait_readable :: proc "contextless" (ch: ^Channel, timeout_ms: i64) -> bool {
+	if wire.ring_has_data(ch.prov_ring) do return true
+	pstate := wire.Provider_State(ch.ctrl.provider_state.load(.Acquire))
+	if pstate == .Crashed || pstate == .Closed do return true
+
+	seq := ch.ctrl.host_doorbell.load(.Acquire)
+	ch.ctrl.host_wait_flag.store(1, .Seq_Cst)
+
+	// Re-check after Seq_Cst store to close the lost-wakeup window.
+	if wire.ring_has_data(ch.prov_ring) {
+		ch.ctrl.host_wait_flag.store(0, .Relaxed)
+		return true
+	}
+	pstate = wire.Provider_State(ch.ctrl.provider_state.load(.Seq_Cst))
+	if pstate == .Crashed || pstate == .Closed {
+		ch.ctrl.host_wait_flag.store(0, .Relaxed)
+		return true
+	}
+
+	woke := doorbell_wait(&ch.ctrl.host_doorbell, seq, timeout_ms)
+	ch.ctrl.host_wait_flag.store(0, .Release)
+	return woke || wire.ring_has_data(ch.prov_ring)
+}
+
+// ---- Provider-side Dekker push / pop / wait ----
+
+provider_wake_host :: proc "contextless" (ch: ^Channel) {
+	if ch == nil || ch.ctrl == nil do return
+	_ = ch.ctrl.host_doorbell.add(1, .Release)
+	doorbell_wake(&ch.ctrl.host_doorbell)
+}
+
+provider_push :: proc "contextless" (ch: ^Channel, hdr: wire.Msg_Header, payload: []u8) -> wire.Ring_Error {
+	err := wire.ring_try_push(ch.prov_ring, hdr, payload)
+	if err != .None do return err
+	if ch.ctrl.host_wait_flag.load(.Seq_Cst) != 0 {
+		provider_wake_host(ch)
+	}
+	return .None
+}
+
+provider_pop :: proc "contextless" (ch: ^Channel, scratch: []u8) -> (hdr: wire.Msg_Header, payload: []u8, err: wire.Ring_Error) {
+	return wire.ring_try_pop_copy(ch.ed_ring, scratch)
+}
+
+// Waits until Ring_A has data, host closes/dies, or timeout_ms expires.
+provider_wait_readable :: proc "contextless" (ch: ^Channel, timeout_ms: i64) -> bool {
+	if wire.ring_has_data(ch.ed_ring) do return true
+	hstate := wire.Host_State(ch.ctrl.host_state.load(.Acquire))
+	if hstate == .Closing || hstate == .Closed || hstate == .Dead do return true
+
+	seq := ch.ctrl.prov_doorbell.load(.Acquire)
+	ch.ctrl.prov_wait_flag.store(1, .Seq_Cst)
+
+	if wire.ring_has_data(ch.ed_ring) {
+		ch.ctrl.prov_wait_flag.store(0, .Relaxed)
+		return true
+	}
+	hstate = wire.Host_State(ch.ctrl.host_state.load(.Seq_Cst))
+	if hstate == .Closing || hstate == .Closed || hstate == .Dead {
+		ch.ctrl.prov_wait_flag.store(0, .Relaxed)
+		return true
+	}
+
+	woke := doorbell_wait(&ch.ctrl.prov_doorbell, seq, timeout_ms)
+	ch.ctrl.prov_wait_flag.store(0, .Release)
+	return woke || wire.ring_has_data(ch.ed_ring)
+}
+
+// ---- Chunked Doc_Open / Doc_Sync helper ----
+
+// Streams any document size (from 0 bytes to tens of megabytes) across Ring_A
+// without requiring a separate large-payload pool.
+host_send_doc_transfer :: proc(
+	ch:             ^Channel,
+	kind:           wire.Msg_Kind,
+	doc_id:         u32,
+	rev:            u64,
+	lang:           string,
+	path:           string,
+	text:           []u8,
+	scratch:        []u8,
+	max_wait_spins: int = 2000,
+) -> wire.Ring_Error {
+	wire.doc_publish_rev(ch.ctrl, doc_id, rev)
+
+	max_payload := int(wire.ring_max_payload(ch.ed_ring))
+	if len(scratch) < max_payload {
+		max_payload = len(scratch)
+	}
+	header_overhead := size_of(wire.Doc_Transfer_Header) + len(lang) + len(path)
+	if max_payload <= header_overhead + 64 {
+		return .Buffer_Too_Small
+	}
+	// Cap chunk size cleanly so multiple frames can be pipelined in the ring.
+	max_chunk := max_payload - header_overhead
+	if max_chunk > 256 * 1024 {
+		max_chunk = 256 * 1024
+	}
+
+	total := len(text)
+	offset := 0
+	for {
+		chunk_lang := ""
+		chunk_path := ""
+		if offset == 0 {
+			chunk_lang = lang
+			chunk_path = path
+		}
+		avail := total - offset
+		n := max_chunk
+		if avail <= max_chunk {
+			n = avail
+		}
+		chunk_slice: []u8
+		if n > 0 {
+			chunk_slice = text[offset : offset + n]
+		}
+		is_final := (offset + n) == total
+
+		payload, enc_ok := wire.encode_doc_transfer(
+			scratch,
+			u32(total),
+			u32(offset),
+			chunk_lang,
+			chunk_path,
+			chunk_slice,
+		)
+		if !enc_ok do return .Buffer_Too_Small
+
+		flags := u16(0)
+		if is_final do flags = wire.FLAG_FINAL
+		hdr := wire.Msg_Header{
+			kind   = kind,
+			flags  = flags,
+			doc_id = doc_id,
+			req_id = 0,
+			rev    = rev,
+		}
+
+		// Backpressure loop: wait for provider to drain Ring_A if ring is temporarily full.
+		pushed := false
+		for _ in 0 ..< max_wait_spins {
+			err := host_push(ch, hdr, payload)
+			if err == .None {
+				pushed = true
+				break
+			}
+			if err != .Full do return err
+			pstate := wire.Provider_State(ch.ctrl.provider_state.load(.Acquire))
+			if pstate == .Crashed || pstate == .Closed do return .Corrupt_Cursor
+			host_wake_provider(ch)
+			_ = host_wait_readable(ch, 2)
+		}
+		if !pushed do return .Full
+
+		offset += n
+		if is_final do break
+	}
+	return .None
+}

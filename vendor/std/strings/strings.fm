@@ -1,0 +1,1635 @@
+#module strings
+
+// Freestanding UTF-8 string utilities and a unified `Builder` supporting both
+// growable `Allocator`-backed storage and caller-owned fixed buffers.
+// Zero OS imports; works in `#run`, Linux, Windows, UEFI, and Modus modules.
+//
+// ```formula
+// #module example
+//
+// #import "std:memory"
+// #import "std:strings"
+//
+// main :: proc() -> int {
+// 	backing: [512]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	push_context (allocator = alloc) {
+// 		builder: strings.Builder
+// 		defer strings.destroy(&builder)
+// 		_, err1 := strings.write(&builder, "value=")
+// 		_, err2 := strings.write(&builder, i64(-42))
+// 		assert(err1 == .None && err2 == .None)
+// 		assert(strings.to_string(&builder) == "value=-42")
+// 		assert(strings.has_prefix("formula", "form"))
+// 		assert(strings.equal_fold("Caf\xC3\xA9", "CAF\xC3\x89"))
+// 	}
+// 	return 0
+// }
+// ```
+
+#import "base:compiler"
+#import "base:intrinsics"
+#import "std:io"
+#import "std:memory"
+#import "std:text/strconv"
+#import "std:text/unicode"
+#import "std:text/utf8"
+
+// ============================================================================
+// Unified String Builder
+// ============================================================================
+
+// Growable or fixed-capacity UTF-8 string builder.
+// The zero value is ready for immediate use and allocates via `context.allocator`.
+Builder :: struct {
+	buffer:    []u8,      // backing byte storage (`len(buffer)` is capacity)
+	length:    int,       // current number of written bytes
+	allocator: Allocator, // allocator used for buffer growth and destruction
+	fixed:     bool,      // true when backed by caller-owned non-growing storage
+}
+
+@(private)
+allocator_error_to_io_error :: proc "contextless" (err: memory.Allocator_Error) -> io.Error {
+	switch err {
+	case .None:
+		return .None
+	case .Out_Of_Memory:
+		return .Out_Of_Memory
+	case .Invalid_Pointer, .Invalid_Argument:
+		return .Invalid_Argument
+	case .Mode_Not_Implemented:
+		return .Unsupported
+	}
+	return .IO_Error
+}
+
+// Creates a `Builder` backed by allocator with optional preallocated capacity bytes.
+builder_make :: proc(capacity: int = 0, allocator: Allocator = context.allocator, location := #caller_location) -> Builder {
+	result := Builder{allocator = allocator}
+	if capacity > 0 {
+		storage, alloc_err := memory.allocate_bytes_non_zeroed(capacity, 1, allocator, location)
+		if alloc_err == .None {
+			result.buffer = storage
+		}
+	}
+	return result
+}
+
+// Creates a fixed-capacity `Builder` writing directly into caller-owned buffer without allocating.
+// Write operations return `io.Error.Short_Buffer` when buffer space runs out.
+builder_from_bytes :: proc "contextless" (buffer: []u8) -> Builder {
+	return Builder{
+		buffer    = buffer,
+		length    = 0,
+		allocator = Allocator{},
+		fixed     = true,
+	}
+}
+
+@(private, force_no_inline)
+builder_grow :: proc(builder: ^Builder, extra: int, location: Source_Place) -> memory.Allocator_Error {
+	if builder == nil || extra < 0 || builder.length < 0 do return .Invalid_Argument
+	if extra == 0 do return .None
+	if extra > int(0x7FFF_FFFF_FFFF_FFFF) - builder.length do return .Out_Of_Memory
+	needed := builder.length + extra
+	if needed <= len(builder.buffer) do return .None
+	if builder.fixed do return .Out_Of_Memory
+
+	if builder.allocator.procedure == nil {
+		builder.allocator = context.allocator
+		if builder.allocator.procedure == nil do return .Invalid_Argument
+	}
+
+	new_capacity := len(builder.buffer)
+	if new_capacity < 64 do new_capacity = 64
+	for new_capacity < needed {
+		if new_capacity > int(0x7FFF_FFFF_FFFF_FFFF) / 2 {
+			new_capacity = needed
+			break
+		}
+		new_capacity *= 2
+	}
+
+	if len(builder.buffer) > 0 && raw_data(builder.buffer) != nil {
+		grown, resize_err := memory.resize_bytes_non_zeroed(builder.buffer, new_capacity, 1, builder.allocator, location)
+		if resize_err == .Out_Of_Memory && new_capacity > needed {
+			grown, resize_err = memory.resize_bytes_non_zeroed(builder.buffer, needed, 1, builder.allocator, location)
+		}
+		if resize_err == .Mode_Not_Implemented {
+			fresh, alloc_err := memory.allocate_bytes_non_zeroed(new_capacity, 1, builder.allocator, location)
+			if alloc_err == .Out_Of_Memory && new_capacity > needed {
+				fresh, alloc_err = memory.allocate_bytes_non_zeroed(needed, 1, builder.allocator, location)
+			}
+			if alloc_err != .None do return alloc_err
+			if builder.length > 0 {
+				_ = memory.bytes_copy(fresh[:builder.length], builder.buffer[:builder.length])
+			}
+			memory.free_slice(builder.buffer, builder.allocator, location)
+			builder.buffer = fresh
+			return .None
+		}
+		if resize_err != .None do return resize_err
+		builder.buffer = grown
+		return .None
+	}
+
+	fresh, alloc_err := memory.allocate_bytes_non_zeroed(new_capacity, 1, builder.allocator, location)
+	if alloc_err == .Out_Of_Memory && new_capacity > needed {
+		fresh, alloc_err = memory.allocate_bytes_non_zeroed(needed, 1, builder.allocator, location)
+	}
+	if alloc_err != .None do return alloc_err
+	builder.buffer = fresh
+	return .None
+}
+
+// Ensures builder has room for at least extra additional bytes beyond its current length.
+reserve :: proc(builder: ^Builder, extra: int, location := #caller_location) -> memory.Allocator_Error {
+	if builder == nil || extra < 0 || builder.length < 0 do return .Invalid_Argument
+	if extra == 0 do return .None
+	if builder.length <= len(builder.buffer) && extra <= len(builder.buffer) - builder.length do return .None
+	return builder_grow(builder, extra, location)
+}
+
+// Resets builder length to zero while keeping its backing buffer.
+clear :: proc "contextless" (builder: ^Builder) {
+	if builder == nil do return
+	builder.length = 0
+}
+
+// Releases builder's backing buffer when not in fixed-buffer mode and resets builder to empty.
+destroy :: proc(builder: ^Builder, location := #caller_location) {
+	if builder == nil do return
+	if !builder.fixed && len(builder.buffer) > 0 && raw_data(builder.buffer) != nil {
+		memory.free_slice(builder.buffer, builder.allocator, location)
+	}
+	builder.buffer = nil
+	builder.length = 0
+}
+
+// Returns the number of written bytes currently stored in builder.
+builder_len :: proc "contextless" (builder: ^Builder) -> int {
+	if builder == nil || builder.length <= 0 do return 0
+	return builder.length
+}
+
+// Returns the current contents of builder as a string view.
+to_string :: proc "contextless" (builder: ^Builder) -> string {
+	if builder == nil || builder.length <= 0 || len(builder.buffer) == 0 do return ""
+	limit := builder.length
+	if limit > len(builder.buffer) do limit = len(builder.buffer)
+	return transmute(string)(builder.buffer[:limit])
+}
+
+// Writes a trailing NUL byte without increasing builder.length and returns a cstring view.
+// Returns nil if builder is nil or cannot hold the trailing NUL byte.
+to_cstring :: proc(builder: ^Builder, location := #caller_location) -> cstring {
+	if builder == nil do return nil
+	if reserve(builder, 1, location) != .None do return nil
+	builder.buffer[builder.length] = 0
+	return cstring(raw_data(builder.buffer))
+}
+
+@(private, force_no_inline)
+builder_write_bytes_slow :: proc(builder: ^Builder, data: []u8, location: Source_Place) -> (written: int, err: io.Error) {
+	if builder == nil || builder.length < 0 || builder.length > len(builder.buffer) do return 0, .Invalid_Argument
+	if builder.fixed {
+		remaining := len(builder.buffer) - builder.length
+		if remaining > 0 {
+			_ = copy(builder.buffer[builder.length : builder.length + remaining], data[:remaining])
+			builder.length += remaining
+		}
+		return remaining, .Short_Buffer
+	}
+	alloc_err := builder_grow(builder, len(data), location)
+	if alloc_err != .None do return 0, allocator_error_to_io_error(alloc_err)
+	_ = copy(builder.buffer[builder.length : builder.length + len(data)], data)
+	builder.length += len(data)
+	return len(data), .None
+}
+
+// Appends data bytes to builder.
+// In fixed-buffer mode, writes up to remaining capacity and returns `.Short_Buffer` if truncated.
+builder_write_bytes :: proc(builder: ^Builder, data: []u8, location := #caller_location) -> (written: int, err: io.Error) {
+	if builder != nil && builder.length >= 0 && builder.length <= len(builder.buffer) {
+		if len(data) == 0 do return 0, .None
+		if len(data) <= len(builder.buffer) - builder.length {
+			_ = copy(builder.buffer[builder.length : builder.length + len(data)], data)
+			builder.length += len(data)
+			return len(data), .None
+		}
+	}
+	return builder_write_bytes_slow(builder, data, location)
+}
+
+// Appends text to builder.
+builder_write_string :: proc(builder: ^Builder, text: string, location := #caller_location) -> (written: int, err: io.Error) {
+	return builder_write_bytes(builder, transmute([]u8)text, location)
+}
+
+@(private, force_no_inline)
+builder_write_byte_slow :: proc(builder: ^Builder, value: u8, location: Source_Place) -> io.Error {
+	if builder == nil || builder.length < 0 || builder.length > len(builder.buffer) do return .Invalid_Argument
+	if builder.fixed do return .Short_Buffer
+	alloc_err := builder_grow(builder, 1, location)
+	if alloc_err != .None do return allocator_error_to_io_error(alloc_err)
+	builder.buffer[builder.length] = value
+	builder.length += 1
+	return .None
+}
+
+// Appends a single byte value to builder.
+builder_write_byte :: proc(builder: ^Builder, value: u8, location := #caller_location) -> io.Error {
+	if builder != nil && builder.length >= 0 && builder.length < len(builder.buffer) {
+		builder.buffer[builder.length] = value
+		builder.length += 1
+		return .None
+	}
+	return builder_write_byte_slow(builder, value, location)
+}
+
+// Appends a UTF-8 encoded Unicode code point to builder without splitting multi-byte sequences on overflow.
+builder_write_rune :: proc(builder: ^Builder, code_point: rune, location := #caller_location) -> (written: int, err: io.Error) {
+	if builder == nil || builder.length < 0 || builder.length > len(builder.buffer) do return 0, .Invalid_Argument
+	encoded, width := utf8.encode_rune(code_point)
+	if builder.fixed {
+		if len(builder.buffer) - builder.length < width do return 0, .Short_Buffer
+	} else {
+		alloc_err := reserve(builder, width, location)
+		if alloc_err != .None do return 0, allocator_error_to_io_error(alloc_err)
+	}
+	_ = memory.bytes_copy(builder.buffer[builder.length : builder.length + width], encoded[:width])
+	builder.length += width
+	return width, .None
+}
+
+// Appends signed 64-bit integer value formatted in radix base (2..36) to builder.
+builder_write_i64 :: proc(builder: ^Builder, value: i64, base: int = 10, uppercase: bool = false, location := #caller_location) -> (written: int, err: io.Error) {
+	if builder == nil || builder.length < 0 || builder.length > len(builder.buffer) do return 0, .Invalid_Argument
+	if base < 2 || base > 36 do return 0, .Invalid_Argument
+	scratch: [65]u8
+	formatted, ok := strconv.format_i64(scratch[:], value, base, uppercase)
+	if !ok do return 0, .Invalid_Argument
+	formatted_bytes := transmute([]u8)formatted
+	if builder.fixed {
+		if len(builder.buffer) - builder.length < len(formatted_bytes) do return 0, .Short_Buffer
+	} else {
+		alloc_err := reserve(builder, len(formatted_bytes), location)
+		if alloc_err != .None do return 0, allocator_error_to_io_error(alloc_err)
+	}
+	_ = memory.bytes_copy(builder.buffer[builder.length : builder.length + len(formatted_bytes)], formatted_bytes)
+	builder.length += len(formatted_bytes)
+	return len(formatted_bytes), .None
+}
+
+// Appends unsigned 64-bit integer value formatted in radix base (2..36) to builder.
+builder_write_u64 :: proc(builder: ^Builder, value: u64, base: int = 10, uppercase: bool = false, location := #caller_location) -> (written: int, err: io.Error) {
+	if builder == nil || builder.length < 0 || builder.length > len(builder.buffer) do return 0, .Invalid_Argument
+	if base < 2 || base > 36 do return 0, .Invalid_Argument
+	scratch: [64]u8
+	formatted, ok := strconv.format_u64(scratch[:], value, base, uppercase)
+	if !ok do return 0, .Invalid_Argument
+	formatted_bytes := transmute([]u8)formatted
+	if builder.fixed {
+		if len(builder.buffer) - builder.length < len(formatted_bytes) do return 0, .Short_Buffer
+	} else {
+		alloc_err := reserve(builder, len(formatted_bytes), location)
+		if alloc_err != .None do return 0, allocator_error_to_io_error(alloc_err)
+	}
+	_ = memory.bytes_copy(builder.buffer[builder.length : builder.length + len(formatted_bytes)], formatted_bytes)
+	builder.length += len(formatted_bytes)
+	return len(formatted_bytes), .None
+}
+
+// Appends 64-bit floating-point value formatted in decimal or scientific notation to builder.
+builder_write_f64 :: proc(
+	builder:   ^Builder,
+	value:     f64,
+	mode:      strconv.Float_Mode = .Shortest,
+	precision: int = -1,
+	uppercase: bool = false,
+	location := #caller_location,
+) -> (written: int, err: io.Error) {
+	if builder == nil || builder.length < 0 || builder.length > len(builder.buffer) do return 0, .Invalid_Argument
+	plan := strconv.prepare_f64(value, mode, precision, uppercase)
+	total := plan.body_length
+	if plan.class == .Inf || (plan.class != .NaN && plan.negative) {
+		total += 1
+	}
+	if builder.fixed {
+		if len(builder.buffer) - builder.length < total do return 0, .Short_Buffer
+	} else {
+		alloc_err := reserve(builder, total, location)
+		if alloc_err != .None do return 0, allocator_error_to_io_error(alloc_err)
+	}
+	formatted, ok := strconv.format_float_plan(builder.buffer[builder.length : builder.length + total], &plan)
+	if !ok do return 0, .Invalid_Argument
+	builder.length += len(formatted)
+	return len(formatted), .None
+}
+
+// Appends count copies of value to builder.
+// In fixed-buffer mode, writes up to remaining capacity and returns `.Short_Buffer` if truncated.
+builder_write_repeated :: proc(builder: ^Builder, value: u8, count: int, location := #caller_location) -> (written: int, err: io.Error) {
+	if builder == nil || count < 0 || builder.length < 0 || builder.length > len(builder.buffer) do return 0, .Invalid_Argument
+	if count == 0 do return 0, .None
+	if builder.fixed {
+		remaining := len(builder.buffer) - builder.length
+		if count > remaining {
+			if remaining > 0 {
+				memory.bytes_fill(builder.buffer[builder.length : builder.length + remaining], value)
+				builder.length += remaining
+			}
+			return remaining, .Short_Buffer
+		}
+		memory.bytes_fill(builder.buffer[builder.length : builder.length + count], value)
+		builder.length += count
+		return count, .None
+	}
+	alloc_err := reserve(builder, count, location)
+	if alloc_err != .None do return 0, allocator_error_to_io_error(alloc_err)
+	memory.bytes_fill(builder.buffer[builder.length : builder.length + count], value)
+	builder.length += count
+	return count, .None
+}
+
+// Appends hexadecimal representation of value zero-padded to at least min_digits characters.
+builder_write_hex :: proc(builder: ^Builder, value: u64, min_digits: int = 0, uppercase: bool = false, location := #caller_location) -> (written: int, err: io.Error) {
+	if builder == nil || min_digits < 0 || builder.length < 0 || builder.length > len(builder.buffer) do return 0, .Invalid_Argument
+	scratch: [64]u8
+	digits, ok := strconv.format_u64_digits(&scratch, value, 16, uppercase)
+	if !ok do return 0, .Invalid_Argument
+	pad_count := 0
+	if min_digits > len(digits) do pad_count = min_digits - len(digits)
+	total := pad_count + len(digits)
+	if builder.fixed {
+		if len(builder.buffer) - builder.length < total do return 0, .Short_Buffer
+	} else {
+		alloc_err := reserve(builder, total, location)
+		if alloc_err != .None do return 0, allocator_error_to_io_error(alloc_err)
+	}
+	if pad_count > 0 {
+		memory.bytes_fill(builder.buffer[builder.length : builder.length + pad_count], '0')
+		builder.length += pad_count
+	}
+	_ = memory.bytes_copy(builder.buffer[builder.length : builder.length + len(digits)], digits)
+	builder.length += len(digits)
+	return total, .None
+}
+
+// Appends a string, byte slice, byte, rune, `i64`, `u64`, or `f64` to a `Builder`.
+builder_write :: proc{
+	builder_write_string,
+	builder_write_bytes,
+	builder_write_byte,
+	builder_write_rune,
+	builder_write_i64,
+	builder_write_u64,
+	builder_write_f64,
+}
+
+// Appends a string, byte slice, byte, rune, `i64`, `u64`, or `f64` to a `Builder`.
+write :: proc{
+	builder_write_string,
+	builder_write_bytes,
+	builder_write_byte,
+	builder_write_rune,
+	builder_write_i64,
+	builder_write_u64,
+	builder_write_f64,
+}
+
+@(private)
+builder_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        io.Stream_Mode,
+	p:           []u8,
+	offset:      i64,
+	whence:      io.Seek_From,
+) -> (n: i64, err: io.Error) {
+	_ = offset
+	_ = whence
+	builder := (^Builder)(stream_data)
+	if builder == nil do return 0, .Invalid_Argument
+	switch mode {
+	case .Write:
+		written, status := builder_write_bytes(builder, p)
+		return i64(written), status
+	case .Write_Byte:
+		if len(p) == 0 do return 0, .Invalid_Argument
+		status := builder_write_byte(builder, p[0])
+		if status != .None do return 0, status
+		return 1, .None
+	case .Flush, .Close:
+		return 0, .None
+	case .Size:
+		return i64(builder_len(builder)), .None
+	case .Destroy:
+		destroy(builder)
+		return 0, .None
+	case .Read, .Read_Byte, .Seek:
+		return 0, .Unsupported
+	}
+	return 0, .Unsupported
+}
+
+// Wraps builder as a dynamic `io.Writer` supporting `.Write`, `.Write_Byte`, `.Flush`, `.Size`, `.Close`, and `.Destroy`.
+builder_to_writer :: proc "contextless" (builder: ^Builder) -> io.Writer {
+	if builder == nil do return io.Writer{}
+	return io.Writer(io.Stream{
+		procedure = builder_stream_proc,
+		data      = rawptr(builder),
+	})
+}
+
+// ============================================================================
+// Zero-Allocation Comparison, Search, Trimming, and Iteration
+// ============================================================================
+
+// Lexicographically compares left and right byte by byte, returning -1, 0, or 1.
+compare :: proc "contextless" (left: string, right: string) -> int {
+	return memory.bytes_compare(transmute([]u8)left, transmute([]u8)right)
+}
+
+// Reports whether text starts with prefix.
+has_prefix :: proc "contextless" (text: string, prefix: string) -> bool {
+	if len(prefix) > len(text) do return false
+	return memory.bytes_equal(transmute([]u8)(text[:len(prefix)]), transmute([]u8)prefix)
+}
+
+// Reports whether text ends with suffix.
+has_suffix :: proc "contextless" (text: string, suffix: string) -> bool {
+	if len(suffix) > len(text) do return false
+	start := len(text) - len(suffix)
+	return memory.bytes_equal(transmute([]u8)(text[start:]), transmute([]u8)suffix)
+}
+
+// Removes prefix from text if present.
+trim_prefix :: proc "contextless" (text: string, prefix: string) -> string {
+	if has_prefix(text, prefix) do return text[len(prefix):]
+	return text
+}
+
+// Removes suffix from text if present.
+trim_suffix :: proc "contextless" (text: string, suffix: string) -> string {
+	if has_suffix(text, suffix) do return text[:len(text) - len(suffix)]
+	return text
+}
+
+#if compiler.HAS_SIMD {
+@(private)
+Byte_Vec16 :: #simd[16]u8
+}
+@(private)
+SWAR_ONES  :: u64(0x0101010101010101)
+@(private)
+SWAR_HIGHS :: u64(0x8080808080808080)
+
+// Returns the byte offset of the first occurrence of target in text, or -1 if absent.
+index_byte :: proc "contextless" (text: string, target: u8) -> int {
+	bytes := transmute([]u8)text
+	length := len(bytes)
+	offset := 0
+	#if compiler.HAS_SIMD {
+		if length >= 16 {
+			target_vec := Byte_Vec16(target)
+			raw := raw_data(bytes)
+			for offset + 16 <= length {
+				chunk := intrinsics.unaligned_load((^Byte_Vec16)(&raw[offset]))
+				bitmask := transmute(u16)intrinsics.simd_extract_msbs(intrinsics.simd_lanes_eq(chunk, target_vec))
+				if bitmask != 0 {
+					return offset + int(intrinsics.count_trailing_zeros(bitmask))
+				}
+				offset += 16
+			}
+		}
+	} else {
+		if length >= 8 {
+			pattern := u64(target) * SWAR_ONES
+			raw := raw_data(bytes)
+			for offset + 8 <= length {
+				word := intrinsics.unaligned_load((^u64)(&raw[offset]))
+				diff := word ~ pattern
+				has_match := (diff - SWAR_ONES) & ~diff & SWAR_HIGHS
+				if has_match != 0 {
+					return offset + int(intrinsics.count_trailing_zeros(has_match) >> 3)
+				}
+				offset += 8
+			}
+		}
+	}
+	for offset < length {
+		if bytes[offset] == target do return offset
+		offset += 1
+	}
+	return -1
+}
+
+// Returns the byte offset of the last occurrence of target in text, or -1 if absent.
+last_index_byte :: proc "contextless" (text: string, target: u8) -> int {
+	bytes := transmute([]u8)text
+	offset := len(bytes)
+	#if compiler.HAS_SIMD {
+		if offset >= 16 {
+			target_vec := Byte_Vec16(target)
+			raw := raw_data(bytes)
+			for offset >= 16 {
+				offset -= 16
+				chunk := intrinsics.unaligned_load((^Byte_Vec16)(&raw[offset]))
+				bitmask := transmute(u16)intrinsics.simd_extract_msbs(intrinsics.simd_lanes_eq(chunk, target_vec))
+				if bitmask != 0 {
+					return offset + 15 - int(intrinsics.count_leading_zeros(bitmask))
+				}
+			}
+		}
+	} else {
+		if offset >= 8 {
+			pattern := u64(target) * SWAR_ONES
+			raw := raw_data(bytes)
+			for offset >= 8 {
+				offset -= 8
+				word := intrinsics.unaligned_load((^u64)(&raw[offset]))
+				diff := word ~ pattern
+				has_match := (diff - SWAR_ONES) & ~diff & SWAR_HIGHS
+				if has_match != 0 {
+					return offset + 7 - int(intrinsics.count_leading_zeros(has_match) >> 3)
+				}
+			}
+		}
+	}
+	for offset > 0 {
+		offset -= 1
+		if bytes[offset] == target do return offset
+	}
+	return -1
+}
+
+// Returns the byte offset of the first occurrence of needle in text, or -1 if absent.
+index_string :: proc "contextless" (text: string, needle: string) -> int {
+	needle_len := len(needle)
+	if needle_len == 0 do return 0
+	if needle_len > len(text) do return -1
+	if needle_len == 1 do return index_byte(text, needle[0])
+
+	text_bytes := transmute([]u8)text
+	needle_bytes := transmute([]u8)needle
+	first_byte := needle_bytes[0]
+	last_index := needle_len - 1
+	last_byte := needle_bytes[last_index]
+	limit := len(text_bytes) - needle_len
+	start := 0
+
+	#if compiler.HAS_SIMD {
+		if start + last_index + 16 <= len(text_bytes) {
+			first_vec := Byte_Vec16(first_byte)
+			last_vec := Byte_Vec16(last_byte)
+			raw := raw_data(text_bytes)
+			simd_limit := len(text_bytes) - last_index
+			for start + 16 <= simd_limit {
+				first_chunk := intrinsics.unaligned_load((^Byte_Vec16)(&raw[start]))
+				last_chunk := intrinsics.unaligned_load((^Byte_Vec16)(&raw[start + last_index]))
+				match_vec := intrinsics.simd_bit_and(
+					intrinsics.simd_lanes_eq(first_chunk, first_vec),
+					intrinsics.simd_lanes_eq(last_chunk, last_vec),
+				)
+				bitmask := transmute(u16)intrinsics.simd_extract_msbs(match_vec)
+				for bitmask != 0 {
+					lane := int(intrinsics.count_trailing_zeros(bitmask))
+					candidate := start + lane
+					if needle_len == 2 || memory.bytes_equal(text_bytes[candidate + 1 : candidate + last_index], needle_bytes[1 : last_index]) {
+						return candidate
+					}
+					bitmask &= bitmask - 1
+				}
+				start += 16
+			}
+		}
+	} else {
+		if start + last_index + 8 <= len(text_bytes) {
+			first_pat := u64(first_byte) * SWAR_ONES
+			last_pat := u64(last_byte) * SWAR_ONES
+			raw := raw_data(text_bytes)
+			swar_limit := len(text_bytes) - last_index
+			for start + 8 <= swar_limit {
+				first_word := intrinsics.unaligned_load((^u64)(&raw[start]))
+				last_word := intrinsics.unaligned_load((^u64)(&raw[start + last_index]))
+				d1 := first_word ~ first_pat
+				d2 := last_word ~ last_pat
+				m1 := (d1 - SWAR_ONES) & ~d1 & SWAR_HIGHS
+				m2 := (d2 - SWAR_ONES) & ~d2 & SWAR_HIGHS
+				matches := m1 & m2
+				for matches != 0 {
+					lane := int(intrinsics.count_trailing_zeros(matches) >> 3)
+					candidate := start + lane
+					if needle_len == 2 || memory.bytes_equal(text_bytes[candidate + 1 : candidate + last_index], needle_bytes[1 : last_index]) {
+						return candidate
+					}
+					matches &= matches - 1
+				}
+				start += 8
+			}
+		}
+	}
+
+	for start <= limit {
+		if text_bytes[start] == first_byte && text_bytes[start + last_index] == last_byte {
+			if needle_len == 2 || memory.bytes_equal(text_bytes[start + 1 : start + last_index], needle_bytes[1 : last_index]) {
+				return start
+			}
+		}
+		start += 1
+	}
+	return -1
+}
+
+// Returns the byte offset of the last occurrence of needle in text, or -1 if absent.
+last_index_string :: proc "contextless" (text: string, needle: string) -> int {
+	if len(needle) == 0 do return len(text)
+	if len(needle) > len(text) do return -1
+	text_bytes := transmute([]u8)text
+	needle_bytes := transmute([]u8)needle
+	for start := len(text_bytes) - len(needle_bytes); start >= 0; start -= 1 {
+		if memory.bytes_equal(text_bytes[start : start + len(needle_bytes)], needle_bytes) {
+			return start
+		}
+	}
+	return -1
+}
+
+// Returns the byte offset of the first occurrence of a substring or byte in text, or -1 if absent.
+index :: proc{
+	index_string,
+	index_byte,
+}
+
+// Returns the byte offset of the last occurrence of a substring or byte in text, or -1 if absent.
+last_index :: proc{
+	last_index_string,
+	last_index_byte,
+}
+
+@(private)
+byte_in_cutset :: proc "contextless" (candidate: u8, cutset: []u8) -> bool {
+	for item in cutset {
+		if item == candidate do return true
+	}
+	return false
+}
+
+@(private)
+rune_in_string :: proc "contextless" (candidate: u32, chars: string) -> bool {
+	cursor := 0
+	for cursor < len(chars) {
+		decoded, width := utf8.decode_rune(chars[cursor:])
+		if width <= 0 do break
+		if decoded == candidate do return true
+		cursor += width
+	}
+	return false
+}
+
+// Returns the byte offset of the first UTF-8 code point in text that also appears in chars, or -1 if absent.
+index_any :: proc "contextless" (text: string, chars: string) -> int {
+	if len(text) == 0 || len(chars) == 0 do return -1
+	if utf8.is_ascii(chars) {
+		bytes := transmute([]u8)text
+		char_bytes := transmute([]u8)chars
+		for offset in 0 ..< len(bytes) {
+			if byte_in_cutset(bytes[offset], char_bytes) do return offset
+		}
+		return -1
+	}
+	cursor := 0
+	for cursor < len(text) {
+		code_point, width := utf8.decode_rune(text[cursor:])
+		if width <= 0 do break
+		if rune_in_string(code_point, chars) do return cursor
+		cursor += width
+	}
+	return -1
+}
+
+// Returns the byte offset of the last UTF-8 code point in text that also appears in chars, or -1 if absent.
+last_index_any :: proc "contextless" (text: string, chars: string) -> int {
+	if len(text) == 0 || len(chars) == 0 do return -1
+	if utf8.is_ascii(chars) {
+		bytes := transmute([]u8)text
+		char_bytes := transmute([]u8)chars
+		for offset := len(bytes) - 1; offset >= 0; offset -= 1 {
+			if byte_in_cutset(bytes[offset], char_bytes) do return offset
+		}
+		return -1
+	}
+	end := len(text)
+	for end > 0 {
+		code_point, width := utf8.decode_last_rune(text[:end])
+		if width <= 0 do break
+		if rune_in_string(code_point, chars) do return end - width
+		end -= width
+	}
+	return -1
+}
+
+// Reports whether needle occurs anywhere in text.
+contains :: proc "contextless" (text: string, needle: string) -> bool {
+	return index_string(text, needle) >= 0
+}
+
+// Reports whether byte target occurs anywhere in text.
+contains_byte :: proc "contextless" (text: string, target: u8) -> bool {
+	return index_byte(text, target) >= 0
+}
+
+// Reports whether UTF-8 code point target occurs anywhere in text.
+contains_rune :: proc "contextless" (text: string, target: rune) -> bool {
+	if i32(target) < 0 do return false
+	code_point := u32(target)
+	if !utf8.is_valid_rune(code_point) do return false
+	if code_point < 0x80 {
+		return index_byte(text, u8(code_point)) >= 0
+	}
+	cursor := 0
+	for cursor < len(text) {
+		decoded, width := utf8.decode_rune(text[cursor:])
+		if width <= 0 do break
+		if decoded == code_point do return true
+		cursor += width
+	}
+	return false
+}
+
+// Reports whether any UTF-8 code point in chars occurs anywhere in text.
+contains_any :: proc "contextless" (text: string, chars: string) -> bool {
+	return index_any(text, chars) >= 0
+}
+
+// Counts non-overlapping occurrences of needle in text.
+// When needle is empty, returns `len(text) + 1`.
+count :: proc "contextless" (text: string, needle: string) -> int {
+	if len(needle) == 0 do return len(text) + 1
+	if len(needle) > len(text) do return 0
+	if len(needle) == 1 {
+		target := needle[0]
+		bytes := transmute([]u8)text
+		length := len(bytes)
+		total := 0
+		offset := 0
+		#if compiler.HAS_SIMD {
+			if length >= 16 {
+				target_vec := Byte_Vec16(target)
+				raw := raw_data(bytes)
+				for offset + 16 <= length {
+					chunk := intrinsics.unaligned_load((^Byte_Vec16)(&raw[offset]))
+					bitmask := transmute(u16)intrinsics.simd_extract_msbs(intrinsics.simd_lanes_eq(chunk, target_vec))
+					total += int(intrinsics.count_ones(bitmask))
+					offset += 16
+				}
+			}
+		} else {
+			if length >= 8 {
+				pattern := u64(target) * SWAR_ONES
+				raw := raw_data(bytes)
+				for offset + 8 <= length {
+					word := intrinsics.unaligned_load((^u64)(&raw[offset]))
+					diff := word ~ pattern
+					has_match := (diff - SWAR_ONES) & ~diff & SWAR_HIGHS
+					total += int(intrinsics.count_ones(has_match))
+					offset += 8
+				}
+			}
+		}
+		for offset < length {
+			if bytes[offset] == target do total += 1
+			offset += 1
+		}
+		return total
+	}
+	total := 0
+	offset := 0
+	for offset + len(needle) <= len(text) {
+		found := index_string(text[offset:], needle)
+		if found < 0 do break
+		total += 1
+		offset += found + len(needle)
+	}
+	return total
+}
+
+// Returns the number of UTF-8 code points (runes) in text.
+rune_count :: proc "contextless" (text: string) -> int {
+	return utf8.rune_count(text)
+}
+
+// Reports whether byte value is ASCII whitespace (space, tab, CR, LF, VT, FF).
+is_ascii_space :: proc "contextless" (value: u8) -> bool {
+	return value == ' ' || value == '\t' || value == '\r' || value == '\n' || value == 0x0B || value == 0x0C
+}
+
+@(private)
+is_unicode_space :: proc "contextless" (code_point: u32) -> bool {
+	if code_point == ' ' || (code_point >= '\t' && code_point <= '\r') do return true
+	if code_point == 0x0085 || code_point == 0x00A0 || code_point == 0x1680 do return true
+	if code_point >= 0x2000 && code_point <= 0x200A do return true
+	if code_point == 0x2028 || code_point == 0x2029 || code_point == 0x202F || code_point == 0x205F || code_point == 0x3000 do return true
+	return false
+}
+
+// Removes leading ASCII and Unicode whitespace from text.
+trim_left_space :: proc "contextless" (text: string) -> string {
+	bytes := transmute([]u8)text
+	start := 0
+	for start < len(bytes) {
+		ch := bytes[start]
+		if ch < 0x80 {
+			if !is_ascii_space(ch) do break
+			start += 1
+		} else {
+			code_point, width := utf8.decode_rune(text[start:])
+			if width <= 0 || !is_unicode_space(code_point) do break
+			start += width
+		}
+	}
+	return text[start:]
+}
+
+// Removes trailing ASCII and Unicode whitespace from text.
+trim_right_space :: proc "contextless" (text: string) -> string {
+	bytes := transmute([]u8)text
+	end := len(bytes)
+	for end > 0 {
+		ch := bytes[end - 1]
+		if ch < 0x80 {
+			if !is_ascii_space(ch) do break
+			end -= 1
+		} else {
+			code_point, width := utf8.decode_last_rune(text[:end])
+			if width <= 0 || !is_unicode_space(code_point) do break
+			end -= width
+		}
+	}
+	return text[:end]
+}
+
+// Removes leading and trailing ASCII and Unicode whitespace from text.
+trim_space :: proc "contextless" (text: string) -> string {
+	return trim_right_space(trim_left_space(text))
+}
+
+// Removes all leading UTF-8 code points present in cutset from text.
+trim_left :: proc "contextless" (text: string, cutset: string) -> string {
+	if len(text) == 0 || len(cutset) == 0 do return text
+	if utf8.is_ascii(cutset) {
+		bytes := transmute([]u8)text
+		cut_bytes := transmute([]u8)cutset
+		start := 0
+		for start < len(bytes) && byte_in_cutset(bytes[start], cut_bytes) {
+			start += 1
+		}
+		return text[start:]
+	}
+	start := 0
+	for start < len(text) {
+		code_point, width := utf8.decode_rune(text[start:])
+		if width <= 0 || !rune_in_string(code_point, cutset) do break
+		start += width
+	}
+	return text[start:]
+}
+
+// Removes all trailing UTF-8 code points present in cutset from text.
+trim_right :: proc "contextless" (text: string, cutset: string) -> string {
+	if len(text) == 0 || len(cutset) == 0 do return text
+	if utf8.is_ascii(cutset) {
+		bytes := transmute([]u8)text
+		cut_bytes := transmute([]u8)cutset
+		end := len(bytes)
+		for end > 0 && byte_in_cutset(bytes[end - 1], cut_bytes) {
+			end -= 1
+		}
+		return text[:end]
+	}
+	end := len(text)
+	for end > 0 {
+		code_point, width := utf8.decode_last_rune(text[:end])
+		if width <= 0 || !rune_in_string(code_point, cutset) do break
+		end -= width
+	}
+	return text[:end]
+}
+
+// Removes all leading and trailing UTF-8 code points present in cutset from text.
+trim :: proc "contextless" (text: string, cutset: string) -> string {
+	return trim_right(trim_left(text, cutset), cutset)
+}
+
+// Splits text at the first occurrence of separator into before, after, and found.
+cut :: proc "contextless" (text: string, separator: string) -> (before: string, after: string, found: bool) {
+	position := index_string(text, separator)
+	if position < 0 do return text, "", false
+	return text[:position], text[position + len(separator):], true
+}
+
+// Splits text at the first occurrence of separator byte into before, after, and found.
+cut_byte :: proc "contextless" (text: string, separator: u8) -> (before: string, after: string, found: bool) {
+	position := index_byte(text, separator)
+	if position < 0 do return text, "", false
+	return text[:position], text[position + 1:], true
+}
+
+// Splits text at the first occurrence of separator into head, match, and tail.
+// When separator is absent, returns text, "", and "".
+partition :: proc "contextless" (text: string, separator: string) -> (head: string, match: string, tail: string) {
+	position := index_string(text, separator)
+	if position < 0 do return text, "", ""
+	end := position + len(separator)
+	return text[:position], text[position:end], text[end:]
+}
+
+// Advances text^ past the next line separated by LF (stripping a preceding CR) and returns it.
+// Returns "", false when text is nil or empty.
+lines_iterator :: proc "contextless" (text: ^string) -> (line: string, ok: bool) {
+	if text == nil || len(text^) == 0 do return "", false
+	current := text^
+	found := index_byte(current, '\n')
+	if found < 0 {
+		line = current
+		text^ = ""
+	} else {
+		line = current[:found]
+		text^ = current[found + 1:]
+	}
+	if len(line) > 0 && line[len(line) - 1] == '\r' {
+		line = line[:len(line) - 1]
+	}
+	return line, true
+}
+
+// Advances text^ past the next occurrence of separator and returns the preceding part.
+// When separator is empty, yields one UTF-8 code point per call. Returns "", false when text is nil or empty.
+split_iterator :: proc "contextless" (text: ^string, separator: string) -> (part: string, ok: bool) {
+	if text == nil || len(text^) == 0 do return "", false
+	current := text^
+	if len(separator) == 0 {
+		_, width := utf8.decode_rune(current)
+		if width <= 0 do width = 1
+		part = current[:width]
+		text^ = current[width:]
+		return part, true
+	}
+	found := index_string(current, separator)
+	if found < 0 {
+		part = current
+		text^ = ""
+		return part, true
+	}
+	part = current[:found]
+	text^ = current[found + len(separator):]
+	return part, true
+}
+
+// Advances text^ past the next occurrence of separator byte and returns the preceding part.
+// Returns "", false when text is nil or empty.
+split_by_byte_iterator :: proc "contextless" (text: ^string, separator: u8) -> (part: string, ok: bool) {
+	if text == nil || len(text^) == 0 do return "", false
+	current := text^
+	found := index_byte(current, separator)
+	if found < 0 {
+		part = current
+		text^ = ""
+		return part, true
+	}
+	part = current[:found]
+	text^ = current[found + 1:]
+	return part, true
+}
+
+// Skips leading ASCII and Unicode whitespace in text^ and yields the next non-whitespace token.
+// Updates text^ to the remaining slice after the token, returning "", false when none remains.
+fields_iterator :: proc "contextless" (text: ^string) -> (field: string, ok: bool) {
+	if text == nil || len(text^) == 0 do return "", false
+	current := text^
+	bytes := transmute([]u8)current
+	cursor := 0
+	for cursor < len(bytes) {
+		ch := bytes[cursor]
+		if ch < 0x80 {
+			if !is_ascii_space(ch) do break
+			cursor += 1
+		} else {
+			code_point, width := utf8.decode_rune(current[cursor:])
+			if width <= 0 || !is_unicode_space(code_point) do break
+			cursor += width
+		}
+	}
+	if cursor >= len(bytes) {
+		text^ = ""
+		return "", false
+	}
+	start := cursor
+	for cursor < len(bytes) {
+		ch := bytes[cursor]
+		if ch < 0x80 {
+			if is_ascii_space(ch) do break
+			cursor += 1
+		} else {
+			code_point, width := utf8.decode_rune(current[cursor:])
+			if width <= 0 do break
+			if is_unicode_space(code_point) do break
+			cursor += width
+		}
+	}
+	field = current[start:cursor]
+	text^ = current[cursor:]
+	return field, true
+}
+
+// Converts an ASCII byte to lowercase, leaving non-uppercase bytes unchanged.
+ascii_lower_byte :: proc "contextless" (value: u8) -> u8 {
+	if value >= 'A' && value <= 'Z' do return value + ('a' - 'A')
+	return value
+}
+
+// Converts an ASCII byte to uppercase, leaving non-lowercase bytes unchanged.
+ascii_upper_byte :: proc "contextless" (value: u8) -> u8 {
+	if value >= 'a' && value <= 'z' do return value - ('a' - 'A')
+	return value
+}
+
+// Compares left and right for ASCII case-insensitive equality.
+ascii_equal_fold :: proc "contextless" (left: string, right: string) -> bool {
+	if len(left) != len(right) do return false
+	left_bytes := transmute([]u8)left
+	right_bytes := transmute([]u8)right
+	for offset in 0 ..< len(left_bytes) {
+		if ascii_lower_byte(left_bytes[offset]) != ascii_lower_byte(right_bytes[offset]) do return false
+	}
+	return true
+}
+
+@(private)
+simple_fold_rune :: proc "contextless" (code_point: u32) -> u32 {
+	if code_point == 0x03C2 do return 0x03C3
+	return unicode.to_lower_u32(code_point)
+}
+
+@(private)
+simple_upper_rune :: proc "contextless" (code_point: u32) -> u32 {
+	return unicode.to_upper_u32(code_point)
+}
+
+// Compares two UTF-8 strings for case-insensitive equality using simple Unicode case folding.
+equal_fold :: proc "contextless" (left: string, right: string) -> bool {
+	left_cursor := 0
+	right_cursor := 0
+	for left_cursor < len(left) && right_cursor < len(right) {
+		left_rune, left_width := utf8.decode_rune(left[left_cursor:])
+		right_rune, right_width := utf8.decode_rune(right[right_cursor:])
+		if left_width <= 0 || right_width <= 0 do break
+		if simple_fold_rune(left_rune) != simple_fold_rune(right_rune) do return false
+		left_cursor += left_width
+		right_cursor += right_width
+	}
+	return left_cursor == len(left) && right_cursor == len(right)
+}
+
+// ============================================================================
+// Allocating String Procedures (Uniform Allocator-Last Contract)
+// ============================================================================
+
+// Allocates a copy of text using allocator.
+clone :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: memory.Allocator_Error) {
+	if len(text) == 0 do return "", .None
+	buffer, alloc_err := memory.allocate_bytes_non_zeroed(len(text), 1, allocator, location)
+	if alloc_err != .None do return "", alloc_err
+	_ = memory.bytes_copy(buffer, transmute([]u8)text)
+	return transmute(string)buffer, .None
+}
+
+// Allocates a NUL-terminated copy of text using allocator.
+clone_to_cstring :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) -> (result: cstring, err: memory.Allocator_Error) {
+	if len(text) == int(0x7FFF_FFFF_FFFF_FFFF) do return nil, .Out_Of_Memory
+	buffer, alloc_err := memory.allocate_bytes_non_zeroed(len(text) + 1, 1, allocator, location)
+	if alloc_err != .None do return nil, alloc_err
+	if len(text) > 0 {
+		_ = memory.bytes_copy(buffer[:len(text)], transmute([]u8)text)
+	}
+	buffer[len(text)] = 0
+	return cstring(raw_data(buffer)), .None
+}
+
+// Allocates a Formula string copy of NUL-terminated cstring text using allocator.
+clone_from_cstring :: proc(text: cstring, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: memory.Allocator_Error) {
+	if text == nil do return "", .None
+	raw := ([^]u8)(text)
+	length := 0
+	for raw[length] != 0 {
+		length += 1
+	}
+	if length == 0 do return "", .None
+	buffer, alloc_err := memory.allocate_bytes_non_zeroed(length, 1, allocator, location)
+	if alloc_err != .None do return "", alloc_err
+	_ = memory.bytes_copy(buffer, raw[:length])
+	return transmute(string)buffer, .None
+}
+
+// Concatenates all strings in parts into a single string allocated with allocator.
+concatenate :: proc(parts: []string, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: memory.Allocator_Error) {
+	total := 0
+	for part in parts {
+		if len(part) > int(0x7FFF_FFFF_FFFF_FFFF) - total do return "", .Out_Of_Memory
+		total += len(part)
+	}
+	if total == 0 do return "", .None
+	buffer, alloc_err := memory.allocate_bytes_non_zeroed(total, 1, allocator, location)
+	if alloc_err != .None do return "", alloc_err
+	offset := 0
+	for part in parts {
+		if len(part) == 0 do continue
+		_ = memory.bytes_copy(buffer[offset : offset + len(part)], transmute([]u8)part)
+		offset += len(part)
+	}
+	return transmute(string)buffer, .None
+}
+
+// Joins parts with separator placed between adjacent elements, allocating the result with allocator.
+join :: proc(parts: []string, separator: string, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: memory.Allocator_Error) {
+	if len(parts) == 0 do return "", .None
+	gaps := len(parts) - 1
+	if len(separator) > 0 && gaps > int(0x7FFF_FFFF_FFFF_FFFF) / len(separator) {
+		return "", .Out_Of_Memory
+	}
+	total := len(separator) * gaps
+	for part in parts {
+		if len(part) > int(0x7FFF_FFFF_FFFF_FFFF) - total do return "", .Out_Of_Memory
+		total += len(part)
+	}
+	if total == 0 do return "", .None
+	buffer, alloc_err := memory.allocate_bytes_non_zeroed(total, 1, allocator, location)
+	if alloc_err != .None do return "", alloc_err
+	offset := 0
+	for slot in 0 ..< len(parts) {
+		if slot > 0 && len(separator) > 0 {
+			_ = memory.bytes_copy(buffer[offset : offset + len(separator)], transmute([]u8)separator)
+			offset += len(separator)
+		}
+		part := parts[slot]
+		if len(part) > 0 {
+			_ = memory.bytes_copy(buffer[offset : offset + len(part)], transmute([]u8)part)
+			offset += len(part)
+		}
+	}
+	return transmute(string)buffer, .None
+}
+
+// Allocates a string formed by repeating text count times using allocator.
+repeat :: proc(text: string, count: int, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: memory.Allocator_Error) {
+	if count < 0 do return "", .Invalid_Argument
+	if count == 0 || len(text) == 0 do return "", .None
+	chunk_len := len(text)
+	if count > int(0x7FFF_FFFF_FFFF_FFFF) / chunk_len do return "", .Out_Of_Memory
+	total_bytes := chunk_len * count
+	buffer, alloc_err := memory.allocate_bytes_non_zeroed(total_bytes, 1, allocator, location)
+	if alloc_err != .None do return "", alloc_err
+	source := transmute([]u8)text
+	_ = memory.bytes_copy(buffer[:chunk_len], source)
+	filled := chunk_len
+	for filled < total_bytes {
+		step := filled
+		if total_bytes - filled < step do step = total_bytes - filled
+		_ = memory.bytes_copy(buffer[filled : filled + step], buffer[:step])
+		filled += step
+	}
+	return transmute(string)buffer, .None
+}
+
+// Allocates a lowercase copy of text using allocator (ASCII and simple Unicode case mapping).
+to_lower :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: memory.Allocator_Error) {
+	if len(text) == 0 do return "", .None
+	if utf8.is_ascii(text) {
+		buffer, alloc_err := memory.allocate_bytes_non_zeroed(len(text), 1, allocator, location)
+		if alloc_err != .None do return "", alloc_err
+		bytes := transmute([]u8)text
+		for offset in 0 ..< len(bytes) {
+			buffer[offset] = ascii_lower_byte(bytes[offset])
+		}
+		return transmute(string)buffer, .None
+	}
+	output_len := 0
+	cursor := 0
+	for cursor < len(text) {
+		code_point, width := utf8.decode_rune(text[cursor:])
+		if width <= 0 do break
+		mapped := simple_fold_rune(code_point)
+		encoded_width := utf8.rune_width(mapped)
+		if encoded_width <= 0 do encoded_width = 3
+		output_len += encoded_width
+		cursor += width
+	}
+	if output_len == 0 do return "", .None
+	buffer, alloc_err := memory.allocate_bytes_non_zeroed(output_len, 1, allocator, location)
+	if alloc_err != .None do return "", alloc_err
+	write_at := 0
+	cursor = 0
+	for cursor < len(text) {
+		code_point, width := utf8.decode_rune(text[cursor:])
+		if width <= 0 do break
+		encoded, encoded_width := utf8.encode_rune(simple_fold_rune(code_point))
+		_ = memory.bytes_copy(buffer[write_at : write_at + encoded_width], encoded[:encoded_width])
+		write_at += encoded_width
+		cursor += width
+	}
+	return transmute(string)(buffer[:write_at]), .None
+}
+
+// Allocates an uppercase copy of text using allocator (ASCII and simple Unicode case mapping).
+to_upper :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: memory.Allocator_Error) {
+	if len(text) == 0 do return "", .None
+	if utf8.is_ascii(text) {
+		buffer, alloc_err := memory.allocate_bytes_non_zeroed(len(text), 1, allocator, location)
+		if alloc_err != .None do return "", alloc_err
+		bytes := transmute([]u8)text
+		for offset in 0 ..< len(bytes) {
+			buffer[offset] = ascii_upper_byte(bytes[offset])
+		}
+		return transmute(string)buffer, .None
+	}
+	output_len := 0
+	cursor := 0
+	for cursor < len(text) {
+		code_point, width := utf8.decode_rune(text[cursor:])
+		if width <= 0 do break
+		mapped := simple_upper_rune(code_point)
+		encoded_width := utf8.rune_width(mapped)
+		if encoded_width <= 0 do encoded_width = 3
+		output_len += encoded_width
+		cursor += width
+	}
+	if output_len == 0 do return "", .None
+	buffer, alloc_err := memory.allocate_bytes_non_zeroed(output_len, 1, allocator, location)
+	if alloc_err != .None do return "", alloc_err
+	write_at := 0
+	cursor = 0
+	for cursor < len(text) {
+		code_point, width := utf8.decode_rune(text[cursor:])
+		if width <= 0 do break
+		encoded, encoded_width := utf8.encode_rune(simple_upper_rune(code_point))
+		_ = memory.bytes_copy(buffer[write_at : write_at + encoded_width], encoded[:encoded_width])
+		write_at += encoded_width
+		cursor += width
+	}
+	return transmute(string)(buffer[:write_at]), .None
+}
+
+// Replaces up to n non-overlapping occurrences of old in text with new using allocator.
+// When n < 0, replaces all occurrences. Always returns a string owned by allocator (or "" if empty).
+replace :: proc(text: string, old: string, new: string, n: int = -1, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: memory.Allocator_Error) {
+	if n == 0 || old == new do return clone(text, allocator, location)
+
+	if len(old) == 0 {
+		if len(new) == 0 do return clone(text, allocator, location)
+		runes := utf8.rune_count(text)
+		limit := runes + 1
+		if n > 0 && n < limit do limit = n
+		if limit > (int(0x7FFF_FFFF_FFFF_FFFF) - len(text)) / len(new) {
+			return "", .Out_Of_Memory
+		}
+		output_len := len(text) + limit * len(new)
+		if output_len == 0 do return "", .None
+		buffer, alloc_err := memory.allocate_bytes_non_zeroed(output_len, 1, allocator, location)
+		if alloc_err != .None do return "", alloc_err
+		read_at := 0
+		write_at := 0
+		inserted := 0
+		for inserted < limit {
+			_ = memory.bytes_copy(buffer[write_at : write_at + len(new)], transmute([]u8)new)
+			write_at += len(new)
+			inserted += 1
+			if read_at < len(text) && inserted < limit {
+				_, width := utf8.decode_rune(text[read_at:])
+				if width <= 0 do width = 1
+				_ = memory.bytes_copy(buffer[write_at : write_at + width], transmute([]u8)(text[read_at : read_at + width]))
+				write_at += width
+				read_at += width
+			} else {
+				break
+			}
+		}
+		if read_at < len(text) {
+			tail := len(text) - read_at
+			_ = memory.bytes_copy(buffer[write_at : write_at + tail], transmute([]u8)(text[read_at:]))
+			write_at += tail
+		}
+		return transmute(string)(buffer[:write_at]), .None
+	}
+
+	if len(text) == 0 || len(old) > len(text) do return clone(text, allocator, location)
+
+	occurrences := 0
+	scan := 0
+	for scan + len(old) <= len(text) {
+		found := index_string(text[scan:], old)
+		if found < 0 do break
+		occurrences += 1
+		if n > 0 && occurrences >= n do break
+		scan += found + len(old)
+	}
+	if occurrences == 0 do return clone(text, allocator, location)
+
+	output_len: int
+	if len(new) > len(old) {
+		delta := len(new) - len(old)
+		if occurrences > (int(0x7FFF_FFFF_FFFF_FFFF) - len(text)) / delta {
+			return "", .Out_Of_Memory
+		}
+		output_len = len(text) + occurrences * delta
+	} else {
+		output_len = len(text) - occurrences * (len(old) - len(new))
+	}
+	if output_len <= 0 do return "", .None
+
+	buffer, alloc_err := memory.allocate_bytes_non_zeroed(output_len, 1, allocator, location)
+	if alloc_err != .None do return "", alloc_err
+	read_at := 0
+	write_at := 0
+	replaced := 0
+	for replaced < occurrences && read_at < len(text) {
+		found := index_string(text[read_at:], old)
+		if found < 0 do break
+		if found > 0 {
+			_ = memory.bytes_copy(buffer[write_at : write_at + found], transmute([]u8)(text[read_at : read_at + found]))
+			write_at += found
+		}
+		if len(new) > 0 {
+			_ = memory.bytes_copy(buffer[write_at : write_at + len(new)], transmute([]u8)new)
+			write_at += len(new)
+		}
+		read_at += found + len(old)
+		replaced += 1
+	}
+	if read_at < len(text) {
+		tail := len(text) - read_at
+		_ = memory.bytes_copy(buffer[write_at : write_at + tail], transmute([]u8)(text[read_at:]))
+		write_at += tail
+	}
+	return transmute(string)(buffer[:write_at]), .None
+}
+
+// Replaces every non-overlapping occurrence of old in text with new using allocator.
+replace_all :: proc(text: string, old: string, new: string, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: memory.Allocator_Error) {
+	return replace(text, old, new, -1, allocator, location)
+}
+
+// Removes every non-overlapping occurrence of needle from text using allocator.
+remove_all :: proc(text: string, needle: string, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: memory.Allocator_Error) {
+	if len(needle) == 0 do return clone(text, allocator, location)
+	return replace(text, needle, "", -1, allocator, location)
+}
+
+// Splits text around every occurrence of separator, allocating the resulting string slice with allocator.
+// When separator is empty, splits text into individual UTF-8 code point slices.
+split :: proc(text: string, separator: string, allocator: Allocator = context.allocator, location := #caller_location) -> (parts: []string, err: memory.Allocator_Error) {
+	if len(separator) == 0 {
+		if len(text) == 0 do return nil, .None
+		total := utf8.rune_count(text)
+		result, alloc_err := memory.make_slice_non_zeroed(string, total, allocator, location)
+		if alloc_err != .None do return nil, alloc_err
+		slot := 0
+		offset := 0
+		for offset < len(text) && slot < total {
+			_, width := utf8.decode_rune(text[offset:])
+			if width <= 0 do break
+			result[slot] = text[offset : offset + width]
+			slot += 1
+			offset += width
+		}
+		return result[:slot], .None
+	}
+
+	occurrences := count(text, separator)
+	result, alloc_err := memory.make_slice_non_zeroed(string, occurrences + 1, allocator, location)
+	if alloc_err != .None do return nil, alloc_err
+	slot := 0
+	cursor := 0
+	for {
+		found := index_string(text[cursor:], separator)
+		if found < 0 {
+			result[slot] = text[cursor:]
+			slot += 1
+			break
+		}
+		result[slot] = text[cursor : cursor + found]
+		slot += 1
+		cursor += found + len(separator)
+	}
+	return result[:slot], .None
+}
+
+// Splits text around separator into at most n substrings using allocator, keeping any unsplit
+// remainder in the final element. A negative n splits all occurrences and n == 0 returns nil.
+split_n :: proc(text: string, separator: string, n: int, allocator: Allocator = context.allocator, location := #caller_location) -> (parts: []string, err: memory.Allocator_Error) {
+	if n == 0 do return nil, .None
+	if n < 0 do return split(text, separator, allocator, location)
+	if len(separator) == 0 && len(text) == 0 do return nil, .None
+	if n == 1 {
+		result, alloc_err := memory.make_slice_non_zeroed(string, 1, allocator, location)
+		if alloc_err != .None do return nil, alloc_err
+		result[0] = text
+		return result, .None
+	}
+	if len(separator) == 0 {
+		total := 0
+		offset := 0
+		for offset < len(text) && total < n {
+			if total == n - 1 {
+				total += 1
+				break
+			}
+			_, width := utf8.decode_rune(text[offset:])
+			if width <= 0 do break
+			total += 1
+			offset += width
+		}
+		result, alloc_err := memory.make_slice_non_zeroed(string, total, allocator, location)
+		if alloc_err != .None do return nil, alloc_err
+		slot := 0
+		offset = 0
+		for offset < len(text) && slot < total {
+			if slot == total - 1 {
+				result[slot] = text[offset:]
+				slot += 1
+				break
+			}
+			_, width := utf8.decode_rune(text[offset:])
+			if width <= 0 do break
+			result[slot] = text[offset : offset + width]
+			slot += 1
+			offset += width
+		}
+		return result[:slot], .None
+	}
+
+	occurrences := count(text, separator)
+	part_count := occurrences + 1
+	if part_count > n do part_count = n
+	result, alloc_err := memory.make_slice_non_zeroed(string, part_count, allocator, location)
+	if alloc_err != .None do return nil, alloc_err
+	slot := 0
+	cursor := 0
+	for slot < part_count {
+		if slot == part_count - 1 {
+			result[slot] = text[cursor:]
+			slot += 1
+			break
+		}
+		found := index_string(text[cursor:], separator)
+		if found < 0 {
+			result[slot] = text[cursor:]
+			slot += 1
+			break
+		}
+		result[slot] = text[cursor : cursor + found]
+		slot += 1
+		cursor += found + len(separator)
+	}
+	return result[:slot], .None
+}
+
+// Splits text into lines separated by LF or CRLF, stripping line endings and allocating the slice with allocator.
+split_lines :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) -> (lines: []string, err: memory.Allocator_Error) {
+	if len(text) == 0 do return nil, .None
+	total := 0
+	cursor := text
+	for {
+		_, ok := lines_iterator(&cursor)
+		if !ok do break
+		total += 1
+	}
+	if total == 0 do return nil, .None
+	result, alloc_err := memory.make_slice_non_zeroed(string, total, allocator, location)
+	if alloc_err != .None do return nil, alloc_err
+	slot := 0
+	cursor = text
+	for slot < total {
+		line, ok := lines_iterator(&cursor)
+		if !ok do break
+		result[slot] = line
+		slot += 1
+	}
+	return result[:slot], .None
+}
+
+@(private)
+find_earliest_separator :: proc "contextless" (text: string, separators: []string) -> (offset: int, length: int, found: bool) {
+	for position in 0 ..< len(text) {
+		remaining := text[position:]
+		for separator in separators {
+			if len(separator) == 0 do continue
+			if has_prefix(remaining, separator) {
+				return position, len(separator), true
+			}
+		}
+	}
+	return -1, 0, false
+}
+
+// Splits text at any non-empty separator in separators, allocating the resulting string slice with allocator.
+split_multi :: proc(text: string, separators: []string, allocator: Allocator = context.allocator, location := #caller_location) -> (parts: []string, err: memory.Allocator_Error) {
+	split_count := 0
+	cursor := 0
+	for cursor < len(text) {
+		offset, sep_len, found := find_earliest_separator(text[cursor:], separators)
+		if !found do break
+		split_count += 1
+		cursor += offset + sep_len
+	}
+
+	result, alloc_err := memory.make_slice_non_zeroed(string, split_count + 1, allocator, location)
+	if alloc_err != .None do return nil, alloc_err
+
+	slot := 0
+	cursor = 0
+	for cursor < len(text) && slot < split_count {
+		offset, sep_len, found := find_earliest_separator(text[cursor:], separators)
+		if !found do break
+		result[slot] = text[cursor : cursor + offset]
+		slot += 1
+		cursor += offset + sep_len
+	}
+	result[slot] = text[cursor:]
+	return result[:slot + 1], .None
+}
+
+// Splits text around runs of ASCII and Unicode whitespace into non-empty substrings allocated with allocator.
+fields :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) -> (parts: []string, err: memory.Allocator_Error) {
+	total := 0
+	cursor := text
+	for {
+		_, ok := fields_iterator(&cursor)
+		if !ok do break
+		total += 1
+	}
+	if total == 0 do return nil, .None
+
+	result, alloc_err := memory.make_slice_non_zeroed(string, total, allocator, location)
+	if alloc_err != .None do return nil, alloc_err
+	slot := 0
+	cursor = text
+	for slot < total {
+		field, ok := fields_iterator(&cursor)
+		if !ok do break
+		result[slot] = field
+		slot += 1
+	}
+	return result[:slot], .None
+}
+
+// ============================================================================
+// The distance of names
+// ============================================================================
+
+// The longest name that `name_distance` measures. A longer name gives a distance past any limit of
+// `name_distance_limit`.
+NAME_DISTANCE_MAXIMUM_LENGTH :: 64
+
+// Returns the most edits between a written name of `length` bytes and a name that a suggestion proposes: none up to
+// 1 byte (any other name of one byte is one edit away, which proposes noise), 1 up to 3 bytes, 2 up to 7, then 3.
+name_distance_limit :: proc "contextless" (length: int) -> int {
+	if length <= 1 do return 0
+	if length <= 3 do return 1
+	if length <= 7 do return 2
+	return 3
+}
+
+// Returns the optimal alignment form of the Damerau distance between two names: an insertion, a deletion, a change
+// or a swap of two neighbours is one edit, and a change of ASCII case is free. A name longer than
+// `NAME_DISTANCE_MAXIMUM_LENGTH` bytes gives `NAME_DISTANCE_MAXIMUM_LENGTH + 1`.
+name_distance :: proc "contextless" (left: string, right: string) -> int {
+	left_length := len(left)
+	right_length := len(right)
+	if left_length > NAME_DISTANCE_MAXIMUM_LENGTH || right_length > NAME_DISTANCE_MAXIMUM_LENGTH {
+		return NAME_DISTANCE_MAXIMUM_LENGTH + 1
+	}
+	// Three rows of the table: the one before the previous one keeps the cost of a swap.
+	before_previous: [NAME_DISTANCE_MAXIMUM_LENGTH + 1]int
+	previous: [NAME_DISTANCE_MAXIMUM_LENGTH + 1]int
+	current: [NAME_DISTANCE_MAXIMUM_LENGTH + 1]int
+	for column in 0 ..= right_length do previous[column] = column
+	for row in 1 ..= left_length {
+		current[0] = row
+		left_byte := ascii_lower_byte(left[row - 1])
+		for column in 1 ..= right_length {
+			right_byte := ascii_lower_byte(right[column - 1])
+			change := 0 if left_byte == right_byte else 1
+			best := previous[column - 1] + change
+			if previous[column] + 1 < best do best = previous[column] + 1
+			if current[column - 1] + 1 < best do best = current[column - 1] + 1
+			if row > 1 && column > 1 && left_byte == ascii_lower_byte(right[column - 2]) && ascii_lower_byte(left[row - 2]) == right_byte {
+				if before_previous[column - 2] + 1 < best do best = before_previous[column - 2] + 1
+			}
+			current[column] = best
+		}
+		before_previous = previous
+		previous = current
+	}
+	return previous[right_length]
+}

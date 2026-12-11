@@ -1,0 +1,180 @@
+#module http
+
+// Composable HTTP/1.1 request router with static segments, named parameters (`/users/:id`),
+// wildcard tails (`/files/*path`), and automatic `404 Not Found` / `405 Method Not Allowed`.
+
+#import "std:collections"
+#import "std:strings"
+
+// Maximum named or wildcard parameters extracted per matched route.
+MAX_ROUTE_PARAMS :: 16
+
+// Single extracted route parameter (`:id` -> `name = "id"`, `value = "42"`).
+Route_Param :: struct {
+	name:  string,
+	value: string,
+}
+
+// Procedure invoked for a matched HTTP request.
+Handler_Proc :: #type proc(request: ^Server_Request, response: ^Response_Writer, user_data: rawptr)
+
+// Registered route entry inside a `Router`.
+Route_Entry :: struct {
+	method:    Method,
+	pattern:   string,
+	handler:   Handler_Proc,
+	user_data: rawptr,
+}
+
+// Method + path router backed by a caller-provided allocator.
+Router :: struct {
+	allocator: Allocator,
+	routes:    collections.Array(Route_Entry),
+	not_found: Handler_Proc,
+	not_found_data: rawptr,
+}
+
+// Initializes `router` using `allocator`.
+router_init :: proc(router: ^Router, allocator: Allocator = context.allocator, location := #caller_location) {
+	if router == nil do return
+	router^ = {}
+	router.allocator = allocator
+	router.routes = collections.array_make(Route_Entry, 16, allocator, location)
+}
+
+// Releases storage owned by `router`.
+router_destroy :: proc(router: ^Router, location := #caller_location) {
+	if router == nil do return
+	collections.destroy(&router.routes, location)
+	router^ = {}
+}
+
+// Registers a handler for `method` and `pattern` (`/users/:id`, `/assets/*path`).
+router_handle :: proc(router: ^Router, method: Method, pattern: string, handler: Handler_Proc, user_data: rawptr = nil, location := #caller_location) {
+	if router == nil || handler == nil do return
+	_ = collections.append(&router.routes, Route_Entry{
+		method    = method,
+		pattern   = pattern,
+		handler   = handler,
+		user_data = user_data,
+	}, location)
+}
+
+router_get     :: proc(router: ^Router, pattern: string, handler: Handler_Proc, user_data: rawptr = nil, location := #caller_location) { router_handle(router, .Get, pattern, handler, user_data, location) }
+router_head    :: proc(router: ^Router, pattern: string, handler: Handler_Proc, user_data: rawptr = nil, location := #caller_location) { router_handle(router, .Head, pattern, handler, user_data, location) }
+router_post    :: proc(router: ^Router, pattern: string, handler: Handler_Proc, user_data: rawptr = nil, location := #caller_location) { router_handle(router, .Post, pattern, handler, user_data, location) }
+router_put     :: proc(router: ^Router, pattern: string, handler: Handler_Proc, user_data: rawptr = nil, location := #caller_location) { router_handle(router, .Put, pattern, handler, user_data, location) }
+router_delete  :: proc(router: ^Router, pattern: string, handler: Handler_Proc, user_data: rawptr = nil, location := #caller_location) { router_handle(router, .Delete, pattern, handler, user_data, location) }
+router_patch   :: proc(router: ^Router, pattern: string, handler: Handler_Proc, user_data: rawptr = nil, location := #caller_location) { router_handle(router, .Patch, pattern, handler, user_data, location) }
+router_options :: proc(router: ^Router, pattern: string, handler: Handler_Proc, user_data: rawptr = nil, location := #caller_location) { router_handle(router, .Options, pattern, handler, user_data, location) }
+
+// Looks up a named route parameter extracted during `router_dispatch`.
+request_param :: proc "contextless" (request: ^Server_Request, name: string) -> (value: string, found: bool) {
+	if request == nil do return "", false
+	for index in 0 ..< request.param_count {
+		if request.params[index].name == name {
+			return request.params[index].value, true
+		}
+	}
+	return "", false
+}
+
+// Matches `pattern` against `path`, writing extracted `:param` / `*wildcard` pairs into `params`.
+@(require_results)
+route_match :: proc "contextless" (
+	pattern: string,
+	path:    string,
+	params:  ^[MAX_ROUTE_PARAMS]Route_Param,
+) -> (param_count: int, matched: bool) {
+	p_rem := pattern
+	t_rem := path
+	if strings.has_prefix(p_rem, "/") do p_rem = p_rem[1:]
+	if strings.has_prefix(t_rem, "/") do t_rem = t_rem[1:]
+
+	if len(p_rem) == 0 && len(t_rem) == 0 do return 0, true
+
+	count := 0
+	for len(p_rem) > 0 {
+		// Extract next pattern segment.
+		p_seg := p_rem
+		p_has_more := false
+		if slash := strings.index_byte(p_rem, '/'); slash >= 0 {
+			p_seg = p_rem[:slash]
+			p_rem = p_rem[slash + 1:]
+			p_has_more = true
+		} else {
+			p_rem = ""
+		}
+
+		// Wildcard `*name` consumes the entire remainder of the path.
+		if len(p_seg) > 0 && p_seg[0] == '*' {
+			if params != nil && count < MAX_ROUTE_PARAMS {
+				params[count] = Route_Param{name = p_seg[1:], value = t_rem}
+				count += 1
+			}
+			return count, true
+		}
+
+		if len(t_rem) == 0 do return 0, false
+
+		// Extract next path segment.
+		t_seg := t_rem
+		t_has_more := false
+		if slash := strings.index_byte(t_rem, '/'); slash >= 0 {
+			t_seg = t_rem[:slash]
+			t_rem = t_rem[slash + 1:]
+			t_has_more = true
+		} else {
+			t_rem = ""
+		}
+
+		if len(p_seg) > 0 && p_seg[0] == ':' {
+			if len(t_seg) == 0 do return 0, false
+			if params != nil && count < MAX_ROUTE_PARAMS {
+				params[count] = Route_Param{name = p_seg[1:], value = t_seg}
+				count += 1
+			}
+		} else if p_seg != t_seg {
+			return 0, false
+		}
+
+		if !p_has_more && t_has_more do return 0, false
+	}
+
+	if len(t_rem) != 0 do return 0, false
+	return count, true
+}
+
+// `Handler_Proc` adapter for passing a `^Router` directly to `server_init`.
+router_serve :: proc(request: ^Server_Request, response: ^Response_Writer, user_data: rawptr) {
+	router := (^Router)(user_data)
+	router_dispatch(router, request, response)
+}
+
+// Dispatches `request` against `router`, falling back to `405 Method Not Allowed` or `404 Not Found`.
+router_dispatch :: proc(router: ^Router, request: ^Server_Request, response: ^Response_Writer) {
+	if router == nil || request == nil || response == nil do return
+	path_matched_other_method := false
+	for entry in collections.to_slice(&router.routes) {
+		params: [MAX_ROUTE_PARAMS]Route_Param
+		count, matched := route_match(entry.pattern, request.path, &params)
+		if !matched do continue
+		if entry.method == request.method || (request.method == .Head && entry.method == .Get) {
+			request.params = params
+			request.param_count = count
+			entry.handler(request, response, entry.user_data)
+			return
+		}
+		path_matched_other_method = true
+	}
+
+	if path_matched_other_method {
+		_ = response_write_text(response, .Method_Not_Allowed, "Method Not Allowed")
+		return
+	}
+	if router.not_found != nil {
+		router.not_found(request, response, router.not_found_data)
+		return
+	}
+	_ = response_write_text(response, .Not_Found, "Not Found")
+}

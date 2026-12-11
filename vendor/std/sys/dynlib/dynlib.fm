@@ -1,0 +1,26 @@
+#module dynlib
+
+// Portable runtime dynamic library loading and symbol resolution over
+// `std:sys/posix` (`dlopen` / `dlsym` / `dlclose` / `dlerror`) on Linux and
+// `std:sys/windows` (`LoadLibraryW` / `GetProcAddress` / `FreeLibrary`) on
+// Windows, with safe freestanding stubs on freestanding and Modus targets.
+//
+// ```formula
+// #module example
+//
+// #import "std:sys/dynlib"
+//
+// main :: proc() -> int {
+// 	assert(size_of(dynlib.Library) == size_of(rawptr))
+// 	assert(!dynlib.unload_library(nil))
+// 	ptr, found := dynlib.symbol_address(nil, "missing")
+// 	assert(!found && ptr == nil)
+// 	lib, loaded := dynlib.load_library("")
+// 	assert(!loaded && lib == nil)
+// 	return 0
+// }
+// ```
+
+// Opaque handle to a dynamically loaded shared library or DLL.
+// The zero value (`nil`) represents no loaded library.
+Library :: distinct rawptr

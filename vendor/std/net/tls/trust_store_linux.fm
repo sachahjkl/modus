@@ -1,0 +1,110 @@
+#+build linux
+#module tls
+
+// Linux OS CA trust store loader: probes `SSL_CERT_FILE`, `NIX_SSL_CERT_FILE`,
+// standard distribution PEM bundles, and `SSL_CERT_DIR` / `/etc/ssl/certs`.
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+
+@(private = "file")
+LINUX_CA_BUNDLE_PATHS :: [5]string{
+	"/etc/ssl/certs/ca-certificates.crt",
+	"/etc/pki/tls/certs/ca-bundle.crt",
+	"/etc/ssl/ca-bundle.pem",
+	"/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+	"/etc/ssl/cert.pem",
+}
+
+@(private = "file")
+load_pem_file_into_store :: proc(store: ^Trust_Store, path: string, allocator: Allocator, location := #caller_location) -> (added: int, err: Tls_Error) {
+	if len(path) == 0 do return 0, .Invalid_Argument
+	data, r_err := os.read_entire_file(path, allocator, location)
+	if r_err == .Out_Of_Memory do return 0, .Out_Of_Memory
+	if r_err != .None do return 0, .Unknown_Ca
+	defer memory.free_slice(data, allocator, location)
+	n, p_err := trust_store_add_pem(store, data, location)
+	if p_err == .Out_Of_Memory do return n, .Out_Of_Memory
+	if p_err != .None do return 0, p_err
+	if n <= 0 do return 0, .Unknown_Ca
+	return n, .None
+}
+
+// Loads trusted root CA certificates from the Linux operating system trust store.
+@(require_results)
+trust_store_load_system :: proc(allocator: Allocator = context.allocator, location := #caller_location) -> (store: Trust_Store, err: Tls_Error) {
+	store = trust_store_init(allocator)
+
+	// 1. Respect standard OpenSSL / NixOS environment overrides first.
+	if env_file, found := os.lookup_env("SSL_CERT_FILE", allocator, location); found {
+		defer memory.free_slice(transmute([]u8)env_file, allocator, location)
+		_, load_error := load_pem_file_into_store(&store, env_file, allocator, location)
+		if load_error == .Out_Of_Memory {
+			trust_store_destroy(&store, location)
+			return {}, .Out_Of_Memory
+		}
+		if load_error == .None do return store, .None
+	}
+	if nix_file, found := os.lookup_env("NIX_SSL_CERT_FILE", allocator, location); found {
+		defer memory.free_slice(transmute([]u8)nix_file, allocator, location)
+		_, load_error := load_pem_file_into_store(&store, nix_file, allocator, location)
+		if load_error == .Out_Of_Memory {
+			trust_store_destroy(&store, location)
+			return {}, .Out_Of_Memory
+		}
+		if load_error == .None do return store, .None
+	}
+
+	// 2. Probe standard distribution PEM bundle files.
+	bundles := LINUX_CA_BUNDLE_PATHS
+	for path in bundles {
+		_, load_error := load_pem_file_into_store(&store, path, allocator, location)
+		if load_error == .Out_Of_Memory {
+			trust_store_destroy(&store, location)
+			return {}, .Out_Of_Memory
+		}
+		if load_error == .None do return store, .None
+	}
+
+	// 3. Fallback: scan `SSL_CERT_DIR` or `/etc/ssl/certs` for `.pem` / `.crt` files.
+	dir_path := "/etc/ssl/certs"
+	env_dir, has_env_dir := os.lookup_env("SSL_CERT_DIR", allocator, location)
+	defer if has_env_dir do memory.free_slice(transmute([]u8)env_dir, allocator, location)
+	if has_env_dir && len(env_dir) > 0 do dir_path = env_dir
+
+	entries, d_err := os.read_directory(dir_path, allocator, location)
+	if d_err == .Out_Of_Memory {
+		trust_store_destroy(&store, location)
+		return {}, .Out_Of_Memory
+	}
+	if d_err == .None {
+		defer {
+			for entry in entries {
+				memory.free_slice(transmute([]u8)entry.name, allocator, location)
+			}
+			memory.free_slice(entries, allocator, location)
+		}
+		for entry in entries {
+			if entry.is_dir do continue
+			if !strings.has_suffix(entry.name, ".pem") && !strings.has_suffix(entry.name, ".crt") do continue
+			full_path, c_err := strings.concatenate({dir_path, "/", entry.name}, allocator)
+			if c_err != .None {
+				trust_store_destroy(&store, location)
+				return {}, .Out_Of_Memory
+			}
+			_, load_error := load_pem_file_into_store(&store, full_path, allocator, location)
+			memory.free_slice(transmute([]u8)full_path, allocator, location)
+			if load_error == .Out_Of_Memory {
+				trust_store_destroy(&store, location)
+				return {}, .Out_Of_Memory
+			}
+		}
+	}
+
+	if store.count == 0 {
+		trust_store_destroy(&store, location)
+		return {}, .Unknown_Ca
+	}
+	return store, .None
+}

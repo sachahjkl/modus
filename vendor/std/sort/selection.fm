@@ -1,0 +1,328 @@
+#module sort
+
+// Binary and exponential search, order-statistic selection (`quick_select`,
+// `intro_select`, `partial_sort`), in-place partitioning (`partition`,
+// `stable_partition`), and sorted deduplication (`dedup_sorted`). Zero OS imports.
+
+// ============================================================================
+// Binary Search, Bounds, and Exponential Search
+// ============================================================================
+
+// Searches sorted slice items for target using three-way comparator compare
+// (returning negative when left < right, 0 when equal, positive when left > right).
+// When found is false, index is the insertion position that preserves order.
+binary_search :: proc(
+	items:   []$Element,
+	target:  Element,
+	compare: proc(left: Element, right: Element) -> int,
+) -> (index: int, found: bool) {
+	low := 0
+	high := len(items)
+	for low < high {
+		middle := low + (high - low) / 2
+		order := compare(items[middle], target)
+		if order == 0 do return middle, true
+		if order < 0 {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	return low, false
+}
+
+// Returns the smallest index in sorted slice items such that !less(items[index], target),
+// or the length of items when all elements are strictly less than target.
+lower_bound :: proc(
+	items:  []$Element,
+	target: Element,
+	less:   proc(left: Element, right: Element) -> bool,
+) -> int {
+	low := 0
+	high := len(items)
+	for low < high {
+		middle := low + (high - low) / 2
+		if less(items[middle], target) {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	return low
+}
+
+// Returns the smallest index in sorted slice items such that less(target, items[index]),
+// or the length of items when no element is strictly greater than target.
+upper_bound :: proc(
+	items:  []$Element,
+	target: Element,
+	less:   proc(left: Element, right: Element) -> bool,
+) -> int {
+	low := 0
+	high := len(items)
+	for low < high {
+		middle := low + (high - low) / 2
+		if less(target, items[middle]) {
+			high = middle
+		} else {
+			low = middle + 1
+		}
+	}
+	return low
+}
+
+// Returns the half-open index range [start, end) of all elements in sorted slice items
+// equivalent to target under less.
+equal_range :: proc(
+	items:  []$Element,
+	target: Element,
+	less:   proc(left: Element, right: Element) -> bool,
+) -> (start: int, end: int) {
+	return lower_bound(items, target, less), upper_bound(items, target, less)
+}
+
+// Searches sorted slice items for target using Bentley-Yao exponential (galloping) search.
+// Finds elements near the front in time logarithmic in the target position and returns
+// the exact insertion position when found is false.
+exponential_search :: proc(
+	items:   []$Element,
+	target:  Element,
+	compare: proc(left: Element, right: Element) -> int,
+) -> (index: int, found: bool) {
+	count := len(items)
+	if count == 0 do return 0, false
+
+	first_order := compare(items[0], target)
+	if first_order == 0 do return 0, true
+	if first_order > 0 do return 0, false
+
+	bound := 1
+	for bound < count && compare(items[bound], target) < 0 {
+		bound *= 2
+	}
+	low := bound / 2
+	high := bound + 1
+	if high > count do high = count
+
+	offset, matched := binary_search(items[low:high], target, compare)
+	return low + offset, matched
+}
+
+// ============================================================================
+// Order-Statistic Selection (Quickselect, Introselect, Partial Sort)
+// ============================================================================
+
+@(private)
+select_median_of_three :: proc(
+	items: []$Element,
+	low:   int,
+	high:  int,
+	less:  proc(left: Element, right: Element) -> bool,
+) -> Element {
+	middle := low + (high - low) / 2
+	sort_three_indices(items, low, middle, high - 1, less)
+	return items[middle]
+}
+
+@(private)
+select_ninther_pivot :: proc(
+	items: []$Element,
+	low:   int,
+	high:  int,
+	less:  proc(left: Element, right: Element) -> bool,
+) -> Element {
+	size := high - low
+	if size <= 128 {
+		return select_median_of_three(items, low, high, less)
+	}
+	middle := low + size / 2
+	step := size / 8
+	sort_three_indices(items, low, low + step, low + step * 2, less)
+	sort_three_indices(items, middle - 1, middle, middle + 1, less)
+	sort_three_indices(items, high - 1 - step * 2, high - 1 - step, high - 1, less)
+	sort_three_indices(items, low + step, middle, high - 1 - step, less)
+	return items[middle]
+}
+
+@(private)
+partition_three_way :: proc(
+	items: []$Element,
+	low:   int,
+	high:  int,
+	pivot: Element,
+	less:  proc(left: Element, right: Element) -> bool,
+) -> (less_end: int, greater_start: int) {
+	less_boundary := low
+	cursor := low
+	greater_boundary := high
+	for cursor < greater_boundary {
+		if less(items[cursor], pivot) {
+			swap_elements(items, less_boundary, cursor)
+			less_boundary += 1
+			cursor += 1
+		} else if less(pivot, items[cursor]) {
+			greater_boundary -= 1
+			swap_elements(items, cursor, greater_boundary)
+		} else {
+			cursor += 1
+		}
+	}
+	return less_boundary, greater_boundary
+}
+
+// Rearranges items in place so that items[nth] holds the element that would appear at
+// index nth in sorted order, with all preceding elements <= items[nth] and all following
+// elements >= items[nth]. Uses iterative three-way partitioning.
+quick_select :: proc(
+	items: []$Element,
+	nth:   int,
+	less:  proc(left: Element, right: Element) -> bool,
+) {
+	count := len(items)
+	if nth < 0 || nth >= count || count <= 1 do return
+
+	low := 0
+	high := count
+	for high - low > 16 {
+		pivot := select_median_of_three(items, low, high, less)
+		less_end, greater_start := partition_three_way(items, low, high, pivot, less)
+		if nth < less_end {
+			high = less_end
+		} else if nth >= greater_start {
+			low = greater_start
+		} else {
+			return
+		}
+	}
+	insertion_sort(items[low:high], less)
+}
+
+// Rearranges items in place so that items[nth] holds the nth smallest element, with
+// Ninther pivot selection and deterministic `heap_sort` fallback when partitioning stalls.
+intro_select :: proc(
+	items: []$Element,
+	nth:   int,
+	less:  proc(left: Element, right: Element) -> bool,
+) {
+	count := len(items)
+	if nth < 0 || nth >= count || count <= 1 do return
+
+	low := 0
+	high := count
+	remaining_budget := 2 * floor_log2(count) + 2
+	for high - low > 16 {
+		if remaining_budget <= 0 {
+			heap_sort(items[low:high], less)
+			return
+		}
+		remaining_budget -= 1
+
+		pivot := select_ninther_pivot(items, low, high, less)
+		less_end, greater_start := partition_three_way(items, low, high, pivot, less)
+		if nth < less_end {
+			high = less_end
+		} else if nth >= greater_start {
+			low = greater_start
+		} else {
+			return
+		}
+	}
+	insertion_sort(items[low:high], less)
+}
+
+// Rearranges items in place so that items[:count] contains the count smallest elements
+// in sorted order, leaving the remaining elements in unspecified order.
+partial_sort :: proc(
+	items: []$Element,
+	count: int,
+	less:  proc(left: Element, right: Element) -> bool,
+) {
+	total := len(items)
+	if count <= 0 || total <= 1 do return
+	if count >= total {
+		pdq_sort(items, less)
+		return
+	}
+
+	if count <= total / 4 {
+		// Maintain a max-heap of the smallest count elements for small k.
+		for start := (count / 2) - 1; start >= 0; start -= 1 {
+			sift_down_floyd(items, start, count, less)
+		}
+		for index := count; index < total; index += 1 {
+			if less(items[index], items[0]) {
+				swap_elements(items, 0, index)
+				sift_down_floyd(items, 0, count, less)
+			}
+		}
+		for end := count - 1; end > 0; end -= 1 {
+			swap_elements(items, 0, end)
+			sift_down_floyd(items, 0, end, less)
+		}
+		return
+	}
+
+	intro_select(items, count, less)
+	pdq_sort(items[:count], less)
+}
+
+// ============================================================================
+// Partitioning and Sorted Deduplication
+// ============================================================================
+
+// Rearranges items in place so all elements satisfying predicate precede all elements
+// that do not, returning the index of the first element where predicate is false.
+partition :: proc(items: []$Element, predicate: proc(item: Element) -> bool) -> int {
+	left := 0
+	right := len(items)
+	for {
+		for left < right && predicate(items[left]) {
+			left += 1
+		}
+		for left < right && !predicate(items[right - 1]) {
+			right -= 1
+		}
+		if left >= right do return left
+		swap_elements(items, left, right - 1)
+		left += 1
+		right -= 1
+	}
+}
+
+// Rearranges items in place so all elements satisfying predicate precede all elements
+// that do not, preserving the relative order of both groups with constant auxiliary
+// space via divide-and-conquer rotation.
+stable_partition :: proc(items: []$Element, predicate: proc(item: Element) -> bool) -> int {
+	count := len(items)
+	if count == 0 do return 0
+	if count == 1 {
+		if predicate(items[0]) do return 1
+		return 0
+	}
+
+	middle := count / 2
+	left_split := stable_partition(items[:middle], predicate)
+	right_split := stable_partition(items[middle:], predicate)
+	rotate(items[left_split : middle + right_split], middle - left_split)
+	return left_split + right_split
+}
+
+// Removes consecutive duplicate elements from sorted slice items in place, keeping the
+// first occurrence of each equivalent run, and returns the deduplicated prefix slice.
+dedup_sorted :: proc(
+	items: []$Element,
+	equal: proc(left: Element, right: Element) -> bool,
+) -> []Element {
+	count := len(items)
+	if count <= 1 do return items
+	write_index := 1
+	for read_index := 1; read_index < count; read_index += 1 {
+		if !equal(items[write_index - 1], items[read_index]) {
+			if write_index != read_index {
+				items[write_index] = items[read_index]
+			}
+			write_index += 1
+		}
+	}
+	return items[:write_index]
+}

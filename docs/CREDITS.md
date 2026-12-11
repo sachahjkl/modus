@@ -61,6 +61,7 @@ Each source that the build fetches or pins and whose record gives no licence: th
 | `paper-mono-semibold` | Paper Mono | OFL-1.1 | — |
 | `sqlite` | SQLite | blessing | — |
 | `stage0-posix` | stage0-posix | GPL-3.0-or-later | — |
+| `std` | Formula standard library | MIT | — |
 | `tcc` | TinyCC | LGPL-2.1-or-later | — |
 | `zstd` | Zstandard | BSD-3-Clause OR GPL-2.0-only | — |
 

@@ -1,0 +1,106 @@
+#module collections
+
+#import "std:memory"
+
+// Allocator-backed string interner returning a single canonical slice per unique UTF-8 string.
+// Zero-initialized value is valid and lazily adopts `context.allocator`.
+Interner :: struct {
+	allocator: Allocator,
+	strings:   Array(string),
+	indices:   Map(string, u32),
+}
+
+// Creates an empty `Interner` backed by allocator.
+interner_make :: proc(allocator: Allocator = context.allocator) -> Interner {
+	return Interner{
+		allocator = allocator,
+		strings   = Array(string){allocator = allocator},
+		indices   = Map(string, u32){allocator = allocator},
+	}
+}
+
+// Interns text in interner, returning its canonical owned string slice.
+// Clones text into interner's allocator on first insertion.
+intern :: proc(interner: ^Interner, text: string, location := #caller_location) -> (interned: string, err: memory.Allocator_Error) {
+	if interner == nil do return "", .Invalid_Argument
+	if interner.allocator.procedure == nil {
+		interner.allocator = context.allocator
+		if interner.allocator.procedure == nil do return "", .Invalid_Argument
+	}
+	if interner.strings.allocator.procedure == nil {
+		interner.strings.allocator = interner.allocator
+	}
+	if interner.indices.allocator.procedure == nil {
+		interner.indices.allocator = interner.allocator
+	}
+
+	existing_index, found := map_get(&interner.indices, text)
+	if found do return interner.strings.data[int(existing_index)], .None
+
+	cloned := ""
+	if len(text) > 0 {
+		bytes, alloc_err := memory.allocate_bytes_non_zeroed(len(text), 1, interner.allocator, location)
+		if alloc_err == .Mode_Not_Implemented {
+			bytes, alloc_err = memory.allocate_bytes(len(text), 1, interner.allocator, location)
+		}
+		if alloc_err != .None do return "", alloc_err
+		_ = memory.bytes_copy(bytes, transmute([]u8)text)
+		cloned = transmute(string)bytes
+	}
+
+	next_index := u32(interner.strings.count)
+	if append_err := array_append(&interner.strings, cloned, location); append_err != .None {
+		if len(cloned) > 0 do memory.free(cloned, interner.allocator, location)
+		return "", append_err
+	}
+	if set_err := map_set(&interner.indices, cloned, next_index, location); set_err != .None {
+		_, _ = array_pop(&interner.strings)
+		if len(cloned) > 0 do memory.free(cloned, interner.allocator, location)
+		return "", set_err
+	}
+	return cloned, .None
+}
+
+// Looks up an already-interned string without inserting or allocating.
+interner_lookup :: proc(interner: ^Interner, text: string) -> (interned: string, found: bool) {
+	if interner == nil do return "", false
+	existing_index, exists := map_get(&interner.indices, text)
+	if !exists do return "", false
+	return interner.strings.data[int(existing_index)], true
+}
+
+// Reports whether text is currently stored in interner.
+interner_has :: proc(interner: ^Interner, text: string) -> bool {
+	if interner == nil do return false
+	return map_has(&interner.indices, text)
+}
+
+// Returns the total count of unique strings stored in interner.
+interner_len :: proc "contextless" (interner: ^Interner) -> int {
+	if interner == nil do return 0
+	return interner.strings.count
+}
+
+// Releases all cloned strings in interner while keeping table and array capacities.
+interner_clear :: proc(interner: ^Interner, location := #caller_location) {
+	if interner == nil do return
+	for text in array_to_slice(&interner.strings) {
+		if len(text) > 0 {
+			memory.free(text, interner.allocator, location)
+		}
+	}
+	map_clear(&interner.indices)
+	array_clear(&interner.strings)
+}
+
+// Releases all cloned strings and internal storage of interner through its Allocator.
+interner_destroy :: proc(interner: ^Interner, location := #caller_location) {
+	if interner == nil do return
+	for text in array_to_slice(&interner.strings) {
+		if len(text) > 0 {
+			memory.free(text, interner.allocator, location)
+		}
+	}
+	map_destroy(&interner.indices, location)
+	array_destroy(&interner.strings, location)
+}

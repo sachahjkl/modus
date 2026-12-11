@@ -1,0 +1,408 @@
+#module hash
+
+// Freestanding deterministic XXHash32, XXHash64, and XXH3 64-bit hash functions
+// following Yann Collet's official xxHash v0.8 specification. Zero OS imports
+// and zero allocations; works identically in `#run`, Linux, Windows, and Modus.
+
+// XXHash32 specification prime 1.
+XXH32_PRIME_1 :: u32(0x9E3779B1)
+// XXHash32 specification prime 2.
+XXH32_PRIME_2 :: u32(0x85EBCA77)
+// XXHash32 specification prime 3.
+XXH32_PRIME_3 :: u32(0xC2B2AE3D)
+// XXHash32 specification prime 4.
+XXH32_PRIME_4 :: u32(0x27D4EB2F)
+// XXHash32 specification prime 5.
+XXH32_PRIME_5 :: u32(0x165667B1)
+
+// XXHash64 specification prime 1.
+XXH64_PRIME_1 :: u64(0x9E3779B185EBCA87)
+// XXHash64 specification prime 2.
+XXH64_PRIME_2 :: u64(0xC2B2AE3D27D4EB4F)
+// XXHash64 specification prime 3.
+XXH64_PRIME_3 :: u64(0x165667B19E3779F9)
+// XXHash64 specification prime 4.
+XXH64_PRIME_4 :: u64(0x85EBCA77C2B2AE63)
+// XXHash64 specification prime 5.
+XXH64_PRIME_5 :: u64(0x27D4EB2F165667C5)
+
+@(private)
+XXH3_DEFAULT_SECRET :: [192]u8{
+	0xB8, 0xFE, 0x6C, 0x39, 0x23, 0xA4, 0x4B, 0xBE, 0x7C, 0x01, 0x81, 0x2C, 0xF7, 0x21, 0xAD, 0x1C,
+	0xDE, 0xD4, 0x6D, 0xE9, 0x83, 0x90, 0x97, 0xDB, 0x72, 0x40, 0xA4, 0xA4, 0xB7, 0xB3, 0x67, 0x1F,
+	0xCB, 0x79, 0xE6, 0x4E, 0xCC, 0xC0, 0xE5, 0x78, 0x82, 0x5A, 0xD0, 0x7D, 0xCC, 0xFF, 0x72, 0x21,
+	0xB8, 0x08, 0x46, 0x74, 0xF7, 0x43, 0x24, 0x8E, 0xE0, 0x35, 0x90, 0xE6, 0x81, 0x3A, 0x26, 0x4C,
+	0x3C, 0x28, 0x52, 0xBB, 0x91, 0xC3, 0x00, 0xCB, 0x88, 0xD0, 0x65, 0x8B, 0x1B, 0x53, 0x2E, 0xA3,
+	0x71, 0x64, 0x48, 0x97, 0xA2, 0x0D, 0xF9, 0x4E, 0x38, 0x19, 0xEF, 0x46, 0xA9, 0xDE, 0xAC, 0xD8,
+	0xA8, 0xFA, 0x76, 0x3F, 0xE3, 0x9C, 0x34, 0x3F, 0xF9, 0xDC, 0xBB, 0xC7, 0xC7, 0x0B, 0x4F, 0x1D,
+	0x8A, 0x51, 0xE0, 0x4B, 0xCD, 0xB4, 0x59, 0x31, 0xC8, 0x9F, 0x7E, 0xC9, 0xD9, 0x78, 0x73, 0x64,
+	0xEA, 0xC5, 0xAC, 0x83, 0x34, 0xD3, 0xEB, 0xC3, 0xC5, 0x81, 0xA0, 0xFF, 0xFA, 0x13, 0x63, 0xEB,
+	0x17, 0x0D, 0xDD, 0x51, 0xB7, 0xF0, 0xDA, 0x49, 0xD3, 0x16, 0x55, 0x26, 0x29, 0xD4, 0x68, 0x9E,
+	0x2B, 0x16, 0xBE, 0x58, 0x7D, 0x47, 0xA1, 0xFC, 0x8F, 0xF8, 0xB8, 0xD1, 0x7A, 0xD0, 0x31, 0xCE,
+	0x45, 0xCB, 0x3A, 0x8F, 0x95, 0x16, 0x04, 0x28, 0xAF, 0xD7, 0xFB, 0xCA, 0xBB, 0x4B, 0x40, 0x7E,
+}
+
+@(private)
+XXH3_INIT_ACCUMULATORS :: [8]u64{
+	u64(XXH32_PRIME_3), XXH64_PRIME_1, XXH64_PRIME_2, XXH64_PRIME_3,
+	XXH64_PRIME_4, u64(XXH32_PRIME_2), XXH64_PRIME_5, u64(XXH32_PRIME_1),
+}
+
+@(private)
+xxh_rotate_left_32 :: proc "contextless" (value: u32, shift: u32) -> u32 {
+	return (value << shift) | (value >> (32 - shift))
+}
+
+@(private)
+xxh_rotate_left_64 :: proc "contextless" (value: u64, shift: u64) -> u64 {
+	return (value << shift) | (value >> (64 - shift))
+}
+
+@(private)
+xxh_byte_swap_32 :: proc "contextless" (value: u32) -> u32 {
+	return ((value & 0x000000FF) << 24) |
+		((value & 0x0000FF00) << 8) |
+		((value & 0x00FF0000) >> 8) |
+		((value & 0xFF000000) >> 24)
+}
+
+@(private)
+xxh_byte_swap_64 :: proc "contextless" (value: u64) -> u64 {
+	return ((value & 0x00000000000000FF) << 56) |
+		((value & 0x000000000000FF00) << 40) |
+		((value & 0x0000000000FF0000) << 24) |
+		((value & 0x00000000FF000000) << 8) |
+		((value & 0x000000FF00000000) >> 8) |
+		((value & 0x0000FF0000000000) >> 24) |
+		((value & 0x00FF000000000000) >> 40) |
+		((value & 0xFF00000000000000) >> 56)
+}
+
+@(private)
+xxh_read_u32_le :: proc "contextless" (bytes: []u8, offset: int) -> u32 {
+	return u32(bytes[offset]) |
+		(u32(bytes[offset + 1]) << 8) |
+		(u32(bytes[offset + 2]) << 16) |
+		(u32(bytes[offset + 3]) << 24)
+}
+
+@(private)
+xxh_read_u64_le :: proc "contextless" (bytes: []u8, offset: int) -> u64 {
+	return u64(bytes[offset]) |
+		(u64(bytes[offset + 1]) << 8) |
+		(u64(bytes[offset + 2]) << 16) |
+		(u64(bytes[offset + 3]) << 24) |
+		(u64(bytes[offset + 4]) << 32) |
+		(u64(bytes[offset + 5]) << 40) |
+		(u64(bytes[offset + 6]) << 48) |
+		(u64(bytes[offset + 7]) << 56)
+}
+
+// ============================================================================
+// XXHash32
+// ============================================================================
+
+// Computes the standard 32-bit XXHash32 hash of data with seed.
+xxhash32_bytes :: proc "contextless" (data: []u8, seed: u32 = 0) -> u32 {
+	length := len(data)
+	offset := 0
+	accumulator: u32
+
+	if length >= 16 {
+		lane1 := seed + XXH32_PRIME_1 + XXH32_PRIME_2
+		lane2 := seed + XXH32_PRIME_2
+		lane3 := seed
+		lane4 := seed - XXH32_PRIME_1
+		for offset + 16 <= length {
+			lane1 = xxh_rotate_left_32(lane1 + xxh_read_u32_le(data, offset) * XXH32_PRIME_2, 13) * XXH32_PRIME_1
+			lane2 = xxh_rotate_left_32(lane2 + xxh_read_u32_le(data, offset + 4) * XXH32_PRIME_2, 13) * XXH32_PRIME_1
+			lane3 = xxh_rotate_left_32(lane3 + xxh_read_u32_le(data, offset + 8) * XXH32_PRIME_2, 13) * XXH32_PRIME_1
+			lane4 = xxh_rotate_left_32(lane4 + xxh_read_u32_le(data, offset + 12) * XXH32_PRIME_2, 13) * XXH32_PRIME_1
+			offset += 16
+		}
+		accumulator = xxh_rotate_left_32(lane1, 1) + xxh_rotate_left_32(lane2, 7) + xxh_rotate_left_32(lane3, 12) + xxh_rotate_left_32(lane4, 18)
+	} else {
+		accumulator = seed + XXH32_PRIME_5
+	}
+
+	accumulator += u32(length)
+	for offset + 4 <= length {
+		accumulator += xxh_read_u32_le(data, offset) * XXH32_PRIME_3
+		accumulator = xxh_rotate_left_32(accumulator, 17) * XXH32_PRIME_4
+		offset += 4
+	}
+	for offset < length {
+		accumulator += u32(data[offset]) * XXH32_PRIME_5
+		accumulator = xxh_rotate_left_32(accumulator, 11) * XXH32_PRIME_1
+		offset += 1
+	}
+
+	accumulator ~= accumulator >> 15
+	accumulator *= XXH32_PRIME_2
+	accumulator ~= accumulator >> 13
+	accumulator *= XXH32_PRIME_3
+	accumulator ~= accumulator >> 16
+	return accumulator
+}
+
+// Computes the standard 32-bit XXHash32 hash of text with seed.
+xxhash32_string :: proc "contextless" (text: string, seed: u32 = 0) -> u32 {
+	return xxhash32_bytes(transmute([]u8)text, seed)
+}
+
+// Computes the standard 32-bit XXHash32 hash of a `[]u8` or `string`.
+xxhash32 :: proc{xxhash32_bytes, xxhash32_string}
+
+// Short alias for `xxhash32`.
+xxh32 :: proc{xxhash32_bytes, xxhash32_string}
+
+// ============================================================================
+// XXHash64
+// ============================================================================
+
+@(private)
+xxh64_round :: proc "contextless" (accumulator: u64, input: u64) -> u64 {
+	return xxh_rotate_left_64(accumulator + input * XXH64_PRIME_2, 31) * XXH64_PRIME_1
+}
+
+@(private)
+xxh64_merge_round :: proc "contextless" (accumulator: u64, lane: u64) -> u64 {
+	mixed := accumulator ~ xxh64_round(0, lane)
+	return mixed * XXH64_PRIME_1 + XXH64_PRIME_4
+}
+
+@(private)
+xxh64_avalanche :: proc "contextless" (value: u64) -> u64 {
+	result := value
+	result ~= result >> 33
+	result *= XXH64_PRIME_2
+	result ~= result >> 29
+	result *= XXH64_PRIME_3
+	result ~= result >> 32
+	return result
+}
+
+// Computes the standard 64-bit XXHash64 hash of data with seed.
+xxhash64_bytes :: proc "contextless" (data: []u8, seed: u64 = 0) -> u64 {
+	length := len(data)
+	offset := 0
+	accumulator: u64
+
+	if length >= 32 {
+		lane1 := seed + XXH64_PRIME_1 + XXH64_PRIME_2
+		lane2 := seed + XXH64_PRIME_2
+		lane3 := seed
+		lane4 := seed - XXH64_PRIME_1
+		for offset + 32 <= length {
+			lane1 = xxh64_round(lane1, xxh_read_u64_le(data, offset))
+			lane2 = xxh64_round(lane2, xxh_read_u64_le(data, offset + 8))
+			lane3 = xxh64_round(lane3, xxh_read_u64_le(data, offset + 16))
+			lane4 = xxh64_round(lane4, xxh_read_u64_le(data, offset + 24))
+			offset += 32
+		}
+		accumulator = xxh_rotate_left_64(lane1, 1) + xxh_rotate_left_64(lane2, 7) + xxh_rotate_left_64(lane3, 12) + xxh_rotate_left_64(lane4, 18)
+		accumulator = xxh64_merge_round(accumulator, lane1)
+		accumulator = xxh64_merge_round(accumulator, lane2)
+		accumulator = xxh64_merge_round(accumulator, lane3)
+		accumulator = xxh64_merge_round(accumulator, lane4)
+	} else {
+		accumulator = seed + XXH64_PRIME_5
+	}
+
+	accumulator += u64(length)
+	for offset + 8 <= length {
+		word := xxh64_round(0, xxh_read_u64_le(data, offset))
+		accumulator ~= word
+		accumulator = xxh_rotate_left_64(accumulator, 27) * XXH64_PRIME_1 + XXH64_PRIME_4
+		offset += 8
+	}
+	if offset + 4 <= length {
+		accumulator ~= u64(xxh_read_u32_le(data, offset)) * XXH64_PRIME_1
+		accumulator = xxh_rotate_left_64(accumulator, 23) * XXH64_PRIME_2 + XXH64_PRIME_3
+		offset += 4
+	}
+	for offset < length {
+		accumulator ~= u64(data[offset]) * XXH64_PRIME_5
+		accumulator = xxh_rotate_left_64(accumulator, 11) * XXH64_PRIME_1
+		offset += 1
+	}
+
+	return xxh64_avalanche(accumulator)
+}
+
+// Computes the standard 64-bit XXHash64 hash of text with seed.
+xxhash64_string :: proc "contextless" (text: string, seed: u64 = 0) -> u64 {
+	return xxhash64_bytes(transmute([]u8)text, seed)
+}
+
+// Computes the standard 64-bit XXHash64 hash of a `[]u8` or `string`.
+xxhash64 :: proc{xxhash64_bytes, xxhash64_string}
+
+// Short alias for `xxhash64`.
+xxh64 :: proc{xxhash64_bytes, xxhash64_string}
+
+// ============================================================================
+// XXH3 64-bit
+// ============================================================================
+
+@(private)
+xxh3_mul128_fold64 :: proc "contextless" (left: u64, right: u64) -> u64 {
+	product := u128(left) * u128(right)
+	return u64(product) ~ u64(product >> 64)
+}
+
+@(private)
+xxh3_avalanche :: proc "contextless" (value: u64) -> u64 {
+	result := value ~ (value >> 37)
+	result *= u64(0x165667919E3779F9)
+	return result ~ (result >> 32)
+}
+
+@(private)
+xxh3_rrmxmx :: proc "contextless" (value: u64, length: u64) -> u64 {
+	result := value ~ xxh_rotate_left_64(value, 49) ~ xxh_rotate_left_64(value, 24)
+	result *= u64(0x9FB21C651E98DF25)
+	result ~= (result >> 35) + length
+	result *= u64(0x9FB21C651E98DF25)
+	return result ~ (result >> 28)
+}
+
+@(private)
+xxh3_mix_16_bytes :: proc "contextless" (data: []u8, data_offset: int, secret: []u8, secret_offset: int, seed: u64) -> u64 {
+	input_low := xxh_read_u64_le(data, data_offset) ~ (xxh_read_u64_le(secret, secret_offset) + seed)
+	input_high := xxh_read_u64_le(data, data_offset + 8) ~ (xxh_read_u64_le(secret, secret_offset + 8) - seed)
+	return xxh3_mul128_fold64(input_low, input_high)
+}
+
+@(private)
+xxh3_accumulate_512 :: proc "contextless" (accumulators: ^[8]u64, data: []u8, data_offset: int, secret: []u8, secret_offset: int) {
+	for lane in 0 ..< 8 {
+		data_word := xxh_read_u64_le(data, data_offset + lane * 8)
+		secret_word := xxh_read_u64_le(secret, secret_offset + lane * 8)
+		keyed := data_word ~ secret_word
+		accumulators[lane ~ 1] += data_word
+		accumulators[lane] += u64(u32(keyed)) * u64(keyed >> 32)
+	}
+}
+
+@(private)
+xxh3_scramble_accumulators :: proc "contextless" (accumulators: ^[8]u64, secret: []u8, secret_offset: int) {
+	for lane in 0 ..< 8 {
+		secret_word := xxh_read_u64_le(secret, secret_offset + lane * 8)
+		mixed := accumulators[lane] ~ (accumulators[lane] >> 47)
+		mixed ~= secret_word
+		accumulators[lane] = mixed * u64(XXH32_PRIME_1)
+	}
+}
+
+@(private)
+xxh3_merge_accumulators :: proc "contextless" (accumulators: ^[8]u64, secret: []u8, secret_offset: int, start: u64) -> u64 {
+	total := start
+	for pair in 0 ..< 4 {
+		left := accumulators[pair * 2] ~ xxh_read_u64_le(secret, secret_offset + pair * 16)
+		right := accumulators[pair * 2 + 1] ~ xxh_read_u64_le(secret, secret_offset + pair * 16 + 8)
+		total += xxh3_mul128_fold64(left, right)
+	}
+	return xxh3_avalanche(total)
+}
+
+@(private)
+xxh3_hash_64_internal :: proc "contextless" (data: []u8, seed: u64, secret: []u8) -> u64 {
+	length := len(data)
+	if length == 0 {
+		return xxh64_avalanche(seed ~ (xxh_read_u64_le(secret, 56) ~ xxh_read_u64_le(secret, 64)))
+	}
+	if length <= 3 {
+		byte1 := u32(data[0])
+		byte2 := u32(data[length >> 1])
+		byte3 := u32(data[length - 1])
+		combined := (byte1 << 16) | (byte2 << 24) | byte3 | (u32(length) << 8)
+		bitflip := (u64(xxh_read_u32_le(secret, 0)) ~ u64(xxh_read_u32_le(secret, 4))) + seed
+		return xxh64_avalanche(u64(combined) ~ bitflip)
+	}
+	if length <= 8 {
+		mixed_seed := seed ~ (u64(xxh_byte_swap_32(u32(seed))) << 32)
+		first := xxh_read_u32_le(data, 0)
+		last := xxh_read_u32_le(data, length - 4)
+		bitflip := (xxh_read_u64_le(secret, 8) ~ xxh_read_u64_le(secret, 16)) - mixed_seed
+		input64 := u64(last) + (u64(first) << 32)
+		return xxh3_rrmxmx(input64 ~ bitflip, u64(length))
+	}
+	if length <= 16 {
+		bitflip1 := (xxh_read_u64_le(secret, 24) ~ xxh_read_u64_le(secret, 32)) + seed
+		bitflip2 := (xxh_read_u64_le(secret, 40) ~ xxh_read_u64_le(secret, 48)) - seed
+		input_low := xxh_read_u64_le(data, 0) ~ bitflip1
+		input_high := xxh_read_u64_le(data, length - 8) ~ bitflip2
+		acc := u64(length) + xxh_byte_swap_64(input_low) + input_high + xxh3_mul128_fold64(input_low, input_high)
+		return xxh3_avalanche(acc)
+	}
+	if length <= 128 {
+		acc := u64(length) * XXH64_PRIME_1
+		if length > 96 {
+			acc += xxh3_mix_16_bytes(data, 48, secret, 96, seed)
+			acc += xxh3_mix_16_bytes(data, length - 64, secret, 112, seed)
+		}
+		if length > 64 {
+			acc += xxh3_mix_16_bytes(data, 32, secret, 64, seed)
+			acc += xxh3_mix_16_bytes(data, length - 48, secret, 80, seed)
+		}
+		if length > 32 {
+			acc += xxh3_mix_16_bytes(data, 16, secret, 32, seed)
+			acc += xxh3_mix_16_bytes(data, length - 32, secret, 48, seed)
+		}
+		acc += xxh3_mix_16_bytes(data, 0, secret, 0, seed)
+		acc += xxh3_mix_16_bytes(data, length - 16, secret, 16, seed)
+		return xxh3_avalanche(acc)
+	}
+	if length <= 240 {
+		acc := u64(length) * XXH64_PRIME_1
+		rounds := length / 16
+		for index in 0 ..< 8 {
+			acc += xxh3_mix_16_bytes(data, index * 16, secret, index * 16, seed)
+		}
+		acc = xxh3_avalanche(acc)
+		for index in 8 ..< rounds {
+			acc += xxh3_mix_16_bytes(data, index * 16, secret, (index - 8) * 16 + 3, seed)
+		}
+		acc += xxh3_mix_16_bytes(data, length - 16, secret, 136 - 17, seed)
+		return xxh3_avalanche(acc)
+	}
+
+	// Long inputs (> 240 bytes): 64-byte stripes with 8 accumulators.
+	accumulators := XXH3_INIT_ACCUMULATORS
+	secret_size := len(secret)
+	stripes_per_block := (secret_size - 64) / 8
+	block_length := 64 * stripes_per_block
+	block_count := (length - 1) / block_length
+	for block in 0 ..< block_count {
+		for stripe in 0 ..< stripes_per_block {
+			xxh3_accumulate_512(&accumulators, data, block * block_length + stripe * 64, secret, stripe * 8)
+		}
+		xxh3_scramble_accumulators(&accumulators, secret, secret_size - 64)
+	}
+	remaining_stripes := ((length - 1) - block_count * block_length) / 64
+	for stripe in 0 ..< remaining_stripes {
+		xxh3_accumulate_512(&accumulators, data, block_count * block_length + stripe * 64, secret, stripe * 8)
+	}
+	xxh3_accumulate_512(&accumulators, data, length - 64, secret, secret_size - 64 - 7)
+	return xxh3_merge_accumulators(&accumulators, secret, 11, u64(length) * XXH64_PRIME_1)
+}
+
+// Computes the standard 64-bit XXH3 hash of data using the default 192-byte secret and seed 0.
+xxh3_64_default :: proc "contextless" (data: []u8) -> u64 {
+	default_secret := XXH3_DEFAULT_SECRET
+	return xxh3_hash_64_internal(data, 0, default_secret[:])
+}
+
+// Compatibility alias for `xxh3_64_default`.
+XXH3_64_default :: proc "contextless" (data: []u8) -> u64 {
+	return xxh3_64_default(data)
+}
+
+// Computes the standard 64-bit XXH3 hash of text using the default 192-byte secret and seed 0.
+xxh3_64_string :: proc "contextless" (text: string) -> u64 {
+	return xxh3_64_default(transmute([]u8)text)
+}
+
+// Computes the standard 64-bit XXH3 hash of a `[]u8` or `string`.
+xxh3_64 :: proc{xxh3_64_default, xxh3_64_string}

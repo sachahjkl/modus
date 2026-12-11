@@ -1,0 +1,274 @@
+#module watch
+
+#import "std:collections"
+#import "std:memory"
+#import "std:sys/windows"
+#import "std:text/utf16"
+
+@(private)
+WINDOWS_WATCH_BUFFER_SIZE :: 8192
+
+// Windows directory change watcher state.
+Platform_Watcher :: struct {
+	directory_handle: windows.HANDLE,
+	event_handle:     windows.HANDLE,
+	overlapped:       ^windows.OVERLAPPED,
+	buffer:           []u8,
+	allocator:        Allocator,
+	pending:          bool,
+}
+
+@(private)
+arm_windows_watch :: proc(watcher: ^Watcher) -> bool {
+	if watcher.platform.overlapped == nil {
+		return false
+	}
+	watcher.platform.overlapped^ = windows.OVERLAPPED{
+		hEvent = watcher.platform.event_handle,
+	}
+	_ = windows.ResetEvent(watcher.platform.event_handle)
+	notify_filter := windows.FILE_NOTIFY_CHANGE_FILE_NAME |
+		windows.FILE_NOTIFY_CHANGE_DIR_NAME |
+		windows.FILE_NOTIFY_CHANGE_SIZE |
+		windows.FILE_NOTIFY_CHANGE_LAST_WRITE
+	bytes_returned: windows.DWORD
+	ok := windows.ReadDirectoryChangesW(
+		watcher.platform.directory_handle,
+		windows.LPVOID(raw_data(watcher.platform.buffer)),
+		windows.DWORD(len(watcher.platform.buffer)),
+		false,
+		notify_filter,
+		&bytes_returned,
+		watcher.platform.overlapped,
+		nil,
+	)
+	if ok {
+		watcher.platform.pending = true
+		return true
+	}
+	last_err := windows.GetLastError()
+	if last_err == windows.ERROR_IO_PENDING {
+		watcher.platform.pending = true
+		return true
+	}
+	watcher.platform.pending = false
+	return false
+}
+
+@(private)
+platform_watcher_create :: proc(path: string, allocator: Allocator, location: Source_Place) -> (Watcher, Watch_Error) {
+	if len(path) == 0 {
+		return Watcher{}, .Open_Failed
+	}
+
+	path_utf16, encode_err := utf16.encode_alloc(path, allocator, location)
+	if encode_err != .None {
+		return Watcher{}, .Out_Of_Memory
+	}
+	defer memory.free_slice(path_utf16, allocator, location)
+
+	share_mode := windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
+	flags := windows.FILE_FLAG_BACKUP_SEMANTICS | windows.FILE_FLAG_OVERLAPPED
+	directory_handle := windows.CreateFileW(
+		windows.LPCWSTR(raw_data(path_utf16)),
+		windows.FILE_LIST_DIRECTORY,
+		share_mode,
+		nil,
+		windows.OPEN_EXISTING,
+		flags,
+		nil,
+	)
+	if directory_handle == windows.INVALID_HANDLE_VALUE || directory_handle == nil {
+		return Watcher{}, .Open_Failed
+	}
+
+	event_handle := windows.CreateEventW(nil, true, false, nil)
+	if event_handle == nil {
+		_ = windows.CloseHandle(directory_handle)
+		return Watcher{}, .Watch_Failed
+	}
+
+	buffer, buffer_err := memory.allocate_bytes(WINDOWS_WATCH_BUFFER_SIZE, 8, allocator, location)
+	if buffer_err != .None {
+		_ = windows.CloseHandle(event_handle)
+		_ = windows.CloseHandle(directory_handle)
+		return Watcher{}, .Out_Of_Memory
+	}
+
+	overlapped, ov_err := memory.new(windows.OVERLAPPED, allocator, location)
+	if ov_err != .None {
+		memory.free_slice(buffer, allocator, location)
+		_ = windows.CloseHandle(event_handle)
+		_ = windows.CloseHandle(directory_handle)
+		return Watcher{}, .Out_Of_Memory
+	}
+
+	watcher := Watcher{
+		platform = Platform_Watcher{
+			directory_handle = directory_handle,
+			event_handle     = event_handle,
+			overlapped       = overlapped,
+			buffer           = buffer,
+			allocator        = allocator,
+			pending          = false,
+		},
+	}
+
+	if !arm_windows_watch(&watcher) {
+		platform_watcher_destroy(&watcher, location)
+		return Watcher{}, .Watch_Failed
+	}
+
+	return watcher, .None
+}
+
+@(private)
+platform_watcher_destroy :: proc(watcher: ^Watcher, location: Source_Place) {
+	if watcher.platform.directory_handle != nil && watcher.platform.directory_handle != windows.INVALID_HANDLE_VALUE {
+		if watcher.platform.pending {
+			_ = windows.CancelIo(watcher.platform.directory_handle)
+			if watcher.platform.overlapped != nil {
+				bytes_transferred: windows.DWORD
+				_ = windows.GetOverlappedResult(watcher.platform.directory_handle, watcher.platform.overlapped, &bytes_transferred, true)
+			}
+			watcher.platform.pending = false
+		}
+		_ = windows.CloseHandle(watcher.platform.directory_handle)
+		watcher.platform.directory_handle = nil
+	}
+	if watcher.platform.event_handle != nil {
+		_ = windows.CloseHandle(watcher.platform.event_handle)
+		watcher.platform.event_handle = nil
+	}
+	if watcher.platform.overlapped != nil {
+		memory.free(watcher.platform.overlapped, watcher.platform.allocator, location)
+		watcher.platform.overlapped = nil
+	}
+	if len(watcher.platform.buffer) > 0 {
+		memory.free_slice(watcher.platform.buffer, watcher.platform.allocator, location)
+		watcher.platform.buffer = nil
+	}
+}
+
+@(private)
+classify_windows_action :: proc(action: u32) -> (Watch_Event_Kind, bool) {
+	switch action {
+	case windows.FILE_ACTION_ADDED:
+		return .Created, true
+	case windows.FILE_ACTION_REMOVED:
+		return .Deleted, true
+	case windows.FILE_ACTION_MODIFIED:
+		return .Modified, true
+	case windows.FILE_ACTION_RENAMED_OLD_NAME, windows.FILE_ACTION_RENAMED_NEW_NAME:
+		return .Renamed, true
+	}
+	return .Modified, false
+}
+
+@(private)
+free_windows_collected_events :: proc(list: ^collections.Array(Watch_Event), allocator: Allocator, location: Source_Place) {
+	for index in 0 ..< list.count {
+		if len(list.data[index].name) > 0 {
+			memory.free_string(list.data[index].name, allocator, location)
+		}
+	}
+	collections.destroy(list, location)
+}
+
+@(private)
+platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allocator: Allocator, location: Source_Place) -> ([]Watch_Event, Watch_Error) {
+	if watcher.platform.directory_handle == nil || watcher.platform.event_handle == nil {
+		return nil, .Read_Failed
+	}
+
+	if !watcher.platform.pending {
+		if !arm_windows_watch(watcher) {
+			return nil, .Read_Failed
+		}
+	}
+
+	timeout_dword: windows.DWORD
+	if timeout_milliseconds < 0 {
+		timeout_dword = windows.INFINITE
+	} else if timeout_milliseconds > int(0xFFFF_FFFE) {
+		timeout_dword = windows.DWORD(0xFFFF_FFFE)
+	} else {
+		timeout_dword = windows.DWORD(timeout_milliseconds)
+	}
+
+	wait_result := windows.WaitForSingleObject(watcher.platform.event_handle, timeout_dword)
+	if wait_result == windows.WAIT_TIMEOUT {
+		return nil, .None
+	}
+	if wait_result != windows.WAIT_OBJECT_0 {
+		return nil, .Read_Failed
+	}
+
+	bytes_transferred: windows.DWORD
+	if watcher.platform.overlapped == nil || !windows.GetOverlappedResult(watcher.platform.directory_handle, watcher.platform.overlapped, &bytes_transferred, false) {
+		watcher.platform.pending = false
+		return nil, .Read_Failed
+	}
+	watcher.platform.pending = false
+
+	collected := collections.array_make(Watch_Event, 8, allocator, location)
+	total_bytes := int(bytes_transferred)
+	offset := 0
+	header_size :: size_of(windows.FILE_NOTIFY_INFORMATION)
+
+	for offset + header_size <= total_bytes {
+		info := (^windows.FILE_NOTIFY_INFORMATION)(&watcher.platform.buffer[offset])^
+		name_byte_length := int(info.FileNameLength)
+		if offset + header_size + name_byte_length > total_bytes {
+			break
+		}
+
+		kind, valid_kind := classify_windows_action(info.Action)
+		if valid_kind {
+			unit_count := name_byte_length / 2
+			units := ([^]u16)(&watcher.platform.buffer[offset + header_size])[:unit_count]
+			// Keep: a name that Windows gives opens again (src/md/features/utf16.md).
+			decoded_name, decode_err := utf16.decode_alloc(units, .Keep, allocator, location)
+			if decode_err != .None {
+				free_windows_collected_events(&collected, allocator, location)
+				_ = arm_windows_watch(watcher)
+				return nil, .Out_Of_Memory
+			}
+			append_err := collections.append(&collected, Watch_Event{
+				kind = kind,
+				name = decoded_name,
+			}, location)
+			if append_err != .None {
+				if len(decoded_name) > 0 {
+					memory.free_string(decoded_name, allocator, location)
+				}
+				free_windows_collected_events(&collected, allocator, location)
+				_ = arm_windows_watch(watcher)
+				return nil, .Out_Of_Memory
+			}
+		}
+
+		if info.NextEntryOffset == 0 {
+			break
+		}
+		offset += int(info.NextEntryOffset)
+	}
+
+	_ = arm_windows_watch(watcher)
+
+	if collected.count == 0 {
+		collections.destroy(&collected, location)
+		return nil, .None
+	}
+
+	result, slice_err := memory.make_slice(Watch_Event, collected.count, allocator, location)
+	if slice_err != .None {
+		free_windows_collected_events(&collected, allocator, location)
+		return nil, .Out_Of_Memory
+	}
+	for index in 0 ..< collected.count {
+		result[index] = collected.data[index]
+	}
+	collections.destroy(&collected, location)
+	return result, .None
+}

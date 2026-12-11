@@ -19,7 +19,10 @@ site_rt :: #import "../site/rt"
 #import "std:strings"
 #import "std:testing"
 
-// run: run_site_tests() == 0
+@(test)
+run_site_suite :: proc(t: ^testing.T) {
+	testing.expect_value(t, run_site_tests(), 0)
+}
 
 test_site_cli_parsing :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// Default `site` command.

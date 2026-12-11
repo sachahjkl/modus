@@ -1,0 +1,13 @@
+#module windows
+
+// `windows.available`, which only a program of Windows holds: it names an intrinsic that the compilers of the seed and
+// the compiler of the last release do not know, and those compile `std:sys/windows` for the compiler on Linux, which
+// skips this file.
+
+#import "base:intrinsics"
+
+// True when the procedure exists on the running Windows (src/md/features/windows_availability.md). A procedure at most
+// as new as `target.OS_MINIMUM` is an eager import, so its answer is a constant true. A newer one is a weak import: the
+// answer is whether the start of the program found its address. The checker accepts a use of a newer procedure in the
+// `then` block of `if windows.available(procedure)`.
+available :: intrinsics.import_available

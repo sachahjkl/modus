@@ -8,7 +8,7 @@ _ft :: #import "std:testing"
 #import "std:strings"
 #import "std:testing"
 module :: #import "modus:contract/module"
-writer :: #import "modus:contract/module_file_writer"
+writer :: #import "std:binary/modus"
 
 @(private = "file")
 Test_Workspace_Block :: struct {
@@ -274,9 +274,9 @@ add:
 	testing.expect_value(t, export.name, "add")
 	testing.expect_value(t, export.code_offset, u64(0))
 	testing.expect_value(t, len(export.parameters), 2)
-	testing.expect_value(t, export.result, module.Type.Integer)
+	testing.expect_value(t, export.result, writer.Type.Integer)
 	for parameter in export.parameters {
-		testing.expect_value(t, parameter, module.Type.Integer)
+		testing.expect_value(t, parameter, writer.Type.Integer)
 	}
 	// The two names of the function, on the page after the code.
 	if testing.expect_value(t, len(parts.segments), 2) {
@@ -325,8 +325,8 @@ data_bytes_and_zero_bytes :: proc(t: ^testing.T) {
 	expected := []u8{1, 0x41, 0xFF, 0xFF, 0x80, 0, 0, 0, 2}
 	testing.expect_value(t, string(parts.segments[1].data), string(expected))
 	testing.expect_value(t, parts.segments[1].memory_offset, u64(module.PAGE_SIZE))
-	testing.expect_value(t, parts.segments[1].flags, module.Segment_Flags{.Read, .Write})
-	testing.expect_value(t, parts.segments[0].flags, module.Segment_Flags{.Read, .Execute})
+	testing.expect_value(t, parts.segments[1].flags, writer.Segment_Flags{.Read, .Write})
+	testing.expect_value(t, parts.segments[0].flags, writer.Segment_Flags{.Read, .Execute})
 
 	// Zero bytes at the end are not stored: the extent grows, the data does
 	// not. The largest extent passes.

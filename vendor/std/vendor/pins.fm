@@ -1,0 +1,498 @@
+#module vendor
+
+// Vendored project inputs and `pins.lex` lockfile management (`src/md/features/vendor.md`).
+// Parses and formats `pins.lex` through `std:encoding/lex`, and hashes and verifies
+// vendored source folders through `std:hash/tree` (MODTREEC v3).
+//
+// ```formula
+// #module example
+//
+// #import "std:vendor"
+//
+// main :: proc() -> int {
+// 	text := "{\n  demo = {\n    address = \"https://example.org/demo\",\n    commit = \"0123456789abcdef0123456789abcdef01234567\",\n    tree = blake3:1111111111111111111111111111111111111111111111111111111111111111,\n  },\n}\n"
+// 	table, err, ok := vendor.pins_parse("pins.lex", text)
+// 	assert(ok && len(err) == 0 && table.pin_count == 1)
+// 	formatted, format_ok := vendor.pins_format_canonical(&table)
+// 	assert(format_ok && formatted == text)
+// 	return 0
+// }
+// ```
+
+#import "std:encoding/lex"
+#import "std:hash/blake3"
+#import "std:hash/tree"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:text/utf8"
+
+PIN_NAME_MAX_BYTES      :: 64
+PIN_ADDRESS_MAX_BYTES   :: 256
+PIN_REFERENCE_MAX_BYTES :: 128
+PIN_PATH_MAX_BYTES      :: 256
+PIN_COMMIT_LENGTH       :: 40
+PIN_NIX_HASH_LENGTH     :: 51 // "sha256-" (7) + 43 base64 chars + '=' (1)
+PIN_HASH_HEX_LENGTH     :: 64
+
+PIN_FIELD_BIT_ADDRESS          :: u8(1 << 0)
+PIN_FIELD_BIT_BRANCH           :: u8(1 << 1)
+PIN_FIELD_BIT_COMMIT           :: u8(1 << 2)
+PIN_FIELD_BIT_NIX_ARCHIVE_HASH :: u8(1 << 3)
+PIN_FIELD_BIT_PATH             :: u8(1 << 4)
+PIN_FIELD_BIT_SIGNATURE        :: u8(1 << 5)
+PIN_FIELD_BIT_TREE             :: u8(1 << 6)
+PIN_FIELD_BIT_VERSION          :: u8(1 << 7)
+
+// One validated entry of `pins.lex`.
+Pin_Record :: struct {
+	name:             string,
+	address:          string,
+	branch:           string,
+	commit:           string,
+	nix_archive_hash: string,
+	path:             string,
+	has_signature:    bool,
+	signature:        blake3.Digest,
+	signature_hex:    string,
+	tree:             blake3.Digest,
+	tree_hex:         string,
+	version:          string,
+}
+
+// Sorted table of validated pin records loaded from `pins.lex`.
+Pin_Table :: struct {
+	source_path: string,
+	loaded:      bool,
+	pins:        []Pin_Record,
+	pin_count:   u32,
+}
+
+// Formats a 32-byte BLAKE3 digest as `"blake3:<64 lowercase hex>"`.
+pins_format_hash :: proc(digest: blake3.Digest, allocator: Allocator = context.allocator) -> string {
+	return lex.format_blake3_hash(digest, allocator)
+}
+
+@(private = "file")
+digest_is_zero :: proc "contextless" (digest: blake3.Digest) -> bool {
+	accumulated := u8(0)
+	for byte_value in digest do accumulated |= byte_value
+	return accumulated == 0
+}
+
+@(private)
+digests_equal :: proc "contextless" (left: blake3.Digest, right: blake3.Digest) -> bool {
+	for index in 0 ..< 32 {
+		if left[index] != right[index] do return false
+	}
+	return true
+}
+
+@(private = "file")
+pin_literal_text_valid :: proc(text: string) -> bool {
+	bytes := transmute([]u8)text
+	if !utf8.is_valid_bytes(bytes, true) do return false
+	for ch in bytes {
+		if ch == '"' || ch == '\\' || ch == '$' do return false
+	}
+	return true
+}
+
+// Returns true when `name` is a valid pin / collection name (`[a-z][a-z0-9_]*`, not a Lex keyword).
+pin_name_valid :: proc "contextless" (name: string) -> bool {
+	if len(name) == 0 || len(name) > PIN_NAME_MAX_BYTES do return false
+	bytes := transmute([]u8)name
+	if bytes[0] < 'a' || bytes[0] > 'z' do return false
+	for ch in bytes {
+		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_') do return false
+	}
+	return !lex.is_keyword(name)
+}
+
+@(private = "file")
+pin_address_valid :: proc(address: string) -> bool {
+	if len(address) <= 8 || len(address) > PIN_ADDRESS_MAX_BYTES do return false
+	if !strings.has_prefix(address, "https://") do return false
+	if address[8] == '/' || !pin_literal_text_valid(address) do return false
+	for ch in transmute([]u8)address {
+		if ch == ' ' do return false
+	}
+	return true
+}
+
+// Returns true when `commit` is a 40-character lowercase hexadecimal Git commit SHA.
+pin_commit_valid :: proc "contextless" (commit: string) -> bool {
+	if len(commit) != PIN_COMMIT_LENGTH do return false
+	for ch in transmute([]u8)commit {
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) do return false
+	}
+	return true
+}
+
+@(private = "file")
+pin_nix_archive_hash_valid :: proc "contextless" (text: string) -> bool {
+	if len(text) != PIN_NIX_HASH_LENGTH do return false
+	if !strings.has_prefix(text, "sha256-") do return false
+	bytes := transmute([]u8)text
+	if bytes[len(bytes) - 1] != '=' do return false
+	for index in 7 ..< len(bytes) - 1 {
+		ch := bytes[index]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '+' || ch == '/') {
+			return false
+		}
+	}
+	return true
+}
+
+// Returns true when `rel_path` is a clean relative folder path with no `..` segments or control bytes.
+pin_path_valid :: proc(rel_path: string) -> bool {
+	if len(rel_path) == 0 || len(rel_path) > PIN_PATH_MAX_BYTES do return false
+	if !pin_literal_text_valid(rel_path) do return false
+	if rel_path[0] == '/' || rel_path[len(rel_path) - 1] == '/' do return false
+	if strings.contains(rel_path, "//") || rel_path == ".." || strings.has_prefix(rel_path, "../") || strings.has_suffix(rel_path, "/..") || strings.contains(rel_path, "/../") {
+		return false
+	}
+	return true
+}
+
+@(private = "file")
+format_pin_error :: proc(allocator: Allocator, source_path: string, place: lex.Place, pin_name: string, field_name: string, message: string) -> string {
+	builder := strings.builder_make(0, allocator)
+	if len(source_path) > 0 {
+		_, _ = strings.builder_write_string(&builder, source_path)
+	} else {
+		_, _ = strings.builder_write_string(&builder, "pins.lex")
+	}
+	_ = strings.builder_write_byte(&builder, ':')
+	_, _ = strings.builder_write_i64(&builder, i64(place.line))
+	_ = strings.builder_write_byte(&builder, ':')
+	_, _ = strings.builder_write_i64(&builder, i64(place.column))
+	_, _ = strings.builder_write_string(&builder, ": pin `")
+	_, _ = strings.builder_write_string(&builder, pin_name)
+	_ = strings.builder_write_byte(&builder, '`')
+	if len(field_name) > 0 {
+		_, _ = strings.builder_write_string(&builder, " field `")
+		_, _ = strings.builder_write_string(&builder, field_name)
+		_ = strings.builder_write_byte(&builder, '`')
+	}
+	_, _ = strings.builder_write_string(&builder, ": ")
+	_, _ = strings.builder_write_string(&builder, message)
+	return strings.to_string(&builder)
+}
+
+// Parses `pins.lex` text through `std:encoding/lex` into a validated, UTF-8-sorted `Pin_Table`.
+pins_parse :: proc(source_path: string, source_text: string, allocator: Allocator = context.allocator) -> (table: Pin_Table, error_message: string, ok: bool) {
+	table.source_path = source_path
+	doc, parse_err, parse_ok := lex.parse(source_text, source_path, allocator)
+	if !parse_ok {
+		return table, lex.format_error(parse_err, allocator), false
+	}
+	root := doc.values[doc.root]
+	if root.kind != .Record {
+		return table, lex.format_error(lex.Error{path = source_path, line = root.place.line, column = root.place.column, message = "expected `{` at start of pins.lex"}, allocator), false
+	}
+	top_fields := lex.record_fields(&doc, doc.root)
+	if len(top_fields) > 0 {
+		raw, alloc_err := memory.allocate_bytes(len(top_fields) * size_of(Pin_Record), align_of(Pin_Record), allocator)
+		if alloc_err != .None {
+			return table, "out of memory while reading pins.lex", false
+		}
+		table.pins = ([^]Pin_Record)(raw_data(raw))[:len(top_fields)]
+	}
+
+	for entry in top_fields {
+		if !pin_name_valid(entry.name) {
+			return table, format_pin_error(allocator, source_path, entry.place, entry.name, "", "invalid pin name (expected [a-z][a-z0-9_]* and not a Lex keyword)"), false
+		}
+		rec_val := doc.values[entry.value]
+		if rec_val.kind != .Record {
+			return table, format_pin_error(allocator, source_path, rec_val.place, entry.name, "", "expected `{` to start pin record"), false
+		}
+		record := Pin_Record{name = entry.name}
+		seen_mask := u8(0)
+		for field in lex.record_fields(&doc, entry.value) {
+			fval := doc.values[field.value]
+			field_bit := u8(0)
+			is_hash_field := false
+			switch field.name {
+			case "address":          field_bit = PIN_FIELD_BIT_ADDRESS
+			case "branch":           field_bit = PIN_FIELD_BIT_BRANCH
+			case "commit":           field_bit = PIN_FIELD_BIT_COMMIT
+			case "nix_archive_hash": field_bit = PIN_FIELD_BIT_NIX_ARCHIVE_HASH
+			case "path":             field_bit = PIN_FIELD_BIT_PATH
+			case "signature":
+				field_bit = PIN_FIELD_BIT_SIGNATURE
+				is_hash_field = true
+			case "tree":
+				field_bit = PIN_FIELD_BIT_TREE
+				is_hash_field = true
+			case "version":          field_bit = PIN_FIELD_BIT_VERSION
+			case:
+				return table, format_pin_error(allocator, source_path, field.place, entry.name, field.name, "unknown pin field"), false
+			}
+			seen_mask |= field_bit
+
+			if is_hash_field {
+				if fval.kind != .Hash {
+					return table, format_pin_error(allocator, source_path, fval.place, entry.name, field.name, "expected blake3:<64 hex> hash literal"), false
+				}
+				if digest_is_zero(fval.hash_digest) {
+					return table, format_pin_error(allocator, source_path, fval.place, entry.name, field.name, "hash literal must not be all zeros"), false
+				}
+				if field_bit == PIN_FIELD_BIT_TREE {
+					record.tree = fval.hash_digest
+					record.tree_hex = fval.text
+				} else {
+					record.has_signature = true
+					record.signature = fval.hash_digest
+					record.signature_hex = fval.text
+				}
+			} else {
+				if fval.kind != .String {
+					return table, format_pin_error(allocator, source_path, fval.place, entry.name, field.name, "expected string literal value"), false
+				}
+				if fval.had_escape || !pin_literal_text_valid(fval.text) {
+					return table, format_pin_error(allocator, source_path, fval.place, entry.name, field.name, "invalid string literal (must be valid non-control UTF-8 without `\"`, `\\`, or `$`)"), false
+				}
+				switch field_bit {
+				case PIN_FIELD_BIT_ADDRESS:
+					if !pin_address_valid(fval.text) {
+						return table, format_pin_error(allocator, source_path, fval.place, entry.name, field.name, "invalid address (expected https://<host>/... without spaces)"), false
+					}
+					record.address = fval.text
+				case PIN_FIELD_BIT_COMMIT:
+					if !pin_commit_valid(fval.text) {
+						return table, format_pin_error(allocator, source_path, fval.place, entry.name, field.name, "invalid commit (expected 40 lowercase hexadecimal digits)"), false
+					}
+					record.commit = fval.text
+				case PIN_FIELD_BIT_NIX_ARCHIVE_HASH:
+					if !pin_nix_archive_hash_valid(fval.text) {
+						return table, format_pin_error(allocator, source_path, fval.place, entry.name, field.name, "invalid nix_archive_hash (expected sha256-<43 base64 chars>=)"), false
+					}
+					record.nix_archive_hash = fval.text
+				case PIN_FIELD_BIT_PATH:
+					if !pin_path_valid(fval.text) {
+						return table, format_pin_error(allocator, source_path, fval.place, entry.name, field.name, "invalid path (expected clean relative folder path)"), false
+					}
+					record.path = fval.text
+				case PIN_FIELD_BIT_BRANCH:
+					if len(fval.text) == 0 || len(fval.text) > PIN_REFERENCE_MAX_BYTES {
+						return table, format_pin_error(allocator, source_path, fval.place, entry.name, field.name, "branch must be 1..128 bytes"), false
+					}
+					record.branch = fval.text
+				case PIN_FIELD_BIT_VERSION:
+					if len(fval.text) == 0 || len(fval.text) > PIN_REFERENCE_MAX_BYTES {
+						return table, format_pin_error(allocator, source_path, fval.place, entry.name, field.name, "version must be 1..128 bytes"), false
+					}
+					record.version = fval.text
+				}
+			}
+		}
+		if (seen_mask & PIN_FIELD_BIT_ADDRESS) == 0 {
+			return table, format_pin_error(allocator, source_path, entry.place, entry.name, "address", "missing required field"), false
+		}
+		if (seen_mask & PIN_FIELD_BIT_COMMIT) == 0 {
+			return table, format_pin_error(allocator, source_path, entry.place, entry.name, "commit", "missing required field"), false
+		}
+		if (seen_mask & PIN_FIELD_BIT_TREE) == 0 {
+			return table, format_pin_error(allocator, source_path, entry.place, entry.name, "tree", "missing required field"), false
+		}
+		table.pins[table.pin_count] = record
+		table.pin_count += 1
+	}
+
+	// Sort pins strictly in raw UTF-8 byte order for deterministic lookup and canonical formatting.
+	for index := 1; index < int(table.pin_count); index += 1 {
+		key := table.pins[index]
+		place := index
+		for place > 0 && memory.bytes_compare(transmute([]u8)table.pins[place - 1].name, transmute([]u8)key.name) > 0 {
+			table.pins[place] = table.pins[place - 1]
+			place -= 1
+		}
+		table.pins[place] = key
+	}
+	table.loaded = true
+	return table, "", true
+}
+
+@(private)
+write_builder_string :: proc(builder: ^strings.Builder, text: string) -> bool {
+	_, write_error := strings.builder_write_string(builder, text)
+	return write_error == .None
+}
+
+@(private)
+write_builder_byte :: proc(builder: ^strings.Builder, value: u8) -> bool {
+	return strings.builder_write_byte(builder, value) == .None
+}
+
+@(private)
+write_escaped_lex_string :: proc(builder: ^strings.Builder, text: string) -> bool {
+	if !write_builder_byte(builder, '"') do return false
+	bytes := transmute([]u8)text
+	span_start := 0
+	for index := 0; index < len(bytes); index += 1 {
+		ch := bytes[index]
+		if ch != '"' && ch != '\\' && ch != '\n' && ch != '\r' && ch != '\t' && ch != '$' do continue
+		if index > span_start {
+			if !write_builder_string(builder, text[span_start:index]) do return false
+		}
+		escaped := ""
+		switch ch {
+		case '"':  escaped = "\\\""
+		case '\\': escaped = "\\\\"
+		case '\n': escaped = "\\n"
+		case '\r': escaped = "\\r"
+		case '\t': escaped = "\\t"
+		case '$':  escaped = "\\$"
+		}
+		if !write_builder_string(builder, escaped) do return false
+		span_start = index + 1
+	}
+	if span_start < len(bytes) {
+		if !write_builder_string(builder, text[span_start:]) do return false
+	}
+	return write_builder_byte(builder, '"')
+}
+
+// Formats a validated `Pin_Table` in canonical Modus `pins.lex` text form.
+pins_format_canonical :: proc(table: ^Pin_Table, allocator: Allocator = context.allocator) -> (text: string, ok: bool) {
+	if table.pin_count == 0 do return "{}\n", true
+	builder := strings.builder_make(0, allocator)
+	if !write_builder_string(&builder, "{\n") {
+		strings.destroy(&builder)
+		return "", false
+	}
+	for index in 0 ..< int(table.pin_count) {
+		pin := &table.pins[index]
+		write_ok :=
+			write_builder_string(&builder, "  ") &&
+			write_builder_string(&builder, pin.name) &&
+			write_builder_string(&builder, " = {\n") &&
+			write_builder_string(&builder, "    address = ") &&
+			write_escaped_lex_string(&builder, pin.address) &&
+			write_builder_string(&builder, ",\n")
+		if write_ok && len(pin.branch) > 0 {
+			write_ok =
+				write_builder_string(&builder, "    branch = ") &&
+				write_escaped_lex_string(&builder, pin.branch) &&
+				write_builder_string(&builder, ",\n")
+		}
+		if write_ok {
+			write_ok =
+				write_builder_string(&builder, "    commit = ") &&
+				write_escaped_lex_string(&builder, pin.commit) &&
+				write_builder_string(&builder, ",\n")
+		}
+		if write_ok && len(pin.nix_archive_hash) > 0 {
+			write_ok =
+				write_builder_string(&builder, "    nix_archive_hash = ") &&
+				write_escaped_lex_string(&builder, pin.nix_archive_hash) &&
+				write_builder_string(&builder, ",\n")
+		}
+		if write_ok && len(pin.path) > 0 {
+			write_ok =
+				write_builder_string(&builder, "    path = ") &&
+				write_escaped_lex_string(&builder, pin.path) &&
+				write_builder_string(&builder, ",\n")
+		}
+		if write_ok && pin.has_signature {
+			write_ok =
+				write_builder_string(&builder, "    signature = ") &&
+				write_builder_string(&builder, pin.signature_hex) &&
+				write_builder_string(&builder, ",\n")
+		}
+		if write_ok {
+			write_ok =
+				write_builder_string(&builder, "    tree = ") &&
+				write_builder_string(&builder, pin.tree_hex) &&
+				write_builder_string(&builder, ",\n")
+		}
+		if write_ok && len(pin.version) > 0 {
+			write_ok =
+				write_builder_string(&builder, "    version = ") &&
+				write_escaped_lex_string(&builder, pin.version) &&
+				write_builder_string(&builder, ",\n")
+		}
+		if write_ok {
+			write_ok = write_builder_string(&builder, "  },\n")
+		}
+		if !write_ok {
+			strings.destroy(&builder)
+			return "", false
+		}
+	}
+	if !write_builder_string(&builder, "}\n") {
+		strings.destroy(&builder)
+		return "", false
+	}
+	return strings.to_string(&builder), true
+}
+
+// Reads and parses `pins_path` from disk into `table`.
+pins_load_file :: proc(pins_path: string, allocator: Allocator = context.allocator) -> (table: Pin_Table, raw_bytes: []u8, error_message: string, ok: bool) {
+	file_bytes, read_err := os.read_entire_file(pins_path, allocator)
+	if read_err != .None {
+		builder := strings.builder_make(0, allocator)
+		_, _ = strings.builder_write_string(&builder, "cannot read pins file `")
+		_, _ = strings.builder_write_string(&builder, pins_path)
+		_ = strings.builder_write_byte(&builder, '`')
+		return table, nil, strings.to_string(&builder), false
+	}
+	parsed, err_msg, parse_ok := pins_parse(pins_path, transmute(string)file_bytes, allocator)
+	if !parse_ok do return parsed, file_bytes, err_msg, false
+	return parsed, file_bytes, "", true
+}
+
+// Finds pin `name` in `table`.
+pins_find :: proc "contextless" (table: ^Pin_Table, name: string) -> (pin: ^Pin_Record, found: bool) {
+	for index in 0 ..< int(table.pin_count) {
+		if table.pins[index].name == name do return &table.pins[index], true
+	}
+	return nil, false
+}
+
+// Computes the MODTREEC v3 tree digest of `folder_path` using `std:hash/tree`.
+pins_compute_tree_hash :: proc(folder_path: string, allocator: Allocator = context.allocator) -> (digest: blake3.Digest, error_message: string, ok: bool) {
+	result, place, err := tree.hash_folder(folder_path, allocator)
+	if err != .None {
+		builder := strings.builder_make(0, allocator)
+		if len(place) > 0 {
+			_, _ = strings.builder_write_string(&builder, place)
+			_, _ = strings.builder_write_string(&builder, ": ")
+		}
+		_, _ = strings.builder_write_string(&builder, tree.error_text(err))
+		return {}, strings.to_string(&builder), false
+	}
+	return result, "", true
+}
+
+// Verifies that `folder_path` matches the pinned tree digest of `collection_name` in `table`.
+pins_verify_collection :: proc(table: ^Pin_Table, collection_name: string, folder_path: string, allocator: Allocator = context.allocator) -> (tree_hex: string, error_message: string, ok: bool) {
+	pin, found := pins_find(table, collection_name)
+	if !found {
+		builder := strings.builder_make(0, allocator)
+		_, _ = strings.builder_write_string(&builder, "collection `")
+		_, _ = strings.builder_write_string(&builder, collection_name)
+		_, _ = strings.builder_write_string(&builder, "` has no pin in `")
+		_, _ = strings.builder_write_string(&builder, table.source_path)
+		_ = strings.builder_write_byte(&builder, '`')
+		return "", strings.to_string(&builder), false
+	}
+	actual, hash_err, hash_ok := pins_compute_tree_hash(folder_path, allocator)
+	if !hash_ok do return "", hash_err, false
+	if !digests_equal(actual, pin.tree) {
+		actual_hex := pins_format_hash(actual, allocator)
+		builder := strings.builder_make(0, allocator)
+		_, _ = strings.builder_write_string(&builder, "pin hash mismatch for collection `")
+		_, _ = strings.builder_write_string(&builder, collection_name)
+		_, _ = strings.builder_write_string(&builder, "` at `")
+		_, _ = strings.builder_write_string(&builder, folder_path)
+		_, _ = strings.builder_write_string(&builder, "`: expected ")
+		_, _ = strings.builder_write_string(&builder, pin.tree_hex)
+		_, _ = strings.builder_write_string(&builder, ", got ")
+		_, _ = strings.builder_write_string(&builder, actual_hex)
+		return actual_hex, strings.to_string(&builder), false
+	}
+	return pin.tree_hex, "", true
+}

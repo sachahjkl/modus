@@ -1,0 +1,26 @@
+#+build !linux !windows
+#module term
+
+// No terminal on a freestanding target or on Modus: no raw input and no guard.
+
+@(private)
+platform_raw_begin :: proc() -> bool {
+	return false
+}
+
+@(private)
+platform_raw_end :: proc() {}
+
+@(private)
+platform_raw_wait :: proc(milliseconds: i32) -> bool {
+	_ = milliseconds
+	return false
+}
+
+@(private)
+platform_guard_install :: proc() -> bool {
+	return false
+}
+
+@(private)
+platform_guard_remove :: proc() {}

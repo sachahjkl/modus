@@ -1,0 +1,226 @@
+#module watch
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "std:sys/linux"
+
+// Linux inotify watcher state.
+Platform_Watcher :: struct {
+	instance_descriptor: i32,
+	watch_descriptor:    linux.Wd,
+}
+
+@(private)
+platform_watcher_create :: proc(path: string, allocator: Allocator, location: Source_Place) -> (Watcher, Watch_Error) {
+	if len(path) == 0 {
+		return Watcher{platform = Platform_Watcher{instance_descriptor = -1, watch_descriptor = linux.Wd(-1)}}, .Open_Failed
+	}
+
+	instance_descriptor, init_err := linux.inotify_init1({.NONBLOCK, .CLOEXEC})
+	if init_err != .NONE {
+		return Watcher{platform = Platform_Watcher{instance_descriptor = -1, watch_descriptor = linux.Wd(-1)}}, .Open_Failed
+	}
+
+	path_stack: [4096]u8
+	path_allocated: []u8
+	path_cstring: cstring
+	if len(path) < len(path_stack) {
+		for index in 0 ..< len(path) {
+			path_stack[index] = path[index]
+		}
+		path_stack[len(path)] = 0
+		path_cstring = cstring(&path_stack[0])
+	} else {
+		allocated_bytes, alloc_err := memory.allocate_bytes_non_zeroed(len(path) + 1, 1, allocator, location)
+		if alloc_err != .None {
+			_ = linux.close(instance_descriptor)
+			return Watcher{platform = Platform_Watcher{instance_descriptor = -1, watch_descriptor = linux.Wd(-1)}}, .Out_Of_Memory
+		}
+		path_allocated = allocated_bytes
+		for index in 0 ..< len(path) {
+			path_allocated[index] = path[index]
+		}
+		path_allocated[len(path)] = 0
+		path_cstring = cstring(raw_data(path_allocated))
+	}
+	defer if len(path_allocated) > 0 {
+		memory.free_slice(path_allocated, allocator, location)
+	}
+
+	watch_mask := linux.Inotify_Event_Mask{
+		.CREATE,
+		.MODIFY,
+		.CLOSE_WRITE,
+		.DELETE,
+		.MOVED_FROM,
+		.MOVED_TO,
+		.DELETE_SELF,
+		.MOVE_SELF,
+	}
+	watch_descriptor, watch_err := linux.inotify_add_watch(instance_descriptor, path_cstring, watch_mask)
+	if watch_err != .NONE {
+		_ = linux.close(instance_descriptor)
+		return Watcher{platform = Platform_Watcher{instance_descriptor = -1, watch_descriptor = linux.Wd(-1)}}, .Watch_Failed
+	}
+
+	return Watcher{
+		platform = Platform_Watcher{
+			instance_descriptor = instance_descriptor,
+			watch_descriptor    = watch_descriptor,
+		},
+	}, .None
+}
+
+@(private)
+platform_watcher_destroy :: proc(watcher: ^Watcher, location: Source_Place) {
+	_ = location
+	if watcher.platform.instance_descriptor >= 0 {
+		if i32(watcher.platform.watch_descriptor) >= 0 {
+			_ = linux.inotify_rm_watch(watcher.platform.instance_descriptor, watcher.platform.watch_descriptor)
+		}
+		_ = linux.close(watcher.platform.instance_descriptor)
+	}
+	watcher.platform.instance_descriptor = -1
+	watcher.platform.watch_descriptor = linux.Wd(-1)
+}
+
+@(private)
+classify_inotify_mask :: proc(mask: linux.Inotify_Event_Mask) -> (Watch_Event_Kind, bool) {
+	if .CREATE in mask do return .Created, true
+	if .DELETE in mask || .DELETE_SELF in mask do return .Deleted, true
+	if .MOVED_FROM in mask || .MOVED_TO in mask || .MOVE_SELF in mask do return .Renamed, true
+	if .MODIFY in mask || .CLOSE_WRITE in mask do return .Modified, true
+	return .Modified, false
+}
+
+@(private)
+free_collected_events :: proc(list: ^collections.Array(Watch_Event), allocator: Allocator, location: Source_Place) {
+	for index in 0 ..< list.count {
+		if len(list.data[index].name) > 0 {
+			memory.free_string(list.data[index].name, allocator, location)
+		}
+	}
+	collections.destroy(list, location)
+}
+
+@(private)
+platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allocator: Allocator, location: Source_Place) -> ([]Watch_Event, Watch_Error) {
+	if watcher.platform.instance_descriptor < 0 {
+		return nil, .Read_Failed
+	}
+
+	timeout_clamped: i32
+	if timeout_milliseconds < 0 {
+		timeout_clamped = -1
+	} else if timeout_milliseconds > int(0x7FFF_FFFF) {
+		timeout_clamped = i32(0x7FFF_FFFF)
+	} else {
+		timeout_clamped = i32(timeout_milliseconds)
+	}
+
+	poll_descriptors := [1]linux.Poll_Fd{
+		linux.Poll_Fd{
+			fd      = watcher.platform.instance_descriptor,
+			events  = {.In},
+			revents = {},
+		},
+	}
+
+	ready_count := 0
+	for {
+		ready, poll_err := linux.poll(poll_descriptors[:], timeout_clamped)
+		if poll_err == .EINTR {
+			continue
+		}
+		if poll_err != .NONE {
+			return nil, .Read_Failed
+		}
+		ready_count = ready
+		break
+	}
+
+	if ready_count == 0 {
+		return nil, .None
+	}
+
+	collected := collections.array_make(Watch_Event, 8, allocator, location)
+	read_buffer: [8192]u8
+	header_size :: size_of(linux.Inotify_Event)
+
+	for {
+		bytes_read, read_err := linux.read(watcher.platform.instance_descriptor, read_buffer[:])
+		if read_err == .EAGAIN || read_err == .EWOULDBLOCK {
+			break
+		}
+		if read_err == .EINTR {
+			continue
+		}
+		if read_err != .NONE {
+			free_collected_events(&collected, allocator, location)
+			return nil, .Read_Failed
+		}
+		if bytes_read <= 0 {
+			break
+		}
+
+		offset := 0
+		for offset + header_size <= bytes_read {
+			header := (^linux.Inotify_Event)(&read_buffer[offset])^
+			name_bytes_total := int(header.len)
+			record_size := header_size + name_bytes_total
+			if offset + record_size > bytes_read {
+				break
+			}
+
+			kind, valid_kind := classify_inotify_mask(header.mask)
+			if valid_kind {
+				name_slice := read_buffer[offset + header_size : offset + record_size]
+				name_length := 0
+				for name_length < len(name_slice) && name_slice[name_length] != 0 {
+					name_length += 1
+				}
+				cloned_name := ""
+				if name_length > 0 {
+					raw_name := transmute(string)name_slice[:name_length]
+					cloned, clone_err := strings.clone(raw_name, allocator, location)
+					if clone_err != .None {
+						free_collected_events(&collected, allocator, location)
+						return nil, .Out_Of_Memory
+					}
+					cloned_name = cloned
+				}
+
+				append_err := collections.append(&collected, Watch_Event{
+					kind = kind,
+					name = cloned_name,
+				}, location)
+				if append_err != .None {
+					if len(cloned_name) > 0 {
+						memory.free_string(cloned_name, allocator, location)
+					}
+					free_collected_events(&collected, allocator, location)
+					return nil, .Out_Of_Memory
+				}
+			}
+
+			offset += record_size
+		}
+	}
+
+	if collected.count == 0 {
+		collections.destroy(&collected, location)
+		return nil, .None
+	}
+
+	result, slice_err := memory.make_slice(Watch_Event, collected.count, allocator, location)
+	if slice_err != .None {
+		free_collected_events(&collected, allocator, location)
+		return nil, .Out_Of_Memory
+	}
+	for index in 0 ..< collected.count {
+		result[index] = collected.data[index]
+	}
+	collections.destroy(&collected, location)
+	return result, .None
+}

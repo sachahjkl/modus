@@ -1,0 +1,2059 @@
+#module zstd
+
+// Pure-Formula RFC 8878 Zstandard frame encoder and decoder (`compress`,
+// `compress_level`, `decompress`): standard Zstandard frames (`0xFD2FB528`),
+// skippable frames (`0x184D2A50..0x184D2A5F`), concatenated frames, Raw/RLE/
+// Compressed blocks, Raw/RLE/Huffman-compressed/Treeless literals (1-stream
+// and 4-stream, direct and FSE-compressed Huffman weights), FSE sequence
+// decoding (Predefined, RLE, FSE-compressed, Repeat modes) with repeat offsets,
+// hash-chain LZ77 + predefined-FSE encoder, and 32-bit XXHash64 content
+// checksum verification. Zero OS imports and strict bounds checking.
+//
+// ```formula
+// #module example
+//
+// #import "std:compress/zstd"
+// #import "std:memory"
+//
+// g_backing: [524288]u8
+//
+// main :: proc() -> int {
+// 	arena := memory.arena_make(g_backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	payload := transmute([]u8)string("formula zstd compression repeats repeats repeats!")
+// 	compressed, comp_err := zstd.compress(payload, alloc)
+// 	assert(comp_err == .None)
+// 	defer memory.free_slice(compressed, alloc)
+// 	restored, dec_err := zstd.decompress(compressed, alloc)
+// 	assert(dec_err == .None && memory.bytes_equal(restored, payload))
+// 	memory.free_slice(restored, alloc)
+// 	return 0
+// }
+// ```
+
+byte_codec :: #import "std:bytes"
+#import "base:intrinsics"
+#import "std:compress"
+#import "std:hash"
+#import "std:memory"
+
+// Standard Zstandard Frame magic number (little-endian: 28 B5 2F FD).
+FRAME_MAGIC :: u32(0xFD2FB528)
+
+// Skippable Frame magic number base (0x184D2A50..0x184D2A5F).
+SKIPPABLE_MAGIC_BASE :: u32(0x184D2A50)
+SKIPPABLE_MAGIC_MASK :: u32(0xFFFFFFF0)
+
+// Maximum uncompressed size of a single Zstandard block (128 KiB).
+MAXIMUM_BLOCK_SIZE :: 131072
+
+// Maximum window size accepted by the decoder (128 MiB, RFC 8878 Section 8.8).
+MAXIMUM_WINDOW_SIZE :: u64(128 * 1024 * 1024)
+
+// Maximum Huffman code length supported by Zstandard.
+HUFFMAN_MAXIMUM_BITS :: 11
+HUFFMAN_TABLE_SIZE :: 1 << HUFFMAN_MAXIMUM_BITS
+
+// Maximum FSE accuracy logs per symbol type (RFC 8878 Section 4.1).
+FSE_WEIGHTS_MAX_LOG :: 6
+FSE_LITERAL_LENGTH_MAX_LOG :: 9
+FSE_MATCH_LENGTH_MAX_LOG :: 9
+FSE_OFFSET_MAX_LOG :: 8
+FSE_MAXIMUM_TABLE_SIZE :: 1 << 9
+
+// Default compression level used by `compress`.
+DEFAULT_LEVEL :: 3
+
+// Closed error enumeration returned by Zstandard compression and decompression procedures.
+Zstd_Error :: enum u8 {
+	None               = 0,
+	Invalid_Argument   = 1,
+	Invalid_Header     = 2,
+	Invalid_Data       = 3,
+	Invalid_Checksum   = 4,
+	Unsupported_Format = 5,
+	Truncated_Input    = 6,
+	Output_Too_Small   = 7,
+	Out_Of_Memory      = 8,
+}
+
+// ============================================================================
+// RFC 8878 Lookup Tables
+// ============================================================================
+
+@(private)
+LITERAL_LENGTH_BASE :: [36]u32{
+	0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+	16, 18, 20, 22, 24, 28, 32, 40, 48, 64, 128, 256, 512, 1024, 2048, 4096,
+	8192, 16384, 32768, 65536,
+}
+
+@(private)
+LITERAL_LENGTH_EXTRA_BITS :: [36]u8{
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12,
+	13, 14, 15, 16,
+}
+
+@(private)
+MATCH_LENGTH_BASE :: [53]u32{
+	3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+	19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
+	35, 37, 39, 41, 43, 47, 51, 59, 67, 83, 99, 131, 259, 515, 1027, 2051,
+	4099, 8195, 16387, 32771, 65539,
+}
+
+@(private)
+MATCH_LENGTH_EXTRA_BITS :: [53]u8{
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11,
+	12, 13, 14, 15, 16,
+}
+
+// Predefined FSE distributions (RFC 8878 Section 3.1.1.3.2.2).
+@(private)
+PREDEFINED_LITERAL_LENGTH_COUNTS :: [36]i16{
+	4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1,
+	2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1,
+	-1, -1, -1, -1,
+}
+
+@(private)
+PREDEFINED_MATCH_LENGTH_COUNTS :: [53]i16{
+	1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1,
+	-1, -1, -1, -1, -1,
+}
+
+@(private)
+PREDEFINED_OFFSET_COUNTS :: [29]i16{
+	1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1,
+	1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1,
+}
+
+// ============================================================================
+// Low-Level Integer and Bit Helpers
+// ============================================================================
+
+@(private)
+read_u24_le :: proc "contextless" (data: []u8, offset: int) -> u32 {
+	return u32(data[offset]) |
+		(u32(data[offset + 1]) << 8) |
+		(u32(data[offset + 2]) << 16)
+}
+
+@(private)
+push_u16_le :: proc(writer: ^compress.Byte_Writer, value: u16, location: Source_Place) -> bool {
+	bytes := [2]u8{
+		u8(value & 0xFF),
+		u8((value >> 8) & 0xFF),
+	}
+	return compress.writer_push_bytes(writer, bytes[:], location)
+}
+
+@(private)
+push_u24_le :: proc(writer: ^compress.Byte_Writer, value: u32, location: Source_Place) -> bool {
+	bytes := [3]u8{
+		u8(value & 0xFF),
+		u8((value >> 8) & 0xFF),
+		u8((value >> 16) & 0xFF),
+	}
+	return compress.writer_push_bytes(writer, bytes[:], location)
+}
+
+@(private)
+push_u32_le :: proc(writer: ^compress.Byte_Writer, value: u32, location: Source_Place) -> bool {
+	bytes := [4]u8{
+		u8(value & 0xFF),
+		u8((value >> 8) & 0xFF),
+		u8((value >> 16) & 0xFF),
+		u8((value >> 24) & 0xFF),
+	}
+	return compress.writer_push_bytes(writer, bytes[:], location)
+}
+
+@(private)
+push_u64_le :: proc(writer: ^compress.Byte_Writer, value: u64, location: Source_Place) -> bool {
+	if !push_u32_le(writer, u32(value & 0xFFFF_FFFF), location) do return false
+	return push_u32_le(writer, u32(value >> 32), location)
+}
+
+// Returns the 0-based index of the highest set bit of a non-zero u32.
+@(private)
+highest_bit_u32 :: proc "contextless" (value: u32) -> u32 {
+	if value == 0 do return 0
+	return 31 - intrinsics.count_leading_zeros(value)
+}
+
+// ============================================================================
+// Forward LSB-First Bit Reader (FSE Table Descriptions)
+// ============================================================================
+
+@(private)
+Forward_Bit_Reader :: struct {
+	source:          []u8,
+	byte_position:   int,
+	bit_buffer:      u64,
+	buffered_bits:   u32,
+	total_bits_read: int,
+}
+
+@(private)
+forward_reader_init :: proc "contextless" (source: []u8) -> Forward_Bit_Reader {
+	return Forward_Bit_Reader{source = source}
+}
+
+@(private)
+forward_reader_refill :: proc "contextless" (reader: ^Forward_Bit_Reader) {
+	for reader.buffered_bits <= 48 && reader.byte_position < len(reader.source) {
+		reader.bit_buffer |= u64(reader.source[reader.byte_position]) << reader.buffered_bits
+		reader.byte_position += 1
+		reader.buffered_bits += 8
+	}
+}
+
+@(private)
+forward_reader_peek :: proc "contextless" (reader: ^Forward_Bit_Reader, bit_count: u32) -> (value: u32, ok: bool) {
+	if bit_count == 0 do return 0, true
+	if reader.buffered_bits < bit_count {
+		forward_reader_refill(reader)
+	}
+	if reader.buffered_bits < bit_count do return 0, false
+	mask := (u64(1) << bit_count) - 1
+	return u32(reader.bit_buffer & mask), true
+}
+
+@(private)
+forward_reader_consume :: proc "contextless" (reader: ^Forward_Bit_Reader, bit_count: u32) {
+	reader.bit_buffer >>= bit_count
+	reader.buffered_bits -= bit_count
+	reader.total_bits_read += int(bit_count)
+}
+
+@(private)
+forward_reader_read :: proc "contextless" (reader: ^Forward_Bit_Reader, bit_count: u32) -> (value: u32, ok: bool) {
+	val, peek_ok := forward_reader_peek(reader, bit_count)
+	if !peek_ok do return 0, false
+	forward_reader_consume(reader, bit_count)
+	return val, true
+}
+
+@(private)
+forward_reader_bytes_consumed :: proc "contextless" (reader: ^Forward_Bit_Reader) -> int {
+	return (reader.total_bits_read + 7) / 8
+}
+
+// ============================================================================
+// Reverse Bitstream Reader (Huffman Streams, FSE Weights, Sequences)
+// ============================================================================
+
+@(private)
+Reverse_Bit_Reader :: struct {
+	source:        []u8,
+	byte_index:    int,
+	bit_buffer:    u64,
+	buffered_bits: u32,
+}
+
+@(private)
+reverse_reader_init :: proc "contextless" (source: []u8) -> (reader: Reverse_Bit_Reader, ok: bool) {
+	if len(source) == 0 do return {}, false
+	last_byte := source[len(source) - 1]
+	if last_byte == 0 do return {}, false
+	sentinel_bit := highest_bit_u32(u32(last_byte))
+	mask := (u64(1) << sentinel_bit) - 1
+	return Reverse_Bit_Reader{
+		source        = source,
+		byte_index    = len(source) - 1,
+		bit_buffer    = u64(last_byte) & mask,
+		buffered_bits = sentinel_bit,
+	}, true
+}
+
+@(private)
+reverse_reader_refill :: proc "contextless" (reader: ^Reverse_Bit_Reader) #no_bounds_check {
+	if reader.buffered_bits <= 32 && reader.byte_index >= 4 {
+		reader.byte_index -= 4
+		word := intrinsics.unaligned_load((^u32)(&reader.source[reader.byte_index]))
+		reader.bit_buffer = (reader.bit_buffer << 32) | u64(word)
+		reader.buffered_bits += 32
+	}
+	for reader.buffered_bits <= 56 && reader.byte_index > 0 {
+		reader.byte_index -= 1
+		reader.bit_buffer = (reader.bit_buffer << 8) | u64(reader.source[reader.byte_index])
+		reader.buffered_bits += 8
+	}
+}
+
+@(private)
+reverse_reader_bits_remaining :: proc "contextless" (reader: ^Reverse_Bit_Reader) -> int {
+	return reader.byte_index * 8 + int(reader.buffered_bits)
+}
+
+@(private)
+reverse_reader_read :: proc "contextless" (reader: ^Reverse_Bit_Reader, bit_count: u32) -> (value: u32, ok: bool) {
+	if bit_count == 0 do return 0, true
+	if reader.buffered_bits < bit_count {
+		reverse_reader_refill(reader)
+	}
+	if reader.buffered_bits < bit_count do return 0, false
+	reader.buffered_bits -= bit_count
+	mask := (u64(1) << bit_count) - 1
+	return u32((reader.bit_buffer >> reader.buffered_bits) & mask), true
+}
+
+// Peeks `bit_count` (1..11) MSB-aligned bits, zero-padding on the right when near end of stream.
+@(private)
+reverse_reader_peek_padded :: proc "contextless" (reader: ^Reverse_Bit_Reader, bit_count: u32) -> u32 {
+	if reader.buffered_bits < bit_count {
+		reverse_reader_refill(reader)
+	}
+	if reader.buffered_bits >= bit_count {
+		mask := (u64(1) << bit_count) - 1
+		return u32((reader.bit_buffer >> (reader.buffered_bits - bit_count)) & mask)
+	}
+	mask := (u64(1) << reader.buffered_bits) - 1
+	return u32((reader.bit_buffer & mask) << (bit_count - reader.buffered_bits))
+}
+
+@(private)
+reverse_reader_consume :: proc "contextless" (reader: ^Reverse_Bit_Reader, bit_count: u32) -> bool {
+	if bit_count == 0 do return true
+	if reader.buffered_bits < bit_count {
+		reverse_reader_refill(reader)
+	}
+	if reader.buffered_bits < bit_count do return false
+	reader.buffered_bits -= bit_count
+	return true
+}
+
+// ============================================================================
+// Forward LSB-First Bit Writer (Sequence Bitstream Encoding)
+// ============================================================================
+
+@(private)
+Forward_Bit_Writer :: struct {
+	output:        ^compress.Byte_Writer,
+	location:      Source_Place,
+	bit_buffer:    u64,
+	buffered_bits: u32,
+}
+
+@(private)
+forward_writer_write_bits :: proc(writer: ^Forward_Bit_Writer, value: u32, bit_count: u32) -> bool {
+	if bit_count == 0 do return true
+	mask := (u64(1) << bit_count) - 1
+	writer.bit_buffer |= (u64(value) & mask) << writer.buffered_bits
+	writer.buffered_bits += bit_count
+	for writer.buffered_bits >= 8 {
+		if !compress.writer_push_byte(writer.output, u8(writer.bit_buffer & 0xFF), writer.location) do return false
+		writer.bit_buffer >>= 8
+		writer.buffered_bits -= 8
+	}
+	return true
+}
+
+@(private)
+forward_writer_finish_with_sentinel :: proc(writer: ^Forward_Bit_Writer) -> bool {
+	if !forward_writer_write_bits(writer, 1, 1) do return false
+	if writer.buffered_bits > 0 {
+		if !compress.writer_push_byte(writer.output, u8(writer.bit_buffer & 0xFF), writer.location) do return false
+		writer.bit_buffer = 0
+		writer.buffered_bits = 0
+	}
+	return true
+}
+
+// ============================================================================
+// FSE Decoding Table
+// ============================================================================
+
+@(private)
+Fse_Decode_Entry :: struct {
+	symbol:   u8,
+	num_bits: u8,
+	baseline: u16,
+}
+
+@(private)
+Fse_Decode_Table :: struct {
+	valid:        bool,
+	accuracy_log: u32,
+	entries:      [FSE_MAXIMUM_TABLE_SIZE]Fse_Decode_Entry,
+}
+
+@(private)
+fse_build_rle_table :: proc "contextless" (table: ^Fse_Decode_Table, symbol: u8) {
+	table.valid = true
+	table.accuracy_log = 0
+	table.entries[0] = Fse_Decode_Entry{
+		symbol   = symbol,
+		num_bits = 0,
+		baseline = 0,
+	}
+}
+
+@(private)
+fse_build_decode_table :: proc "contextless" (
+	table:        ^Fse_Decode_Table,
+	counts:       []i16,
+	accuracy_log: u32,
+) -> bool {
+	if accuracy_log > 9 || len(counts) == 0 || len(counts) > 256 do return false
+	table_size := 1 << accuracy_log
+	high_threshold := table_size - 1
+
+	table_symbols: [FSE_MAXIMUM_TABLE_SIZE]u8
+	symbol_next: [256]u16
+
+	total_count := 0
+	for symbol in 0 ..< len(counts) {
+		count := counts[symbol]
+		if count == -1 {
+			if high_threshold < 0 do return false
+			table_symbols[high_threshold] = u8(symbol)
+			high_threshold -= 1
+			symbol_next[symbol] = 1
+			total_count += 1
+		} else if count > 0 {
+			symbol_next[symbol] = u16(count)
+			total_count += int(count)
+		} else if count < -1 {
+			return false
+		}
+	}
+	if total_count != table_size do return false
+
+	step := (table_size >> 1) + (table_size >> 3) + 3
+	mask := table_size - 1
+	position := 0
+	for symbol in 0 ..< len(counts) {
+		count := counts[symbol]
+		if count <= 0 do continue
+		for _ in 0 ..< int(count) {
+			table_symbols[position] = u8(symbol)
+			position = (position + step) & mask
+			for position > high_threshold {
+				position = (position + step) & mask
+			}
+		}
+	}
+	if position != 0 do return false
+
+	for state in 0 ..< table_size {
+		symbol := table_symbols[state]
+		next_state := u32(symbol_next[symbol])
+		symbol_next[symbol] += 1
+		num_bits := accuracy_log - highest_bit_u32(next_state)
+		baseline := (next_state << num_bits) - u32(table_size)
+		table.entries[state] = Fse_Decode_Entry{
+			symbol   = symbol,
+			num_bits = u8(num_bits),
+			baseline = u16(baseline),
+		}
+	}
+	table.accuracy_log = accuracy_log
+	table.valid = true
+	return true
+}
+
+@(private)
+fse_read_distribution :: proc "contextless" (
+	source:           []u8,
+	maximum_symbol:   int,
+	maximum_accuracy: u32,
+	table:            ^Fse_Decode_Table,
+) -> (bytes_consumed: int, err: Zstd_Error) {
+	if len(source) == 0 do return 0, .Truncated_Input
+	reader := forward_reader_init(source)
+	raw_log, log_ok := forward_reader_read(&reader, 4)
+	if !log_ok do return 0, .Truncated_Input
+	accuracy_log := raw_log + 5
+	if accuracy_log > maximum_accuracy do return 0, .Invalid_Data
+
+	counts: [256]i16
+	remaining := (1 << accuracy_log) + 1
+	threshold := 1 << accuracy_log
+	bit_count := accuracy_log + 1
+	symbol := 0
+	previous_is_zero := false
+
+	for remaining > 1 && symbol <= maximum_symbol {
+		if previous_is_zero {
+			for {
+				repeat, rep_ok := forward_reader_read(&reader, 2)
+				if !rep_ok do return 0, .Truncated_Input
+				symbol += int(repeat)
+				if repeat != 3 do break
+			}
+			if symbol > maximum_symbol do return 0, .Invalid_Data
+		}
+
+		max_small := (2 * threshold) - 1 - remaining
+		small, small_ok := forward_reader_peek(&reader, bit_count - 1)
+		if !small_ok do return 0, .Truncated_Input
+
+		value: int
+		if int(small) < max_small {
+			forward_reader_consume(&reader, bit_count - 1)
+			value = int(small)
+		} else {
+			large, large_ok := forward_reader_read(&reader, bit_count)
+			if !large_ok do return 0, .Truncated_Input
+			if int(large) >= threshold {
+				value = int(large) - max_small
+			} else {
+				value = int(large)
+			}
+		}
+
+		count := value - 1
+		if count == -1 {
+			remaining -= 1
+		} else {
+			if count > remaining - 1 do return 0, .Invalid_Data
+			remaining -= count
+		}
+		counts[symbol] = i16(count)
+		symbol += 1
+		previous_is_zero = count == 0
+
+		for remaining < threshold && bit_count > 1 {
+			bit_count -= 1
+			threshold >>= 1
+		}
+	}
+
+	if remaining != 1 do return 0, .Invalid_Data
+	if !fse_build_decode_table(table, counts[:symbol], accuracy_log) do return 0, .Invalid_Data
+	consumed := forward_reader_bytes_consumed(&reader)
+	if consumed > len(source) do return 0, .Truncated_Input
+	return consumed, .None
+}
+
+// ============================================================================
+// Huffman Decoding Table
+// ============================================================================
+
+@(private)
+Huffman_Decode_Entry :: struct {
+	symbol:   u8,
+	num_bits: u8,
+}
+
+@(private)
+Huffman_Decode_Table :: struct {
+	valid:    bool,
+	max_bits: u32,
+	entries:  [HUFFMAN_TABLE_SIZE]Huffman_Decode_Entry,
+}
+
+@(private)
+huffman_build_table_from_weights :: proc "contextless" (
+	table:   ^Huffman_Decode_Table,
+	weights: []u8,
+) -> Zstd_Error {
+	if len(weights) == 0 || len(weights) > 255 do return .Invalid_Data
+
+	weight_sum: u32 = 0
+	for index in 0 ..< len(weights) {
+		weight := weights[index]
+		if weight > HUFFMAN_MAXIMUM_BITS do return .Invalid_Data
+		if weight > 0 {
+			weight_sum += u32(1) << (u32(weight) - 1)
+		}
+	}
+	if weight_sum == 0 do return .Invalid_Data
+
+	max_bits := highest_bit_u32(weight_sum) + 1
+	if max_bits == 0 || max_bits > HUFFMAN_MAXIMUM_BITS do return .Invalid_Data
+
+	table_size := u32(1) << max_bits
+	leftover := table_size - weight_sum
+	if leftover == 0 || (leftover & (leftover - 1)) != 0 do return .Invalid_Data
+	last_weight := u8(highest_bit_u32(leftover) + 1)
+	if last_weight > HUFFMAN_MAXIMUM_BITS do return .Invalid_Data
+
+	all_weights: [256]u8
+	for index in 0 ..< len(weights) {
+		all_weights[index] = weights[index]
+	}
+	symbol_count := len(weights) + 1
+	all_weights[len(weights)] = last_weight
+
+	rank_count: [HUFFMAN_MAXIMUM_BITS + 1]u32
+	for symbol in 0 ..< symbol_count {
+		weight := all_weights[symbol]
+		if weight > 0 {
+			rank_count[weight] += 1
+		}
+	}
+
+	rank_start: [HUFFMAN_MAXIMUM_BITS + 1]u32
+	next_index: u32 = 0
+	for weight in 1 ..= int(max_bits) {
+		rank_start[weight] = next_index
+		next_index += rank_count[weight] << u32(weight - 1)
+	}
+	if next_index != table_size do return .Invalid_Data
+
+	for symbol in 0 ..< symbol_count {
+		weight := all_weights[symbol]
+		if weight == 0 do continue
+		num_bits := u8(max_bits + 1 - u32(weight))
+		span := u32(1) << (u32(weight) - 1)
+		start := rank_start[weight]
+		rank_start[weight] += span
+		entry := Huffman_Decode_Entry{
+			symbol   = u8(symbol),
+			num_bits = num_bits,
+		}
+		for offset in u32(0) ..< span {
+			table.entries[start + offset] = entry
+		}
+	}
+
+	table.max_bits = max_bits
+	table.valid = true
+	return .None
+}
+
+@(private)
+huffman_read_tree_description :: proc "contextless" (
+	source: []u8,
+	table:  ^Huffman_Decode_Table,
+) -> (bytes_consumed: int, err: Zstd_Error) {
+	if len(source) == 0 do return 0, .Truncated_Input
+	header_byte := source[0]
+	weights: [255]u8
+	weight_count := 0
+
+	if header_byte >= 128 {
+		weight_count = int(header_byte) - 127
+		byte_count := (weight_count + 1) / 2
+		if 1 + byte_count > len(source) do return 0, .Truncated_Input
+		for index in 0 ..< weight_count {
+			packed := source[1 + (index / 2)]
+			if (index & 1) == 0 {
+				weights[index] = packed >> 4
+			} else {
+				weights[index] = packed & 0x0F
+			}
+		}
+		build_err := huffman_build_table_from_weights(table, weights[:weight_count])
+		if build_err != .None do return 0, build_err
+		return 1 + byte_count, .None
+	}
+
+	compressed_size := int(header_byte)
+	if compressed_size == 0 || 1 + compressed_size > len(source) do return 0, .Truncated_Input
+	fse_payload := source[1 : 1 + compressed_size]
+
+	fse_table: Fse_Decode_Table
+	table_bytes, table_err := fse_read_distribution(fse_payload, 12, FSE_WEIGHTS_MAX_LOG, &fse_table)
+	if table_err != .None do return 0, table_err
+	if table_bytes >= len(fse_payload) do return 0, .Invalid_Data
+
+	bit_reader, bit_ok := reverse_reader_init(fse_payload[table_bytes:])
+	if !bit_ok do return 0, .Invalid_Data
+
+	state_one, ok_one := reverse_reader_read(&bit_reader, fse_table.accuracy_log)
+	if !ok_one do return 0, .Invalid_Data
+	state_two, ok_two := reverse_reader_read(&bit_reader, fse_table.accuracy_log)
+	if !ok_two do return 0, .Invalid_Data
+
+	for {
+		if weight_count >= 255 do return 0, .Invalid_Data
+		entry_one := fse_table.entries[state_one]
+		weights[weight_count] = entry_one.symbol
+		weight_count += 1
+		if reverse_reader_bits_remaining(&bit_reader) < int(entry_one.num_bits) {
+			if weight_count >= 255 do return 0, .Invalid_Data
+			weights[weight_count] = fse_table.entries[state_two].symbol
+			weight_count += 1
+			break
+		}
+		bits_one, read_one_ok := reverse_reader_read(&bit_reader, u32(entry_one.num_bits))
+		if !read_one_ok do return 0, .Invalid_Data
+		state_one = u32(entry_one.baseline) + bits_one
+
+		if weight_count >= 255 do return 0, .Invalid_Data
+		entry_two := fse_table.entries[state_two]
+		weights[weight_count] = entry_two.symbol
+		weight_count += 1
+		if reverse_reader_bits_remaining(&bit_reader) < int(entry_two.num_bits) {
+			if weight_count >= 255 do return 0, .Invalid_Data
+			weights[weight_count] = fse_table.entries[state_one].symbol
+			weight_count += 1
+			break
+		}
+		bits_two, read_two_ok := reverse_reader_read(&bit_reader, u32(entry_two.num_bits))
+		if !read_two_ok do return 0, .Invalid_Data
+		state_two = u32(entry_two.baseline) + bits_two
+	}
+
+	build_err := huffman_build_table_from_weights(table, weights[:weight_count])
+	if build_err != .None do return 0, build_err
+	return 1 + compressed_size, .None
+}
+
+@(private)
+huffman_decode_single_stream :: proc "contextless" (
+	table:       ^Huffman_Decode_Table,
+	source:      []u8,
+	destination: []u8,
+) -> Zstd_Error {
+	if !table.valid do return .Invalid_Data
+	reader, ok := reverse_reader_init(source)
+	if !ok do return .Invalid_Data
+	max_bits := table.max_bits
+	for index in 0 ..< len(destination) {
+		peeked := reverse_reader_peek_padded(&reader, max_bits)
+		entry := table.entries[peeked]
+		if !reverse_reader_consume(&reader, u32(entry.num_bits)) do return .Invalid_Data
+		destination[index] = entry.symbol
+	}
+	if reverse_reader_bits_remaining(&reader) != 0 do return .Invalid_Data
+	return .None
+}
+
+// ============================================================================
+// Frame Decoder State and Block Decoding
+// ============================================================================
+
+@(private)
+Frame_Header :: struct {
+	window_size:           u64,
+	block_maximum_size:    int,
+	has_content_size:      bool,
+	expected_content_size: u64,
+	has_content_checksum:  bool,
+	header_size:           int,
+}
+
+@(private)
+Decoder_Frame_State :: struct {
+	huffman_table:        Huffman_Decode_Table,
+	literal_length_table: Fse_Decode_Table,
+	offset_table:         Fse_Decode_Table,
+	match_length_table:   Fse_Decode_Table,
+	repeat_offsets:       [3]u32,
+}
+
+@(private)
+parse_frame_header :: proc "contextless" (source: []u8) -> (header: Frame_Header, err: Zstd_Error) {
+	if len(source) < 5 do return {}, .Truncated_Input
+	if byte_codec.unchecked_get_u32_le(source) != FRAME_MAGIC do return {}, .Invalid_Header
+
+	Frame_Descriptor_Bits :: bit_field u8 {
+		did_flag:       u8   | 2,
+		has_checksum:   bool | 1,
+		reserved:       u8   | 2,
+		single_segment: bool | 1,
+		fcs_flag:       u8   | 2,
+	}
+	desc := transmute(Frame_Descriptor_Bits)source[4]
+	// RFC 8878 Section 3.1.1.1.1: Unused bit (4) and Reserved bit (3) must be 0.
+	if desc.reserved != 0 do return {}, .Invalid_Header
+
+	fcs_flag := desc.fcs_flag
+	single_segment := desc.single_segment
+	has_checksum := desc.has_checksum
+	did_flag := desc.did_flag
+
+	position := 5
+	window_size: u64 = 0
+	if !single_segment {
+		if position >= len(source) do return {}, .Truncated_Input
+		window_descriptor := source[position]
+		position += 1
+		exponent := u32(window_descriptor >> 3)
+		mantissa := u64(window_descriptor & 0x07)
+		window_log := 10 + exponent
+		if window_log > 41 do return {}, .Unsupported_Format
+		window_base := u64(1) << window_log
+		window_size = window_base + (window_base >> 3) * mantissa
+		if window_size > MAXIMUM_WINDOW_SIZE do return {}, .Unsupported_Format
+	}
+
+	dictionary_id: u32 = 0
+	switch did_flag {
+	case 0:
+		dictionary_id = 0
+	case 1:
+		if position + 1 > len(source) do return {}, .Truncated_Input
+		dictionary_id = u32(source[position])
+		position += 1
+	case 2:
+		if position + 2 > len(source) do return {}, .Truncated_Input
+		dictionary_id = u32(byte_codec.unchecked_get_u16_le(source[position:]))
+		position += 2
+	case 3:
+		if position + 4 > len(source) do return {}, .Truncated_Input
+		dictionary_id = byte_codec.unchecked_get_u32_le(source[position:])
+		position += 4
+	}
+	if dictionary_id != 0 do return {}, .Unsupported_Format
+
+	has_content_size := false
+	expected_content_size: u64 = 0
+	switch fcs_flag {
+	case 0:
+		if single_segment {
+			if position + 1 > len(source) do return {}, .Truncated_Input
+			has_content_size = true
+			expected_content_size = u64(source[position])
+			position += 1
+		}
+	case 1:
+		if position + 2 > len(source) do return {}, .Truncated_Input
+		has_content_size = true
+		expected_content_size = u64(byte_codec.unchecked_get_u16_le(source[position:])) + 256
+		position += 2
+	case 2:
+		if position + 4 > len(source) do return {}, .Truncated_Input
+		has_content_size = true
+		expected_content_size = u64(byte_codec.unchecked_get_u32_le(source[position:]))
+		position += 4
+	case:
+		if position + 8 > len(source) do return {}, .Truncated_Input
+		has_content_size = true
+		expected_content_size = byte_codec.unchecked_get_u64_le(source[position:])
+		position += 8
+	}
+
+	if single_segment {
+		window_size = expected_content_size
+		if window_size > MAXIMUM_WINDOW_SIZE do return {}, .Unsupported_Format
+	}
+
+	block_maximum_size := MAXIMUM_BLOCK_SIZE
+	if window_size < u64(MAXIMUM_BLOCK_SIZE) {
+		block_maximum_size = int(window_size)
+	}
+
+	return Frame_Header{
+		window_size           = window_size,
+		block_maximum_size    = block_maximum_size,
+		has_content_size      = has_content_size,
+		expected_content_size = expected_content_size,
+		has_content_checksum  = has_checksum,
+		header_size           = position,
+	}, .None
+}
+
+@(private)
+decode_literals_section :: proc(
+	block_data:         []u8,
+	block_maximum_size: int,
+	state:              ^Decoder_Frame_State,
+	literals_buffer:    []u8,
+) -> (literals_length: int, bytes_consumed: int, err: Zstd_Error) {
+	if len(block_data) == 0 do return 0, 0, .Truncated_Input
+	Literals_Header_Bits :: bit_field u8 {
+		literals_type: u8 | 2,
+		size_format:   u8 | 2,
+		size_high:     u8 | 4,
+	}
+	first_byte := block_data[0]
+	lit_hdr := transmute(Literals_Header_Bits)first_byte
+	literals_type := lit_hdr.literals_type
+	size_format := lit_hdr.size_format
+
+	if literals_type == 0 || literals_type == 1 {
+		// Raw (0) or RLE (1) literals block.
+		regenerated_size: int
+		header_size: int
+		if (size_format & 1) == 0 {
+			regenerated_size = int(first_byte >> 3)
+			header_size = 1
+		} else if size_format == 1 {
+			if len(block_data) < 2 do return 0, 0, .Truncated_Input
+			regenerated_size = int(first_byte >> 4) | (int(block_data[1]) << 4)
+			header_size = 2
+		} else {
+			if len(block_data) < 3 do return 0, 0, .Truncated_Input
+			regenerated_size = int(first_byte >> 4) | (int(block_data[1]) << 4) | (int(block_data[2]) << 12)
+			header_size = 3
+		}
+
+		if regenerated_size > block_maximum_size || regenerated_size > len(literals_buffer) {
+			return 0, 0, .Invalid_Data
+		}
+
+		if literals_type == 0 {
+			if header_size + regenerated_size > len(block_data) do return 0, 0, .Truncated_Input
+			if regenerated_size > 0 {
+				_ = memory.bytes_copy(literals_buffer[:regenerated_size], block_data[header_size : header_size + regenerated_size])
+			}
+			return regenerated_size, header_size + regenerated_size, .None
+		}
+
+		// RLE literals block.
+		if header_size + 1 > len(block_data) do return 0, 0, .Truncated_Input
+		repeat_byte := block_data[header_size]
+		for index in 0 ..< regenerated_size {
+			literals_buffer[index] = repeat_byte
+		}
+		return regenerated_size, header_size + 1, .None
+	}
+
+	// Compressed (2) or Treeless (3) Huffman literals block.
+	stream_count := 4
+	regenerated_size := 0
+	compressed_size := 0
+	header_size := 0
+
+	if size_format == 0 || size_format == 1 {
+		if size_format == 0 do stream_count = 1
+		if len(block_data) < 3 do return 0, 0, .Truncated_Input
+		packed := read_u24_le(block_data, 0)
+		regenerated_size = int((packed >> 4) & 0x3FF)
+		compressed_size = int((packed >> 14) & 0x3FF)
+		header_size = 3
+	} else if size_format == 2 {
+		if len(block_data) < 4 do return 0, 0, .Truncated_Input
+		packed := byte_codec.unchecked_get_u32_le(block_data)
+		regenerated_size = int((packed >> 4) & 0x3FFF)
+		compressed_size = int((packed >> 18) & 0x3FFF)
+		header_size = 4
+	} else {
+		if len(block_data) < 5 do return 0, 0, .Truncated_Input
+		packed := u64(byte_codec.unchecked_get_u32_le(block_data)) | (u64(block_data[4]) << 32)
+		regenerated_size = int((packed >> 4) & 0x3FFFF)
+		compressed_size = int((packed >> 22) & 0x3FFFF)
+		header_size = 5
+	}
+
+	if regenerated_size > block_maximum_size || regenerated_size > len(literals_buffer) {
+		return 0, 0, .Invalid_Data
+	}
+	if header_size + compressed_size > len(block_data) do return 0, 0, .Truncated_Input
+
+	payload := block_data[header_size : header_size + compressed_size]
+	streams_offset := 0
+	if literals_type == 2 {
+		tree_bytes, tree_err := huffman_read_tree_description(payload, &state.huffman_table)
+		if tree_err != .None do return 0, 0, tree_err
+		streams_offset = tree_bytes
+	} else {
+		if !state.huffman_table.valid do return 0, 0, .Invalid_Data
+	}
+
+	if streams_offset > len(payload) do return 0, 0, .Invalid_Data
+	streams_data := payload[streams_offset:]
+
+	if stream_count == 1 {
+		dec_err := huffman_decode_single_stream(&state.huffman_table, streams_data, literals_buffer[:regenerated_size])
+		if dec_err != .None do return 0, 0, dec_err
+		return regenerated_size, header_size + compressed_size, .None
+	}
+
+	// 4-stream Huffman literals with 6-byte jump table.
+	if len(streams_data) < 6 do return 0, 0, .Invalid_Data
+	stream1_size := int(byte_codec.unchecked_get_u16_le(streams_data))
+	stream2_size := int(byte_codec.unchecked_get_u16_le(streams_data[2:]))
+	stream3_size := int(byte_codec.unchecked_get_u16_le(streams_data[4:]))
+	total_streams_bytes := len(streams_data) - 6
+	if stream1_size + stream2_size + stream3_size > total_streams_bytes do return 0, 0, .Invalid_Data
+	stream4_size := total_streams_bytes - stream1_size - stream2_size - stream3_size
+
+	regen_per_stream := (regenerated_size + 3) / 4
+	if regen_per_stream * 3 > regenerated_size do return 0, 0, .Invalid_Data
+	regen_last := regenerated_size - regen_per_stream * 3
+
+	offset1 := 6
+	offset2 := offset1 + stream1_size
+	offset3 := offset2 + stream2_size
+	offset4 := offset3 + stream3_size
+
+	err1 := huffman_decode_single_stream(&state.huffman_table, streams_data[offset1 : offset1 + stream1_size], literals_buffer[0:regen_per_stream])
+	if err1 != .None do return 0, 0, err1
+	err2 := huffman_decode_single_stream(&state.huffman_table, streams_data[offset2 : offset2 + stream2_size], literals_buffer[regen_per_stream : regen_per_stream * 2])
+	if err2 != .None do return 0, 0, err2
+	err3 := huffman_decode_single_stream(&state.huffman_table, streams_data[offset3 : offset3 + stream3_size], literals_buffer[regen_per_stream * 2 : regen_per_stream * 3])
+	if err3 != .None do return 0, 0, err3
+	err4 := huffman_decode_single_stream(&state.huffman_table, streams_data[offset4 : offset4 + stream4_size], literals_buffer[regen_per_stream * 3 : regen_per_stream * 3 + regen_last])
+	if err4 != .None do return 0, 0, err4
+
+	return regenerated_size, header_size + compressed_size, .None
+}
+
+@(private)
+load_sequence_fse_table :: proc "contextless" (
+	source:           []u8,
+	mode:             u8,
+	predefined:       []i16,
+	predefined_log:   u32,
+	maximum_symbol:   int,
+	maximum_accuracy: u32,
+	table:            ^Fse_Decode_Table,
+) -> (bytes_consumed: int, err: Zstd_Error) {
+	switch mode {
+	case 0:
+		if !fse_build_decode_table(table, predefined, predefined_log) do return 0, .Invalid_Data
+		return 0, .None
+	case 1:
+		if len(source) < 1 do return 0, .Truncated_Input
+		symbol := source[0]
+		if int(symbol) > maximum_symbol do return 0, .Invalid_Data
+		fse_build_rle_table(table, symbol)
+		return 1, .None
+	case 2:
+		return fse_read_distribution(source, maximum_symbol, maximum_accuracy, table)
+	case 3:
+		if !table.valid do return 0, .Invalid_Data
+		return 0, .None
+	}
+	return 0, .Invalid_Data
+}
+
+@(private)
+copy_match_into_writer :: proc(
+	writer:       ^compress.Byte_Writer,
+	frame_start:  int,
+	window_size:  u64,
+	offset:       u32,
+	match_length: int,
+	location:     Source_Place,
+) -> Zstd_Error #no_bounds_check {
+	frame_produced := writer.length - frame_start
+	if offset == 0 || u64(offset) > u64(frame_produced) || u64(offset) > window_size {
+		return .Invalid_Data
+	}
+	// Reserve 8 extra slack bytes so wild 8-byte stores never write past `writer.data`.
+	if !compress.writer_reserve(writer, match_length + 8, location) do return .Out_Of_Memory
+	destination_position := writer.length
+	source_position := destination_position - int(offset)
+	data := writer.data
+	off := int(offset)
+	if off >= 8 {
+		if match_length <= 64 {
+			pos := 0
+			for pos < match_length {
+				word := intrinsics.unaligned_load((^u64)(&data[source_position + pos]))
+				intrinsics.unaligned_store((^u64)(&data[destination_position + pos]), word)
+				pos += 8
+			}
+		} else if off >= match_length {
+			_ = memory.bytes_copy(
+				writer.data[destination_position : destination_position + match_length],
+				writer.data[source_position : source_position + match_length],
+			)
+		} else {
+			pos := 0
+			for pos < match_length {
+				word := intrinsics.unaligned_load((^u64)(&data[source_position + pos]))
+				intrinsics.unaligned_store((^u64)(&data[destination_position + pos]), word)
+				pos += 8
+			}
+		}
+	} else if off == 1 {
+		b := data[source_position]
+		rep := u64(b) * 0x0101010101010101
+		pos := 0
+		for pos < match_length {
+			intrinsics.unaligned_store((^u64)(&data[destination_position + pos]), rep)
+			pos += 8
+		}
+	} else {
+		copied := 0
+		for copied < 8 && copied < match_length {
+			data[destination_position + copied] = data[source_position + copied]
+			copied += 1
+		}
+		for copied < match_length {
+			word := intrinsics.unaligned_load((^u64)(&data[destination_position + copied - off]))
+			intrinsics.unaligned_store((^u64)(&data[destination_position + copied]), word)
+			copied += off
+		}
+	}
+	writer.length += match_length
+	return .None
+}
+
+@(private)
+decode_compressed_block :: proc(
+	block_data:      []u8,
+	header:          ^Frame_Header,
+	state:           ^Decoder_Frame_State,
+	literals_buffer: []u8,
+	output:          ^compress.Byte_Writer,
+	frame_start:     int,
+	location:        Source_Place,
+) -> Zstd_Error {
+	literals_length, literals_consumed, lit_err := decode_literals_section(
+		block_data,
+		header.block_maximum_size,
+		state,
+		literals_buffer,
+	)
+	if lit_err != .None do return lit_err
+
+	literals := literals_buffer[:literals_length]
+	position := literals_consumed
+	if position >= len(block_data) do return .Truncated_Input
+
+	// Parse Number_of_Sequences (RFC 8878 Section 3.1.1.3.2).
+	sequence_count := 0
+	byte0 := block_data[position]
+	position += 1
+	if byte0 == 0 {
+		sequence_count = 0
+	} else if byte0 < 128 {
+		sequence_count = int(byte0)
+	} else if byte0 < 255 {
+		if position >= len(block_data) do return .Truncated_Input
+		sequence_count = ((int(byte0) - 128) << 8) + int(block_data[position])
+		position += 1
+	} else {
+		if position + 2 > len(block_data) do return .Truncated_Input
+		sequence_count = int(block_data[position]) + (int(block_data[position + 1]) << 8) + 0x7F00
+		position += 2
+	}
+
+	if sequence_count == 0 {
+		if position != len(block_data) do return .Invalid_Data
+		if !compress.writer_push_bytes(output, literals, location) do return .Out_Of_Memory
+		return .None
+	}
+
+	if position >= len(block_data) do return .Truncated_Input
+	Seq_Modes_Bits :: bit_field u8 {
+		reserved: u8 | 2,
+		ml_mode:  u8 | 2,
+		of_mode:  u8 | 2,
+		ll_mode:  u8 | 2,
+	}
+	modes := transmute(Seq_Modes_Bits)block_data[position]
+	position += 1
+	if modes.reserved != 0 do return .Invalid_Data
+
+	ll_mode := modes.ll_mode
+	of_mode := modes.of_mode
+	ml_mode := modes.ml_mode
+
+	empty_predef: []i16
+	ll_slice := empty_predef
+	predef_ll: [len(PREDEFINED_LITERAL_LENGTH_COUNTS)]i16 = ---
+	if ll_mode == 0 {
+		predef_ll = PREDEFINED_LITERAL_LENGTH_COUNTS
+		ll_slice = predef_ll[:]
+	}
+	ll_bytes, ll_err := load_sequence_fse_table(block_data[position:], ll_mode, ll_slice, 6, 35, FSE_LITERAL_LENGTH_MAX_LOG, &state.literal_length_table)
+	if ll_err != .None do return ll_err
+	position += ll_bytes
+
+	of_slice := empty_predef
+	predef_of: [len(PREDEFINED_OFFSET_COUNTS)]i16 = ---
+	if of_mode == 0 {
+		predef_of = PREDEFINED_OFFSET_COUNTS
+		of_slice = predef_of[:]
+	}
+	of_bytes, of_err := load_sequence_fse_table(block_data[position:], of_mode, of_slice, 5, 31, FSE_OFFSET_MAX_LOG, &state.offset_table)
+	if of_err != .None do return of_err
+	position += of_bytes
+
+	ml_slice := empty_predef
+	predef_ml: [len(PREDEFINED_MATCH_LENGTH_COUNTS)]i16 = ---
+	if ml_mode == 0 {
+		predef_ml = PREDEFINED_MATCH_LENGTH_COUNTS
+		ml_slice = predef_ml[:]
+	}
+	ml_bytes, ml_err := load_sequence_fse_table(block_data[position:], ml_mode, ml_slice, 6, 52, FSE_MATCH_LENGTH_MAX_LOG, &state.match_length_table)
+	if ml_err != .None do return ml_err
+	position += ml_bytes
+
+	if position >= len(block_data) do return .Truncated_Input
+	bit_reader, bit_ok := reverse_reader_init(block_data[position:])
+	if !bit_ok do return .Invalid_Data
+
+	// Initialize FSE states in RFC 8878 order: LL, OF, ML.
+	ll_state, ll_init_ok := reverse_reader_read(&bit_reader, state.literal_length_table.accuracy_log)
+	if !ll_init_ok do return .Invalid_Data
+	of_state, of_init_ok := reverse_reader_read(&bit_reader, state.offset_table.accuracy_log)
+	if !of_init_ok do return .Invalid_Data
+	ml_state, ml_init_ok := reverse_reader_read(&bit_reader, state.match_length_table.accuracy_log)
+	if !ml_init_ok do return .Invalid_Data
+
+	literals_position := 0
+	block_start_output := output.length
+
+	for seq_index in 0 ..< sequence_count {
+		ll_entry := state.literal_length_table.entries[ll_state]
+		of_entry := state.offset_table.entries[of_state]
+		ml_entry := state.match_length_table.entries[ml_state]
+
+		if ll_entry.symbol > 35 || of_entry.symbol > 31 || ml_entry.symbol > 52 {
+			return .Invalid_Data
+		}
+
+		// Read extra bits in RFC 8878 order: Offset, Match Length, Literal Length.
+		of_bits := u32(of_entry.symbol)
+		of_extra, of_extra_ok := reverse_reader_read(&bit_reader, of_bits)
+		if !of_extra_ok do return .Invalid_Data
+		offset_value := (u32(1) << of_bits) + of_extra
+
+		ml_extra_bits := u32(MATCH_LENGTH_EXTRA_BITS[ml_entry.symbol])
+		ml_extra, ml_extra_ok := reverse_reader_read(&bit_reader, ml_extra_bits)
+		if !ml_extra_ok do return .Invalid_Data
+		match_length := int(MATCH_LENGTH_BASE[ml_entry.symbol] + ml_extra)
+
+		ll_extra_bits := u32(LITERAL_LENGTH_EXTRA_BITS[ll_entry.symbol])
+		ll_extra, ll_extra_ok := reverse_reader_read(&bit_reader, ll_extra_bits)
+		if !ll_extra_ok do return .Invalid_Data
+		literal_length := int(LITERAL_LENGTH_BASE[ll_entry.symbol] + ll_extra)
+
+		// Update FSE states for next sequence in RFC 8878 order: LL, ML, OF.
+		if seq_index + 1 < sequence_count {
+			ll_update, ll_u_ok := reverse_reader_read(&bit_reader, u32(ll_entry.num_bits))
+			if !ll_u_ok do return .Invalid_Data
+			ll_state = u32(ll_entry.baseline) + ll_update
+
+			ml_update, ml_u_ok := reverse_reader_read(&bit_reader, u32(ml_entry.num_bits))
+			if !ml_u_ok do return .Invalid_Data
+			ml_state = u32(ml_entry.baseline) + ml_update
+
+			of_update, of_u_ok := reverse_reader_read(&bit_reader, u32(of_entry.num_bits))
+			if !of_u_ok do return .Invalid_Data
+			of_state = u32(of_entry.baseline) + of_update
+		}
+
+		// Resolve repeat offsets (RFC 8878 Section 3.1.1.5).
+		actual_offset: u32
+		if offset_value > 3 {
+			actual_offset = offset_value - 3
+			state.repeat_offsets[2] = state.repeat_offsets[1]
+			state.repeat_offsets[1] = state.repeat_offsets[0]
+			state.repeat_offsets[0] = actual_offset
+		} else if literal_length == 0 {
+			if offset_value == 1 {
+				actual_offset = state.repeat_offsets[1]
+				state.repeat_offsets[1] = state.repeat_offsets[0]
+				state.repeat_offsets[0] = actual_offset
+			} else if offset_value == 2 {
+				actual_offset = state.repeat_offsets[2]
+				state.repeat_offsets[2] = state.repeat_offsets[1]
+				state.repeat_offsets[1] = state.repeat_offsets[0]
+				state.repeat_offsets[0] = actual_offset
+			} else {
+				if state.repeat_offsets[0] <= 1 do return .Invalid_Data
+				actual_offset = state.repeat_offsets[0] - 1
+				state.repeat_offsets[2] = state.repeat_offsets[1]
+				state.repeat_offsets[1] = state.repeat_offsets[0]
+				state.repeat_offsets[0] = actual_offset
+			}
+		} else {
+			if offset_value == 1 {
+				actual_offset = state.repeat_offsets[0]
+			} else if offset_value == 2 {
+				actual_offset = state.repeat_offsets[1]
+				state.repeat_offsets[1] = state.repeat_offsets[0]
+				state.repeat_offsets[0] = actual_offset
+			} else {
+				actual_offset = state.repeat_offsets[2]
+				state.repeat_offsets[2] = state.repeat_offsets[1]
+				state.repeat_offsets[1] = state.repeat_offsets[0]
+				state.repeat_offsets[0] = actual_offset
+			}
+		}
+
+		if literal_length > len(literals) - literals_position do return .Invalid_Data
+		if (output.length - block_start_output) + literal_length + match_length > header.block_maximum_size {
+			return .Invalid_Data
+		}
+
+		if literal_length > 0 {
+			if !compress.writer_push_bytes(output, literals[literals_position : literals_position + literal_length], location) {
+				return .Out_Of_Memory
+			}
+			literals_position += literal_length
+		}
+
+		copy_err := copy_match_into_writer(output, frame_start, header.window_size, actual_offset, match_length, location)
+		if copy_err != .None do return copy_err
+	}
+
+	if reverse_reader_bits_remaining(&bit_reader) != 0 do return .Invalid_Data
+
+	remaining_literals := len(literals) - literals_position
+	if remaining_literals > 0 {
+		if (output.length - block_start_output) + remaining_literals > header.block_maximum_size {
+			return .Invalid_Data
+		}
+		if !compress.writer_push_bytes(output, literals[literals_position:], location) do return .Out_Of_Memory
+	}
+
+	return .None
+}
+
+// Decompresses one or more concatenated RFC 8878 Zstandard frames (including
+// skippable frames) into newly allocated bytes using `allocator`.
+decompress :: proc(
+	input:     []u8,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (output: []u8, err: Zstd_Error) {
+	if allocator.procedure == nil do return nil, .Invalid_Argument
+	if len(input) < 4 do return nil, .Truncated_Input
+
+	writer := compress.writer_make(0, allocator, location)
+	defer compress.writer_destroy(&writer, location)
+
+	literals_buffer: []u8
+	defer {
+		if len(literals_buffer) > 0 do memory.free_slice(literals_buffer, allocator, location)
+	}
+
+	frame_state: ^Decoder_Frame_State
+	defer {
+		if frame_state != nil do memory.free_ptr(frame_state, allocator, location)
+	}
+
+	position := 0
+	for position < len(input) {
+		if position + 4 > len(input) do return nil, .Truncated_Input
+		magic := byte_codec.unchecked_get_u32_le(input[position:])
+
+		// Handle skippable frames (0x184D2A50..0x184D2A5F).
+		if (magic & SKIPPABLE_MAGIC_MASK) == SKIPPABLE_MAGIC_BASE {
+			if position + 8 > len(input) do return nil, .Truncated_Input
+			skip_size := u64(byte_codec.unchecked_get_u32_le(input[position + 4:]))
+			position += 8
+			if skip_size > u64(len(input) - position) do return nil, .Truncated_Input
+			position += int(skip_size)
+			continue
+		}
+
+		if magic != FRAME_MAGIC do return nil, .Invalid_Header
+
+		header, hdr_err := parse_frame_header(input[position:])
+		if hdr_err != .None do return nil, hdr_err
+		position += header.header_size
+
+		// Reset per-frame decoding state if already allocated.
+		if frame_state != nil {
+			frame_state.huffman_table.valid = false
+			frame_state.literal_length_table.valid = false
+			frame_state.offset_table.valid = false
+			frame_state.match_length_table.valid = false
+			frame_state.repeat_offsets = [3]u32{1, 4, 8}
+		}
+
+		// Reserve bounded initial capacity when content size is known.
+		if header.has_content_size && header.expected_content_size > 0 {
+			reserve_size := header.expected_content_size
+			if reserve_size > 1024 * 1024 do reserve_size = 1024 * 1024
+			_ = compress.writer_reserve(&writer, int(reserve_size), location)
+		}
+
+		frame_start := writer.length
+
+		for {
+			if position + 3 > len(input) do return nil, .Truncated_Input
+			Block_Header_Bits :: bit_field u32 {
+				last_block: bool | 1,
+				block_type: u32  | 2,
+				block_size: u32  | 21,
+				_pad:       u8   | 8,
+			}
+			bh := transmute(Block_Header_Bits)read_u24_le(input, position)
+			position += 3
+
+			last_block := bh.last_block
+			block_type := bh.block_type
+			block_size := int(bh.block_size)
+
+			if block_type == 3 do return nil, .Invalid_Data
+
+			if block_type == 0 {
+				// Raw block.
+				if block_size > header.block_maximum_size do return nil, .Invalid_Data
+				if block_size > len(input) - position do return nil, .Truncated_Input
+				if !compress.writer_push_bytes(&writer, input[position : position + block_size], location) {
+					return nil, .Out_Of_Memory
+				}
+				position += block_size
+			} else if block_type == 1 {
+				// RLE block.
+				if block_size > header.block_maximum_size do return nil, .Invalid_Data
+				if position >= len(input) do return nil, .Truncated_Input
+				repeat_byte := input[position]
+				position += 1
+				if !compress.writer_reserve(&writer, block_size, location) do return nil, .Out_Of_Memory
+				start := writer.length
+				for index in 0 ..< block_size {
+					writer.data[start + index] = repeat_byte
+				}
+				writer.length += block_size
+			} else {
+				// Compressed block.
+				if block_size > header.block_maximum_size do return nil, .Invalid_Data
+				if block_size > len(input) - position do return nil, .Truncated_Input
+				if frame_state == nil {
+					state_ptr, state_err := memory.new(Decoder_Frame_State, allocator, location)
+					if state_err != .None do return nil, .Out_Of_Memory
+					frame_state = state_ptr
+					frame_state.repeat_offsets = [3]u32{1, 4, 8}
+				}
+				if len(literals_buffer) < header.block_maximum_size {
+					if len(literals_buffer) > 0 do memory.free_slice(literals_buffer, allocator, location)
+					needed_lit := header.block_maximum_size
+					if needed_lit < 1024 do needed_lit = 1024
+					new_lit, lit_err := memory.allocate_bytes_non_zeroed(needed_lit, 1, allocator, location)
+					if lit_err == .Mode_Not_Implemented {
+						new_lit, lit_err = memory.allocate_bytes(needed_lit, 1, allocator, location)
+					}
+					if lit_err != .None do return nil, .Out_Of_Memory
+					literals_buffer = new_lit
+				}
+				block_err := decode_compressed_block(
+					input[position : position + block_size],
+					&header,
+					frame_state,
+					literals_buffer,
+					&writer,
+					frame_start,
+					location,
+				)
+				if block_err != .None do return nil, block_err
+				position += block_size
+			}
+
+			if last_block do break
+		}
+
+		frame_length := writer.length - frame_start
+		if header.has_content_size && u64(frame_length) != header.expected_content_size {
+			return nil, .Invalid_Data
+		}
+
+		if header.has_content_checksum {
+			if position + 4 > len(input) do return nil, .Truncated_Input
+			expected_checksum := byte_codec.unchecked_get_u32_le(input[position:])
+			position += 4
+			frame_bytes: []u8
+			if frame_length > 0 {
+				frame_bytes = writer.data[frame_start : frame_start + frame_length]
+			}
+			computed_checksum := u32(hash.xxhash64(frame_bytes, 0) & 0xFFFF_FFFF)
+			if computed_checksum != expected_checksum do return nil, .Invalid_Checksum
+		}
+	}
+
+	finished, finish_ok := compress.writer_finish(&writer, location)
+	if !finish_ok do return nil, .Out_Of_Memory
+	return finished, .None
+}
+
+// ============================================================================
+// FSE Encoding Table (Exact Inverse of Predefined Decode Tables)
+// ============================================================================
+
+@(private)
+Fse_Symbol_Transform :: struct {
+	delta_num_bits: i32,
+	state_offset:   u16,
+	count:          u16,
+}
+
+@(private)
+Fse_Encode_Table :: struct {
+	accuracy_log: u32,
+	table_size:   u32,
+	transforms:   [64]Fse_Symbol_Transform,
+	state_table:  [64]u16,
+}
+
+@(private)
+fse_build_encode_table :: proc "contextless" (
+	encode_table: ^Fse_Encode_Table,
+	counts:       []i16,
+	accuracy_log: u32,
+) {
+	table_size := u32(1) << accuracy_log
+	encode_table.accuracy_log = accuracy_log
+	encode_table.table_size = table_size
+
+	high_threshold := int(table_size) - 1
+	table_symbols: [64]u8
+	symbol_positions: [64]u16
+
+	offset: u16 = 0
+	for symbol in 0 ..< len(counts) {
+		count := counts[symbol]
+		effective_count: u32 = 0
+		if count == -1 {
+			table_symbols[high_threshold] = u8(symbol)
+			high_threshold -= 1
+			effective_count = 1
+		} else if count > 0 {
+			effective_count = u32(count)
+		}
+
+		if effective_count > 0 {
+			max_bits_out: u32
+			if effective_count == 1 {
+				max_bits_out = accuracy_log
+			} else {
+				max_bits_out = accuracy_log - highest_bit_u32(effective_count - 1)
+			}
+			min_state_plus := effective_count << max_bits_out
+			encode_table.transforms[symbol] = Fse_Symbol_Transform{
+				delta_num_bits = i32((max_bits_out << 16) - min_state_plus),
+				state_offset   = offset,
+				count          = u16(effective_count),
+			}
+			symbol_positions[symbol] = offset
+			offset += u16(effective_count)
+		}
+	}
+
+	step := int((table_size >> 1) + (table_size >> 3) + 3)
+	mask := int(table_size) - 1
+	position := 0
+	for symbol in 0 ..< len(counts) {
+		count := counts[symbol]
+		if count <= 0 do continue
+		for _ in 0 ..< int(count) {
+			table_symbols[position] = u8(symbol)
+			position = (position + step) & mask
+			for position > high_threshold {
+				position = (position + step) & mask
+			}
+		}
+	}
+
+	// Map each decoder state index into the per-symbol state list in exact decode order.
+	for state in 0 ..< int(table_size) {
+		symbol := table_symbols[state]
+		slot := symbol_positions[symbol]
+		encode_table.state_table[slot] = u16(state)
+		symbol_positions[symbol] = slot + 1
+	}
+}
+
+@(private)
+fse_encode_init_state :: proc "contextless" (table: ^Fse_Encode_Table, symbol: u8) -> u32 {
+	transform := table.transforms[symbol]
+	return u32(table.state_table[transform.state_offset])
+}
+
+@(private)
+fse_encode_symbol :: proc(
+	table:  ^Fse_Encode_Table,
+	state:  ^u32,
+	symbol: u8,
+	writer: ^Forward_Bit_Writer,
+) -> bool {
+	transform := table.transforms[symbol]
+	state_value := state^ + table.table_size
+	num_bits_out := u32((i32(state_value) + transform.delta_num_bits) >> 16)
+	if !forward_writer_write_bits(writer, state_value, num_bits_out) do return false
+	next_state := state_value >> num_bits_out
+	index := u32(transform.state_offset) + (next_state - u32(transform.count))
+	state^ = u32(table.state_table[index])
+	return true
+}
+
+// ============================================================================
+// Encoder Match Finder and Block Compression
+// ============================================================================
+
+@(private)
+ENCODER_HASH_LOG :: u32(14)
+@(private)
+ENCODER_HASH_SIZE :: 1 << ENCODER_HASH_LOG
+@(private)
+ENCODER_CHAIN_SIZE :: 65536
+@(private)
+ENCODER_CHAIN_MASK :: ENCODER_CHAIN_SIZE - 1
+@(private)
+ENCODER_MAXIMUM_DISTANCE :: 65535
+
+@(private)
+Encoded_Sequence :: struct {
+	literal_length: u32,
+	match_length:   u32,
+	offset_value:   u32,
+}
+
+@(private)
+Encoder_Tables :: struct {
+	head:                 [ENCODER_HASH_SIZE]i32,
+	chain:                [ENCODER_CHAIN_SIZE]i32,
+	literal_length_table: Fse_Encode_Table,
+	match_length_table:   Fse_Encode_Table,
+	offset_table:         Fse_Encode_Table,
+}
+
+@(private)
+encoder_hash_four :: proc "contextless" (value: u32) -> int {
+	return int((value * u32(2654435761)) >> (32 - ENCODER_HASH_LOG))
+}
+
+@(private)
+literal_length_to_code :: proc "contextless" (length: u32) -> (code: u8, extra: u32, extra_bits: u32) {
+	if length < 16 do return u8(length), 0, 0
+	for index := 35; index >= 16; index -= 1 {
+		base := LITERAL_LENGTH_BASE[index]
+		if length >= base {
+			return u8(index), length - base, u32(LITERAL_LENGTH_EXTRA_BITS[index])
+		}
+	}
+	return 0, 0, 0
+}
+
+@(private)
+match_length_to_code :: proc "contextless" (length: u32) -> (code: u8, extra: u32, extra_bits: u32) {
+	if length < 35 do return u8(length - 3), 0, 0
+	for index := 52; index >= 32; index -= 1 {
+		base := MATCH_LENGTH_BASE[index]
+		if length >= base {
+			return u8(index), length - base, u32(MATCH_LENGTH_EXTRA_BITS[index])
+		}
+	}
+	return 0, 0, 0
+}
+
+@(private)
+offset_value_to_code :: proc "contextless" (offset_value: u32) -> (code: u8, extra: u32, extra_bits: u32) {
+	code_val := highest_bit_u32(offset_value)
+	return u8(code_val), offset_value - (u32(1) << code_val), code_val
+}
+
+@(private)
+is_all_same_byte :: proc "contextless" (data: []u8) -> bool {
+	if len(data) == 0 do return false
+	first := data[0]
+	for index in 1 ..< len(data) {
+		if data[index] != first do return false
+	}
+	return true
+}
+
+@(private)
+write_literals_header :: proc(
+	writer:     ^compress.Byte_Writer,
+	is_rle:     bool,
+	byte_count: int,
+	location:   Source_Place,
+) -> bool {
+	type_bits: u32 = 0
+	if is_rle do type_bits = 1
+	if byte_count < 32 {
+		header := u8(type_bits | (u32(byte_count) << 3))
+		return compress.writer_push_byte(writer, header, location)
+	}
+	if byte_count < 4096 {
+		header := type_bits | (1 << 2) | (u32(byte_count) << 4)
+		return push_u16_le(writer, u16(header), location)
+	}
+	header := type_bits | (3 << 2) | (u32(byte_count) << 4)
+	return push_u24_le(writer, header, location)
+}
+
+@(private)
+write_sequence_count :: proc(writer: ^compress.Byte_Writer, count: int, location: Source_Place) -> bool {
+	if count < 128 {
+		return compress.writer_push_byte(writer, u8(count), location)
+	}
+	if count < 0x7F00 {
+		first := u8((count >> 8) + 128)
+		second := u8(count & 0xFF)
+		bytes := [2]u8{first, second}
+		return compress.writer_push_bytes(writer, bytes[:], location)
+	}
+	adjusted := count - 0x7F00
+	bytes := [3]u8{255, u8(adjusted & 0xFF), u8((adjusted >> 8) & 0xFF)}
+	return compress.writer_push_bytes(writer, bytes[:], location)
+}
+
+@(private)
+compress_single_block :: proc(
+	full_input:     []u8,
+	block_start:    int,
+	block_end:      int,
+	search_depth:   int,
+	tables:         ^Encoder_Tables,
+	repeat_offsets: ^[3]u32,
+	block_writer:   ^compress.Byte_Writer,
+	literals_buf:   ^compress.Byte_Writer,
+	sequences_buf:  []Encoded_Sequence,
+	location:       Source_Place,
+) -> (sequence_count: int, ok: bool) {
+	block_writer.length = 0
+	literals_buf.length = 0
+
+	anchor := block_start
+	cursor := block_start
+	match_limit := block_end
+	search_limit := block_end - 4
+	seq_count := 0
+
+	for cursor <= search_limit {
+		word := byte_codec.unchecked_get_u32_le(full_input[cursor:])
+		bucket := encoder_hash_four(word)
+		candidate := int(tables.head[bucket])
+		tables.chain[cursor & ENCODER_CHAIN_MASK] = tables.head[bucket]
+		tables.head[bucket] = i32(cursor)
+
+		best_length := 0
+		best_offset := 0
+
+		steps := 0
+		for candidate >= 0 && steps < search_depth {
+			distance := cursor - candidate
+			if distance <= 0 || distance > ENCODER_MAXIMUM_DISTANCE do break
+			if byte_codec.unchecked_get_u32_le(full_input[candidate:]) == word {
+				length := 4
+				for cursor + length + 8 <= match_limit {
+					a := intrinsics.unaligned_load((^u64)(&full_input[candidate + length]))
+					b := intrinsics.unaligned_load((^u64)(&full_input[cursor + length]))
+					diff := a ~ b
+					if diff != 0 {
+						length += int(intrinsics.count_trailing_zeros(diff) >> 3)
+						break
+					}
+					length += 8
+				}
+				for cursor + length < match_limit && full_input[candidate + length] == full_input[cursor + length] {
+					length += 1
+				}
+				if length > best_length {
+					best_length = length
+					best_offset = distance
+					if length >= 128 do break
+				}
+			}
+			next_candidate := int(tables.chain[candidate & ENCODER_CHAIN_MASK])
+			if next_candidate >= candidate do break
+			candidate = next_candidate
+			steps += 1
+		}
+
+		if best_length >= 4 {
+			if seq_count >= len(sequences_buf) do return 0, false
+			literal_length := cursor - anchor
+			if literal_length > 0 {
+				if !compress.writer_push_bytes(literals_buf, full_input[anchor:cursor], location) do return 0, false
+			}
+
+			// Encode offset with repeat-offset check (RFC 8878 Section 3.1.1.5).
+			offset_u32 := u32(best_offset)
+			offset_value: u32
+			if literal_length > 0 {
+				if offset_u32 == repeat_offsets[0] {
+					offset_value = 1
+				} else if offset_u32 == repeat_offsets[1] {
+					offset_value = 2
+					repeat_offsets[1] = repeat_offsets[0]
+					repeat_offsets[0] = offset_u32
+				} else if offset_u32 == repeat_offsets[2] {
+					offset_value = 3
+					repeat_offsets[2] = repeat_offsets[1]
+					repeat_offsets[1] = repeat_offsets[0]
+					repeat_offsets[0] = offset_u32
+				} else {
+					offset_value = offset_u32 + 3
+					repeat_offsets[2] = repeat_offsets[1]
+					repeat_offsets[1] = repeat_offsets[0]
+					repeat_offsets[0] = offset_u32
+				}
+			} else {
+				if offset_u32 == repeat_offsets[1] {
+					offset_value = 1
+					repeat_offsets[1] = repeat_offsets[0]
+					repeat_offsets[0] = offset_u32
+				} else if offset_u32 == repeat_offsets[2] {
+					offset_value = 2
+					repeat_offsets[2] = repeat_offsets[1]
+					repeat_offsets[1] = repeat_offsets[0]
+					repeat_offsets[0] = offset_u32
+				} else if repeat_offsets[0] > 1 && offset_u32 == repeat_offsets[0] - 1 {
+					offset_value = 3
+					repeat_offsets[2] = repeat_offsets[1]
+					repeat_offsets[1] = repeat_offsets[0]
+					repeat_offsets[0] = offset_u32
+				} else {
+					offset_value = offset_u32 + 3
+					repeat_offsets[2] = repeat_offsets[1]
+					repeat_offsets[1] = repeat_offsets[0]
+					repeat_offsets[0] = offset_u32
+				}
+			}
+
+			sequences_buf[seq_count] = Encoded_Sequence{
+				literal_length = u32(literal_length),
+				match_length   = u32(best_length),
+				offset_value   = offset_value,
+			}
+			seq_count += 1
+
+			// Insert intermediate match positions into hash chain for better future matches.
+			match_end := cursor + best_length
+			insert_pos := cursor + 1
+			insert_limit := match_end
+			if insert_limit > search_limit + 1 do insert_limit = search_limit + 1
+			for insert_pos < insert_limit {
+				insert_word := byte_codec.unchecked_get_u32_le(full_input[insert_pos:])
+				insert_bucket := encoder_hash_four(insert_word)
+				tables.chain[insert_pos & ENCODER_CHAIN_MASK] = tables.head[insert_bucket]
+				tables.head[insert_bucket] = i32(insert_pos)
+				insert_pos += 1
+			}
+
+			cursor = match_end
+			anchor = cursor
+		} else {
+			cursor += 1
+		}
+	}
+
+	if seq_count == 0 do return 0, true
+
+	// Append trailing literals.
+	if anchor < block_end {
+		if !compress.writer_push_bytes(literals_buf, full_input[anchor:block_end], location) do return 0, false
+	}
+
+	// Write Literals Section (RLE if all identical and >= 4 bytes, else Raw).
+	literals_slice := compress.writer_slice(literals_buf)
+	if len(literals_slice) >= 4 && is_all_same_byte(literals_slice) {
+		if !write_literals_header(block_writer, true, len(literals_slice), location) do return 0, false
+		if !compress.writer_push_byte(block_writer, literals_slice[0], location) do return 0, false
+	} else {
+		if !write_literals_header(block_writer, false, len(literals_slice), location) do return 0, false
+		if !compress.writer_push_bytes(block_writer, literals_slice, location) do return 0, false
+	}
+
+	// Write Sequences Section with Predefined FSE modes (0x00).
+	if !write_sequence_count(block_writer, seq_count, location) do return 0, false
+	if !compress.writer_push_byte(block_writer, 0x00, location) do return 0, false
+
+	bit_writer := Forward_Bit_Writer{output = block_writer, location = location}
+
+	// Encode sequences in reverse order (last sequence down to first).
+	last_seq := sequences_buf[seq_count - 1]
+	last_ll_code, last_ll_extra, last_ll_bits := literal_length_to_code(last_seq.literal_length)
+	last_ml_code, last_ml_extra, last_ml_bits := match_length_to_code(last_seq.match_length)
+	last_of_code, last_of_extra, last_of_bits := offset_value_to_code(last_seq.offset_value)
+
+	ll_state := fse_encode_init_state(&tables.literal_length_table, last_ll_code)
+	ml_state := fse_encode_init_state(&tables.match_length_table, last_ml_code)
+	of_state := fse_encode_init_state(&tables.offset_table, last_of_code)
+
+	if !forward_writer_write_bits(&bit_writer, last_ll_extra, last_ll_bits) do return 0, false
+	if !forward_writer_write_bits(&bit_writer, last_ml_extra, last_ml_bits) do return 0, false
+	if !forward_writer_write_bits(&bit_writer, last_of_extra, last_of_bits) do return 0, false
+
+	for index := seq_count - 2; index >= 0; index -= 1 {
+		seq := sequences_buf[index]
+		ll_code, ll_extra, ll_bits := literal_length_to_code(seq.literal_length)
+		ml_code, ml_extra, ml_bits := match_length_to_code(seq.match_length)
+		of_code, of_extra, of_bits := offset_value_to_code(seq.offset_value)
+
+		// Update FSE states in reverse of decode update order: OF, ML, LL.
+		if !fse_encode_symbol(&tables.offset_table, &of_state, of_code, &bit_writer) do return 0, false
+		if !fse_encode_symbol(&tables.match_length_table, &ml_state, ml_code, &bit_writer) do return 0, false
+		if !fse_encode_symbol(&tables.literal_length_table, &ll_state, ll_code, &bit_writer) do return 0, false
+
+		// Write extra bits in reverse of decode read order: LL, ML, OF.
+		if !forward_writer_write_bits(&bit_writer, ll_extra, ll_bits) do return 0, false
+		if !forward_writer_write_bits(&bit_writer, ml_extra, ml_bits) do return 0, false
+		if !forward_writer_write_bits(&bit_writer, of_extra, of_bits) do return 0, false
+	}
+
+	// Flush initial states in reverse of decode init order: ML, OF, LL.
+	if !forward_writer_write_bits(&bit_writer, ml_state, tables.match_length_table.accuracy_log) do return 0, false
+	if !forward_writer_write_bits(&bit_writer, of_state, tables.offset_table.accuracy_log) do return 0, false
+	if !forward_writer_write_bits(&bit_writer, ll_state, tables.literal_length_table.accuracy_log) do return 0, false
+	if !forward_writer_finish_with_sentinel(&bit_writer) do return 0, false
+
+	return seq_count, true
+}
+
+// Compresses `input` into a standard RFC 8878 Zstandard frame using the
+// specified compression `level` (0 = store/RLE only, 1..9 = LZ77 + FSE).
+compress_level :: proc(
+	input:     []u8,
+	level:     int,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (output: []u8, err: Zstd_Error) {
+	if allocator.procedure == nil do return nil, .Invalid_Argument
+
+	search_depth := 0
+	if level <= 0 {
+		search_depth = 0
+	} else if level == 1 {
+		search_depth = 4
+	} else if level == 2 {
+		search_depth = 8
+	} else if level == 3 {
+		search_depth = 16
+	} else if level <= 5 {
+		search_depth = 32
+	} else if level <= 7 {
+		search_depth = 64
+	} else {
+		search_depth = 128
+	}
+
+	writer := compress.writer_make(len(input) + 64, allocator, location)
+	defer compress.writer_destroy(&writer, location)
+
+	// Emit Zstandard Frame Header with Single_Segment_Flag = 1 and Content_Checksum_Flag = 1.
+	if !push_u32_le(&writer, FRAME_MAGIC, location) do return nil, .Out_Of_Memory
+
+	input_size := u64(len(input))
+	fcs_flag: u8 = 0
+	if input_size < 256 {
+		fcs_flag = 0
+	} else if input_size < 65792 {
+		fcs_flag = 1
+	} else if input_size <= u64(0xFFFF_FFFF) {
+		fcs_flag = 2
+	} else {
+		fcs_flag = 3
+	}
+
+	descriptor := (fcs_flag << 6) | 0x20 | 0x04
+	if !compress.writer_push_byte(&writer, descriptor, location) do return nil, .Out_Of_Memory
+
+	switch fcs_flag {
+	case 0:
+		if !compress.writer_push_byte(&writer, u8(input_size), location) do return nil, .Out_Of_Memory
+	case 1:
+		if !push_u16_le(&writer, u16(input_size - 256), location) do return nil, .Out_Of_Memory
+	case 2:
+		if !push_u32_le(&writer, u32(input_size), location) do return nil, .Out_Of_Memory
+	case 3:
+		if !push_u64_le(&writer, input_size, location) do return nil, .Out_Of_Memory
+	}
+
+	// Empty input: emit a single empty Raw block and checksum.
+	if len(input) == 0 {
+		if !push_u24_le(&writer, 1, location) do return nil, .Out_Of_Memory
+		checksum := u32(hash.xxhash64(input, 0) & 0xFFFF_FFFF)
+		if !push_u32_le(&writer, checksum, location) do return nil, .Out_Of_Memory
+		finished, ok := compress.writer_finish(&writer, location)
+		if !ok do return nil, .Out_Of_Memory
+		return finished, .None
+	}
+
+	tables: ^Encoder_Tables
+	sequences_buf: []Encoded_Sequence
+	block_writer := compress.writer_make(0, allocator, location)
+	defer compress.writer_destroy(&block_writer, location)
+	literals_buf := compress.writer_make(0, allocator, location)
+	defer compress.writer_destroy(&literals_buf, location)
+
+	if search_depth > 0 {
+		t_ptr, t_err := memory.new(Encoder_Tables, allocator, location)
+		if t_err != .None do return nil, .Out_Of_Memory
+		tables = t_ptr
+
+		for index in 0 ..< ENCODER_HASH_SIZE {
+			tables.head[index] = -1
+		}
+		for index in 0 ..< ENCODER_CHAIN_SIZE {
+			tables.chain[index] = -1
+		}
+
+		predef_ll := PREDEFINED_LITERAL_LENGTH_COUNTS
+		predef_ml := PREDEFINED_MATCH_LENGTH_COUNTS
+		predef_of := PREDEFINED_OFFSET_COUNTS
+		fse_build_encode_table(&tables.literal_length_table, predef_ll[:], 6)
+		fse_build_encode_table(&tables.match_length_table, predef_ml[:], 6)
+		fse_build_encode_table(&tables.offset_table, predef_of[:], 5)
+
+		max_block_len := len(input)
+		if max_block_len > MAXIMUM_BLOCK_SIZE do max_block_len = MAXIMUM_BLOCK_SIZE
+		max_sequences := (max_block_len / 4) + 16
+		seq_slice, seq_err := memory.make_slice(Encoded_Sequence, max_sequences, allocator, location)
+		if seq_err != .None {
+			memory.free_ptr(tables, allocator, location)
+			return nil, .Out_Of_Memory
+		}
+		sequences_buf = seq_slice
+	}
+	defer {
+		if tables != nil do memory.free_ptr(tables, allocator, location)
+		if len(sequences_buf) > 0 do memory.free_slice(sequences_buf, allocator, location)
+	}
+
+	repeat_offsets := [3]u32{1, 4, 8}
+	block_start := 0
+
+	for block_start < len(input) {
+		block_end := block_start + MAXIMUM_BLOCK_SIZE
+		if block_end > len(input) do block_end = len(input)
+		block_length := block_end - block_start
+		last_block_bit: u32 = 0
+		if block_end == len(input) do last_block_bit = 1
+
+		block_slice := input[block_start:block_end]
+
+		if is_all_same_byte(block_slice) && block_length >= 2 {
+			// Emit RLE block (type = 1).
+			block_header := last_block_bit | (1 << 1) | (u32(block_length) << 3)
+			if !push_u24_le(&writer, block_header, location) do return nil, .Out_Of_Memory
+			if !compress.writer_push_byte(&writer, block_slice[0], location) do return nil, .Out_Of_Memory
+		} else {
+			emitted_compressed := false
+			if search_depth > 0 && block_length >= 16 {
+				saved_repeat := repeat_offsets
+				seq_count, comp_ok := compress_single_block(
+					input,
+					block_start,
+					block_end,
+					search_depth,
+					tables,
+					&repeat_offsets,
+					&block_writer,
+					&literals_buf,
+					sequences_buf,
+					location,
+				)
+				if comp_ok && seq_count > 0 && block_writer.length < block_length {
+					block_header := last_block_bit | (2 << 1) | (u32(block_writer.length) << 3)
+					if !push_u24_le(&writer, block_header, location) do return nil, .Out_Of_Memory
+					if !compress.writer_push_bytes(&writer, compress.writer_slice(&block_writer), location) {
+						return nil, .Out_Of_Memory
+					}
+					emitted_compressed = true
+				} else {
+					repeat_offsets = saved_repeat
+				}
+			}
+
+			if !emitted_compressed {
+				// Emit Raw block (type = 0).
+				block_header := last_block_bit | (u32(block_length) << 3)
+				if !push_u24_le(&writer, block_header, location) do return nil, .Out_Of_Memory
+				if !compress.writer_push_bytes(&writer, block_slice, location) do return nil, .Out_Of_Memory
+			}
+		}
+
+		block_start = block_end
+	}
+
+	checksum := u32(hash.xxhash64(input, 0) & 0xFFFF_FFFF)
+	if !push_u32_le(&writer, checksum, location) do return nil, .Out_Of_Memory
+
+	finished, finish_ok := compress.writer_finish(&writer, location)
+	if !finish_ok do return nil, .Out_Of_Memory
+	return finished, .None
+}
+
+// Compresses `input` into a standard RFC 8878 Zstandard frame using the default level.
+compress :: proc(
+	input:     []u8,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (output: []u8, err: Zstd_Error) {
+	return compress_level(input, DEFAULT_LEVEL, allocator, location)
+}

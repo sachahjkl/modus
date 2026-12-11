@@ -1,0 +1,331 @@
+#module qoi
+
+// Pure-Formula QOI (Quite OK Image) RGBA8 encoder and decoder (`encode`,
+// `decode`, `decode_header`) with zero OS imports and strict bounds checks
+// against truncated or hostile inputs.
+//
+// ```formula
+// #module example
+//
+// #import "std:media/image"
+// #import "std:media/image/qoi"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	backing: [65536]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	source, err_m := image.image_make(4, 4, alloc)
+// 	assert(err_m == .None)
+// 	assert(image.image_pixel_set(&source, 0, 0, 200, 100, 50, 255))
+// 	encoded, err_e := qoi.encode(source, allocator = alloc)
+// 	assert(err_e == .None)
+// 	decoded, err_d := qoi.decode(encoded, alloc)
+// 	assert(err_d == .None && memory.bytes_equal(decoded.pixels, source.pixels))
+// 	return 0
+// }
+// ```
+
+byte_codec :: #import "std:bytes"
+#import "std:media/image"
+#import "std:memory"
+
+@(private)
+QOI_HEADER_SIZE :: 14
+@(private)
+QOI_END_MARKER_SIZE :: 8
+@(private)
+QOI_OP_RGB :: u8(0xFE)
+@(private)
+QOI_OP_RGBA :: u8(0xFF)
+@(private)
+QOI_OP_MASK :: u8(0xC0)
+@(private)
+QOI_OP_INDEX :: u8(0x00)
+@(private)
+QOI_OP_DIFF :: u8(0x40)
+@(private)
+QOI_OP_LUMA :: u8(0x80)
+@(private)
+QOI_OP_RUN :: u8(0xC0)
+
+@(private)
+qoi_pixel_hash :: proc "contextless" (red: u8, green: u8, blue: u8, alpha: u8) -> int {
+	return int((u32(red) * 3 + u32(green) * 5 + u32(blue) * 7 + u32(alpha) * 11) & 63)
+}
+
+// Parses and validates the 14-byte header of a QOI byte stream without decoding pixels.
+decode_header :: proc "contextless" (data: []u8) -> (header: image.Image_Header, error: image.Image_Error) {
+	if len(data) < QOI_HEADER_SIZE + QOI_END_MARKER_SIZE {
+		if len(data) >= 4 && (data[0] != 'q' || data[1] != 'o' || data[2] != 'i' || data[3] != 'f') {
+			return image.Image_Header{}, .Invalid_Signature
+		}
+		return image.Image_Header{}, .Truncated_Input
+	}
+	if data[0] != 'q' || data[1] != 'o' || data[2] != 'i' || data[3] != 'f' {
+		return image.Image_Header{}, .Invalid_Signature
+	}
+	raw_width := byte_codec.unchecked_get_u32_be(data[4:])
+	raw_height := byte_codec.unchecked_get_u32_be(data[8:])
+	if raw_width == 0 || raw_height == 0 || raw_width > u32(image.MAX_IMAGE_DIMENSION) || raw_height > u32(image.MAX_IMAGE_DIMENSION) {
+		return image.Image_Header{}, .Invalid_Dimensions
+	}
+	width := int(raw_width)
+	height := int(raw_height)
+	if _, valid := image.image_byte_size(width, height); !valid {
+		return image.Image_Header{}, .Invalid_Dimensions
+	}
+	channels := data[12]
+	colorspace := data[13]
+	if channels != 3 && channels != 4 {
+		return image.Image_Header{}, .Invalid_Header
+	}
+	if colorspace != 0 && colorspace != 1 {
+		return image.Image_Header{}, .Invalid_Header
+	}
+	return image.Image_Header{
+		width     = width,
+		height    = height,
+		channels  = channels,
+		bit_depth = 8,
+	}, .None
+}
+
+// Encodes an RGBA8 `image.Image` into a spec-compliant QOI byte stream using `allocator`.
+// `channels` can be 3 (opaque alpha) or 4 (RGBA); `colorspace` can be 0 (sRGB) or 1 (linear).
+encode :: proc(
+	img:        image.Image,
+	channels:   u8 = 4,
+	colorspace: u8 = 0,
+	allocator:  Allocator = context.allocator,
+	location := #caller_location,
+) -> (encoded: []u8, error: image.Image_Error) {
+	if allocator.procedure == nil do return nil, .Invalid_Argument
+	if channels != 3 && channels != 4 do return nil, .Invalid_Argument
+	if colorspace > 1 do return nil, .Invalid_Argument
+	if _, valid_error := image.image_validate(img); valid_error != .None {
+		return nil, valid_error
+	}
+
+	pixel_count := img.width * img.height
+	max_size := QOI_HEADER_SIZE + pixel_count * 5 + QOI_END_MARKER_SIZE
+	output, alloc_err := memory.allocate_bytes_non_zeroed(max_size, 1, allocator, location)
+	if alloc_err == .Mode_Not_Implemented {
+		output, alloc_err = memory.allocate_bytes(max_size, 1, allocator, location)
+	}
+	if alloc_err != .None {
+		if alloc_err == .Invalid_Argument do return nil, .Invalid_Argument
+		return nil, .Out_Of_Memory
+	}
+
+	// 14-byte QOI header.
+	output[0] = 'q'
+	output[1] = 'o'
+	output[2] = 'i'
+	output[3] = 'f'
+	byte_codec.unchecked_put_u32_be(output[4:], u32(img.width))
+	byte_codec.unchecked_put_u32_be(output[8:], u32(img.height))
+	output[12] = channels
+	output[13] = colorspace
+	write_position := QOI_HEADER_SIZE
+
+	index_table: [64][4]u8
+	previous_red := u8(0)
+	previous_green := u8(0)
+	previous_blue := u8(0)
+	previous_alpha := u8(255)
+	run_length := 0
+
+	for pixel_index in 0 ..< pixel_count {
+		pixel_offset := pixel_index * 4
+		red := img.pixels[pixel_offset]
+		green := img.pixels[pixel_offset + 1]
+		blue := img.pixels[pixel_offset + 2]
+		alpha := u8(255)
+		if channels == 4 do alpha = img.pixels[pixel_offset + 3]
+
+		if red == previous_red && green == previous_green && blue == previous_blue && alpha == previous_alpha {
+			run_length += 1
+			if run_length == 62 || pixel_index == pixel_count - 1 {
+				output[write_position] = QOI_OP_RUN | u8(run_length - 1)
+				write_position += 1
+				run_length = 0
+			}
+		} else {
+			if run_length > 0 {
+				output[write_position] = QOI_OP_RUN | u8(run_length - 1)
+				write_position += 1
+				run_length = 0
+			}
+
+			slot := qoi_pixel_hash(red, green, blue, alpha)
+			cached := index_table[slot]
+			if cached[0] == red && cached[1] == green && cached[2] == blue && cached[3] == alpha {
+				output[write_position] = QOI_OP_INDEX | u8(slot)
+				write_position += 1
+			} else {
+				index_table[slot] = [4]u8{red, green, blue, alpha}
+				if alpha == previous_alpha {
+					delta_red := int(transmute(i8)u8(red - previous_red))
+					delta_green := int(transmute(i8)u8(green - previous_green))
+					delta_blue := int(transmute(i8)u8(blue - previous_blue))
+					luma_red := int(transmute(i8)u8(u8(delta_red) - u8(delta_green)))
+					luma_blue := int(transmute(i8)u8(u8(delta_blue) - u8(delta_green)))
+
+					if delta_red >= -2 && delta_red <= 1 && delta_green >= -2 && delta_green <= 1 && delta_blue >= -2 && delta_blue <= 1 {
+						output[write_position] = QOI_OP_DIFF | u8((delta_red + 2) << 4) | u8((delta_green + 2) << 2) | u8(delta_blue + 2)
+						write_position += 1
+					} else if delta_green >= -32 && delta_green <= 31 && luma_red >= -8 && luma_red <= 7 && luma_blue >= -8 && luma_blue <= 7 {
+						output[write_position] = QOI_OP_LUMA | u8(delta_green + 32)
+						output[write_position + 1] = u8((luma_red + 8) << 4) | u8(luma_blue + 8)
+						write_position += 2
+					} else {
+						output[write_position] = QOI_OP_RGB
+						output[write_position + 1] = red
+						output[write_position + 2] = green
+						output[write_position + 3] = blue
+						write_position += 4
+					}
+				} else {
+					output[write_position] = QOI_OP_RGBA
+					output[write_position + 1] = red
+					output[write_position + 2] = green
+					output[write_position + 3] = blue
+					output[write_position + 4] = alpha
+					write_position += 5
+				}
+			}
+
+			previous_red = red
+			previous_green = green
+			previous_blue = blue
+			previous_alpha = alpha
+		}
+	}
+
+	// 8-byte QOI end marker: seven 0x00 bytes followed by 0x01.
+	for index in 0 ..< 7 {
+		output[write_position + index] = 0
+	}
+	output[write_position + 7] = 1
+	write_position += QOI_END_MARKER_SIZE
+
+	if write_position < len(output) {
+		shrunk, shrink_err := memory.resize_bytes_non_zeroed(output, write_position, 1, allocator, location)
+		if shrink_err == .None && len(shrunk) >= write_position {
+			return shrunk[:write_position], .None
+		}
+	}
+	return output[:write_position], .None
+}
+
+// Decodes a QOI byte stream into an RGBA8 `image.Image` allocated using `allocator`.
+decode :: proc(data: []u8, allocator: Allocator = context.allocator, location := #caller_location) -> (img: image.Image, error: image.Image_Error) {
+	if allocator.procedure == nil do return image.Image{}, .Invalid_Argument
+	header, header_error := decode_header(data)
+	if header_error != .None do return image.Image{}, header_error
+
+	// Validate the trailing 8-byte QOI end marker.
+	chunks_end := len(data) - QOI_END_MARKER_SIZE
+	for index in 0 ..< 7 {
+		if data[chunks_end + index] != 0 do return image.Image{}, .Invalid_Data
+	}
+	if data[chunks_end + 7] != 1 do return image.Image{}, .Invalid_Data
+
+	result, alloc_error := image.image_make(header.width, header.height, allocator, location)
+	if alloc_error != .None do return image.Image{}, alloc_error
+	keep_result := false
+	defer if !keep_result do image.image_destroy(&result, allocator, location)
+
+	index_table: [64][4]u8
+	red := u8(0)
+	green := u8(0)
+	blue := u8(0)
+	alpha := u8(255)
+	run_remaining := 0
+	cursor := QOI_HEADER_SIZE
+	pixel_count := header.width * header.height
+
+	for pixel_index in 0 ..< pixel_count {
+		if run_remaining > 0 {
+			run_remaining -= 1
+		} else {
+			if cursor >= chunks_end {
+				return image.Image{}, .Truncated_Input
+			}
+			tag := data[cursor]
+			cursor += 1
+			if tag == QOI_OP_RGB {
+				if cursor + 3 > chunks_end {
+					return image.Image{}, .Truncated_Input
+				}
+				red = data[cursor]
+				green = data[cursor + 1]
+				blue = data[cursor + 2]
+				cursor += 3
+			} else if tag == QOI_OP_RGBA {
+				if cursor + 4 > chunks_end {
+					return image.Image{}, .Truncated_Input
+				}
+				red = data[cursor]
+				green = data[cursor + 1]
+				blue = data[cursor + 2]
+				alpha = data[cursor + 3]
+				cursor += 4
+			} else if (tag & QOI_OP_MASK) == QOI_OP_INDEX {
+				cached := index_table[tag & 0x3F]
+				red = cached[0]
+				green = cached[1]
+				blue = cached[2]
+				alpha = cached[3]
+			} else if (tag & QOI_OP_MASK) == QOI_OP_DIFF {
+				Qoi_Diff_Tag :: bit_field u8 {
+					db: u8 | 2,
+					dg: u8 | 2,
+					dr: u8 | 2,
+					op: u8 | 2,
+				}
+				diff := transmute(Qoi_Diff_Tag)tag
+				red = u8(int(red) + int(diff.dr) - 2)
+				green = u8(int(green) + int(diff.dg) - 2)
+				blue = u8(int(blue) + int(diff.db) - 2)
+			} else if (tag & QOI_OP_MASK) == QOI_OP_LUMA {
+				if cursor >= chunks_end {
+					return image.Image{}, .Truncated_Input
+				}
+				Qoi_Luma_Second :: bit_field u8 {
+					db_dg: u8 | 4,
+					dr_dg: u8 | 4,
+				}
+				luma := transmute(Qoi_Luma_Second)data[cursor]
+				cursor += 1
+				delta_green := int(tag & 0x3F) - 32
+				red = u8(int(red) + delta_green - 8 + int(luma.dr_dg))
+				green = u8(int(green) + delta_green)
+				blue = u8(int(blue) + delta_green - 8 + int(luma.db_dg))
+			} else {
+				run_remaining = int(tag & 0x3F)
+			}
+
+			slot := qoi_pixel_hash(red, green, blue, alpha)
+			index_table[slot] = [4]u8{red, green, blue, alpha}
+		}
+
+		pixel_offset := pixel_index * 4
+		result.pixels[pixel_offset] = red
+		result.pixels[pixel_offset + 1] = green
+		result.pixels[pixel_offset + 2] = blue
+		if header.channels == 3 {
+			result.pixels[pixel_offset + 3] = 255
+		} else {
+			result.pixels[pixel_offset + 3] = alpha
+		}
+	}
+
+	// Reject leftover run pixels or trailing undecoded bytes before the end marker.
+	if run_remaining != 0 || cursor != chunks_end {
+		return image.Image{}, .Invalid_Data
+	}
+	keep_result = true
+	return result, .None
+}

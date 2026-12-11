@@ -1,0 +1,87 @@
+#module failure
+
+// The handler of a failed check of a program of Linux or Windows (src/md/features/context.md, "The handler of the
+// system"). The loader adds this module to each program of these systems, and the walk of reachability keeps `report`
+// only where something can call it. A program's own `#context_default assertion_failed` replaces it.
+//
+// `report` writes the place, the message and the procedure of the check to the standard error
+// (src/md/features/diagnostics.md, "A failed check of a program"), then the check traps. It is safe in any state of the
+// program: it reads no context, allocates nothing and makes no check (`#no_bounds_check`, and the divisors are literals),
+// so a fault in it does not call it again.
+
+#context_default assertion_failed = report
+
+// The bytes that `report` writes with one call of the system: the texts of two threads that fail at once do not mix
+// when each fits.
+TEXT_CAPACITY :: 1024
+
+// Writes the failure `message` at `place` to the standard error:
+//
+// ```
+// failures.fm:34:16: error: index 5 is out of the bounds 0..<1
+//     note: the program stopped in the procedure `check`.
+// ```
+//
+// A program's own handler can call it to write the same text, then do more.
+report :: proc "contextless" (message: string, place: Source_Place) #no_bounds_check {
+	text: Text = ---
+	text.used = 0
+	text_append(&text, place.file)
+	text_append(&text, ":")
+	text_append_number(&text, place.line)
+	text_append(&text, ":")
+	text_append_number(&text, place.column)
+	text_append(&text, ": error: ")
+	text_append(&text, message if len(message) > 0 else "the message is empty")
+	text_append(&text, "\n")
+	if len(place.procedure) > 0 {
+		text_append(&text, "    note: the program stopped in the procedure `")
+		text_append(&text, place.procedure)
+		text_append(&text, "`.\n")
+	}
+	write_standard_error(text.bytes[:text.used])
+}
+
+// The text of `report`, on its stack.
+@(private = "file")
+Text :: struct {
+	bytes: [TEXT_CAPACITY]u8,
+	used:  int,
+}
+
+// Appends `part`. A full text is written first, so a message longer than `TEXT_CAPACITY` is written in parts. `report`
+// calls it ten times: inlined, each call is a copy of the loop, unrolled, and the handler of a program with one check
+// took 4,384 bytes in release instead of 288.
+@(private = "file")
+text_append :: #force_no_inline proc "contextless" (text: ^Text, part: string) #no_bounds_check {
+	for index in 0 ..< len(part) {
+		if text.used == TEXT_CAPACITY {
+			write_standard_error(text.bytes[:text.used])
+			text.used = 0
+		}
+		text.bytes[text.used] = part[index]
+		text.used += 1
+	}
+}
+
+// Appends `value` in decimal. Its divisor is a literal, so the division has no check.
+@(private = "file")
+text_append_number :: #force_no_inline proc "contextless" (text: ^Text, value: i32) #no_bounds_check {
+	remaining := i64(value)
+	if remaining < 0 {
+		text_append(text, "-")
+		remaining = -remaining
+	}
+	digits: [10]u8 = ---
+	count := 0
+	for {
+		digits[count] = u8('0' + remaining % 10)
+		count += 1
+		remaining /= 10
+		if remaining == 0 do break
+	}
+	for count > 0 {
+		count -= 1
+		text_append(text, string(digits[count:count + 1]))
+	}
+}

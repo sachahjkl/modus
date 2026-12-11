@@ -232,7 +232,7 @@ unlock_hints_refuse_hostile_bytes_and_bind_to_seal_aad :: proc(t: ^testing.T) {
 	testing.expect(t, parsed_ok && parsed == valid)
 
 	// Unknown keyboard layout words are refused.
-	for bad_layout in ([?]u32{2, 99, max(u32)}) {
+	for bad_layout in ([?]u32{u32(len(settings.Keyboard_Layout)), 99, max(u32)}) {
 		bad := raw
 		byte_order.write_u32_little_endian(bad[0:], 0, bad_layout)
 		_, dec_ok := unlock_hints_decode(bad[:])

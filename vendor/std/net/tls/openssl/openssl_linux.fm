@@ -1,0 +1,410 @@
+#+build linux
+#module openssl
+
+#import "std:net/address"
+#import "std:net/socket"
+#import "std:net/tls"
+#import "std:sys/dynlib"
+#import "std:sys/posix"
+
+@(private = "file")
+SSL_VERIFY_NONE :: i32(0)
+@(private = "file")
+SSL_VERIFY_PEER :: i32(1)
+@(private = "file")
+SSL_CTRL_SET_TLSEXT_HOSTNAME :: i32(55)
+@(private = "file")
+TLSEXT_NAMETYPE_HOST_NAME :: i64(0)
+@(private = "file")
+SSL_CTRL_SET_MIN_PROTO_VERSION :: i32(123)
+@(private = "file")
+TLS1_2_VERSION :: i64(0x0303)
+@(private = "file")
+SSL_ERROR_ZERO_RETURN :: i32(6)
+
+@(private = "file")
+Fn_Tls_Client_Method :: #type proc "c" () -> rawptr
+@(private = "file")
+Fn_Ssl_Ctx_New :: #type proc "c" (method: rawptr) -> rawptr
+@(private = "file")
+Fn_Ssl_Ctx_Free :: #type proc "c" (ctx: rawptr)
+@(private = "file")
+Fn_Ssl_Ctx_Set_Default_Verify_Paths :: #type proc "c" (ctx: rawptr) -> i32
+@(private = "file")
+Fn_Ssl_Ctx_Set_Verify :: #type proc "c" (ctx: rawptr, mode: i32, cb: rawptr)
+@(private = "file")
+Fn_Ssl_Ctx_Ctrl :: #type proc "c" (ctx: rawptr, cmd: i32, larg: i64, parg: rawptr) -> i64
+@(private = "file")
+Fn_Ssl_Ctx_Set_Alpn_Protos :: #type proc "c" (ctx: rawptr, protos: [^]u8, protos_len: u32) -> i32
+@(private = "file")
+Fn_Ssl_Ctx_Get_Cert_Store :: #type proc "c" (ctx: rawptr) -> rawptr
+@(private = "file")
+Fn_Ssl_New :: #type proc "c" (ctx: rawptr) -> rawptr
+@(private = "file")
+Fn_Ssl_Free :: #type proc "c" (ssl: rawptr)
+@(private = "file")
+Fn_Ssl_Set_Fd :: #type proc "c" (ssl: rawptr, fd: i32) -> i32
+@(private = "file")
+Fn_Ssl_Ctrl :: #type proc "c" (ssl: rawptr, cmd: i32, larg: i64, parg: rawptr) -> i64
+@(private = "file")
+Fn_Ssl_Set1_Host :: #type proc "c" (ssl: rawptr, hostname: cstring) -> i32
+@(private = "file")
+Fn_Ssl_Get0_Param :: #type proc "c" (ssl: rawptr) -> rawptr
+@(private = "file")
+Fn_X509_Verify_Param_Set1_Ip_Asc :: #type proc "c" (param: rawptr, ip_asc: cstring) -> i32
+@(private = "file")
+Fn_Ssl_Connect :: #type proc "c" (ssl: rawptr) -> i32
+@(private = "file")
+Fn_Ssl_Read :: #type proc "c" (ssl: rawptr, buf: rawptr, num: i32) -> i32
+@(private = "file")
+Fn_Ssl_Write :: #type proc "c" (ssl: rawptr, buf: rawptr, num: i32) -> i32
+@(private = "file")
+Fn_Ssl_Shutdown :: #type proc "c" (ssl: rawptr) -> i32
+@(private = "file")
+Fn_Ssl_Get_Error :: #type proc "c" (ssl: rawptr, ret: i32) -> i32
+@(private = "file")
+Fn_D2i_X509 :: #type proc "c" (px: rawptr, data: ^[^]u8, length: i64) -> rawptr
+@(private = "file")
+Fn_X509_Store_Add_Cert :: #type proc "c" (store: rawptr, cert: rawptr) -> i32
+@(private = "file")
+Fn_X509_Free :: #type proc "c" (cert: rawptr)
+
+// Reusable OpenSSL client context holding one loaded `libssl` handle, resolved
+// function pointers, and one configured SSL_CTX shared across connections.
+Context :: struct {
+	lib:           dynlib.Library,
+	ssl_ctx:       rawptr,
+	verify_peer:   bool,
+	fn_ctx_free:   Fn_Ssl_Ctx_Free,
+	fn_new:        Fn_Ssl_New,
+	fn_free:       Fn_Ssl_Free,
+	fn_set_fd:     Fn_Ssl_Set_Fd,
+	fn_ctrl:       Fn_Ssl_Ctrl,
+	fn_set1_host:  Fn_Ssl_Set1_Host,
+	fn_get0_param: Fn_Ssl_Get0_Param,
+	fn_set1_ip:    Fn_X509_Verify_Param_Set1_Ip_Asc,
+	fn_connect:    Fn_Ssl_Connect,
+	fn_read:       Fn_Ssl_Read,
+	fn_write:      Fn_Ssl_Write,
+	fn_shutdown:   Fn_Ssl_Shutdown,
+	fn_get_error:  Fn_Ssl_Get_Error,
+}
+
+// Per-connection session handle stored inline inside `tls.Tls_Stream.external_storage`.
+@(private = "file")
+OpenSSL_Session :: struct {
+	lib:          dynlib.Library, // non-nil only for one-shot sessions that own ctx/lib
+	ctx:          rawptr,         // non-nil only for one-shot sessions that own ctx/lib
+	ssl:          rawptr,
+	fn_read:      Fn_Ssl_Read,
+	fn_write:     Fn_Ssl_Write,
+	fn_shutdown:  Fn_Ssl_Shutdown,
+	fn_free:      Fn_Ssl_Free,
+	fn_ctx_free:  Fn_Ssl_Ctx_Free,
+	fn_get_error: Fn_Ssl_Get_Error,
+}
+
+#assert(size_of(OpenSSL_Session) <= 32 * size_of(uintptr))
+
+@(private = "file")
+load_libssl :: proc() -> (lib: dynlib.Library, ok: bool) {
+	if l, loaded := dynlib.load_library("libssl.so.3", true); loaded do return l, true
+	if l, loaded := dynlib.load_library("libssl.so.1.1", true); loaded do return l, true
+	return nil, false
+}
+
+@(private)
+openssl_available :: proc() -> bool {
+	lib, ok := load_libssl()
+	if !ok do return false
+	_ = dynlib.unload_library(lib)
+	return true
+}
+
+@(private)
+openssl_context_init :: proc(
+	verify_peer: bool,
+	trust_store: ^tls.Trust_Store,
+	alpn:        string,
+) -> (out: Context, err: tls.Tls_Error) {
+	lib, lib_ok := load_libssl()
+	if !lib_ok do return {}, .Unsupported_Platform
+
+	p_method, ok1 := dynlib.symbol_address(lib, "TLS_client_method")
+	p_ctx_new, ok2 := dynlib.symbol_address(lib, "SSL_CTX_new")
+	p_ctx_free, ok3 := dynlib.symbol_address(lib, "SSL_CTX_free")
+	p_def_paths, ok4 := dynlib.symbol_address(lib, "SSL_CTX_set_default_verify_paths")
+	p_set_verify, ok5 := dynlib.symbol_address(lib, "SSL_CTX_set_verify")
+	p_ctx_ctrl, ok6 := dynlib.symbol_address(lib, "SSL_CTX_ctrl")
+	p_new, ok7 := dynlib.symbol_address(lib, "SSL_new")
+	p_free, ok8 := dynlib.symbol_address(lib, "SSL_free")
+	p_set_fd, ok9 := dynlib.symbol_address(lib, "SSL_set_fd")
+	p_ctrl, ok10 := dynlib.symbol_address(lib, "SSL_ctrl")
+	p_connect, ok11 := dynlib.symbol_address(lib, "SSL_connect")
+	p_read, ok12 := dynlib.symbol_address(lib, "SSL_read")
+	p_write, ok13 := dynlib.symbol_address(lib, "SSL_write")
+	p_shutdown, ok14 := dynlib.symbol_address(lib, "SSL_shutdown")
+	p_get_err, ok15 := dynlib.symbol_address(lib, "SSL_get_error")
+	p_set1, ok16 := dynlib.symbol_address(lib, "SSL_set1_host")
+	p_param, ok17 := dynlib.symbol_address(lib, "SSL_get0_param")
+	p_setip, ok18 := dynlib.symbol_address(lib, "X509_VERIFY_PARAM_set1_ip_asc")
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 || !ok8 || !ok9 || !ok10 || !ok11 || !ok12 || !ok13 || !ok14 || !ok15 || !ok16 || !ok17 || !ok18 {
+		_ = dynlib.unload_library(lib)
+		return {}, .Unsupported_Platform
+	}
+
+	fn_method := transmute(Fn_Tls_Client_Method)p_method
+	fn_ctx_new := transmute(Fn_Ssl_Ctx_New)p_ctx_new
+	fn_ctx_free := transmute(Fn_Ssl_Ctx_Free)p_ctx_free
+	fn_def_paths := transmute(Fn_Ssl_Ctx_Set_Default_Verify_Paths)p_def_paths
+	fn_set_verify := transmute(Fn_Ssl_Ctx_Set_Verify)p_set_verify
+	fn_ctx_ctrl := transmute(Fn_Ssl_Ctx_Ctrl)p_ctx_ctrl
+
+	ssl_ctx := fn_ctx_new(fn_method())
+	if ssl_ctx == nil {
+		_ = dynlib.unload_library(lib)
+		return {}, .Handshake_Failure
+	}
+	_ = fn_ctx_ctrl(ssl_ctx, SSL_CTRL_SET_MIN_PROTO_VERSION, TLS1_2_VERSION, nil)
+
+	if verify_peer {
+		fn_set_verify(ssl_ctx, SSL_VERIFY_PEER, nil)
+		if trust_store != nil {
+			p_get_store, s1 := dynlib.symbol_address(lib, "SSL_CTX_get_cert_store")
+			p_d2i, s2 := dynlib.symbol_address(lib, "d2i_X509")
+			p_add, s3 := dynlib.symbol_address(lib, "X509_STORE_add_cert")
+			p_xfree, s4 := dynlib.symbol_address(lib, "X509_free")
+			if s1 && s2 && s3 && s4 {
+				fn_get_store := transmute(Fn_Ssl_Ctx_Get_Cert_Store)p_get_store
+				fn_d2i := transmute(Fn_D2i_X509)p_d2i
+				fn_add := transmute(Fn_X509_Store_Add_Cert)p_add
+				fn_xfree := transmute(Fn_X509_Free)p_xfree
+				x509_store := fn_get_store(ssl_ctx)
+				if x509_store != nil {
+					for i in 0 ..< trust_store.count {
+						der := trust_store.der_buffers[i]
+						if len(der) == 0 do continue
+						ptr := raw_data(der)
+						cert := fn_d2i(nil, &ptr, i64(len(der)))
+						if cert != nil {
+							_ = fn_add(x509_store, cert)
+							fn_xfree(cert)
+						}
+					}
+				}
+			}
+		} else {
+			if fn_def_paths(ssl_ctx) != 1 {
+				fn_ctx_free(ssl_ctx)
+				_ = dynlib.unload_library(lib)
+				return {}, .Unknown_Ca
+			}
+		}
+	} else {
+		fn_set_verify(ssl_ctx, SSL_VERIFY_NONE, nil)
+	}
+
+	if len(alpn) > 0 && len(alpn) <= 64 {
+		if p_alpn, alpn_ok := dynlib.symbol_address(lib, "SSL_CTX_set_alpn_protos"); alpn_ok {
+			wire: [65]u8
+			wire[0] = u8(len(alpn))
+			for i in 0 ..< len(alpn) do wire[1 + i] = alpn[i]
+			fn_alpn := transmute(Fn_Ssl_Ctx_Set_Alpn_Protos)p_alpn
+			_ = fn_alpn(ssl_ctx, &wire[0], u32(1 + len(alpn)))
+		}
+	}
+
+	return Context{
+		lib           = lib,
+		ssl_ctx       = ssl_ctx,
+		verify_peer   = verify_peer,
+		fn_ctx_free   = fn_ctx_free,
+		fn_new        = transmute(Fn_Ssl_New)p_new,
+		fn_free       = transmute(Fn_Ssl_Free)p_free,
+		fn_set_fd     = transmute(Fn_Ssl_Set_Fd)p_set_fd,
+		fn_ctrl       = transmute(Fn_Ssl_Ctrl)p_ctrl,
+		fn_set1_host  = transmute(Fn_Ssl_Set1_Host)p_set1,
+		fn_get0_param = transmute(Fn_Ssl_Get0_Param)p_param,
+		fn_set1_ip    = transmute(Fn_X509_Verify_Param_Set1_Ip_Asc)p_setip,
+		fn_connect    = transmute(Fn_Ssl_Connect)p_connect,
+		fn_read       = transmute(Fn_Ssl_Read)p_read,
+		fn_write      = transmute(Fn_Ssl_Write)p_write,
+		fn_shutdown   = transmute(Fn_Ssl_Shutdown)p_shutdown,
+		fn_get_error  = transmute(Fn_Ssl_Get_Error)p_get_err,
+	}, .None
+}
+
+@(private)
+openssl_context_destroy :: proc(ctx: ^Context) {
+	if ctx == nil do return
+	if ctx.ssl_ctx != nil && ctx.fn_ctx_free != nil {
+		ctx.fn_ctx_free(ctx.ssl_ctx)
+	}
+	if ctx.lib != nil {
+		_ = dynlib.unload_library(ctx.lib)
+	}
+	ctx^ = {}
+}
+
+@(private = "file")
+openssl_connect_internal :: proc(
+	ctx:             ^Context,
+	owns_ctx:        bool,
+	stream:          ^tls.Tls_Stream,
+	tcp:             socket.Tcp_Stream,
+	server_name:     string,
+	verify_hostname: bool,
+) -> tls.Tls_Error {
+	if ctx == nil || ctx.ssl_ctx == nil || stream == nil || !tcp.handle.open do return .Invalid_Argument
+	if len(server_name) >= 256 do return .Invalid_Argument
+	for index in 0 ..< len(server_name) {
+		if server_name[index] == 0 do return .Invalid_Argument
+	}
+	// OpenSSL skips hostname checks under SSL_VERIFY_NONE; reject that mismatch.
+	if verify_hostname && (!ctx.verify_peer || len(server_name) == 0) do return .Invalid_Argument
+	if (ctx.verify_peer || verify_hostname) && (ctx.fn_set1_host == nil || ctx.fn_get0_param == nil || ctx.fn_set1_ip == nil) {
+		return .Unsupported_Platform
+	}
+
+	ssl := ctx.fn_new(ctx.ssl_ctx)
+	if ssl == nil do return .Handshake_Failure
+
+	if ctx.fn_set_fd(ssl, i32(tcp.handle.raw)) != 1 {
+		ctx.fn_free(ssl)
+		return .Transport_Error
+	}
+
+	if len(server_name) > 0 {
+		host_c: [256]u8
+		for i in 0 ..< len(server_name) do host_c[i] = server_name[i]
+		host_c[len(server_name)] = 0
+		_, ip4_err := address.parse_ip4(server_name)
+		_, ip6_err := address.parse_ip6(server_name)
+		is_ip := ip4_err == .None || ip6_err == .None
+		if !is_ip {
+			_ = ctx.fn_ctrl(ssl, SSL_CTRL_SET_TLSEXT_HOSTNAME, TLSEXT_NAMETYPE_HOST_NAME, rawptr(&host_c[0]))
+		}
+		if ctx.verify_peer || verify_hostname {
+			if is_ip {
+				verify_param := ctx.fn_get0_param(ssl)
+				if verify_param == nil || ctx.fn_set1_ip(verify_param, cstring(&host_c[0])) != 1 {
+					ctx.fn_free(ssl)
+					return .Handshake_Failure
+				}
+			} else {
+				if ctx.fn_set1_host(ssl, cstring(&host_c[0])) != 1 {
+					ctx.fn_free(ssl)
+					return .Handshake_Failure
+				}
+			}
+		}
+	}
+
+	if ctx.fn_connect(ssl) != 1 {
+		ctx.fn_free(ssl)
+		return .Handshake_Failure
+	}
+
+	stream.tcp = tcp
+	stream.role = .Client
+	stream.open = true
+	stream.rx_wire_len = 0
+	stream.rx_plain_offset = 0
+	stream.rx_plain_end = 0
+	stream.rx_record_end = 0
+	stream.external_storage = {}
+	sess := (^OpenSSL_Session)(&stream.external_storage[0])
+	sess^ = OpenSSL_Session{
+		lib          = ctx.lib if owns_ctx else nil,
+		ctx          = ctx.ssl_ctx if owns_ctx else nil,
+		ssl          = ssl,
+		fn_read      = ctx.fn_read,
+		fn_write     = ctx.fn_write,
+		fn_shutdown  = ctx.fn_shutdown,
+		fn_free      = ctx.fn_free,
+		fn_ctx_free  = ctx.fn_ctx_free if owns_ctx else nil,
+		fn_get_error = ctx.fn_get_error,
+	}
+	stream.external_state = rawptr(sess)
+	stream.external_backend = backend()
+	return .None
+}
+
+@(private)
+openssl_connect_with_context :: proc(
+	ctx:             ^Context,
+	stream:          ^tls.Tls_Stream,
+	tcp:             socket.Tcp_Stream,
+	server_name:     string,
+	verify_hostname: bool,
+) -> tls.Tls_Error {
+	return openssl_connect_internal(ctx, false, stream, tcp, server_name, verify_hostname)
+}
+
+@(private)
+openssl_connect_dispatch :: proc(
+	user_data:       rawptr,
+	stream:          ^tls.Tls_Stream,
+	tcp:             socket.Tcp_Stream,
+	server_name:     string,
+	alpn:            string,
+	verify_peer:     bool,
+	verify_hostname: bool,
+	trust_store:     ^tls.Trust_Store,
+) -> tls.Tls_Error {
+	if user_data != nil {
+		return openssl_connect_internal((^Context)(user_data), false, stream, tcp, server_name, verify_hostname)
+	}
+	temp_ctx, err := openssl_context_init(verify_peer || verify_hostname, trust_store, alpn)
+	if err != .None do return err
+	conn_err := openssl_connect_internal(&temp_ctx, true, stream, tcp, server_name, verify_hostname)
+	if conn_err != .None {
+		openssl_context_destroy(&temp_ctx)
+		return conn_err
+	}
+	return .None
+}
+
+@(private)
+openssl_read :: proc "contextless" (state: rawptr, buffer: []u8) -> (bytes_read: int, err: tls.Tls_Error) {
+	sess := (^OpenSSL_Session)(state)
+	if sess == nil || sess.ssl == nil do return 0, .Closed
+	n := sess.fn_read(sess.ssl, raw_data(buffer), i32(len(buffer)))
+	if n > 0 do return int(n), .None
+	if n == 0 do return 0, .Closed
+	ssl_err := sess.fn_get_error(sess.ssl, n)
+	if ssl_err == SSL_ERROR_ZERO_RETURN do return 0, .Closed
+	return 0, .Transport_Error
+}
+
+@(private)
+openssl_write :: proc "contextless" (state: rawptr, data: []u8) -> (bytes_written: int, err: tls.Tls_Error) {
+	sess := (^OpenSSL_Session)(state)
+	if sess == nil || sess.ssl == nil do return 0, .Closed
+	written := 0
+	for written < len(data) {
+		n := sess.fn_write(sess.ssl, raw_data(data[written:]), i32(len(data) - written))
+		if n <= 0 do return written, .Transport_Error
+		written += int(n)
+	}
+	return written, .None
+}
+
+@(private)
+openssl_close :: proc "contextless" (state: rawptr) {
+	sess := (^OpenSSL_Session)(state)
+	if sess == nil do return
+	if sess.ssl != nil {
+		if sess.fn_shutdown != nil do _ = sess.fn_shutdown(sess.ssl)
+		if sess.fn_free != nil do sess.fn_free(sess.ssl)
+		sess.ssl = nil
+	}
+	if sess.ctx != nil {
+		if sess.fn_ctx_free != nil do sess.fn_ctx_free(sess.ctx)
+		sess.ctx = nil
+	}
+	if sess.lib != nil {
+		_ = posix.dlclose(posix.Symbol_Table(rawptr(sess.lib)))
+		sess.lib = nil
+	}
+}

@@ -1,0 +1,269 @@
+#module memory
+
+// A wrapper of an allocator that records each live allocation with the place of its call, and each free of a pointer
+// that it did not give (src/md/features/standard_library.md, "The place of an allocation and the tracking allocator of
+// `std:memory`"). It holds no lock: a program installs one for each thread, as the context is one for each thread.
+
+// An allocation that a tracking allocator gave and that is not freed yet.
+Tracking_Allocation :: struct {
+	memory:    rawptr,
+	size:      int,
+	alignment: int,
+	// The rank of the allocation among those of its tracker, from 0: `tracking_allocator_leaks` gives this order.
+	sequence:  u64,
+	location:  Source_Place,
+}
+
+// A free or a resize of a pointer that the tracking allocator did not give, or gave and freed before. The tracker does
+// not pass it to the backing allocator, which a second free of one pointer would corrupt.
+Tracking_Bad_Free :: struct {
+	memory:   rawptr,
+	location: Source_Place,
+}
+
+// Wraps `backing`: make one with `tracking_allocator_make`, install `tracking_allocator(&tracker)` with `push_context`,
+// then read `tracking_allocator_leaks` and `tracking_allocator_bad_frees`.
+Tracking_Allocator :: struct {
+	backing:          Allocator,
+	// The allocator of the tables of the tracker, so they never count as allocations of the program.
+	internals:        Allocator,
+	// The live allocations by pointer, with open addressing: a slot with a nil `memory` is empty. Its length is 0 or a
+	// power of two.
+	slots:            []Tracking_Allocation,
+	live_count:       int,
+	// The bad frees in their order. When the table cannot grow, `bad_free_count` still counts them.
+	bad_frees:        []Tracking_Bad_Free,
+	bad_free_count:   int,
+	recorded_bad_frees:     int,
+	next_sequence:    u64,
+	allocation_count: int,
+	free_count:       int,
+	allocated_bytes:  int,
+	freed_bytes:      int,
+	live_bytes:       int,
+	peak_bytes:       int,
+}
+
+TRACKING_FIRST_SLOTS :: 64
+TRACKING_FIRST_BAD_FREES :: 8
+
+// A tracker of the allocations of `backing`, whose tables live in `internals`.
+tracking_allocator_make :: proc(backing: Allocator, internals: Allocator) -> Tracking_Allocator {
+	return Tracking_Allocator{backing = backing, internals = internals}
+}
+
+// The `Allocator` of `tracker`.
+tracking_allocator :: proc(tracker: ^Tracking_Allocator) -> Allocator {
+	if tracker == nil do return Allocator{}
+	return Allocator{procedure = transmute(rawptr)tracking_allocator_proc, data = rawptr(tracker)}
+}
+
+// Frees the tables of `tracker` to its `internals` allocator. The allocations that it records stay with the backing
+// allocator.
+tracking_allocator_destroy :: proc(tracker: ^Tracking_Allocator, location := #caller_location) {
+	if tracker == nil do return
+	if len(tracker.slots) > 0 do free_slice(tracker.slots, tracker.internals, location)
+	if len(tracker.bad_frees) > 0 do free_slice(tracker.bad_frees, tracker.internals, location)
+	tracker^ = tracking_allocator_make(tracker.backing, tracker.internals)
+}
+
+// The allocations of `tracker` that are not freed, in the order of the allocations, in a slice from `allocator`.
+tracking_allocator_leaks :: proc(tracker: ^Tracking_Allocator, allocator: Allocator = context.allocator, location := #caller_location) -> (leaks: []Tracking_Allocation, err: Allocator_Error) {
+	if tracker == nil || tracker.live_count == 0 do return nil, .None
+	leaks = make_slice(Tracking_Allocation, tracker.live_count, allocator, location) or_return
+	count := 0
+	for slot in tracker.slots {
+		if slot.memory == nil do continue
+		leaks[count] = slot
+		count += 1
+	}
+	tracking_sort_by_sequence(leaks)
+	return leaks, .None
+}
+
+// The bad frees of `tracker` in their order. It holds `bad_free_count` records unless its table could not grow.
+tracking_allocator_bad_frees :: proc(tracker: ^Tracking_Allocator) -> []Tracking_Bad_Free {
+	if tracker == nil do return nil
+	return tracker.bad_frees[:tracker.recorded_bad_frees]
+}
+
+@(private)
+tracking_allocator_proc :: proc(
+	allocator_data: rawptr,
+	mode:           Allocator_Mode,
+	size:           int,
+	alignment:      int,
+	old_memory:     rawptr,
+	old_size:       int,
+	location:       Source_Place,
+) -> (data: []u8, err: Allocator_Error) {
+	tracker := (^Tracking_Allocator)(allocator_data)
+	if tracker == nil do return nil, .Invalid_Argument
+	switch mode {
+	case .Allocate, .Allocate_Non_Zeroed:
+		// The slot of the record comes first: an allocation that the tracker cannot record does not happen.
+		if !tracking_reserve(tracker) do return nil, .Out_Of_Memory
+		data = tracking_pass(tracker, mode, size, alignment, old_memory, old_size, location) or_return
+		if len(data) > 0 do tracking_insert(tracker, raw_data(data), size, alignment, location)
+		return data, .None
+	case .Resize, .Resize_Non_Zeroed:
+		if old_memory != nil && tracking_find(tracker, old_memory) < 0 {
+			tracking_bad_free(tracker, old_memory, location)
+			return nil, .Invalid_Pointer
+		}
+		if !tracking_reserve(tracker) do return nil, .Out_Of_Memory
+		data = tracking_pass(tracker, mode, size, alignment, old_memory, old_size, location) or_return
+		if old_memory != nil do tracking_remove(tracker, old_memory)
+		if len(data) > 0 do tracking_insert(tracker, raw_data(data), size, alignment, location)
+		return data, .None
+	case .Free:
+		if old_memory == nil do return tracking_pass(tracker, mode, size, alignment, old_memory, old_size, location)
+		if tracking_find(tracker, old_memory) < 0 {
+			tracking_bad_free(tracker, old_memory, location)
+			return nil, .Invalid_Pointer
+		}
+		data = tracking_pass(tracker, mode, size, alignment, old_memory, old_size, location) or_return
+		tracking_remove(tracker, old_memory)
+		return data, .None
+	case .Free_All:
+		data = tracking_pass(tracker, mode, size, alignment, old_memory, old_size, location) or_return
+		for &slot in tracker.slots do slot = Tracking_Allocation{}
+		tracker.free_count += tracker.live_count
+		tracker.freed_bytes += tracker.live_bytes
+		tracker.live_count = 0
+		tracker.live_bytes = 0
+		return data, .None
+	case .Query_Features, .Query_Info:
+		return tracking_pass(tracker, mode, size, alignment, old_memory, old_size, location)
+	}
+	return nil, .Mode_Not_Implemented
+}
+
+@(private)
+tracking_pass :: proc(tracker: ^Tracking_Allocator, mode: Allocator_Mode, size: int, alignment: int, old_memory: rawptr, old_size: int, location: Source_Place) -> (data: []u8, err: Allocator_Error) {
+	if tracker.backing.procedure == nil do return nil, allocator_missing()
+	callback := transmute(Allocator_Proc)tracker.backing.procedure
+	return callback(tracker.backing.data, mode, size, alignment, old_memory, old_size, location)
+}
+
+// The first slot of the probe of `memory` in a table of `count` slots, a power of two.
+@(private)
+tracking_home :: proc "contextless" (memory: rawptr, count: int) -> int {
+	hash := u64(uintptr(memory))
+	hash ~= hash >> 33
+	hash *= 0xFF51AFD7ED558CCD
+	hash ~= hash >> 33
+	return int(hash & u64(count - 1))
+}
+
+// The slot of `memory`, or -1.
+@(private)
+tracking_find :: proc(tracker: ^Tracking_Allocator, memory: rawptr) -> int {
+	count := len(tracker.slots)
+	if count == 0 do return -1
+	index := tracking_home(memory, count)
+	for tracker.slots[index].memory != nil {
+		if tracker.slots[index].memory == memory do return index
+		index = (index + 1) & (count - 1)
+	}
+	return -1
+}
+
+// Makes room for one more record, so that the next `tracking_insert` cannot fail. The table stays at most 3/4 full.
+@(private)
+tracking_reserve :: proc(tracker: ^Tracking_Allocator) -> bool {
+	count := len(tracker.slots)
+	if (tracker.live_count + 1) * 4 <= count * 3 do return true
+	grown_count := TRACKING_FIRST_SLOTS if count == 0 else count * 2
+	grown, grown_err := make_slice(Tracking_Allocation, grown_count, tracker.internals)
+	if grown_err != .None do return false
+	old := tracker.slots
+	tracker.slots = grown
+	for slot in old {
+		if slot.memory == nil do continue
+		index := tracking_home(slot.memory, grown_count)
+		for grown[index].memory != nil do index = (index + 1) & (grown_count - 1)
+		grown[index] = slot
+	}
+	if count > 0 do free_slice(old, tracker.internals)
+	return true
+}
+
+@(private)
+tracking_insert :: proc(tracker: ^Tracking_Allocator, memory: rawptr, size: int, alignment: int, location: Source_Place) {
+	count := len(tracker.slots)
+	index := tracking_home(memory, count)
+	for tracker.slots[index].memory != nil do index = (index + 1) & (count - 1)
+	tracker.slots[index] = Tracking_Allocation{memory = memory, size = size, alignment = alignment, sequence = tracker.next_sequence, location = location}
+	tracker.next_sequence += 1
+	tracker.live_count += 1
+	tracker.allocation_count += 1
+	tracker.allocated_bytes += size
+	tracker.live_bytes += size
+	if tracker.live_bytes > tracker.peak_bytes do tracker.peak_bytes = tracker.live_bytes
+}
+
+// Removes the record of `memory`, which the table holds. The records after it in its run move back, so a probe never
+// needs a mark of a removed slot.
+@(private)
+tracking_remove :: proc(tracker: ^Tracking_Allocator, memory: rawptr) {
+	count := len(tracker.slots)
+	hole := tracking_find(tracker, memory)
+	if hole < 0 do return
+	tracker.free_count += 1
+	tracker.freed_bytes += tracker.slots[hole].size
+	tracker.live_bytes -= tracker.slots[hole].size
+	tracker.live_count -= 1
+	index := hole
+	for {
+		index = (index + 1) & (count - 1)
+		if tracker.slots[index].memory == nil do break
+		home := tracking_home(tracker.slots[index].memory, count)
+		// The record moves into the hole when the hole is between its home and its slot, on the circle of the table.
+		between := (home <= hole && hole < index) if home <= index else (home <= hole || hole < index)
+		if between {
+			tracker.slots[hole] = tracker.slots[index]
+			hole = index
+		}
+	}
+	tracker.slots[hole] = Tracking_Allocation{}
+}
+
+@(private)
+tracking_bad_free :: proc(tracker: ^Tracking_Allocator, memory: rawptr, location: Source_Place) {
+	tracker.bad_free_count += 1
+	if tracker.recorded_bad_frees == len(tracker.bad_frees) {
+		grown_count := TRACKING_FIRST_BAD_FREES if len(tracker.bad_frees) == 0 else len(tracker.bad_frees) * 2
+		grown, grown_err := make_slice(Tracking_Bad_Free, grown_count, tracker.internals)
+		if grown_err != .None do return
+		for record, index in tracker.bad_frees[:tracker.recorded_bad_frees] do grown[index] = record
+		if len(tracker.bad_frees) > 0 do free_slice(tracker.bad_frees, tracker.internals)
+		tracker.bad_frees = grown
+	}
+	tracker.bad_frees[tracker.recorded_bad_frees] = Tracking_Bad_Free{memory = memory, location = location}
+	tracker.recorded_bad_frees += 1
+}
+
+// Sorts `records` by their sequence, in place, with a heap: no memory and n log n steps for any count of leaks.
+@(private)
+tracking_sort_by_sequence :: proc(records: []Tracking_Allocation) {
+	count := len(records)
+	for start := count / 2 - 1; start >= 0; start -= 1 do tracking_sift_down(records, start, count)
+	for end := count - 1; end > 0; end -= 1 {
+		records[0], records[end] = records[end], records[0]
+		tracking_sift_down(records, 0, end)
+	}
+}
+
+@(private)
+tracking_sift_down :: proc(records: []Tracking_Allocation, start: int, end: int) {
+	root := start
+	for {
+		child := root * 2 + 1
+		if child >= end do return
+		if child + 1 < end && records[child + 1].sequence > records[child].sequence do child += 1
+		if records[root].sequence >= records[child].sequence do return
+		records[root], records[child] = records[child], records[root]
+		root = child
+	}
+}

@@ -13,14 +13,14 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     formula = {
-      url = "github:sachahjkl/formula/9f5a9fb00425bd5ee6285cca97f21f9b0e87abc3";
+      url = "github:sachahjkl/formula/661d0db526e2db5abe0045a10445dc1579a133bf";
       inputs = {
         nixpkgs.follows = "nixpkgs";
         git-hooks.follows = "git-hooks";
       };
     };
     lex = {
-      url = "github:sachahjkl/lex/c4aab1ed22ed72ea0a517f8302278dc4bd1809b0";
+      url = "github:sachahjkl/lex/2839702b78a01152f0d6cefbe301b2ffa49b6290";
       inputs = {
         nixpkgs.follows = "nixpkgs";
         git-hooks.follows = "git-hooks";
@@ -35,7 +35,7 @@
     pkgs = inputs.nixpkgs.legacyPackages.${system};
     lib = inputs.nixpkgs.lib;
 
-    # Formula v0.14.1 self-hosted compiler and `std:` standard library
+    # Formula v0.15.0 self-hosted compiler and `std:` standard library
     # (`share/formula/library`) from the pinned flake input.
     formulaSrc = inputs.formula;
     formula = inputs.formula.packages.${system}.default;
@@ -492,6 +492,9 @@
     modustoolSources = lib.fileset.toSource {
       root = ./.;
       fileset = lib.fileset.unions [
+        ./lexicon.lex
+        ./pins.lex
+        ./vendor
         ./tools/modustool/build.fm
         ./tools/modustool/main.fm
         ./tools/modustool/commands
@@ -511,7 +514,7 @@
       buildPhase = ''
         runHook preBuild
         export HOME=$TMPDIR
-        formula --release --out build/tool build tools/modustool/build.fm
+        formula build tools/modustool/build.fm --release --out build/tool
         runHook postBuild
       '';
       installPhase = ''
@@ -534,7 +537,7 @@
       system="''${MODUS_SYSTEM:-$PWD}"
       if [ ! -x "$system/build/tool/modustool" ]; then
         mkdir -p "$system/build/tool"
-        (cd "$system" && formula --release --out build/tool build tools/modustool/build.fm) || exit 1
+        (cd "$system" && formula build tools/modustool/build.fm --release --out build/tool) || exit 1
       fi
       exec "$system/build/tool/modustool" "$@"
     '';
@@ -544,6 +547,7 @@
       ./flake.lock
       ./lexicon.lex
       ./pins.lex
+      ./vendor
       ./CHANGELOG.md
       ./ROADMAP.md
       ./CONTRIBUTING.md
@@ -608,7 +612,7 @@
       name = "modus-sdk-check";
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.unions [./src ./resources ./flake.nix];
+        fileset = lib.fileset.unions [./src ./resources ./flake.nix ./lexicon.lex ./pins.lex ./vendor];
       };
       nativeBuildInputs = [formula modustoolBinary];
       buildPhase = ''
@@ -628,9 +632,9 @@
         name = "modus-machine-console";
         src = lib.fileset.toSource {
           root = ./.;
-          fileset = lib.fileset.unions [./src ./resources ./flake.nix];
+          fileset = lib.fileset.unions [./src ./resources ./flake.nix ./lexicon.lex ./pins.lex ./vendor];
         };
-        nativeBuildInputs = [formula modustoolBinary pkgs.nasm pkgs.llvmPackages.lld pkgs.llvmPackages.bintools-unwrapped qemu];
+        nativeBuildInputs = [formula modustoolBinary pkgs.clang pkgs.nasm pkgs.llvmPackages.lld pkgs.llvmPackages.bintools-unwrapped qemu];
         buildPhase = ''
           export HOME=$TMPDIR
           export FORMULA_BIN="${formula}/bin/formula"
@@ -642,7 +646,8 @@
           touch $out/passed
         '';
       }
-      // firmware);
+      // firmware
+      // outsideSources);
 
     # Pure-Formula unit test suite across src/modules, src/modulus, src/runtime,
     # src/library, and tools/modustool/tests.
@@ -655,6 +660,9 @@
             ./resources
             ./tools/modustool
             ./flake.nix
+            ./lexicon.lex
+            ./pins.lex
+            ./vendor
             ./README.md
             ./CHANGELOG.md
             ./ROADMAP.md
@@ -679,34 +687,35 @@
 
     # Pure-Formula full OS build check: kernel.module (0 SIMD), all 187+ modules,
     # signed build/boot.image, BOOTX64.EFI, and UEFI FAT32 build/boot_volume.img.
-    systemBuildCheck = pkgs.stdenvNoCC.mkDerivation {
-      name = "modus-system-build";
-      src = lib.fileset.toSource {
-        root = ./.;
-        fileset = lib.fileset.unions [./src ./resources ./flake.nix];
-      };
-      nativeBuildInputs = [formula modustoolBinary pkgs.nasm pkgs.llvmPackages.lld pkgs.llvmPackages.bintools-unwrapped];
-      buildPhase = ''
-        export HOME=$TMPDIR
-        export FORMULA_BIN="${formula}/bin/formula"
-        export FORMULA_LIBRARY="${formula}/share/formula/library"
-        modustool build --release
-      '';
-      installPhase = ''
-        mkdir -p $out
-        cp build/boot.image build/boot_volume.img $out/
-        cp build/tool/work/kernel/kernel.module build/tool/work/boot/BOOTX64.EFI $out/
-      '';
-    };
+    systemBuildCheck = pkgs.stdenvNoCC.mkDerivation ({
+        name = "modus-system-build";
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [./src ./resources ./flake.nix ./lexicon.lex ./pins.lex ./vendor];
+        };
+        nativeBuildInputs = [formula modustoolBinary pkgs.clang pkgs.nasm pkgs.llvmPackages.lld pkgs.llvmPackages.bintools-unwrapped];
+        buildPhase = ''
+          export HOME=$TMPDIR
+          export FORMULA_BIN="${formula}/bin/formula"
+          export FORMULA_LIBRARY="${formula}/share/formula/library"
+          modustool build --release
+        '';
+        installPhase = ''
+          mkdir -p $out
+          cp build/boot.image build/boot_volume.img $out/
+          cp build/tool/work/kernel/kernel.module build/tool/work/boot/BOOTX64.EFI $out/
+        '';
+      }
+      // outsideSources);
 
     # Live headless QEMU/OVMF boot check (zero Odin).
     bootRunCheck = pkgs.stdenvNoCC.mkDerivation ({
         name = "modus-boot-run";
         src = lib.fileset.toSource {
           root = ./.;
-          fileset = lib.fileset.unions [./src ./resources ./flake.nix];
+          fileset = lib.fileset.unions [./src ./resources ./flake.nix ./lexicon.lex ./pins.lex ./vendor];
         };
-        nativeBuildInputs = [formula modustoolBinary pkgs.nasm pkgs.llvmPackages.lld pkgs.llvmPackages.bintools-unwrapped qemu];
+        nativeBuildInputs = [formula modustoolBinary pkgs.clang pkgs.nasm pkgs.llvmPackages.lld pkgs.llvmPackages.bintools-unwrapped qemu];
         buildPhase = ''
           export HOME=$TMPDIR
           export FORMULA_BIN="${formula}/bin/formula"
@@ -718,14 +727,15 @@
           touch $out/passed
         '';
       }
-      // firmware);
+      // firmware
+      // outsideSources);
 
     # End-to-end zero-Odin self-bootstrap + Lex Object Cache + QEMU boot proof.
     bootstrapVerifyCheck = pkgs.stdenvNoCC.mkDerivation ({
         name = "modus-bootstrap-verify";
         src = lib.fileset.toSource {
           root = ./.;
-          fileset = lib.fileset.unions [./src ./resources ./pins.lex ./flake.nix];
+          fileset = lib.fileset.unions [./src ./resources ./lexicon.lex ./pins.lex ./vendor ./flake.nix];
         };
         nativeBuildInputs = buildTools ++ [modustoolBinary];
         buildPhase = ''
@@ -742,6 +752,7 @@
         '';
       }
       // firmware
+      // outsideSources
       // stage0PosixSources);
 
     # The closure of the zero-Odin toolchain that the flake builds itself.

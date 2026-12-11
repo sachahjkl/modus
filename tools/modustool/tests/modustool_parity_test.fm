@@ -6,6 +6,7 @@
 #module modustool_test
 
 #collection modus  "../../../src/library/modus"
+#collection lex    "../../../src/library/lex"
 #collection sysmod "../../../src/modules/system"
 
 #import "../commands"
@@ -20,7 +21,10 @@ net :: #import "std:net/address"
 #import "std:strings"
 #import "std:testing"
 
-// run: run_modustool_fm_all() == 0
+@(test)
+run_modustool_parity_suite :: proc(t: ^testing.T) {
+	testing.expect_value(t, run_modustool_fm_all(), 0)
+}
 
 test_library_import_boundaries :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	mod_map := collections.map_make(string, string, 0, memory.arena_allocator(arena))
@@ -38,9 +42,11 @@ test_library_import_boundaries :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, !commands.library_import_is_allowed("driver:pci", kf))
 	testing.expect(t, !commands.library_import_is_allowed("modus:contract/../system", kf))
 
-	// Contract: allows base:, modus:contract/* only.
+	// Contract: allows base:, modus:contract/*, and freestanding std:binary/modus only.
 	cf := commands.Library_Source_Form{kind = .Contract}
 	testing.expect(t, commands.library_import_is_allowed("modus:contract/errors", cf))
+	testing.expect(t, commands.library_import_is_allowed("std:binary/modus", cf))
+	testing.expect(t, !commands.library_import_is_allowed("std:os", cf))
 	testing.expect(t, !commands.library_import_is_allowed("modus:system", cf))
 	testing.expect(t, !commands.library_import_is_allowed("lex:parser", cf))
 

@@ -1,0 +1,140 @@
+#module os
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "std:sys/windows"
+#import "std:text/utf16"
+
+@(private)
+platform_make_directory :: proc(path: string, perm: Permissions) -> Error {
+	_ = perm
+	scratch: utf16.Scratch
+	path_utf16, path_err := windows_utf16_encode(&scratch, path, true)
+	if path_err != .None do return path_err
+	defer utf16.scratch_release(&scratch)
+	if windows.directory_create(path_utf16) do return .None
+	return windows_error_to_error(windows.last_error())
+}
+
+@(private)
+platform_read_directory :: proc(dir_path: string, allocator: Allocator, location: Source_Place) -> (entries: []File_Info, err: Error) {
+	pattern_builder := strings.builder_make(len(dir_path) + 2, heap_allocator())
+	defer strings.destroy(&pattern_builder)
+	if _, werr := strings.builder_write_string(&pattern_builder, dir_path); werr != .None do return nil, .Out_Of_Memory
+	last := dir_path[len(dir_path) - 1]
+	if last != '/' && last != '\\' {
+		if werr := strings.builder_write_byte(&pattern_builder, '\\'); werr != .None do return nil, .Out_Of_Memory
+	}
+	if werr := strings.builder_write_byte(&pattern_builder, '*'); werr != .None do return nil, .Out_Of_Memory
+
+	pat_scratch: utf16.Scratch
+	pattern_utf16, pat_err := windows_utf16_encode(&pat_scratch, strings.to_string(&pattern_builder), true)
+	if pat_err != .None do return nil, pat_err
+	defer utf16.scratch_release(&pat_scratch)
+
+	find_data: windows.Find_Data_W
+	find_handle, found := windows.find_first_file(pattern_utf16, &find_data)
+	if !found {
+		last_err := windows.last_error()
+		if last_err == windows.ERROR_FILE_NOT_FOUND && platform_is_dir(dir_path) do return nil, .None
+		return nil, windows_error_to_error(last_err)
+	}
+	defer _ = windows.find_close(find_handle)
+
+	list := collections.array_make(File_Info, 16, allocator, location)
+	defer collections.destroy(&list, location)
+
+	fail_err := Error.None
+	for {
+		name, dec_err := windows_utf16_decode_terminated(&find_data.file_name[0], allocator, location)
+		if dec_err != .None {
+			fail_err = dec_err
+			break
+		}
+		if name != "." && name != ".." {
+			fullpath, full_err := join_child_path_alloc(dir_path, name, allocator, location)
+			if full_err != .None {
+				memory.free(name, allocator, location)
+				fail_err = full_err
+				break
+			}
+			entry_is_dir := (find_data.file_attributes & windows.FILE_ATTRIBUTE_DIRECTORY) != 0
+			is_reparse := (find_data.file_attributes & windows.FILE_ATTRIBUTE_REPARSE_POINT) != 0
+			entry_type := File_Type.Regular
+			if is_reparse {
+				entry_type = .Symlink
+			} else if entry_is_dir {
+				entry_type = .Directory
+			}
+			info := File_Info{
+				name              = name,
+				fullpath          = fullpath,
+				size              = i64((u64(find_data.file_size_high) << 32) | u64(find_data.file_size_low)),
+				is_dir            = entry_is_dir,
+				type              = entry_type,
+				mode              = Permissions_Default_Directory if entry_is_dir else Permissions_Default_File,
+				modification_time = windows_filetime_to_time(find_data.last_write_low, find_data.last_write_high),
+				access_time       = windows_filetime_to_time(find_data.last_access_low, find_data.last_access_high),
+				creation_time     = windows_filetime_to_time(find_data.creation_time_low, find_data.creation_time_high),
+			}
+			if app_err := collections.append(&list, info, location); app_err != .None {
+				memory.free(name, allocator, location)
+				memory.free(fullpath, allocator, location)
+				fail_err = allocator_error_to_os_error(app_err)
+				break
+			}
+		} else {
+			memory.free(name, allocator, location)
+		}
+		if !windows.find_next_file(find_handle, &find_data) do break
+	}
+
+	items := collections.to_slice(&list)
+	if fail_err != .None {
+		for item in items {
+			memory.free(item.name, allocator, location)
+			memory.free(item.fullpath, allocator, location)
+		}
+		return nil, fail_err
+	}
+	if len(items) == 0 do return nil, .None
+
+	result, slice_err := memory.make_slice_non_zeroed(File_Info, len(items), allocator, location)
+	if slice_err != .None {
+		for item in items {
+			memory.free(item.name, allocator, location)
+			memory.free(item.fullpath, allocator, location)
+		}
+		return nil, allocator_error_to_os_error(slice_err)
+	}
+	for index in 0 ..< len(items) {
+		result[index] = items[index]
+	}
+	return result, .None
+}
+
+@(private)
+platform_working_directory :: proc(allocator: Allocator, location: Source_Place) -> (directory: string, err: Error) {
+	needed := windows.current_directory_utf16(nil)
+	if needed == 0 do return "", windows_error_to_error(windows.last_error())
+	units, alloc_err := memory.make_slice_non_zeroed(u16, int(needed) + 1, heap_allocator(), location)
+	if alloc_err != .None do return "", .Out_Of_Memory
+	defer memory.free(units, heap_allocator(), location)
+
+	written := windows.current_directory_utf16(units)
+	if written == 0 || int(written) >= len(units) do return "", windows_error_to_error(windows.last_error())
+	return windows_utf16_decode(units[:int(written)], allocator, location)
+}
+
+@(private)
+platform_change_directory :: proc(path: string) -> Error {
+	scratch: utf16.Scratch
+	path_utf16, path_err := windows_utf16_encode(&scratch, path, true)
+	if path_err != .None do return path_err
+	defer utf16.scratch_release(&scratch)
+	if !windows.current_directory_set_utf16(path_utf16) {
+		return windows_error_to_error(windows.last_error())
+	}
+	return .None
+}

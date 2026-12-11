@@ -1,0 +1,65 @@
+#module crypto
+
+// Minimal freestanding cryptographic core: `#secure` non-elidable secret
+// zeroing (`wipe`, `wipe_value`), branchless constant-time equality and
+// selection (`constant_time_equal`, `constant_time_select_u8`,
+// `constant_time_select_u64`), and OS-backed random bytes (`rand_bytes`).
+// Individual algorithms live in dedicated submodules (`std:crypto/sha256`,
+// `std:crypto/sha512`, `std:crypto/hmac`, `std:crypto/hkdf`,
+// `std:crypto/chacha20poly1305`, `std:crypto/aes`, `std:crypto/x25519`,
+// `std:crypto/ed25519`, `std:crypto/slh_dsa`, `std:crypto/minisign2`,
+// `std:crypto/legacy/sha1`, and `std:crypto/legacy/md5`).
+//
+// ```formula
+// #module example
+//
+// #import "std:crypto"
+//
+// main :: proc() -> int {
+// 	left := [4]u8{1, 2, 3, 4}
+// 	right := [4]u8{1, 2, 3, 4}
+// 	assert(crypto.constant_time_equal(left[:], right[:]))
+// 	assert(crypto.constant_time_select_u8(true, 0xAA, 0x55) == 0xAA)
+// 	crypto.wipe_value(&left)
+// 	assert(left[0] == 0 && left[3] == 0)
+// 	return 0
+// }
+// ```
+
+// Non-elidably overwrites every byte of buffer with zero using `#secure` stores.
+wipe :: proc "contextless" (buffer: []u8) {
+	for index in 0 ..< len(buffer) {
+		#secure buffer[index] = 0
+	}
+}
+
+// Non-elidably zeroes a caller-owned secret value in place using `#secure`.
+wipe_value :: proc "contextless" (target: ^$T) {
+	if target == nil do return
+	#secure target^ = {}
+}
+
+// Branchlessly selects `when_true` if `condition` is true, or `when_false` otherwise.
+constant_time_select_u8 :: proc "contextless" (condition: bool, when_true: u8, when_false: u8) -> u8 {
+	bit := transmute(u8)condition & 1
+	mask := u8(0) - bit
+	return when_false ~ ((when_true ~ when_false) & mask)
+}
+
+// Branchlessly selects `when_true` if `condition` is true, or `when_false` otherwise.
+constant_time_select_u64 :: proc "contextless" (condition: bool, when_true: u64, when_false: u64) -> u64 {
+	bit := u64(transmute(u8)condition & 1)
+	mask := u64(0) - bit
+	return when_false ~ ((when_true ~ when_false) & mask)
+}
+
+// Compares two equal-length byte slices in constant time without short-circuiting.
+// Returns false immediately only when the slice lengths differ.
+constant_time_equal :: proc "contextless" (left: []u8, right: []u8) -> bool {
+	if len(left) != len(right) do return false
+	difference: u8 = 0
+	for index in 0 ..< len(left) {
+		difference |= left[index] ~ right[index]
+	}
+	return ((u32(difference) - 1) >> 31) != 0
+}

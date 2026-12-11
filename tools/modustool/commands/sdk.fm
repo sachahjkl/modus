@@ -556,6 +556,7 @@ build_outside_module :: proc(
 
 	// Compile strictly against `std:` and `modus:` ONLY (never `internal:`, `driver:`, `modulus:`).
 	cmd := collections.array_make(string, 0, memory.arena_allocator(arena))
+	_ = collections.append(&cmd, "build"); _ = collections.append(&cmd, build_fm_path)
 	if release do _ = collections.append(&cmd, "--release")
 	if len(tc.formula_library) > 0 {
 		lb := strings.builder_make(0, memory.arena_allocator(arena))
@@ -579,7 +580,6 @@ build_outside_module :: proc(
 		_ = collections.append(&cmd, strings.to_string(&db))
 	}
 	_ = collections.append(&cmd, "--out"); _ = collections.append(&cmd, stage_out)
-	_ = collections.append(&cmd, "build"); _ = collections.append(&cmd, build_fm_path)
 
 	pres, ran := run_capture(arena, tc.formula_bin, collections.to_slice(&cmd))
 	if !ran || pres.exit_code != 0 {

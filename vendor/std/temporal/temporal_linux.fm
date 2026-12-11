@@ -1,0 +1,17 @@
+#module temporal
+
+#import "std:sys/linux"
+
+// Returns the current wall-clock UTC `Instant` via Linux `clock_gettime(CLOCK_REALTIME)`.
+instant_now :: proc() -> Instant {
+	timestamp, err := linux.clock_gettime(.REALTIME)
+	if err != .NONE do return Instant(0)
+	return instant_from_unix_seconds(i64(timestamp.time_sec), i32(timestamp.time_nsec))
+}
+
+// Returns the current monotonic clock reading as a `Monotonic_Instant` via Linux `CLOCK_MONOTONIC`.
+monotonic_now :: proc() -> Monotonic_Instant {
+	nanoseconds := linux.monotonic_nanoseconds()
+	if nanoseconds < 0 do return Monotonic_Instant(0)
+	return Monotonic_Instant(nanoseconds)
+}

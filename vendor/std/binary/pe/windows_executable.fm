@@ -1,0 +1,428 @@
+#module pe
+
+// The writer of each Windows executable (src/md/features/windows_availability.md, step 5): `formula build --target
+// windows` writes the image of its program with `windows_file`, and a build program writes the image of a workspace
+// with `file_windows`, so their imports, their start and their layout are the same. The layout is the one that
+// `formula build` wrote before step 5, with the bound code of a build program after the entry stub and its resources
+// after `.idata`.
+
+#import "base:compiler"
+#import "base:target"
+#import "std:binary/image"
+#import "std:memory"
+#import "std:strings"
+#import "std:sys/windows"
+start :: #import "std:sys/windows/start"
+
+// Bound code at the place of a declaration with no body, as `windows_file` takes it (`Binding`).
+Windows_Binding :: struct {
+	name:  string, // the declaration: it is not imported
+	place: int,    // its place in the image, which the writer makes `jmp rel32` to the code; -1 when nothing reaches it
+	code:  []u8,   // position-independent x86-64 machine code
+}
+
+// The stack that a Windows executable reserves: 8 MiB, as the main thread of Linux, against which the compiler bounds
+// its recursion (src/md/infrastructure/compiler_architecture.md, "The job system").
+WINDOWS_STACK_RESERVE :: 0x800000
+
+// The DLL of a foreign procedure as the import table names it: `windows.library_dll` in lower case, so the bytes do not
+// depend on the case of a block (`ws2_32 :: #foreign "system:Ws2_32.lib"` gives `ws2_32`).
+windows_import_dll :: proc(library: string, allocator: Allocator, location := #caller_location) -> (dll: string, ok: bool) {
+	name := windows.library_dll(library)
+	lower, error := memory.allocate_bytes(len(name), 1, allocator, location)
+	if error != .None do return "", false
+	for index in 0 ..< len(name) {
+		character := name[index]
+		lower[index] = character + ('a' - 'A') if character >= 'A' && character <= 'Z' else character
+	}
+	return string(lower), true
+}
+
+// Writes the Windows executable of `program`, whose entry procedure is at `entry` and whose declarations that
+// `bindings` name take their code (a binding with no place writes nothing), with `subsystem` (`SUBSYSTEM_WINDOWS_CUI` or `SUBSYSTEM_WINDOWS_GUI`) and the
+// resources of `identity`, in memory of `allocator`. Each foreign procedure of the image takes its stub to its DLL. Each eager import goes into the table of its DLL, the DLLs in
+// the order of their names; each weak import into the table of the start procedure, which the entry stub calls
+// before the entry procedure. Returns nil when the image has no start or does not hold its parts, when a foreign
+// procedure is no export of the DLL of its block, or when `resources_layout` refuses `identity`.
+windows_file :: proc(program: image.Image, entry: int, bindings: []Windows_Binding, subsystem: int, identity: Program_Identity, allocator: Allocator, location := #caller_location) -> []u8 {
+	code_size := program.code_size
+	rodata := program.rodata_start
+	data := program.data_start
+	if subsystem != SUBSYSTEM_WINDOWS_CUI && subsystem != SUBSYSTEM_WINDOWS_GUI do return nil
+	if entry < 0 || program.startup < 0 || program.context_place < 0 do return nil
+	if code_size <= 0 || code_size > rodata || rodata % SECTION_ALIGN != 0 || data < rodata || data % SECTION_ALIGN != 0 do return nil
+	if program.rodata_size < 0 || program.rodata_size > data - rodata || len(program.bytes) < data || len(program.bytes) % SECTION_ALIGN != 0 do return nil
+	resources, identity_error := resources_layout(identity)
+	if identity_error.problem != .None do return nil
+	resources_size := resources.tree_size + resources.data_size
+
+	// Each eager import once, by its DLL and its name: the foreign procedures of the image, then the procedures that
+	// the start procedure calls (`start.PROCEDURES`, with ExitProcess, which the entry stub calls). A weak import goes
+	// to the table of the start, by DLL in the order of their names, then in the order of the image.
+	foreign_count := len(program.foreign)
+	import_most := foreign_count + start.PROCEDURE_COUNT
+	names, names_error := memory.make_slice(string, import_most, allocator, location)
+	dlls, dlls_error := memory.make_slice(string, import_most, allocator, location)
+	import_slots, slots_error := memory.make_slice(int, import_most, allocator, location)
+	foreign_imports, imports_error := memory.make_slice(int, foreign_count + 1, allocator, location)
+	weak_sources, weak_error := memory.make_slice(start.Source, foreign_count + 1, allocator, location)
+	if names_error != .None || dlls_error != .None || slots_error != .None || imports_error != .None || weak_error != .None do return nil
+	import_count := 0
+	weak_count := 0
+	for foreign, index in program.foreign {
+		foreign_imports[index] = -1
+		if len(foreign.name) == 0 || windows_bound(bindings, foreign.name) do continue
+		dll, dll_ok := windows_import_dll(foreign.library, allocator)
+		if !dll_ok do return nil
+		// Windows refuses at its start a program that imports a name that its DLL does not export
+		// (`windows_missing_import`).
+		if check, _ := windows.import_check(dll, foreign.name, program.os_minimum); check == .Missing do return nil
+		if foreign.slot >= 0 {
+			at := weak_count
+			// strings.compare, not `<`: the seed compiler fm2 does not order strings (src/md/infrastructure/bootstrap_seed.md).
+			for at > 0 && strings.compare(weak_sources[at - 1].library, dll) > 0 {
+				weak_sources[at] = weak_sources[at - 1]
+				at -= 1
+			}
+			weak_sources[at] = start.Source{library = dll, name = foreign.name, slot = foreign.slot}
+			weak_count += 1
+			continue
+		}
+		found := -1
+		for existing in 0 ..< import_count {
+			if names[existing] == foreign.name && dlls[existing] == dll {
+				found = existing
+				break
+			}
+		}
+		if found < 0 {
+			found = import_count
+			names[import_count] = foreign.name
+			dlls[import_count] = dll
+			import_count += 1
+		}
+		foreign_imports[index] = found
+	}
+	procedure_imports: [start.PROCEDURE_COUNT]int
+	for procedure, procedure_index in start.PROCEDURES {
+		found := -1
+		for existing in 0 ..< import_count {
+			if names[existing] == procedure.name && dlls[existing] == procedure.library {
+				found = existing
+				break
+			}
+		}
+		if found < 0 {
+			found = import_count
+			names[import_count] = procedure.name
+			dlls[import_count] = procedure.library
+			import_count += 1
+		}
+		procedure_imports[procedure_index] = found
+	}
+
+	// One table for each DLL, in the order of the names of the DLLs, with its imports in the order of the image, so the
+	// bytes do not depend on the order of the files. A table ends with a zero entry.
+	dll_names, dll_names_error := memory.make_slice(string, import_count, allocator, location)
+	dll_first_slots, first_error := memory.make_slice(int, import_count, allocator, location)
+	if dll_names_error != .None || first_error != .None do return nil
+	dll_count := 0
+	for index in 0 ..< import_count {
+		at := 0
+		for at < dll_count && strings.compare(dll_names[at], dlls[index]) < 0 do at += 1
+		if at < dll_count && dll_names[at] == dlls[index] do continue
+		for move := dll_count; move > at; move -= 1 do dll_names[move] = dll_names[move - 1]
+		dll_names[at] = dlls[index]
+		dll_count += 1
+	}
+	slot_count := import_count + dll_count
+	slot_imports, slot_imports_error := memory.make_slice(int, slot_count, allocator, location)
+	if slot_imports_error != .None do return nil
+	slot := 0
+	for group in 0 ..< dll_count {
+		dll_first_slots[group] = slot
+		for index in 0 ..< import_count {
+			if dlls[index] != dll_names[group] do continue
+			import_slots[index] = slot
+			slot_imports[slot] = index
+			slot += 1
+		}
+		slot_imports[slot] = -1
+		slot += 1
+	}
+
+	// The rebases as addresses from the base, in increasing order, each once.
+	places_all, places_error := memory.make_slice(int, len(program.rebases) + 1, allocator, location)
+	if places_error != .None do return nil
+	place_count := 0
+	for rebase in program.rebases {
+		place := IMAGE_PLACE + int(rebase)
+		if int(rebase) + 8 > len(program.bytes) do return nil
+		if place_count > 0 && place <= places_all[place_count - 1] {
+			if place == places_all[place_count - 1] do continue
+			return nil
+		}
+		places_all[place_count] = place
+		place_count += 1
+	}
+	places := places_all[:place_count]
+
+	// `.idata`: the IAT, the descriptors (one for each DLL and a zero one), the ILT, the names of the DLLs, the hints and
+	// names of the imports, then the table of the start on 8 bytes.
+	iat_size := slot_count * 8
+	idt_offset := iat_size
+	idt_size := (dll_count + 1) * 20
+	ilt_offset := align_up(idt_offset + idt_size, 8)
+	dll_offset := ilt_offset + iat_size
+	cursor := dll_offset
+	for group in 0 ..< dll_count do cursor += len(dll_names[group]) + len(".dll") + 1
+	hints_offset := align_up(cursor, 2)
+	cursor = hints_offset
+	for index in 0 ..< import_count do cursor = align_up(cursor + 2 + len(names[index]) + 1, 2)
+	table_offset := align_up(cursor, 8)
+	table_size := start.table_size(weak_sources[:weak_count])
+	idata_size := table_offset + table_size
+	// The TLS directory of a program with thread-local variables (src/md/features/thread_local.md), at the end of
+	// `.idata`, which the loader writes: the directory, an empty list of callbacks, `_tls_index`, then the template of
+	// the block, zero, aligned to 64 bytes. The loader of Windows gives each thread a copy of the template.
+	tls_block := (program.thread_local_size + 63) &~ 63
+	tls_directory_offset := align_up(idata_size, 8)
+	tls_callbacks_offset := tls_directory_offset + 40
+	tls_index_offset := tls_callbacks_offset + 8
+	tls_template_offset := align_up(tls_index_offset + 8, 64)
+	if tls_block > 0 do idata_size = tls_template_offset + tls_block
+
+	// `.bound`: the entry stub, then each bound code on 16 bytes.
+	arguments := program.initialize_arguments >= 0
+	bound_size := len(start.STUB_ARGUMENTS) if arguments else len(start.STUB)
+	for binding in bindings {
+		if len(binding.code) == 0 do return nil
+		if binding.place < 0 do continue
+		bound_size = align_up(bound_size, 16) + len(binding.code)
+	}
+	bound_place := IMAGE_PLACE + align_up(len(program.bytes), SECTION_ALIGN)
+	idata_place := bound_place + align_up(bound_size, SECTION_ALIGN)
+	resources_place := idata_place + align_up(idata_size, SECTION_ALIGN)
+	// The relocations: each rebase of the image, then the four addresses of the TLS directory.
+	relocation_places := places
+	if tls_block > 0 {
+		with_tls, with_tls_error := memory.make_slice(int, len(places) + 4, allocator, location)
+		if with_tls_error != .None do return nil
+		copy(with_tls, places)
+		for field in 0 ..< 4 do with_tls[len(places) + field] = idata_place + tls_directory_offset + 8 * field
+		relocation_places = with_tls
+	}
+	relocations := relocations_size(relocation_places)
+	relocations_place := resources_place + align_up(resources_size, SECTION_ALIGN)
+
+	// `.text` and `.rdata` hold in the file the bytes that they use, and `.data` its bytes up to the last one that is not
+	// zero: the loader maps each section on whole pages and fills the rest with zeros.
+	data_virtual_size := len(program.bytes) - data
+	data_init_size := image.data_initialized_size(program.bytes, data, program.rebases)
+	data_flags := (DATA | READ | WRITE) if data_init_size > 0 else (UNINITIALIZED_DATA | READ | WRITE)
+	rodata_virtual_size := program.rodata_size if program.rodata_size > 0 else data - rodata
+	sections: [SECTION_MOST]Section
+	count := 0
+	count = section_add(sections[:], count, ".text", IMAGE_PLACE, code_size, CODE | RUN | READ)
+	count = section_add(sections[:], count, ".rdata", IMAGE_PLACE + rodata, rodata_virtual_size, DATA | READ)
+	count = section_add(sections[:], count, ".data", IMAGE_PLACE + data, data_virtual_size, data_flags)
+	count = section_add(sections[:], count, ".bound", bound_place, bound_size, CODE | RUN | READ)
+	count = section_add(sections[:], count, ".idata", idata_place, idata_size, DATA | READ | WRITE)
+	count = section_add(sections[:], count, ".rsrc", resources_place, resources_size, DATA | READ)
+	count = section_add(sections[:], count, ".reloc", relocations_place, relocations, DATA | DISCARDABLE | READ)
+	file_size := HEADERS_SIZE
+	for index in 0 ..< count {
+		raw_size := sections[index].size
+		if sections[index].place == IMAGE_PLACE + data do raw_size = data_init_size
+		if raw_size > 0 {
+			sections[index].file_at = file_size
+			sections[index].file_size = align_up(raw_size, FILE_ALIGN)
+			file_size += sections[index].file_size
+		}
+	}
+
+	result, result_error := memory.allocate_bytes(file_size, 8, allocator, location)
+	if result_error != .None do return nil
+	// The image: each part at the start of its section, each rebase plus the address of the image.
+	for index in 0 ..< count {
+		section := sections[index]
+		if section.place < bound_place && section.file_size > 0 {
+			from := section.place - IMAGE_PLACE
+			copy_size := section.size
+			if section.place == IMAGE_PLACE + data && data_init_size < copy_size do copy_size = data_init_size
+			copy(result[section.file_at:section.file_at + copy_size], program.bytes[from:from + copy_size])
+		}
+	}
+	for place in places {
+		at := sections_rebase_file_at(sections[:count], place)
+		if at < 0 do return nil
+		put_u64(result, at, get_u64(result, at) + IMAGE_BASE + IMAGE_PLACE)
+	}
+
+	// `.idata`: each descriptor with the name of its DLL, then the hint and the name of each import in the IAT and the ILT.
+	idata_file_at := sections_file_at(sections[:count], idata_place)
+	dll_cursor := dll_offset
+	for group in 0 ..< dll_count {
+		descriptor := idata_file_at + idt_offset + group * 20
+		put_u32(result, descriptor + 0, idata_place + ilt_offset + dll_first_slots[group] * 8)
+		put_u32(result, descriptor + 12, idata_place + dll_cursor)
+		put_u32(result, descriptor + 16, idata_place + dll_first_slots[group] * 8)
+		for index in 0 ..< len(dll_names[group]) do result[idata_file_at + dll_cursor + index] = dll_names[group][index]
+		dll_cursor += len(dll_names[group])
+		_ = put_cstring_aligned(result, idata_file_at + dll_cursor, ".dll")
+		dll_cursor += len(".dll") + 1
+	}
+	hint_cursor := hints_offset
+	for slot_index in 0 ..< slot_count {
+		index := slot_imports[slot_index]
+		if index < 0 do continue
+		hint_place := idata_place + hint_cursor
+		put_u16(result, idata_file_at + hint_cursor, 0)
+		hint_cursor = put_cstring_aligned(result, idata_file_at + hint_cursor + 2, names[index]) - idata_file_at
+		put_u64(result, idata_file_at + slot_index * 8, hint_place)
+		put_u64(result, idata_file_at + ilt_offset + slot_index * 8, hint_place)
+	}
+
+	// The table of the start procedure, with the place of each slot as a distance from the table. The slots are in
+	// `.data`, before the table.
+	table_place := idata_place + table_offset
+	for index in 0 ..< weak_count do weak_sources[index].slot = (IMAGE_PLACE + weak_sources[index].slot) - table_place
+	procedure_slots: [start.PROCEDURE_COUNT]int
+	for index in 0 ..< start.PROCEDURE_COUNT do procedure_slots[index] = (idata_place + import_slots[procedure_imports[index]] * 8) - table_place
+	flags := start.MESSAGE_BOX if subsystem == SUBSYSTEM_WINDOWS_GUI else 0
+	start.table_write(result[idata_file_at + table_offset:idata_file_at + table_offset + table_size], program.os_minimum, flags, procedure_slots[:], weak_sources[:weak_count])
+
+	// Each stub of a foreign procedure becomes `jmp qword ptr [rip + slot]`: the slot of the import table, or the weak slot
+	// in `.data`.
+	text_file_at := sections_file_at(sections[:count], IMAGE_PLACE)
+	if tls_block > 0 {
+		directory := idata_file_at + tls_directory_offset
+		put_u64(result, directory + 0, IMAGE_BASE + idata_place + tls_template_offset)
+		put_u64(result, directory + 8, IMAGE_BASE + idata_place + tls_template_offset + tls_block)
+		put_u64(result, directory + 16, IMAGE_BASE + idata_place + tls_index_offset)
+		put_u64(result, directory + 24, IMAGE_BASE + idata_place + tls_callbacks_offset)
+		put_u32(result, directory + 36, TLS_ALIGN_64_BYTES)
+		// Each thread-local field of the code: `_tls_index` relative to the end of the field, or the place of the
+		// variable in the block.
+		for reference := 0; reference + 2 < len(program.code_references); reference += 3 {
+			place := int(program.code_references[reference])
+			switch program.code_references[reference + 1] {
+			case 4:
+				put_u32(result, text_file_at + place, program.thread_locals[program.code_references[reference + 2]].place)
+			case 5:
+				put_u32(result, text_file_at + place, (idata_place + tls_index_offset) - (IMAGE_PLACE + place + 4))
+			}
+		}
+	}
+	for foreign, index in program.foreign {
+		slot_place := -1
+		if foreign_imports[index] >= 0 {
+			slot_place = idata_place + import_slots[foreign_imports[index]] * 8
+		} else if foreign.slot >= 0 && len(foreign.name) > 0 && !windows_bound(bindings, foreign.name) {
+			slot_place = IMAGE_PLACE + foreign.slot
+		}
+		if slot_place < 0 do continue
+		if foreign.place < 0 || foreign.place + 6 > code_size do return nil
+		jump_at := text_file_at + foreign.place
+		result[jump_at + 0] = 0xFF
+		result[jump_at + 1] = 0x25
+		put_u32(result, jump_at + 2, slot_place - (IMAGE_PLACE + foreign.place + 6))
+	}
+
+	// The entry stub at the start of `.bound`: the start procedure with its table, then the entry procedure with the
+	// default context in r15, then ExitProcess with its result. Each field of 4 bytes is relative to its end.
+	// When `main` reads `os.args`, the stub calls `os.hosted_initialize_args` before the entry (`start.STUB_ARGUMENTS`).
+	bound_file_at := sections_file_at(sections[:count], bound_place)
+	stub_plain := start.STUB
+	stub_arguments := start.STUB_ARGUMENTS
+	stub := stub_arguments[:] if arguments else stub_plain[:]
+	entry_field := start.STUB_ARGUMENTS_ENTRY if arguments else start.STUB_ENTRY
+	exit_field := start.STUB_ARGUMENTS_EXIT if arguments else start.STUB_EXIT
+	for index in 0 ..< len(stub) do result[bound_file_at + index] = stub[index]
+	put_u32(result, bound_file_at + start.STUB_TABLE, table_place - (bound_place + start.STUB_TABLE + 4))
+	put_u32(result, bound_file_at + start.STUB_STARTUP, (IMAGE_PLACE + program.startup) - (bound_place + start.STUB_STARTUP + 4))
+	put_u32(result, bound_file_at + start.STUB_CONTEXT, (IMAGE_PLACE + program.context_place) - (bound_place + start.STUB_CONTEXT + 4))
+	if arguments {
+		put_u32(result, bound_file_at + start.STUB_ARGUMENTS_INITIALIZE, (IMAGE_PLACE + program.initialize_arguments) - (bound_place + start.STUB_ARGUMENTS_INITIALIZE + 4))
+	}
+	put_u32(result, bound_file_at + entry_field, (IMAGE_PLACE + entry) - (bound_place + entry_field + 4))
+	exit_slot := idata_place + import_slots[procedure_imports[int(start.Procedure.ExitProcess)]] * 8
+	put_u32(result, bound_file_at + exit_field, exit_slot - (bound_place + exit_field + 4))
+
+	// Each bound code after the stub, and a `jmp rel32` to it at the place of its declaration.
+	bound_at := len(stub)
+	for binding in bindings {
+		if binding.place < 0 do continue
+		bound_at = align_up(bound_at, 16)
+		if binding.place + 5 > code_size do return nil
+		copy(result[bound_file_at + bound_at:bound_file_at + bound_at + len(binding.code)], binding.code)
+		jump_at := text_file_at + binding.place
+		result[jump_at] = 0xE9
+		put_u32(result, jump_at + 1, (bound_place + bound_at) - (IMAGE_PLACE + binding.place + 5))
+		bound_at += len(binding.code)
+	}
+
+	if resources_size > 0 {
+		resources_at := sections_file_at(sections[:count], resources_place)
+		tree := result[resources_at:resources_at + resources.tree_size]
+		resource_data := result[resources_at + resources.tree_size:resources_at + resources_size]
+		resources_write(tree, resource_data, identity, resources, resources_place + resources.tree_size)
+	}
+	if relocations > 0 do relocations_write(result[sections_file_at(sections[:count], relocations_place):], relocation_places)
+	tls_directory_place := idata_place + tls_directory_offset if tls_block > 0 else 0
+	headers_write_full(result, sections[:count], bound_place, subsystem, program.os_minimum, SUBSYSTEM_VERSION_WINDOWS, idata_place + idt_offset, idt_size, idata_place, iat_size, resources_place, resources_size, relocations_place, relocations, WINDOWS_STACK_RESERVE, tls_directory_place, 40 if tls_block > 0 else 0)
+	return result
+}
+
+// True when `bindings` binds the declaration `name`: it is not imported.
+windows_bound :: proc "contextless" (bindings: []Windows_Binding, name: string) -> bool {
+	for binding in bindings {
+		if binding.name == name do return true
+	}
+	return false
+}
+
+// Builds a Windows x86-64 executable from the image of `workspace` with `windows_file`. Its entry stub calls `entry`
+// after the start procedure. Each foreign procedure comes from the DLL of its `#foreign` block, eager or weak as the
+// checker decided for the oldest Windows of the program (`target.OS_MINIMUM`, which the workspace inherits).
+// `bindings` replace the declarations that they name, and the section `.rsrc` holds the resources of `identity`; its
+// zero value writes no section. The workspace is compiled for Windows (`--target windows`). Returns empty if the image
+// is not, if `entry` is missing, if a binding has no code, if a foreign procedure is no export of the DLL of its block
+// (`windows_missing_import` names it), or if `resources_layout` refuses `identity`.
+file_windows :: proc(workspace: compiler.Workspace, entry: string, subsystem: int, bindings: []Binding, identity: Program_Identity = {}) -> []u8 {
+	allocator := image.compiler_bytes_allocator()
+	program, program_ok := image.from_workspace(workspace)
+	bound, bound_error := memory.make_slice(Windows_Binding, len(bindings), allocator)
+	if !program_ok || bound_error != .None do return nil
+	for binding, index in bindings {
+		bound[index] = Windows_Binding{name = binding.name, place = compiler.procedure_place(workspace, binding.name), code = binding.code}
+	}
+	return windows_file(program, compiler.procedure_place(workspace, entry), bound, subsystem, identity, allocator)
+}
+
+// The first foreign procedure of `workspace` that the DLL of its block does not export, with the library of its block,
+// which makes `file_windows` write nothing: Windows refuses at its start a program that imports such a name. Empty
+// strings when there is none. The interpreter of `#run` drops the message of `assert`, so a build program that wants
+// the reason asks it here.
+windows_missing_import :: proc(workspace: compiler.Workspace, bindings: []Binding = nil) -> (name: string, library: string) {
+	allocator := image.compiler_bytes_allocator()
+	for index in 0 ..< compiler.foreign_count(workspace) {
+		foreign_name := compiler.foreign_name(workspace, index)
+		foreign_library := compiler.foreign_library(workspace, index)
+		bound := false
+		for binding in bindings {
+			if binding.name == foreign_name do bound = true
+		}
+		if bound || len(foreign_name) == 0 do continue
+		dll, dll_ok := windows_import_dll(foreign_library, allocator)
+		if !dll_ok do continue
+		if check, _ := windows.import_check(dll, foreign_name, u64(target.OS_MINIMUM)); check == .Missing do return foreign_name, foreign_library
+	}
+	return "", ""
+}
+
+// Builds a Windows executable with `file_windows` and writes it to the output `name` through `compiler.output_write`.
+write_windows :: proc(workspace: compiler.Workspace, entry: string, subsystem: int, bindings: []Binding, name: string, identity: Program_Identity = {}) -> bool {
+	bytes := file_windows(workspace, entry, subsystem, bindings, identity)
+	return len(bytes) > 0 && compiler.output_write(name, bytes, false)
+}

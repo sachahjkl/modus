@@ -1,0 +1,83 @@
+// Post-write validation of a module file written by `std:binary/modus`
+// (`docs/MODULE_CONTRACT.md`, "The module file writer").
+//
+// `std:binary/modus` is pure freestanding and imports only `base:intrinsics`.
+// This file keeps the full post-write contract check (`validate`, export
+// descriptions, records, facts, enums, needs, parameter settings, member texts,
+// and record streams) in `modus:contract/module` so any in-system writer (such
+// as `assemble`) and the contract tests verify every written file against the
+// exact readers of the system.
+#module module
+
+#import "base:intrinsics"
+writer :: #import "std:binary/modus"
+
+// written_file_check reads the written file as a loader and a reader do:
+// validate, then the description of each export, each record and each fact,
+// then enums, needs, parameter settings, member texts, and record streams.
+// A refusal here is a part that only the format of the file shows wrong, or
+// a fault of the writer.
+written_file_check :: proc "contextless" (parts: writer.Module_Parts, file: []u8) -> writer.Refusal_Record {
+	if error := validate(file); error != .None {
+		return {refusal = .Written_File_Not_Valid, value = u64(error)}
+	}
+	for index in 0 ..< len(parts.exports) {
+		if _, ok := function(file, u32(index + 1)); !ok {
+			return {refusal = .Written_File_Not_Valid, table = .Functions, index = u64(index)}
+		}
+	}
+	for index in 0 ..< len(parts.records) {
+		if _, ok := record_type(file, u32(index + 1)); !ok {
+			return {refusal = .Record_Not_Valid, table = .Records, index = u64(index)}
+		}
+	}
+	for index in 0 ..< len(parts.facts) {
+		if _, _, ok := fact(file, u32(index + 1)); !ok {
+			return {refusal = .Fact_Not_Valid, table = .Facts, index = u64(index), value = parts.facts[index].key}
+		}
+	}
+	for index in 0 ..< len(parts.enums) {
+		if _, problem := enum_type(file, u32(index + 1)); problem != .None {
+			return {refusal = .Enum_Not_Valid, table = .Enums, index = u64(index), value = u64(problem)}
+		}
+	}
+	for index in 0 ..< len(parts.exports) {
+		fn, _ := function(file, u32(index + 1))
+		if _, problem := function_enums_check(file, fn); problem != .None {
+			return {refusal = .Enum_Not_Valid, table = .Functions, index = u64(index), value = u64(problem)}
+		}
+		if parameter, valid := function_needs_check(fn); !valid {
+			return {refusal = .Need_Not_Valid, table = .Functions, index = u64(index), value = u64(parameter)}
+		}
+	}
+	if row, problem := parameter_settings_check(file); problem != .None {
+		return {refusal = .Parameter_Setting_Not_Valid, table = .Parameter_Settings, index = u64(row) - 1, value = u64(problem)}
+	}
+	if row, problem := member_texts_check(file); problem != .None {
+		return {refusal = .Member_Text_Not_Valid, table = .Member_Texts, index = u64(row) - 1, value = u64(problem)}
+	}
+	if fault, row := record_streams_check(file); fault != .None {
+		table := writer.Table_Kind.Record_Outputs
+		switch fault {
+		case .Too_Many_Inputs, .Bad_Input, .Inputs_Out_Of_Order:
+			table = .Record_Inputs
+		case .None, .Too_Many_Outputs, .Bad_Output, .Outputs_Out_Of_Order, .Name_Of_Both, .Generic_Output_Alone:
+		}
+		return {refusal = .Record_Streams_Not_Valid, table = table, index = u64(row), value = u64(fault)}
+	}
+	return {}
+}
+
+// write_checked writes a module file with `std:binary/modus` and verifies the
+// written bytes with `written_file_check`.
+write_checked :: proc "contextless" (parts: writer.Module_Parts, output: []u8) -> (size: u64, refusal: writer.Refusal_Record) {
+	size, refusal = writer.write(parts, output)
+	if refusal.refusal != .None {
+		return size, refusal
+	}
+	if check := written_file_check(parts, output[:size]); check.refusal != .None {
+		intrinsics.mem_zero(raw_data(output[:size]), int(size))
+		return 0, check
+	}
+	return size, {}
+}

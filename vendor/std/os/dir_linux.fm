@@ -1,0 +1,194 @@
+#module os
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:temporal"
+
+@(private)
+platform_make_directory :: proc(path: string, perm: Permissions) -> Error {
+	scratch: Path_CString_Scratch
+	c_path, path_err := path_cstring_acquire(&scratch, path)
+	if path_err != .None do return path_err
+	defer path_cstring_release(&scratch)
+	return linux_errno_to_error(linux.directory_create(c_path, transmute(u32)perm))
+}
+
+@(private)
+platform_read_directory :: proc(dir_path: string, allocator: Allocator, location: Source_Place) -> (entries: []File_Info, err: Error) {
+	dir_scratch: Path_CString_Scratch
+	c_path, path_err := path_cstring_acquire(&dir_scratch, dir_path)
+	if path_err != .None do return nil, path_err
+	defer path_cstring_release(&dir_scratch)
+
+	descriptor := linux.file_open(c_path, linux.O_RDONLY | linux.O_DIRECTORY | linux.O_CLOEXEC, 0)
+	if descriptor < 0 do return nil, linux_errno_to_error(descriptor)
+	defer _ = linux.file_close(i32(descriptor))
+
+	list := collections.array_make(File_Info, 16, allocator, location)
+	defer collections.destroy(&list, location)
+
+	buffer: [8192]u8
+	fail_err := Error.None
+	for fail_err == .None {
+		count := linux.getdents64(i32(descriptor), buffer[:])
+		if count == linux.EINTR do continue
+		if count < 0 {
+			fail_err = linux_errno_to_error(count)
+			break
+		}
+		if count == 0 do break
+		offset := 0
+		for offset < int(count) {
+			if offset + 19 > int(count) do break
+			record_length := int(buffer[offset + 16]) | (int(buffer[offset + 17]) << 8)
+			if record_length <= 19 || offset + record_length > int(count) do break
+			entry_type := buffer[offset + 18]
+			name_start := offset + 19
+			name_end := name_start
+			for name_end < offset + record_length && buffer[name_end] != 0 {
+				name_end += 1
+			}
+			raw_name := transmute(string)(buffer[name_start:name_end])
+			if raw_name != "." && raw_name != ".." {
+				child_scratch: Path_CString_Scratch
+				child_cstr, child_text, join_err := path_cstring_join_acquire(&child_scratch, dir_path, raw_name)
+				if join_err != .None {
+					fail_err = join_err
+					break
+				}
+				entry_is_dir := entry_type == linux.DT_DIR
+				entry_file_type := File_Type.Other
+				if entry_type == linux.DT_DIR {
+					entry_file_type = .Directory
+				} else if entry_type == linux.DT_LNK {
+					entry_file_type = .Symlink
+				} else if entry_type == linux.DT_REG {
+					entry_file_type = .Regular
+				}
+				entry_size: i64 = 0
+				entry_mode: Permissions
+				entry_mtime: temporal.Instant
+				entry_atime: temporal.Instant
+				entry_ctime: temporal.Instant
+				child_status: linux.File_Status
+				if linux.file_status(child_cstr, &child_status) == 0 {
+					entry_size = child_status.size
+					entry_mode = perm_number(child_status.mode)
+					entry_mtime = temporal.instant_from_unix_seconds(child_status.modification_seconds, i32(child_status.modification_nanoseconds))
+					entry_atime = temporal.instant_from_unix_seconds(child_status.access_seconds, i32(child_status.access_nanoseconds))
+					entry_ctime = temporal.instant_from_unix_seconds(child_status.change_seconds, i32(child_status.change_nanoseconds))
+					if entry_type == linux.DT_UNKNOWN || entry_type == linux.DT_LNK {
+						entry_is_dir = (child_status.mode & linux.S_IFMT) == linux.S_IFDIR
+					}
+				}
+				if entry_type == linux.DT_UNKNOWN {
+					link_status: linux.File_Status
+					if linux.file_status_no_follow(child_cstr, &link_status) == 0 {
+						mode_kind := link_status.mode & linux.S_IFMT
+						if mode_kind == linux.S_IFDIR {
+							entry_file_type = .Directory
+						} else if mode_kind == linux.S_IFLNK {
+							entry_file_type = .Symlink
+						} else if mode_kind == linux.S_IFREG {
+							entry_file_type = .Regular
+						}
+					}
+				}
+				cloned_name, name_err := strings.clone(raw_name, allocator, location)
+				if name_err != .None {
+					path_cstring_release(&child_scratch)
+					fail_err = allocator_error_to_os_error(name_err)
+					break
+				}
+				cloned_fullpath, full_err := strings.clone(child_text, allocator, location)
+				path_cstring_release(&child_scratch)
+				if full_err != .None {
+					memory.free(cloned_name, allocator, location)
+					fail_err = allocator_error_to_os_error(full_err)
+					break
+				}
+				info := File_Info{
+					name              = cloned_name,
+					fullpath          = cloned_fullpath,
+					size              = entry_size,
+					is_dir            = entry_is_dir,
+					type              = entry_file_type,
+					mode              = entry_mode,
+					modification_time = entry_mtime,
+					access_time       = entry_atime,
+					creation_time     = entry_ctime,
+				}
+				if app_err := collections.append(&list, info, location); app_err != .None {
+					memory.free(cloned_name, allocator, location)
+					memory.free(cloned_fullpath, allocator, location)
+					fail_err = allocator_error_to_os_error(app_err)
+					break
+				}
+			}
+			offset += record_length
+		}
+	}
+
+	items := collections.to_slice(&list)
+	if fail_err != .None {
+		for item in items {
+			memory.free(item.name, allocator, location)
+			memory.free(item.fullpath, allocator, location)
+		}
+		return nil, fail_err
+	}
+	if len(items) == 0 do return nil, .None
+
+	result, slice_err := memory.make_slice_non_zeroed(File_Info, len(items), allocator, location)
+	if slice_err != .None {
+		for item in items {
+			memory.free(item.name, allocator, location)
+			memory.free(item.fullpath, allocator, location)
+		}
+		return nil, allocator_error_to_os_error(slice_err)
+	}
+	for index in 0 ..< len(items) {
+		result[index] = items[index]
+	}
+	return result, .None
+}
+
+@(private)
+platform_working_directory :: proc(allocator: Allocator, location: Source_Place) -> (directory: string, err: Error) {
+	stack_buffer: [4096]u8
+	length := linux.working_directory_get(stack_buffer[:])
+	if length > 1 {
+		cloned, clone_err := strings.clone(transmute(string)(stack_buffer[:int(length) - 1]), allocator, location)
+		if clone_err != .None do return "", allocator_error_to_os_error(clone_err)
+		return cloned, .None
+	}
+	if length != linux.ERANGE do return "", linux_errno_to_error(length)
+	capacity := 8192
+	for capacity <= 1_048_576 {
+		buffer, alloc_err := memory.allocate_bytes_non_zeroed(capacity, 1, heap_allocator(), location)
+		if alloc_err != .None do return "", .Out_Of_Memory
+		grown := linux.working_directory_get(buffer)
+		if grown > 1 {
+			cloned, clone_err := strings.clone(transmute(string)(buffer[:int(grown) - 1]), allocator, location)
+			memory.free(buffer, heap_allocator())
+			if clone_err != .None do return "", allocator_error_to_os_error(clone_err)
+			return cloned, .None
+		}
+		memory.free(buffer, heap_allocator())
+		if grown != linux.ERANGE do return "", linux_errno_to_error(grown)
+		capacity *= 2
+	}
+	return "", .IO_Error
+}
+
+@(private)
+platform_change_directory :: proc(path: string) -> Error {
+	scratch: Path_CString_Scratch
+	c_path, path_err := path_cstring_acquire(&scratch, path)
+	if path_err != .None do return path_err
+	defer path_cstring_release(&scratch)
+	status := linux.working_directory_set(c_path)
+	return linux_errno_to_error(status)
+}

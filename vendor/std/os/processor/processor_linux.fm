@@ -1,0 +1,223 @@
+#module processor
+
+#import "std:sys/linux"
+
+// The passes over the threads of the process in `pin_process`. A thread that a thread not yet pinned starts during a
+// pass takes the old mask, so the walk repeats until a pass changes no thread; each pass pins every thread that it
+// finds, so a second pass ends it unless threads keep starting threads.
+@(private = "file")
+PIN_PASS_MOST :: 8
+
+@(private)
+platform_performance_processors :: proc() -> (processors: Set, err: Error) {
+	return linux_performance_processors("/sys")
+}
+
+// The processors of the fastest class, from the sysfs mounted at `sysfs` (`/sys` for `performance_processors`):
+// - the processors of `devices/cpu_core/cpus`, the performance cores of an Intel hybrid processor;
+// - else the online processors (`devices/system/cpu/online`) with the highest `cpu_capacity`, the capacity that the
+//   scheduler gives each processor: below the others on the small cores of ARM big.LITTLE and of Intel hybrid;
+// - else, when an online processor has no `cpu_capacity`, every online processor;
+// - else, with no list of online processors, every processor that the calling thread may run on.
+// `acpi_cppc/highest_perf` is not a class: AMD preferred cores and Intel Turbo Boost Max 3.0 rank the cores of one
+// class there, so its highest value names one or two cores.
+linux_performance_processors :: proc(sysfs: string) -> (processors: Set, err: Error) {
+	text: [16384]u8
+	if list, read := sysfs_read(sysfs, "/devices/cpu_core/cpus", text[:]); read {
+		if set, parsed, overflow := processor_list_parse(list); parsed && (set_count(set) > 0 || overflow) {
+			return set, .Too_Many_Processors if overflow else .None
+		}
+	}
+	online: Set
+	parsed, overflow: bool
+	if list, read := sysfs_read(sysfs, "/devices/system/cpu/online", text[:]); read do online, parsed, overflow = processor_list_parse(list)
+	if !parsed || (set_count(online) == 0 && !overflow) do return linux_thread_processors()
+	whole := Error.Too_Many_Processors if overflow else Error.None
+	fastest: Set
+	highest := -1
+	name: [64]u8
+	for processor in 0 ..< PROCESSOR_MOST {
+		if !set_contains(online, processor) do continue
+		capacity_text, capacity_read := sysfs_read(sysfs, processor_file_name(name[:], processor, "/cpu_capacity"), text[:])
+		if !capacity_read do return online, whole
+		capacity, valid := decimal_parse(capacity_text)
+		if !valid do return online, whole
+		if capacity > highest {
+			fastest = {}
+			highest = capacity
+		}
+		if capacity == highest do _ = set_add(&fastest, processor)
+	}
+	return fastest, whole
+}
+
+// The processors that the calling thread may run on. The kernel refuses a mask shorter than its count of possible
+// processors with EINVAL.
+@(private = "file")
+linux_thread_processors :: proc() -> (processors: Set, err: Error) {
+	set: Set
+	if _, status := linux.sched_getaffinity(0, size_of(set.words), &set.words); status != .NONE {
+		return {}, .Too_Many_Processors if status == .EINVAL else .Refused
+	}
+	return set, .None
+}
+
+// The text of the file `root` + `name`, read into `buffer`. False when the file is missing or does not fit.
+@(private = "file")
+sysfs_read :: proc(root: string, name: string, buffer: []u8) -> (text: string, ok: bool) {
+	path: [512]u8
+	if len(root) + len(name) + 1 > len(path) do return "", false
+	for index in 0 ..< len(root) do path[index] = root[index]
+	for index in 0 ..< len(name) do path[len(root) + index] = name[index]
+	path[len(root) + len(name)] = 0
+	descriptor := linux.file_open(&path[0], linux.O_RDONLY | linux.O_CLOEXEC, 0)
+	if descriptor < 0 do return "", false
+	defer _ = linux.file_close(i32(descriptor))
+	count := 0
+	for count < len(buffer) {
+		result := linux.read_bytes(i32(descriptor), buffer[count:])
+		if result == linux.EINTR do continue
+		if result < 0 do return "", false
+		if result == 0 do return string(buffer[:count]), true
+		count += int(result)
+	}
+	return "", false
+}
+
+// `/devices/system/cpu/cpu<processor><file>`, written into `buffer`.
+@(private = "file")
+processor_file_name :: proc(buffer: []u8, processor: int, file: string) -> string {
+	head := "/devices/system/cpu/cpu"
+	digits: [20]u8
+	digit_count := 0
+	value := processor
+	for {
+		digits[digit_count] = u8('0' + value % 10)
+		digit_count += 1
+		value /= 10
+		if value == 0 do break
+	}
+	if len(head) + digit_count + len(file) > len(buffer) do return ""
+	cursor := 0
+	for index in 0 ..< len(head) {
+		buffer[cursor] = head[index]
+		cursor += 1
+	}
+	for index := digit_count - 1; index >= 0; index -= 1 {
+		buffer[cursor] = digits[index]
+		cursor += 1
+	}
+	for index in 0 ..< len(file) {
+		buffer[cursor] = file[index]
+		cursor += 1
+	}
+	return string(buffer[:cursor])
+}
+
+// A list of processors as the kernel writes it, `0-3,8,10-11` and a line end. False when the text is not such a list.
+// `overflow` is true when the list names a processor that a `Set` cannot hold; the set holds the others.
+@(private = "file")
+processor_list_parse :: proc(text: string) -> (set: Set, ok: bool, overflow: bool) {
+	end := len(text)
+	for end > 0 && (text[end - 1] == '\n' || text[end - 1] == ' ') do end -= 1
+	cursor := 0
+	for cursor < end {
+		first, first_end, first_ok := decimal_at(text[:end], cursor)
+		if !first_ok do return {}, false, false
+		last := first
+		cursor = first_end
+		if cursor < end && text[cursor] == '-' {
+			last_end: int
+			last_ok: bool
+			last, last_end, last_ok = decimal_at(text[:end], cursor + 1)
+			if !last_ok || last < first do return {}, false, false
+			cursor = last_end
+		}
+		if last >= PROCESSOR_MOST do overflow = true
+		for processor in first ..= min(last, PROCESSOR_MOST - 1) do _ = set_add(&set, processor)
+		if cursor < end {
+			if text[cursor] != ',' do return {}, false, false
+			cursor += 1
+			if cursor == end do return {}, false, false
+		}
+	}
+	return set, true, overflow
+}
+
+// The decimal number that starts at `start`, and the place after it.
+@(private = "file")
+decimal_at :: proc(text: string, start: int) -> (value: int, end: int, ok: bool) {
+	end = start
+	for end < len(text) && text[end] >= '0' && text[end] <= '9' {
+		value = value * 10 + int(text[end] - '0')
+		if value > 1_000_000_000 do return 0, end, false
+		end += 1
+	}
+	return value, end, end > start
+}
+
+// A file that holds one decimal number and a line end.
+@(private = "file")
+decimal_parse :: proc(text: string) -> (value: int, ok: bool) {
+	end := len(text)
+	for end > 0 && (text[end - 1] == '\n' || text[end - 1] == ' ') do end -= 1
+	number, number_end, number_ok := decimal_at(text[:end], 0)
+	return number, number_ok && number_end == end
+}
+
+@(private)
+platform_pin_process :: proc(processors: Set) -> Error {
+	if set_count(processors) == 0 do return .Empty_Set
+	mask := processors
+	// The calling thread first: each thread that it starts from now on takes the mask.
+	if _, status := linux.sched_setaffinity(0, size_of(mask.words), &mask.words); status != .NONE do return .Refused
+	// The kernel keeps the processors of the set that the cpuset of the process allows: each other thread is compared
+	// with the mask that the calling thread now has.
+	effective: Set
+	if _, status := linux.sched_getaffinity(0, size_of(effective.words), &effective.words); status != .NONE {
+		return .Too_Many_Processors if status == .EINVAL else .Refused
+	}
+	for _ in 0 ..< PIN_PASS_MOST {
+		changed, err := linux_pin_threads(&mask, effective)
+		if err != .None do return err
+		if !changed do return .None
+	}
+	return .Refused
+}
+
+// Gives `mask` to each thread of `/proc/self/task` whose mask is not `effective`. A thread that ends during the walk is
+// skipped.
+@(private = "file")
+linux_pin_threads :: proc(mask: ^Set, effective: Set) -> (changed: bool, err: Error) {
+	tasks := "/proc/self/task\x00"
+	descriptor := linux.file_open(raw_data(tasks), linux.O_RDONLY | linux.O_DIRECTORY | linux.O_CLOEXEC, 0)
+	if descriptor < 0 do return false, .Refused
+	defer _ = linux.file_close(i32(descriptor))
+	entries: [4096]u8
+	for {
+		count := linux.directory_read_entries(i32(descriptor), entries[:])
+		if count == linux.EINTR do continue
+		if count < 0 do return false, .Refused
+		if count == 0 do return changed, .None
+		offset := 0
+		for offset + 19 <= int(count) {
+			record_length := int(entries[offset + 16]) | int(entries[offset + 17]) << 8
+			if record_length <= 0 || offset + record_length > int(count) do break
+			name_end := offset + 19
+			for name_end < offset + record_length && entries[name_end] != 0 do name_end += 1
+			thread, thread_end, is_number := decimal_at(string(entries[:name_end]), offset + 19)
+			offset += record_length
+			if !is_number || thread_end != name_end do continue
+			current: Set
+			if _, status := linux.sched_getaffinity(linux.Pid(thread), size_of(current.words), &current.words); status != .NONE {
+				if status == .ESRCH do continue
+				return false, .Too_Many_Processors if status == .EINVAL else .Refused
+			}
+			if current.words == effective.words do continue
+			if _, status := linux.sched_setaffinity(linux.Pid(thread), size_of(mask.words), &mask.words); status != .NONE && status != .ESRCH {
+				return false, .Refused
+			}
+			changed = true
+		}
+	}
+}

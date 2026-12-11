@@ -1,0 +1,1303 @@
+#module sort
+
+// Freestanding deterministic polymorphic sorting, adaptive merge sorting,
+// integer and floating-point radix sorting, and order-statistic selection.
+// Zero OS imports: works identically in `#run`, Linux, Windows, UEFI, and
+// Modus modules.
+//
+// Core comparison sorts include `sort_slice` (dispatches to `pdq_sort`),
+// `pdq_sort`, `intro_sort`, `heap_sort`, `smooth_sort`, `hodgepodge_sort`,
+// `shell_sort`, `comb_sort`, `cocktail_sort`, `cycle_sort`, `insertion_sort`,
+// `binary_insertion_sort`, and `sorting_network_sort`. Stable adaptive merge
+// sorts (`merge_sort`, `tim_sort`, `power_sort`, `drift_sort`, and
+// `in_place_merge_sort`), distribution sorts (`counting_sort_u8`,
+// `counting_sort_u16`, `radix_sort_u32`, `radix_sort_i32`, `radix_sort_u64`,
+// `radix_sort_i64`, `radix_sort_f32`, `radix_sort_f64`,
+// `american_flag_sort_u32`, and `american_flag_sort_u64`), and selection
+// utilities (`binary_search`, `lower_bound`, `upper_bound`, `equal_range`,
+// `exponential_search`, `quick_select`, `intro_select`, `partial_sort`,
+// `partition`, `stable_partition`, and `dedup_sorted`) live alongside them.
+//
+// ```formula
+// #module example
+//
+// #import "std:sort"
+//
+// less_int :: proc(left: int, right: int) -> bool { return left < right }
+// compare_int :: proc(left: int, right: int) -> int {
+// 	if left < right do return -1
+// 	if left > right do return 1
+// 	return 0
+// }
+//
+// main :: proc() -> int {
+// 	values := [8]int{9, 1, 5, 3, 7, 2, 8, 4}
+// 	sort.sort_slice(values[:], less_int)
+// 	assert(sort.is_sorted(values[:], less_int))
+// 	assert(values[0] == 1 && values[7] == 9)
+// 	index, found := sort.binary_search(values[:], 5, compare_int)
+// 	assert(found && index == 4)
+// 	return 0
+// }
+// ```
+
+// ============================================================================
+// Internal Utilities
+// ============================================================================
+
+@(private)
+swap_elements :: proc(items: []$Element, first: int, second: int) {
+	temporary := items[first]
+	items[first] = items[second]
+	items[second] = temporary
+}
+
+@(private)
+compare_swap :: proc(
+	items:  []$Element,
+	first:  int,
+	second: int,
+	less:   proc(left: Element, right: Element) -> bool,
+) {
+	if less(items[second], items[first]) {
+		temporary := items[first]
+		items[first] = items[second]
+		items[second] = temporary
+	}
+}
+
+@(private)
+floor_log2 :: proc "contextless" (value: int) -> int {
+	if value <= 1 do return 0
+	result := 0
+	remaining := value
+	for remaining > 1 {
+		remaining >>= 1
+		result += 1
+	}
+	return result
+}
+
+@(private)
+sort_three_indices :: proc(
+	items:  []$Element,
+	first:  int,
+	second: int,
+	third:  int,
+	less:   proc(left: Element, right: Element) -> bool,
+) {
+	compare_swap(items, first, second, less)
+	compare_swap(items, second, third, less)
+	compare_swap(items, first, second, less)
+}
+
+@(private)
+less_u32 :: proc(left: u32, right: u32) -> bool { return left < right }
+
+@(private)
+less_u64 :: proc(left: u64, right: u64) -> bool { return left < right }
+
+@(private)
+less_i32 :: proc(left: i32, right: i32) -> bool { return left < right }
+
+@(private)
+less_i64 :: proc(left: i64, right: i64) -> bool { return left < right }
+
+@(private)
+less_f32 :: proc(left: f32, right: f32) -> bool {
+	return float_to_sortable_u32(left) < float_to_sortable_u32(right)
+}
+
+@(private)
+less_f64 :: proc(left: f64, right: f64) -> bool {
+	return float_to_sortable_u64(left) < float_to_sortable_u64(right)
+}
+
+// ============================================================================
+// Order Predicates and Slice Permutations
+// ============================================================================
+
+// Reports whether items is already ordered according to less.
+is_sorted :: proc(items: []$Element, less: proc(left: Element, right: Element) -> bool) -> bool {
+	for index := 1; index < len(items); index += 1 {
+		if less(items[index], items[index - 1]) do return false
+	}
+	return true
+}
+
+// Returns the length of the longest prefix of items that is sorted according to less.
+is_sorted_until :: proc(items: []$Element, less: proc(left: Element, right: Element) -> bool) -> int {
+	count := len(items)
+	if count <= 1 do return count
+	for index := 1; index < count; index += 1 {
+		if less(items[index], items[index - 1]) do return index
+	}
+	return count
+}
+
+// Reverses the order of elements in items in place.
+reverse :: proc(items: []$Element) {
+	left := 0
+	right := len(items) - 1
+	for left < right {
+		temporary := items[left]
+		items[left] = items[right]
+		items[right] = temporary
+		left += 1
+		right -= 1
+	}
+}
+
+// Rotates items left in place so the element at middle moves to index 0.
+rotate :: proc(items: []$Element, middle: int) {
+	count := len(items)
+	if middle <= 0 || middle >= count do return
+	reverse(items[:middle])
+	reverse(items[middle:])
+	reverse(items)
+}
+
+// ============================================================================
+// Insertion Sorts and Optimal Sorting Networks
+// ============================================================================
+
+// Sorts items in place using stable insertion sort.
+insertion_sort :: proc(items: []$Element, less: proc(left: Element, right: Element) -> bool) {
+	for index := 1; index < len(items); index += 1 {
+		key := items[index]
+		position := index
+		for position > 0 && less(key, items[position - 1]) {
+			items[position] = items[position - 1]
+			position -= 1
+		}
+		items[position] = key
+	}
+}
+
+// Sorts items in place using stable binary insertion sort to minimize comparisons.
+binary_insertion_sort :: proc(items: []$Element, less: proc(left: Element, right: Element) -> bool) {
+	binary_insertion_sort_from(items, 1, less)
+}
+
+@(private)
+binary_insertion_sort_from :: proc(
+	items: []$Element,
+	start: int,
+	less:  proc(left: Element, right: Element) -> bool,
+) {
+	count := len(items)
+	begin := start
+	if begin < 1 do begin = 1
+	for index := begin; index < count; index += 1 {
+		key := items[index]
+		// Upper bound preserves stability by placing key after equal elements.
+		low := 0
+		high := index
+		for low < high {
+			middle := low + (high - low) / 2
+			if less(key, items[middle]) {
+				high = middle
+			} else {
+				low = middle + 1
+			}
+		}
+		for position := index; position > low; position -= 1 {
+			items[position] = items[position - 1]
+		}
+		items[low] = key
+	}
+}
+
+// Sorts items in place using minimal-comparison sorting networks for lengths 2 through 8,
+// falling back to `insertion_sort` for larger slices.
+sorting_network_sort :: proc(items: []$Element, less: proc(left: Element, right: Element) -> bool) {
+	count := len(items)
+	if count <= 1 do return
+	switch count {
+	case 2:
+		compare_swap(items, 0, 1, less)
+	case 3:
+		compare_swap(items, 0, 2, less)
+		compare_swap(items, 0, 1, less)
+		compare_swap(items, 1, 2, less)
+	case 4:
+		compare_swap(items, 0, 2, less)
+		compare_swap(items, 1, 3, less)
+		compare_swap(items, 0, 1, less)
+		compare_swap(items, 2, 3, less)
+		compare_swap(items, 1, 2, less)
+	case 5:
+		compare_swap(items, 0, 3, less)
+		compare_swap(items, 1, 4, less)
+		compare_swap(items, 0, 2, less)
+		compare_swap(items, 1, 3, less)
+		compare_swap(items, 0, 1, less)
+		compare_swap(items, 2, 4, less)
+		compare_swap(items, 1, 2, less)
+		compare_swap(items, 3, 4, less)
+		compare_swap(items, 2, 3, less)
+	case 6:
+		compare_swap(items, 0, 5, less)
+		compare_swap(items, 1, 3, less)
+		compare_swap(items, 2, 4, less)
+		compare_swap(items, 1, 2, less)
+		compare_swap(items, 3, 4, less)
+		compare_swap(items, 0, 3, less)
+		compare_swap(items, 2, 5, less)
+		compare_swap(items, 0, 1, less)
+		compare_swap(items, 2, 3, less)
+		compare_swap(items, 4, 5, less)
+		compare_swap(items, 1, 2, less)
+		compare_swap(items, 3, 4, less)
+	case 7:
+		compare_swap(items, 0, 6, less)
+		compare_swap(items, 2, 3, less)
+		compare_swap(items, 4, 5, less)
+		compare_swap(items, 0, 2, less)
+		compare_swap(items, 1, 4, less)
+		compare_swap(items, 3, 6, less)
+		compare_swap(items, 0, 1, less)
+		compare_swap(items, 2, 5, less)
+		compare_swap(items, 3, 4, less)
+		compare_swap(items, 1, 2, less)
+		compare_swap(items, 4, 6, less)
+		compare_swap(items, 2, 3, less)
+		compare_swap(items, 4, 5, less)
+		compare_swap(items, 1, 2, less)
+		compare_swap(items, 3, 4, less)
+		compare_swap(items, 5, 6, less)
+	case 8:
+		compare_swap(items, 0, 2, less)
+		compare_swap(items, 1, 3, less)
+		compare_swap(items, 4, 6, less)
+		compare_swap(items, 5, 7, less)
+		compare_swap(items, 0, 4, less)
+		compare_swap(items, 1, 5, less)
+		compare_swap(items, 2, 6, less)
+		compare_swap(items, 3, 7, less)
+		compare_swap(items, 0, 1, less)
+		compare_swap(items, 2, 3, less)
+		compare_swap(items, 4, 5, less)
+		compare_swap(items, 6, 7, less)
+		compare_swap(items, 2, 4, less)
+		compare_swap(items, 3, 5, less)
+		compare_swap(items, 1, 4, less)
+		compare_swap(items, 3, 6, less)
+		compare_swap(items, 1, 2, less)
+		compare_swap(items, 3, 4, less)
+		compare_swap(items, 5, 6, less)
+	case:
+		insertion_sort(items, less)
+	}
+}
+
+// ============================================================================
+// Heapsort (Floyd Bottom-Up Sift-Down)
+// ============================================================================
+
+@(private)
+sift_down_floyd :: proc(
+	items: []$Element,
+	start: int,
+	end:   int,
+	less:  proc(left: Element, right: Element) -> bool,
+) {
+	saved := items[start]
+	hole := start
+	// Descend along the path of largest children using one comparison per level.
+	for {
+		left_child := hole * 2 + 1
+		if left_child >= end do break
+		largest_child := left_child
+		right_child := left_child + 1
+		if right_child < end && less(items[left_child], items[right_child]) {
+			largest_child = right_child
+		}
+		items[hole] = items[largest_child]
+		hole = largest_child
+	}
+	// Sift the original root upward from the leaf to its final heap position.
+	for hole > start {
+		parent := (hole - 1) / 2
+		if !less(items[parent], saved) do break
+		items[hole] = items[parent]
+		hole = parent
+	}
+	items[hole] = saved
+}
+
+// Sorts items in place using Floyd bottom-up heapsort with zero auxiliary memory.
+heap_sort :: proc(items: []$Element, less: proc(left: Element, right: Element) -> bool) {
+	count := len(items)
+	if count <= 1 do return
+	for start := (count / 2) - 1; start >= 0; start -= 1 {
+		sift_down_floyd(items, start, count, less)
+	}
+	for end := count - 1; end > 0; end -= 1 {
+		swap_elements(items, 0, end)
+		sift_down_floyd(items, 0, end, less)
+	}
+}
+
+// ============================================================================
+// Introsort
+// ============================================================================
+
+@(private)
+intro_sort_loop :: proc(
+	items:       []$Element,
+	depth_limit: int,
+	less:        proc(left: Element, right: Element) -> bool,
+) {
+	slice := items
+	remaining_depth := depth_limit
+	for len(slice) > 16 {
+		if remaining_depth == 0 {
+			heap_sort(slice, less)
+			return
+		}
+		remaining_depth -= 1
+
+		count := len(slice)
+		middle := count / 2
+		sort_three_indices(slice, 0, middle, count - 1, less)
+		// Place median pivot at index 1 and Hoare-partition slice[1 : count - 1].
+		pivot := slice[middle]
+		left := 0
+		right := count - 1
+		for {
+			for less(slice[left], pivot) {
+				left += 1
+			}
+			for less(pivot, slice[right]) {
+				right -= 1
+			}
+			if left >= right do break
+			swap_elements(slice, left, right)
+			left += 1
+			right -= 1
+		}
+
+		// Recurse on the smaller half and loop on the larger half to bound stack depth.
+		left_slice := slice[:right + 1]
+		right_slice := slice[right + 1:]
+		if len(left_slice) < len(right_slice) {
+			intro_sort_loop(left_slice, remaining_depth, less)
+			slice = right_slice
+		} else {
+			intro_sort_loop(right_slice, remaining_depth, less)
+			slice = left_slice
+		}
+	}
+	if len(slice) > 1 {
+		insertion_sort(slice, less)
+	}
+}
+
+// Sorts items in place using introspective sort (quicksort with median-of-three pivot,
+// heapsort fallback on deep recursion, and insertion sort for small partitions).
+intro_sort :: proc(items: []$Element, less: proc(left: Element, right: Element) -> bool) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= 8 {
+		sorting_network_sort(items, less)
+		return
+	}
+	if count <= 16 {
+		insertion_sort(items, less)
+		return
+	}
+	intro_sort_loop(items, 2 * floor_log2(count), less)
+}
+
+// ============================================================================
+// Pattern-Defeating Quicksort (pdqsort)
+// ============================================================================
+
+@(private)
+PDQ_INSERTION_THRESHOLD :: 24
+
+@(private)
+PDQ_NINTHER_THRESHOLD :: 128
+
+@(private)
+PDQ_PARTIAL_INSERTION_LIMIT :: 8
+
+@(private)
+partial_insertion_sort :: proc(
+	items: []$Element,
+	less:  proc(left: Element, right: Element) -> bool,
+) -> bool {
+	count := len(items)
+	if count <= 1 do return true
+	moves := 0
+	for index := 1; index < count; index += 1 {
+		if less(items[index], items[index - 1]) {
+			key := items[index]
+			position := index
+			for position > 0 && less(key, items[position - 1]) {
+				items[position] = items[position - 1]
+				position -= 1
+			}
+			items[position] = key
+			moves += index - position
+			if moves > PDQ_PARTIAL_INSERTION_LIMIT do return false
+		}
+	}
+	return true
+}
+
+@(private)
+pdq_partition_right :: proc(
+	items: []$Element,
+	less:  proc(left: Element, right: Element) -> bool,
+) -> (pivot_index: int, already_partitioned: bool) {
+	count := len(items)
+	pivot := items[0]
+	first := 1
+	last := count
+
+	for first < last && less(items[first], pivot) {
+		first += 1
+	}
+	for first < last && !less(items[last - 1], pivot) {
+		last -= 1
+	}
+
+	already_partitioned = first >= last
+	for first < last {
+		swap_elements(items, first, last - 1)
+		first += 1
+		last -= 1
+		for first < last && less(items[first], pivot) {
+			first += 1
+		}
+		for first < last && !less(items[last - 1], pivot) {
+			last -= 1
+		}
+	}
+
+	pivot_position := first - 1
+	items[0] = items[pivot_position]
+	items[pivot_position] = pivot
+	return pivot_position, already_partitioned
+}
+
+@(private)
+pdq_partition_left :: proc(
+	items: []$Element,
+	less:  proc(left: Element, right: Element) -> bool,
+) -> int {
+	count := len(items)
+	pivot := items[0]
+	first := 1
+	last := count
+
+	for first < last && !less(pivot, items[first]) {
+		first += 1
+	}
+	for first < last && less(pivot, items[last - 1]) {
+		last -= 1
+	}
+
+	for first < last {
+		swap_elements(items, first, last - 1)
+		first += 1
+		last -= 1
+		for first < last && !less(pivot, items[first]) {
+			first += 1
+		}
+		for first < last && less(pivot, items[last - 1]) {
+			last -= 1
+		}
+	}
+
+	pivot_position := first - 1
+	items[0] = items[pivot_position]
+	items[pivot_position] = pivot
+	return pivot_position
+}
+
+@(private)
+pdq_sort_range :: proc(
+	items:       []$Element,
+	start:       int,
+	end:         int,
+	bad_allowed: int,
+	leftmost:    bool,
+	less:        proc(left: Element, right: Element) -> bool,
+) {
+	range_start := start
+	range_end := end
+	remaining_bad := bad_allowed
+	is_leftmost := leftmost
+
+	for {
+		size := range_end - range_start
+		if size <= PDQ_INSERTION_THRESHOLD {
+			if size <= 8 {
+				sorting_network_sort(items[range_start:range_end], less)
+			} else {
+				insertion_sort(items[range_start:range_end], less)
+			}
+			return
+		}
+
+		subslice := items[range_start:range_end]
+		half_size := size / 2
+		if size > PDQ_NINTHER_THRESHOLD {
+			// Tukey pseudomedian of 9 places the selected pivot at subslice[0].
+			sort_three_indices(subslice, 0, half_size, size - 1, less)
+			sort_three_indices(subslice, 1, half_size - 1, size - 2, less)
+			sort_three_indices(subslice, 2, half_size + 1, size - 3, less)
+			sort_three_indices(subslice, half_size - 1, half_size, half_size + 1, less)
+			swap_elements(subslice, 0, half_size)
+		} else {
+			sort_three_indices(subslice, half_size, 0, size - 1, less)
+		}
+
+		// When the chosen pivot equals the predecessor element, group all elements equal
+		// to the pivot on the left so duplicate-heavy slices avoid quadratic recursion.
+		if !is_leftmost && !less(items[range_start - 1], subslice[0]) {
+			pivot_offset := pdq_partition_left(subslice, less)
+			range_start += pivot_offset + 1
+			is_leftmost = false
+			continue
+		}
+
+		pivot_offset, already_partitioned := pdq_partition_right(subslice, less)
+		left_size := pivot_offset
+		right_size := size - (pivot_offset + 1)
+		highly_unbalanced := left_size < size / 8 || right_size < size / 8
+
+		if highly_unbalanced {
+			remaining_bad -= 1
+			if remaining_bad <= 0 {
+				heap_sort(subslice, less)
+				return
+			}
+			// Deterministic pattern-breaking swaps disrupt adversarial input orderings.
+			if left_size >= PDQ_INSERTION_THRESHOLD {
+				swap_elements(subslice, 0, left_size / 4)
+				swap_elements(subslice, pivot_offset - 1, pivot_offset - left_size / 4)
+				if left_size > PDQ_NINTHER_THRESHOLD {
+					swap_elements(subslice, 1, left_size / 4 + 1)
+					swap_elements(subslice, 2, left_size / 4 + 2)
+					swap_elements(subslice, pivot_offset - 2, pivot_offset - left_size / 4 - 1)
+					swap_elements(subslice, pivot_offset - 3, pivot_offset - left_size / 4 - 2)
+				}
+			}
+			if right_size >= PDQ_INSERTION_THRESHOLD {
+				right_begin := pivot_offset + 1
+				swap_elements(subslice, right_begin, right_begin + right_size / 4)
+				swap_elements(subslice, size - 1, size - 1 - right_size / 4)
+				if right_size > PDQ_NINTHER_THRESHOLD {
+					swap_elements(subslice, right_begin + 1, right_begin + right_size / 4 + 1)
+					swap_elements(subslice, right_begin + 2, right_begin + right_size / 4 + 2)
+					swap_elements(subslice, size - 2, size - 2 - right_size / 4)
+					swap_elements(subslice, size - 3, size - 3 - right_size / 4)
+				}
+			}
+		} else if already_partitioned {
+			left_done := partial_insertion_sort(items[range_start : range_start + pivot_offset], less)
+			right_done := partial_insertion_sort(items[range_start + pivot_offset + 1 : range_end], less)
+			if left_done && right_done do return
+		}
+
+		// Recurse on the left partition and tail-loop on the right partition.
+		pdq_sort_range(items, range_start, range_start + pivot_offset, remaining_bad, is_leftmost, less)
+		range_start = range_start + pivot_offset + 1
+		is_leftmost = false
+	}
+}
+
+// Sorts items in place using Orson Peters Pattern-Defeating Quicksort: Ninther pivot
+// selection, equal-element partitioning, nearly-sorted insertion detection, deterministic
+// pattern breaking, and heapsort worst-case fallback.
+pdq_sort :: proc(items: []$Element, less: proc(left: Element, right: Element) -> bool) {
+	count := len(items)
+	if count <= 1 do return
+	pdq_sort_range(items, 0, count, floor_log2(count) + 1, true, less)
+}
+
+// ============================================================================
+// Shellsort, Comb Sort, Cocktail Sort, Cycle Sort
+// ============================================================================
+
+// Sorts items in place using Shellsort with the Ciura gap sequence extended by factor 2.25.
+shell_sort :: proc(items: []$Element, less: proc(left: Element, right: Element) -> bool) {
+	count := len(items)
+	if count <= 1 do return
+
+	gaps: [32]int
+	gaps[0] = 1
+	gaps[1] = 4
+	gaps[2] = 10
+	gaps[3] = 23
+	gaps[4] = 57
+	gaps[5] = 132
+	gaps[6] = 301
+	gaps[7] = 701
+	gaps[8] = 1750
+	gap_count := 9
+	for gap_count < 32 {
+		next_gap := (gaps[gap_count - 1] * 9) / 4
+		if next_gap >= count do break
+		gaps[gap_count] = next_gap
+		gap_count += 1
+	}
+
+	for gap_index := gap_count - 1; gap_index >= 0; gap_index -= 1 {
+		gap := gaps[gap_index]
+		if gap >= count do continue
+		for index := gap; index < count; index += 1 {
+			key := items[index]
+			position := index
+			for position >= gap && less(key, items[position - gap]) {
+				items[position] = items[position - gap]
+				position -= gap
+			}
+			items[position] = key
+		}
+	}
+}
+
+// Sorts items in place using Comb sort with shrink factor 1.3 and the rule of 11.
+comb_sort :: proc(items: []$Element, less: proc(left: Element, right: Element) -> bool) {
+	count := len(items)
+	if count <= 1 do return
+	gap := count
+	sorted := false
+	for !sorted {
+		gap = (gap * 10) / 13
+		if gap == 9 || gap == 10 do gap = 11
+		if gap <= 1 {
+			gap = 1
+			sorted = true
+		}
+		for index := 0; index + gap < count; index += 1 {
+			if less(items[index + gap], items[index]) {
+				swap_elements(items, index, index + gap)
+				sorted = false
+			}
+		}
+	}
+}
+
+// Sorts items in place using stable bidirectional cocktail shaker sort.
+cocktail_sort :: proc(items: []$Element, less: proc(left: Element, right: Element) -> bool) {
+	count := len(items)
+	if count <= 1 do return
+	start := 0
+	end := count - 1
+	for start < end {
+		last_forward_swap := start
+		for index := start; index < end; index += 1 {
+			if less(items[index + 1], items[index]) {
+				swap_elements(items, index, index + 1)
+				last_forward_swap = index
+			}
+		}
+		end = last_forward_swap
+		if start >= end do break
+
+		last_backward_swap := end
+		for index := end; index > start; index -= 1 {
+			if less(items[index], items[index - 1]) {
+				swap_elements(items, index - 1, index)
+				last_backward_swap = index
+			}
+		}
+		start = last_backward_swap
+	}
+}
+
+// Sorts items in place using Cycle sort to minimize the total number of element writes.
+cycle_sort :: proc(items: []$Element, less: proc(left: Element, right: Element) -> bool) {
+	count := len(items)
+	if count <= 1 do return
+	for cycle_start := 0; cycle_start < count - 1; cycle_start += 1 {
+		item := items[cycle_start]
+		destination := cycle_start
+		for index := cycle_start + 1; index < count; index += 1 {
+			if less(items[index], item) {
+				destination += 1
+			}
+		}
+		if destination == cycle_start do continue
+
+		// Skip duplicate values already sitting at their target slots.
+		for destination < count && !less(item, items[destination]) && !less(items[destination], item) {
+			destination += 1
+		}
+		if destination != cycle_start {
+			temporary := items[destination]
+			items[destination] = item
+			item = temporary
+		}
+
+		for destination != cycle_start {
+			destination = cycle_start
+			for index := cycle_start + 1; index < count; index += 1 {
+				if less(items[index], item) {
+					destination += 1
+				}
+			}
+			for destination < count && !less(item, items[destination]) && !less(items[destination], item) {
+				destination += 1
+			}
+			temporary := items[destination]
+			items[destination] = item
+			item = temporary
+		}
+	}
+}
+
+// ============================================================================
+// Dijkstra Smoothsort (Leonardo Heap, Adaptive, Zero Auxiliary Allocation)
+// ============================================================================
+
+@(private)
+build_leonardo_table :: proc "contextless" () -> [46]int {
+	table: [46]int
+	table[0] = 1
+	table[1] = 1
+	for index := 2; index < 46; index += 1 {
+		table[index] = table[index - 1] + table[index - 2] + 1
+	}
+	return table
+}
+
+@(private)
+sift_leonardo :: proc(
+	items:    []$Element,
+	root:     int,
+	order:    int,
+	leonardo: ^[46]int,
+	less:     proc(left: Element, right: Element) -> bool,
+) {
+	current_root := root
+	current_order := order
+	saved := items[current_root]
+	for current_order >= 2 {
+		right_child := current_root - 1
+		left_child := current_root - 1 - leonardo[current_order - 2]
+		larger_child := left_child
+		next_order := current_order - 1
+		if less(items[left_child], items[right_child]) {
+			larger_child = right_child
+			next_order = current_order - 2
+		}
+		if !less(saved, items[larger_child]) do break
+		items[current_root] = items[larger_child]
+		current_root = larger_child
+		current_order = next_order
+	}
+	items[current_root] = saved
+}
+
+@(private)
+trinkle_leonardo :: proc(
+	items:      []$Element,
+	root:       int,
+	orders:     []int,
+	tree_count: int,
+	leonardo:   ^[46]int,
+	trusty:     bool,
+	less:       proc(left: Element, right: Element) -> bool,
+) {
+	current_root := root
+	active_trees := tree_count
+	is_trusty := trusty
+	saved := items[current_root]
+
+	for active_trees > 1 {
+		current_order := orders[active_trees - 1]
+		previous_root := current_root - leonardo[current_order]
+		if !less(saved, items[previous_root]) do break
+
+		if !is_trusty && current_order >= 2 {
+			right_child := current_root - 1
+			left_child := current_root - 1 - leonardo[current_order - 2]
+			if !less(items[left_child], items[previous_root]) || !less(items[right_child], items[previous_root]) {
+				break
+			}
+		}
+
+		items[current_root] = items[previous_root]
+		current_root = previous_root
+		active_trees -= 1
+		is_trusty = false
+	}
+
+	items[current_root] = saved
+	if !is_trusty {
+		sift_leonardo(items, current_root, orders[active_trees - 1], leonardo, less)
+	}
+}
+
+// Sorts items in place using Dijkstra Smoothsort over a Leonardo heap (adaptive linear time
+// on nearly-sorted inputs, worst-case linearithmic time, constant auxiliary space).
+smooth_sort :: proc(items: []$Element, less: proc(left: Element, right: Element) -> bool) {
+	count := len(items)
+	if count <= 1 do return
+
+	leonardo := build_leonardo_table()
+	orders: [46]int
+	tree_count := 0
+
+	// Build the Leonardo forest from left to right.
+	for index := 0; index < count; index += 1 {
+		if tree_count >= 2 && orders[tree_count - 2] == orders[tree_count - 1] + 1 {
+			tree_count -= 1
+			orders[tree_count - 1] += 1
+		} else if tree_count >= 1 && orders[tree_count - 1] == 1 {
+			orders[tree_count] = 0
+			tree_count += 1
+		} else {
+			orders[tree_count] = 1
+			tree_count += 1
+		}
+
+		current_order := orders[tree_count - 1]
+		// Determine whether this tree will still merge into a parent before the end of items.
+		will_merge := false
+		if tree_count >= 2 && orders[tree_count - 2] == current_order + 1 {
+			will_merge = index + 1 < count
+		} else if current_order >= 1 {
+			will_merge = index + leonardo[current_order - 1] + 1 < count
+		}
+
+		if will_merge {
+			sift_leonardo(items, index, current_order, &leonardo, less)
+		} else {
+			trinkle_leonardo(items, index, orders[:], tree_count, &leonardo, false, less)
+		}
+	}
+
+	// Deconstruct the Leonardo forest from right to left, leaving each maximum in place.
+	for index := count - 1; index > 0; index -= 1 {
+		current_order := orders[tree_count - 1]
+		tree_count -= 1
+		if current_order >= 2 {
+			left_root := index - 1 - leonardo[current_order - 2]
+			right_root := index - 1
+			orders[tree_count] = current_order - 1
+			tree_count += 1
+			trinkle_leonardo(items, left_root, orders[:], tree_count, &leonardo, true, less)
+			orders[tree_count] = current_order - 2
+			tree_count += 1
+			trinkle_leonardo(items, right_root, orders[:], tree_count, &leonardo, true, less)
+		}
+	}
+}
+
+// ============================================================================
+// Hodgepodge Sort (Hybrid Multi-Strategy Adaptive Sort + Primitive Dispatch)
+// ============================================================================
+
+// Sorts items in place using a hybrid multi-strategy adaptive sort combining optimal sorting
+// networks for tiny slices, natural-run detection and in-place merging for structured inputs,
+// insertion sort for small slices, and `pdq_sort` with heapsort fallback for general inputs.
+hodgepodge_sort :: proc(items: []$Element, less: proc(left: Element, right: Element) -> bool) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= 8 {
+		sorting_network_sort(items, less)
+		return
+	}
+	if count <= 24 {
+		insertion_sort(items, less)
+		return
+	}
+
+	// Detect an initial ascending or descending natural run in linear time.
+	first_run := 2
+	if less(items[1], items[0]) {
+		for first_run < count && less(items[first_run], items[first_run - 1]) {
+			first_run += 1
+		}
+		reverse(items[:first_run])
+	} else {
+		for first_run < count && !less(items[first_run], items[first_run - 1]) {
+			first_run += 1
+		}
+	}
+	if first_run == count do return
+
+	// When the leading run already spans at least half the slice, exploit its structure.
+	if first_run >= count / 2 {
+		tail := count - first_run
+		if tail <= 24 {
+			binary_insertion_sort_from(items, first_run, less)
+			return
+		}
+		// Check whether the remaining suffix is also a single natural run (organ-pipe or two runs).
+		second_run := first_run + 2
+		if less(items[first_run + 1], items[first_run]) {
+			for second_run < count && less(items[second_run], items[second_run - 1]) {
+				second_run += 1
+			}
+			reverse(items[first_run:second_run])
+		} else {
+			for second_run < count && !less(items[second_run], items[second_run - 1]) {
+				second_run += 1
+			}
+		}
+		if second_run == count {
+			in_place_merge(items, first_run, less)
+			return
+		}
+		pdq_sort(items[first_run:], less)
+		in_place_merge(items, first_run, less)
+		return
+	}
+
+	// Sample run structure across the slice; merge naturally when average runs are long.
+	run_count := 1
+	cursor := first_run
+	for cursor < count && run_count <= 16 {
+		run_start := cursor
+		cursor += 1
+		if cursor < count {
+			if less(items[cursor], items[run_start]) {
+				for cursor < count && less(items[cursor], items[cursor - 1]) {
+					cursor += 1
+				}
+			} else {
+				for cursor < count && !less(items[cursor], items[cursor - 1]) {
+					cursor += 1
+				}
+			}
+		}
+		run_count += 1
+	}
+	if cursor == count && run_count <= 16 {
+		in_place_merge_sort(items, less)
+		return
+	}
+
+	pdq_sort(items, less)
+}
+
+@(private)
+HODGEPODGE_COUNTING_RANGE_LIMIT :: 1024
+
+@(private)
+HODGEPODGE_RADIX_THRESHOLD :: 128
+
+// Sorts unsigned 32-bit integers in place using `hodgepodge_sort` strategy dispatch:
+// sorting networks for tiny slices, linear sorted/reversed detection, stack counting sort
+// for narrow ranges, in-place MSD radix sort for large slices, and `pdq_sort` otherwise.
+hodgepodge_sort_u32 :: proc(items: []u32) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= 8 {
+		sorting_network_sort(items, less_u32)
+		return
+	}
+	if count <= 24 {
+		insertion_sort(items, less_u32)
+		return
+	}
+
+	minimum := items[0]
+	maximum := items[0]
+	ascending := true
+	descending := true
+	for index := 1; index < count; index += 1 {
+		value := items[index]
+		if value < minimum do minimum = value
+		if value > maximum do maximum = value
+		if value < items[index - 1] do ascending = false
+		if value > items[index - 1] do descending = false
+	}
+	if ascending do return
+	if descending {
+		reverse(items)
+		return
+	}
+
+	span := u64(maximum) - u64(minimum)
+	if count >= 64 && span < HODGEPODGE_COUNTING_RANGE_LIMIT {
+		counts: [HODGEPODGE_COUNTING_RANGE_LIMIT]int
+		for value in items {
+			counts[int(value - minimum)] += 1
+		}
+		write_index := 0
+		for offset := 0; offset <= int(span); offset += 1 {
+			repeat := counts[offset]
+			value := minimum + u32(offset)
+			for repeat > 0 {
+				items[write_index] = value
+				write_index += 1
+				repeat -= 1
+			}
+		}
+		return
+	}
+
+	if count >= HODGEPODGE_RADIX_THRESHOLD {
+		american_flag_sort_u32(items)
+		return
+	}
+	pdq_sort(items, less_u32)
+}
+
+// Sorts unsigned 64-bit integers in place using `hodgepodge_sort` strategy dispatch with
+// small-range counting sort and in-place MSD radix sort on large slices.
+hodgepodge_sort_u64 :: proc(items: []u64) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= 8 {
+		sorting_network_sort(items, less_u64)
+		return
+	}
+	if count <= 24 {
+		insertion_sort(items, less_u64)
+		return
+	}
+
+	minimum := items[0]
+	maximum := items[0]
+	ascending := true
+	descending := true
+	for index := 1; index < count; index += 1 {
+		value := items[index]
+		if value < minimum do minimum = value
+		if value > maximum do maximum = value
+		if value < items[index - 1] do ascending = false
+		if value > items[index - 1] do descending = false
+	}
+	if ascending do return
+	if descending {
+		reverse(items)
+		return
+	}
+
+	span := maximum - minimum
+	if count >= 64 && span < u64(HODGEPODGE_COUNTING_RANGE_LIMIT) {
+		counts: [HODGEPODGE_COUNTING_RANGE_LIMIT]int
+		for value in items {
+			counts[int(value - minimum)] += 1
+		}
+		write_index := 0
+		for offset := 0; offset <= int(span); offset += 1 {
+			repeat := counts[offset]
+			value := minimum + u64(offset)
+			for repeat > 0 {
+				items[write_index] = value
+				write_index += 1
+				repeat -= 1
+			}
+		}
+		return
+	}
+
+	if count >= HODGEPODGE_RADIX_THRESHOLD {
+		american_flag_sort_u64(items)
+		return
+	}
+	pdq_sort(items, less_u64)
+}
+
+// Sorts signed 32-bit integers in place using `hodgepodge_sort` strategy dispatch with
+// small-range counting sort and sign-flipped in-place MSD radix sort on large slices.
+hodgepodge_sort_i32 :: proc(items: []i32) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= 8 {
+		sorting_network_sort(items, less_i32)
+		return
+	}
+	if count <= 24 {
+		insertion_sort(items, less_i32)
+		return
+	}
+
+	minimum := items[0]
+	maximum := items[0]
+	ascending := true
+	descending := true
+	for index := 1; index < count; index += 1 {
+		value := items[index]
+		if value < minimum do minimum = value
+		if value > maximum do maximum = value
+		if value < items[index - 1] do ascending = false
+		if value > items[index - 1] do descending = false
+	}
+	if ascending do return
+	if descending {
+		reverse(items)
+		return
+	}
+
+	min_key := signed_to_sortable_u32(minimum)
+	max_key := signed_to_sortable_u32(maximum)
+	span := u64(max_key) - u64(min_key)
+	if count >= 64 && span < HODGEPODGE_COUNTING_RANGE_LIMIT {
+		counts: [HODGEPODGE_COUNTING_RANGE_LIMIT]int
+		for value in items {
+			counts[int(signed_to_sortable_u32(value) - min_key)] += 1
+		}
+		write_index := 0
+		for offset := 0; offset <= int(span); offset += 1 {
+			repeat := counts[offset]
+			value := sortable_u32_to_signed(min_key + u32(offset))
+			for repeat > 0 {
+				items[write_index] = value
+				write_index += 1
+				repeat -= 1
+			}
+		}
+		return
+	}
+
+	if count >= HODGEPODGE_RADIX_THRESHOLD {
+		american_flag_sort_i32(items)
+		return
+	}
+	pdq_sort(items, less_i32)
+}
+
+// Sorts signed 64-bit integers in place using `hodgepodge_sort` strategy dispatch with
+// small-range counting sort and sign-flipped in-place MSD radix sort on large slices.
+hodgepodge_sort_i64 :: proc(items: []i64) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= 8 {
+		sorting_network_sort(items, less_i64)
+		return
+	}
+	if count <= 24 {
+		insertion_sort(items, less_i64)
+		return
+	}
+
+	minimum := items[0]
+	maximum := items[0]
+	ascending := true
+	descending := true
+	for index := 1; index < count; index += 1 {
+		value := items[index]
+		if value < minimum do minimum = value
+		if value > maximum do maximum = value
+		if value < items[index - 1] do ascending = false
+		if value > items[index - 1] do descending = false
+	}
+	if ascending do return
+	if descending {
+		reverse(items)
+		return
+	}
+
+	min_key := signed_to_sortable_u64(minimum)
+	max_key := signed_to_sortable_u64(maximum)
+	span := max_key - min_key
+	if count >= 64 && span < u64(HODGEPODGE_COUNTING_RANGE_LIMIT) {
+		counts: [HODGEPODGE_COUNTING_RANGE_LIMIT]int
+		for value in items {
+			counts[int(signed_to_sortable_u64(value) - min_key)] += 1
+		}
+		write_index := 0
+		for offset := 0; offset <= int(span); offset += 1 {
+			repeat := counts[offset]
+			value := sortable_u64_to_signed(min_key + u64(offset))
+			for repeat > 0 {
+				items[write_index] = value
+				write_index += 1
+				repeat -= 1
+			}
+		}
+		return
+	}
+
+	if count >= HODGEPODGE_RADIX_THRESHOLD {
+		american_flag_sort_i64(items)
+		return
+	}
+	pdq_sort(items, less_i64)
+}
+
+// Sorts 32-bit IEEE 754 floating-point values in place using `hodgepodge_sort` strategy
+// dispatch, ordering negative zero before positive zero and dispatching large slices to
+// bit-flipped in-place MSD radix sort.
+hodgepodge_sort_f32 :: proc(items: []f32) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= 8 {
+		sorting_network_sort(items, less_f32)
+		return
+	}
+	if count <= 24 {
+		insertion_sort(items, less_f32)
+		return
+	}
+
+	ascending := true
+	descending := true
+	previous_key := float_to_sortable_u32(items[0])
+	for index := 1; index < count; index += 1 {
+		current_key := float_to_sortable_u32(items[index])
+		if current_key < previous_key do ascending = false
+		if current_key > previous_key do descending = false
+		previous_key = current_key
+	}
+	if ascending do return
+	if descending {
+		reverse(items)
+		return
+	}
+
+	if count >= HODGEPODGE_RADIX_THRESHOLD {
+		american_flag_sort_f32(items)
+		return
+	}
+	pdq_sort(items, less_f32)
+}
+
+// Sorts 64-bit IEEE 754 floating-point values in place using `hodgepodge_sort` strategy
+// dispatch, ordering negative zero before positive zero and dispatching large slices to
+// bit-flipped in-place MSD radix sort.
+hodgepodge_sort_f64 :: proc(items: []f64) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= 8 {
+		sorting_network_sort(items, less_f64)
+		return
+	}
+	if count <= 24 {
+		insertion_sort(items, less_f64)
+		return
+	}
+
+	ascending := true
+	descending := true
+	previous_key := float_to_sortable_u64(items[0])
+	for index := 1; index < count; index += 1 {
+		current_key := float_to_sortable_u64(items[index])
+		if current_key < previous_key do ascending = false
+		if current_key > previous_key do descending = false
+		previous_key = current_key
+	}
+	if ascending do return
+	if descending {
+		reverse(items)
+		return
+	}
+
+	if count >= HODGEPODGE_RADIX_THRESHOLD {
+		american_flag_sort_f64(items)
+		return
+	}
+	pdq_sort(items, less_f64)
+}
+
+// ============================================================================
+// Default Polymorphic Sort Entry Point
+// ============================================================================
+
+// Sorts items in place deterministically using `pdq_sort` with zero auxiliary memory.
+sort_slice :: proc(items: []$Element, less: proc(left: Element, right: Element) -> bool) {
+	pdq_sort(items, less)
+}

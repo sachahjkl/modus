@@ -1,0 +1,336 @@
+#module socket
+
+net :: #import "std:net/address"
+#import "std:sys/windows"
+#import "std:temporal"
+
+// ============================================================================
+// Platform Helpers
+// ============================================================================
+
+@(private)
+win_startup :: proc "contextless" () -> bool {
+	wsa_data: windows.WSAData
+	return windows.WSAStartup(0x0202, &wsa_data) == 0
+}
+
+@(private)
+win_classify_io_error :: proc "contextless" () -> Socket_Error {
+	code := windows.WSAGetLastError()
+	if code == windows.WSAETIMEDOUT || code == windows.WSAEWOULDBLOCK do return .Timed_Out
+	if code == windows.WSAECONNRESET do return .Closed
+	return .Io_Error
+}
+
+// ============================================================================
+// Common Handle Operations
+// ============================================================================
+
+@(private)
+handle_local_address :: proc "contextless" (handle: Socket_Handle) -> (address: net.Socket_Address, err: Socket_Error) {
+	if !handle.open do return {}, .Closed
+	storage: Sockaddr_Storage
+	length := i32(size_of(Sockaddr_Storage))
+	if windows.getsockname(windows.SOCKET(handle.raw), rawptr(&storage), &length) != 0 do return {}, .Io_Error
+	decoded, ok := decode_sockaddr(&storage, u32(length), u16(windows.AF_INET6))
+	if !ok do return {}, .Invalid_Address
+	return decoded, .None
+}
+
+@(private)
+handle_set_option_duration :: proc "contextless" (handle: Socket_Handle, option: Socket_Option, value: temporal.Duration) -> Socket_Error {
+	if !handle.open do return .Closed
+	if option != .Receive_Timeout && option != .Send_Timeout do return .Invalid_Address
+	nanoseconds := i64(value)
+	if nanoseconds < 0 do nanoseconds = 0
+	milliseconds := u32(0)
+	if nanoseconds > 0 {
+		converted := (nanoseconds + 999_999) / 1_000_000
+		if converted > i64(0xFFFF_FFFF) do converted = i64(0xFFFF_FFFF)
+		milliseconds = u32(converted)
+	}
+	option_name := windows.SO_RCVTIMEO if option == .Receive_Timeout else windows.SO_SNDTIMEO
+	if windows.setsockopt(windows.SOCKET(handle.raw), windows.SOL_SOCKET, option_name, rawptr(&milliseconds), i32(size_of(u32))) != 0 {
+		return .Io_Error
+	}
+	return .None
+}
+
+@(private)
+handle_set_option_bool :: proc "contextless" (handle: Socket_Handle, option: Socket_Option, value: bool) -> Socket_Error {
+	if !handle.open do return .Closed
+	flag := i32(1) if value else i32(0)
+	if option == .Reuse_Address {
+		if windows.setsockopt(windows.SOCKET(handle.raw), windows.SOL_SOCKET, windows.SO_REUSEADDR, rawptr(&flag), i32(size_of(i32))) != 0 do return .Io_Error
+		return .None
+	}
+	if option == .TCP_Nodelay {
+		if windows.setsockopt(windows.SOCKET(handle.raw), windows.IPPROTO_TCP, windows.TCP_NODELAY, rawptr(&flag), i32(size_of(i32))) != 0 do return .Io_Error
+		return .None
+	}
+	return .Invalid_Address
+}
+
+@(private)
+handle_close :: proc "contextless" (handle: ^Socket_Handle) {
+	if handle == nil || !handle.open do return
+	_ = windows.closesocket(windows.SOCKET(handle.raw))
+	_ = windows.WSACleanup()
+	handle.raw = 0
+	handle.open = false
+}
+
+// ============================================================================
+// TCP Listener and Stream Operations
+// ============================================================================
+
+// Binds and listens for incoming TCP connections on `address` (port 0 selects an
+// ephemeral OS-assigned port; inspect it with `tcp_local_address`).
+@(require_results)
+tcp_listen :: proc "contextless" (address: net.Socket_Address, backlog: i32 = 128) -> (listener: Tcp_Listener, err: Socket_Error) {
+	storage: Sockaddr_Storage
+	addr_len, ok := encode_sockaddr(address, &storage, u16(windows.AF_INET6))
+	if !ok do return {}, .Invalid_Address
+	if !win_startup() do return {}, .Io_Error
+	domain := windows.AF_INET
+	if _, is_v6 := address.address.(net.Ip6); is_v6 do domain = windows.AF_INET6
+	raw_sock := windows.socket(domain, windows.SOCK_STREAM, 0)
+	if raw_sock == windows.INVALID_SOCKET {
+		_ = windows.WSACleanup()
+		return {}, .Io_Error
+	}
+	reuse := i32(1)
+	_ = windows.setsockopt(raw_sock, windows.SOL_SOCKET, windows.SO_REUSEADDR, rawptr(&reuse), i32(size_of(i32)))
+	if windows.bind(raw_sock, rawptr(&storage), i32(addr_len)) != 0 {
+		_ = windows.closesocket(raw_sock)
+		_ = windows.WSACleanup()
+		return {}, .Bind_Failed
+	}
+	if windows.listen(raw_sock, backlog) != 0 {
+		_ = windows.closesocket(raw_sock)
+		_ = windows.WSACleanup()
+		return {}, .Listen_Failed
+	}
+	return Tcp_Listener{handle = Socket_Handle{raw = uintptr(raw_sock), open = true}}, .None
+}
+
+// Accepts one incoming TCP connection on `listener`, returning the connected
+// `Tcp_Stream` and the remote peer's `address.Socket_Address`.
+@(require_results)
+tcp_accept :: proc "contextless" (listener: Tcp_Listener) -> (stream: Tcp_Stream, peer: net.Socket_Address, err: Socket_Error) {
+	if !listener.handle.open do return {}, {}, .Closed
+	storage: Sockaddr_Storage
+	length := i32(size_of(Sockaddr_Storage))
+	client := windows.accept(windows.SOCKET(listener.handle.raw), rawptr(&storage), &length)
+	if client == windows.INVALID_SOCKET {
+		code := windows.WSAGetLastError()
+		if code == windows.WSAETIMEDOUT || code == windows.WSAEWOULDBLOCK do return {}, {}, .Timed_Out
+		return {}, {}, .Accept_Failed
+	}
+	if !win_startup() {
+		_ = windows.closesocket(client)
+		return {}, {}, .Accept_Failed
+	}
+	peer_addr, _ := decode_sockaddr(&storage, u32(length), u16(windows.AF_INET6))
+	return Tcp_Stream{handle = Socket_Handle{raw = uintptr(client), open = true}}, peer_addr, .None
+}
+
+// Opens an outbound TCP connection to remote `address`.
+@(require_results)
+tcp_connect :: proc "contextless" (address: net.Socket_Address) -> (stream: Tcp_Stream, err: Socket_Error) {
+	storage: Sockaddr_Storage
+	addr_len, ok := encode_sockaddr(address, &storage, u16(windows.AF_INET6))
+	if !ok do return {}, .Invalid_Address
+	if !win_startup() do return {}, .Io_Error
+	domain := windows.AF_INET
+	if _, is_v6 := address.address.(net.Ip6); is_v6 do domain = windows.AF_INET6
+	raw_sock := windows.socket(domain, windows.SOCK_STREAM, 0)
+	if raw_sock == windows.INVALID_SOCKET {
+		_ = windows.WSACleanup()
+		return {}, .Io_Error
+	}
+	if windows.connect(raw_sock, rawptr(&storage), i32(addr_len)) != 0 {
+		_ = windows.closesocket(raw_sock)
+		_ = windows.WSACleanup()
+		return {}, .Connect_Failed
+	}
+	return Tcp_Stream{handle = Socket_Handle{raw = uintptr(raw_sock), open = true}}, .None
+}
+
+// Reads up to `len(buffer)` bytes from `stream`. Returns `(0, .Closed)` when the
+// peer cleanly closes the connection, or `(0, .Timed_Out)` if a read timeout expires.
+@(require_results)
+tcp_read :: proc "contextless" (stream: Tcp_Stream, buffer: []u8) -> (bytes_read: int, err: Socket_Error) {
+	if !stream.handle.open do return 0, .Closed
+	if len(buffer) == 0 do return 0, .None
+	chunk := len(buffer)
+	if chunk > 0x7FFF_FFFF do chunk = 0x7FFF_FFFF
+	count := windows.recv(windows.SOCKET(stream.handle.raw), raw_data(buffer), i32(chunk), 0)
+	if count == 0 do return 0, .Closed
+	if count < 0 do return 0, win_classify_io_error()
+	return int(count), .None
+}
+
+// Writes up to `len(data)` bytes to `stream` without raising a broken-pipe signal.
+@(require_results)
+tcp_write :: proc "contextless" (stream: Tcp_Stream, data: []u8) -> (bytes_written: int, err: Socket_Error) {
+	if !stream.handle.open do return 0, .Closed
+	if len(data) == 0 do return 0, .None
+	chunk := len(data)
+	if chunk > 0x7FFF_FFFF do chunk = 0x7FFF_FFFF
+	count := windows.send(windows.SOCKET(stream.handle.raw), raw_data(data), i32(chunk), 0)
+	if count < 0 do return 0, win_classify_io_error()
+	return int(count), .None
+}
+
+// Enables or disables non-blocking I/O mode on a `Socket_Handle`.
+@(private)
+handle_set_nonblocking :: proc "contextless" (handle: Socket_Handle, nonblocking: bool) -> Socket_Error {
+	if !handle.open do return .Closed
+	mode := u32(nonblocking ? 1 : 0)
+	if windows.ioctlsocket(windows.SOCKET(handle.raw), windows.FIONBIO, &mode) != 0 do return .Io_Error
+	return .None
+}
+
+// Accepts one incoming TCP connection on a non-blocking `listener`, returning `.Would_Block` when none is queued.
+@(require_results)
+tcp_accept_nonblocking :: proc "contextless" (listener: Tcp_Listener) -> (stream: Tcp_Stream, peer: net.Socket_Address, err: Socket_Error) {
+	if !listener.handle.open do return {}, {}, .Closed
+	storage: Sockaddr_Storage
+	length := i32(size_of(Sockaddr_Storage))
+	client := windows.accept(windows.SOCKET(listener.handle.raw), rawptr(&storage), &length)
+	if client == windows.INVALID_SOCKET {
+		code := windows.WSAGetLastError()
+		if code == windows.WSAEWOULDBLOCK do return {}, {}, .Would_Block
+		if code == windows.WSAETIMEDOUT do return {}, {}, .Timed_Out
+		return {}, {}, .Accept_Failed
+	}
+	if !win_startup() {
+		_ = windows.closesocket(client)
+		return {}, {}, .Accept_Failed
+	}
+	peer_addr, _ := decode_sockaddr(&storage, u32(length), u16(windows.AF_INET6))
+	accepted := Tcp_Stream{handle = Socket_Handle{raw = uintptr(client), open = true}}
+	_ = tcp_set_nonblocking(accepted, true)
+	return accepted, peer_addr, .None
+}
+
+// Non-blocking read from `stream`, returning `.Would_Block` when no bytes are immediately available.
+@(require_results)
+tcp_read_nonblocking :: proc "contextless" (stream: Tcp_Stream, buffer: []u8) -> (bytes_read: int, err: Socket_Error) {
+	if !stream.handle.open do return 0, .Closed
+	if len(buffer) == 0 do return 0, .None
+	chunk := len(buffer)
+	if chunk > 0x7FFF_FFFF do chunk = 0x7FFF_FFFF
+	count := windows.recv(windows.SOCKET(stream.handle.raw), raw_data(buffer), i32(chunk), 0)
+	if count == 0 do return 0, .Closed
+	if count < 0 {
+		code := windows.WSAGetLastError()
+		if code == windows.WSAEWOULDBLOCK do return 0, .Would_Block
+		if code == windows.WSAETIMEDOUT do return 0, .Timed_Out
+		if code == windows.WSAECONNRESET do return 0, .Closed
+		return 0, .Io_Error
+	}
+	return int(count), .None
+}
+
+// Non-blocking write to `stream`, returning `.Would_Block` when the kernel send buffer is full.
+@(require_results)
+tcp_write_nonblocking :: proc "contextless" (stream: Tcp_Stream, data: []u8) -> (bytes_written: int, err: Socket_Error) {
+	if !stream.handle.open do return 0, .Closed
+	if len(data) == 0 do return 0, .None
+	chunk := len(data)
+	if chunk > 0x7FFF_FFFF do chunk = 0x7FFF_FFFF
+	count := windows.send(windows.SOCKET(stream.handle.raw), raw_data(data), i32(chunk), 0)
+	if count < 0 {
+		code := windows.WSAGetLastError()
+		if code == windows.WSAEWOULDBLOCK do return 0, .Would_Block
+		if code == windows.WSAETIMEDOUT do return 0, .Timed_Out
+		if code == windows.WSAECONNRESET do return 0, .Closed
+		return 0, .Io_Error
+	}
+	return int(count), .None
+}
+
+// Shuts down the receive, send, or both halves of connected `stream`.
+shutdown :: proc "contextless" (stream: Tcp_Stream, manner: Shutdown_Manner) -> Socket_Error {
+	if !stream.handle.open do return .Closed
+	how := windows.SD_BOTH
+	if manner == .Receive do how = windows.SD_RECEIVE
+	else if manner == .Send do how = windows.SD_SEND
+	if windows.shutdown(windows.SOCKET(stream.handle.raw), how) != 0 do return .Io_Error
+	return .None
+}
+
+// ============================================================================
+// UDP Datagram Socket Operations
+// ============================================================================
+
+// Binds a UDP socket to `address` (port 0 selects an ephemeral OS-assigned port).
+@(require_results)
+udp_bind :: proc "contextless" (address: net.Socket_Address) -> (sock: Udp_Socket, err: Socket_Error) {
+	storage: Sockaddr_Storage
+	addr_len, ok := encode_sockaddr(address, &storage, u16(windows.AF_INET6))
+	if !ok do return {}, .Invalid_Address
+	if !win_startup() do return {}, .Io_Error
+	domain := windows.AF_INET
+	if _, is_v6 := address.address.(net.Ip6); is_v6 do domain = windows.AF_INET6
+	raw_sock := windows.socket(domain, windows.SOCK_DGRAM, 0)
+	if raw_sock == windows.INVALID_SOCKET {
+		_ = windows.WSACleanup()
+		return {}, .Io_Error
+	}
+	if windows.bind(raw_sock, rawptr(&storage), i32(addr_len)) != 0 {
+		_ = windows.closesocket(raw_sock)
+		_ = windows.WSACleanup()
+		return {}, .Bind_Failed
+	}
+	return Udp_Socket{handle = Socket_Handle{raw = uintptr(raw_sock), open = true}}, .None
+}
+
+// Sends one UDP datagram containing `data` to `destination`.
+@(require_results)
+udp_send_to :: proc "contextless" (sock: Udp_Socket, data: []u8, destination: net.Socket_Address) -> (bytes_sent: int, err: Socket_Error) {
+	if !sock.handle.open do return 0, .Closed
+	storage: Sockaddr_Storage
+	addr_len, ok := encode_sockaddr(destination, &storage, u16(windows.AF_INET6))
+	if !ok do return 0, .Invalid_Address
+	buf_ptr := raw_data(data) if len(data) > 0 else nil
+	count := windows.sendto(windows.SOCKET(sock.handle.raw), buf_ptr, i32(len(data)), 0, rawptr(&storage), i32(addr_len))
+	if count < 0 do return 0, win_classify_io_error()
+	return int(count), .None
+}
+
+// Receives one UDP datagram into `buffer`, returning its length and sender `peer`.
+@(require_results)
+udp_recv_from :: proc "contextless" (sock: Udp_Socket, buffer: []u8) -> (bytes_read: int, peer: net.Socket_Address, err: Socket_Error) {
+	if !sock.handle.open do return 0, {}, .Closed
+	storage: Sockaddr_Storage
+	length := i32(size_of(Sockaddr_Storage))
+	buf_ptr := raw_data(buffer) if len(buffer) > 0 else nil
+	count := windows.recvfrom(windows.SOCKET(sock.handle.raw), buf_ptr, i32(len(buffer)), 0, rawptr(&storage), &length)
+	if count < 0 do return 0, {}, win_classify_io_error()
+	peer_addr, _ := decode_sockaddr(&storage, u32(length), u16(windows.AF_INET6))
+	return int(count), peer_addr, .None
+}
+
+// ============================================================================
+// Unified Socket Lifecycle, Options, and Readiness Polling
+// ============================================================================
+
+// Waits up to `timeout` for `handle` to become readable
+// (`timeout < 0` waits indefinitely; `timeout == 0` checks without blocking).
+@(require_results)
+poll_readable_handle :: proc "contextless" (handle: Socket_Handle, timeout: temporal.Duration) -> (ready: bool, err: Socket_Error) {
+	if !handle.open do return false, .Closed
+	timeout_milliseconds := duration_to_poll_milliseconds(timeout)
+	desc := windows.WSAPOLLFD{
+		fd     = windows.SOCKET(handle.raw),
+		events = windows.POLLRDNORM,
+	}
+	count := windows.WSAPoll(&desc, 1, timeout_milliseconds)
+	if count < 0 do return false, .Io_Error
+	if count == 0 do return false, .None
+	is_ready := (desc.revents & (windows.POLLRDNORM | windows.POLLHUP | windows.POLLERR)) != 0
+	return is_ready, .None
+}

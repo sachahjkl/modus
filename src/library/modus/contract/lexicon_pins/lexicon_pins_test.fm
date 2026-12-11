@@ -242,6 +242,24 @@ pins_read_refuses_each_fault :: proc(t: ^testing.T) {
 	problem = read_refusal(test_output(&arena, empty_version_pins[:]))
 	testing.expect(t, problem.refusal == .Text_Empty && problem.field == "version")
 
+	// Path: empty, too long, leading/trailing slash, double slash, parent segment.
+	empty_path := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "path", text = ""}, {name = "tree", hash = TREE_A}}
+	empty_path_pins := [1]Test_Pin{{name = "std", fields = empty_path[:]}}
+	problem = read_refusal(test_output(&arena, empty_path_pins[:]))
+	testing.expect(t, problem.refusal == .Text_Empty && problem.field == "path")
+
+	long_path := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "path", text = repeat_byte_string(&arena, 'p', PATH_BYTES_MOST + 1)}, {name = "tree", hash = TREE_A}}
+	long_path_pins := [1]Test_Pin{{name = "std", fields = long_path[:]}}
+	problem = read_refusal(test_output(&arena, long_path_pins[:]))
+	testing.expect(t, problem.refusal == .Text_Too_Long && problem.field == "path")
+
+	for bad_p in ([?]string{"/library", "library/", "a//b", "..", "../a", "a/..", "a/../b"}) {
+		fields := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "path", text = bad_p}, {name = "tree", hash = TREE_A}}
+		pins_in := [1]Test_Pin{{name = "std", fields = fields[:]}}
+		problem = read_refusal(test_output(&arena, pins_in[:]))
+		testing.expect(t, problem.refusal == .Path_Not_Valid && problem.field == "path", "invalid path must be refused")
+	}
+
 	empty_field, empty_ok := pin_field_of_name("")
 	testing.expect(t, !empty_ok && empty_field == .None)
 
@@ -290,6 +308,9 @@ pins_writers_refuse_each_fault :: proc(t: ^testing.T) {
 	testing.expect_value(t, refusal, Pins_Refusal.Address_Not_Valid)
 	testing.expect(t, !pin_nix_archive_hash_set(&pin, "sha256-x"))
 	testing.expect_value(t, pin.nix_archive_hash_length, u8(0))
+	testing.expect(t, !pin_path_set(&pin, "/abs"))
+	testing.expect(t, !pin_path_set(&pin, "a/../b"))
+	testing.expect_value(t, pin.path_length, u16(0))
 
 	output: [4096]u8
 	sentinel := u8(0xA5)
@@ -370,6 +391,7 @@ pins_write_and_read_again :: proc(t: ^testing.T) {
 	modus.signature = TREE_A
 	copy(modus.branch[:], "main")
 	modus.branch_length = 4
+	testing.expect(t, pin_path_set(&modus, "library"))
 	// Given out of order: the writer sorts by name.
 	given := [2]Pin{modus, host}
 	written, problem = pins_write_text(given[:], output[:])
@@ -386,6 +408,7 @@ pins_write_and_read_again :: proc(t: ^testing.T) {
 		"    address = \"https://github.com/sachahjkl/modus\",\n" +
 		"    branch = \"main\",\n" +
 		"    commit = \"" + COMMIT_A + "\",\n" +
+		"    path = \"library\",\n" +
 		"    signature = " + TREE_TEXT + ",\n" +
 		"    tree = " + TREE_TEXT + ",\n" +
 		"    version = \"0.116.0\",\n" +
@@ -425,6 +448,10 @@ pins_at_their_bounds_fit_the_computed_sizes :: proc(t: ^testing.T) {
 		testing.expect_value(t, refusal, Pins_Refusal.None)
 		testing.expect(t, pin_nix_archive_hash_set(&made, NIX_HASH_A))
 		made.signature = TREE_A
+		for value in 0 ..< PATH_BYTES_MOST {
+			made.path[value] = 'p'
+		}
+		made.path_length = PATH_BYTES_MOST
 		for value in 0 ..< REFERENCE_BYTES_MOST {
 			made.branch[value] = 'r'
 			made.version[value] = '1'

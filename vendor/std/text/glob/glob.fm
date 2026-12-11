@@ -1,0 +1,306 @@
+#module glob
+
+// Linear-time freestanding glob pattern matcher with zero heap allocation and
+// zero exponential backtracking. Supports `*` (wildcard), `?` (single byte),
+// `**` (recursive path segments), character classes (`[abc]`, `[a-z]`,
+// `[!a-z]`, `[^a-z]`), and backslash escapes (`\*`, `\?`, `\[`, `\\`).
+// Works identically in `#run`, Linux, Windows, UEFI, and Modus.
+//
+// ```formula
+// #module example
+//
+// #import "std:text/glob"
+//
+// main :: proc() -> int {
+// 	assert(glob.match("*.fm", "main.fm"))
+// 	assert(glob.match("file_[0-9]?.txt", "file_42.txt"))
+// 	assert(glob.match_path("src/**/*.fm", "src/core/parser/main.fm"))
+// 	assert(!glob.match_path("src/*.fm", "src/core/main.fm"))
+// 	assert(glob.match_case_insensitive("README.*", "readme.md"))
+// 	return 0
+// }
+// ```
+
+#import "std:strings"
+
+// Configuration options for `match_with_options`.
+Match_Options :: struct {
+	path_separator:   bool, // when true, `*`, `?`, and `[...]` do not cross `/` and `**` matches recursively
+	case_insensitive: bool, // when true, ASCII letters match case-insensitively
+}
+
+@(private)
+bytes_match_character :: proc "contextless" (expected: u8, actual: u8, case_insensitive: bool) -> bool {
+	if expected == actual do return true
+	if case_insensitive {
+		return strings.ascii_lower_byte(expected) == strings.ascii_lower_byte(actual)
+	}
+	return false
+}
+
+@(private)
+swap_ascii_case :: proc "contextless" (value: u8) -> u8 {
+	if value >= 'A' && value <= 'Z' do return value + ('a' - 'A')
+	if value >= 'a' && value <= 'z' do return value - ('a' - 'A')
+	return value
+}
+
+@(private)
+byte_in_range :: proc "contextless" (actual: u8, low: u8, high: u8, case_insensitive: bool) -> bool {
+	if actual >= low && actual <= high do return true
+	if case_insensitive {
+		swapped := swap_ascii_case(actual)
+		if swapped >= low && swapped <= high do return true
+	}
+	return false
+}
+
+// Parses a character class starting at `pattern_bytes[open_index] == '['` and
+// tests whether `actual` satisfies it. Returns `(matched, next_pattern_index, valid)`.
+@(private)
+match_character_class :: proc "contextless" (
+	pattern_bytes:    []u8,
+	open_index:       int,
+	actual:           u8,
+	case_insensitive: bool,
+) -> (matched: bool, next_index: int, valid: bool) {
+	pattern_length := len(pattern_bytes)
+	cursor := open_index + 1
+	if cursor >= pattern_length do return false, open_index, false
+
+	negated := false
+	if pattern_bytes[cursor] == '!' || pattern_bytes[cursor] == '^' {
+		negated = true
+		cursor += 1
+	}
+	if cursor >= pattern_length do return false, open_index, false
+
+	found := false
+	first_element := true
+	for cursor < pattern_length {
+		if pattern_bytes[cursor] == ']' && !first_element {
+			result := found
+			if negated do result = !found
+			return result, cursor + 1, true
+		}
+		first_element = false
+
+		low_byte := pattern_bytes[cursor]
+		if low_byte == '\\' {
+			cursor += 1
+			if cursor >= pattern_length do return false, open_index, false
+			low_byte = pattern_bytes[cursor]
+		}
+		cursor += 1
+
+		if cursor + 1 < pattern_length && pattern_bytes[cursor] == '-' && pattern_bytes[cursor + 1] != ']' {
+			cursor += 1 // consume '-'
+			high_byte := pattern_bytes[cursor]
+			if high_byte == '\\' {
+				cursor += 1
+				if cursor >= pattern_length do return false, open_index, false
+				high_byte = pattern_bytes[cursor]
+			}
+			cursor += 1
+			if low_byte <= high_byte && byte_in_range(actual, low_byte, high_byte, case_insensitive) {
+				found = true
+			}
+		} else {
+			if bytes_match_character(low_byte, actual, case_insensitive) {
+				found = true
+			}
+		}
+	}
+	// Unclosed '[' is invalid and never matches.
+	return false, open_index, false
+}
+
+// Finds the first `/` at or after `start_index` in `text_bytes`, or -1 if absent.
+@(private)
+find_next_slash :: proc "contextless" (text_bytes: []u8, start_index: int) -> int {
+	for index in start_index ..< len(text_bytes) {
+		if text_bytes[index] == '/' do return index
+	}
+	return -1
+}
+
+// Matches `text` against `pattern` using the behavior configured in `options`.
+// Runs in polynomial O(N*M) worst-case time with O(1) auxiliary space and zero
+// recursion or exponential backtracking.
+match_with_options :: proc "contextless" (pattern: string, text: string, options: Match_Options = {}) -> bool {
+	pattern_bytes := transmute([]u8)pattern
+	text_bytes := transmute([]u8)text
+	pattern_length := len(pattern_bytes)
+	text_length := len(text_bytes)
+
+	pattern_index := 0
+	text_index := 0
+
+	// Most recent single-star `*` restart checkpoint (cannot cross `/` in path mode).
+	star_pattern_index := -1
+	star_text_index := 0
+
+	// Most recent double-star `**` restart checkpoint (path mode only; crosses `/`).
+	double_star_pattern_index := -1
+	double_star_text_index := 0
+	double_star_slash_mode := false
+
+	for {
+		if pattern_index < pattern_length {
+			token := pattern_bytes[pattern_index]
+
+			if token == '*' {
+				// Detect `**` in path mode before collapsing consecutive stars.
+				if options.path_separator && pattern_index + 1 < pattern_length && pattern_bytes[pattern_index + 1] == '*' {
+					starts_segment := pattern_index == 0 || pattern_bytes[pattern_index - 1] == '/'
+					after_stars := pattern_index + 2
+					for after_stars < pattern_length && pattern_bytes[after_stars] == '*' {
+						after_stars += 1
+					}
+					if starts_segment && after_stars < pattern_length && pattern_bytes[after_stars] == '/' {
+						// Segment-bounded `**/` matches zero or more complete directory segments.
+						pattern_index = after_stars + 1
+						double_star_pattern_index = pattern_index
+						double_star_text_index = text_index
+						double_star_slash_mode = true
+						star_pattern_index = -1
+					} else {
+						// Trailing `/**` or inline `**` matches any byte sequence including `/`.
+						pattern_index = after_stars
+						double_star_pattern_index = pattern_index
+						double_star_text_index = text_index
+						double_star_slash_mode = false
+						star_pattern_index = -1
+					}
+					continue
+				}
+
+				// Plain `*` (or single `*` in path mode).
+				pattern_index += 1
+				if !options.path_separator {
+					for pattern_index < pattern_length && pattern_bytes[pattern_index] == '*' {
+						pattern_index += 1
+					}
+				}
+				star_pattern_index = pattern_index
+				star_text_index = text_index
+				continue
+			}
+
+			if text_index < text_length {
+				actual := text_bytes[text_index]
+
+				switch token {
+				case '?':
+					if !options.path_separator || actual != '/' {
+						pattern_index += 1
+						text_index += 1
+						continue
+					}
+				case '[':
+					if !options.path_separator || actual != '/' {
+						class_matched, next_pattern_index, class_valid := match_character_class(
+							pattern_bytes,
+							pattern_index,
+							actual,
+							options.case_insensitive,
+						)
+						if class_valid && class_matched {
+							pattern_index = next_pattern_index
+							text_index += 1
+							continue
+						}
+					}
+				case '\\':
+					if pattern_index + 1 < pattern_length {
+						escaped := pattern_bytes[pattern_index + 1]
+						if bytes_match_character(escaped, actual, options.case_insensitive) {
+							pattern_index += 2
+							text_index += 1
+							continue
+						}
+					} else {
+						// Dangling trailing backslash is invalid.
+						return false
+					}
+				case:
+					if bytes_match_character(token, actual, options.case_insensitive) {
+						pattern_index += 1
+						text_index += 1
+						continue
+					}
+				}
+			}
+		} else if text_index == text_length {
+			return true
+		}
+
+		// Try advancing the most recent single-star checkpoint first.
+		if star_pattern_index >= 0 && star_text_index < text_length {
+			if !options.path_separator || text_bytes[star_text_index] != '/' {
+				star_text_index += 1
+				text_index = star_text_index
+				pattern_index = star_pattern_index
+				continue
+			}
+			// In path mode `*` hit `/`: it cannot expand further in this segment. A `**` checkpoint below forgets it, and
+			// with none the match fails.
+		}
+
+		// Fall back to the most recent recursive `**` checkpoint (path mode only).
+		if double_star_pattern_index >= 0 {
+			if double_star_slash_mode {
+				slash_position := find_next_slash(text_bytes, double_star_text_index)
+				if slash_position >= 0 {
+					double_star_text_index = slash_position + 1
+					text_index = double_star_text_index
+					pattern_index = double_star_pattern_index
+					star_pattern_index = -1
+					continue
+				}
+			} else if double_star_text_index < text_length {
+				double_star_text_index += 1
+				text_index = double_star_text_index
+				pattern_index = double_star_pattern_index
+				star_pattern_index = -1
+				continue
+			}
+		}
+
+		return false
+	}
+}
+
+// Matches `text` against glob `pattern` in plain mode where `*`, `?`, and
+// character classes match any byte including `/`.
+match :: proc "contextless" (pattern: string, text: string) -> bool {
+	return match_with_options(pattern, text, Match_Options{
+		path_separator   = false,
+		case_insensitive = false,
+	})
+}
+
+// Matches `file_path` against path-aware glob `pattern` where `*`, `?`, and
+// character classes never cross `/` and `**` matches recursively across segments.
+match_path :: proc "contextless" (pattern: string, file_path: string) -> bool {
+	return match_with_options(pattern, file_path, Match_Options{
+		path_separator   = true,
+		case_insensitive = false,
+	})
+}
+
+// Matches `text` against glob `pattern` in plain mode using ASCII case folding.
+match_case_insensitive :: proc "contextless" (pattern: string, text: string) -> bool {
+	return match_with_options(pattern, text, Match_Options{
+		path_separator   = false,
+		case_insensitive = true,
+	})
+}
+
+// Matches `file_path` against path-aware glob `pattern` using ASCII case folding.
+match_path_case_insensitive :: proc "contextless" (pattern: string, file_path: string) -> bool {
+	return match_with_options(pattern, file_path, Match_Options{
+		path_separator   = true,
+		case_insensitive = true,
+	})
+}

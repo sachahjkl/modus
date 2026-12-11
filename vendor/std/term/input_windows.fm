@@ -1,0 +1,54 @@
+#module term
+
+#import "std:sys/windows"
+
+// The mode of the input console before raw mode, which `raw_end` and the handler put back.
+@(private = "file")
+saved_input_mode: u32
+
+// The keys come as VT sequences in UTF-8, as on Linux, so one decoder serves both.
+@(private)
+platform_raw_begin :: proc() -> bool {
+	handle := windows.GetStdHandle(windows.STD_INPUT_HANDLE)
+	mode: u32
+	if !bool(windows.GetConsoleMode(handle, &mode)) do return false
+	saved_input_mode = mode
+	raw := (mode & ~(windows.ENABLE_PROCESSED_INPUT | windows.ENABLE_LINE_INPUT | windows.ENABLE_ECHO_INPUT)) | windows.ENABLE_VIRTUAL_TERMINAL_INPUT
+	if !bool(windows.SetConsoleMode(handle, raw)) do return false
+	_ = windows.SetConsoleCP(windows.CP_UTF8)
+	return true
+}
+
+@(private)
+platform_raw_end :: proc() {
+	_ = windows.SetConsoleMode(windows.GetStdHandle(windows.STD_INPUT_HANDLE), saved_input_mode)
+}
+
+// The input console is signaled while it holds an event; an event that is no key ends the wait too.
+@(private)
+platform_raw_wait :: proc(milliseconds: i32) -> bool {
+	timeout := windows.INFINITE if milliseconds < 0 else u32(milliseconds)
+	return windows.WaitForSingleObject(windows.GetStdHandle(windows.STD_INPUT_HANDLE), timeout) == windows.WAIT_OBJECT_0
+}
+
+// Shows the cursor and restores the input, then gives the event to the next handler: the default one ends the process.
+@(private = "file")
+guard_handler :: proc "win64" (event: u32) -> windows.BOOL {
+	if guard.hidden > 0 {
+		device := windows.STD_OUTPUT_HANDLE if guard.stream == .Output else windows.STD_ERROR_HANDLE
+		written: u32
+		_ = windows.WriteFile(windows.GetStdHandle(device), raw_data(CURSOR_SHOW), u32(len(CURSOR_SHOW)), &written, nil)
+	}
+	if guard.raw do _ = windows.SetConsoleMode(windows.GetStdHandle(windows.STD_INPUT_HANDLE), saved_input_mode)
+	return windows.FALSE
+}
+
+@(private)
+platform_guard_install :: proc() -> bool {
+	return bool(windows.SetConsoleCtrlHandler(guard_handler, windows.TRUE))
+}
+
+@(private)
+platform_guard_remove :: proc() {
+	_ = windows.SetConsoleCtrlHandler(guard_handler, windows.FALSE)
+}

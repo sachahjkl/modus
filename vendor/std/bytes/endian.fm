@@ -1,0 +1,181 @@
+#module bytes
+
+// Explicit byte ordering for fixed-width integer and floating-point slice codecs.
+Byte_Order :: enum u8 {
+	Little = 0,
+	Big    = 1,
+}
+
+// Decodes an unsigned 16-bit integer from the first 2 bytes of data using order.
+get_u16 :: proc "contextless" (data: []u8, order: Byte_Order) -> (value: u16, ok: bool) {
+	if len(data) < 2 do return 0, false
+	if order == .Big do return u16(read(data[:2], u16be)), true
+	return u16(read(data[:2], u16le)), true
+}
+
+// Decodes an unsigned 32-bit integer from the first 4 bytes of data using order.
+get_u32 :: proc "contextless" (data: []u8, order: Byte_Order) -> (value: u32, ok: bool) {
+	if len(data) < 4 do return 0, false
+	if order == .Big do return u32(read(data[:4], u32be)), true
+	return u32(read(data[:4], u32le)), true
+}
+
+// Decodes an unsigned 64-bit integer from the first 8 bytes of data using order.
+get_u64 :: proc "contextless" (data: []u8, order: Byte_Order) -> (value: u64, ok: bool) {
+	if len(data) < 8 do return 0, false
+	if order == .Big do return u64(read(data[:8], u64be)), true
+	return u64(read(data[:8], u64le)), true
+}
+
+// Decodes a signed 16-bit integer from the first 2 bytes of data using order.
+get_i16 :: proc "contextless" (data: []u8, order: Byte_Order) -> (value: i16, ok: bool) {
+	raw, valid := get_u16(data, order)
+	if !valid do return 0, false
+	return transmute(i16)raw, true
+}
+
+// Decodes a signed 32-bit integer from the first 4 bytes of data using order.
+get_i32 :: proc "contextless" (data: []u8, order: Byte_Order) -> (value: i32, ok: bool) {
+	raw, valid := get_u32(data, order)
+	if !valid do return 0, false
+	return transmute(i32)raw, true
+}
+
+// Decodes a signed 64-bit integer from the first 8 bytes of data using order.
+get_i64 :: proc "contextless" (data: []u8, order: Byte_Order) -> (value: i64, ok: bool) {
+	raw, valid := get_u64(data, order)
+	if !valid do return 0, false
+	return transmute(i64)raw, true
+}
+
+// Decodes an IEEE 754 32-bit float from the first 4 bytes of data using order.
+get_f32 :: proc "contextless" (data: []u8, order: Byte_Order) -> (value: f32, ok: bool) {
+	raw, valid := get_u32(data, order)
+	if !valid do return 0, false
+	return transmute(f32)raw, true
+}
+
+// Decodes an IEEE 754 64-bit float from the first 8 bytes of data using order.
+get_f64 :: proc "contextless" (data: []u8, order: Byte_Order) -> (value: f64, ok: bool) {
+	raw, valid := get_u64(data, order)
+	if !valid do return 0, false
+	return transmute(f64)raw, true
+}
+
+// Encodes an unsigned 16-bit integer into the first 2 bytes of data using order.
+put_u16 :: proc "contextless" (data: []u8, value: u16, order: Byte_Order) -> bool {
+	if len(data) < 2 do return false
+	if order == .Big {
+		write(data[:2], u16be(value))
+	} else {
+		write(data[:2], u16le(value))
+	}
+	return true
+}
+
+// Encodes an unsigned 32-bit integer into the first 4 bytes of data using order.
+put_u32 :: proc "contextless" (data: []u8, value: u32, order: Byte_Order) -> bool {
+	if len(data) < 4 do return false
+	if order == .Big {
+		write(data[:4], u32be(value))
+	} else {
+		write(data[:4], u32le(value))
+	}
+	return true
+}
+
+// Encodes an unsigned 64-bit integer into the first 8 bytes of data using order.
+put_u64 :: proc "contextless" (data: []u8, value: u64, order: Byte_Order) -> bool {
+	if len(data) < 8 do return false
+	if order == .Big {
+		write(data[:8], u64be(value))
+	} else {
+		write(data[:8], u64le(value))
+	}
+	return true
+}
+
+// Encodes a signed 16-bit integer into the first 2 bytes of data using order.
+put_i16 :: proc "contextless" (data: []u8, value: i16, order: Byte_Order) -> bool {
+	return put_u16(data, transmute(u16)value, order)
+}
+
+// Encodes a signed 32-bit integer into the first 4 bytes of data using order.
+put_i32 :: proc "contextless" (data: []u8, value: i32, order: Byte_Order) -> bool {
+	return put_u32(data, transmute(u32)value, order)
+}
+
+// Encodes a signed 64-bit integer into the first 8 bytes of data using order.
+put_i64 :: proc "contextless" (data: []u8, value: i64, order: Byte_Order) -> bool {
+	return put_u64(data, transmute(u64)value, order)
+}
+
+// Encodes an IEEE 754 32-bit float into the first 4 bytes of data using order.
+put_f32 :: proc "contextless" (data: []u8, value: f32, order: Byte_Order) -> bool {
+	return put_u32(data, transmute(u32)value, order)
+}
+
+// Encodes an IEEE 754 64-bit float into the first 8 bytes of data using order.
+put_f64 :: proc "contextless" (data: []u8, value: f64, order: Byte_Order) -> bool {
+	return put_u64(data, transmute(u64)value, order)
+}
+
+// Decodes a little-endian unsigned 16-bit integer from data (caller guarantees len(data) >= 2).
+unchecked_get_u16_le :: proc "contextless" (data: []u8) -> u16 {
+	return u16(read(data[:2], u16le))
+}
+
+// Decodes a little-endian unsigned 32-bit integer from data (caller guarantees len(data) >= 4).
+unchecked_get_u32_le :: proc "contextless" (data: []u8) -> u32 {
+	return u32(read(data[:4], u32le))
+}
+
+// Decodes a little-endian unsigned 64-bit integer from data (caller guarantees len(data) >= 8).
+unchecked_get_u64_le :: proc "contextless" (data: []u8) -> u64 {
+	return u64(read(data[:8], u64le))
+}
+
+// Decodes a big-endian unsigned 16-bit integer from data (caller guarantees len(data) >= 2).
+unchecked_get_u16_be :: proc "contextless" (data: []u8) -> u16 {
+	return u16(read(data[:2], u16be))
+}
+
+// Decodes a big-endian unsigned 32-bit integer from data (caller guarantees len(data) >= 4).
+unchecked_get_u32_be :: proc "contextless" (data: []u8) -> u32 {
+	return u32(read(data[:4], u32be))
+}
+
+// Decodes a big-endian unsigned 64-bit integer from data (caller guarantees len(data) >= 8).
+unchecked_get_u64_be :: proc "contextless" (data: []u8) -> u64 {
+	return u64(read(data[:8], u64be))
+}
+
+// Encodes a little-endian unsigned 16-bit integer into data (caller guarantees len(data) >= 2).
+unchecked_put_u16_le :: proc "contextless" (data: []u8, value: u16) {
+	write(data[:2], u16le(value))
+}
+
+// Encodes a little-endian unsigned 32-bit integer into data (caller guarantees len(data) >= 4).
+unchecked_put_u32_le :: proc "contextless" (data: []u8, value: u32) {
+	write(data[:4], u32le(value))
+}
+
+// Encodes a little-endian unsigned 64-bit integer into data (caller guarantees len(data) >= 8).
+unchecked_put_u64_le :: proc "contextless" (data: []u8, value: u64) {
+	write(data[:8], u64le(value))
+}
+
+// Encodes a big-endian unsigned 16-bit integer into data (caller guarantees len(data) >= 2).
+unchecked_put_u16_be :: proc "contextless" (data: []u8, value: u16) {
+	write(data[:2], u16be(value))
+}
+
+// Encodes a big-endian unsigned 32-bit integer into data (caller guarantees len(data) >= 4).
+unchecked_put_u32_be :: proc "contextless" (data: []u8, value: u32) {
+	write(data[:4], u32be(value))
+}
+
+// Encodes a big-endian unsigned 64-bit integer into data (caller guarantees len(data) >= 8).
+unchecked_put_u64_be :: proc "contextless" (data: []u8, value: u64) {
+	write(data[:8], u64be(value))
+}

@@ -1,0 +1,66 @@
+#+build linux
+#module http
+
+// Linux `/etc/hosts` lookup and `/etc/resolv.conf` reader for `std:net/http`.
+
+net :: #import "std:net/address"
+#import "std:strings"
+#import "std:sys/linux"
+
+@(private)
+resolve_host_os :: proc(host: string) -> (address: net.Ip_Address, ok: bool) {
+	// Check /etc/hosts first for local host entries (e.g. machine hostname, LAN aliases).
+	hosts_path := [11]u8{'/', 'e', 't', 'c', '/', 'h', 'o', 's', 't', 's', 0}
+	hfd := linux.file_open(raw_data(hosts_path[:]), linux.O_RDONLY | linux.O_CLOEXEC, 0)
+	if hfd < 0 do return {}, false
+	defer _ = linux.file_close(i32(hfd))
+
+	hbuf: [8192]u8
+	hlen := 0
+	for hlen < len(hbuf) {
+		cnt := linux.read_bytes(i32(hfd), hbuf[hlen:])
+		if cnt <= 0 do break
+		hlen += int(cnt)
+	}
+	if hlen <= 0 do return {}, false
+
+	hrest := transmute(string)hbuf[:hlen]
+	for len(hrest) > 0 {
+		nl := strings.index_byte(hrest, '\n')
+		hline := nl < 0 ? hrest : hrest[:nl]
+		hrest = nl < 0 ? "" : hrest[nl + 1:]
+		if hash_i := strings.index_byte(hline, '#'); hash_i >= 0 do hline = hline[:hash_i]
+		hline = strings.trim_space(hline)
+		if len(hline) == 0 do continue
+		sp := strings.index_any(hline, " \t")
+		if sp <= 0 do continue
+		ip_str := hline[:sp]
+		aliases := strings.trim_left_space(hline[sp + 1:])
+		for len(aliases) > 0 {
+			asp := strings.index_any(aliases, " \t")
+			alias := asp < 0 ? aliases : aliases[:asp]
+			aliases = asp < 0 ? "" : strings.trim_left_space(aliases[asp + 1:])
+			if strings.ascii_equal_fold(alias, host) {
+				if ip4_v, e4 := net.parse_ip4(ip_str); e4 == .None do return ip4_v, true
+				if ip6_v, e6 := net.parse_ip6(ip_str); e6 == .None do return ip6_v, true
+			}
+		}
+	}
+	return {}, false
+}
+
+@(private)
+resolve_linux_read_resolv_conf :: proc(buffer: []u8) -> int {
+	resolv_path := [17]u8{'/', 'e', 't', 'c', '/', 'r', 'e', 's', 'o', 'l', 'v', '.', 'c', 'o', 'n', 'f', 0}
+	descriptor := linux.file_open(raw_data(resolv_path[:]), linux.O_RDONLY | linux.O_CLOEXEC, 0)
+	if descriptor < 0 do return 0
+	defer _ = linux.file_close(i32(descriptor))
+
+	total := 0
+	for total < len(buffer) {
+		count := linux.read_bytes(i32(descriptor), buffer[total:])
+		if count <= 0 do break
+		total += int(count)
+	}
+	return total
+}

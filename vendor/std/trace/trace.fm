@@ -1,0 +1,142 @@
+#module trace
+
+// The trace of a program: the spans and the events that it records while it works, and the sinks that read them
+// (src/md/infrastructure/trace.md). A record holds facts: the kind that the program gives it, its times, its thread
+// and the fields of its kind, never text written for one reader. A sink names the kinds that it reads, so a kind that
+// no sink reads costs one test of a mask. The package makes no system call: the program gives the clock.
+//
+// ```formula
+// #module example
+//
+// #import "std:trace"
+//
+// STEP :: u8(0)
+//
+// Count :: struct {
+// 	records: int,
+// }
+//
+// count_record :: proc(data: rawptr, record: ^trace.Record) {
+// 	(^Count)(data).records += 1
+// }
+//
+// main :: proc() -> int {
+// 	count: Count
+// 	log := trace.trace_make(trace.cycle_clock)
+// 	assert(trace.trace_add_sink(&log, trace.Sink{kinds = u64(1) << STEP, receive = count_record, data = &count}))
+// 	start := trace.trace_begin(&log, STEP, nil)
+// 	trace.trace_end(&log, STEP, start, nil)
+// 	assert(count.records == 2 && !trace.trace_reads(&log, STEP + 1))
+// 	return 0
+// }
+// ```
+
+#import "base:intrinsics"
+
+// A time of the clock of a trace: nanoseconds of a monotonic clock, or cycles of the processor.
+Tick :: distinct i64
+
+// What a record marks.
+Phase :: enum u8 {
+	Begin    = 0, // a span starts: its fields are what is known at its start
+	End      = 1, // a span ends: its start and its duration hold the whole span, its fields what the span gave
+	Complete = 2, // a whole span, recorded after it ended
+	Instant  = 3, // an event
+}
+
+// The most kinds of records: a sink names the kinds that it reads in one word.
+MAXIMUM_KINDS :: 64
+
+// The most sinks of one trace.
+MAXIMUM_SINKS :: 8
+
+// One record of a trace.
+Record :: struct {
+	phase:    Phase,
+	kind:     u8,     // the kind of span or event, below MAXIMUM_KINDS, which the program defines
+	thread:   u32,    // the thread of the record, as the program numbers them
+	start:    Tick,
+	duration: Tick,   // a span that ended
+	fields:   rawptr, // the fields of the kind, which the program defines: valid while a sink reads the record
+}
+
+// A reader of a trace: the kinds that it reads, one bit each, and the procedure that receives each record of them.
+Sink :: struct {
+	kinds:   u64,
+	receive: proc(data: rawptr, record: ^Record),
+	data:    rawptr,
+}
+
+// A trace: its sinks and its clock.
+Trace :: struct {
+	sinks:      [MAXIMUM_SINKS]Sink,
+	sink_count: int,
+	kinds:      u64, // the kinds that a sink reads
+	clock:      proc() -> Tick,
+}
+
+// The counter of cycles of the processor, as a clock that needs no system.
+cycle_clock :: proc() -> Tick {
+	return Tick(i64(intrinsics.read_cycle_counter()))
+}
+
+// Returns a trace with no sink, which reads clock.
+trace_make :: proc(clock: proc() -> Tick) -> Trace {
+	return Trace{clock = clock}
+}
+
+// Adds sink to trace. False when trace has MAXIMUM_SINKS sinks.
+trace_add_sink :: proc(trace: ^Trace, sink: Sink) -> bool {
+	if trace.sink_count >= MAXIMUM_SINKS do return false
+	trace.sinks[trace.sink_count] = sink
+	trace.sink_count += 1
+	trace.kinds |= sink.kinds
+	return true
+}
+
+// True when a sink of trace reads kind: a program gathers a kind that costs it work only then. A nil trace reads none.
+trace_reads :: proc(trace: ^Trace, kind: u8) -> bool {
+	return trace != nil && kind < MAXIMUM_KINDS && trace.kinds & (u64(1) << kind) != 0
+}
+
+// The time of the clock of trace; 0 for a nil trace.
+trace_now :: proc(trace: ^Trace) -> Tick {
+	if trace == nil || trace.clock == nil do return 0
+	return trace.clock()
+}
+
+// Gives record to each sink of trace that reads its kind, in the order of the sinks.
+trace_record :: proc(trace: ^Trace, record: Record) {
+	if !trace_reads(trace, record.kind) do return
+	recorded := record
+	for index in 0 ..< trace.sink_count {
+		sink := trace.sinks[index]
+		if sink.kinds & (u64(1) << record.kind) != 0 do sink.receive(sink.data, &recorded)
+	}
+}
+
+// Records the start of a span of kind and returns its time, which its end takes.
+trace_begin :: proc(trace: ^Trace, kind: u8, fields: rawptr, thread: u32 = 0) -> Tick {
+	if !trace_reads(trace, kind) do return trace_now(trace)
+	start := trace_now(trace)
+	trace_record(trace, Record{phase = .Begin, kind = kind, thread = thread, start = start, fields = fields})
+	return start
+}
+
+// Records the end of the span of kind that started at start.
+trace_end :: proc(trace: ^Trace, kind: u8, start: Tick, fields: rawptr, thread: u32 = 0) {
+	if !trace_reads(trace, kind) do return
+	trace_record(trace, Record{phase = .End, kind = kind, thread = thread, start = start, duration = trace_now(trace) - start, fields = fields})
+}
+
+// Records a whole span of kind after it ended.
+trace_complete :: proc(trace: ^Trace, kind: u8, start: Tick, duration: Tick, fields: rawptr, thread: u32 = 0) {
+	if !trace_reads(trace, kind) do return
+	trace_record(trace, Record{phase = .Complete, kind = kind, thread = thread, start = start, duration = duration, fields = fields})
+}
+
+// Records an event of kind now.
+trace_instant :: proc(trace: ^Trace, kind: u8, fields: rawptr, thread: u32 = 0) {
+	if !trace_reads(trace, kind) do return
+	trace_record(trace, Record{phase = .Instant, kind = kind, thread = thread, start = trace_now(trace), fields = fields})
+}

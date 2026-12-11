@@ -1,0 +1,20 @@
+#module crypto
+
+#import "base:intrinsics"
+#import "std:sys/linux"
+
+// Fills dst with cryptographically secure random bytes from the Linux kernel (`SYS_GETRANDOM`).
+// Traps on unrecoverable kernel CSPRNG failure rather than falling back to deterministic bytes.
+rand_bytes :: proc "contextless" (dst: []u8) {
+	if len(dst) == 0 do return
+	offset := 0
+	for offset < len(dst) {
+		result := linux.getrandom(dst[offset:])
+		if result > 0 {
+			offset += int(result)
+			continue
+		}
+		if result == linux.EINTR do continue
+		intrinsics.trap()
+	}
+}

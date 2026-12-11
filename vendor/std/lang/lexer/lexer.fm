@@ -1,0 +1,1757 @@
+#module lexer
+
+// Freestanding Formula source tokenizer (`std:lang/lexer`), shared directly
+// with the self-hosting compiler. Produces a flat, allocator-backed array of
+// `Token` values with byte offsets, deterministic line/column lookup, and
+// integer/float/string/character literal parsers.
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:text/strconv"
+
+// Token classification covering Formula keywords, literals, operators, and punctuation.
+Token_Kind :: enum u16 {
+	End_Of_File = 0,
+	Invalid,
+	Identifier,
+	Integer,
+	Float,
+	String_Literal,
+	Character_Literal,
+	Directive, // #assert, #collection, #packed, etc.
+
+	// Keywords
+	Keyword_Proc,
+	Keyword_Struct,
+	Keyword_Enum,
+	Keyword_Union,
+	Keyword_Bit_Set,
+	Keyword_Bit_Field,
+	Keyword_Distinct,
+	Keyword_Return,
+	Keyword_If,
+	Keyword_Else,
+	Keyword_Do,
+	Keyword_For,
+	Keyword_In,
+	Keyword_Not_In,
+	Keyword_Break,
+	Keyword_Continue,
+	Keyword_Switch,
+	Keyword_Case,
+	Keyword_Fallthrough,
+	Keyword_Defer,
+	Keyword_True,
+	Keyword_False,
+	Keyword_Nil,
+	Keyword_Cast,
+	Keyword_Transmute,
+	Keyword_Using,
+	Keyword_Where,
+	Keyword_Context,
+	Keyword_Push_Context,
+	Keyword_Or_Else,
+	Keyword_Or_Return,
+	Keyword_Or_Break,
+	Keyword_Or_Continue,
+
+	// Punctuation
+	Left_Paren,
+	Right_Paren,
+	Left_Brace,
+	Right_Brace,
+	Left_Bracket,
+	Right_Bracket,
+	Comma,
+	Colon,
+	Semicolon,
+	Dot,
+	Dot_Dot_Less,  // ..<
+	Dot_Dot_Equal, // ..=
+	Dot_Dot,       // ..
+	Dot_Question,  // .?
+	Question,
+	Caret,         // ^
+	Dollar,        // $
+	At,            // @
+	Arrow,         // ->
+	Triple_Dash,   // ---
+
+	// Operators & Assignments
+	Assign,              // =
+	Colon_Assign,        // :=
+	Colon_Colon,         // ::
+	Plus,                // +
+	Minus,               // -
+	Star,                // *
+	Slash,               // /
+	Percent,             // %
+	Percent_Percent,     // %%
+	Plus_Pipe,           // +|
+	Minus_Pipe,          // -|
+	Star_Pipe,           // *|
+	Plus_Question,       // +?
+	Minus_Question,      // -?
+	Star_Question,       // *?
+	Ampersand,           // &
+	Pipe,                // |
+	Tilde,               // ~
+	Ampersand_Tilde,     // &~
+	Shift_Left,          // <<
+	Shift_Right,         // >>
+	Bang,                // !
+	Equal_Equal,         // ==
+	Bang_Equal,          // !=
+	Less,                // <
+	Less_Equal,          // <=
+	Greater,             // >
+	Greater_Equal,       // >=
+	Logical_And,         // &&
+	Logical_Or,          // ||
+	Plus_Assign,         // +=
+	Minus_Assign,        // -=
+	Star_Assign,         // *=
+	Slash_Assign,        // /=
+	Percent_Assign,      // %=
+	Percent_Percent_Assign, // %%=
+	Ampersand_Assign,    // &=
+	Pipe_Assign,         // |=
+	Tilde_Assign,        // ~=
+	Ampersand_Tilde_Assign, // &~=
+	Shift_Left_Assign,   // <<=
+	Shift_Right_Assign,  // >>=
+	Logical_And_Assign,  // &&=
+	Logical_Or_Assign,   // ||=
+}
+
+// One lexical token referencing a byte span in the source buffer.
+Token :: struct {
+	kind:   Token_Kind,
+	start:  u32,
+	length: u32,
+}
+
+// Output of tokenizing one source file.
+Token_List :: struct {
+	tokens:            []Token,
+	count:             int,
+	has_typeid_or_run: bool,
+	// The index plus one of the first literal token with a problem (`literal_problem`), 0 for none. The lexer finds it
+	// as it reads the bytes, so a string with no `\\` costs nothing more; the parser reports it.
+	first_literal_problem: u32,
+}
+
+// Source position computed on demand from a byte offset.
+Source_Location :: struct {
+	line:   int,
+	column: int,
+}
+
+@(private = "file")
+is_identifier_start :: proc(ch: u8) -> bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
+}
+
+@(private = "file")
+is_identifier_part :: proc(ch: u8) -> bool {
+	return is_identifier_start(ch) || (ch >= '0' && ch <= '9')
+}
+
+@(private = "file")
+is_digit :: proc(ch: u8) -> bool {
+	return ch >= '0' && ch <= '9'
+}
+
+@(private = "file")
+is_hex_digit :: proc(ch: u8) -> bool {
+	return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
+}
+
+@(private = "file")
+hex_digit_value :: proc(ch: u8) -> u64 {
+	if ch >= '0' && ch <= '9' do return u64(ch - '0')
+	if ch >= 'a' && ch <= 'f' do return u64(10 + ch - 'a')
+	if ch >= 'A' && ch <= 'F' do return u64(10 + ch - 'A')
+	return 0
+}
+
+// Returns the raw source substring of token inside source.
+token_text :: proc "contextless" (source: string, token: Token) -> string {
+	start := int(token.start)
+	end := start + int(token.length)
+	if start < 0 || end > len(source) || start > end do return ""
+	return source[start:end]
+}
+
+// Computes 1-based line and column for byte_offset inside source.
+location_of :: proc(source: string, byte_offset: int) -> Source_Location {
+	bytes := transmute([]u8)source
+	limit := byte_offset
+	if limit < 0 do limit = 0
+	if limit > len(bytes) do limit = len(bytes)
+	line := 1
+	column := 1
+	for index in 0 ..< limit {
+		if bytes[index] == '\n' {
+			line += 1
+			column = 1
+		} else {
+			column += 1
+		}
+	}
+	return Source_Location{line = line, column = column}
+}
+
+// Builds an array of byte offsets marking the start of every 1-based line in source using 8-byte SWAR scanning.
+build_line_offsets :: proc(source: string, allocator: Allocator = context.allocator, location := #caller_location) -> []u32 #no_bounds_check {
+	if allocator.procedure == nil do return nil
+	bytes := transmute([]u8)source
+	total := len(bytes)
+	nl_count := 0
+	cursor := 0
+	for cursor + 8 <= total {
+		word := intrinsics.unaligned_load((^u64)(&bytes[cursor]))
+		hit := swar_zero_bytes(word ~ (SWAR_ONES * '\n'))
+		if hit != 0 {
+			nl_count += int(((hit >> 7) * SWAR_ONES) >> 56)
+		}
+		cursor += 8
+	}
+	for cursor < total {
+		if bytes[cursor] == '\n' do nl_count += 1
+		cursor += 1
+	}
+
+	offsets, alloc_err := memory.make_slice_non_zeroed(u32, nl_count + 1, allocator, location)
+	if alloc_err == .Mode_Not_Implemented {
+		offsets, alloc_err = memory.make_slice(u32, nl_count + 1, allocator, location)
+	}
+	if alloc_err != .None do return nil
+	offsets[0] = 0
+	count := 1
+	cursor = 0
+	for cursor + 8 <= total {
+		word := intrinsics.unaligned_load((^u64)(&bytes[cursor]))
+		hit := swar_zero_bytes(word ~ (SWAR_ONES * '\n'))
+		for hit != 0 {
+			lane := int(intrinsics.count_trailing_zeros(hit) >> 3)
+			offsets[count] = u32(cursor + lane + 1)
+			count += 1
+			hit &= hit - 1
+		}
+		cursor += 8
+	}
+	for cursor < total {
+		if bytes[cursor] == '\n' {
+			offsets[count] = u32(cursor + 1)
+			count += 1
+		}
+		cursor += 1
+	}
+	return offsets[:count]
+}
+
+// Computes 1-based line and column for byte_offset using binary search over a prebuilt line offset table.
+location_of_lines :: proc(line_offsets: []u32, byte_offset: int) -> Source_Location #no_bounds_check {
+	n := len(line_offsets)
+	if n == 0 do return Source_Location{line = 1, column = 1}
+	off := u32(0)
+	if byte_offset > 0 do off = u32(byte_offset)
+	lo := 0
+	hi := n - 1
+	for lo < hi {
+		mid := (lo + hi + 1) >> 1
+		if line_offsets[mid] <= off {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return Source_Location{line = lo + 1, column = int(off - line_offsets[lo]) + 1}
+}
+
+@(private = "file")
+SWAR_ONES  :: u64(0x0101_0101_0101_0101)
+
+@(private = "file")
+SWAR_HIGHS :: u64(0x8080_8080_8080_8080)
+
+@(private = "file")
+swar_zero_bytes :: proc(word: u64) -> u64 {
+	low := (word &~ SWAR_HIGHS) + ~SWAR_HIGHS
+	return ~(low | word | ~SWAR_HIGHS)
+}
+
+// High bit of each ASCII identifier-part byte (`[a-zA-Z0-9_]`), 8 bytes in parallel.
+@(private = "file")
+swar_identifier_bytes :: proc(word: u64) -> u64 {
+	high := word & SWAR_HIGHS
+	low := word &~ SWAR_HIGHS
+	folded := low | (SWAR_ONES * 0x20)
+	at_least_a := (folded + SWAR_ONES * (0x80 - 'a')) & SWAR_HIGHS
+	past_z := (folded + SWAR_ONES * (0x80 - 'z' - 1)) & SWAR_HIGHS
+	at_least_0 := (low + SWAR_ONES * (0x80 - '0')) & SWAR_HIGHS
+	past_9 := (low + SWAR_ONES * (0x80 - '9' - 1)) & SWAR_HIGHS
+	underscore := swar_zero_bytes(low ~ (SWAR_ONES * '_'))
+	return ~high & ((at_least_a &~ past_z) | (at_least_0 &~ past_9) | underscore)
+}
+
+@(private = "file")
+keyword_lookup :: proc(text: string) -> Token_Kind #no_bounds_check {
+	length := len(text)
+	if length < 2 || length > 12 do return .Identifier
+	bytes := transmute([]u8)text
+	switch bytes[0] {
+	case 'b':
+		if length == 5 && intrinsics.unaligned_load((^u32)(&bytes[1])) == 0x6b616572 do return .Keyword_Break // "reak"
+		if length == 7 && text == "bit_set" do return .Keyword_Bit_Set
+		if length == 9 && text == "bit_field" do return .Keyword_Bit_Field
+	case 'c':
+		if length == 4 {
+			w := intrinsics.unaligned_load((^u32)(&bytes[0]))
+			if w == 0x65736163 do return .Keyword_Case // "case"
+			if w == 0x74736163 do return .Keyword_Cast // "cast"
+		} else if length == 7 && text == "context" {
+			return .Keyword_Context
+		} else if length == 8 && intrinsics.unaligned_load((^u64)(&bytes[0])) == 0x65756e69746e6f63 { // "continue"
+			return .Keyword_Continue
+		}
+	case 'd':
+		if length == 2 && bytes[1] == 'o' do return .Keyword_Do
+		if length == 5 && intrinsics.unaligned_load((^u32)(&bytes[1])) == 0x72656665 do return .Keyword_Defer // "efer"
+		if length == 8 && intrinsics.unaligned_load((^u64)(&bytes[0])) == 0x74636e6974736964 do return .Keyword_Distinct // "distinct"
+	case 'e':
+		if length == 4 {
+			w := intrinsics.unaligned_load((^u32)(&bytes[0]))
+			if w == 0x65736c65 do return .Keyword_Else // "else"
+			if w == 0x6d756e65 do return .Keyword_Enum // "enum"
+		}
+	case 'f':
+		if length == 3 && bytes[1] == 'o' && bytes[2] == 'r' do return .Keyword_For
+		if length == 5 && intrinsics.unaligned_load((^u32)(&bytes[1])) == 0x65736c61 do return .Keyword_False // "alse"
+		if length == 11 && text == "fallthrough" do return .Keyword_Fallthrough
+	case 'i':
+		if length == 2 {
+			if bytes[1] == 'f' do return .Keyword_If
+			if bytes[1] == 'n' do return .Keyword_In
+		}
+	case 'n':
+		if length == 3 && bytes[1] == 'i' && bytes[2] == 'l' do return .Keyword_Nil
+		if length == 6 && text == "not_in" do return .Keyword_Not_In
+	case 'o':
+		if length >= 7 && bytes[1] == 'r' && bytes[2] == '_' {
+			if length == 7 && intrinsics.unaligned_load((^u32)(&bytes[3])) == 0x65736c65 do return .Keyword_Or_Else // "else"
+			if length == 8 && text == "or_break" do return .Keyword_Or_Break
+			if length == 9 && text == "or_return" do return .Keyword_Or_Return
+			if length == 11 && text == "or_continue" do return .Keyword_Or_Continue
+		}
+	case 'p':
+		if length == 4 && intrinsics.unaligned_load((^u32)(&bytes[0])) == 0x636f7270 do return .Keyword_Proc // "proc"
+		if length == 12 && text == "push_context" do return .Keyword_Push_Context
+	case 'r':
+		if length == 6 && intrinsics.unaligned_load((^u32)(&bytes[0])) == 0x75746572 && bytes[4] == 'r' && bytes[5] == 'n' do return .Keyword_Return // "retu" + "rn"
+	case 's':
+		if length == 6 {
+			w := intrinsics.unaligned_load((^u32)(&bytes[0]))
+			if w == 0x75727473 && bytes[4] == 'c' && bytes[5] == 't' do return .Keyword_Struct // "stru" + "ct"
+			if w == 0x74697773 && bytes[4] == 'c' && bytes[5] == 'h' do return .Keyword_Switch // "swit" + "ch"
+		}
+	case 't':
+		if length == 4 && intrinsics.unaligned_load((^u32)(&bytes[0])) == 0x65757274 do return .Keyword_True // "true"
+		if length == 9 && text == "transmute" do return .Keyword_Transmute
+	case 'u':
+		if length == 5 {
+			w := intrinsics.unaligned_load((^u32)(&bytes[1]))
+			if w == 0x6e6f696e do return .Keyword_Union // "nion"
+			if w == 0x676e6973 do return .Keyword_Using // "sing"
+		}
+	case 'w':
+		if length == 5 && intrinsics.unaligned_load((^u32)(&bytes[1])) == 0x65726568 do return .Keyword_Where // "here"
+	}
+	return .Identifier
+}
+
+// Parses an integer literal token (decimal, 0x hex, 0o octal, 0b binary, with `_`).
+parse_integer_literal :: proc(text: string) -> (value: u64, ok: bool) #no_bounds_check {
+	bytes := transmute([]u8)text
+	length := len(bytes)
+	if length == 0 do return 0, false
+	if length == 1 {
+		ch := bytes[0]
+		if ch >= '0' && ch <= '9' do return u64(ch - '0'), true
+		return 0, false
+	}
+	base := u64(10)
+	index := 0
+	if bytes[0] == '0' {
+		second := bytes[1]
+		if second == 'x' || second == 'X' {
+			base = 16
+			index = 2
+		} else if second == 'b' || second == 'B' {
+			base = 2
+			index = 2
+		} else if second == 'o' || second == 'O' {
+			base = 8
+			index = 2
+		}
+	}
+	digits := 0
+	accumulator := u64(0)
+	if base == 10 {
+		for index < length {
+			ch := bytes[index]
+			index += 1
+			if ch == '_' do continue
+			if ch < '0' || ch > '9' do return 0, false
+			accumulator = accumulator * 10 + u64(ch - '0')
+			digits += 1
+		}
+	} else if base == 16 {
+		for index < length {
+			ch := bytes[index]
+			index += 1
+			if ch == '_' do continue
+			if ch >= '0' && ch <= '9' {
+				accumulator = (accumulator << 4) | u64(ch - '0')
+			} else if ch >= 'a' && ch <= 'f' {
+				accumulator = (accumulator << 4) | u64(10 + ch - 'a')
+			} else if ch >= 'A' && ch <= 'F' {
+				accumulator = (accumulator << 4) | u64(10 + ch - 'A')
+			} else {
+				return 0, false
+			}
+			digits += 1
+		}
+	} else if base == 8 {
+		for index < length {
+			ch := bytes[index]
+			index += 1
+			if ch == '_' do continue
+			if ch < '0' || ch > '7' do return 0, false
+			accumulator = (accumulator << 3) | u64(ch - '0')
+			digits += 1
+		}
+	} else {
+		for index < length {
+			ch := bytes[index]
+			index += 1
+			if ch == '_' do continue
+			if ch != '0' && ch != '1' do return 0, false
+			accumulator = (accumulator << 1) | u64(ch - '0')
+			digits += 1
+		}
+	}
+	if digits == 0 do return 0, false
+	return accumulator, true
+}
+
+// Parses a decimal, hex (`0x`), octal (`0o`), or binary (`0b`) integer literal into 128-bit `(lo, hi)`.
+parse_u128_literal :: proc(text: string) -> (lo: u64, hi: u64, overflow: bool, ok: bool) {
+	bytes := transmute([]u8)text
+	if len(bytes) == 0 do return 0, 0, false, false
+
+	base := u64(10)
+	index := 0
+	if len(bytes) >= 2 && bytes[0] == '0' {
+		if bytes[1] == 'x' || bytes[1] == 'X' {
+			base = 16
+			index = 2
+		} else if bytes[1] == 'b' || bytes[1] == 'B' {
+			base = 2
+			index = 2
+		} else if bytes[1] == 'o' || bytes[1] == 'O' {
+			base = 8
+			index = 2
+		}
+	}
+	digits := 0
+	acc_lo := u64(0)
+	acc_hi := u64(0)
+	ovf := false
+	for index < len(bytes) {
+		ch := bytes[index]
+		index += 1
+		if ch == '_' do continue
+		digit := u64(0)
+		if base == 16 {
+			if !is_hex_digit(ch) do return 0, 0, false, false
+			digit = hex_digit_value(ch)
+		} else if base == 10 {
+			if !is_digit(ch) do return 0, 0, false, false
+			digit = u64(ch - '0')
+		} else if base == 8 {
+			if ch < '0' || ch > '7' do return 0, 0, false, false
+			digit = u64(ch - '0')
+		} else {
+			if ch != '0' && ch != '1' do return 0, 0, false, false
+			digit = u64(ch - '0')
+		}
+		if base == 16 {
+			if (acc_hi >> 60) != 0 do ovf = true
+			acc_hi = (acc_hi << 4) | (acc_lo >> 60)
+			acc_lo = (acc_lo << 4) | digit
+		} else if base == 8 {
+			if (acc_hi >> 61) != 0 do ovf = true
+			acc_hi = (acc_hi << 3) | (acc_lo >> 61)
+			acc_lo = (acc_lo << 3) | digit
+		} else if base == 2 {
+			if (acc_hi >> 63) != 0 do ovf = true
+			acc_hi = (acc_hi << 1) | (acc_lo >> 63)
+			acc_lo = (acc_lo << 1) | digit
+		} else {
+			// Multiply (acc_hi, acc_lo) by 10 = *8 + *2 using pure 64-bit arithmetic.
+			if acc_hi >= u64(0x1999_9999_9999_999A) do ovf = true
+			hi8 := (acc_hi << 3) | (acc_lo >> 61)
+			lo8 := acc_lo << 3
+			hi2 := (acc_hi << 1) | (acc_lo >> 63)
+			lo2 := acc_lo << 1
+			sum_lo := lo8 + lo2
+			c1 := u64(1) if sum_lo < lo8 else u64(0)
+			sum_hi := hi8 + hi2 + c1
+			if sum_hi < hi8 do ovf = true
+			new_lo := sum_lo + digit
+			c2 := u64(1) if new_lo < sum_lo else u64(0)
+			new_hi := sum_hi + c2
+			if new_hi < sum_hi do ovf = true
+			acc_lo = new_lo
+			acc_hi = new_hi
+		}
+		digits += 1
+	}
+	if digits == 0 do return 0, 0, false, false
+	return acc_lo, acc_hi, ovf, true
+}
+
+// Parses a float literal token into an `f64`. A decimal literal (with optional `_`, `.`, and `e`/`E` exponent) gives the
+// nearest double; a `0h` literal gives the bits of an f32 (8 hex digits) or of an f64 (16).
+parse_float_literal :: proc(text: string) -> (value: f64, ok: bool) {
+	bytes := transmute([]u8)text
+	if len(bytes) == 0 do return f64(0), false
+	if len(bytes) > 2 && bytes[0] == '0' && (bytes[1] == 'h' || bytes[1] == 'H') {
+		return parse_float_bits(bytes[2:])
+	}
+	buf: [1024]u8
+	out_len := 0
+	for ch in bytes {
+		if ch == '_' do continue
+		if out_len >= len(buf) do return f64(0), false
+		buf[out_len] = ch
+		out_len += 1
+	}
+	if out_len == 0 do return f64(0), false
+	return strconv.parse_f64(transmute(string)(buf[:out_len]))
+}
+
+// The value of the digits of a `0h` literal: 16 hex digits are the bits of an f64, 8 the bits of an f32, which widen
+// to an f64 with integers, so each host gives the same bits and a NaN keeps its payload.
+@(private)
+parse_float_bits :: proc(digits: []u8) -> (value: f64, ok: bool) {
+	bits := u64(0)
+	count := 0
+	for digit in digits {
+		if digit == '_' do continue
+		if !is_hex_digit(digit) || count == 16 do return 0, false
+		bits = (bits << 4) | hex_digit_value(digit)
+		count += 1
+	}
+	if count == 8 do bits = f32_bits_to_f64_bits(bits)
+	else if count != 16 do return 0, false
+	return (^f64)(&bits)^, true
+}
+
+// Widens the bits of an f32 to the bits of the f64 of the same value.
+@(private)
+f32_bits_to_f64_bits :: proc(single: u64) -> u64 {
+	sign := (single >> 31) << 63
+	exponent := (single >> 23) & 0xFF
+	mantissa := single & 0x7FFFFF
+	if exponent == 0xFF do return sign | (u64(0x7FF) << 52) | (mantissa << 29)
+	if exponent == 0 {
+		if mantissa == 0 do return sign
+		// A subnormal f32 is a normal f64: move its first bit to the place of the hidden bit.
+		widened := u64(1023 - 126)
+		for (mantissa & 0x800000) == 0 {
+			mantissa <<= 1
+			widened -= 1
+		}
+		return sign | (widened << 52) | ((mantissa & 0x7FFFFF) << 29)
+	}
+	return sign | ((exponent + 1023 - 127) << 52) | (mantissa << 29)
+}
+
+// Why a literal token has no value. The checker reports it at the literal, so the later stages that read the value
+// of a literal trust it.
+Literal_Problem :: enum u8 {
+	None,
+	Unknown_Escape,       // `\q`: not an escape of the language
+	Octal_Escape,         // `\1` or `\012`: the language has no octal escape
+	Short_Escape,         // `\x` needs 2 hex digits, `\u` 4, `\U` 8
+	Code_Point_Too_Large, // `\U00110000`: past the last code point of Unicode
+	Not_One_Character,    // a rune literal with no character or with several
+	Float_Bits,           // a `0h` literal with a count of digits other than 8 or 16
+	Integer_Digit,        // a `0b`, `0o` or `0x` literal with a digit outside its base, or with no digit
+}
+
+// The diagnostic of a literal problem.
+literal_problem_message :: proc(problem: Literal_Problem) -> string {
+	if problem == .Unknown_Escape do return "this escape does not exist: the escapes are \\n \\r \\t \\b \\f \\v \\a \\e \\0 \\\\ \\' \\\" \\x \\u \\U"
+	if problem == .Octal_Escape do return "the language has no octal escape: write a byte as \\x and two hex digits"
+	if problem == .Short_Escape do return "this escape misses hex digits: \\x takes 2, \\u 4, \\U 8"
+	if problem == .Code_Point_Too_Large do return "this code point is past U+10FFFF, the last code point of Unicode"
+	if problem == .Not_One_Character do return "a rune literal holds one character; a string uses double quotes"
+	if problem == .Float_Bits do return "a 0h literal gives the bits of a float: 8 hex digits for an f32, 16 for an f64"
+	if problem == .Integer_Digit do return "a literal with a base takes digits of its base only, one at least: 0b takes 0 and 1, 0o 0 to 7, 0x 0 to 9 and a to f"
+	return ""
+}
+
+// Why the literal token `raw_token` has no value, or `.None`. It allocates nothing, so the checker calls it on each
+// literal.
+literal_problem :: proc(raw_token: string) -> Literal_Problem {
+	bytes := transmute([]u8)raw_token
+	if len(bytes) == 0 do return .None
+	if bytes[0] == '\'' {
+		_, problem := decode_character(bytes)
+		return problem
+	}
+	if bytes[0] == '"' {
+		end := len(bytes) - 1
+		index := 1
+		for index < end {
+			if bytes[index] != '\\' {
+				index += 1
+				continue
+			}
+			_, _, next, problem := decode_escape(bytes, index + 1, end)
+			if problem != .None do return problem
+			index = next
+		}
+		return .None
+	}
+	if len(bytes) > 2 && bytes[0] == '0' && (bytes[1] == 'h' || bytes[1] == 'H') {
+		if _, ok := parse_float_bits(bytes[2:]); !ok do return .Float_Bits
+	}
+	// The lexer reads each hex digit after a base, so `0b1012` and `0o19` are one token each, and `0x` is a token with
+	// no digit. Until 2026-12-11 such a literal had no error and no value: a constant of it built with a wrong value, and
+	// a conversion stopped the lowering with an internal error (found by `formulatool fuzz` in a mutant:
+	// `u8(0b1010_00000b1010_0000)`).
+	if len(bytes) >= 2 && bytes[0] == '0' && (bytes[1] == 'b' || bytes[1] == 'B' || bytes[1] == 'o' || bytes[1] == 'O' || bytes[1] == 'x' || bytes[1] == 'X') {
+		if !base_digits_valid(bytes[2:], bytes[1]) do return .Integer_Digit
+	}
+	return .None
+}
+
+// True when `digits`, the text of a literal after its base `base` (`b`, `o` or `x`, either case), holds one digit of
+// the base at least and nothing else but `_`. It compares bytes only, as the lexer calls it on each literal with a base.
+base_digits_valid :: proc(digits: []u8, base: u8) -> bool #no_bounds_check {
+	found := false
+	for ch in digits {
+		if ch == '_' do continue
+		if base == 'b' || base == 'B' {
+			if ch != '0' && ch != '1' do return false
+		} else if base == 'o' || base == 'O' {
+			if ch < '0' || ch > '7' do return false
+		} else if !is_hex_digit(ch) {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+// Decodes the escape whose letter is at `bytes[index]`, just after its `\`, before `end`. `\x` gives one byte
+// (`is_byte`); each other escape gives a code point. `next` is the index after the escape.
+decode_escape :: proc(bytes: []u8, index: int, end: int) -> (value: u64, is_byte: bool, next: int, problem: Literal_Problem) {
+	if index >= end do return 0, false, index, .Unknown_Escape
+	escape := bytes[index]
+	next = index + 1
+	if escape == 'n' do return '\n', false, next, .None
+	if escape == 'r' do return '\r', false, next, .None
+	if escape == 't' do return '\t', false, next, .None
+	if escape == 'b' do return 0x08, false, next, .None
+	if escape == 'f' do return 0x0C, false, next, .None
+	if escape == 'v' do return 0x0B, false, next, .None
+	if escape == 'a' do return 0x07, false, next, .None
+	if escape == 'e' do return 0x1B, false, next, .None
+	if escape == '\\' do return '\\', false, next, .None
+	if escape == '\'' do return '\'', false, next, .None
+	if escape == '"' do return '"', false, next, .None
+	if escape == '0' {
+		// C reads `\012` as one octal escape; reading it as NUL then `12` would change the meaning in silence.
+		if next < end && is_digit(bytes[next]) do return 0, false, next, .Octal_Escape
+		return 0, false, next, .None
+	}
+	if escape == 'x' || escape == 'u' || escape == 'U' {
+		digit_count := 2
+		if escape == 'u' do digit_count = 4
+		if escape == 'U' do digit_count = 8
+		if next + digit_count > end do return 0, false, next, .Short_Escape
+		for offset in 0 ..< digit_count {
+			digit := bytes[next + offset]
+			if !is_hex_digit(digit) do return 0, false, next, .Short_Escape
+			value = (value << 4) | hex_digit_value(digit)
+		}
+		next += digit_count
+		if escape == 'x' do return value, true, next, .None
+		if value > 0x10FFFF do return 0, false, next, .Code_Point_Too_Large
+		return value, false, next, .None
+	}
+	if is_digit(escape) do return 0, false, next, .Octal_Escape
+	return 0, false, next, .Unknown_Escape
+}
+
+// Writes `code_point` in UTF-8 at the start of `output`, and returns the count of bytes.
+@(private)
+encode_utf8 :: proc(output: []u8, code_point: u64) -> int {
+	if code_point <= 0x7F {
+		output[0] = u8(code_point)
+		return 1
+	}
+	if code_point <= 0x7FF {
+		output[0] = u8(0xC0 | (code_point >> 6))
+		output[1] = u8(0x80 | (code_point & 0x3F))
+		return 2
+	}
+	if code_point <= 0xFFFF {
+		output[0] = u8(0xE0 | (code_point >> 12))
+		output[1] = u8(0x80 | ((code_point >> 6) & 0x3F))
+		output[2] = u8(0x80 | (code_point & 0x3F))
+		return 3
+	}
+	output[0] = u8(0xF0 | (code_point >> 18))
+	output[1] = u8(0x80 | ((code_point >> 12) & 0x3F))
+	output[2] = u8(0x80 | ((code_point >> 6) & 0x3F))
+	output[3] = u8(0x80 | (code_point & 0x3F))
+	return 4
+}
+
+// Unescapes a quoted string literal token (including surrounding `"` or `` ` ``) using `allocator`. A token with an
+// escape that does not exist gives `ok = false` (`literal_problem` says why).
+unescape_string :: proc(raw_token: string, allocator: Allocator = context.allocator, location := #caller_location) -> (value: string, ok: bool) {
+	bytes := transmute([]u8)raw_token
+	if len(bytes) < 2 do return "", false
+	quote := bytes[0]
+	if quote == '`' {
+		return raw_token[1 : len(bytes) - 1], true
+	}
+	if quote != '"' || allocator.procedure == nil do return "", false
+	output, alloc_err := memory.allocate_bytes_non_zeroed(len(bytes), 1, allocator, location)
+	if alloc_err == .Mode_Not_Implemented {
+		output, alloc_err = memory.allocate_bytes(len(bytes), 1, allocator, location)
+	}
+	if alloc_err != .None do return "", false
+	succeeded := false
+	defer if !succeeded do memory.free_slice(output, allocator, location)
+	written := 0
+	index := 1
+	end := len(bytes) - 1
+	for index < end {
+		ch := bytes[index]
+		index += 1
+		if ch != '\\' {
+			output[written] = ch
+			written += 1
+			continue
+		}
+		// An escape takes at least as many bytes of the token as it writes, so `output` has room.
+		escaped, is_byte, next, problem := decode_escape(bytes, index, end)
+		if problem != .None do return "", false
+		index = next
+		if is_byte {
+			output[written] = u8(escaped)
+			written += 1
+		} else {
+			written += encode_utf8(output[written:], escaped)
+		}
+	}
+	if written == 0 {
+		return "", true
+	}
+	result_bytes := output[:written]
+	if written < len(output) {
+		shrunk, shrink_err := memory.resize_bytes_non_zeroed(output, written, 1, allocator, location)
+		if shrink_err == .None && len(shrunk) >= written {
+			result_bytes = shrunk[:written]
+		}
+	}
+	succeeded = true
+	return transmute(string)result_bytes, true
+}
+
+// Unescapes a single-quoted character literal token into its byte/code-point value. A token that does not hold one
+// character or one escape gives `ok = false` (`literal_problem` says why).
+unescape_character :: proc(raw_token: string) -> (value: u64, ok: bool) {
+	character, problem := decode_character(transmute([]u8)raw_token)
+	return character, problem == .None
+}
+
+// The value of a rune literal token: exactly one escape, or one character of UTF-8.
+@(private)
+decode_character :: proc(bytes: []u8) -> (value: u64, problem: Literal_Problem) {
+	if len(bytes) < 3 || bytes[0] != '\'' || bytes[len(bytes) - 1] != '\'' do return 0, .Not_One_Character
+	end := len(bytes) - 1
+	if bytes[1] == '\\' {
+		escaped, _, next, escape_problem := decode_escape(bytes, 2, end)
+		if escape_problem != .None do return 0, escape_problem
+		if next != end do return 0, .Not_One_Character
+		return escaped, .None
+	}
+	lead := bytes[1]
+	length := 1
+	if (lead & 0xE0) == 0xC0 {
+		length = 2
+	} else if (lead & 0xF0) == 0xE0 {
+		length = 3
+	} else if (lead & 0xF8) == 0xF0 {
+		length = 4
+	}
+	if 1 + length != end do return 0, .Not_One_Character
+	if length == 1 do return u64(lead), .None
+	if length == 2 do return (u64(lead & 0x1F) << 6) | u64(bytes[2] & 0x3F), .None
+	if length == 3 do return (u64(lead & 0x0F) << 12) | (u64(bytes[2] & 0x3F) << 6) | u64(bytes[3] & 0x3F), .None
+	return (u64(lead & 0x07) << 18) | (u64(bytes[2] & 0x3F) << 12) | (u64(bytes[3] & 0x3F) << 6) | u64(bytes[4] & 0x3F), .None
+}
+
+// Tokenizes an entire Formula source text into an allocator-backed `Token_List`.
+tokenize :: proc(source: string, allocator: Allocator = context.allocator, location := #caller_location) -> (list: Token_List, ok: bool) #no_bounds_check {
+	return tokenize_range(source, 0, len(source), allocator, location)
+}
+
+// Tokenizes `source[range_start:range_end]` while preserving exact global byte offsets inside `source`.
+tokenize_range :: proc(source: string, range_start: int, range_end: int, allocator: Allocator = context.allocator, location := #caller_location) -> (list: Token_List, ok: bool) #no_bounds_check {
+	if allocator.procedure == nil do return Token_List{}, false
+	bytes := transmute([]u8)source
+	if range_start < 0 || range_end < range_start || range_end > len(bytes) do return Token_List{}, false
+	total := range_end
+	// Upper bound: at most 1 token per source byte in the range plus EOF.
+	capacity := (range_end - range_start) + 2
+	raw_bytes, alloc_err := memory.allocate_bytes_non_zeroed(capacity * size_of(Token), align_of(Token), allocator, location)
+	if alloc_err == .Mode_Not_Implemented {
+		raw_bytes, alloc_err = memory.allocate_bytes(capacity * size_of(Token), align_of(Token), allocator, location)
+	}
+	if alloc_err != .None do return Token_List{}, false
+	succeeded := false
+	defer if !succeeded do memory.free_slice(raw_bytes, allocator, location)
+	tokens := ([^]Token)(raw_data(raw_bytes))[:capacity]
+	count := 0
+	has_typeid_or_run := false
+	first_literal_problem := u32(0)
+
+	cursor := range_start
+	for cursor < total {
+		ch := bytes[cursor]
+		// Fast whitespace skip: 1-byte fast path for single spaces, 8-byte SWAR for runs/indentation.
+		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+			cursor += 1
+			if cursor < total {
+				c1 := bytes[cursor]
+				if c1 == ' ' || c1 == '\t' || c1 == '\r' || c1 == '\n' {
+					cursor += 1
+					for cursor + 8 <= total {
+						word := intrinsics.unaligned_load((^u64)(&bytes[cursor]))
+						ws := swar_zero_bytes(word ~ (SWAR_ONES * ' ')) |
+							swar_zero_bytes(word ~ (SWAR_ONES * '\t')) |
+							swar_zero_bytes(word ~ (SWAR_ONES * '\r')) |
+							swar_zero_bytes(word ~ (SWAR_ONES * '\n'))
+						non_ws := ~ws & SWAR_HIGHS
+						if non_ws == 0 {
+							cursor += 8
+						} else {
+							cursor += int(intrinsics.count_trailing_zeros(non_ws) >> 3)
+							break
+						}
+					}
+					for cursor < total {
+						c := bytes[cursor]
+						if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+							cursor += 1
+						} else {
+							break
+						}
+					}
+				}
+			}
+			continue
+		}
+
+		start := cursor
+		switch ch {
+		case 'a' ..= 'z', 'A' ..= 'Z', '_':
+			cursor += 1
+			for cursor + 8 <= total {
+				word := intrinsics.unaligned_load((^u64)(&bytes[cursor]))
+				others := ~swar_identifier_bytes(word) & SWAR_HIGHS
+				if others == 0 {
+					cursor += 8
+				} else {
+					cursor += int(intrinsics.count_trailing_zeros(others) >> 3)
+					break
+				}
+			}
+			for cursor < total && is_identifier_part(bytes[cursor]) {
+				cursor += 1
+			}
+			kind := keyword_lookup(source[start:cursor])
+			if kind == .Identifier && (ch == 'a' || ch == 't') {
+				tok_len := cursor - start
+				if (tok_len == 3 && source[start:cursor] == "any") || (tok_len == 9 && source[start:cursor] == "typeid_of") {
+					has_typeid_or_run = true
+				} else if tok_len == 6 && source[start:cursor] == "typeid" {
+					// Ignore compile-time polymorphic parameter annotations `$T: typeid`.
+					is_poly_param := count >= 3 && tokens[count - 1].kind == .Colon && tokens[count - 2].kind == .Identifier && tokens[count - 3].kind == .Dollar
+					if !is_poly_param do has_typeid_or_run = true
+				}
+			}
+			tokens[count] = Token{kind = kind, start = u32(start), length = u32(cursor - start)}
+			count += 1
+			continue
+
+		case '0' ..= '9':
+			cursor += 1
+			is_float := false
+			if ch == '0' && cursor < total && (bytes[cursor] == 'x' || bytes[cursor] == 'X' || bytes[cursor] == 'b' || bytes[cursor] == 'B' || bytes[cursor] == 'o' || bytes[cursor] == 'O' || bytes[cursor] == 'h' || bytes[cursor] == 'H') {
+				// `0h` gives the bits of a float; the other prefixes give an integer.
+				is_float = bytes[cursor] == 'h' || bytes[cursor] == 'H'
+				cursor += 1
+				for cursor < total && (is_hex_digit(bytes[cursor]) || bytes[cursor] == '_') {
+					cursor += 1
+				}
+				// A literal with a base can hold a digit outside it (`literal_problem`); a decimal literal cannot. The test
+				// is here, in the branch of a base, so a decimal literal pays nothing. The loop above reads hex digits only,
+				// so a hex literal whose first byte after its base is a digit is valid with no call.
+				base := bytes[start + 1]
+				if !is_float && first_literal_problem == 0 && (base == 'b' || base == 'B' || base == 'o' || base == 'O' || cursor == start + 2 || bytes[start + 2] == '_') && !base_digits_valid(bytes[start + 2:cursor], base) do first_literal_problem = u32(count) + 1
+			} else {
+				for cursor < total && (is_digit(bytes[cursor]) || bytes[cursor] == '_') {
+					cursor += 1
+				}
+				if cursor + 1 < total && bytes[cursor] == '.' && is_digit(bytes[cursor + 1]) {
+					is_float = true
+					cursor += 1
+					for cursor < total && (is_digit(bytes[cursor]) || bytes[cursor] == '_') {
+						cursor += 1
+					}
+				}
+				if cursor < total && (bytes[cursor] == 'e' || bytes[cursor] == 'E') {
+					is_float = true
+					cursor += 1
+					if cursor < total && (bytes[cursor] == '+' || bytes[cursor] == '-') {
+						cursor += 1
+					}
+					for cursor < total && (is_digit(bytes[cursor]) || bytes[cursor] == '_') {
+						cursor += 1
+					}
+				}
+			}
+			lit_kind := Token_Kind.Float if is_float else Token_Kind.Integer
+			if is_float && first_literal_problem == 0 && literal_problem(source[start:cursor]) != .None do first_literal_problem = u32(count) + 1
+			tokens[count] = Token{kind = lit_kind, start = u32(start), length = u32(cursor - start)}
+			count += 1
+			continue
+
+		case '/':
+			if cursor + 1 < total {
+				next_ch := bytes[cursor + 1]
+				if next_ch == '/' {
+					cursor += 2
+					for cursor + 8 <= total {
+						word := intrinsics.unaligned_load((^u64)(&bytes[cursor]))
+						hit := swar_zero_bytes(word ~ (SWAR_ONES * '\n'))
+						if hit == 0 {
+							cursor += 8
+						} else {
+							cursor += int(intrinsics.count_trailing_zeros(hit) >> 3)
+							break
+						}
+					}
+					for cursor < total && bytes[cursor] != '\n' {
+						cursor += 1
+					}
+					continue
+				}
+				if next_ch == '*' {
+					depth := 1
+					cursor += 2
+					for cursor < total && depth > 0 {
+						if bytes[cursor] == '/' && cursor + 1 < total && bytes[cursor + 1] == '*' {
+							depth += 1
+							cursor += 2
+						} else if bytes[cursor] == '*' && cursor + 1 < total && bytes[cursor + 1] == '/' {
+							depth -= 1
+							cursor += 2
+						} else {
+							cursor += 1
+						}
+					}
+					if depth > 0 do return Token_List{}, false
+					continue
+				}
+				if next_ch == '=' {
+					cursor += 2
+					tokens[count] = Token{kind = .Slash_Assign, start = u32(start), length = 2}
+					count += 1
+					continue
+				}
+			}
+			cursor += 1
+			tokens[count] = Token{kind = .Slash, start = u32(start), length = 1}
+			count += 1
+			continue
+
+		case '#':
+			if cursor + 1 < total && bytes[cursor + 1] == '+' {
+				cursor += 2
+				for cursor + 8 <= total {
+					word := intrinsics.unaligned_load((^u64)(&bytes[cursor]))
+					hit := swar_zero_bytes(word ~ (SWAR_ONES * '\n'))
+					if hit == 0 {
+						cursor += 8
+					} else {
+						cursor += int(intrinsics.count_trailing_zeros(hit) >> 3)
+						break
+					}
+				}
+				for cursor < total && bytes[cursor] != '\n' {
+					cursor += 1
+				}
+				continue
+			}
+			cursor += 1
+			for cursor + 8 <= total {
+				word := intrinsics.unaligned_load((^u64)(&bytes[cursor]))
+				others := ~swar_identifier_bytes(word) & SWAR_HIGHS
+				if others == 0 {
+					cursor += 8
+				} else {
+					cursor += int(intrinsics.count_trailing_zeros(others) >> 3)
+					break
+				}
+			}
+			for cursor < total && is_identifier_part(bytes[cursor]) {
+				cursor += 1
+			}
+			if cursor - start == 4 && bytes[start + 1] == 'r' && bytes[start + 2] == 'u' && bytes[start + 3] == 'n' {
+				has_typeid_or_run = true
+			}
+			tokens[count] = Token{kind = .Directive, start = u32(start), length = u32(cursor - start)}
+			count += 1
+			continue
+
+		case '"':
+			cursor += 1
+			escaped := false
+			for cursor < total {
+				for cursor + 8 <= total {
+					word := intrinsics.unaligned_load((^u64)(&bytes[cursor]))
+					hit := swar_zero_bytes(word ~ (SWAR_ONES * '"')) | swar_zero_bytes(word ~ (SWAR_ONES * '\\'))
+					if hit == 0 {
+						cursor += 8
+					} else {
+						cursor += int(intrinsics.count_trailing_zeros(hit) >> 3)
+						break
+					}
+				}
+				if cursor >= total do break
+				if bytes[cursor] == '"' do break
+				if bytes[cursor] == '\\' && cursor + 1 < total {
+					escaped = true
+					cursor += 2
+				} else {
+					cursor += 1
+				}
+			}
+			if cursor >= total do return Token_List{}, false
+			cursor += 1
+			if escaped && first_literal_problem == 0 && literal_problem(source[start:cursor]) != .None do first_literal_problem = u32(count) + 1
+			tokens[count] = Token{kind = .String_Literal, start = u32(start), length = u32(cursor - start)}
+			count += 1
+			continue
+
+		case '`':
+			cursor += 1
+			for cursor + 8 <= total {
+				word := intrinsics.unaligned_load((^u64)(&bytes[cursor]))
+				hit := swar_zero_bytes(word ~ (SWAR_ONES * '`'))
+				if hit == 0 {
+					cursor += 8
+				} else {
+					cursor += int(intrinsics.count_trailing_zeros(hit) >> 3)
+					break
+				}
+			}
+			for cursor < total && bytes[cursor] != '`' {
+				cursor += 1
+			}
+			if cursor >= total do return Token_List{}, false
+			cursor += 1
+			tokens[count] = Token{kind = .String_Literal, start = u32(start), length = u32(cursor - start)}
+			count += 1
+			continue
+
+		case '\'':
+			cursor += 1
+			for cursor < total && bytes[cursor] != '\'' {
+				if bytes[cursor] == '\\' && cursor + 1 < total {
+					cursor += 2
+				} else {
+					cursor += 1
+				}
+			}
+			if cursor >= total do return Token_List{}, false
+			cursor += 1
+			if first_literal_problem == 0 && literal_problem(source[start:cursor]) != .None do first_literal_problem = u32(count) + 1
+			tokens[count] = Token{kind = .Character_Literal, start = u32(start), length = u32(cursor - start)}
+			count += 1
+			continue
+
+		case '(':
+			cursor += 1
+			tokens[count] = Token{kind = .Left_Paren, start = u32(start), length = 1}
+			count += 1
+			continue
+		case ')':
+			cursor += 1
+			tokens[count] = Token{kind = .Right_Paren, start = u32(start), length = 1}
+			count += 1
+			continue
+		case '{':
+			cursor += 1
+			tokens[count] = Token{kind = .Left_Brace, start = u32(start), length = 1}
+			count += 1
+			continue
+		case '}':
+			cursor += 1
+			tokens[count] = Token{kind = .Right_Brace, start = u32(start), length = 1}
+			count += 1
+			continue
+		case '[':
+			cursor += 1
+			tokens[count] = Token{kind = .Left_Bracket, start = u32(start), length = 1}
+			count += 1
+			continue
+		case ']':
+			cursor += 1
+			tokens[count] = Token{kind = .Right_Bracket, start = u32(start), length = 1}
+			count += 1
+			continue
+		case ',':
+			cursor += 1
+			tokens[count] = Token{kind = .Comma, start = u32(start), length = 1}
+			count += 1
+			continue
+		case ';':
+			cursor += 1
+			tokens[count] = Token{kind = .Semicolon, start = u32(start), length = 1}
+			count += 1
+			continue
+		case '?':
+			cursor += 1
+			tokens[count] = Token{kind = .Question, start = u32(start), length = 1}
+			count += 1
+			continue
+		case '^':
+			cursor += 1
+			tokens[count] = Token{kind = .Caret, start = u32(start), length = 1}
+			count += 1
+			continue
+		case '$':
+			cursor += 1
+			tokens[count] = Token{kind = .Dollar, start = u32(start), length = 1}
+			count += 1
+			continue
+		case '@':
+			cursor += 1
+			tokens[count] = Token{kind = .At, start = u32(start), length = 1}
+			count += 1
+			continue
+		}
+
+		// Multi-character operators & punctuation.
+		next := bytes[cursor + 1] if cursor + 1 < total else u8(0)
+		third := bytes[cursor + 2] if cursor + 2 < total else u8(0)
+
+		kind: Token_Kind
+		step := 1
+		switch ch {
+		case '.':
+			if next == '.' && third == '<' {
+				kind = .Dot_Dot_Less
+				step = 3
+			} else if next == '.' && third == '=' {
+				kind = .Dot_Dot_Equal
+				step = 3
+			} else if next == '.' {
+				kind = .Dot_Dot
+				step = 2
+			} else if next == '?' {
+				kind = .Dot_Question
+				step = 2
+			} else {
+				kind = .Dot
+			}
+		case ':':
+			if next == '=' {
+				kind = .Colon_Assign
+				step = 2
+			} else if next == ':' {
+				kind = .Colon_Colon
+				step = 2
+			} else {
+				kind = .Colon
+			}
+		case '=':
+			if next == '=' {
+				kind = .Equal_Equal
+				step = 2
+			} else {
+				kind = .Assign
+			}
+		case '!':
+			if next == '=' {
+				kind = .Bang_Equal
+				step = 2
+			} else {
+				kind = .Bang
+			}
+		case '+':
+			if next == '=' {
+				kind = .Plus_Assign
+				step = 2
+			} else if next == '|' {
+				kind = .Plus_Pipe
+				step = 2
+			} else if next == '?' {
+				kind = .Plus_Question
+				step = 2
+			} else {
+				kind = .Plus
+			}
+		case '-':
+			if next == '>' {
+				kind = .Arrow
+				step = 2
+			} else if next == '-' && third == '-' {
+				kind = .Triple_Dash
+				step = 3
+			} else if next == '=' {
+				kind = .Minus_Assign
+				step = 2
+			} else if next == '|' {
+				kind = .Minus_Pipe
+				step = 2
+			} else if next == '?' {
+				kind = .Minus_Question
+				step = 2
+			} else {
+				kind = .Minus
+			}
+		case '*':
+			if next == '=' {
+				kind = .Star_Assign
+				step = 2
+			} else if next == '|' {
+				kind = .Star_Pipe
+				step = 2
+			} else if next == '?' {
+				kind = .Star_Question
+				step = 2
+			} else {
+				kind = .Star
+			}
+		case '%':
+			if next == '%' && third == '=' {
+				kind = .Percent_Percent_Assign
+				step = 3
+			} else if next == '%' {
+				kind = .Percent_Percent
+				step = 2
+			} else if next == '=' {
+				kind = .Percent_Assign
+				step = 2
+			} else {
+				kind = .Percent
+			}
+		case '&':
+			if next == '&' && third == '=' {
+				kind = .Logical_And_Assign
+				step = 3
+			} else if next == '&' {
+				kind = .Logical_And
+				step = 2
+			} else if next == '~' && third == '=' {
+				kind = .Ampersand_Tilde_Assign
+				step = 3
+			} else if next == '~' {
+				kind = .Ampersand_Tilde
+				step = 2
+			} else if next == '=' {
+				kind = .Ampersand_Assign
+				step = 2
+			} else {
+				kind = .Ampersand
+			}
+		case '|':
+			if next == '|' && third == '=' {
+				kind = .Logical_Or_Assign
+				step = 3
+			} else if next == '|' {
+				kind = .Logical_Or
+				step = 2
+			} else if next == '=' {
+				kind = .Pipe_Assign
+				step = 2
+			} else {
+				kind = .Pipe
+			}
+		case '~':
+			if next == '=' {
+				kind = .Tilde_Assign
+				step = 2
+			} else {
+				kind = .Tilde
+			}
+		case '<':
+			if next == '<' && third == '=' {
+				kind = .Shift_Left_Assign
+				step = 3
+			} else if next == '<' {
+				kind = .Shift_Left
+				step = 2
+			} else if next == '=' {
+				kind = .Less_Equal
+				step = 2
+			} else {
+				kind = .Less
+			}
+		case '>':
+			if next == '>' && third == '=' {
+				kind = .Shift_Right_Assign
+				step = 3
+			} else if next == '>' {
+				kind = .Shift_Right
+				step = 2
+			} else if next == '=' {
+				kind = .Greater_Equal
+				step = 2
+			} else {
+				kind = .Greater
+			}
+		case:
+			return Token_List{}, false
+		}
+		cursor += step
+		tokens[count] = Token{kind = kind, start = u32(start), length = u32(step)}
+		count += 1
+	}
+
+	tokens[count] = Token{kind = .End_Of_File, start = u32(total), length = 0}
+	count += 1
+	final_bytes := count * size_of(Token)
+	result_tokens := tokens[:count]
+	if final_bytes < len(raw_bytes) {
+		shrunk, shrink_err := memory.resize_bytes_non_zeroed(raw_bytes, final_bytes, align_of(Token), allocator, location)
+		// Keep `tokens` when shrinking in place so `#run` comptime retains typed slot provenance.
+		if shrink_err == .None && len(shrunk) >= final_bytes && raw_data(shrunk) != raw_data(raw_bytes) {
+			result_tokens = ([^]Token)(raw_data(shrunk))[:count]
+		}
+	}
+	succeeded = true
+	return Token_List{tokens = result_tokens, count = count, has_typeid_or_run = has_typeid_or_run, first_literal_problem = first_literal_problem}, true
+}
+
+@(private = "file")
+is_safe_decl_line_start :: proc(bytes: []u8, pos: int) -> bool #no_bounds_check {
+	total := len(bytes)
+	p := pos
+	for p < total && (bytes[p] == ' ' || bytes[p] == '\t') do p += 1
+	if p >= total do return false
+	ch := bytes[p]
+	if ch == '@' do return true
+	if ch == '#' {
+		if p + 1 < total && bytes[p + 1] == '+' do return false
+		if p + 1 < total && is_identifier_start(bytes[p + 1]) do return true
+		return false
+	}
+	if !is_identifier_start(ch) do return false
+	ident_start := p
+	p += 1
+	for p < total && is_identifier_part(bytes[p]) do p += 1
+	ident_len := p - ident_start
+	if ident_len == 4 && bytes[ident_start] == 'e' && bytes[ident_start + 1] == 'l' && bytes[ident_start + 2] == 's' && bytes[ident_start + 3] == 'e' {
+		return false
+	}
+	// Verify this line introduces a top-level declaration (`name ::`, `name :`, `name :=`, `a, b :`).
+	for p < total {
+		c := bytes[p]
+		if c == ' ' || c == '\t' {
+			p += 1
+			continue
+		}
+		if c == ':' do return true
+		if c == ',' {
+			p += 1
+			for p < total && (bytes[p] == ' ' || bytes[p] == '\t') do p += 1
+			if p < total && is_identifier_start(bytes[p]) {
+				for p < total && is_identifier_part(bytes[p]) do p += 1
+				continue
+			}
+			return false
+		}
+		return false
+	}
+	return false
+}
+
+// Summary of delimiter nesting and multiline-construct presence for one source slice.
+Chunk_Scan_Summary :: struct {
+	brace_delta:   int,
+	paren_delta:   int,
+	bracket_delta: int,
+	has_multiline: bool,
+}
+
+// Scans `source[start:end]` tracking `{}/()/[]` net deltas outside single-line strings/chars/comments.
+// Sets `has_multiline = true` if any `/*`, raw string `` ` ``, or multi-line quoted string is encountered.
+scan_chunk_balance :: proc(source: string, start: int, end: int) -> Chunk_Scan_Summary #no_bounds_check {
+	bytes := transmute([]u8)source
+	res := Chunk_Scan_Summary{}
+	cursor := start
+	for cursor < end {
+		ch := bytes[cursor]
+		if ch == '/' && cursor + 1 < end {
+			next_ch := bytes[cursor + 1]
+			if next_ch == '/' {
+				cursor += 2
+				for cursor + 8 <= end {
+					word := intrinsics.unaligned_load((^u64)(&bytes[cursor]))
+					hit := swar_zero_bytes(word ~ (SWAR_ONES * '\n'))
+					if hit == 0 {
+						cursor += 8
+					} else {
+						cursor += int(intrinsics.count_trailing_zeros(hit) >> 3)
+						break
+					}
+				}
+				for cursor < end && bytes[cursor] != '\n' do cursor += 1
+				continue
+			}
+			if next_ch == '*' {
+				res.has_multiline = true
+				return res
+			}
+		} else if ch == '`' {
+			res.has_multiline = true
+			return res
+		} else if ch == '"' {
+			cursor += 1
+			for cursor < end {
+				c := bytes[cursor]
+				if c == '\n' {
+					res.has_multiline = true
+					return res
+				}
+				if c == '"' {
+					cursor += 1
+					break
+				}
+				if c == '\\' && cursor + 1 < end {
+					if bytes[cursor + 1] == '\n' {
+						res.has_multiline = true
+						return res
+					}
+					cursor += 2
+				} else {
+					cursor += 1
+				}
+			}
+			continue
+		} else if ch == '\'' {
+			cursor += 1
+			for cursor < end && bytes[cursor] != '\'' {
+				if bytes[cursor] == '\n' {
+					res.has_multiline = true
+					return res
+				}
+				if bytes[cursor] == '\\' && cursor + 1 < end {
+					cursor += 2
+				} else {
+					cursor += 1
+				}
+			}
+			if cursor < end do cursor += 1
+			continue
+		} else if ch == '{' {
+			res.brace_delta += 1
+		} else if ch == '}' {
+			res.brace_delta -= 1
+		} else if ch == '(' {
+			res.paren_delta += 1
+		} else if ch == ')' {
+			res.paren_delta -= 1
+		} else if ch == '[' {
+			res.bracket_delta += 1
+		} else if ch == ']' {
+			res.bracket_delta -= 1
+		}
+		cursor += 1
+	}
+	return res
+}
+
+// Starting from `start` with known exact nesting depths (and no multiline comments/strings in the file),
+// finds the first safe top-level declaration line start in `[start ..< limit)`. Returns -1 if none found.
+find_next_safe_boundary :: proc(source: string, start: int, limit: int, init_brace: int, init_paren: int, init_bracket: int) -> int #no_bounds_check {
+	bytes := transmute([]u8)source
+	brace_depth := init_brace
+	paren_depth := init_paren
+	bracket_depth := init_bracket
+	pending_attr := false
+	last_sig := u8(0)
+	// First advance to the next newline so we only consider clean line starts with known `last_sig`.
+	cursor := start
+	seen_nl := false
+	at_line_start := false
+	for cursor < limit {
+		if at_line_start {
+			at_line_start = false
+			if seen_nl && brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 && !pending_attr {
+				prev_ok := last_sig == '}' || last_sig == ';' || last_sig == '"' || last_sig == '\'' || last_sig == ']' || is_identifier_part(last_sig)
+				if prev_ok && is_safe_decl_line_start(bytes, cursor) {
+					return cursor
+				}
+			}
+			if brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 {
+				p := cursor
+				for p < limit && (bytes[p] == ' ' || bytes[p] == '\t') do p += 1
+				if p < limit && bytes[p] == '@' {
+					pending_attr = true
+				} else if p < limit && bytes[p] != '\n' && bytes[p] != '\r' && !(bytes[p] == '/' && p + 1 < limit && bytes[p + 1] == '/') {
+					pending_attr = false
+				}
+			}
+		}
+		ch := bytes[cursor]
+		if ch == '\n' {
+			cursor += 1
+			seen_nl = true
+			at_line_start = true
+			continue
+		}
+		if ch == ' ' || ch == '\t' || ch == '\r' {
+			cursor += 1
+			continue
+		}
+		if ch == '/' && cursor + 1 < limit && bytes[cursor + 1] == '/' {
+			cursor += 2
+			for cursor < limit && bytes[cursor] != '\n' do cursor += 1
+			continue
+		}
+		if ch == '"' {
+			cursor += 1
+			for cursor < limit && bytes[cursor] != '"' {
+				if bytes[cursor] == '\\' && cursor + 1 < limit do cursor += 2
+				else do cursor += 1
+			}
+			if cursor < limit do cursor += 1
+			last_sig = '"'
+			continue
+		}
+		if ch == '\'' {
+			cursor += 1
+			for cursor < limit && bytes[cursor] != '\'' {
+				if bytes[cursor] == '\\' && cursor + 1 < limit do cursor += 2
+				else do cursor += 1
+			}
+			if cursor < limit do cursor += 1
+			last_sig = '\''
+			continue
+		}
+		if ch == '{' do brace_depth += 1
+		else if ch == '}' do brace_depth -= 1
+		else if ch == '(' do paren_depth += 1
+		else if ch == ')' do paren_depth -= 1
+		else if ch == '[' do bracket_depth += 1
+		else if ch == ']' do bracket_depth -= 1
+		last_sig = ch
+		cursor += 1
+	}
+	return -1
+}
+
+// Splits `source` into up to `max_chunks` slices at safe top-level declaration boundaries
+// (line start with brace/paren/bracket depth 0, outside comments and strings, not mid-attribute).
+// Writes `chunk_count + 1` byte offsets into `out_bounds` and returns `chunk_count`.
+find_top_level_chunks :: proc(source: string, max_chunks: int, out_bounds: []int) -> int #no_bounds_check {
+	bytes := transmute([]u8)source
+	total := len(bytes)
+	if len(out_bounds) < 2 do return 0
+	out_bounds[0] = 0
+	if max_chunks < 2 || total < 131072 || len(out_bounds) < max_chunks + 1 {
+		out_bounds[1] = total
+		return 1
+	}
+	target_chunks := total / 65536
+	if target_chunks > max_chunks do target_chunks = max_chunks
+	if target_chunks < 2 {
+		out_bounds[1] = total
+		return 1
+	}
+
+	cuts := 1
+	next_target := total / target_chunks
+	brace_depth := 0
+	paren_depth := 0
+	bracket_depth := 0
+	pending_attr := false
+	last_sig := u8(0)
+	at_line_start := true
+
+	cursor := 0
+	for cursor < total {
+		if at_line_start {
+			at_line_start = false
+			if cuts < target_chunks && cursor >= next_target && brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 && !pending_attr {
+				prev_ok := last_sig == '}' || last_sig == ';' || last_sig == '"' || last_sig == '`' || last_sig == '\'' || last_sig == ']' || is_identifier_part(last_sig)
+				if prev_ok && is_safe_decl_line_start(bytes, cursor) {
+					out_bounds[cuts] = cursor
+					cuts += 1
+					if cuts < target_chunks {
+						next_target = (cuts * total) / target_chunks
+					} else {
+						next_target = total + 1
+					}
+				}
+			}
+			// Detect attribute lines starting at top level so we never split between `@(...)` and its declaration.
+			if brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 {
+				p := cursor
+				for p < total && (bytes[p] == ' ' || bytes[p] == '\t') do p += 1
+				if p < total && bytes[p] == '@' {
+					pending_attr = true
+				} else if p < total && bytes[p] != '\n' && bytes[p] != '\r' && !(bytes[p] == '/' && p + 1 < total && (bytes[p + 1] == '/' || bytes[p + 1] == '*')) {
+					pending_attr = false
+				}
+			}
+		}
+
+		ch := bytes[cursor]
+		if ch == '\n' {
+			cursor += 1
+			at_line_start = true
+			continue
+		}
+		if ch == ' ' || ch == '\t' || ch == '\r' {
+			cursor += 1
+			continue
+		}
+		if ch == '/' && cursor + 1 < total {
+			next_ch := bytes[cursor + 1]
+			if next_ch == '/' {
+				cursor += 2
+				for cursor + 8 <= total {
+					word := intrinsics.unaligned_load((^u64)(&bytes[cursor]))
+					hit := swar_zero_bytes(word ~ (SWAR_ONES * '\n'))
+					if hit == 0 {
+						cursor += 8
+					} else {
+						cursor += int(intrinsics.count_trailing_zeros(hit) >> 3)
+						break
+					}
+				}
+				for cursor < total && bytes[cursor] != '\n' do cursor += 1
+				continue
+			}
+			if next_ch == '*' {
+				depth := 1
+				cursor += 2
+				for cursor < total && depth > 0 {
+					if bytes[cursor] == '/' && cursor + 1 < total && bytes[cursor + 1] == '*' {
+						depth += 1
+						cursor += 2
+					} else if bytes[cursor] == '*' && cursor + 1 < total && bytes[cursor + 1] == '/' {
+						depth -= 1
+						cursor += 2
+					} else {
+						cursor += 1
+					}
+				}
+				continue
+			}
+		}
+		if ch == '"' {
+			cursor += 1
+			for cursor < total {
+				for cursor + 8 <= total {
+					word := intrinsics.unaligned_load((^u64)(&bytes[cursor]))
+					hit := swar_zero_bytes(word ~ (SWAR_ONES * '"')) | swar_zero_bytes(word ~ (SWAR_ONES * '\\'))
+					if hit == 0 {
+						cursor += 8
+					} else {
+						cursor += int(intrinsics.count_trailing_zeros(hit) >> 3)
+						break
+					}
+				}
+				if cursor >= total do break
+				if bytes[cursor] == '"' {
+					cursor += 1
+					break
+				}
+				if bytes[cursor] == '\\' && cursor + 1 < total {
+					cursor += 2
+				} else {
+					cursor += 1
+				}
+			}
+			last_sig = '"'
+			continue
+		}
+		if ch == '`' {
+			cursor += 1
+			for cursor + 8 <= total {
+				word := intrinsics.unaligned_load((^u64)(&bytes[cursor]))
+				hit := swar_zero_bytes(word ~ (SWAR_ONES * '`'))
+				if hit == 0 {
+					cursor += 8
+				} else {
+					cursor += int(intrinsics.count_trailing_zeros(hit) >> 3)
+					break
+				}
+			}
+			for cursor < total && bytes[cursor] != '`' do cursor += 1
+			if cursor < total do cursor += 1
+			last_sig = '`'
+			continue
+		}
+		if ch == '\'' {
+			cursor += 1
+			for cursor < total && bytes[cursor] != '\'' {
+				if bytes[cursor] == '\\' && cursor + 1 < total {
+					cursor += 2
+				} else {
+					cursor += 1
+				}
+			}
+			if cursor < total do cursor += 1
+			last_sig = '\''
+			continue
+		}
+		if ch == '{' {
+			brace_depth += 1
+		} else if ch == '}' {
+			if brace_depth > 0 do brace_depth -= 1
+		} else if ch == '(' {
+			paren_depth += 1
+		} else if ch == ')' {
+			if paren_depth > 0 do paren_depth -= 1
+		} else if ch == '[' {
+			bracket_depth += 1
+		} else if ch == ']' {
+			if bracket_depth > 0 do bracket_depth -= 1
+		}
+		last_sig = ch
+		cursor += 1
+	}
+
+	out_bounds[cuts] = total
+	return cuts
+}

@@ -1,0 +1,103 @@
+#+build linux
+#module transport
+
+// Linux shared memory (memfd_create + mmap MAP_SHARED) and process-shared futex
+// doorbells for LPF v1.0.
+
+#import "std:sys/linux"
+
+Shm_Mapping :: struct {
+	buf: []u8,
+	fd:  i32,
+}
+
+shm_create :: proc(size: u64) -> (m: Shm_Mapping, ok: bool) {
+	if size == 0 do return Shm_Mapping{fd = -1}, false
+
+	// Do not pass MFD_CLOEXEC so the child provider inherits this descriptor across execve.
+	// The parent closes its copy immediately after process_start while keeping mmap active.
+	fd, err := linux.memfd_create("lpf_channel", {})
+	if err != .NONE || fd < 0 do return Shm_Mapping{fd = -1}, false
+
+	tr_rc := linux.file_truncate(fd, i64(size))
+	if tr_rc < 0 {
+		_ = linux.close(fd)
+		return Shm_Mapping{fd = -1}, false
+	}
+
+	mapped := linux.memory_map_raw(nil, uint(size), linux.PROT_READ | linux.PROT_WRITE, linux.MAP_SHARED, fd, 0)
+	if mapped < 0 && mapped >= -4095 {
+		_ = linux.close(fd)
+		return Shm_Mapping{fd = -1}, false
+	}
+
+	ptr := ([^]u8)(uintptr(mapped))
+	return Shm_Mapping{
+		buf = ptr[:size],
+		fd  = fd,
+	}, true
+}
+
+shm_attach_fd :: proc(fd: i32, size: u64) -> (m: Shm_Mapping, ok: bool) {
+	if fd < 0 || size == 0 do return Shm_Mapping{fd = -1}, false
+
+	mapped := linux.memory_map_raw(nil, uint(size), linux.PROT_READ | linux.PROT_WRITE, linux.MAP_SHARED, fd, 0)
+	if mapped < 0 && mapped >= -4095 {
+		return Shm_Mapping{fd = -1}, false
+	}
+
+	ptr := ([^]u8)(uintptr(mapped))
+	return Shm_Mapping{
+		buf = ptr[:size],
+		fd  = fd,
+	}, true
+}
+
+shm_close_fd :: proc(m: ^Shm_Mapping) {
+	if m == nil || m.fd < 0 do return
+	_ = linux.close(m.fd)
+	m.fd = -1
+}
+
+shm_destroy :: proc(m: ^Shm_Mapping) {
+	if m == nil do return
+	if len(m.buf) > 0 {
+		_ = linux.memory_unmap_raw(raw_data(m.buf), uint(len(m.buf)))
+		m.buf = nil
+	}
+	shm_close_fd(m)
+}
+
+// Process-shared futex wake (works both within one process and across processes sharing memfd).
+doorbell_wake :: proc "contextless" (word: ^Atomic(u32)) {
+	if word == nil do return
+	_ = linux.futex_wake((^u32)(rawptr(word)), 1)
+}
+
+// Process-shared futex wait with optional relative timeout in milliseconds (<0 means infinite).
+// Returns false on timeout, true if woken or value already changed.
+doorbell_wait :: proc "contextless" (word: ^Atomic(u32), expected: u32, timeout_ms: i64) -> bool {
+	if word == nil do return false
+	if timeout_ms < 0 {
+		_ = linux.futex_wait((^u32)(rawptr(word)), expected)
+		return true
+	}
+	if timeout_ms == 0 {
+		return word.load(.Acquire) != expected
+	}
+	ts := linux.Time_Specification{
+		seconds     = timeout_ms / 1000,
+		nanoseconds = (timeout_ms % 1000) * 1_000_000,
+	}
+	rc := linux.futex_wait_timeout((^u32)(rawptr(word)), expected, &ts)
+	return rc != linux.ETIMEDOUT
+}
+
+// Ask the Linux kernel to send SIGTERM to this child provider if the host editor dies.
+set_parent_death_signal :: proc "contextless" () {
+	_ = linux.prctl(linux.PR_SET_PDEATHSIG, uint(i32(linux.Signal.SIGTERM)), 0, 0, 0)
+}
+
+current_pid :: proc "contextless" () -> u32 {
+	return u32(linux.getpid())
+}

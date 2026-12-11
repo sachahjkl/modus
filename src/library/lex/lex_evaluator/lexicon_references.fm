@@ -619,8 +619,8 @@ Source_Function :: struct {
 
 @(rodata, private)
 SOURCE_FUNCTIONS := [?]Source_Function {
-	{name = "github", parameters = {"repository", "branch", "tag", "commit", "newest_tag", "provenance"}, required = 1, references = true},
-	{name = "git", parameters = {"address", "branch", "tag", "commit", "newest_tag", "provenance"}, required = 1, references = true},
+	{name = "github", parameters = {"repository", "branch", "tag", "commit", "newest_tag", "path", "provenance"}, required = 1, references = true},
+	{name = "git", parameters = {"address", "branch", "tag", "commit", "newest_tag", "path", "provenance"}, required = 1, references = true},
 	{name = "archive", parameters = {"address", "provenance"}, required = 2},
 	{name = "github_release", parameters = {"repository", "tag", "file", "provenance"}, required = 4},
 }

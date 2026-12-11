@@ -1,0 +1,60 @@
+#module os
+
+#import "std:memory"
+
+@(private)
+DEFAULT_TEMP_ARENA_CHUNK_SIZE :: 65536
+
+// The default of `context.temp_allocator` on a hosted target: the arena of the thread.
+#context_default temp_allocator = Allocator{
+	procedure = transmute(rawptr)temp_allocator_proc,
+}
+
+@(thread_local, private)
+default_temp_arena: memory.Growing_Arena
+
+// Default thread-local scratch allocator procedure wired to `context.temp_allocator`.
+// Lazily initializes a per-thread `memory.Growing_Arena` backed by `page_allocator()`.
+// `.Free_All` rewinds keeping the base chunk warm and frees overflow chunks back to the OS,
+// while `.Free` is a no-op.
+temp_allocator_proc :: proc(
+	allocator_data: rawptr,
+	mode:           memory.Allocator_Mode,
+	size:           int,
+	alignment:      int,
+	old_memory:     rawptr,
+	old_size:       int,
+	location:       Source_Place,
+) -> (data: []u8, err: memory.Allocator_Error) {
+	_ = allocator_data
+	if mode == .Free do return nil, .None
+	if mode == .Free_All {
+		memory.growing_arena_clear(&default_temp_arena, location)
+		return nil, .None
+	}
+	if default_temp_arena.backing.procedure == nil {
+		default_temp_arena = memory.growing_arena_make(page_allocator(), DEFAULT_TEMP_ARENA_CHUNK_SIZE)
+	}
+	arena_alloc := memory.growing_arena_allocator(&default_temp_arena)
+	callback := transmute(memory.Allocator_Proc)arena_alloc.procedure
+	return callback(arena_alloc.data, mode, size, alignment, old_memory, old_size, location)
+}
+
+// Returns the default thread-local temporary scratch Allocator.
+temp_allocator :: proc() -> Allocator {
+	return Allocator{
+		procedure = transmute(rawptr)temp_allocator_proc,
+		data      = nil,
+	}
+}
+
+// Rewinds the calling thread's default temporary arena, releasing overflow chunks back to the OS
+// while keeping the base chunk warm for reuse.
+temp_allocator_reset_thread :: proc(location := #caller_location) {
+	memory.growing_arena_clear(&default_temp_arena, location)
+}
+
+// Releases every OS virtual memory chunk owned by the calling thread's default temporary arena.
+temp_allocator_destroy_thread :: proc(location := #caller_location) {
+	memory.growing_arena_destroy(&default_temp_arena, location)
+}

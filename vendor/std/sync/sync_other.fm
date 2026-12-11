@@ -1,0 +1,218 @@
+#+build !linux !windows
+#module sync
+
+#import "base:intrinsics"
+#import "base:target"
+#import "std:sys/modus"
+#import "std:temporal"
+
+// ============================================================================
+// Modus Futex-Backed (and Freestanding Spin Fallback) Mutex, Cond, Sema, Futex
+// ============================================================================
+
+// 3-state futex mutex: 0 = unlocked, 1 = locked (no waiters), 2 = locked (waiters).
+// Fast path is one uncontended atomic CAS with zero kernel calls; contended
+// threads park via `futex_wait` (Modus `Word_Wait` when hooked).
+Mutex :: struct {
+	state: Atomic(u32),
+}
+
+// Acquires mutex. Uncontended path is one atomic CAS; contended path sleeps
+// via `futex_wait` after a brief spin.
+mutex_lock :: proc "contextless" (mutex: ^Mutex) {
+	if mutex == nil do return
+	_, acquired := mutex.state.compare_exchange(0, 1, .Acquire, .Relaxed)
+	if acquired do return
+
+	for _ in 0 ..< 16 {
+		if mutex.state.load(.Relaxed) == 0 {
+			_, ok := mutex.state.compare_exchange(0, 1, .Acquire, .Relaxed)
+			if ok do return
+		}
+		intrinsics.cpu_relax()
+	}
+
+	for {
+		old := mutex.state.exchange(2, .Acquire)
+		if old == 0 do return
+		futex_wait(&mutex.state, 2)
+	}
+}
+
+// Attempts to acquire mutex once without blocking, returning true on success.
+mutex_try_lock :: proc "contextless" (mutex: ^Mutex) -> bool {
+	if mutex == nil do return false
+	_, acquired := mutex.state.compare_exchange(0, 1, .Acquire, .Relaxed)
+	return acquired
+}
+
+// Releases mutex and wakes a parked waiter if any were sleeping.
+mutex_unlock :: proc "contextless" (mutex: ^Mutex) {
+	if mutex == nil do return
+	old := mutex.state.exchange(0, .Release)
+	if old == 2 {
+		futex_signal(&mutex.state)
+	}
+}
+
+// Condition variable backed by a sequence futex.
+// The zero value is ready for immediate use.
+Cond :: struct {
+	sequence: Atomic(u32),
+}
+
+// Releases mutex, sleeps until cond advances, and re-acquires mutex.
+cond_wait :: proc "contextless" (cond: ^Cond, mutex: ^Mutex) {
+	if cond == nil || mutex == nil do return
+	observed := cond.sequence.load(.Acquire)
+	mutex_unlock(mutex)
+	for cond.sequence.load(.Acquire) == observed {
+		futex_wait(&cond.sequence, observed)
+	}
+	mutex_lock(mutex)
+}
+
+// Releases mutex, waits up to `duration` for cond to advance, and re-acquires mutex.
+// Returns true if cond advanced, or false on timeout.
+cond_wait_with_timeout :: proc "contextless" (cond: ^Cond, mutex: ^Mutex, duration: temporal.Duration) -> bool {
+	if cond == nil || mutex == nil do return false
+	observed := cond.sequence.load(.Acquire)
+	mutex_unlock(mutex)
+	signalled := futex_wait_with_timeout(&cond.sequence, observed, duration)
+	if !signalled {
+		signalled = cond.sequence.load(.Acquire) != observed
+	}
+	mutex_lock(mutex)
+	return signalled
+}
+
+// Advances cond and wakes one waiting caller.
+cond_signal :: proc "contextless" (cond: ^Cond) {
+	if cond == nil do return
+	_ = cond.sequence.add(1, .Release)
+	futex_signal(&cond.sequence)
+}
+
+// Advances cond and wakes all waiting callers.
+cond_broadcast :: proc "contextless" (cond: ^Cond) {
+	if cond == nil do return
+	_ = cond.sequence.add(1, .Release)
+	futex_broadcast(&cond.sequence)
+}
+
+// Counting semaphore backed by `futex_wait` / `futex_signal`.
+// The zero value has count 0 and is ready for immediate use.
+Sema :: struct {
+	count: Atomic(u32),
+}
+
+// Decrements sema, sleeping via `futex_wait` while its count is zero.
+sema_wait :: proc "contextless" (sema: ^Sema) {
+	if sema == nil do return
+	for {
+		current := sema.count.load(.Acquire)
+		if current > 0 {
+			_, acquired := sema.count.compare_exchange(current, current - 1, .Acquire, .Relaxed)
+			if acquired do return
+			continue
+		}
+		futex_wait(&sema.count, 0)
+	}
+}
+
+// Decrements sema within `duration`, sleeping via `futex_wait_with_timeout`.
+// Returns true if acquired, or false on timeout.
+sema_wait_with_timeout :: proc(sema: ^Sema, duration: temporal.Duration) -> bool {
+	if sema == nil do return false
+	for {
+		current := sema.count.load(.Acquire)
+		if current > 0 {
+			_, acquired := sema.count.compare_exchange(current, current - 1, .Acquire, .Relaxed)
+			if acquired do return true
+			continue
+		}
+		if duration <= 0 do return false
+		if !futex_wait_with_timeout(&sema.count, 0, duration) {
+			return false
+		}
+	}
+}
+
+// Increments sema by count (default 1) and wakes waiting threads.
+sema_post :: proc "contextless" (sema: ^Sema, count: int = 1) {
+	if sema == nil || count <= 0 do return
+	_ = sema.count.add(u32(count), .Release)
+	if count == 1 {
+		futex_signal(&sema.count)
+	} else {
+		futex_broadcast(&sema.count)
+	}
+}
+
+// Waits while futex equals expected (direct Modus `Word_Wait` on Modus,
+// spin fallback on bare freestanding targets).
+futex_wait :: proc "contextless" (futex: ^Futex, expected: u32) {
+	if futex == nil do return
+	#if target.OS == .Modus {
+		for futex.load(.Acquire) == expected {
+			modus.word_wait((^u32)(futex), expected, modus.WAIT_FOREVER)
+		}
+		return
+	}
+	for futex.load(.Acquire) == expected {
+		intrinsics.cpu_relax()
+	}
+}
+
+// Waits with timeout while futex equals expected (direct Modus `Word_Wait` on
+// Modus, bounded spin fallback on bare freestanding targets).
+futex_wait_with_timeout :: proc "contextless" (futex: ^Futex, expected: u32, duration: temporal.Duration) -> bool {
+	if futex == nil do return false
+	if futex.load(.Acquire) != expected do return true
+	if duration <= 0 do return false
+	#if target.OS == .Modus {
+		ms := u64(i64(duration) / 1_000_000)
+		if ms == 0 {
+			ms = 1
+		}
+		now := modus.monotonic_milliseconds()
+		deadline := now + ms
+		if deadline < now {
+			deadline = modus.WAIT_FOREVER - 1
+		}
+		if deadline == 0 {
+			deadline = 1
+		}
+		modus.word_wait((^u32)(futex), expected, deadline)
+		return futex.load(.Acquire) != expected
+	}
+	for _ in 0 ..< 64 {
+		intrinsics.cpu_relax()
+		if futex.load(.Acquire) != expected do return true
+	}
+	return false
+}
+
+// Signals one waiter on futex (direct Modus `Word_Wake` on Modus).
+futex_signal :: proc "contextless" (futex: ^Futex) {
+	if futex == nil do return
+	#if target.OS == .Modus {
+		modus.word_wake((^u32)(futex), 1)
+	}
+}
+
+// Wakes all waiters on futex (direct Modus `Word_Wake` on Modus).
+futex_broadcast :: proc "contextless" (futex: ^Futex) {
+	if futex == nil do return
+	#if target.OS == .Modus {
+		modus.word_wake((^u32)(futex), max(u64))
+	}
+}
+
+// Returns the calling thread's number from `Thread_Record` on Modus (zero syscalls), else 0.
+current_thread_id :: proc "contextless" () -> int {
+	#if target.OS == .Modus {
+		return modus.current_thread_id()
+	}
+	return 0
+}

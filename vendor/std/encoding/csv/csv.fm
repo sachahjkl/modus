@@ -1,0 +1,397 @@
+#module csv
+
+// Freestanding RFC 4180 CSV reader, parser, and writer.
+// Zero OS imports; works identically in `#run`, Linux, Windows, UEFI, and Modus.
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+
+// Error classification returned by CSV parsing and writing procedures.
+Csv_Error :: enum u8 {
+	None               = 0,
+	Unterminated_Quote = 1,
+	Invalid_Quote      = 2,
+	Out_Of_Memory      = 3,
+}
+
+// Configuration options for `parse` and `write_table`.
+// A zero `delimiter` defaults to `','`.
+Options :: struct {
+	delimiter:  u8,
+	has_header: bool,
+}
+
+// Single parsed CSV record.
+Row :: struct {
+	fields: []string,
+}
+
+// Parsed CSV table with optional header row and data rows.
+Table :: struct {
+	headers: []string,
+	rows:    []Row,
+}
+
+// Streaming RFC 4180 CSV reader over a UTF-8 byte slice.
+Reader :: struct {
+	source:    []u8,
+	cursor:    int,
+	delimiter: u8,
+}
+
+@(private)
+effective_delimiter :: proc "contextless" (delimiter: u8) -> u8 {
+	if delimiter == 0 do return ','
+	return delimiter
+}
+
+@(private)
+clone_bytes_as_string :: proc(data: []u8, allocator: Allocator, location: Source_Place) -> (string, Csv_Error) {
+	if len(data) == 0 do return "", .None
+	copied, alloc_err := memory.allocate_bytes_non_zeroed(len(data), 1, allocator, location)
+	if alloc_err == .Mode_Not_Implemented {
+		copied, alloc_err = memory.allocate_bytes(len(data), 1, allocator, location)
+	}
+	if alloc_err != .None do return "", .Out_Of_Memory
+	_ = memory.bytes_copy(copied, data)
+	return transmute(string)copied, .None
+}
+
+// Releases all field strings and the field slice owned by `row`.
+destroy_row :: proc(row: ^Row, allocator: Allocator = context.allocator, location := #caller_location) {
+	if row == nil do return
+	for index in 0 ..< len(row.fields) {
+		if len(row.fields[index]) > 0 {
+			memory.free_string(row.fields[index], allocator, location)
+		}
+	}
+	if len(row.fields) > 0 {
+		memory.free_slice(row.fields, allocator, location)
+	}
+	row.fields = nil
+}
+
+// Releases all headers, rows, and field strings owned by `table`.
+destroy_table :: proc(table: ^Table, allocator: Allocator = context.allocator, location := #caller_location) {
+	if table == nil do return
+	for index in 0 ..< len(table.headers) {
+		if len(table.headers[index]) > 0 {
+			memory.free_string(table.headers[index], allocator, location)
+		}
+	}
+	if len(table.headers) > 0 {
+		memory.free_slice(table.headers, allocator, location)
+	}
+	for index in 0 ..< len(table.rows) {
+		destroy_row(&table.rows[index], allocator, location)
+	}
+	if len(table.rows) > 0 {
+		memory.free_slice(table.rows, allocator, location)
+	}
+	table.headers = nil
+	table.rows = nil
+}
+
+// Initializes a streaming CSV `Reader` over `source` with the given `delimiter`.
+reader_init :: proc "contextless" (source: string, delimiter: u8 = ',') -> Reader {
+	return Reader{
+		source    = transmute([]u8)source,
+		cursor    = 0,
+		delimiter = effective_delimiter(delimiter),
+	}
+}
+
+@(private)
+free_field_array :: proc(fields: ^collections.Array(string), allocator: Allocator, location: Source_Place) {
+	for index in 0 ..< fields.count {
+		if len(fields.data[index]) > 0 {
+			memory.free_string(fields.data[index], allocator, location)
+		}
+	}
+	collections.array_destroy(fields, location)
+}
+
+// Reads the next RFC 4180 CSV row from `reader`, allocating field strings with `allocator`.
+// Returns `(row, true, .None)` when a row was read, `(Row{}, false, .None)` at end of input,
+// or `(Row{}, false, error)` on malformed quotes or allocation failure.
+reader_next_row :: proc(reader: ^Reader, allocator: Allocator = context.allocator, location := #caller_location) -> (Row, bool, Csv_Error) {
+	if reader == nil || reader.cursor >= len(reader.source) {
+		return Row{}, false, .None
+	}
+
+	delimiter := effective_delimiter(reader.delimiter)
+	source := reader.source
+	source_length := len(source)
+	fields := collections.array_make(string, 0, allocator, location)
+
+	for {
+		field_value := ""
+		field_err := Csv_Error.None
+
+		if reader.cursor < source_length && source[reader.cursor] == '"' {
+			// Quoted field: consume opening quote and unescape doubled quotes `""`.
+			reader.cursor += 1
+			builder := strings.builder_make(0, allocator, location)
+			closed := false
+
+			for reader.cursor < source_length {
+				byte_value := source[reader.cursor]
+				if byte_value == '"' {
+					if reader.cursor + 1 < source_length && source[reader.cursor + 1] == '"' {
+						if strings.builder_write_byte(&builder, '"', location) != .None {
+							strings.destroy(&builder, location)
+							free_field_array(&fields, allocator, location)
+							return Row{}, false, .Out_Of_Memory
+						}
+						reader.cursor += 2
+						continue
+					}
+					reader.cursor += 1
+					closed = true
+					break
+				}
+				if strings.builder_write_byte(&builder, byte_value, location) != .None {
+					strings.destroy(&builder, location)
+					free_field_array(&fields, allocator, location)
+					return Row{}, false, .Out_Of_Memory
+				}
+				reader.cursor += 1
+			}
+
+			if !closed {
+				strings.destroy(&builder, location)
+				free_field_array(&fields, allocator, location)
+				return Row{}, false, .Unterminated_Quote
+			}
+
+			// After closing quote, only delimiter, CR+LF, LF, or EOF is valid in RFC 4180.
+			if reader.cursor < source_length {
+				next_byte := source[reader.cursor]
+				is_crlf := next_byte == '\r' && reader.cursor + 1 < source_length && source[reader.cursor + 1] == '\n'
+				if next_byte != delimiter && next_byte != '\n' && !is_crlf {
+					strings.destroy(&builder, location)
+					free_field_array(&fields, allocator, location)
+					return Row{}, false, .Invalid_Quote
+				}
+			}
+
+			field_value, field_err = clone_bytes_as_string(transmute([]u8)strings.to_string(&builder), allocator, location)
+			strings.destroy(&builder, location)
+			if field_err != .None {
+				free_field_array(&fields, allocator, location)
+				return Row{}, false, field_err
+			}
+		} else {
+			// Unquoted field: ends at delimiter, LF, CRLF, or EOF; quotes are invalid.
+			field_start := reader.cursor
+			for reader.cursor < source_length {
+				byte_value := source[reader.cursor]
+				if byte_value == delimiter || byte_value == '\n' {
+					break
+				}
+				if byte_value == '\r' && reader.cursor + 1 < source_length && source[reader.cursor + 1] == '\n' {
+					break
+				}
+				if byte_value == '"' {
+					free_field_array(&fields, allocator, location)
+					return Row{}, false, .Invalid_Quote
+				}
+				reader.cursor += 1
+			}
+			field_value, field_err = clone_bytes_as_string(source[field_start:reader.cursor], allocator, location)
+			if field_err != .None {
+				free_field_array(&fields, allocator, location)
+				return Row{}, false, field_err
+			}
+		}
+
+		if collections.array_append(&fields, field_value, location) != .None {
+			if len(field_value) > 0 do memory.free_string(field_value, allocator, location)
+			free_field_array(&fields, allocator, location)
+			return Row{}, false, .Out_Of_Memory
+		}
+
+		if reader.cursor >= source_length {
+			break
+		}
+
+		separator := source[reader.cursor]
+		if separator == delimiter {
+			reader.cursor += 1
+			continue
+		}
+		if separator == '\r' && reader.cursor + 1 < source_length && source[reader.cursor + 1] == '\n' {
+			reader.cursor += 2
+			break
+		}
+		if separator == '\n' {
+			reader.cursor += 1
+			break
+		}
+		break
+	}
+
+	result_fields, slice_err := memory.make_slice_non_zeroed(string, fields.count, allocator, location)
+	if slice_err == .Mode_Not_Implemented {
+		result_fields, slice_err = memory.make_slice(string, fields.count, allocator, location)
+	}
+	if slice_err != .None {
+		free_field_array(&fields, allocator, location)
+		return Row{}, false, .Out_Of_Memory
+	}
+	for index in 0 ..< fields.count {
+		result_fields[index] = fields.data[index]
+	}
+	collections.array_destroy(&fields, location)
+	return Row{fields = result_fields}, true, .None
+}
+
+// Parses an entire CSV document into a `Table` using `options` and `allocator`.
+parse :: proc(source: string, options: Options = {}, allocator: Allocator = context.allocator, location := #caller_location) -> (Table, Csv_Error) {
+	reader := reader_init(source, options.delimiter)
+	table := Table{}
+	rows := collections.array_make(Row, 0, allocator, location)
+	header_consumed := !options.has_header
+
+	for {
+		row, has_row, read_err := reader_next_row(&reader, allocator, location)
+		if read_err != .None {
+			destroy_table(&table, allocator, location)
+			for index in 0 ..< rows.count {
+				destroy_row(&rows.data[index], allocator, location)
+			}
+			collections.array_destroy(&rows, location)
+			return Table{}, read_err
+		}
+		if !has_row do break
+
+		if !header_consumed {
+			table.headers = row.fields
+			header_consumed = true
+			continue
+		}
+
+		if collections.array_append(&rows, row, location) != .None {
+			destroy_row(&row, allocator, location)
+			destroy_table(&table, allocator, location)
+			for index in 0 ..< rows.count {
+				destroy_row(&rows.data[index], allocator, location)
+			}
+			collections.array_destroy(&rows, location)
+			return Table{}, .Out_Of_Memory
+		}
+	}
+
+	if rows.count > 0 {
+		rows_slice, slice_err := memory.make_slice_non_zeroed(Row, rows.count, allocator, location)
+		if slice_err == .Mode_Not_Implemented {
+			rows_slice, slice_err = memory.make_slice(Row, rows.count, allocator, location)
+		}
+		if slice_err != .None {
+			destroy_table(&table, allocator, location)
+			for index in 0 ..< rows.count {
+				destroy_row(&rows.data[index], allocator, location)
+			}
+			collections.array_destroy(&rows, location)
+			return Table{}, .Out_Of_Memory
+		}
+		for index in 0 ..< rows.count {
+			rows_slice[index] = rows.data[index]
+		}
+		table.rows = rows_slice
+	}
+	collections.array_destroy(&rows, location)
+	return table, .None
+}
+
+@(private)
+field_needs_quoting :: proc "contextless" (field: string, delimiter: u8) -> bool {
+	bytes := transmute([]u8)field
+	for index in 0 ..< len(bytes) {
+		byte_value := bytes[index]
+		if byte_value == delimiter || byte_value == '"' || byte_value == '\r' || byte_value == '\n' {
+			return true
+		}
+	}
+	return false
+}
+
+@(private)
+append_row_to_builder :: proc(builder: ^strings.Builder, fields: []string, delimiter: u8, location: Source_Place) -> Csv_Error {
+	for index in 0 ..< len(fields) {
+		if index > 0 {
+			if strings.builder_write_byte(builder, delimiter, location) != .None {
+				return .Out_Of_Memory
+			}
+		}
+		field := fields[index]
+		if field_needs_quoting(field, delimiter) {
+			if strings.builder_write_byte(builder, '"', location) != .None {
+				return .Out_Of_Memory
+			}
+			field_bytes := transmute([]u8)field
+			for byte_index in 0 ..< len(field_bytes) {
+				byte_value := field_bytes[byte_index]
+				if byte_value == '"' {
+					if strings.builder_write_byte(builder, '"', location) != .None ||
+						strings.builder_write_byte(builder, '"', location) != .None {
+						return .Out_Of_Memory
+					}
+				} else {
+					if strings.builder_write_byte(builder, byte_value, location) != .None {
+						return .Out_Of_Memory
+					}
+				}
+			}
+			if strings.builder_write_byte(builder, '"', location) != .None {
+				return .Out_Of_Memory
+			}
+		} else if len(field) > 0 {
+			_, write_err := strings.builder_write_string(builder, field, location)
+			if write_err != .None {
+				return .Out_Of_Memory
+			}
+		}
+	}
+	return .None
+}
+
+// Serializes a single CSV row, quoting any field containing `delimiter`, `"`, `\r`, or `\n`.
+write_row :: proc(fields: []string, delimiter: u8 = ',', allocator: Allocator = context.allocator, location := #caller_location) -> (string, Csv_Error) {
+	actual_delimiter := effective_delimiter(delimiter)
+	builder := strings.builder_make(0, allocator, location)
+	defer strings.destroy(&builder, location)
+
+	if err := append_row_to_builder(&builder, fields, actual_delimiter, location); err != .None {
+		return "", err
+	}
+	return clone_bytes_as_string(transmute([]u8)strings.to_string(&builder), allocator, location)
+}
+
+// Serializes an entire `Table` to RFC 4180 CSV text using `options` and `allocator`.
+write_table :: proc(table: Table, options: Options = {}, allocator: Allocator = context.allocator, location := #caller_location) -> (string, Csv_Error) {
+	actual_delimiter := effective_delimiter(options.delimiter)
+	builder := strings.builder_make(0, allocator, location)
+	defer strings.destroy(&builder, location)
+
+	if len(table.headers) > 0 {
+		if err := append_row_to_builder(&builder, table.headers, actual_delimiter, location); err != .None {
+			return "", err
+		}
+		if strings.builder_write_byte(&builder, '\n', location) != .None {
+			return "", .Out_Of_Memory
+		}
+	}
+
+	for index in 0 ..< len(table.rows) {
+		if err := append_row_to_builder(&builder, table.rows[index].fields, actual_delimiter, location); err != .None {
+			return "", err
+		}
+		if strings.builder_write_byte(&builder, '\n', location) != .None {
+			return "", .Out_Of_Memory
+		}
+	}
+
+	return clone_bytes_as_string(transmute([]u8)strings.to_string(&builder), allocator, location)
+}

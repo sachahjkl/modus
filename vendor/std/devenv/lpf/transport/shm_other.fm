@@ -1,0 +1,45 @@
+#+build !linux !windows
+#module transport
+
+// Freestanding / Modus transport stub (heap-only in-process channels).
+
+Shm_Mapping :: struct {
+	buf: []u8,
+	fd:  i32,
+}
+
+shm_create :: proc(size: u64) -> (m: Shm_Mapping, ok: bool) {
+	_ = size
+	return Shm_Mapping{fd = -1}, false
+}
+
+shm_attach_fd :: proc(fd: i32, size: u64) -> (m: Shm_Mapping, ok: bool) {
+	_ = fd
+	_ = size
+	return Shm_Mapping{fd = -1}, false
+}
+
+shm_close_fd :: proc(m: ^Shm_Mapping) {
+	if m != nil do m.fd = -1
+}
+
+shm_destroy :: proc(m: ^Shm_Mapping) {
+	if m != nil {
+		m.buf = nil
+		m.fd = -1
+	}
+}
+
+doorbell_wake :: proc "contextless" (word: ^Atomic(u32)) {
+	_ = word
+}
+
+doorbell_wait :: proc "contextless" (word: ^Atomic(u32), expected: u32, timeout_ms: i64) -> bool {
+	_ = timeout_ms
+	if word == nil do return false
+	return word.load(.Acquire) != expected
+}
+
+set_parent_death_signal :: proc "contextless" () {}
+
+current_pid :: proc "contextless" () -> u32 { return 0 }

@@ -1,0 +1,66 @@
+#module term
+
+// A view drawn in place at the bottom of the terminal, under the output of
+// before: each draw goes back to the first line of the last view and writes
+// the new one. The prompts and `std:term/app` draw with it
+// (src/md/features/terminal.md, "The loop of an interactive program").
+
+#import "std:io"
+#import "std:strings"
+#import "std:term/style"
+
+// A view in place, and where the cursor stands in it.
+Inline_View :: struct {
+	frame:      strings.Builder, // the bytes of one draw, written with one call
+	cursor_row: int,             // the line of the cursor below the first line of the view
+}
+
+// Returns a view in place that has drawn nothing; its frame lives in allocator.
+inline_view_make :: proc(allocator: Allocator = context.allocator, location := #caller_location) -> Inline_View {
+	return Inline_View{frame = strings.builder_make(0, allocator, location)}
+}
+
+// Releases the memory of view.
+inline_view_destroy :: proc(view: ^Inline_View, location := #caller_location) {
+	strings.destroy(&view.frame, location)
+}
+
+// Draws text over the view before it, in one synchronized write. Each line is cut one column short of the width, so a
+// line never wraps and the count of lines on the screen stays right. With a `cursor_column` of 0 or more, the cursor
+// goes to that column of the last line, as a line input puts it at its insertion point; else it rests at the end of
+// the last line.
+inline_view_draw :: proc(view: ^Inline_View, text: string, capabilities: Capabilities, writer: io.Writer, cursor_column: int = -1, location := #caller_location) {
+	frame := &view.frame
+	strings.clear(frame)
+	_, _ = strings.builder_write_string(frame, SYNCHRONIZED_BEGIN, location)
+	if view.cursor_row > 0 {
+		_, _ = strings.builder_write_string(frame, "\r\x1b[", location)
+		_, _ = strings.builder_write_i64(frame, i64(view.cursor_row), location = location)
+		_, _ = strings.builder_write_string(frame, "A", location)
+	}
+	_, _ = strings.builder_write_string(frame, BELOW_CLEAR, location)
+	limit := capabilities.width - 1 if capabilities.width > 1 else 0
+	frame_writer := strings.builder_to_writer(frame)
+	rows := 0
+	start := 0
+	for start <= len(text) {
+		end := start
+		for end < len(text) && text[end] != '\n' do end += 1
+		if rows > 0 do _ = strings.builder_write_byte(frame, '\n', location)
+		_ = style.write_cut(text[start:end], limit, frame_writer)
+		rows += 1
+		start = end + 1
+	}
+	view.cursor_row = max(rows - 1, 0)
+	if cursor_column >= 0 {
+		column := min(cursor_column, limit) if limit > 0 else cursor_column
+		_, _ = strings.builder_write_string(frame, "\r", location)
+		if column > 0 {
+			_, _ = strings.builder_write_string(frame, "\x1b[", location)
+			_, _ = strings.builder_write_i64(frame, i64(column), location = location)
+			_, _ = strings.builder_write_string(frame, "C", location)
+		}
+	}
+	_, _ = strings.builder_write_string(frame, SYNCHRONIZED_END, location)
+	_, _ = io.write_string(writer, strings.to_string(frame))
+}

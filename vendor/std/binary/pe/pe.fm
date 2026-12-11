@@ -1,0 +1,501 @@
+#module pe
+
+// The writer of PE32+ x86-64 binaries: UEFI applications (`file`, `write`) and
+// native Windows executables (windows_executable.fm): `windows_file` writes
+// each one, for `formula build --target windows` and for a build program
+// (`file_windows`, `write_windows`).
+//
+// The file places the headers in the first `HEADERS_SIZE` bytes, then one
+// `Section` for each part of the image (`.text`, `.rdata`, `.data`), `.bound`
+// for bound code and the Windows entry stub, `.idata` for Windows DLL imports,
+// `.rsrc` for the resources of a `Program_Identity` (resources.fm), and
+// `.reloc` for base relocations. The image starts at `IMAGE_BASE` +
+// `IMAGE_PLACE`.
+//
+// ```formula
+// #module example
+//
+// #import "std:binary/pe"
+//
+// main :: proc() -> int {
+// 	assert(pe.align_up(0x123, pe.FILE_ALIGN) == 0x200)
+// 	places := [2]int{0x1000, 0x1008}
+// 	assert(pe.relocations_size(places[:]) == 12)
+// 	assert(pe.SUBSYSTEM_WINDOWS_CUI == 3)
+// 	assert(pe.SUBSYSTEM_WINDOWS_GUI == 2)
+// 	assert(pe.SUBSYSTEM_EFI_APPLICATION == 10)
+// 	return 0
+// }
+// ```
+//
+// A `Program_Identity` gives the executable its icon, its names, its version
+// and its manifest; `resources_layout` checks it and gives the sizes of its
+// resources, and `resources_write` writes them:
+//
+// ```formula
+// #module example
+//
+// #import "std:binary/pe"
+//
+// main :: proc() -> int {
+// 	identity := pe.Program_Identity{name = "notes", title = "Notes", version = {1, 2, 0, 0}}
+// 	layout, error := pe.resources_layout(identity)
+// 	assert(error.problem == .None && layout.resource_count == 2)
+// 	tree_bytes: [256]u8
+// 	data_bytes: [4096]u8
+// 	assert(layout.tree_size <= len(tree_bytes) && layout.data_size <= len(data_bytes))
+// 	tree := tree_bytes[:layout.tree_size]
+// 	pe.resources_write(tree, data_bytes[:layout.data_size], identity, layout, 0x5000 + layout.tree_size)
+// 	assert(pe.get_u16(tree, 14) == 2) // two types: RT_VERSION and RT_MANIFEST
+// 	assert(pe.get_u32(tree, 16) == pe.RT_VERSION)
+// 	not_an_image := [4]u8{1, 2, 3, 4}
+// 	items := [1][]u8{not_an_image[:]}
+// 	_, bad := pe.resources_layout(pe.Program_Identity{icon = items[:]})
+// 	assert(bad.problem == .Icon_Unknown_Format && bad.icon == 0)
+// 	return 0
+// }
+// ```
+
+#import "base:compiler"
+binary_image :: #import "std:binary/image"
+#import "std:sys/windows"
+
+// Preferred PE32+ image load address adjusted by base relocations.
+IMAGE_BASE :: 0x140000000
+
+// IMAGE_SCN_ALIGN_64BYTES: the alignment of the block in the field Characteristics of a TLS directory.
+TLS_ALIGN_64_BYTES :: 0x00700000
+
+// Relative virtual address of the first emitted PE section.
+IMAGE_PLACE :: 0x1000
+// Virtual memory alignment in bytes for each PE section.
+SECTION_ALIGN :: 0x1000
+// Disk file alignment in bytes for each PE section.
+FILE_ALIGN :: 0x200
+// File-aligned byte size of the DOS, PE, and section headers.
+HEADERS_SIZE :: 0x400
+// Byte offset of the PE signature after the DOS header.
+PE_AT :: 0x40
+// Byte offset of the PE32+ optional header.
+OPTIONAL_AT :: PE_AT + 24
+// Byte offset of the PE section header table.
+SECTIONS_AT :: OPTIONAL_AT + 240
+// Maximum number of emitted PE sections.
+SECTION_MOST :: 7
+
+// PE32+ subsystem identifier for Windows graphical applications.
+SUBSYSTEM_WINDOWS_GUI :: 2
+// PE32+ subsystem identifier for Windows console applications.
+SUBSYSTEM_WINDOWS_CUI :: 3
+// PE32+ subsystem identifier for UEFI applications.
+SUBSYSTEM_EFI_APPLICATION :: 10
+
+// The stack that an EFI application reserves; the firmware gives the stack and reads no field of it.
+EFI_STACK_RESERVE :: 0x100000
+
+// The subsystem version of a Windows executable: 6.0, as MSVC writes for x64. The header holds only major.minor, the
+// same 10.0 for Windows 10 and 11, so 10.0 would refuse only Windows 8.1 and older
+// (src/md/features/windows_availability.md).
+SUBSYSTEM_VERSION_WINDOWS :: 6
+
+// PE section flag indicating executable code.
+CODE :: 0x00000020
+// PE section flag indicating initialized data.
+DATA :: 0x00000040
+// PE section flag indicating uninitialized data.
+UNINITIALIZED_DATA :: 0x00000080
+// PE section flag marking memory discardable after loading.
+DISCARDABLE :: 0x02000000
+// PE section flag marking memory as executable.
+RUN :: 0x20000000
+// PE section flag marking memory as readable.
+READ :: 0x40000000
+// PE section flag marking memory as writable.
+WRITE :: 0x80000000
+
+// A declaration with no body that the build binds to machine code: its bytes
+// go to the section `.bound`, and the body of the declaration jumps to them.
+// The code is independent of its address: it holds no rebase. An image holds
+// only the declarations that its program reaches: the binding of another one
+// writes nothing.
+Binding :: struct {
+	name: string, // exported declaration name to patch
+	code: []u8,   // position-independent x86-64 machine code bytes
+}
+
+// One emitted PE32+ section entry in memory and in the output file.
+Section :: struct {
+	name:      string, // 8-byte ASCII section name (e.g. .text)
+	place:     int,    // virtual address relative to IMAGE_BASE
+	size:      int,    // virtual size in memory
+	file_at:   int,    // byte offset in the output file
+	file_size: int,    // file-aligned byte size on disk
+	flags:     int,    // PE section characteristic flags
+}
+
+// Writes a 16-bit little-endian integer into `bytes` at byte offset `at`.
+put_u16 :: proc "contextless" (bytes: []u8, at: int, value: int) {
+	bytes[at] = u8(value & 0xFF)
+	bytes[at + 1] = u8((value >> 8) & 0xFF)
+}
+
+// Writes a 32-bit little-endian integer into `bytes` at byte offset `at`.
+put_u32 :: proc "contextless" (bytes: []u8, at: int, value: int) {
+	for index in 0 ..< 4 do bytes[at + index] = u8((value >> uint(8 * index)) & 0xFF)
+}
+
+// Writes a 64-bit little-endian integer into `bytes` at byte offset `at`.
+put_u64 :: proc "contextless" (bytes: []u8, at: int, value: int) {
+	for index in 0 ..< 8 do bytes[at + index] = u8((value >> uint(8 * index)) & 0xFF)
+}
+
+// Reads a 16-bit little-endian integer from `bytes` at byte offset `at`.
+get_u16 :: proc "contextless" (bytes: []u8, at: int) -> int {
+	return int(bytes[at]) | (int(bytes[at + 1]) << 8)
+}
+
+// Reads a 32-bit little-endian integer from `bytes` at byte offset `at`.
+get_u32 :: proc "contextless" (bytes: []u8, at: int) -> int {
+	return get_u16(bytes, at) | (get_u16(bytes, at + 2) << 16)
+}
+
+// Reads a 64-bit little-endian integer from `bytes` at byte offset `at`.
+get_u64 :: proc "contextless" (bytes: []u8, at: int) -> int {
+	value := 0
+	for index in 0 ..< 8 do value |= int(bytes[at + index]) << uint(8 * index)
+	return value
+}
+
+// Rounds `value` upward to the next multiple of power-of-two `align`.
+align_up :: proc "contextless" (value: int, align: int) -> int {
+	return (value + align - 1) &~ (align - 1)
+}
+
+
+
+// Copies ASCII `text` followed by a NUL byte into `bytes` at `at` and returns
+// the next 2-byte aligned offset.
+put_cstring_aligned :: proc "contextless" (bytes: []u8, at: int, text: string) -> int {
+	for index in 0 ..< len(text) do bytes[at + index] = text[index]
+	bytes[at + len(text)] = 0
+	return align_up(at + len(text) + 1, 2)
+}
+
+// The size of the table of base relocations: one block for each page that
+// holds a rebase, a header of 8 bytes and 2 bytes for each rebase, on 4 bytes.
+relocations_size :: proc "contextless" (places: []int) -> int {
+	size := 0
+	index := 0
+	for index < len(places) {
+		page := places[index] &~ (SECTION_ALIGN - 1)
+		count := 0
+		for index < len(places) && (places[index] &~ (SECTION_ALIGN - 1)) == page {
+			count += 1
+			index += 1
+		}
+		size += align_up(8 + 2 * count, 4)
+	}
+	return size
+}
+
+// The blocks of the base relocations, at the start of bytes: each rebase is
+// of the type DIR64 (10), a word of 64 bits; a block of an odd count ends
+// with an entry of the type ABSOLUTE (0), which the loader skips.
+relocations_write :: proc "contextless" (bytes: []u8, places: []int) {
+	at := 0
+	index := 0
+	for index < len(places) {
+		page := places[index] &~ (SECTION_ALIGN - 1)
+		start := at
+		at += 8
+		for index < len(places) && (places[index] &~ (SECTION_ALIGN - 1)) == page {
+			put_u16(bytes, at, (10 << 12) | (places[index] - page))
+			at += 2
+			index += 1
+		}
+		at = align_up(at, 4)
+		put_u32(bytes, start, page)
+		put_u32(bytes, start + 4, at - start)
+	}
+}
+
+// Appends a non-empty `Section` entry to `sections` and returns the updated count.
+section_add :: proc "contextless" (sections: []Section, count: int, name: string, place: int, size: int, flags: int) -> int {
+	result := count
+	if size > 0 {
+		sections[count] = Section{name = name, place = place, size = size, flags = flags}
+		result = count + 1
+	}
+	return result
+}
+
+// The place in the file of the section at an address.
+sections_file_at :: proc "contextless" (sections: []Section, place: int) -> int {
+	result := 0
+	for section in sections {
+		if section.place == place do result = section.file_at
+	}
+	return result
+}
+
+
+
+// Returns the file offset covering an 8-byte rebase at virtual address `place`, or -1.
+sections_rebase_file_at :: proc "contextless" (sections: []Section, place: int) -> int {
+	for section in sections {
+		if place >= section.place && place + 8 <= section.place + section.file_size {
+			return section.file_at + (place - section.place)
+		}
+	}
+	return -1
+}
+
+// Builds the PE32+ EFI application bytes for `workspace`, calling `entry`
+// ("win64" call form) and patching `bindings`. Returns empty if `entry` is
+// missing, if a binding has no code or if rebases are unsorted. A workspace
+// that is not compiled for `.Freestanding` is an error at `place`: the
+// firmware has no system calls, and a workspace of Linux holds the handler of
+// the system of a failed check, which calls `write` of Linux
+// (src/md/infrastructure/outputs.md, "An EFI application").
+file :: proc(workspace: compiler.Workspace, entry: string, bindings: []Binding, place := #caller_location) -> []u8 {
+	result: []u8
+	system := compiler.workspace_system(workspace)
+	if system != .Freestanding {
+		message := "an EFI application needs a workspace compiled for `Freestanding`, and this one is compiled for `Linux`"
+		if system == .Windows do message = "an EFI application needs a workspace compiled for `Freestanding`, and this one is compiled for `Windows`"
+		if system == .Modus do message = "an EFI application needs a workspace compiled for `Freestanding`, and this one is compiled for `Modus`"
+		_ = compiler.error(place, message, "call `compiler.workspace_set_system(workspace, .Freestanding)` before `compiler.workspace_compile`")
+		return result
+	}
+	main := compiler.procedure_place(workspace, entry)
+	image := compiler.output_image(workspace)
+	rebases := compiler.output_rebases(workspace)
+	rodata := compiler.output_rodata_start(workspace)
+	data := compiler.output_data_start(workspace)
+	ok := main >= 0 && rodata >= 0 && data >= rodata && len(image) >= data &&
+	      rodata % SECTION_ALIGN == 0 && data % SECTION_ALIGN == 0 && len(image) % SECTION_ALIGN == 0
+
+	// The rebases as addresses from the base, in order.
+	places_bytes := compiler.bytes_new(8 * len(rebases))
+	places := ([^]int)(raw_data(places_bytes))[:len(rebases)]
+	for rebase, index in rebases {
+		if int(rebase) < 0 || int(rebase) + 8 > len(image) do ok = false
+		places[index] = IMAGE_PLACE + int(rebase)
+		if index > 0 && places[index] <= places[index - 1] do ok = false
+	}
+
+	// The bound code: each binding of a declaration of the image on 16 bytes; empty bound code is refused.
+	bound_size := 0
+	for binding in bindings {
+		if len(binding.code) == 0 do ok = false
+		if compiler.procedure_place(workspace, binding.name) < 0 do continue
+		bound_size = align_up(bound_size, 16) + len(binding.code)
+	}
+	bound_place := IMAGE_PLACE + align_up(len(image), SECTION_ALIGN)
+	relocations_place := bound_place + align_up(bound_size, SECTION_ALIGN)
+	relocations := relocations_size(places)
+
+	data_virtual_size := len(image) - data
+	data_init_size := binary_image.data_initialized_size(image, data, rebases)
+	data_flags := (DATA | READ | WRITE) if data_init_size > 0 else (UNINITIALIZED_DATA | READ | WRITE)
+
+	sections: [SECTION_MOST]Section
+	count := 0
+	count = section_add(sections[:], count, ".text", IMAGE_PLACE, rodata, CODE | RUN | READ)
+	count = section_add(sections[:], count, ".rdata", IMAGE_PLACE + rodata, data - rodata, DATA | READ)
+	count = section_add(sections[:], count, ".data", IMAGE_PLACE + data, data_virtual_size, data_flags)
+	count = section_add(sections[:], count, ".bound", bound_place, bound_size, CODE | RUN | READ)
+	count = section_add(sections[:], count, ".reloc", relocations_place, relocations, DATA | DISCARDABLE | READ)
+	file_size := HEADERS_SIZE
+	for index in 0 ..< count {
+		raw_size := sections[index].size
+		if sections[index].place == IMAGE_PLACE + data && data_virtual_size > 0 {
+			raw_size = data_init_size
+		}
+		if raw_size > 0 {
+			sections[index].file_at = file_size
+			sections[index].file_size = align_up(raw_size, FILE_ALIGN)
+			file_size += sections[index].file_size
+		} else {
+			sections[index].file_at = 0
+			sections[index].file_size = 0
+		}
+	}
+
+	if ok {
+		result = compiler.bytes_new(file_size)
+		// The image: each part at the start of its section, each rebase plus the
+		// address of the image.
+		for index in 0 ..< count {
+			section := sections[index]
+			if section.place < bound_place && section.file_size > 0 {
+				start := section.place - IMAGE_PLACE
+				copy_size := section.size
+				if section.place == IMAGE_PLACE + data && data_init_size < copy_size {
+					copy_size = data_init_size
+				}
+				copy(result[section.file_at:section.file_at + copy_size], image[start:start + copy_size])
+			}
+		}
+		for place in places {
+			at := sections_rebase_file_at(sections[:count], place)
+			if at < 0 {
+				ok = false
+				break
+			}
+			put_u64(result, at, get_u64(result, at) + IMAGE_BASE + IMAGE_PLACE)
+		}
+		// The bound code, and a jmp rel32 to it at the place of each declaration.
+		bound_file_at := sections_file_at(sections[:count], bound_place)
+		bound_at := 0
+		for binding in bindings {
+			declaration := compiler.procedure_place(workspace, binding.name)
+			if declaration < 0 do continue
+			bound_at = align_up(bound_at, 16)
+			if bound_file_at == 0 || declaration + 5 > rodata {
+				ok = false
+				break
+			}
+			copy(result[bound_file_at + bound_at:bound_file_at + bound_at + len(binding.code)], binding.code)
+			jump_at := HEADERS_SIZE + declaration
+			result[jump_at] = 0xE9
+			put_u32(result, jump_at + 1, (bound_place + bound_at) - (IMAGE_PLACE + declaration + 5))
+			bound_at += len(binding.code)
+		}
+		if relocations > 0 do relocations_write(result[sections_file_at(sections[:count], relocations_place):], places)
+		headers_write_full(result, sections[:count], IMAGE_PLACE + main, SUBSYSTEM_EFI_APPLICATION, 0, 0, 0, 0, 0, 0, 0, 0, relocations_place, relocations, EFI_STACK_RESERVE)
+	}
+	if !ok do result = nil
+	return result
+}
+
+// Reports whether `name` matches any referenced foreign procedure in `workspace`.
+foreign_referenced :: proc(workspace: compiler.Workspace, foreign_total: int, name: string) -> bool {
+	for index in 0 ..< foreign_total {
+		if compiler.foreign_name(workspace, index) == name do return true
+	}
+	return false
+}
+
+// Writes the DOS, COFF, PE32+ optional header, and section table into `bytes`
+// for an EFI application.
+headers_write :: proc "contextless" (bytes: []u8, sections: []Section, entry: int, relocations_place: int, relocations: int) {
+	headers_write_full(bytes, sections, entry, SUBSYSTEM_EFI_APPLICATION, 0, 0, 0, 0, 0, 0, 0, 0, relocations_place, relocations, EFI_STACK_RESERVE)
+}
+
+// Writes the DOS, COFF, PE32+ optional header (including subsystem, OS/subsystem
+// version, import directory, resource directory, IAT directory, and base
+// relocations), and section table into `bytes`. `operating_system` is a
+// version as `target.Os_Version` encodes it, of which the header keeps the
+// major and the minor. `stack_reserve` is the stack of the main thread.
+headers_write_full :: proc "contextless" (
+	bytes:             []u8,
+	sections:          []Section,
+	entry:             int,
+	subsystem:         int,
+	operating_system:  u64,
+	subsystem_major:   int,
+	import_dir_place:  int,
+	import_dir_size:   int,
+	iat_place:         int,
+	iat_size:          int,
+	resources_place:   int,
+	resources_size:    int,
+	relocations_place: int,
+	relocations:       int,
+	stack_reserve:     int,
+	tls_place:         int = 0,
+	tls_size:          int = 0,
+) {
+	// The DOS header: MZ, and the place of the PE signature.
+	bytes[0] = u8('M')
+	bytes[1] = u8('Z')
+	put_u32(bytes, 0x3C, PE_AT)
+	bytes[PE_AT] = u8('P')
+	bytes[PE_AT + 1] = u8('E')
+	// The COFF header: x86-64, the sections, no time (the same bytes at each
+	// build), the size of the optional header; an executable image, with
+	// addresses past 2 GiB.
+	put_u16(bytes, PE_AT + 4, 0x8664)
+	put_u16(bytes, PE_AT + 6, len(sections))
+	put_u16(bytes, PE_AT + 20, 240)
+	put_u16(bytes, PE_AT + 22, 0x0022)
+
+	code_size := 0
+	data_size := 0
+	uninitialized_size := 0
+	end := IMAGE_PLACE
+	for section in sections {
+		if (section.flags & CODE) != 0 {
+			code_size += section.file_size
+		} else {
+			data_size += section.file_size
+			if section.size > section.file_size {
+				uninitialized_size += align_up(section.size - section.file_size, SECTION_ALIGN)
+			}
+		}
+		end = section.place + section.size
+	}
+	optional := OPTIONAL_AT
+	put_u16(bytes, optional, 0x20B) // PE32+
+	put_u32(bytes, optional + 4, code_size)
+	put_u32(bytes, optional + 8, data_size)
+	put_u32(bytes, optional + 12, uninitialized_size)
+	put_u32(bytes, optional + 16, entry)
+	put_u32(bytes, optional + 20, IMAGE_PLACE)
+	put_u64(bytes, optional + 24, IMAGE_BASE)
+	put_u32(bytes, optional + 32, SECTION_ALIGN)
+	put_u32(bytes, optional + 36, FILE_ALIGN)
+	put_u16(bytes, optional + 40, int(operating_system >> 48))           // MajorOperatingSystemVersion
+	put_u16(bytes, optional + 42, int((operating_system >> 32) & 0xFFFF)) // MinorOperatingSystemVersion
+	put_u16(bytes, optional + 48, subsystem_major)                        // MajorSubsystemVersion
+	put_u32(bytes, optional + 56, align_up(end, SECTION_ALIGN))
+	put_u32(bytes, optional + 60, HEADERS_SIZE)
+	put_u16(bytes, optional + 68, subsystem)
+	put_u16(bytes, optional + 70, 0x0160) // a high-entropy, dynamic base; NX compatible
+	put_u64(bytes, optional + 72, stack_reserve)
+	put_u64(bytes, optional + 80, 0x1000)
+	put_u64(bytes, optional + 88, 0x100000)
+	put_u64(bytes, optional + 96, 0x1000)
+	put_u32(bytes, optional + 108, 16)
+	// Data directory 1: Import Directory Table.
+	if import_dir_size > 0 {
+		put_u32(bytes, optional + 112 + 8 * 1, import_dir_place)
+		put_u32(bytes, optional + 112 + 8 * 1 + 4, import_dir_size)
+	}
+	// Data directory 2: Resource Table.
+	if resources_size > 0 {
+		put_u32(bytes, optional + 112 + 8 * 2, resources_place)
+		put_u32(bytes, optional + 112 + 8 * 2 + 4, resources_size)
+	}
+	// Data directory 5: Base Relocation Table.
+	if relocations > 0 {
+		put_u32(bytes, optional + 112 + 8 * 5, relocations_place)
+		put_u32(bytes, optional + 112 + 8 * 5 + 4, relocations)
+	}
+	// Data directory 9: the TLS directory of a program with thread-local variables.
+	if tls_size > 0 {
+		put_u32(bytes, optional + 112 + 8 * 9, tls_place)
+		put_u32(bytes, optional + 112 + 8 * 9 + 4, tls_size)
+	}
+	// Data directory 12: Import Address Table (IAT).
+	if iat_size > 0 {
+		put_u32(bytes, optional + 112 + 8 * 12, iat_place)
+		put_u32(bytes, optional + 112 + 8 * 12 + 4, iat_size)
+	}
+	for section, index in sections {
+		at := SECTIONS_AT + 40 * index
+		for char_index in 0 ..< len(section.name) do bytes[at + char_index] = section.name[char_index]
+		put_u32(bytes, at + 8, section.size)
+		put_u32(bytes, at + 12, section.place)
+		put_u32(bytes, at + 16, section.file_size)
+		put_u32(bytes, at + 20, section.file_at)
+		put_u32(bytes, at + 36, section.flags)
+	}
+}
+
+// Builds the PE32+ EFI image via `file` and emits it to output `name` through `compiler.output_write`.
+write :: proc(workspace: compiler.Workspace, entry: string, bindings: []Binding, name: string, place := #caller_location) -> bool {
+	bytes := file(workspace, entry, bindings, place)
+	return len(bytes) > 0 && compiler.output_write(name, bytes, false)
+}

@@ -1,0 +1,326 @@
+#module git
+
+// Git smart HTTP reference discovery (`info/refs?service=git-upload-pack`, pkt-line framing)
+// with zero git binary, zero clone, and zero pack decoding (`src/md/features/vendor.md`, step 4).
+//
+// ```formula
+// #module example
+//
+// #import "std:memory"
+// #import "std:net/git"
+//
+// main :: proc() -> int {
+// 	storage: [8192]u8
+// 	arena := memory.arena_make(storage[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	wire := "001e# service=git-upload-pack\n0000004e0123456789abcdef0123456789abcdef01234567 HEAD\x00symref=HEAD:refs/heads/main\n003d0123456789abcdef0123456789abcdef01234567 refs/heads/main\n0000"
+// 	ad, err, ok := git.parse_advertisement(transmute([]u8)wire, alloc)
+// 	assert(ok && len(err) == 0)
+// 	commit, resolved, rok := git.resolve_default(&ad)
+// 	assert(rok && resolved == "refs/heads/main" && commit == "0123456789abcdef0123456789abcdef01234567")
+// 	return 0
+// }
+// ```
+
+#import "std:memory"
+#import "std:net/http"
+#import "std:strings"
+
+// Maximum size of a smart HTTP `info/refs` response (16 MiB).
+MAX_REFS_BYTES :: 16 * 1024 * 1024
+
+// One advertised reference from `info/refs?service=git-upload-pack`.
+Ref :: struct {
+	name:   string, // e.g. `"refs/heads/main"` or `"refs/tags/v0.17.0"`
+	commit: string, // 40 lowercase hex SHA-1
+	peeled: string, // 40 lowercase hex dereferenced commit for annotated tags (`^{}`)
+}
+
+// Parsed smart HTTP reference advertisement.
+Advertisement :: struct {
+	head_target: string, // from `symref=HEAD:...`, e.g. `"refs/heads/main"`
+	head_commit: string, // 40-hex commit advertised on `HEAD`
+	refs:        []Ref,
+}
+
+@(private = "file")
+hex_nibble :: proc "contextless" (ch: u8) -> (val: u32, ok: bool) {
+	if ch >= '0' && ch <= '9' do return u32(ch - '0'), true
+	if ch >= 'a' && ch <= 'f' do return u32(ch - 'a' + 10), true
+	if ch >= 'A' && ch <= 'F' do return u32(ch - 'A' + 10), true
+	return 0, false
+}
+
+@(private = "file")
+parse_pkt_len :: proc "contextless" (bytes: []u8, pos: int) -> (length: int, ok: bool) {
+	if pos + 4 > len(bytes) do return 0, false
+	d0, ok0 := hex_nibble(bytes[pos + 0])
+	d1, ok1 := hex_nibble(bytes[pos + 1])
+	d2, ok2 := hex_nibble(bytes[pos + 2])
+	d3, ok3 := hex_nibble(bytes[pos + 3])
+	if !ok0 || !ok1 || !ok2 || !ok3 do return 0, false
+	return int((d0 << 12) | (d1 << 8) | (d2 << 4) | d3), true
+}
+
+@(private = "file")
+is_hex40 :: proc "contextless" (s: string) -> bool {
+	if len(s) != 40 do return false
+	for ch in transmute([]u8)s {
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) do return false
+	}
+	return true
+}
+
+@(private = "file")
+parse_capabilities :: proc "contextless" (caps: string) -> (head_target: string) {
+	pos := 0
+	for pos < len(caps) {
+		for pos < len(caps) && (caps[pos] == ' ' || caps[pos] == '\n' || caps[pos] == '\r') do pos += 1
+		start := pos
+		for pos < len(caps) && caps[pos] != ' ' && caps[pos] != '\n' && caps[pos] != '\r' do pos += 1
+		tok := caps[start:pos]
+		if strings.has_prefix(tok, "symref=HEAD:") {
+			return tok[len("symref=HEAD:"):]
+		}
+	}
+	return ""
+}
+
+// Parses a git smart HTTP `info/refs?service=git-upload-pack` pkt-line response body.
+parse_advertisement :: proc(body: []u8, allocator: Allocator = context.allocator) -> (ad: Advertisement, error_message: string, ok: bool) {
+	text := transmute(string)body
+	refs: []Ref
+	ref_count := 0
+	pos := 0
+	for pos < len(body) {
+		pkt_len, len_ok := parse_pkt_len(body, pos)
+		if !len_ok {
+			return ad, "invalid pkt-line length header in git info/refs response", false
+		}
+		if pkt_len == 0 {
+			pos += 4
+			continue
+		}
+		if pkt_len < 4 || pos + pkt_len > len(body) {
+			return ad, "truncated pkt-line payload in git info/refs response", false
+		}
+		payload := text[pos + 4 : pos + pkt_len]
+		pos += pkt_len
+
+		// Trim trailing LF/CRLF.
+		if len(payload) > 0 && payload[len(payload) - 1] == '\n' do payload = payload[:len(payload) - 1]
+		if len(payload) > 0 && payload[len(payload) - 1] == '\r' do payload = payload[:len(payload) - 1]
+		if len(payload) == 0 || payload[0] == '#' do continue
+
+		// Split `<40-hex> <refname>[\x00<capabilities>]`.
+		if len(payload) < 42 || payload[40] != ' ' do continue
+		commit := payload[:40]
+		if !is_hex40(commit) do continue
+		rest := payload[41:]
+		ref_name := rest
+		nul := strings.index_byte(rest, 0)
+		if nul >= 0 {
+			ref_name = rest[:nul]
+			caps := rest[nul + 1:]
+			if target := parse_capabilities(caps); len(target) > 0 {
+				ad.head_target = target
+			}
+		}
+		if ref_name == "HEAD" {
+			ad.head_commit = commit
+			continue
+		}
+		// Peeled annotated tag (`refs/tags/v1.0.0^{}`).
+		if strings.has_suffix(ref_name, "^{}") {
+			base_name := ref_name[:len(ref_name) - 3]
+			for i := ref_count - 1; i >= 0; i -= 1 {
+				if refs[i].name == base_name {
+					refs[i].peeled = commit
+					break
+				}
+			}
+			continue
+		}
+		if ref_count >= len(refs) {
+			nc := 32 if len(refs) == 0 else len(refs) * 2
+			raw, err := memory.allocate_bytes(nc * size_of(Ref), align_of(Ref), allocator)
+			if err != .None do return ad, "out of memory while parsing git refs", false
+			grown := ([^]Ref)(raw_data(raw))[:nc]
+			for i in 0 ..< ref_count do grown[i] = refs[i]
+			refs = grown
+		}
+		refs[ref_count] = Ref{name = ref_name, commit = commit}
+		ref_count += 1
+	}
+	ad.refs = refs[:ref_count]
+	return ad, "", true
+}
+
+// Resolves the repository's default branch commit (HEAD / symref=HEAD:...).
+resolve_default :: proc "contextless" (ad: ^Advertisement) -> (commit: string, ref_name: string, ok: bool) {
+	if len(ad.head_target) > 0 {
+		for r in ad.refs {
+			if r.name == ad.head_target do return r.commit, r.name, true
+		}
+	}
+	if len(ad.head_commit) == 40 {
+		return ad.head_commit, ad.head_target if len(ad.head_target) > 0 else "HEAD", true
+	}
+	for r in ad.refs {
+		if r.name == "refs/heads/main" || r.name == "refs/heads/master" {
+			return r.commit, r.name, true
+		}
+	}
+	return "", "", false
+}
+
+// Resolves branch `branch_name` (`refs/heads/<branch_name>`) to its 40-hex commit.
+resolve_branch :: proc "contextless" (ad: ^Advertisement, branch_name: string) -> (commit: string, ok: bool) {
+	for r in ad.refs {
+		if strings.has_prefix(r.name, "refs/heads/") && r.name[len("refs/heads/"):] == branch_name {
+			return r.commit, true
+		}
+	}
+	return "", false
+}
+
+// Resolves tag `tag_name` (`refs/tags/<tag_name>`) to its 40-hex commit (peeling annotated tags).
+resolve_tag :: proc "contextless" (ad: ^Advertisement, tag_name: string) -> (commit: string, ok: bool) {
+	for r in ad.refs {
+		if strings.has_prefix(r.name, "refs/tags/") && r.name[len("refs/tags/"):] == tag_name {
+			return r.peeled if len(r.peeled) == 40 else r.commit, true
+		}
+	}
+	return "", false
+}
+
+@(private = "file")
+parse_semver_tag :: proc "contextless" (tag: string) -> (major: u64, minor: u64, patch: u64, ok: bool) {
+	s := tag[1:] if (len(tag) > 0 && (tag[0] == 'v' || tag[0] == 'V')) else tag
+	if len(s) == 0 do return 0, 0, 0, false
+	parts: [3]u64
+	part_idx := 0
+	pos := 0
+	for part_idx < 3 {
+		start := pos
+		val := u64(0)
+		for pos < len(s) && s[pos] >= '0' && s[pos] <= '9' {
+			digit := u64(s[pos] - '0')
+			if val > (~u64(0) - digit) / 10 do return 0, 0, 0, false
+			val = val * 10 + digit
+			pos += 1
+		}
+		if pos == start do return 0, 0, 0, false
+		parts[part_idx] = val
+		part_idx += 1
+		if pos == len(s) do break
+		if s[pos] != '.' do return 0, 0, 0, false
+		pos += 1
+	}
+	if part_idx < 2 || pos != len(s) do return 0, 0, 0, false
+	return parts[0], parts[1], parts[2], true
+}
+
+// Finds the newest semantic-version tag (`vX.Y.Z` or `X.Y.Z`) advertised by the repository.
+resolve_newest_tag :: proc "contextless" (ad: ^Advertisement) -> (commit: string, tag_name: string, ok: bool) {
+	best_maj := u64(0)
+	best_min := u64(0)
+	best_pat := u64(0)
+	found := false
+	for r in ad.refs {
+		if !strings.has_prefix(r.name, "refs/tags/") do continue
+		tname := r.name[len("refs/tags/"):]
+		maj, min, pat, sok := parse_semver_tag(tname)
+		if !sok do continue
+		better := !found || maj > best_maj || (maj == best_maj && min > best_min) || (maj == best_maj && min == best_min && pat > best_pat)
+		if better {
+			best_maj = maj
+			best_min = min
+			best_pat = pat
+			tag_name = tname
+			commit = r.peeled if len(r.peeled) == 40 else r.commit
+			found = true
+		}
+	}
+	return commit, tag_name, found
+}
+
+// Fetches `info/refs?service=git-upload-pack` from `repo_url` over HTTPS/HTTP (following redirects).
+fetch_refs :: proc(repo_url: string, allocator: Allocator = context.allocator) -> (ad: Advertisement, error_message: string, ok: bool) {
+	trimmed := strings.trim_right(repo_url, "/")
+	url_b := strings.builder_make(len(trimmed) + 36, allocator)
+	_, _ = strings.builder_write_string(&url_b, trimmed)
+	_, _ = strings.builder_write_string(&url_b, "/info/refs?service=git-upload-pack")
+	cur_url := strings.to_string(&url_b)
+
+	for _ in 0 ..< 5 {
+		req_headers := [1]http.Header{{name = "User-Agent", value = "git/formula-vendor"}}
+		resp, err := http.http_get(cur_url, http.Client_Options{headers = req_headers[:], max_response_bytes = MAX_REFS_BYTES}, allocator)
+		if err != .None {
+			b := strings.builder_make(0, allocator)
+			_, _ = strings.builder_write_string(&b, "HTTP request to `")
+			_, _ = strings.builder_write_string(&b, cur_url)
+			_, _ = strings.builder_write_string(&b, "` failed")
+			return ad, strings.to_string(&b), false
+		}
+		if resp.status == 301 || resp.status == 302 || resp.status == 303 || resp.status == 307 || resp.status == 308 {
+			loc := ""
+			for h in resp.headers {
+				if strings.equal_fold(h.name, "Location") {
+					loc = h.value
+					break
+				}
+			}
+			if len(loc) == 0 {
+				http.response_destroy(&resp)
+				b := strings.builder_make(0, allocator)
+				_, _ = strings.builder_write_string(&b, "git redirect from `")
+				_, _ = strings.builder_write_string(&b, cur_url)
+				_, _ = strings.builder_write_string(&b, "` is missing a Location header")
+				return ad, strings.to_string(&b), false
+			}
+			if strings.has_prefix(cur_url, "https://") && strings.has_prefix(loc, "http://") {
+				http.response_destroy(&resp)
+				b := strings.builder_make(0, allocator)
+				_, _ = strings.builder_write_string(&b, "refused insecure redirect from `")
+				_, _ = strings.builder_write_string(&b, cur_url)
+				_, _ = strings.builder_write_string(&b, "` to HTTP")
+				return ad, strings.to_string(&b), false
+			}
+			next_url := loc
+			if strings.has_prefix(loc, "/") {
+				scheme_end := strings.index_string(cur_url, "://")
+				if scheme_end >= 0 {
+					after := cur_url[scheme_end + 3:]
+					host_slash := strings.index_byte(after, '/')
+					origin := cur_url if host_slash < 0 else cur_url[:scheme_end + 3 + host_slash]
+					nb := strings.builder_make(len(origin) + len(loc), allocator)
+					_, _ = strings.builder_write_string(&nb, origin)
+					_, _ = strings.builder_write_string(&nb, loc)
+					next_url = strings.to_string(&nb)
+				}
+			} else {
+				next_url, _ = strings.clone(loc, allocator)
+			}
+			http.response_destroy(&resp)
+			cur_url = next_url
+			continue
+		}
+		if resp.status != 200 {
+			b := strings.builder_make(0, allocator)
+			_, _ = strings.builder_write_string(&b, "git server returned HTTP ")
+			_, _ = strings.builder_write_i64(&b, i64(resp.status))
+			_, _ = strings.builder_write_string(&b, " for `")
+			_, _ = strings.builder_write_string(&b, cur_url)
+			_ = strings.builder_write_byte(&b, '`')
+			http.response_destroy(&resp)
+			return ad, strings.to_string(&b), false
+		}
+		return parse_advertisement(resp.body, allocator)
+	}
+	b := strings.builder_make(0, allocator)
+	_, _ = strings.builder_write_string(&b, "too many HTTP redirects while fetching `")
+	_, _ = strings.builder_write_string(&b, repo_url)
+	_ = strings.builder_write_byte(&b, '`')
+	return ad, strings.to_string(&b), false
+}

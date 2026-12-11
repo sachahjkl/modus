@@ -1,0 +1,405 @@
+#module abi
+
+// Data-driven calling convention descriptors for `proc #abi(Descriptor)`.
+// Every predefined convention (`Formula`, `Contextless`, `SysV`, `Win64`, `C`,
+// `Preserve_All`, `Naked`, `Interrupt`, `Syscall`) is a compile-time constant
+// `Descriptor` value. Procedure types compare calling conventions structurally
+// by canonical descriptor fields, so `proc "win64" (...)` and
+// `proc #abi(abi.Win64) (...)` produce identical procedure types.
+
+// Maximum number of argument registers per class in a calling convention.
+MAX_ARGUMENT_REGISTERS :: 8
+
+// Maximum number of return registers per class in a calling convention.
+MAX_RETURN_REGISTERS   :: 4
+
+// Target CPU architecture for a calling convention descriptor.
+Architecture :: enum u8 {
+	X86_64  = 0,
+	Aarch64 = 1,
+}
+
+// Encodings 0..15 match x86-64 general-purpose hardware registers (`rax`..`r15`).
+// Encodings 16..31 match SSE2 XMM registers (`xmm0`..`xmm15`, offset by 16).
+Register :: enum u8 {
+	Rax   = 0,
+	Rcx   = 1,
+	Rdx   = 2,
+	Rbx   = 3,
+	Rsp   = 4,
+	Rbp   = 5,
+	Rsi   = 6,
+	Rdi   = 7,
+	R8    = 8,
+	R9    = 9,
+	R10   = 10,
+	R11   = 11,
+	R12   = 12,
+	R13   = 13,
+	R14   = 14,
+	R15   = 15,
+	Xmm0  = 16,
+	Xmm1  = 17,
+	Xmm2  = 18,
+	Xmm3  = 19,
+	Xmm4  = 20,
+	Xmm5  = 21,
+	Xmm6  = 22,
+	Xmm7  = 23,
+	Xmm8  = 24,
+	Xmm9  = 25,
+	Xmm10 = 26,
+	Xmm11 = 27,
+	Xmm12 = 28,
+	Xmm13 = 29,
+	Xmm14 = 30,
+	Xmm15 = 31,
+	// The registers of arm64: a descriptor names the registers of its architecture, so v0 to v15 take the numbers of
+	// xmm0 to xmm15. v16 to v31 hold no argument, no result and no preserved value in a convention.
+	V0    = 16,
+	V1    = 17,
+	V2    = 18,
+	V3    = 19,
+	V4    = 20,
+	V5    = 21,
+	V6    = 22,
+	V7    = 23,
+	V8    = 24,
+	V9    = 25,
+	V10   = 26,
+	V11   = 27,
+	V12   = 28,
+	V13   = 29,
+	V14   = 30,
+	V15   = 31,
+	X0    = 32,
+	X1    = 33,
+	X2    = 34,
+	X3    = 35,
+	X4    = 36,
+	X5    = 37,
+	X6    = 38,
+	X7    = 39,
+	X8    = 40,
+	X9    = 41,
+	X10   = 42,
+	X11   = 43,
+	X12   = 44,
+	X13   = 45,
+	X14   = 46,
+	X15   = 47,
+	X16   = 48,
+	X17   = 49,
+	X18   = 50,
+	X19   = 51,
+	X20   = 52,
+	X21   = 53,
+	X22   = 54,
+	X23   = 55,
+	X24   = 56,
+	X25   = 57,
+	X26   = 58,
+	X27   = 59,
+	X28   = 60,
+	X29   = 61,
+	X30   = 62,
+}
+
+// Bit set of hardware registers from `Register`.
+Register_Set :: bit_set[Register; u64]
+
+// Strategy for pairing integer and floating-point argument register slots.
+Slot_Pairing :: enum u8 {
+	Independent = 0,
+	Shared      = 1,
+}
+
+// Rule for passing and returning composite aggregate values.
+Aggregate_Rule :: enum u8 {
+	Power_Of_Two_Or_Indirect = 0,
+	SysV_Eightbyte           = 1,
+	Stack_Block              = 2,
+	Always_Indirect          = 3,
+	// AAPCS64: a homogeneous aggregate of up to 4 floats of one type in the float registers, another composite of at
+	// most 16 bytes in up to two integer registers, a larger one by the address of a copy.
+	Aapcs64                  = 4,
+}
+
+// Mechanism for passing the hidden destination pointer of an indirect return.
+Indirect_Return_Mode :: enum u8 {
+	Hidden_First_Integer_Argument = 0,
+	Dedicated_Register            = 1,
+	None                          = 2,
+}
+
+// Rule specifying whether the implicit Formula context pointer is passed.
+Context_Mode :: enum u8 {
+	Implicit_Register = 0,
+	None              = 1,
+}
+
+// Extra ABI protocol required when calling variadic procedures.
+Variadic_Arguments_Rule :: enum u8 {
+	None                = 0,
+	SysV_Al_Xmm_Count   = 1,
+	Win64_Shadow_Mirror = 2,
+}
+
+// Prologue, epilogue, and return instruction form for a procedure.
+Return_Kind :: enum u8 {
+	Return           = 0,
+	Interrupt_Return = 1,
+	Syscall_Return   = 2,
+	Naked            = 3,
+}
+
+// Complete calling convention descriptor consumed by `proc #abi(...)`.
+Descriptor :: struct {
+	architecture:                       Architecture,
+	integer_arguments:                  []Register,
+	float_arguments:                    []Register,
+	slot_pairing:                       Slot_Pairing,
+	integer_returns:                    []Register,
+	float_returns:                      []Register,
+	preserved_registers:                Register_Set,
+	shadow_space:                       u16,
+	stack_alignment:                    u8,
+	aggregate_rule:                     Aggregate_Rule,
+	indirect_return_mode:               Indirect_Return_Mode,
+	indirect_return_register:           Register,
+	indirect_return_in_return_register: bool,
+	context_mode:                       Context_Mode,
+	variadic_arguments_rule:            Variadic_Arguments_Rule,
+	return_kind:                        Return_Kind,
+}
+
+// Alias for `Descriptor`.
+Calling_Convention :: Descriptor
+
+// Callee-saved register set defined by the System V AMD64 ABI.
+PRESERVED_SYSV :: Register_Set{
+	.Rbx, .Rbp, .R12, .R13, .R14, .R15,
+}
+
+// Callee-saved register set defined by the Microsoft x64 ABI.
+PRESERVED_WIN64 :: Register_Set{
+	.Rbx, .Rbp, .Rsi, .Rdi, .R12, .R13, .R14, .R15,
+	.Xmm6, .Xmm7, .Xmm8, .Xmm9, .Xmm10, .Xmm11, .Xmm12, .Xmm13, .Xmm14, .Xmm15,
+}
+
+// Register set containing every general-purpose and XMM register except `rax`.
+PRESERVED_ALL_EXCEPT_RAX :: Register_Set{
+	.Rbx, .Rcx, .Rdx, .Rsi, .Rdi, .Rbp, .R8, .R9, .R10, .R11, .R12, .R13, .R14, .R15,
+	.Xmm0, .Xmm1, .Xmm2, .Xmm3, .Xmm4, .Xmm5, .Xmm6, .Xmm7,
+	.Xmm8, .Xmm9, .Xmm10, .Xmm11, .Xmm12, .Xmm13, .Xmm14, .Xmm15,
+}
+
+// Register set containing every general-purpose and XMM register.
+PRESERVED_ALL_INCLUDING_RAX :: Register_Set{
+	.Rax, .Rbx, .Rcx, .Rdx, .Rsi, .Rdi, .Rbp, .R8, .R9, .R10, .R11, .R12, .R13, .R14, .R15,
+	.Xmm0, .Xmm1, .Xmm2, .Xmm3, .Xmm4, .Xmm5, .Xmm6, .Xmm7,
+	.Xmm8, .Xmm9, .Xmm10, .Xmm11, .Xmm12, .Xmm13, .Xmm14, .Xmm15,
+}
+
+// System V AMD64 ABI (`proc "sysv"`).
+SysV :: Descriptor{
+	architecture                       = .X86_64,
+	integer_arguments                  = {.Rdi, .Rsi, .Rdx, .Rcx, .R8, .R9},
+	float_arguments                    = {.Xmm0, .Xmm1, .Xmm2, .Xmm3, .Xmm4, .Xmm5, .Xmm6, .Xmm7},
+	slot_pairing                       = .Independent,
+	integer_returns                    = {.Rax, .Rdx},
+	float_returns                      = {.Xmm0, .Xmm1},
+	preserved_registers                = PRESERVED_SYSV,
+	shadow_space                       = 0,
+	stack_alignment                    = 16,
+	aggregate_rule                     = .SysV_Eightbyte,
+	indirect_return_mode               = .Hidden_First_Integer_Argument,
+	indirect_return_register           = .Rdi,
+	indirect_return_in_return_register = true,
+	context_mode                       = .None,
+	variadic_arguments_rule            = .SysV_Al_Xmm_Count,
+	return_kind                        = .Return,
+}
+
+// Microsoft x64 ABI (`proc "win64"`).
+Win64 :: Descriptor{
+	architecture                       = .X86_64,
+	integer_arguments                  = {.Rcx, .Rdx, .R8, .R9},
+	float_arguments                    = {.Xmm0, .Xmm1, .Xmm2, .Xmm3},
+	slot_pairing                       = .Shared,
+	integer_returns                    = {.Rax},
+	float_returns                      = {.Xmm0},
+	preserved_registers                = PRESERVED_WIN64,
+	shadow_space                       = 32,
+	stack_alignment                    = 16,
+	aggregate_rule                     = .Power_Of_Two_Or_Indirect,
+	indirect_return_mode               = .Hidden_First_Integer_Argument,
+	indirect_return_register           = .Rcx,
+	indirect_return_in_return_register = true,
+	context_mode                       = .None,
+	variadic_arguments_rule            = .Win64_Shadow_Mirror,
+	return_kind                        = .Return,
+}
+
+// Cold-path convention preserving every volatile general-purpose and XMM register except `rax`.
+Preserve_All :: Descriptor{
+	architecture                       = .X86_64,
+	integer_arguments                  = {.Rdi, .Rsi, .Rdx, .Rcx, .R8, .R9},
+	float_arguments                    = {.Xmm0, .Xmm1, .Xmm2, .Xmm3, .Xmm4, .Xmm5, .Xmm6, .Xmm7},
+	slot_pairing                       = .Independent,
+	integer_returns                    = {.Rax, .Rdx},
+	float_returns                      = {.Xmm0, .Xmm1},
+	preserved_registers                = PRESERVED_ALL_EXCEPT_RAX,
+	shadow_space                       = 0,
+	stack_alignment                    = 16,
+	aggregate_rule                     = .SysV_Eightbyte,
+	indirect_return_mode               = .Hidden_First_Integer_Argument,
+	indirect_return_register           = .Rdi,
+	indirect_return_in_return_register = true,
+	context_mode                       = .None,
+	variadic_arguments_rule            = .None,
+	return_kind                        = .Return,
+}
+
+// Bare procedure emitting neither prologue nor epilogue. It names no register, so it fits each architecture: the
+// checker gives it the architecture of the program.
+Naked :: Descriptor{
+	architecture                       = .X86_64,
+	slot_pairing                       = .Independent,
+	shadow_space                       = 0,
+	stack_alignment                    = 0,
+	aggregate_rule                     = .Stack_Block,
+	indirect_return_mode               = .None,
+	indirect_return_register           = .Rax,
+	indirect_return_in_return_register = false,
+	context_mode                       = .None,
+	variadic_arguments_rule            = .None,
+	return_kind                        = .Naked,
+}
+
+// Hardware interrupt handler preserving all registers and exiting with `iretq`.
+Interrupt :: Descriptor{
+	architecture                       = .X86_64,
+	slot_pairing                       = .Independent,
+	preserved_registers                = PRESERVED_ALL_INCLUDING_RAX,
+	shadow_space                       = 0,
+	stack_alignment                    = 16,
+	aggregate_rule                     = .Stack_Block,
+	indirect_return_mode               = .None,
+	indirect_return_register           = .Rax,
+	indirect_return_in_return_register = false,
+	context_mode                       = .None,
+	variadic_arguments_rule            = .None,
+	return_kind                        = .Interrupt_Return,
+}
+
+// Kernel syscall entry convention returning via `sysretq`.
+Syscall :: Descriptor{
+	architecture                       = .X86_64,
+	integer_arguments                  = {.Rdi, .Rsi, .Rdx, .R10, .R8, .R9},
+	slot_pairing                       = .Independent,
+	integer_returns                    = {.Rax},
+	preserved_registers                = PRESERVED_SYSV,
+	shadow_space                       = 0,
+	stack_alignment                    = 16,
+	aggregate_rule                     = .Stack_Block,
+	indirect_return_mode               = .None,
+	indirect_return_register           = .Rax,
+	indirect_return_in_return_register = false,
+	context_mode                       = .None,
+	variadic_arguments_rule            = .None,
+	return_kind                        = .Syscall_Return,
+}
+
+// Formula calling convention for Windows x86-64 with an implicit context register.
+Formula_Win64 :: Descriptor{
+	architecture                       = .X86_64,
+	integer_arguments                  = {.Rcx, .Rdx, .R8, .R9},
+	float_arguments                    = {.Xmm0, .Xmm1, .Xmm2, .Xmm3},
+	slot_pairing                       = .Shared,
+	integer_returns                    = {.Rax},
+	float_returns                      = {.Xmm0},
+	preserved_registers                = PRESERVED_WIN64,
+	shadow_space                       = 32,
+	stack_alignment                    = 16,
+	aggregate_rule                     = .Power_Of_Two_Or_Indirect,
+	indirect_return_mode               = .Hidden_First_Integer_Argument,
+	indirect_return_register           = .Rcx,
+	indirect_return_in_return_register = true,
+	context_mode                       = .Implicit_Register,
+	variadic_arguments_rule            = .Win64_Shadow_Mirror,
+	return_kind                        = .Return,
+}
+
+// Formula calling convention for System V x86-64 with an implicit context register.
+Formula_SysV :: Descriptor{
+	architecture                       = .X86_64,
+	integer_arguments                  = {.Rdi, .Rsi, .Rdx, .Rcx, .R8, .R9},
+	float_arguments                    = {.Xmm0, .Xmm1, .Xmm2, .Xmm3, .Xmm4, .Xmm5, .Xmm6, .Xmm7},
+	slot_pairing                       = .Independent,
+	integer_returns                    = {.Rax, .Rdx},
+	float_returns                      = {.Xmm0, .Xmm1},
+	preserved_registers                = PRESERVED_SYSV,
+	shadow_space                       = 0,
+	stack_alignment                    = 16,
+	aggregate_rule                     = .SysV_Eightbyte,
+	indirect_return_mode               = .Hidden_First_Integer_Argument,
+	indirect_return_register           = .Rdi,
+	indirect_return_in_return_register = true,
+	context_mode                       = .Implicit_Register,
+	variadic_arguments_rule            = .None,
+	return_kind                        = .Return,
+}
+
+
+// Callee-saved register set defined by AAPCS64: x19 to x29, and the low 8 bytes of v8 to v15.
+PRESERVED_AAPCS64 :: Register_Set{
+	.X19, .X20, .X21, .X22, .X23, .X24, .X25, .X26, .X27, .X28, .X29,
+	.V8, .V9, .V10, .V11, .V12, .V13, .V14, .V15,
+}
+
+// The Procedure Call Standard of arm64 (AAPCS64), the C of arm64: an indirect result goes in x8.
+Aapcs64 :: Descriptor{
+	architecture                       = .Aarch64,
+	integer_arguments                  = {.X0, .X1, .X2, .X3, .X4, .X5, .X6, .X7},
+	float_arguments                    = {.V0, .V1, .V2, .V3, .V4, .V5, .V6, .V7},
+	slot_pairing                       = .Independent,
+	integer_returns                    = {.X0, .X1},
+	float_returns                      = {.V0, .V1, .V2, .V3},
+	preserved_registers                = PRESERVED_AAPCS64,
+	shadow_space                       = 0,
+	stack_alignment                    = 16,
+	aggregate_rule                     = .Aapcs64,
+	indirect_return_mode               = .Dedicated_Register,
+	indirect_return_register           = .X8,
+	indirect_return_in_return_register = false,
+	context_mode                       = .None,
+	variadic_arguments_rule            = .None,
+	return_kind                        = .Return,
+}
+
+// Formula calling convention for arm64 (AAPCS64) with an implicit context register.
+Formula_Aapcs64 :: Descriptor{
+	architecture                       = .Aarch64,
+	integer_arguments                  = {.X0, .X1, .X2, .X3, .X4, .X5, .X6, .X7},
+	float_arguments                    = {.V0, .V1, .V2, .V3, .V4, .V5, .V6, .V7},
+	slot_pairing                       = .Independent,
+	integer_returns                    = {.X0, .X1},
+	float_returns                      = {.V0, .V1, .V2, .V3},
+	preserved_registers                = PRESERVED_AAPCS64,
+	shadow_space                       = 0,
+	stack_alignment                    = 16,
+	aggregate_rule                     = .Aapcs64,
+	indirect_return_mode               = .Dedicated_Register,
+	indirect_return_register           = .X8,
+	indirect_return_in_return_register = false,
+	context_mode                       = .Implicit_Register,
+	variadic_arguments_rule            = .None,
+	return_kind                        = .Return,
+}
+
+// Contextless calling convention for Modus x86-64 (matches System V AMD64).
+Contextless_Modus :: SysV
+
+// Default Formula, Contextless, and C aliases are declared per target in
+// `abi_linux_amd64.fm`, `abi_linux_arm64.fm`, `abi_windows.fm`, and `abi_other.fm`.

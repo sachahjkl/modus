@@ -6,6 +6,7 @@
 #module modustool_run_linux_test
 
 #collection modus  "../../../src/library/modus"
+#collection lex    "../../../src/library/lex"
 #collection sysmod "../../../src/modules/system"
 
 #import "../commands"
@@ -15,7 +16,10 @@
 #import "std:strings"
 #import "std:testing"
 
-// run: run_linux_tests_all() == 0
+@(test)
+run_linux_suite :: proc(t: ^testing.T) {
+	testing.expect_value(t, run_linux_tests_all(), 0)
+}
 
 test_run_linux_cli_parsing :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// Missing ELF path -> error.

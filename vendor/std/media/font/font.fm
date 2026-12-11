@@ -1,0 +1,1137 @@
+#module font
+
+// Freestanding TrueType and OpenType SFNT font parser (`font_parse`,
+// `font_find_table`, `font_metrics`, `glyph_index`, `glyph_metrics`,
+// `measure_text`) and analytic scanline anti-aliased alpha rasterizer
+// (`rasterize_glyph`). Parses offset table, table directory, head, hhea, maxp,
+// hmtx, cmap (format 4 BMP and format 12 full Unicode), loca (short and long),
+// and glyf (simple and compound glyphs with 2x2 transforms). Zero OS imports
+// and strict bounds checking against truncated or hostile font files.
+//
+// ```formula
+// #module example
+//
+// #import "std:media/font"
+//
+// main :: proc() -> int {
+// 	assert(font.font_make_tag('h', 'e', 'a', 'd') == font.TAG_HEAD)
+// 	assert(font.font_make_tag('g', 'l', 'y', 'f') == font.TAG_GLYF)
+// 	bad := [4]u8{0, 0, 0, 0}
+// 	_, parse_error := font.font_parse(bad[:])
+// 	assert(parse_error == .Truncated_Input)
+// 	return 0
+// }
+// ```
+
+#import "std:math"
+#import "std:memory"
+#import "std:text/utf8"
+
+// Standard SFNT version tag for TrueType outlines (0x00010000).
+SFNT_VERSION_TRUETYPE :: u32(0x00010000)
+// Apple SFNT version tag for TrueType outlines ("true").
+SFNT_VERSION_TRUE     :: u32(0x74727565)
+// OpenType SFNT version tag for CFF outlines ("OTTO").
+SFNT_VERSION_OPENTYPE :: u32(0x4F54544F)
+
+// SFNT table tag for the font header table ("head").
+TAG_HEAD :: u32(0x68656164)
+// SFNT table tag for the horizontal header table ("hhea").
+TAG_HHEA :: u32(0x68686561)
+// SFNT table tag for the maximum profile table ("maxp").
+TAG_MAXP :: u32(0x6D617870)
+// SFNT table tag for the horizontal metrics table ("hmtx").
+TAG_HMTX :: u32(0x686D7478)
+// SFNT table tag for the character-to-glyph mapping table ("cmap").
+TAG_CMAP :: u32(0x636D6170)
+// SFNT table tag for the glyph index-to-location table ("loca").
+TAG_LOCA :: u32(0x6C6F6361)
+// SFNT table tag for the TrueType glyph outline data table ("glyf").
+TAG_GLYF :: u32(0x676C7966)
+
+// Maximum bitmap width or height produced by `rasterize_glyph`.
+MAX_GLYPH_BITMAP_DIMENSION :: 4096
+
+// Maximum compound glyph nesting depth allowed while decoding `glyf` outlines.
+MAX_COMPOUND_DEPTH :: 8
+
+// Closed error enumeration returned by font parser and rasterizer procedures.
+Font_Error :: enum u8 {
+	None               = 0,
+	Invalid_Argument   = 1,
+	Invalid_Signature  = 2,
+	Invalid_Header     = 3,
+	Missing_Table      = 4,
+	Invalid_Table      = 5,
+	Unsupported_Format = 6,
+	Truncated_Input    = 7,
+	Invalid_Glyph      = 8,
+	Out_Of_Memory      = 9,
+}
+
+@(private)
+Table_Span :: struct {
+	offset: int,
+	length: int,
+}
+
+// Parsed TrueType font face referencing caller-owned SFNT bytes with zero allocations.
+Font_Face :: struct {
+	data:                []u8,       // complete SFNT font byte slice
+	units_per_em:        u16,        // font design units per em
+	ascent:              i16,        // typographic ascender from hhea
+	descent:             i16,        // typographic descender from hhea (typically negative)
+	line_gap:            i16,        // additional line gap from hhea
+	x_min:               i16,        // global font bounding box minimum X
+	y_min:               i16,        // global font bounding box minimum Y
+	x_max:               i16,        // global font bounding box maximum X
+	y_max:               i16,        // global font bounding box maximum Y
+	glyph_count:         u16,        // total number of glyphs from maxp
+	number_of_h_metrics: u16,        // horizontal metric records in hmtx
+	index_to_loc_format: i16,        // 0 = short 16-bit loca offsets, 1 = long 32-bit offsets
+	hmtx_table:          Table_Span, // byte range of hmtx table
+	loca_table:          Table_Span, // byte range of loca table
+	glyf_table:          Table_Span, // byte range of glyf table
+	cmap_format4_offset: int,        // absolute byte offset of selected cmap format 4 subtable (0 if absent)
+	cmap_format12_offset: int,       // absolute byte offset of selected cmap format 12 subtable (0 if absent)
+}
+
+// Unscaled font-wide vertical and bounding metrics in font design units.
+Font_Metrics :: struct {
+	units_per_em: u16,
+	ascent:       i16,
+	descent:      i16,
+	line_gap:     i16,
+	line_height:  i32, // ascent - descent + line_gap
+	x_min:        i16,
+	y_min:        i16,
+	x_max:        i16,
+	y_max:        i16,
+}
+
+// Unscaled horizontal and bounding-box metrics for one glyph in font design units.
+Glyph_Metrics :: struct {
+	advance_width:     u16,  // horizontal pen advance
+	left_side_bearing: i16,  // horizontal bearing from pen origin to outline left edge
+	x_min:             i16,  // glyph outline bounding box minimum X
+	y_min:             i16,  // glyph outline bounding box minimum Y
+	x_max:             i16,  // glyph outline bounding box maximum X
+	y_max:             i16,  // glyph outline bounding box maximum Y
+	has_outline:       bool, // false for empty glyphs such as space
+}
+
+// Scaled horizontal and vertical layout metrics returned by `measure_text`.
+Text_Metrics :: struct {
+	advance_width: f32, // total horizontal advance in pixels
+	ascent:        f32, // scaled ascender above baseline in pixels
+	descent:       f32, // scaled descender below baseline in pixels (typically negative)
+	line_height:   f32, // scaled baseline-to-baseline line advance in pixels
+	glyph_count:   int, // number of decoded UTF-8 code points measured
+}
+
+// Anti-aliased 8-bit alpha coverage bitmap produced by `rasterize_glyph`.
+Glyph_Bitmap :: struct {
+	width:         int,  // bitmap width in pixels
+	height:        int,  // bitmap height in pixels
+	offset_x:      int,  // horizontal pixel offset from pen origin to bitmap left edge
+	offset_y:      int,  // vertical pixel offset from baseline to bitmap top edge (negative = above baseline)
+	advance_width: f32,  // scaled horizontal pen advance in pixels
+	pixels:        []u8, // row-major 8-bit alpha coverage (`width * height`, 0 = transparent, 255 = opaque)
+}
+
+// Packs four ASCII bytes into a big-endian 32-bit SFNT table tag.
+font_make_tag :: proc "contextless" (a: u8, b: u8, c: u8, d: u8) -> u32 {
+	return (u32(a) << 24) | (u32(b) << 16) | (u32(c) << 8) | u32(d)
+}
+
+// ============================================================================
+// Internal Big-Endian Helpers
+// ============================================================================
+
+@(private)
+font_read_u16_be :: proc "contextless" (data: []u8, offset: int) -> u16 {
+	return (u16(data[offset]) << 8) | u16(data[offset + 1])
+}
+
+@(private)
+font_read_i16_be :: proc "contextless" (data: []u8, offset: int) -> i16 {
+	return transmute(i16)font_read_u16_be(data, offset)
+}
+
+@(private)
+font_read_u32_be :: proc "contextless" (data: []u8, offset: int) -> u32 {
+	return (u32(data[offset]) << 24) |
+		(u32(data[offset + 1]) << 16) |
+		(u32(data[offset + 2]) << 8) |
+		u32(data[offset + 3])
+}
+
+@(private)
+font_floor_int :: proc "contextless" (value: f32) -> int {
+	return int(math.floor_f64(f64(value)))
+}
+
+@(private)
+font_ceil_int :: proc "contextless" (value: f32) -> int {
+	return int(math.ceiling_f64(f64(value)))
+}
+
+// ============================================================================
+// SFNT Table Directory and Parser
+// ============================================================================
+
+@(private)
+font_find_table_span :: proc "contextless" (data: []u8, tag: u32) -> (span: Table_Span, found: bool) {
+	if len(data) < 12 do return Table_Span{}, false
+	table_count := int(font_read_u16_be(data, 4))
+	if 12 + table_count * 16 > len(data) do return Table_Span{}, false
+
+	for index in 0 ..< table_count {
+		record_offset := 12 + index * 16
+		record_tag := font_read_u32_be(data, record_offset)
+		if record_tag == tag {
+			table_offset := u64(font_read_u32_be(data, record_offset + 8))
+			table_length := u64(font_read_u32_be(data, record_offset + 12))
+			if table_offset > u64(len(data)) || table_length > u64(len(data)) - table_offset {
+				return Table_Span{}, false
+			}
+			return Table_Span{offset = int(table_offset), length = int(table_length)}, true
+		}
+	}
+	return Table_Span{}, false
+}
+
+// Searches the SFNT table directory inside data for the 4-byte tag and returns
+// a bounds-checked slice covering that table.
+font_find_table :: proc "contextless" (data: []u8, tag: u32) -> (table: []u8, found: bool) {
+	span, ok := font_find_table_span(data, tag)
+	if !ok do return nil, false
+	return data[span.offset : span.offset + span.length], true
+}
+
+// Parses and validates a TrueType SFNT byte stream into a lightweight `Font_Face`.
+font_parse :: proc "contextless" (data: []u8) -> (face: Font_Face, error: Font_Error) {
+	if len(data) < 12 do return Font_Face{}, .Truncated_Input
+
+	sfnt_version := font_read_u32_be(data, 0)
+	if sfnt_version != SFNT_VERSION_TRUETYPE && sfnt_version != SFNT_VERSION_TRUE && sfnt_version != SFNT_VERSION_OPENTYPE {
+		return Font_Face{}, .Invalid_Signature
+	}
+
+	table_count := int(font_read_u16_be(data, 4))
+	if table_count == 0 || 12 + table_count * 16 > len(data) {
+		return Font_Face{}, .Truncated_Input
+	}
+
+	// Validate all directory entries stay within data bounds.
+	for index in 0 ..< table_count {
+		record_offset := 12 + index * 16
+		table_offset := u64(font_read_u32_be(data, record_offset + 8))
+		table_length := u64(font_read_u32_be(data, record_offset + 12))
+		if table_offset > u64(len(data)) || table_length > u64(len(data)) - table_offset {
+			return Font_Face{}, .Truncated_Input
+		}
+	}
+
+	head_span, has_head := font_find_table_span(data, TAG_HEAD)
+	hhea_span, has_hhea := font_find_table_span(data, TAG_HHEA)
+	maxp_span, has_maxp := font_find_table_span(data, TAG_MAXP)
+	hmtx_span, has_hmtx := font_find_table_span(data, TAG_HMTX)
+	cmap_span, has_cmap := font_find_table_span(data, TAG_CMAP)
+	loca_span, has_loca := font_find_table_span(data, TAG_LOCA)
+	glyf_span, has_glyf := font_find_table_span(data, TAG_GLYF)
+	if !has_head || !has_hhea || !has_maxp || !has_hmtx || !has_cmap || !has_loca || !has_glyf {
+		return Font_Face{}, .Missing_Table
+	}
+
+	// Validate head (minimum 54 bytes).
+	if head_span.length < 54 do return Font_Face{}, .Invalid_Table
+	units_per_em := font_read_u16_be(data, head_span.offset + 18)
+	if units_per_em == 0 do return Font_Face{}, .Invalid_Table
+	x_min := font_read_i16_be(data, head_span.offset + 36)
+	y_min := font_read_i16_be(data, head_span.offset + 38)
+	x_max := font_read_i16_be(data, head_span.offset + 40)
+	y_max := font_read_i16_be(data, head_span.offset + 42)
+	index_to_loc_format := font_read_i16_be(data, head_span.offset + 50)
+	if index_to_loc_format != 0 && index_to_loc_format != 1 {
+		return Font_Face{}, .Unsupported_Format
+	}
+
+	// Validate hhea (minimum 36 bytes).
+	if hhea_span.length < 36 do return Font_Face{}, .Invalid_Table
+	ascent := font_read_i16_be(data, hhea_span.offset + 4)
+	descent := font_read_i16_be(data, hhea_span.offset + 6)
+	line_gap := font_read_i16_be(data, hhea_span.offset + 8)
+	number_of_h_metrics := font_read_u16_be(data, hhea_span.offset + 34)
+	if number_of_h_metrics == 0 do return Font_Face{}, .Invalid_Table
+
+	// Validate maxp (minimum 6 bytes).
+	if maxp_span.length < 6 do return Font_Face{}, .Invalid_Table
+	glyph_count := font_read_u16_be(data, maxp_span.offset + 4)
+	if glyph_count == 0 do return Font_Face{}, .Invalid_Table
+
+	// Validate hmtx length.
+	if int(number_of_h_metrics) > int(glyph_count) do return Font_Face{}, .Invalid_Table
+	min_hmtx_bytes := int(number_of_h_metrics) * 4 + (int(glyph_count) - int(number_of_h_metrics)) * 2
+	if hmtx_span.length < min_hmtx_bytes do return Font_Face{}, .Invalid_Table
+
+	// Validate loca length.
+	loca_entry_size := 2 if index_to_loc_format == 0 else 4
+	if loca_span.length < (int(glyph_count) + 1) * loca_entry_size {
+		return Font_Face{}, .Invalid_Table
+	}
+
+	// Parse cmap directory to select best format 12 (full Unicode) and format 4 (BMP) subtables.
+	if cmap_span.length < 4 do return Font_Face{}, .Invalid_Table
+	cmap_record_count := int(font_read_u16_be(data, cmap_span.offset + 2))
+	if 4 + cmap_record_count * 8 > cmap_span.length do return Font_Face{}, .Invalid_Table
+
+	format4_offset := 0
+	format4_priority := 0
+	format12_offset := 0
+	format12_priority := 0
+
+	for index in 0 ..< cmap_record_count {
+		entry_offset := cmap_span.offset + 4 + index * 8
+		platform_id := font_read_u16_be(data, entry_offset)
+		encoding_id := font_read_u16_be(data, entry_offset + 2)
+		relative_offset := u64(font_read_u32_be(data, entry_offset + 4))
+		if relative_offset + 2 > u64(cmap_span.length) do continue
+
+		subtable_offset := cmap_span.offset + int(relative_offset)
+		subtable_format := font_read_u16_be(data, subtable_offset)
+
+		if subtable_format == 4 {
+			if relative_offset + 14 > u64(cmap_span.length) do continue
+			priority := 1
+			if platform_id == 3 && encoding_id == 1 {
+				priority = 3 // Windows Unicode BMP
+			} else if platform_id == 0 {
+				priority = 2 // Unicode platform
+			}
+			if priority > format4_priority {
+				format4_priority = priority
+				format4_offset = subtable_offset
+			}
+		} else if subtable_format == 12 {
+			if relative_offset + 16 > u64(cmap_span.length) do continue
+			priority := 1
+			if platform_id == 3 && encoding_id == 10 {
+				priority = 3 // Windows Unicode full repertoire
+			} else if platform_id == 0 && (encoding_id == 4 || encoding_id == 6) {
+				priority = 2
+			}
+			if priority > format12_priority {
+				format12_priority = priority
+				format12_offset = subtable_offset
+			}
+		}
+	}
+
+	if format4_offset == 0 && format12_offset == 0 {
+		return Font_Face{}, .Unsupported_Format
+	}
+
+	return Font_Face{
+		data                 = data,
+		units_per_em         = units_per_em,
+		ascent               = ascent,
+		descent              = descent,
+		line_gap             = line_gap,
+		x_min                = x_min,
+		y_min                = y_min,
+		x_max                = x_max,
+		y_max                = y_max,
+		glyph_count          = glyph_count,
+		number_of_h_metrics  = number_of_h_metrics,
+		index_to_loc_format  = index_to_loc_format,
+		hmtx_table           = hmtx_span,
+		loca_table           = loca_span,
+		glyf_table           = glyf_span,
+		cmap_format4_offset  = format4_offset,
+		cmap_format12_offset = format12_offset,
+	}, .None
+}
+
+// ============================================================================
+// Metrics and Character-to-Glyph Mapping (cmap)
+// ============================================================================
+
+// Returns the design-unit-to-pixel scale factor for rendering at pixel_height
+// (measured from ascent to descent, falling back to units_per_em if needed).
+font_scale_for_pixel_height :: proc "contextless" (face: ^Font_Face, pixel_height: f32) -> f32 {
+	if face == nil || pixel_height <= 0.0 do return 0.0
+	span := i32(face.ascent) - i32(face.descent)
+	if span > 0 {
+		return pixel_height / f32(span)
+	}
+	if face.units_per_em == 0 do return 0.0
+	return pixel_height / f32(face.units_per_em)
+}
+
+// Returns unscaled font-wide vertical and bounding metrics in font design units.
+font_metrics :: proc "contextless" (face: ^Font_Face) -> Font_Metrics {
+	if face == nil do return Font_Metrics{}
+	return Font_Metrics{
+		units_per_em = face.units_per_em,
+		ascent       = face.ascent,
+		descent      = face.descent,
+		line_gap     = face.line_gap,
+		line_height  = i32(face.ascent) - i32(face.descent) + i32(face.line_gap),
+		x_min        = face.x_min,
+		y_min        = face.y_min,
+		x_max        = face.x_max,
+		y_max        = face.y_max,
+	}
+}
+
+@(private)
+cmap_lookup_format12 :: proc "contextless" (data: []u8, subtable_offset: int, code_point: u32) -> (glyph_id: u16, found: bool) {
+	if subtable_offset <= 0 || subtable_offset + 16 > len(data) do return 0, false
+	group_count := u64(font_read_u32_be(data, subtable_offset + 12))
+	groups_offset := subtable_offset + 16
+	if group_count > u64((len(data) - groups_offset) / 12) do return 0, false
+
+	low := 0
+	high := int(group_count) - 1
+	for low <= high {
+		mid := low + ((high - low) >> 1)
+		entry := groups_offset + mid * 12
+		start_code := font_read_u32_be(data, entry)
+		end_code := font_read_u32_be(data, entry + 4)
+		if code_point < start_code {
+			high = mid - 1
+		} else if code_point > end_code {
+			low = mid + 1
+		} else {
+			start_glyph := font_read_u32_be(data, entry + 8)
+			mapped := start_glyph + (code_point - start_code)
+			if mapped > 0xFFFF do return 0, false
+			return u16(mapped), true
+		}
+	}
+	return 0, false
+}
+
+@(private)
+cmap_lookup_format4 :: proc "contextless" (data: []u8, subtable_offset: int, code_point: u32) -> (glyph_id: u16, found: bool) {
+	if code_point > 0xFFFF do return 0, false
+	if subtable_offset <= 0 || subtable_offset + 14 > len(data) do return 0, false
+
+	subtable_length := int(font_read_u16_be(data, subtable_offset + 2))
+	if subtable_length < 14 || subtable_offset + subtable_length > len(data) do return 0, false
+
+	seg_count_x2 := int(font_read_u16_be(data, subtable_offset + 6))
+	if seg_count_x2 == 0 || (seg_count_x2 & 1) != 0 do return 0, false
+	seg_count := seg_count_x2 / 2
+
+	end_code_offset := subtable_offset + 14
+	start_code_offset := end_code_offset + seg_count_x2 + 2 // skip reservedPad
+	id_delta_offset := start_code_offset + seg_count_x2
+	id_range_offset_base := id_delta_offset + seg_count_x2
+	if id_range_offset_base + seg_count_x2 > subtable_offset + subtable_length do return 0, false
+
+	target := u16(code_point)
+	for segment in 0 ..< seg_count {
+		end_code := font_read_u16_be(data, end_code_offset + segment * 2)
+		if target > end_code do continue
+		start_code := font_read_u16_be(data, start_code_offset + segment * 2)
+		if target < start_code do return 0, false
+
+		id_delta := font_read_i16_be(data, id_delta_offset + segment * 2)
+		range_field_offset := id_range_offset_base + segment * 2
+		id_range_offset := int(font_read_u16_be(data, range_field_offset))
+		if id_range_offset == 0 {
+			mapped := u16(i32(target) + i32(id_delta))
+			return mapped, true
+		}
+
+		glyph_offset := range_field_offset + id_range_offset + int(target - start_code) * 2
+		if glyph_offset < subtable_offset || glyph_offset + 2 > subtable_offset + subtable_length {
+			return 0, false
+		}
+		raw_glyph := font_read_u16_be(data, glyph_offset)
+		if raw_glyph == 0 do return 0, false
+		mapped := u16(i32(raw_glyph) + i32(id_delta))
+		return mapped, true
+	}
+	return 0, false
+}
+
+// Maps a Unicode scalar value to its glyph identifier using cmap format 12 when
+// present, then cmap format 4 for BMP code points. Returns 0 (.notdef) if unmapped.
+glyph_index :: proc "contextless" (face: ^Font_Face, code_point: u32) -> u16 {
+	if face == nil do return 0
+	if face.cmap_format12_offset > 0 {
+		if gid, ok := cmap_lookup_format12(face.data, face.cmap_format12_offset, code_point); ok {
+			if gid < face.glyph_count do return gid
+			return 0
+		}
+	}
+	if face.cmap_format4_offset > 0 {
+		if gid, ok := cmap_lookup_format4(face.data, face.cmap_format4_offset, code_point); ok {
+			if gid < face.glyph_count do return gid
+			return 0
+		}
+	}
+	return 0
+}
+
+@(private)
+font_glyph_data_span :: proc "contextless" (face: ^Font_Face, glyph_id: u16) -> (span: Table_Span, has_outline: bool, ok: bool) {
+	if face == nil || glyph_id >= face.glyph_count do return Table_Span{}, false, false
+	start_relative := u64(0)
+	end_relative := u64(0)
+	if face.index_to_loc_format == 0 {
+		entry := face.loca_table.offset + int(glyph_id) * 2
+		start_relative = u64(font_read_u16_be(face.data, entry)) * 2
+		end_relative = u64(font_read_u16_be(face.data, entry + 2)) * 2
+	} else {
+		entry := face.loca_table.offset + int(glyph_id) * 4
+		start_relative = u64(font_read_u32_be(face.data, entry))
+		end_relative = u64(font_read_u32_be(face.data, entry + 4))
+	}
+
+	if end_relative < start_relative || end_relative > u64(face.glyf_table.length) {
+		return Table_Span{}, false, false
+	}
+	if start_relative == end_relative {
+		return Table_Span{}, false, true
+	}
+	length := int(end_relative - start_relative)
+	if length < 10 do return Table_Span{}, false, false
+	return Table_Span{offset = face.glyf_table.offset + int(start_relative), length = length}, true, true
+}
+
+// Returns unscaled horizontal metrics and bounding box for glyph_id.
+glyph_metrics :: proc "contextless" (face: ^Font_Face, glyph_id: u16) -> (metrics: Glyph_Metrics, error: Font_Error) {
+	if face == nil do return Glyph_Metrics{}, .Invalid_Argument
+	if glyph_id >= face.glyph_count do return Glyph_Metrics{}, .Invalid_Glyph
+
+	advance_width := u16(0)
+	left_side_bearing := i16(0)
+	if glyph_id < face.number_of_h_metrics {
+		entry := face.hmtx_table.offset + int(glyph_id) * 4
+		advance_width = font_read_u16_be(face.data, entry)
+		left_side_bearing = font_read_i16_be(face.data, entry + 2)
+	} else {
+		last_metric := face.hmtx_table.offset + (int(face.number_of_h_metrics) - 1) * 4
+		advance_width = font_read_u16_be(face.data, last_metric)
+		lsb_entry := face.hmtx_table.offset + int(face.number_of_h_metrics) * 4 + (int(glyph_id) - int(face.number_of_h_metrics)) * 2
+		left_side_bearing = font_read_i16_be(face.data, lsb_entry)
+	}
+
+	span, has_outline, loca_ok := font_glyph_data_span(face, glyph_id)
+	if !loca_ok do return Glyph_Metrics{}, .Invalid_Glyph
+
+	result := Glyph_Metrics{
+		advance_width     = advance_width,
+		left_side_bearing = left_side_bearing,
+		has_outline       = has_outline,
+	}
+	if has_outline {
+		result.x_min = font_read_i16_be(face.data, span.offset + 2)
+		result.y_min = font_read_i16_be(face.data, span.offset + 4)
+		result.x_max = font_read_i16_be(face.data, span.offset + 6)
+		result.y_max = font_read_i16_be(face.data, span.offset + 8)
+	}
+	return result, .None
+}
+
+// Measures UTF-8 text at pixel_height by summing per-glyph horizontal advances.
+measure_text :: proc "contextless" (face: ^Font_Face, text: string, pixel_height: f32) -> Text_Metrics {
+	if face == nil || pixel_height <= 0.0 do return Text_Metrics{}
+	scale := font_scale_for_pixel_height(face, pixel_height)
+	font_info := font_metrics(face)
+
+	total_advance := f32(0.0)
+	count := 0
+	iterator := utf8.iterator_make(text)
+	for {
+		code_point, _, ok := utf8.iterator_next(&iterator)
+		if !ok do break
+		gid := glyph_index(face, code_point)
+		gm, gm_error := glyph_metrics(face, gid)
+		if gm_error == .None {
+			total_advance += f32(gm.advance_width) * scale
+		}
+		count += 1
+	}
+
+	return Text_Metrics{
+		advance_width = total_advance,
+		ascent        = f32(font_info.ascent) * scale,
+		descent       = f32(font_info.descent) * scale,
+		line_height   = f32(font_info.line_height) * scale,
+		glyph_count   = count,
+	}
+}
+
+// ============================================================================
+// Glyph Outline Decoding (Simple + Compound) and Scanline Anti-Aliased Rasterizer
+// ============================================================================
+
+@(private)
+Glyph_Transform :: struct {
+	a:  f32, // m00
+	b:  f32, // m01
+	c:  f32, // m10
+	d:  f32, // m11
+	tx: f32, // x translation in font units
+	ty: f32, // y translation in font units
+}
+
+@(private)
+Raster_Edge :: struct {
+	x0: f32,
+	y0: f32,
+	x1: f32,
+	y1: f32,
+}
+
+@(private)
+Edge_List :: struct {
+	allocator: Allocator,
+	location:  Source_Place,
+	data:      [^]Raster_Edge,
+	count:     int,
+	capacity:  int,
+}
+
+@(private)
+edge_list_push :: proc(list: ^Edge_List, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+	if y0 == y1 do return true
+	if list.count >= list.capacity {
+		new_capacity := list.capacity * 2
+		if new_capacity < 64 do new_capacity = 64
+		allocated_slice, alloc_err := memory.make_slice_non_zeroed(Raster_Edge, new_capacity, list.allocator, list.location)
+		if alloc_err == .Mode_Not_Implemented {
+			allocated_slice, alloc_err = memory.make_slice(Raster_Edge, new_capacity, list.allocator, list.location)
+		}
+		if alloc_err != .None do return false
+		for index in 0 ..< list.count {
+			allocated_slice[index] = list.data[index]
+		}
+		if list.data != nil && list.capacity > 0 {
+			memory.free_slice(list.data[:list.capacity], list.allocator, list.location)
+		}
+		list.data = raw_data(allocated_slice)
+		list.capacity = new_capacity
+	}
+	list.data[list.count] = Raster_Edge{x0 = x0, y0 = y0, x1 = x1, y1 = y1}
+	list.count += 1
+	return true
+}
+
+@(private)
+Quadratic_Segment :: struct {
+	x0, y0: f32,
+	cx, cy: f32,
+	x1, y1: f32,
+	depth:  int,
+}
+
+@(private)
+edge_list_push_quadratic :: proc(
+	list: ^Edge_List,
+	x0: f32, y0: f32,
+	cx: f32, cy: f32,
+	x1: f32, y1: f32,
+) -> bool {
+	// Iterative de Casteljau adaptive subdivision (flatness threshold 0.25 px).
+	stack: [32]Quadratic_Segment
+	stack_count := 1
+	stack[0] = Quadratic_Segment{x0 = x0, y0 = y0, cx = cx, cy = cy, x1 = x1, y1 = y1, depth = 0}
+
+	for stack_count > 0 {
+		stack_count -= 1
+		segment := stack[stack_count]
+		dx := 0.5 * (segment.x0 + segment.x1) - segment.cx
+		dy := 0.5 * (segment.y0 + segment.y1) - segment.cy
+		if dx * dx + dy * dy <= 0.0625 || segment.depth >= 8 || stack_count + 2 > len(stack) {
+			if !edge_list_push(list, segment.x0, segment.y0, segment.x1, segment.y1) do return false
+		} else {
+			m01_x := 0.5 * (segment.x0 + segment.cx)
+			m01_y := 0.5 * (segment.y0 + segment.cy)
+			m12_x := 0.5 * (segment.cx + segment.x1)
+			m12_y := 0.5 * (segment.cy + segment.y1)
+			mid_x := 0.5 * (m01_x + m12_x)
+			mid_y := 0.5 * (m01_y + m12_y)
+			// Push second half first so first half pops next (maintains contour order).
+			stack[stack_count] = Quadratic_Segment{
+				x0 = mid_x, y0 = mid_y, cx = m12_x, cy = m12_y, x1 = segment.x1, y1 = segment.y1, depth = segment.depth + 1,
+			}
+			stack_count += 1
+			stack[stack_count] = Quadratic_Segment{
+				x0 = segment.x0, y0 = segment.y0, cx = m01_x, cy = m01_y, x1 = mid_x, y1 = mid_y, depth = segment.depth + 1,
+			}
+			stack_count += 1
+		}
+	}
+	return true
+}
+
+@(private)
+Glyph_Point :: struct {
+	x:        f32,
+	y:        f32,
+	on_curve: bool,
+}
+
+@(private)
+font_transform_point :: proc "contextless" (
+	transform: Glyph_Transform,
+	font_x:    f32,
+	font_y:    f32,
+	scale:     f32,
+	origin_x:  f32,
+	origin_y:  f32,
+) -> (px: f32, py: f32) {
+	tx := transform.a * font_x + transform.b * font_y + transform.tx
+	ty := transform.c * font_x + transform.d * font_y + transform.ty
+	return tx * scale - origin_x, -ty * scale - origin_y
+}
+
+@(private)
+font_compose_transform :: proc "contextless" (outer: Glyph_Transform, inner: Glyph_Transform) -> Glyph_Transform {
+	return Glyph_Transform{
+		a  = outer.a * inner.a + outer.b * inner.c,
+		b  = outer.a * inner.b + outer.b * inner.d,
+		c  = outer.c * inner.a + outer.d * inner.c,
+		d  = outer.c * inner.b + outer.d * inner.d,
+		tx = outer.a * inner.tx + outer.b * inner.ty + outer.tx,
+		ty = outer.c * inner.tx + outer.d * inner.ty + outer.ty,
+	}
+}
+
+@(private)
+font_decode_glyph_edges :: proc(
+	face:      ^Font_Face,
+	glyph_id:  u16,
+	transform: Glyph_Transform,
+	scale:     f32,
+	origin_x:  f32,
+	origin_y:  f32,
+	edges:     ^Edge_List,
+	depth:     int,
+) -> Font_Error {
+	if depth > MAX_COMPOUND_DEPTH do return .Invalid_Glyph
+	span, has_outline, loca_ok := font_glyph_data_span(face, glyph_id)
+	if !loca_ok do return .Invalid_Glyph
+	if !has_outline do return .None
+
+	data := face.data
+	glyph_end := span.offset + span.length
+	contour_count := font_read_i16_be(data, span.offset)
+
+	if contour_count >= 0 {
+		if contour_count == 0 do return .None
+		num_contours := int(contour_count)
+		end_pts_offset := span.offset + 10
+		if end_pts_offset + num_contours * 2 + 2 > glyph_end do return .Truncated_Input
+
+		point_count := int(font_read_u16_be(data, end_pts_offset + (num_contours - 1) * 2)) + 1
+		if point_count <= 0 || point_count > 65535 do return .Invalid_Glyph
+
+		instruction_length := int(font_read_u16_be(data, end_pts_offset + num_contours * 2))
+		cursor := end_pts_offset + num_contours * 2 + 2 + instruction_length
+		if cursor > glyph_end do return .Truncated_Input
+
+		flags, flags_err := memory.make_slice(u8, point_count, edges.allocator, edges.location)
+		if flags_err != .None do return .Out_Of_Memory
+		defer memory.free_slice(flags, edges.allocator, edges.location)
+		points, points_err := memory.make_slice(Glyph_Point, point_count, edges.allocator, edges.location)
+		if points_err != .None do return .Out_Of_Memory
+		defer memory.free_slice(points, edges.allocator, edges.location)
+
+		// Unpack repeat-encoded point flags.
+		flag_index := 0
+		for flag_index < point_count {
+			if cursor >= glyph_end do return .Truncated_Input
+			flag_byte := data[cursor]
+			cursor += 1
+			flags[flag_index] = flag_byte
+			points[flag_index].on_curve = (flag_byte & 0x01) != 0
+			flag_index += 1
+			if (flag_byte & 0x08) != 0 {
+				if cursor >= glyph_end do return .Truncated_Input
+				repeat_count := int(data[cursor])
+				cursor += 1
+				if flag_index + repeat_count > point_count do return .Invalid_Glyph
+				for _ in 0 ..< repeat_count {
+					flags[flag_index] = flag_byte
+					points[flag_index].on_curve = (flag_byte & 0x01) != 0
+					flag_index += 1
+				}
+			}
+		}
+
+		// Decode delta-encoded X coordinates.
+		running_x := i32(0)
+		for index in 0 ..< point_count {
+			flag := flags[index]
+			if (flag & 0x02) != 0 {
+				if cursor >= glyph_end do return .Truncated_Input
+				delta := i32(data[cursor])
+				cursor += 1
+				if (flag & 0x10) != 0 {
+					running_x += delta
+				} else {
+					running_x -= delta
+				}
+			} else if (flag & 0x10) == 0 {
+				if cursor + 2 > glyph_end do return .Truncated_Input
+				running_x += i32(font_read_i16_be(data, cursor))
+				cursor += 2
+			}
+			points[index].x = f32(running_x)
+		}
+
+		// Decode delta-encoded Y coordinates and project each point into bitmap pixel space.
+		running_y := i32(0)
+		for index in 0 ..< point_count {
+			flag := flags[index]
+			if (flag & 0x04) != 0 {
+				if cursor >= glyph_end do return .Truncated_Input
+				delta := i32(data[cursor])
+				cursor += 1
+				if (flag & 0x20) != 0 {
+					running_y += delta
+				} else {
+					running_y -= delta
+				}
+			} else if (flag & 0x20) == 0 {
+				if cursor + 2 > glyph_end do return .Truncated_Input
+				running_y += i32(font_read_i16_be(data, cursor))
+				cursor += 2
+			}
+			px, py := font_transform_point(transform, points[index].x, f32(running_y), scale, origin_x, origin_y)
+			points[index].x = px
+			points[index].y = py
+		}
+
+		// Convert each closed contour into flattened line segments, synthesizing
+		// TrueType implicit midpoints between consecutive off-curve control points.
+		contour_start := 0
+		for contour_index in 0 ..< num_contours {
+			contour_end := int(font_read_u16_be(data, end_pts_offset + contour_index * 2))
+			if contour_end < contour_start || contour_end >= point_count do return .Invalid_Glyph
+			contour_len := contour_end - contour_start + 1
+			if contour_len >= 2 {
+				first_pt := points[contour_start]
+				last_pt := points[contour_end]
+				start_x := f32(0.0)
+				start_y := f32(0.0)
+				begin_offset := 0
+
+				if first_pt.on_curve {
+					start_x = first_pt.x
+					start_y = first_pt.y
+					begin_offset = 1
+				} else if last_pt.on_curve {
+					start_x = last_pt.x
+					start_y = last_pt.y
+					begin_offset = 0
+				} else {
+					start_x = 0.5 * (last_pt.x + first_pt.x)
+					start_y = 0.5 * (last_pt.y + first_pt.y)
+					begin_offset = 0
+				}
+
+				current_x := start_x
+				current_y := start_y
+				has_control := false
+				control_x := f32(0.0)
+				control_y := f32(0.0)
+
+				for step in begin_offset ..< contour_len {
+					pt := points[contour_start + step]
+					if pt.on_curve {
+						if has_control {
+							if !edge_list_push_quadratic(edges, current_x, current_y, control_x, control_y, pt.x, pt.y) {
+								return .Out_Of_Memory
+							}
+							has_control = false
+						} else {
+							if !edge_list_push(edges, current_x, current_y, pt.x, pt.y) {
+								return .Out_Of_Memory
+							}
+						}
+						current_x = pt.x
+						current_y = pt.y
+					} else {
+						if has_control {
+							mid_x := 0.5 * (control_x + pt.x)
+							mid_y := 0.5 * (control_y + pt.y)
+							if !edge_list_push_quadratic(edges, current_x, current_y, control_x, control_y, mid_x, mid_y) {
+								return .Out_Of_Memory
+							}
+							current_x = mid_x
+							current_y = mid_y
+						}
+						control_x = pt.x
+						control_y = pt.y
+						has_control = true
+					}
+				}
+
+				// Close contour back to (start_x, start_y).
+				if has_control {
+					if !edge_list_push_quadratic(edges, current_x, current_y, control_x, control_y, start_x, start_y) {
+						return .Out_Of_Memory
+					}
+				} else if current_x != start_x || current_y != start_y {
+					if !edge_list_push(edges, current_x, current_y, start_x, start_y) {
+						return .Out_Of_Memory
+					}
+				}
+			}
+			contour_start = contour_end + 1
+		}
+		return .None
+	}
+
+	// Compound glyph (numberOfContours < 0).
+	cursor := span.offset + 10
+	for {
+		if cursor + 4 > glyph_end do return .Truncated_Input
+		comp_flags := font_read_u16_be(data, cursor)
+		component_glyph := font_read_u16_be(data, cursor + 2)
+		cursor += 4
+
+		arg1 := i32(0)
+		arg2 := i32(0)
+		if (comp_flags & 0x0001) != 0 {
+			// ARG_1_AND_2_ARE_WORDS
+			if cursor + 4 > glyph_end do return .Truncated_Input
+			arg1 = i32(font_read_i16_be(data, cursor))
+			arg2 = i32(font_read_i16_be(data, cursor + 2))
+			cursor += 4
+		} else {
+			if cursor + 2 > glyph_end do return .Truncated_Input
+			arg1 = i32(transmute(i8)data[cursor])
+			arg2 = i32(transmute(i8)data[cursor + 1])
+			cursor += 2
+		}
+
+		local := Glyph_Transform{a = 1.0, b = 0.0, c = 0.0, d = 1.0}
+		if (comp_flags & 0x0002) != 0 {
+			// ARGS_ARE_XY_VALUES
+			local.tx = f32(arg1)
+			local.ty = f32(arg2)
+		}
+
+		if (comp_flags & 0x0008) != 0 {
+			// WE_HAVE_A_SCALE (F2Dot14)
+			if cursor + 2 > glyph_end do return .Truncated_Input
+			s := f32(font_read_i16_be(data, cursor)) / 16384.0
+			local.a = s
+			local.d = s
+			cursor += 2
+		} else if (comp_flags & 0x0040) != 0 {
+			// WE_HAVE_AN_X_AND_Y_SCALE
+			if cursor + 4 > glyph_end do return .Truncated_Input
+			local.a = f32(font_read_i16_be(data, cursor)) / 16384.0
+			local.d = f32(font_read_i16_be(data, cursor + 2)) / 16384.0
+			cursor += 4
+		} else if (comp_flags & 0x0080) != 0 {
+			// WE_HAVE_A_TWO_BY_TWO
+			if cursor + 8 > glyph_end do return .Truncated_Input
+			local.a = f32(font_read_i16_be(data, cursor)) / 16384.0
+			local.c = f32(font_read_i16_be(data, cursor + 2)) / 16384.0
+			local.b = f32(font_read_i16_be(data, cursor + 4)) / 16384.0
+			local.d = f32(font_read_i16_be(data, cursor + 6)) / 16384.0
+			cursor += 8
+		}
+
+		combined := font_compose_transform(transform, local)
+		child_error := font_decode_glyph_edges(face, component_glyph, combined, scale, origin_x, origin_y, edges, depth + 1)
+		if child_error != .None do return child_error
+
+		if (comp_flags & 0x0020) == 0 do break // MORE_COMPONENTS
+	}
+	return .None
+}
+
+// Rasterizes glyph_id at pixel_height into an 8-bit anti-aliased alpha bitmap
+// allocated using `allocator` via quadratic Bezier flattening and analytic
+// signed-area scanline coverage accumulation.
+rasterize_glyph :: proc(
+	face:         ^Font_Face,
+	glyph_id:     u16,
+	pixel_height: f32,
+	allocator:    Allocator = context.allocator,
+	location := #caller_location,
+) -> (bitmap: Glyph_Bitmap, error: Font_Error) {
+	if allocator.procedure == nil || face == nil || pixel_height <= 0.0 do return Glyph_Bitmap{}, .Invalid_Argument
+	metrics, metrics_error := glyph_metrics(face, glyph_id)
+	if metrics_error != .None do return Glyph_Bitmap{}, metrics_error
+
+	scale := font_scale_for_pixel_height(face, pixel_height)
+	scaled_advance := f32(metrics.advance_width) * scale
+
+	if !metrics.has_outline {
+		return Glyph_Bitmap{advance_width = scaled_advance}, .None
+	}
+
+	ix0 := font_floor_int(f32(metrics.x_min) * scale)
+	iy0 := font_floor_int(-f32(metrics.y_max) * scale)
+	ix1 := font_ceil_int(f32(metrics.x_max) * scale)
+	iy1 := font_ceil_int(-f32(metrics.y_min) * scale)
+
+	width := ix1 - ix0
+	height := iy1 - iy0
+	if width <= 0 || height <= 0 {
+		return Glyph_Bitmap{advance_width = scaled_advance}, .None
+	}
+	if width > MAX_GLYPH_BITMAP_DIMENSION || height > MAX_GLYPH_BITMAP_DIMENSION {
+		return Glyph_Bitmap{}, .Invalid_Argument
+	}
+
+	pixels, pixels_err := memory.allocate_bytes(width * height, 1, allocator, location)
+	if pixels_err != .None {
+		if pixels_err == .Invalid_Argument do return Glyph_Bitmap{}, .Invalid_Argument
+		return Glyph_Bitmap{}, .Out_Of_Memory
+	}
+	keep_bitmap := false
+	defer if !keep_bitmap do memory.free_slice(pixels, allocator, location)
+
+	edges := Edge_List{allocator = allocator, location = location}
+	defer if edges.data != nil && edges.capacity > 0 do memory.free_slice(edges.data[:edges.capacity], allocator, location)
+
+	identity := Glyph_Transform{a = 1.0, b = 0.0, c = 0.0, d = 1.0}
+	decode_error := font_decode_glyph_edges(face, glyph_id, identity, scale, f32(ix0), f32(iy0), &edges, 0)
+	if decode_error != .None {
+		return Glyph_Bitmap{}, decode_error
+	}
+
+	direct, direct_err := memory.make_slice(f32, width, allocator, location)
+	if direct_err != .None {
+		return Glyph_Bitmap{}, .Out_Of_Memory
+	}
+	defer memory.free_slice(direct, allocator, location)
+
+	carry, carry_err := memory.make_slice(f32, width, allocator, location)
+	if carry_err != .None {
+		return Glyph_Bitmap{}, .Out_Of_Memory
+	}
+	defer memory.free_slice(carry, allocator, location)
+
+	for row in 0 ..< height {
+		for column in 0 ..< width {
+			direct[column] = 0.0
+			carry[column] = 0.0
+		}
+		initial_winding := f32(0.0)
+		row_top := f32(row)
+		row_bottom := f32(row + 1)
+
+		for edge_index in 0 ..< edges.count {
+			edge := edges.data[edge_index]
+			top_x := edge.x0
+			top_y := edge.y0
+			bottom_x := edge.x1
+			bottom_y := edge.y1
+			direction := f32(1.0)
+			if top_y > bottom_y {
+				top_x = edge.x1
+				top_y = edge.y1
+				bottom_x = edge.x0
+				bottom_y = edge.y0
+				direction = -1.0
+			}
+
+			if bottom_y <= row_top || top_y >= row_bottom do continue
+
+			sy0 := top_y
+			if sy0 < row_top do sy0 = row_top
+			sy1 := bottom_y
+			if sy1 > row_bottom do sy1 = row_bottom
+			if sy1 <= sy0 do continue
+
+			inverse_dy := 1.0 / (bottom_y - top_y)
+			sx0 := top_x + (bottom_x - top_x) * ((sy0 - top_y) * inverse_dy)
+			sx1 := top_x + (bottom_x - top_x) * ((sy1 - top_y) * inverse_dy)
+
+			left_x := sx0
+			right_x := sx1
+			if left_x > right_x {
+				left_x = sx1
+				right_x = sx0
+			}
+
+			total_dy := (sy1 - sy0) * direction
+			if left_x == right_x {
+				column := font_floor_int(left_x)
+				if column < 0 {
+					initial_winding += total_dy
+				} else if column < width {
+					area := total_dy * (f32(column + 1) - left_x)
+					direct[column] += area
+					carry[column] += total_dy
+				}
+			} else {
+				col_start := font_floor_int(left_x)
+				col_end := font_floor_int(right_x)
+				if right_x == f32(col_end) && col_end > col_start {
+					col_end -= 1
+				}
+				if col_start == col_end {
+					if col_start < 0 {
+						initial_winding += total_dy
+					} else if col_start < width {
+						x_mid := 0.5 * (left_x + right_x)
+						area := total_dy * (f32(col_start + 1) - x_mid)
+						direct[col_start] += area
+						carry[col_start] += total_dy
+					}
+				} else {
+					dy_per_dx := total_dy / (right_x - left_x)
+					if col_start < 0 {
+						clipped_right := right_x
+						if clipped_right > 0.0 do clipped_right = 0.0
+						initial_winding += (clipped_right - left_x) * dy_per_dx
+					}
+					first_column := col_start
+					if first_column < 0 do first_column = 0
+					last_column := col_end
+					if last_column >= width do last_column = width - 1
+					for column in first_column ..= last_column {
+						cx0 := left_x
+						if cx0 < f32(column) do cx0 = f32(column)
+						cx1 := right_x
+						if cx1 > f32(column + 1) do cx1 = f32(column + 1)
+						if cx1 <= cx0 do continue
+						sub_dy := (cx1 - cx0) * dy_per_dx
+						x_mid := 0.5 * (cx0 + cx1)
+						area := sub_dy * (f32(column + 1) - x_mid)
+						direct[column] += area
+						carry[column] += sub_dy
+					}
+				}
+			}
+		}
+
+		running := initial_winding
+		row_offset := row * width
+		for column in 0 ..< width {
+			coverage := running + direct[column]
+			if coverage < 0.0 do coverage = -coverage
+			if coverage > 1.0 do coverage = 1.0
+			alpha := i32(coverage * 255.0 + 0.5)
+			if alpha > 255 do alpha = 255
+			pixels[row_offset + column] = u8(alpha)
+			running += carry[column]
+		}
+	}
+
+	keep_bitmap = true
+	return Glyph_Bitmap{
+		width         = width,
+		height        = height,
+		offset_x      = ix0,
+		offset_y      = iy0,
+		advance_width = scaled_advance,
+		pixels        = pixels,
+	}, .None
+}

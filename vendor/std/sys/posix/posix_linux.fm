@@ -1,0 +1,1344 @@
+#+build linux
+#module posix
+
+// Linux x86-64 POSIX types, constants, file mode predicates, syscall wrappers,
+// and libc dynamic-linking bindings for hosted Linux desktop and CLI programs.
+// Core descriptor and process operations execute directly through `std:sys/linux`
+// syscalls; dynamic loader, environment, signal, stat, wait, and error number
+// entries bind to libc when linked dynamically.
+//
+// ```formula
+// #module example
+//
+// #import "std:sys/posix"
+//
+// main :: proc() -> int {
+// 	assert(size_of(posix.pollfd) == 8)
+// 	assert(size_of(posix.stat_t) == 144)
+// 	assert(size_of(posix.sigset_t) == 128)
+// 	assert(size_of(posix.siginfo_t) == 128)
+// 	assert(size_of(posix.sigaction_t) == 152)
+// 	assert(size_of(posix.iovec) == 16)
+// 	assert(size_of(posix.cmsghdr) == 16)
+// 	assert(size_of(posix.msghdr) == 56)
+// 	assert(posix.S_ISREG(transmute(posix.mode_t)(posix.S_IFREG | 0o644)))
+// 	assert(posix.S_ISDIR(transmute(posix.mode_t)(posix.S_IFDIR | 0o755)))
+// 	assert(posix.S_ISLNK(transmute(posix.mode_t)(posix.S_IFLNK | 0o777)))
+// 	assert(posix.getpid() > 0)
+// 	return 0
+// }
+// ```
+
+#import "base:target"
+#import "std:sys/linux"
+
+// ============================================================================
+// POSIX Scalar and Aggregate Types (Linux x86-64 ABI)
+// ============================================================================
+
+// POSIX file descriptor handle.
+FD :: i32
+
+// POSIX process identifier.
+pid_t :: i32
+
+// POSIX user identifier.
+uid_t :: u32
+
+// POSIX group identifier.
+gid_t :: u32
+
+// POSIX descriptor count type for `poll` (Linux x86-64 `unsigned long`).
+nfds_t :: u64
+
+// Access permission check flags for `access`.
+Access_Flag :: enum i32 {
+	X_OK = 0, // execute permission
+	W_OK = 1, // write permission
+	R_OK = 2, // read permission
+	F_OK = 3, // file existence check
+}
+
+// Bit set of access permission flags passed to `access`.
+Access_Flags :: bit_set[Access_Flag; i32]
+#assert(size_of(Access_Flags) == 4)
+
+// Alias for `Access_Flags` matching POSIX mode-flag callers.
+Mode_Flags :: Access_Flags
+
+// File existence check flag set for `access`.
+F_OK :: Access_Flags{}
+
+// Wait option bit positions for `waitpid` (Linux x86-64 ABI).
+Wait_Flag :: enum i32 {
+	NOHANG    = 0,        // return immediately if no child has exited (WNOHANG = 1)
+	UNTRACED  = 1,        // also return if a child has stopped (WUNTRACED = 2)
+	STOPPED   = UNTRACED, // alias for UNTRACED (WSTOPPED = 2)
+	EXITED    = 2,        // wait for terminated children (WEXITED = 4)
+	CONTINUED = 3,        // also return if a stopped child has been resumed (WCONTINUED = 8)
+	NOWAIT    = 24,       // leave child in a waitable state (WNOWAIT = 0x01000000)
+	NOTHREAD  = 29,       // do not wait on children of other threads (__WNOTHREAD = 0x20000000)
+	ALL       = 30,       // wait on all children regardless of type (__WALL = 0x40000000)
+	CLONE     = 31,       // wait on clone children only (__WCLONE = 0x80000000)
+}
+
+// Bit set of wait option flags passed to `waitpid`.
+Wait_Flags :: bit_set[Wait_Flag; i32]
+#assert(size_of(Wait_Flags) == 4)
+
+// Process environment array (NUL-terminated array of `KEY=VALUE` C strings).
+environ: [^]cstring
+
+// Indicates the thread is currently executing on the alternate signal stack (`sigaltstack`).
+SS_ONSTACK :: linux.SS_ONSTACK
+// Disables the alternate signal stack (`sigaltstack`).
+SS_DISABLE :: linux.SS_DISABLE
+
+// Alternate signal stack descriptor matching Linux x86-64 stack_t ABI (24 bytes).
+stack_t :: struct {
+	ss_sp:    rawptr,
+	ss_flags: i32,
+	ss_size:  uint,
+}
+#assert(size_of(stack_t) == 24)
+
+// POSIX file permission and special mode bits matching Linux x86-64 ABI.
+Mode_Bit :: linux.Mode_Bit
+
+// POSIX file mode and permission bit set (4 bytes, ABI-compatible with Linux st_mode).
+mode_t :: linux.Mode
+#assert(size_of(mode_t) == 4)
+
+// Positive Linux x86-64 POSIX error numbers returned by `errno` (0..133 plus aliases).
+Errno :: linux.Errno
+#assert(size_of(Errno) == 4)
+
+// Standard POSIX integer call outcome (0 on success, -1 on failure).
+Result :: enum i32 {
+	FAIL = -1,
+	OK   = 0,
+}
+#assert(size_of(Result) == 4)
+
+// Lowercase alias for `Result`.
+result :: Result
+
+// File open option flag bit positions matching the target Linux ABI (`O_*`).
+O_Flag :: linux.Open_Flag
+
+// Bit set of file open flags passed to `open`.
+O_Flags :: linux.Open_Flags
+#assert(size_of(O_Flags) == 4)
+
+// Multi-bit Linux `open` flag combination synchronizing data and metadata (`O_SYNC`).
+O_SYNC    :: linux.OPEN_FLAGS_SYNC
+// Multi-bit Linux `open` flag combination creating an unnamed temporary file (`O_TMPFILE`).
+O_TMPFILE :: linux.OPEN_FLAGS_TMPFILE
+
+// POSIX signed 64-bit file offset.
+off_t :: i64
+
+// POSIX signal numbers matching Linux x86-64 ABI.
+Signal :: linux.Signal
+#assert(size_of(Signal) == 4)
+
+// Signal action flag bit positions matching Linux x86-64 ABI (SA_*).
+SA_Flag :: enum u32 {
+	NOCLDSTOP      = 0,
+	NOCLDWAIT      = 1,
+	SIGINFO        = 2,
+	UNSUPPORTED    = 10,
+	EXPOSE_TAGBITS = 11,
+	RESTORER       = 26,
+	ONSTACK        = 27,
+	STACK          = ONSTACK,
+	RESTART        = 28,
+	INTERRUPT      = 29,
+	NODEFER        = 30,
+	NOMASK         = NODEFER,
+	RESETHAND      = 31,
+	ONESHOT        = RESETHAND,
+}
+
+// Signal action option bit set stored in `sigaction_t.sa_flags` (4 bytes).
+SA_Flags :: bit_set[SA_Flag; u32]
+#assert(size_of(SA_Flags) == 4)
+
+// Opaque handle returned by `dlopen` for dynamic symbol lookup.
+Symbol_Table :: rawptr
+
+// Seconds and nanoseconds timestamp matching Linux struct timespec.
+timespec_t :: struct {
+	tv_sec:  i64,
+	tv_nsec: i64,
+}
+#assert(size_of(timespec_t) == 16)
+
+// Standard POSIX alias for `timespec_t`.
+timespec :: timespec_t
+
+// Broken-down calendar time matching Linux x86-64 glibc `struct tm` (56 bytes).
+tm :: struct {
+	tm_sec:    i32,
+	tm_min:    i32,
+	tm_hour:   i32,
+	tm_mday:   i32,
+	tm_mon:    i32,
+	tm_year:   i32,
+	tm_wday:   i32,
+	tm_yday:   i32,
+	tm_isdst:  i32,
+	_pad0:     i32,
+	tm_gmtoff: i64,
+	tm_zone:   cstring,
+}
+#assert(size_of(tm) == 56)
+#assert(offset_of(tm, tm_gmtoff) == 40)
+#assert(offset_of(tm, tm_zone) == 48)
+
+// Standard POSIX clock identifiers for `clock_gettime` (Linux x86-64 ABI).
+Clock :: linux.Clock_Id
+#assert(size_of(Clock) == 4)
+
+// File descriptor and event bitmasks matching Linux struct pollfd.
+pollfd :: struct {
+	fd:      FD,
+	events:  i16,
+	revents: i16,
+}
+#assert(size_of(pollfd) == 8)
+
+// File metadata layout matching Linux `struct stat` (144 bytes on amd64, 128 bytes on arm64).
+#if target.ARCH == .arm64 {
+	stat_t :: struct {
+		st_dev:     u64,
+		st_ino:     u64,
+		st_mode:    mode_t,
+		st_nlink:   u32,
+		st_uid:     uid_t,
+		st_gid:     gid_t,
+		st_rdev:    u64,
+		_pad1:      u64,
+		st_size:    off_t,
+		st_blksize: i32,
+		_pad2:      i32,
+		st_blocks:  i64,
+		st_atim:    timespec_t,
+		st_mtim:    timespec_t,
+		st_ctim:    timespec_t,
+		_reserved:  [2]u32,
+	}
+	#assert(size_of(stat_t) == 128)
+	#assert(offset_of(stat_t, st_mode) == 16)
+	#assert(offset_of(stat_t, st_nlink) == 20)
+	#assert(offset_of(stat_t, st_uid) == 24)
+	#assert(offset_of(stat_t, st_gid) == 28)
+	#assert(offset_of(stat_t, st_rdev) == 32)
+	#assert(offset_of(stat_t, st_size) == 48)
+	#assert(offset_of(stat_t, st_blksize) == 56)
+	#assert(offset_of(stat_t, st_blocks) == 64)
+	#assert(offset_of(stat_t, st_atim) == 72)
+	#assert(offset_of(stat_t, st_mtim) == 88)
+	#assert(offset_of(stat_t, st_ctim) == 104)
+} else {
+	stat_t :: struct {
+		st_dev:     u64,
+		st_ino:     u64,
+		st_nlink:   u64,
+		st_mode:    mode_t,
+		st_uid:     uid_t,
+		st_gid:     gid_t,
+		_pad0:      u32,
+		st_rdev:    u64,
+		st_size:    off_t,
+		st_blksize: i64,
+		st_blocks:  i64,
+		st_atim:    timespec_t,
+		st_mtim:    timespec_t,
+		st_ctim:    timespec_t,
+		_reserved:  [3]i64,
+	}
+	#assert(size_of(stat_t) == 144)
+	#assert(offset_of(stat_t, st_nlink) == 16)
+	#assert(offset_of(stat_t, st_mode) == 24)
+	#assert(offset_of(stat_t, st_uid) == 28)
+	#assert(offset_of(stat_t, st_gid) == 32)
+	#assert(offset_of(stat_t, st_rdev) == 40)
+	#assert(offset_of(stat_t, st_size) == 48)
+	#assert(offset_of(stat_t, st_blksize) == 56)
+	#assert(offset_of(stat_t, st_blocks) == 64)
+	#assert(offset_of(stat_t, st_atim) == 72)
+	#assert(offset_of(stat_t, st_mtim) == 88)
+	#assert(offset_of(stat_t, st_ctim) == 104)
+}
+
+// Signal mask bitset matching Linux glibc sigset_t (128 bytes).
+sigset_t :: struct {
+	val: [16]u64,
+}
+#assert(size_of(sigset_t) == 128)
+
+// Signal metadata payload matching Linux x86-64 siginfo_t (128 bytes).
+siginfo_t :: struct {
+	si_signo: i32,
+	si_errno: i32,
+	si_code:  i32,
+	_pad0:    i32,
+	si_addr:  rawptr,
+	_fields:  [13]u64,
+}
+#assert(size_of(siginfo_t) == 128)
+#assert(offset_of(siginfo_t, si_addr) == 16)
+
+// Signal action handler callback invoked when `.SIGINFO` is set in `sa_flags`.
+Sigaction_Proc :: #type proc "c" (signum: Signal, info: ^siginfo_t, ucontext: rawptr)
+
+// Handler union matching Linux x86-64 `__sigaction_handler` (8 bytes).
+Sigaction_Handler :: struct #raw_union {
+	sa_handler:   rawptr,
+	sa_sigaction: Sigaction_Proc,
+}
+#assert(size_of(Sigaction_Handler) == 8)
+
+// Signal handler configuration matching Linux x86-64 struct sigaction (152 bytes).
+sigaction_t :: struct {
+	using _:     Sigaction_Handler,
+	sa_mask:     sigset_t,
+	sa_flags:    SA_Flags,
+	sa_restorer: rawptr,
+}
+#assert(size_of(sigaction_t) == 152)
+#assert(offset_of(sigaction_t, sa_mask) == 8)
+#assert(offset_of(sigaction_t, sa_flags) == 136)
+#assert(offset_of(sigaction_t, sa_restorer) == 144)
+
+// Scatter-gather buffer descriptor matching Linux struct iovec (16 bytes).
+iovec :: struct {
+	iov_base: rawptr,
+	iov_len:  uint,
+}
+#assert(size_of(iovec) == 16)
+
+// POSIX socket address family matching Linux x86-64 sa_family_t (2 bytes).
+sa_family_t :: linux.Address_Family
+
+// POSIX socket address length type matching Linux x86-64 socklen_t (4 bytes).
+socklen_t :: u32
+
+// Generic POSIX socket address matching Linux struct sockaddr (16 bytes).
+sockaddr :: struct {
+	sa_family: sa_family_t,
+	sa_data:   [14]u8,
+}
+#assert(size_of(sockaddr) == 16)
+
+// Unix domain socket address matching Linux struct sockaddr_un (110 bytes).
+sockaddr_un :: linux.Sock_Addr_Un
+
+// Socket address family parameter for `socket` (AF_*, Linux x86-64 ABI).
+AF :: enum i32 {
+	UNSPEC     = 0,
+	UNIX       = 1,
+	LOCAL      = UNIX,
+	FILE       = UNIX,
+	INET       = 2,
+	AX25       = 3,
+	IPX        = 4,
+	APPLETALK  = 5,
+	NETROM     = 6,
+	BRIDGE     = 7,
+	ATMPVC     = 8,
+	X25        = 9,
+	INET6      = 10,
+	ROSE       = 11,
+	DECnet     = 12,
+	DECNET     = DECnet,
+	NETBEUI    = 13,
+	SECURITY   = 14,
+	KEY        = 15,
+	NETLINK    = 16,
+	ROUTE      = NETLINK,
+	PACKET     = 17,
+	ASH        = 18,
+	ECONET     = 19,
+	ATMSVC     = 20,
+	RDS        = 21,
+	SNA        = 22,
+	IRDA       = 23,
+	PPPOX      = 24,
+	WANPIPE    = 25,
+	LLC        = 26,
+	IB         = 27,
+	MPLS       = 28,
+	CAN        = 29,
+	TIPC       = 30,
+	BLUETOOTH  = 31,
+	IUCV       = 32,
+	RXRPC      = 33,
+	ISDN       = 34,
+	PHONET     = 35,
+	IEEE802154 = 36,
+	CAIF       = 37,
+	ALG        = 38,
+	NFC        = 39,
+	VSOCK      = 40,
+	KCM        = 41,
+	QIPCRTR    = 42,
+	SMC        = 43,
+	XDP        = 44,
+	MCTP       = 45,
+	MAX        = 46,
+}
+#assert(size_of(AF) == 4)
+
+// Socket communication type parameter for `socket` (SOCK_*, Linux x86-64 ABI).
+Sock :: linux.Socket_Type
+#assert(size_of(Sock) == 4)
+
+// Socket protocol parameter for `socket` (IPPROTO_*, Linux x86-64 ABI).
+Protocol :: linux.Protocol
+#assert(size_of(Protocol) == 4)
+
+// Bit positions for socket message flags passed to `sendmsg` (MSG_*, Linux x86-64 ABI).
+Msg_Flag :: linux.Socket_Msg
+
+// Bit set of message flags passed to `sendmsg`.
+Msg_Flags :: linux.Socket_Msg_Flags
+#assert(size_of(Msg_Flags) == 4)
+
+// Memory protection bit positions for `mmap` (PROT_*, Linux x86-64 ABI).
+Prot_Flag :: linux.Prot_Flag
+
+// Bit set of memory protection flags passed to `mmap`.
+Prot_Flags :: linux.Prot_Flags
+#assert(size_of(Prot_Flags) == 4)
+
+// Memory mapping flag bit positions for `mmap` (MAP_*, Linux x86-64 ABI).
+Map_Flag :: linux.Map_Flag
+
+// Bit set of memory mapping flags passed to `mmap`.
+Map_Flags :: linux.Map_Flags
+#assert(size_of(Map_Flags) == 4)
+
+// Multi-bit Linux `mmap` flag combination matching MAP_SHARED_VALIDATE (0x03).
+MAP_SHARED_VALIDATE :: Map_Flags{.SHARED, .PRIVATE}
+
+// Socket option identifiers for `setsockopt` and `getsockopt` (SO_*, Linux x86-64 ABI).
+Sock_Option :: linux.Sock_Option
+#assert(size_of(Sock_Option) == 4)
+
+// Network byte-order 16-bit IP port number.
+in_port_t :: u16be
+
+// IPv4 address matching Linux struct in_addr (4 bytes).
+in_addr :: struct {
+	s_addr: u32be,
+}
+#assert(size_of(in_addr) == 4)
+
+// IPv4 socket address matching Linux struct sockaddr_in (16 bytes).
+sockaddr_in :: struct {
+	sin_family: sa_family_t,
+	sin_port:   in_port_t,
+	sin_addr:   in_addr,
+	sin_zero:   [8]u8,
+}
+#assert(size_of(sockaddr_in) == 16)
+
+// IPv6 address matching Linux struct in6_addr (16 bytes).
+in6_addr :: struct {
+	s6_addr: [16]u8,
+}
+#assert(size_of(in6_addr) == 16)
+
+// IPv6 socket address matching Linux struct sockaddr_in6 (28 bytes).
+sockaddr_in6 :: struct {
+	sin6_family:   sa_family_t,
+	sin6_port:     in_port_t,
+	sin6_flowinfo: u32,
+	sin6_addr:     in6_addr,
+	sin6_scope_id: u32,
+}
+#assert(size_of(sockaddr_in6) == 28)
+
+// Outcome returned by `inet_pton`.
+Inet_Pton_Result :: enum i32 {
+	FAIL    = -1,
+	INVALID = 0,
+	SUCCESS = 1,
+}
+#assert(size_of(Inet_Pton_Result) == 4)
+
+// Ancillary socket control message header matching Linux struct cmsghdr (16 bytes).
+cmsghdr :: struct {
+	cmsg_len:   uint,
+	cmsg_level: i32,
+	cmsg_type:  i32,
+}
+#assert(size_of(cmsghdr) == 16)
+
+// Socket message header matching Linux x86-64 struct msghdr (56 bytes).
+msghdr :: struct {
+	msg_name:       rawptr,
+	msg_namelen:    u32,
+	msg_iov:        [^]iovec,
+	msg_iovlen:     uint,
+	msg_control:    rawptr,
+	msg_controllen: uint,
+	msg_flags:      i32,
+}
+#assert(size_of(msghdr) == 56)
+#assert(offset_of(msghdr, msg_iov) == 16)
+#assert(offset_of(msghdr, msg_control) == 32)
+#assert(offset_of(msghdr, msg_flags) == 48)
+
+// ============================================================================
+// POSIX Constants (Linux x86-64 ABI)
+// ============================================================================
+
+// Standard input POSIX file descriptor.
+STDIN_FILENO  :: FD(0)
+// Standard output POSIX file descriptor.
+STDOUT_FILENO :: FD(1)
+// Standard error POSIX file descriptor.
+STDERR_FILENO :: FD(2)
+
+// Dynamic loader flag bit positions matching Linux x86-64 glibc ABI (RTLD_*).
+RTLD_Flag_Bits :: enum i32 {
+	LAZY     = 0,  // 0x1
+	NOW      = 1,  // 0x2
+	NOLOAD   = 2,  // 0x4
+	DEEPBIND = 3,  // 0x8
+	GLOBAL   = 8,  // 0x100
+	NODELETE = 12, // 0x1000
+}
+
+// Dynamic loader flags bit set passed to `dlopen` (4 bytes, ABI-compatible with C int).
+RTLD_Flags :: bit_set[RTLD_Flag_Bits; i32]
+#assert(size_of(RTLD_Flags) == 4)
+
+// Resolves symbols lazily on first call (`dlopen`).
+RTLD_LAZY     :: RTLD_Flags{.LAZY}
+// Resolves all undefined symbols before `dlopen` returns.
+RTLD_NOW      :: RTLD_Flags{.NOW}
+// Tests whether a shared object is already loaded without loading it (`dlopen`).
+RTLD_NOLOAD   :: RTLD_Flags{.NOLOAD}
+// Places lookup scope of the loaded library ahead of global scope (`dlopen`).
+RTLD_DEEPBIND :: RTLD_Flags{.DEEPBIND}
+// Keeps loaded library symbols private to the returned handle (`dlopen`).
+RTLD_LOCAL    :: RTLD_Flags{}
+// Makes loaded library symbols available to subsequently loaded libraries (`dlopen`).
+RTLD_GLOBAL   :: RTLD_Flags{.GLOBAL}
+// Prevents unloading the library during `dlclose`.
+RTLD_NODELETE :: RTLD_Flags{.NODELETE}
+
+// Restores the default signal disposition (`signal` and `sigaction_t`).
+SIG_DFL :: uintptr(0)
+// Ignores the signal (`signal` and `sigaction_t`).
+SIG_IGN :: uintptr(1)
+
+// Interrupt from keyboard signal number.
+SIGINT  :: Signal.SIGINT
+// Illegal instruction signal number.
+SIGILL  :: Signal.SIGILL
+// Abort signal number.
+SIGABRT :: Signal.SIGABRT
+// Bus error signal number.
+SIGBUS  :: Signal.SIGBUS
+// Floating-point exception signal number.
+SIGFPE  :: Signal.SIGFPE
+// Invalid memory reference signal number.
+SIGSEGV :: Signal.SIGSEGV
+// Broken pipe signal number.
+SIGPIPE :: Signal.SIGPIPE
+// Termination signal number.
+SIGTERM :: Signal.SIGTERM
+// Child stopped or terminated signal number.
+SIGCHLD :: Signal.SIGCHLD
+
+// Event mask indicating data is ready to read (`poll`).
+POLLIN  :: linux.POLLIN
+// Event mask indicating writing will not block (`poll`).
+POLLOUT :: linux.POLLOUT
+// Event mask indicating an error condition (`poll`).
+POLLERR :: linux.POLLERR
+// Event mask indicating peer hangup (`poll`).
+POLLHUP :: linux.POLLHUP
+
+// Reads file descriptor flags (`fcntl`).
+F_GETFD    :: linux.F_GETFD
+// Writes file descriptor flags (`fcntl`).
+F_SETFD    :: linux.F_SETFD
+// Reads open file status flags (`fcntl`).
+F_GETFL    :: linux.F_GETFL
+// Writes open file status flags (`fcntl`).
+F_SETFL    :: linux.F_SETFL
+// Close-on-exec descriptor flag (`F_GETFD`, `F_SETFD`).
+FD_CLOEXEC :: linux.FD_CLOEXEC
+// Non-blocking file status flag (`F_GETFL`, `F_SETFL`).
+O_NONBLOCK :: linux.O_NONBLOCK
+
+// Bitmask extracting the file type field from `stat_t.st_mode`.
+S_IFMT   :: linux.S_IFMT
+// File type bits identifying a FIFO (named pipe).
+S_IFIFO  :: linux.S_IFIFO
+// File type bits identifying a character special device.
+S_IFCHR  :: linux.S_IFCHR
+// File type bits identifying a directory.
+S_IFDIR  :: linux.S_IFDIR
+// File type bits identifying a block special device.
+S_IFBLK  :: linux.S_IFBLK
+// File type bits identifying a regular file.
+S_IFREG  :: linux.S_IFREG
+// File type bits identifying a symbolic link.
+S_IFLNK  :: linux.S_IFLNK
+// File type bits identifying a socket.
+S_IFSOCK :: linux.S_IFSOCK
+
+// Owner read, write, and execute permission bits for `mode_t`.
+S_IRWXU :: mode_t{.IRUSR, .IWUSR, .IXUSR}
+// Group read, write, and execute permission bits for `mode_t`.
+S_IRWXG :: mode_t{.IRGRP, .IWGRP, .IXGRP}
+// Other read, write, and execute permission bits for `mode_t`.
+S_IRWXO :: mode_t{.IROTH, .IWOTH, .IXOTH}
+
+// Generic socket option level (`setsockopt`, `getsockopt`).
+SOL_SOCKET       :: linux.SOL_SOCKET
+// TCP protocol number and socket option level.
+IPPROTO_TCP      :: linux.IPPROTO_TCP
+// Disables Nagle's algorithm on TCP sockets.
+TCP_NODELAY      :: linux.TCP_NODELAY
+// Ancillary control message type for passing file descriptors over Unix sockets.
+SCM_RIGHTS       :: i32(1)
+// Unix domain socket address family value matching `sa_family_t`.
+AF_UNIX          :: u16(linux.AF_UNIX)
+// Connection-oriented byte stream socket type.
+SOCK_STREAM      :: linux.SOCK_STREAM
+// Sets close-on-exec on a newly created socket descriptor.
+SOCK_CLOEXEC     :: linux.SOCK_CLOEXEC
+// Sets non-blocking mode on a newly created socket descriptor.
+SOCK_NONBLOCK    :: linux.SOCK_NONBLOCK
+// Suppresses SIGPIPE when writing to a disconnected stream socket.
+MSG_NOSIGNAL     :: linux.MSG_NOSIGNAL
+// Sets close-on-exec on descriptors received via `SCM_RIGHTS`.
+MSG_CMSG_CLOEXEC :: linux.MSG_CMSG_CLOEXEC
+
+// Sentinel pointer returned by `mmap` on failure.
+MAP_FAILED :: rawptr(~uintptr(0))
+
+// ============================================================================
+// File Mode Predicates
+// ============================================================================
+
+// Reports whether mode identifies a FIFO (named pipe).
+S_ISFIFO :: proc "contextless" (mode: mode_t) -> bool {
+	return (transmute(u32)mode & S_IFMT) == S_IFIFO
+}
+
+// Reports whether mode identifies a character special device.
+S_ISCHR :: proc "contextless" (mode: mode_t) -> bool {
+	return (transmute(u32)mode & S_IFMT) == S_IFCHR
+}
+
+// Reports whether mode identifies a directory.
+S_ISDIR :: proc "contextless" (mode: mode_t) -> bool {
+	return (transmute(u32)mode & S_IFMT) == S_IFDIR
+}
+
+// Reports whether mode identifies a block special device.
+S_ISBLK :: proc "contextless" (mode: mode_t) -> bool {
+	return (transmute(u32)mode & S_IFMT) == S_IFBLK
+}
+
+// Reports whether mode identifies a regular file.
+S_ISREG :: proc "contextless" (mode: mode_t) -> bool {
+	return (transmute(u32)mode & S_IFMT) == S_IFREG
+}
+
+// Reports whether mode identifies a symbolic link.
+S_ISLNK :: proc "contextless" (mode: mode_t) -> bool {
+	return (transmute(u32)mode & S_IFMT) == S_IFLNK
+}
+
+// Reports whether mode identifies a socket.
+S_ISSOCK :: proc "contextless" (mode: mode_t) -> bool {
+	return (transmute(u32)mode & S_IFMT) == S_IFSOCK
+}
+
+// ============================================================================
+// Syscall-Backed Descriptor and Process Procedures
+// ============================================================================
+
+@(private)
+USE_LIBC_POSIX :: #config(THREADS_PTHREAD, false)
+
+@(private)
+set_syscall_errno :: proc "contextless" (status: i64) {
+	#if USE_LIBC_POSIX {
+		if status < 0 && status >= -4095 {
+			if loc := __errno_location(); loc != nil {
+				loc^ = i32(-status)
+			}
+		}
+	} else {
+		_ = status
+	}
+}
+
+// Opens pathname with flags and optional permission mode, returning a descriptor or -1 on error.
+open :: proc "contextless" (pathname: cstring, flags: O_Flags, mode: mode_t = {}) -> FD {
+	if pathname == nil do return -1
+	status := linux.file_open(([^]u8)(pathname), transmute(i32)flags, transmute(u32)mode)
+	if status < 0 {
+		set_syscall_errno(status)
+		return -1
+	}
+	return FD(status)
+}
+
+// Closes file descriptor fd, returning a `Result` indicating success or failure.
+close :: proc "contextless" (fd: FD) -> Result {
+	status := linux.file_close(fd)
+	if status < 0 {
+		set_syscall_errno(status)
+		return .FAIL
+	}
+	return .OK
+}
+
+// Flushes buffered file data and metadata for fd to storage, returning a `Result`.
+fsync :: proc "contextless" (fd: FD) -> Result {
+	status := linux.file_sync(fd)
+	if status < 0 {
+		set_syscall_errno(status)
+		return .FAIL
+	}
+	return .OK
+}
+
+// Truncates or extends open file descriptor fd to length bytes, returning a `Result`.
+ftruncate :: proc "contextless" (fd: FD, length: off_t) -> Result {
+	status := linux.file_truncate(fd, length)
+	if status < 0 {
+		set_syscall_errno(status)
+		return .FAIL
+	}
+	return .OK
+}
+
+// Maps length bytes starting at offset of descriptor fd with protection prot and flags.
+// Returns the mapped address or `MAP_FAILED` on error.
+mmap :: proc "contextless" (addr: rawptr, length: uint, prot: Prot_Flags, flags: Map_Flags, fd: FD, offset: off_t) -> rawptr {
+	if length == 0 do return MAP_FAILED
+	status := linux.memory_map_raw(addr, length, transmute(i32)prot, transmute(i32)flags, fd, offset)
+	if status < 0 && status >= -4095 {
+		set_syscall_errno(status)
+		return MAP_FAILED
+	}
+	return rawptr(uintptr(status))
+}
+
+// Unmaps length bytes previously mapped at addr, returning a `Result`.
+munmap :: proc "contextless" (addr: rawptr, length: uint) -> Result {
+	if addr == nil || length == 0 do return .FAIL
+	status := linux.memory_unmap_raw(addr, length)
+	if status < 0 {
+		set_syscall_errno(status)
+		return .FAIL
+	}
+	return .OK
+}
+
+// Reads up to count bytes from fd into buf, returning bytes read or -1 on error.
+read :: proc "contextless" (fd: FD, buf: rawptr, count: $N) -> int {
+	n := i64(count)
+	if n <= 0 do return 0
+	status := linux.read_bytes(fd, ([^]u8)(buf)[:int(n)])
+	if status < 0 {
+		set_syscall_errno(status)
+		return -1
+	}
+	return int(status)
+}
+
+// Writes up to count bytes from buf to fd, returning bytes written or -1 on error.
+write :: proc "contextless" (fd: FD, buf: rawptr, count: $N) -> int {
+	n := i64(count)
+	if n <= 0 do return 0
+	status := linux.write_bytes(fd, ([^]u8)(buf)[:int(n)])
+	if status < 0 {
+		set_syscall_errno(status)
+		return -1
+	}
+	return int(status)
+}
+
+// Reads the target of symbolic link path into buf (up to bufsiz bytes), returning bytes read or -1 on error.
+readlink :: proc "contextless" (path: cstring, buf: [^]u8, bufsiz: int) -> int {
+	if path == nil || buf == nil || bufsiz <= 0 do return -1
+	status := linux.file_readlink(([^]u8)(path), buf[:bufsiz])
+	if status < 0 {
+		set_syscall_errno(status)
+		return -1
+	}
+	return int(status)
+}
+
+// Reads up to count bytes from fd into buf at file offset without modifying the file offset.
+// Returns bytes read or -1 on error.
+pread :: proc "contextless" (fd: FD, buf: rawptr, count: uint, offset: off_t) -> int {
+	if count == 0 do return 0
+	if buf == nil do return -1
+	status := linux.read_bytes_at(fd, ([^]u8)(buf)[:int(count)], offset)
+	if status < 0 {
+		set_syscall_errno(status)
+		return -1
+	}
+	return int(status)
+}
+
+// Queries file metadata for path into buf, following symbolic links.
+stat :: proc "contextless" (path: cstring, buf: ^stat_t) -> Result {
+	if path == nil || buf == nil do return .FAIL
+	err := linux.stat(path, (^linux.Stat)(buf))
+	if err != .NONE {
+		set_syscall_errno(-i64(i32(err)))
+		return .FAIL
+	}
+	return .OK
+}
+
+// Queries file metadata for path into buf without following a final symbolic link.
+lstat :: proc "contextless" (path: cstring, buf: ^stat_t) -> Result {
+	if path == nil || buf == nil do return .FAIL
+	err := linux.lstat(path, (^linux.Stat)(buf))
+	if err != .NONE {
+		set_syscall_errno(-i64(i32(err)))
+		return .FAIL
+	}
+	return .OK
+}
+
+// Queries file metadata for open descriptor fd into buf.
+fstat :: proc "contextless" (fd: FD, buf: ^stat_t) -> Result {
+	if buf == nil do return .FAIL
+	status := linux.file_status_fd(fd, (^linux.File_Status)(buf))
+	if status < 0 {
+		set_syscall_errno(status)
+		return .FAIL
+	}
+	return .OK
+}
+
+// Removes directory entry path, returning a `Result`.
+unlink :: proc "contextless" (path: cstring) -> Result {
+	if path == nil do return .FAIL
+	err := linux.unlink(path)
+	if err != .NONE {
+		set_syscall_errno(-i64(i32(err)))
+		return .FAIL
+	}
+	return .OK
+}
+
+// Changes file mode bits of path to mode, returning a `Result`.
+chmod :: proc "contextless" (path: cstring, mode: mode_t) -> Result {
+	if path == nil do return .FAIL
+	status := linux.file_mode_set(([^]u8)(path), transmute(u32)mode)
+	if status < 0 {
+		set_syscall_errno(status)
+		return .FAIL
+	}
+	return .OK
+}
+
+// Changes file mode bits of open descriptor fd to mode, returning a `Result`.
+fchmod :: proc "contextless" (fd: FD, mode: mode_t) -> Result {
+	err := linux.fchmod(fd, mode)
+	if err != .NONE {
+		set_syscall_errno(-i64(i32(err)))
+		return .FAIL
+	}
+	return .OK
+}
+
+// Creates directory path with permissions mode, returning a `Result`.
+mkdir :: proc "contextless" (path: cstring, mode: mode_t) -> Result {
+	if path == nil do return .FAIL
+	err := linux.mkdir(path, mode)
+	if err != .NONE {
+		set_syscall_errno(-i64(i32(err)))
+		return .FAIL
+	}
+	return .OK
+}
+
+// Creates a unidirectional pipe, storing read and write descriptors in fds.
+// Returns 0 on success or -1 on error.
+pipe :: proc "contextless" (fds: ^[2]FD) -> i32 {
+	if fds == nil do return -1
+	err := linux.pipe2(fds, {})
+	if err != .NONE {
+		set_syscall_errno(-i64(i32(err)))
+		return -1
+	}
+	return 0
+}
+
+// Waits for readiness events on nfds descriptors in fds for up to timeout_ms milliseconds.
+// Returns the number of ready descriptors, 0 on timeout, or -1 on error.
+poll :: proc "contextless" (fds: [^]pollfd, nfds: nfds_t, timeout_ms: i32) -> i32 {
+	if nfds == 0 do return 0
+	status := linux.poll_wait(([^]linux.Poll_Descriptor)(fds)[:int(nfds)], timeout_ms)
+	if status < 0 {
+		set_syscall_errno(status)
+		return -1
+	}
+	return i32(status)
+}
+
+// Checks the calling process's access permissions for path according to mode (`faccessat`).
+access :: proc "contextless" (path: cstring, mode: Access_Flags) -> Result {
+	if path == nil do return .FAIL
+	raw_mode := i32(0)
+	if .X_OK in mode do raw_mode |= linux.X_OK
+	if .W_OK in mode do raw_mode |= linux.W_OK
+	if .R_OK in mode do raw_mode |= linux.R_OK
+	err := linux.access(path, raw_mode)
+	if err != .NONE {
+		set_syscall_errno(-i64(i32(err)))
+		return .FAIL
+	}
+	return .OK
+}
+
+// Installs or queries the calling thread's alternate signal stack (`sigaltstack`).
+sigaltstack :: proc "contextless" (ss: ^stack_t, old_ss: ^stack_t) -> Result {
+	err := linux.sigaltstack((^linux.Sig_Alt_Stack)(ss), (^linux.Sig_Alt_Stack)(old_ss))
+	if err != .NONE {
+		set_syscall_errno(-i64(i32(err)))
+		return .FAIL
+	}
+	return .OK
+}
+
+// Performs file control command cmd on fd with optional argument arg.
+// Returns the command result on success or -1 on error.
+fcntl :: proc "contextless" (fd: FD, cmd: i32, arg: int = 0) -> i32 {
+	status := linux.descriptor_fcntl(fd, cmd, u64(arg))
+	if status < 0 {
+		set_syscall_errno(status)
+		return -1
+	}
+	return i32(status)
+}
+
+// Returns the process identifier of the calling process.
+getpid :: proc "contextless" () -> pid_t {
+	return pid_t(linux.getpid())
+}
+
+// Returns the real user identifier of the calling process.
+getuid :: proc "contextless" () -> uid_t {
+	return uid_t(linux.getuid())
+}
+
+// Returns the effective user identifier of the calling process.
+geteuid :: proc "contextless" () -> uid_t {
+	return uid_t(linux.geteuid())
+}
+
+// Sends signal sig to process pid, returning 0 on success or -1 on error.
+kill :: proc "contextless" (pid: pid_t, sig: Signal) -> i32 {
+	err := linux.kill(pid, sig)
+	if err != .NONE {
+		set_syscall_errno(-i64(i32(err)))
+		return -1
+	}
+	return 0
+}
+
+// Sends signal sig to the calling process, returning a `Result`.
+raise :: proc "contextless" (sig: Signal) -> Result {
+	return .OK if kill(getpid(), sig) == 0 else .FAIL
+}
+
+// Waits for state changes in child process pid and writes wait status to status (`wait4`).
+// Returns the child PID, 0 when `.NOHANG` is set and no child changed state, or -1 on error.
+waitpid :: proc "contextless" (pid: pid_t, status: ^i32, options: Wait_Flags = {}) -> pid_t {
+	res := linux.process_wait(pid, status, transmute(i32)options)
+	if res < 0 {
+		set_syscall_errno(res)
+		return -1
+	}
+	return pid_t(res)
+}
+
+// Initializes signal set to empty (no signals masked), returning `.OK` or `.FAIL` when set is nil.
+sigemptyset :: proc "contextless" (set: ^sigset_t) -> Result {
+	if set == nil do return .FAIL
+	set^ = {}
+	return .OK
+}
+
+// Duplicates descriptor old_fd onto new_fd, returning new_fd on success or -1 on error.
+dup2 :: proc "contextless" (old_fd: FD, new_fd: FD) -> FD {
+	status := linux.descriptor_duplicate(old_fd, new_fd)
+	if status < 0 {
+		set_syscall_errno(status)
+		return -1
+	}
+	return FD(status)
+}
+
+// Reports whether fd refers to an interactive terminal device.
+isatty :: proc "contextless" (fd: FD) -> bool {
+	termios_buf: linux.Terminal_Modes
+	return linux.descriptor_ioctl(fd, linux.TCGETS, u64(uintptr(&termios_buf))) == 0
+}
+
+// Queries the current time of clock_id into ts, returning a `Result`.
+clock_gettime :: proc "contextless" (clock_id: Clock, ts: ^timespec_t) -> Result {
+	if ts == nil do return .FAIL
+	raw_ts, err := linux.clock_gettime(clock_id)
+	if err != .NONE {
+		set_syscall_errno(-i64(i32(err)))
+		return .FAIL
+	}
+	ts.tv_sec = i64(raw_ts.time_sec)
+	ts.tv_nsec = i64(raw_ts.time_nsec)
+	return .OK
+}
+
+// Creates a socket endpoint for domain, type, and optional protocol, returning a descriptor or -1 on error.
+socket :: proc "contextless" (domain: AF, type: Sock, protocol: Protocol = .DEFAULT) -> FD {
+	status := linux.socket_open(i32(domain), i32(type), i32(protocol))
+	if status < 0 {
+		set_syscall_errno(status)
+		return -1
+	}
+	return FD(status)
+}
+
+// Connects socket descriptor fd to addr of length addrlen, returning a `Result`.
+connect :: proc "contextless" (fd: FD, addr: ^sockaddr, addrlen: socklen_t) -> Result {
+	if addr == nil do return .FAIL
+	status := linux.socket_connect(fd, rawptr(addr), addrlen)
+	if status < 0 {
+		set_syscall_errno(status)
+		return .FAIL
+	}
+	return .OK
+}
+
+// Sends a scatter-gather message with optional ancillary control data on fd, returning bytes sent or -1 on error.
+sendmsg :: proc "contextless" (fd: FD, msg: ^msghdr, flags: Msg_Flags = {}) -> int {
+	if msg == nil do return -1
+	status := linux.socket_send_message(fd, rawptr(msg), transmute(i32)flags)
+	if status < 0 {
+		set_syscall_errno(status)
+		return -1
+	}
+	return int(status)
+}
+
+// Sends up to length bytes from buf on connected socket fd with flags, returning bytes sent or -1 on error.
+send :: proc "contextless" (fd: FD, buf: rawptr, length: uint, flags: Msg_Flags = {}) -> int {
+	if length == 0 do return 0
+	if buf == nil do return -1
+	status := linux.socket_send_to(fd, ([^]u8)(buf)[:length], transmute(i32)flags, nil, 0)
+	if status < 0 {
+		set_syscall_errno(status)
+		return -1
+	}
+	return int(status)
+}
+
+// Receives up to length bytes into buf from connected socket fd with flags, returning bytes received or -1 on error.
+recv :: proc "contextless" (fd: FD, buf: rawptr, length: uint, flags: Msg_Flags = {}) -> int {
+	if length == 0 do return 0
+	if buf == nil do return -1
+	status := linux.socket_receive_from(fd, ([^]u8)(buf)[:length], transmute(i32)flags, nil, nil)
+	if status < 0 {
+		set_syscall_errno(status)
+		return -1
+	}
+	return int(status)
+}
+
+// Sets socket option at level on descriptor fd to value of byte length, returning a `Result`.
+setsockopt :: proc "contextless" (fd: FD, level: i32, option: Sock_Option, value: rawptr, length: socklen_t) -> Result {
+	status := linux.socket_set_option(fd, level, i32(option), value, length)
+	if status < 0 {
+		set_syscall_errno(status)
+		return .FAIL
+	}
+	return .OK
+}
+
+// Queries socket option at level on descriptor fd into value and length, returning a `Result`.
+getsockopt :: proc "contextless" (fd: FD, level: i32, option: Sock_Option, value: rawptr, length: ^socklen_t) -> Result {
+	if length == nil do return .FAIL
+	status := linux.socket_get_option(fd, level, i32(option), value, length)
+	if status < 0 {
+		set_syscall_errno(status)
+		return .FAIL
+	}
+	return .OK
+}
+
+@(private)
+parse_ipv4_bytes :: proc "contextless" (raw: [^]u8, out: ^[4]u8) -> bool {
+	cursor := 0
+	for octet in 0 ..< 4 {
+		if octet > 0 {
+			if raw[cursor] != '.' do return false
+			cursor += 1
+		}
+		if raw[cursor] < '0' || raw[cursor] > '9' do return false
+		if raw[cursor] == '0' && raw[cursor + 1] >= '0' && raw[cursor + 1] <= '9' do return false
+		value := 0
+		digits := 0
+		for raw[cursor] >= '0' && raw[cursor] <= '9' {
+			value = value * 10 + int(raw[cursor] - '0')
+			digits += 1
+			if digits > 3 || value > 255 do return false
+			cursor += 1
+		}
+		out[octet] = u8(value)
+	}
+	return raw[cursor] == 0
+}
+
+@(private)
+hex_nibble :: proc "contextless" (ch: u8) -> int {
+	if ch >= '0' && ch <= '9' do return int(ch - '0')
+	if ch >= 'a' && ch <= 'f' do return int(ch - 'a') + 10
+	if ch >= 'A' && ch <= 'F' do return int(ch - 'A') + 10
+	return -1
+}
+
+@(private)
+parse_ipv6_bytes :: proc "contextless" (raw: [^]u8, out: ^[16]u8) -> bool {
+	groups: [8]u16
+	group_count := 0
+	compress_at := -1
+	cursor := 0
+
+	if raw[cursor] == 0 do return false
+	if raw[cursor] == ':' {
+		if raw[cursor + 1] != ':' do return false
+		compress_at = 0
+		cursor = 2
+		if raw[cursor] == 0 {
+			for index in 0 ..< 16 { out[index] = 0 }
+			return true
+		}
+	}
+
+	for raw[cursor] != 0 {
+		if group_count >= 8 do return false
+		// Check for embedded dotted-quad IPv4 suffix (for example ::ffff:127.0.0.1).
+		v4_probe := cursor
+		has_dot := false
+		for raw[v4_probe] != 0 && raw[v4_probe] != ':' {
+			if raw[v4_probe] == '.' {
+				has_dot = true
+				break
+			}
+			v4_probe += 1
+		}
+		if has_dot {
+			if group_count > 6 do return false
+			v4: [4]u8
+			if !parse_ipv4_bytes(([^]u8)(uintptr(raw) + uintptr(cursor)), &v4) do return false
+			groups[group_count] = (u16(v4[0]) << 8) | u16(v4[1])
+			groups[group_count + 1] = (u16(v4[2]) << 8) | u16(v4[3])
+			group_count += 2
+			break
+		}
+
+		value: u32 = 0
+		digits := 0
+		for {
+			nib := hex_nibble(raw[cursor])
+			if nib < 0 do break
+			value = (value << 4) | u32(nib)
+			digits += 1
+			if digits > 4 do return false
+			cursor += 1
+		}
+		if digits == 0 do return false
+		groups[group_count] = u16(value)
+		group_count += 1
+
+		if raw[cursor] == 0 do break
+		if raw[cursor] != ':' do return false
+		cursor += 1
+		if raw[cursor] == 0 do return false
+		if raw[cursor] == ':' {
+			if compress_at >= 0 do return false
+			compress_at = group_count
+			cursor += 1
+			if raw[cursor] == 0 do break
+		}
+	}
+
+	expanded: [8]u16
+	if compress_at >= 0 {
+		if group_count >= 8 do return false
+		zero_groups := 8 - group_count
+		for index in 0 ..< compress_at {
+			expanded[index] = groups[index]
+		}
+		for index in compress_at ..< group_count {
+			expanded[index + zero_groups] = groups[index]
+		}
+	} else {
+		if group_count != 8 do return false
+		expanded = groups
+	}
+
+	for index in 0 ..< 8 {
+		out[index * 2] = u8(expanded[index] >> 8)
+		out[index * 2 + 1] = u8(expanded[index] & 0xFF)
+	}
+	return true
+}
+
+// Parses text IPv4 or IPv6 address src for address family af into binary storage dst.
+// Returns `.SUCCESS` on valid input, `.INVALID` on malformed text, or `.FAIL` on unsupported family.
+inet_pton :: proc "contextless" (af: AF, src: cstring, dst: rawptr) -> Inet_Pton_Result {
+	if src == nil || dst == nil do return .INVALID
+	raw := ([^]u8)(src)
+	#partial switch af {
+	case .INET:
+		parsed: [4]u8
+		if !parse_ipv4_bytes(raw, &parsed) do return .INVALID
+		target := (^[4]u8)(dst)
+		target^ = parsed
+		return .SUCCESS
+	case .INET6:
+		parsed: [16]u8
+		if !parse_ipv6_bytes(raw, &parsed) do return .INVALID
+		target := (^[16]u8)(dst)
+		target^ = parsed
+		return .SUCCESS
+	}
+	return .FAIL
+}
+
+// Rounds length up to the Linux x86-64 ancillary control message alignment boundary (`size_of(uint)`).
+CMSG_ALIGN :: proc "contextless" (length: uint) -> uint {
+	align := uint(size_of(uint))
+	return (length + align - 1) &~ (align - 1)
+}
+
+// Returns the total byte buffer space required for an ancillary control message with payload length bytes.
+CMSG_SPACE :: proc "contextless" (length: uint) -> uint {
+	return CMSG_ALIGN(size_of(cmsghdr)) + CMSG_ALIGN(length)
+}
+
+// Returns the value to store in `cmsghdr.cmsg_len` for an ancillary control message with payload length bytes.
+CMSG_LEN :: proc "contextless" (length: uint) -> uint {
+	return CMSG_ALIGN(size_of(cmsghdr)) + length
+}
+
+// Returns a multi-pointer to the payload byte buffer immediately following cmsg, or nil when cmsg is nil.
+CMSG_DATA :: proc "contextless" (cmsg: ^cmsghdr) -> [^]u8 {
+	if cmsg == nil do return nil
+	return ([^]u8)(uintptr(cmsg) + uintptr(CMSG_ALIGN(size_of(cmsghdr))))
+}
+
+// Returns a pointer to the first `cmsghdr` inside msg's ancillary buffer, or nil when none fits.
+CMSG_FIRSTHDR :: proc "contextless" (msg: ^msghdr) -> ^cmsghdr {
+	if msg == nil || msg.msg_control == nil || msg.msg_controllen < size_of(cmsghdr) do return nil
+	return (^cmsghdr)(msg.msg_control)
+}
+
+// Returns a pointer to the next `cmsghdr` following cmsg inside msg's ancillary buffer, or nil at the end.
+CMSG_NXTHDR :: proc "contextless" (msg: ^msghdr, cmsg: ^cmsghdr) -> ^cmsghdr {
+	if msg == nil || cmsg == nil || msg.msg_control == nil do return nil
+	if cmsg.cmsg_len < size_of(cmsghdr) do return nil
+	next_addr := uintptr(cmsg) + uintptr(CMSG_ALIGN(cmsg.cmsg_len))
+	end_addr := uintptr(msg.msg_control) + uintptr(msg.msg_controllen)
+	if next_addr + uintptr(size_of(cmsghdr)) > end_addr do return nil
+	return (^cmsghdr)(next_addr)
+}
+
+// ============================================================================
+// Dynamic Libc Bindings
+// ============================================================================
+
+libc :: #foreign "system:c"
+
+@(default_calling_convention = "c")
+#foreign libc {
+	// Loads a shared object by name and flags, returning a handle or nil.
+	dlopen           :: proc(filename: cstring, flags: RTLD_Flags) -> Symbol_Table ---
+	// Resolves symbol inside a shared object handle returned by `dlopen`.
+	dlsym            :: proc(handle: Symbol_Table, symbol: cstring) -> rawptr ---
+	// Decrements the reference count of a handle returned by `dlopen`.
+	dlclose          :: proc(handle: Symbol_Table) -> i32 ---
+	// Returns a human-readable string describing the most recent dynamic loader error, or nil.
+	dlerror          :: proc() -> cstring ---
+	// Looks up an environment variable by NUL-terminated name, returning its value or nil.
+	getenv           :: proc(name: cstring) -> cstring ---
+	// Releases memory previously allocated by libc heap functions.
+	free             :: proc(ptr: rawptr) ---
+	// Installs or queries the signal action for signum.
+	sigaction        :: proc(signum: Signal, act: ^sigaction_t, oldact: ^sigaction_t) -> Result ---
+	// Sets a signal handler disposition for signum, returning the previous handler.
+	signal           :: proc(signum: Signal, handler: rawptr) -> rawptr ---
+	// Renames or moves oldpath to newpath, replacing an existing destination.
+	rename           :: proc(oldpath: cstring, newpath: cstring) -> i32 ---
+	// Resolves canonical absolute path into resolved_path (or allocates when nil), returning resolved path or nil.
+	realpath         :: proc(path: cstring, resolved_path: [^]u8) -> cstring ---
+	// Returns current Unix epoch time in seconds and optionally stores it in tloc.
+	time             :: proc(tloc: ^i64) -> i64 ---
+	// Converts Unix epoch seconds in timer to local broken-down time in result, returning result or nil.
+	localtime_r      :: proc(timer: ^i64, result: ^tm) -> ^tm ---
+	// Returns the address of the calling thread's error number storage.
+	__errno_location :: proc() -> ^i32 ---
+}
+
+#if USE_LIBC_POSIX {
+	@(private)
+	@(default_calling_convention = "c")
+	#foreign libc {
+		@(private)
+		@(link_name = "posix_spawnp")
+		libc_posix_spawnp :: proc(pid: ^pid_t, file: cstring, file_actions: rawptr, attrp: rawptr, argv: [^]cstring, envp: [^]cstring) -> Errno ---
+	}
+
+	// Spawns a child process searching PATH for file, returning `.NONE` (0) on success or a POSIX `Errno`.
+	// Refreshes `posix.environ` from libc's live `environ` symbol so `os.set_env` / `os.unset_env` changes propagate.
+	posix_spawnp :: proc "c" (pid: ^pid_t, file: cstring, file_actions: rawptr, attrp: rawptr, argv: [^]cstring, envp: [^]cstring) -> Errno {
+		effective_envp := envp
+		if effective_envp == nil || effective_envp == environ {
+			if ep := (^[^]cstring)(dlsym(nil, "environ")); ep != nil {
+				environ = ep^
+				effective_envp = ep^
+			}
+		}
+		return libc_posix_spawnp(pid, file, file_actions, attrp, argv, effective_envp)
+	}
+} else {
+	@(default_calling_convention = "c")
+	#foreign libc {
+		// Spawns a child process searching PATH for file, returning `.NONE` (0) on success or a POSIX `Errno`.
+		posix_spawnp :: proc(pid: ^pid_t, file: cstring, file_actions: rawptr, attrp: rawptr, argv: [^]cstring, envp: [^]cstring) -> Errno ---
+	}
+}
+
+// Immediately terminates the calling process group with status via Linux exit_group (async-signal-safe).
+_exit :: proc "contextless" (status: i32) -> ! {
+	linux.exit_group(status)
+}
+
+// Returns the thread-local error number from libc as an `Errno`.
+errno :: proc "contextless" () -> Errno {
+	location := __errno_location()
+	if location == nil do return .NONE
+	return Errno(location^)
+}

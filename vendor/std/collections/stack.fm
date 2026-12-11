@@ -1,0 +1,77 @@
+#module collections
+
+#import "std:memory"
+
+// A list that grows and shrinks at its end: the pending work of a walk, or the state that a walk keeps for each level it
+// holds open. Unlike `Array`, its first items can live in a buffer of its owner, often in the frame of the walk, which
+// it never frees; past them they move to memory of `allocator` (`context.allocator` for a zero value), which the stack
+// frees when it grows again and at `stack_release`. A push that cannot grow returns false and leaves the stack as it
+// was: the owner stops with the error of its phase.
+//
+// ```formula
+// #module example
+//
+// #import "std:collections"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	backing: [4096]u8
+// 	arena := memory.arena_make(backing[:])
+// 	first: [2]int = ---
+// 	stack := collections.stack_make(first[:], memory.arena_allocator(&arena))
+// 	defer collections.stack_release(&stack)
+// 	for value in 1 ..= 5 do assert(collections.stack_push(&stack, value))
+// 	assert(stack.count == 5 && stack.items[stack.count - 1] == 5)
+// 	return 0
+// }
+// ```
+Stack :: struct($Item: typeid) {
+	items:     [^]Item,
+	count:     u32,
+	capacity:  u32,
+	allocator: Allocator,
+	grown:     bool, // `items` is memory of `allocator`, not the buffer of the owner
+}
+
+// The capacity of the first memory that a stack with no buffer takes from its allocator.
+STACK_FIRST_CAPACITY :: u32(16)
+
+// A stack whose first items live in `buffer`, which may be empty, then in memory of `allocator`.
+stack_make :: proc(buffer: []$Item, allocator: Allocator) -> Stack(Item) {
+	return Stack(Item){items = raw_data(buffer), capacity = u32(len(buffer)), allocator = allocator}
+}
+
+// Puts `item` on the top of `stack`. False when the stack cannot grow: it is then as it was.
+stack_push :: proc(stack: ^Stack($Item), item: Item, location := #caller_location) -> bool #no_bounds_check {
+	if stack.count == stack.capacity && !stack_grow(stack, location) do return false
+	stack.items[stack.count] = item
+	stack.count += 1
+	return true
+}
+
+// Doubles the room of `stack`, in memory of its allocator.
+@(cold)
+stack_grow :: proc(stack: ^Stack($Item), location := #caller_location) -> bool {
+	capacity := stack.capacity * 2 if stack.capacity > 0 else STACK_FIRST_CAPACITY
+	if capacity <= stack.capacity do return false
+	if stack.allocator.procedure == nil do stack.allocator = context.allocator
+	raw, error := memory.allocate_bytes_non_zeroed(int(capacity) * size_of(Item), align_of(Item), stack.allocator, location)
+	if error != .None do return false
+	grown := ([^]Item)(raw_data(raw))
+	elements_copy(grown, stack.items, int(stack.count))
+	if stack.grown do memory.free_slice(stack.items[:stack.capacity], stack.allocator, location)
+	stack.items = grown
+	stack.capacity = capacity
+	stack.grown = true
+	return true
+}
+
+// Frees the memory that `stack` took from its allocator, and leaves it empty with no memory, so a read of an item after
+// it faults at once instead of reading freed memory; a push takes new memory. The owner calls it when its walk ends.
+stack_release :: proc(stack: ^Stack($Item), location := #caller_location) {
+	if stack.grown do memory.free_slice(stack.items[:stack.capacity], stack.allocator, location)
+	stack.items = nil
+	stack.count = 0
+	stack.capacity = 0
+	stack.grown = false
+}

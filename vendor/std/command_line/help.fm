@@ -1,0 +1,416 @@
+#module command_line
+
+#import "std:collections"
+#import "std:io"
+#import "std:strings"
+#import "std:term/style"
+#import "std:term/widgets"
+
+// ============================================================================
+// The help
+// ============================================================================
+
+// The spaces after the widest flag of a page, before the column of the help.
+HELP_FLAG_GAP :: 3
+// The spaces after the widest help text of a page, before the column of the defaults.
+HELP_DEFAULT_GAP :: 5
+// The widest list of values of a choice before it wraps, when no help text of the page is wider.
+HELP_VALUES_WIDTH :: 32
+// The separator of the values of a choice in the column of the help.
+VALUE_SEPARATOR :: " · "
+
+@(private)
+Page :: struct {
+	output:       style.Output,
+	capabilities: style.Capabilities,
+	theme:        widgets.Theme,
+	allocator:    Allocator,
+	location:     Source_Place,
+}
+
+@(private)
+put :: proc(page: ^Page, text: string) {
+	style.output_write(&page.output, text)
+}
+
+@(private)
+put_styled :: proc(page: ^Page, text_style: style.Style, text: string) {
+	style.output_span(&page.output, text_style, text, page.capabilities)
+}
+
+@(private)
+put_role :: proc(page: ^Page, role: Role, text: string) {
+	put_styled(page, role_style(role, page.theme), text)
+}
+
+@(private)
+put_spaces :: proc(page: ^Page, count: int) {
+	style.output_spaces(&page.output, count)
+}
+
+// Returns the name of the value of an option in the help: `<path>`, or the values of a choice with no value name.
+@(private)
+placeholder :: proc(option: Option, allocator: Allocator, location: Source_Place) -> string {
+	if option.kind == .Switch do return ""
+	builder := strings.builder_make(0, allocator, location)
+	_ = strings.builder_write_byte(&builder, '<', location)
+	if option.positional {
+		_, _ = strings.builder_write_string(&builder, option.argument.value_name, location)
+	} else if len(option.flag.value_name) > 0 {
+		_, _ = strings.builder_write_string(&builder, option.flag.value_name, location)
+	} else if option.kind == .Choice {
+		for value, index in option.values {
+			if index > 0 do _ = strings.builder_write_byte(&builder, '|', location)
+			_, _ = strings.builder_write_string(&builder, value, location)
+		}
+	} else {
+		_, _ = strings.builder_write_string(&builder, "value", location)
+	}
+	_ = strings.builder_write_byte(&builder, '>', location)
+	return strings.to_string(&builder)
+}
+
+// Reports whether an option takes the shared line of the switches of its group: a switch with no help text.
+@(private)
+joins_switches :: proc "contextless" (option: Option) -> bool {
+	return option.kind == .Switch && len(option.flag.help) == 0
+}
+
+// Reports whether the column of the help lists the values of an option: a choice with a value name.
+@(private)
+lists_values :: proc "contextless" (option: Option) -> bool {
+	return option.kind == .Choice && len(option.flag.value_name) > 0
+}
+
+@(private)
+short_text :: proc(short: u8, storage: ^[2]u8) -> string {
+	storage[0] = '-'
+	storage[1] = short
+	return transmute(string)storage[:]
+}
+
+// Returns the width of the flag of an option in the help: `-o, --out <path>`, or `    --emit <kind>` when the page
+// has short forms.
+@(private)
+signature_width :: proc(option: Option, indent: bool, allocator: Allocator, location: Source_Place) -> int {
+	width := 0
+	if option.flag.short != 0 || indent do width = 4
+	width += style.display_width(option.long)
+	value := placeholder(option, allocator, location)
+	if len(value) > 0 do width += 1 + style.display_width(value)
+	return width
+}
+
+@(private)
+put_signature :: proc(page: ^Page, option: Option, indent: bool) {
+	storage: [2]u8
+	if option.flag.short != 0 {
+		put_role(page, .Flag, short_text(option.flag.short, &storage))
+		put(page, ", ")
+	} else if indent {
+		put_spaces(page, 4)
+	}
+	put_role(page, .Flag, option.long)
+	value := placeholder(option, page.allocator, page.location)
+	if len(value) > 0 {
+		put(page, " ")
+		put_role(page, .Value, value)
+	}
+}
+
+// Splits the values of a choice into lines of at most width columns, at the separators.
+@(private)
+value_lines :: proc(values: []string, width: int, allocator: Allocator, location: Source_Place) -> []string {
+	lines := collections.array_make(string, 2, allocator, location)
+	builder := strings.builder_make(0, allocator, location)
+	for value in values {
+		current := strings.to_string(&builder)
+		if len(current) > 0 && style.display_width(current) + style.display_width(VALUE_SEPARATOR) + style.display_width(value) > width {
+			_ = collections.append(&lines, current, location)
+			builder = strings.builder_make(0, allocator, location)
+		}
+		if strings.builder_len(&builder) > 0 do _, _ = strings.builder_write_string(&builder, VALUE_SEPARATOR, location)
+		_, _ = strings.builder_write_string(&builder, value, location)
+	}
+	if strings.builder_len(&builder) > 0 do _ = collections.append(&lines, strings.to_string(&builder), location)
+	return collections.to_slice(&lines)
+}
+
+// The columns of the flags of one page.
+@(private)
+Columns :: struct {
+	indent:     bool, // some row has a short form: rows with none indent their long flag
+	flag_width: int,
+	help_width: int,
+	defaults:   bool, // some row has a default
+}
+
+@(private)
+listed :: proc "contextless" (option: Option) -> bool {
+	return !option.positional && !option.flag.hidden
+}
+
+@(private)
+columns_of :: proc(options: []Option, allocator: Allocator, location: Source_Place) -> Columns {
+	columns: Columns
+	for option in options {
+		if listed(option) && !joins_switches(option) && option.flag.short != 0 do columns.indent = true
+	}
+	values_width := 0
+	for option in options {
+		if !listed(option) || joins_switches(option) do continue
+		columns.flag_width = max(columns.flag_width, signature_width(option, columns.indent, allocator, location))
+		if lists_values(option) {
+			list_width := 0
+			for value, index in option.values {
+				list_width += style.display_width(value) + (0 if index == 0 else style.display_width(VALUE_SEPARATOR))
+			}
+			values_width = max(values_width, min(list_width, HELP_VALUES_WIDTH))
+		} else {
+			columns.help_width = max(columns.help_width, style.display_width(option.flag.help))
+		}
+		if len(option.default_text) > 0 do columns.defaults = true
+	}
+	columns.help_width = max(columns.help_width, values_width)
+	return columns
+}
+
+// Writes the rows of the options of one group.
+@(private)
+put_rows :: proc(page: ^Page, options: []Option, group: string, all_groups: bool, columns: Columns) {
+	help_column := 2 + columns.flag_width + HELP_FLAG_GAP
+	for option in options {
+		if !listed(option) || joins_switches(option) do continue
+		if !all_groups && option.flag.group != group do continue
+		put(page, "  ")
+		put_signature(page, option, columns.indent)
+		if len(option.flag.help) > 0 || lists_values(option) || len(option.default_text) > 0 {
+			put_spaces(page, columns.flag_width - signature_width(option, columns.indent, page.allocator, page.location) + HELP_FLAG_GAP)
+		}
+		single: [1]string
+		lines: []string
+		if lists_values(option) {
+			lines = value_lines(option.values, columns.help_width, page.allocator, page.location)
+		} else {
+			single[0] = option.flag.help
+			lines = single[:]
+		}
+		for line, line_index in lines {
+			if line_index > 0 {
+				put(page, "\n")
+				put_spaces(page, help_column)
+			}
+			put(page, line)
+			if line_index == len(lines) - 1 && len(option.default_text) > 0 {
+				put_spaces(page, columns.help_width - style.display_width(line) + HELP_DEFAULT_GAP)
+				put_styled(page, page.theme.muted, option.default_text)
+			}
+		}
+		put(page, "\n")
+	}
+	// The switches with no help text share one line.
+	first := true
+	for option in options {
+		if !listed(option) || !joins_switches(option) do continue
+		if !all_groups && option.flag.group != group do continue
+		put(page, "  " if first else "   ")
+		put_signature(page, option, false)
+		first = false
+	}
+	if !first do put(page, "\n")
+}
+
+// Returns the groups of options in the order of their first flag; a flag with no group is in "Flags".
+@(private)
+groups_of :: proc(options: []Option, allocator: Allocator, location: Source_Place) -> []string {
+	groups := collections.array_make(string, 4, allocator, location)
+	for option in options {
+		if !listed(option) do continue
+		group := option.flag.group if len(option.flag.group) > 0 else "Flags"
+		known := false
+		for existing in collections.to_slice(&groups) {
+			if existing == group do known = true
+		}
+		if !known do _ = collections.append(&groups, group, location)
+	}
+	return collections.to_slice(&groups)
+}
+
+// Writes the title line of a page: a name, a dot and a line of text.
+@(private)
+put_title :: proc(page: ^Page, name: string, name_style: style.Style, version: string, summary: string) {
+	put_styled(page, name_style, name)
+	if len(version) > 0 {
+		put(page, " ")
+		put_styled(page, page.theme.muted, version)
+	}
+	put(page, "  ")
+	put_styled(page, page.theme.muted, "·")
+	put(page, "  ")
+	if len(summary) > 0 && summary[0] >= 'A' && summary[0] <= 'Z' {
+		storage := [1]u8{summary[0] - 'A' + 'a'}
+		put(page, transmute(string)storage[:])
+		put(page, summary[1:])
+	} else {
+		put(page, summary)
+	}
+	put(page, "\n\n")
+}
+
+// Writes the help of the program: its title, its commands in their groups, its global flags with their defaults,
+// and the line that sends to the help of a command. The values of globals are the defaults.
+write_program_help :: proc(globals: ^$Globals, $Commands: typeid, program: Program, capabilities: style.Capabilities, theme: widgets.Theme, writer: io.Writer, allocator: Allocator, location := #caller_location) -> io.Error {
+	page := Page{output = style.Output{writer = writer}, capabilities = capabilities, theme = theme, allocator = allocator, location = location}
+	table := collections.array_make(Option, 8, allocator, location)
+	counter := 0
+	entries := collections.array_make(Command_Entry, 16, allocator, location)
+	if !describe(globals, &table, &counter, allocator, location) || !command_entries(Commands, &entries, allocator, location) do return .Out_Of_Memory
+	options := collections.to_slice(&table)
+	commands := collections.to_slice(&entries)
+
+	put_title(&page, program.name, theme.strong, program.version, program.summary)
+	put_styled(&page, theme.strong, "Usage")
+	put(&page, "   ")
+	put(&page, program.name)
+	put(&page, " ")
+	put_role(&page, .Command, "<command>")
+	put(&page, " ")
+	put_role(&page, .Flag, "[flags]")
+	put(&page, " ")
+	put_role(&page, .Value, "[arguments]")
+	put(&page, "\n\n")
+
+	name_width := 0
+	for entry in commands {
+		if !entry.note.hidden do name_width = max(name_width, style.display_width(entry.name))
+	}
+	groups := collections.array_make(string, 4, allocator, location)
+	for entry in commands {
+		if entry.note.hidden do continue
+		known := false
+		for existing in collections.to_slice(&groups) {
+			if existing == entry.note.group do known = true
+		}
+		if !known do _ = collections.append(&groups, entry.note.group, location)
+	}
+	for group in collections.to_slice(&groups) {
+		if len(group) > 0 {
+			put_styled(&page, theme.strong, group)
+			put(&page, "\n")
+		}
+		for entry in commands {
+			if entry.note.hidden || entry.note.group != group do continue
+			put(&page, "  ")
+			put_role(&page, .Command, entry.name)
+			put_spaces(&page, name_width - style.display_width(entry.name) + 2)
+			put(&page, entry.note.summary)
+			put(&page, "\n")
+		}
+	}
+	if len(options) > 0 {
+		put(&page, "\n")
+		put_styled(&page, theme.strong, "Global flags")
+		put(&page, "\n")
+		put_rows(&page, options, "", true, columns_of(options, allocator, location))
+	}
+	put(&page, "\n")
+	put_styled(&page, theme.muted, "Run")
+	put(&page, " ")
+	put(&page, program.name)
+	put(&page, " ")
+	put_role(&page, .Command, "<command>")
+	put(&page, " ")
+	put_role(&page, .Flag, "--help")
+	put(&page, " ")
+	put_styled(&page, theme.muted, "for the flags of a command.")
+	put(&page, "\n")
+	return page.output.error
+}
+
+// Writes the help of the command number `index` of commands: its title, its usage, its arguments, its flags in their
+// groups with their defaults, and its examples. The values of commands are the defaults.
+write_command_help :: proc(commands: ^$Commands, index: int, program: Program, capabilities: style.Capabilities, theme: widgets.Theme, writer: io.Writer, allocator: Allocator, location := #caller_location) -> io.Error {
+	page := Page{output = style.Output{writer = writer}, capabilities = capabilities, theme = theme, allocator = allocator, location = location}
+	table := collections.array_make(Option, 16, allocator, location)
+	entries := collections.array_make(Command_Entry, 16, allocator, location)
+	if !describe_command(commands, index, &table, allocator, location) || !command_entries(Commands, &entries, allocator, location) do return .Out_Of_Memory
+	options := collections.to_slice(&table)
+	entry := collections.to_slice(&entries)[index]
+	name_parts := [2]string{program.name, entry.name}
+	command_line := joined(name_parts[:], " ", allocator, location)
+
+	put_title(&page, command_line, role_style(.Command, theme), "", entry.note.summary)
+	put_styled(&page, theme.strong, "Usage")
+	put(&page, "   ")
+	put(&page, command_line)
+	argument_width := 0
+	for option in options {
+		if !option.positional do continue
+		value := placeholder(option, allocator, location)
+		argument_width = max(argument_width, style.display_width(value))
+		put(&page, " ")
+		if option.kind == .Text_List {
+			parts := [3]string{"[", value, "...]"}
+			put_role(&page, .Value, joined(parts[:], "", allocator, location))
+		} else if option.argument.optional {
+			parts := [3]string{"[", value, "]"}
+			put_role(&page, .Value, joined(parts[:], "", allocator, location))
+		} else {
+			put_role(&page, .Value, value)
+		}
+	}
+	has_flags := false
+	for option in options {
+		if listed(option) do has_flags = true
+	}
+	if has_flags {
+		put(&page, " ")
+		put_role(&page, .Flag, "[flags]")
+	}
+	put(&page, "\n")
+
+	if argument_width > 0 {
+		put(&page, "\n")
+		put_styled(&page, theme.strong, "Arguments")
+		put(&page, "\n")
+		for option in options {
+			if !option.positional do continue
+			value := placeholder(option, allocator, location)
+			put(&page, "  ")
+			put_role(&page, .Value, value)
+			put_spaces(&page, argument_width - style.display_width(value) + HELP_FLAG_GAP)
+			put(&page, option.argument.help)
+			put(&page, "\n")
+		}
+	}
+	if has_flags {
+		put(&page, "\n")
+		columns := columns_of(options, allocator, location)
+		for group in groups_of(options, allocator, location) {
+			put_styled(&page, theme.strong, group)
+			put(&page, "\n")
+			put_rows(&page, options, "" if group == "Flags" else group, false, columns)
+		}
+	}
+	if len(entry.note.examples) > 0 {
+		put(&page, "\n")
+		put_styled(&page, theme.strong, "Examples")
+		put(&page, "\n")
+		examples := entry.note.examples
+		for line in strings.lines_iterator(&examples) {
+			put(&page, "  ")
+			put_styled(&page, theme.muted, "$")
+			words := line
+			for word in strings.split_by_byte_iterator(&words, ' ') {
+				put(&page, " ")
+				if len(word) > 1 && word[0] == '-' {
+					put_role(&page, .Flag, word)
+				} else {
+					put(&page, word)
+				}
+			}
+			put(&page, "\n")
+		}
+	}
+	return page.output.error
+}

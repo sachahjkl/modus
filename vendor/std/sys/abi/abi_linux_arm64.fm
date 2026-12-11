@@ -1,0 +1,11 @@
+#+build linux
+#module abi
+
+// Default Formula calling convention on Linux arm64.
+Formula :: Formula_Aapcs64
+
+// Contextless calling convention on Linux arm64.
+Contextless :: Aapcs64
+
+// Standard C calling convention on Linux arm64.
+C :: Aapcs64

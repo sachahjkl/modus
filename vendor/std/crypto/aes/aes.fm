@@ -1,0 +1,442 @@
+#module aes
+
+// Freestanding NIST FIPS 197 AES-128 block cipher and NIST SP 800-38D
+// AES-128-GCM authenticated encryption with zero heap allocation, zero OS
+// imports, constant-time GHASH and tag verification, and `#secure` secret zeroing.
+//
+// ```formula
+// #module example
+//
+// #import "std:crypto"
+// #import "std:crypto/aes"
+//
+// main :: proc() -> int {
+// 	key: aes.Key_128
+// 	nonce: aes.Nonce
+// 	plaintext := transmute([]u8)string("hello aes-gcm")
+// 	ciphertext: [13]u8
+// 	opened: [13]u8
+//
+// 	tag, seal_err := aes.gcm_seal_128(ciphertext[:], key, nonce, nil, plaintext)
+// 	assert(seal_err == .None)
+// 	open_err := aes.gcm_open_128(opened[:], key, nonce, nil, ciphertext[:], tag)
+// 	assert(open_err == .None && crypto.constant_time_equal(opened[:], plaintext))
+// 	return 0
+// }
+// ```
+
+byte_codec :: #import "std:bytes"
+#import "std:crypto"
+
+// Key size in bytes for AES-128 and AES-128-GCM.
+KEY_128_SIZE :: 16
+
+// Key size in bytes for AES-256 and AES-256-GCM.
+KEY_256_SIZE :: 32
+
+// Block size in bytes for AES.
+BLOCK_SIZE :: 16
+
+// Nonce size in bytes for standard 96-bit AES-GCM.
+GCM_NONCE_SIZE :: 12
+
+// Authentication tag size in bytes for AES-GCM.
+GCM_TAG_SIZE :: 16
+
+// 128-bit (16-byte) symmetric secret key for AES-128.
+Key_128 :: [16]u8
+
+// 256-bit (32-byte) symmetric secret key for AES-256.
+Key_256 :: [32]u8
+
+// 128-bit (16-byte) AES cipher block.
+Block :: [16]u8
+
+// 96-bit (12-byte) AES-GCM nonce.
+Nonce :: [12]u8
+
+// 128-bit (16-byte) AES-GCM authentication tag.
+Tag :: [16]u8
+
+// Closed error enumeration returned by AES-GCM operations.
+Error :: enum u8 {
+	None                  = 0,
+	Output_Too_Small      = 1,
+	Authentication_Failed = 2,
+}
+
+@(private)
+SBOX :: [256]u8{
+	0x63, 0x7C, 0x77, 0x7B, 0xF2, 0x6B, 0x6F, 0xC5, 0x30, 0x01, 0x67, 0x2B, 0xFE, 0xD7, 0xAB, 0x76,
+	0xCA, 0x82, 0xC9, 0x7D, 0xFA, 0x59, 0x47, 0xF0, 0xAD, 0xD4, 0xA2, 0xAF, 0x9C, 0xA4, 0x72, 0xC0,
+	0xB7, 0xFD, 0x93, 0x26, 0x36, 0x3F, 0xF7, 0xCC, 0x34, 0xA5, 0xE5, 0xF1, 0x71, 0xD8, 0x31, 0x15,
+	0x04, 0xC7, 0x23, 0xC3, 0x18, 0x96, 0x05, 0x9A, 0x07, 0x12, 0x80, 0xE2, 0xEB, 0x27, 0xB2, 0x75,
+	0x09, 0x83, 0x2C, 0x1A, 0x1B, 0x6E, 0x5A, 0xA0, 0x52, 0x3B, 0xD6, 0xB3, 0x29, 0xE3, 0x2F, 0x84,
+	0x53, 0xD1, 0x00, 0xED, 0x20, 0xFC, 0xB1, 0x5B, 0x6A, 0xCB, 0xBE, 0x39, 0x4A, 0x4C, 0x58, 0xCF,
+	0xD0, 0xEF, 0xAA, 0xFB, 0x43, 0x4D, 0x33, 0x85, 0x45, 0xF9, 0x02, 0x7F, 0x50, 0x3C, 0x9F, 0xA8,
+	0x51, 0xA3, 0x40, 0x8F, 0x92, 0x9D, 0x38, 0xF5, 0xBC, 0xB6, 0xDA, 0x21, 0x10, 0xFF, 0xF3, 0xD2,
+	0xCD, 0x0C, 0x13, 0xEC, 0x5F, 0x97, 0x44, 0x17, 0xC4, 0xA7, 0x7E, 0x3D, 0x64, 0x5D, 0x19, 0x73,
+	0x60, 0x81, 0x4F, 0xDC, 0x22, 0x2A, 0x90, 0x88, 0x46, 0xEE, 0xB8, 0x14, 0xDE, 0x5E, 0x0B, 0xDB,
+	0xE0, 0x32, 0x3A, 0x0A, 0x49, 0x06, 0x24, 0x5C, 0xC2, 0xD3, 0xAC, 0x62, 0x91, 0x95, 0xE4, 0x79,
+	0xE7, 0xC8, 0x37, 0x6D, 0x8D, 0xD5, 0x4E, 0xA9, 0x6C, 0x56, 0xF4, 0xEA, 0x65, 0x7A, 0xAE, 0x08,
+	0xBA, 0x78, 0x25, 0x2E, 0x1C, 0xA6, 0xB4, 0xC6, 0xE8, 0xDD, 0x74, 0x1F, 0x4B, 0xBD, 0x8B, 0x8A,
+	0x70, 0x3E, 0xB5, 0x66, 0x48, 0x03, 0xF6, 0x0E, 0x61, 0x35, 0x57, 0xB9, 0x86, 0xC1, 0x1D, 0x9E,
+	0xE1, 0xF8, 0x98, 0x11, 0x69, 0xD9, 0x8E, 0x94, 0x9B, 0x1E, 0x87, 0xE9, 0xCE, 0x55, 0x28, 0xDF,
+	0x8C, 0xA1, 0x89, 0x0D, 0xBF, 0xE6, 0x42, 0x68, 0x41, 0x99, 0x2D, 0x0F, 0xB0, 0x54, 0xBB, 0x16,
+}
+
+@(private)
+RCON :: [10]u8{0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36}
+
+// Expanded AES-128 round key schedule (10 rounds = 44 32-bit words).
+Key_Schedule_128 :: struct {
+	round_keys: [44]u32,
+}
+
+// Expanded AES-256 round key schedule (14 rounds = 60 32-bit words).
+Key_Schedule_256 :: struct {
+	round_keys: [60]u32,
+}
+
+@(private)
+sub_word :: proc "contextless" (word: u32) -> u32 {
+	sbox := SBOX
+	return (u32(sbox[(word >> 24) & 0xFF]) << 24) |
+		(u32(sbox[(word >> 16) & 0xFF]) << 16) |
+		(u32(sbox[(word >> 8) & 0xFF]) << 8) |
+		u32(sbox[word & 0xFF])
+}
+
+@(private)
+xtime :: proc "contextless" (value: u8) -> u8 {
+	high_bit := (value >> 7) & 1
+	return (value << 1) ~ (0x1B & (u8(0) - high_bit))
+}
+
+// Expands a 16-byte AES-128 key into a `Key_Schedule_128` per FIPS 197.
+expand_key_128 :: proc "contextless" (key: Key_128) -> Key_Schedule_128 {
+	schedule: Key_Schedule_128
+	for index in 0 ..< 4 {
+		schedule.round_keys[index] = byte_codec.unchecked_get_u32_be(key[index * 4:])
+	}
+	rcon := RCON
+	for index in 4 ..< 44 {
+		temp := schedule.round_keys[index - 1]
+		if (index & 3) == 0 {
+			rotated := (temp << 8) | (temp >> 24)
+			temp = sub_word(rotated) ~ (u32(rcon[(index >> 2) - 1]) << 24)
+		}
+		schedule.round_keys[index] = schedule.round_keys[index - 4] ~ temp
+	}
+	return schedule
+}
+
+// Expands a 32-byte AES-256 key into a `Key_Schedule_256` per FIPS 197.
+expand_key_256 :: proc "contextless" (key: Key_256) -> Key_Schedule_256 {
+	schedule: Key_Schedule_256
+	for index in 0 ..< 8 {
+		schedule.round_keys[index] = byte_codec.unchecked_get_u32_be(key[index * 4:])
+	}
+	rcon := RCON
+	for index in 8 ..< 60 {
+		temp := schedule.round_keys[index - 1]
+		if (index & 7) == 0 {
+			rotated := (temp << 8) | (temp >> 24)
+			temp = sub_word(rotated) ~ (u32(rcon[(index >> 3) - 1]) << 24)
+		} else if (index & 7) == 4 {
+			temp = sub_word(temp)
+		}
+		schedule.round_keys[index] = schedule.round_keys[index - 8] ~ temp
+	}
+	return schedule
+}
+
+@(private)
+add_round_key_words :: proc "contextless" (state: ^Block, round_keys: []u32, round: int) {
+	base := round * 4
+	for col in 0 ..< 4 {
+		word := round_keys[base + col]
+		offset := col * 4
+		state[offset] ~= u8((word >> 24) & 0xFF)
+		state[offset + 1] ~= u8((word >> 16) & 0xFF)
+		state[offset + 2] ~= u8((word >> 8) & 0xFF)
+		state[offset + 3] ~= u8(word & 0xFF)
+	}
+}
+
+@(private)
+encrypt_block_rounds :: proc "contextless" (round_keys: []u32, rounds: int, block: Block) -> Block {
+	state := block
+	sbox := SBOX
+	add_round_key_words(&state, round_keys, 0)
+
+	for round in 1 ..= rounds {
+		// SubBytes
+		for index in 0 ..< 16 {
+			state[index] = sbox[state[index]]
+		}
+
+		// ShiftRows
+		t1 := state[1]
+		state[1] = state[5]; state[5] = state[9]; state[9] = state[13]; state[13] = t1
+
+		t2 := state[2]; t6 := state[6]
+		state[2] = state[10]; state[6] = state[14]; state[10] = t2; state[14] = t6
+
+		t15 := state[15]
+		state[15] = state[11]; state[11] = state[7]; state[7] = state[3]; state[3] = t15
+
+		// MixColumns (omitted on final round)
+		if round < rounds {
+			for col in 0 ..< 4 {
+				offset := col * 4
+				s0 := state[offset]
+				s1 := state[offset + 1]
+				s2 := state[offset + 2]
+				s3 := state[offset + 3]
+				xor_all := s0 ~ s1 ~ s2 ~ s3
+				state[offset] = s0 ~ xor_all ~ xtime(s0 ~ s1)
+				state[offset + 1] = s1 ~ xor_all ~ xtime(s1 ~ s2)
+				state[offset + 2] = s2 ~ xor_all ~ xtime(s2 ~ s3)
+				state[offset + 3] = s3 ~ xor_all ~ xtime(s3 ~ s0)
+			}
+		}
+
+		add_round_key_words(&state, round_keys, round)
+	}
+	return state
+}
+
+// Encrypts a single 16-byte block with AES-128 using an expanded `Key_Schedule_128`.
+encrypt_block_128 :: proc "contextless" (schedule: ^Key_Schedule_128, block: Block) -> Block {
+	if schedule == nil do return block
+	return encrypt_block_rounds(schedule.round_keys[:], 10, block)
+}
+
+// Encrypts a single 16-byte block with AES-256 using an expanded `Key_Schedule_256`.
+encrypt_block_256 :: proc "contextless" (schedule: ^Key_Schedule_256, block: Block) -> Block {
+	if schedule == nil do return block
+	return encrypt_block_rounds(schedule.round_keys[:], 14, block)
+}
+
+@(private)
+ghash_mul :: proc "contextless" (x_high: u64, x_low: u64, h_high: u64, h_low: u64) -> (out_high: u64, out_low: u64) {
+	// Constant-time GF(2^128) multiplication per NIST SP 800-38D Section 6.3.
+	z_high: u64 = 0
+	z_low: u64 = 0
+	v_high := h_high
+	v_low := h_low
+
+	for bit_index in 0 ..< 128 {
+		bit: u64
+		if bit_index < 64 {
+			bit = (x_high >> u64(63 - bit_index)) & 1
+		} else {
+			bit = (x_low >> u64(127 - bit_index)) & 1
+		}
+		select_mask := u64(0) - bit
+		z_high ~= v_high & select_mask
+		z_low ~= v_low & select_mask
+
+		lsb_mask := u64(0) - (v_low & 1)
+		v_low = (v_low >> 1) | (v_high << 63)
+		v_high = (v_high >> 1) ~ (0xE100000000000000 & lsb_mask)
+	}
+	return z_high, z_low
+}
+
+@(private)
+ghash_update_blocks :: proc "contextless" (
+	y_high: ^u64,
+	y_low:  ^u64,
+	h_high: u64,
+	h_low:  u64,
+	data:   []u8,
+) {
+	offset := 0
+	for offset + 16 <= len(data) {
+		y_high^ ~= byte_codec.unchecked_get_u64_be(data[offset:])
+		y_low^ ~= byte_codec.unchecked_get_u64_be(data[offset + 8:])
+		y_high^, y_low^ = ghash_mul(y_high^, y_low^, h_high, h_low)
+		offset += 16
+	}
+	remaining := len(data) - offset
+	if remaining > 0 {
+		padded: Block
+		for index in 0 ..< remaining {
+			padded[index] = data[offset + index]
+		}
+		y_high^ ~= byte_codec.unchecked_get_u64_be(padded[:])
+		y_low^ ~= byte_codec.unchecked_get_u64_be(padded[8:])
+		y_high^, y_low^ = ghash_mul(y_high^, y_low^, h_high, h_low)
+	}
+}
+
+@(private)
+gcm_ctr_xor :: proc "contextless" (
+	destination: []u8,
+	source:      []u8,
+	round_keys:  []u32,
+	rounds:      int,
+	nonce:       Nonce,
+) {
+	counter_block: Block
+	for index in 0 ..< 12 {
+		counter_block[index] = nonce[index]
+	}
+	counter: u32 = 2
+	offset := 0
+	for offset < len(source) {
+		byte_codec.unchecked_put_u32_be(counter_block[12:], counter)
+		keystream := encrypt_block_rounds(round_keys, rounds, counter_block)
+		take := len(source) - offset
+		if take > 16 do take = 16
+		for index in 0 ..< take {
+			destination[offset + index] = source[offset + index] ~ keystream[index]
+		}
+		#secure keystream = {}
+		offset += take
+		counter += 1
+	}
+	#secure counter_block = {}
+}
+
+@(private)
+gcm_compute_tag :: proc "contextless" (
+	round_keys:      []u32,
+	rounds:          int,
+	nonce:           Nonce,
+	additional_data: []u8,
+	ciphertext:      []u8,
+) -> Tag {
+	zero_block: Block
+	hash_subkey := encrypt_block_rounds(round_keys, rounds, zero_block)
+	j0: Block
+	for index in 0 ..< 12 {
+		j0[index] = nonce[index]
+	}
+	j0[15] = 1
+	mask_block := encrypt_block_rounds(round_keys, rounds, j0)
+	defer {
+		#secure hash_subkey = {}
+		#secure j0 = {}
+		#secure mask_block = {}
+	}
+
+	h_high := byte_codec.unchecked_get_u64_be(hash_subkey[:])
+	h_low := byte_codec.unchecked_get_u64_be(hash_subkey[8:])
+
+	y_high: u64 = 0
+	y_low: u64 = 0
+	ghash_update_blocks(&y_high, &y_low, h_high, h_low, additional_data)
+	ghash_update_blocks(&y_high, &y_low, h_high, h_low, ciphertext)
+
+	y_high ~= u64(len(additional_data)) * 8
+	y_low ~= u64(len(ciphertext)) * 8
+	y_high, y_low = ghash_mul(y_high, y_low, h_high, h_low)
+
+	tag: Tag
+	byte_codec.unchecked_put_u64_be(tag[:], y_high ~ byte_codec.unchecked_get_u64_be(mask_block[:]))
+	byte_codec.unchecked_put_u64_be(tag[8:], y_low ~ byte_codec.unchecked_get_u64_be(mask_block[8:]))
+	return tag
+}
+
+// Encrypts plaintext into ciphertext and computes the 16-byte NIST SP 800-38D
+// AES-128-GCM authentication tag. Ciphertext may alias plaintext for in-place sealing.
+@(require_results)
+gcm_seal_128 :: proc "contextless" (
+	ciphertext:      []u8,
+	key:             Key_128,
+	nonce:           Nonce,
+	additional_data: []u8,
+	plaintext:       []u8,
+) -> (tag: Tag, err: Error) {
+	if len(ciphertext) < len(plaintext) do return Tag{}, .Output_Too_Small
+	schedule := expand_key_128(key)
+	defer {
+		#secure schedule = {}
+	}
+	sealed := ciphertext[:len(plaintext)]
+	gcm_ctr_xor(sealed, plaintext, schedule.round_keys[:], 10, nonce)
+	computed_tag := gcm_compute_tag(schedule.round_keys[:], 10, nonce, additional_data, sealed)
+	return computed_tag, .None
+}
+
+// Verifies expected_tag in constant time before decrypting ciphertext into plaintext
+// using AES-128-GCM per NIST SP 800-38D. On authentication failure, wipes
+// plaintext[:len(ciphertext)] with `#secure` and returns `.Authentication_Failed`.
+@(require_results)
+gcm_open_128 :: proc "contextless" (
+	plaintext:       []u8,
+	key:             Key_128,
+	nonce:           Nonce,
+	additional_data: []u8,
+	ciphertext:      []u8,
+	expected_tag:    Tag,
+) -> Error {
+	if len(plaintext) < len(ciphertext) do return .Output_Too_Small
+	schedule := expand_key_128(key)
+	defer {
+		#secure schedule = {}
+	}
+	computed_tag := gcm_compute_tag(schedule.round_keys[:], 10, nonce, additional_data, ciphertext)
+	defer {
+		#secure computed_tag = {}
+	}
+	if !crypto.constant_time_equal(computed_tag[:], expected_tag[:]) {
+		crypto.wipe(plaintext[:len(ciphertext)])
+		return .Authentication_Failed
+	}
+	gcm_ctr_xor(plaintext[:len(ciphertext)], ciphertext, schedule.round_keys[:], 10, nonce)
+	return .None
+}
+
+// Encrypts plaintext into ciphertext and computes the 16-byte NIST SP 800-38D
+// AES-256-GCM authentication tag. Ciphertext may alias plaintext for in-place sealing.
+@(require_results)
+gcm_seal_256 :: proc "contextless" (
+	ciphertext:      []u8,
+	key:             Key_256,
+	nonce:           Nonce,
+	additional_data: []u8,
+	plaintext:       []u8,
+) -> (tag: Tag, err: Error) {
+	if len(ciphertext) < len(plaintext) do return Tag{}, .Output_Too_Small
+	schedule := expand_key_256(key)
+	defer {
+		#secure schedule = {}
+	}
+	sealed := ciphertext[:len(plaintext)]
+	gcm_ctr_xor(sealed, plaintext, schedule.round_keys[:], 14, nonce)
+	computed_tag := gcm_compute_tag(schedule.round_keys[:], 14, nonce, additional_data, sealed)
+	return computed_tag, .None
+}
+
+// Verifies expected_tag in constant time before decrypting ciphertext into plaintext
+// using AES-256-GCM per NIST SP 800-38D. On authentication failure, wipes
+// plaintext[:len(ciphertext)] with `#secure` and returns `.Authentication_Failed`.
+@(require_results)
+gcm_open_256 :: proc "contextless" (
+	plaintext:       []u8,
+	key:             Key_256,
+	nonce:           Nonce,
+	additional_data: []u8,
+	ciphertext:      []u8,
+	expected_tag:    Tag,
+) -> Error {
+	if len(plaintext) < len(ciphertext) do return .Output_Too_Small
+	schedule := expand_key_256(key)
+	defer {
+		#secure schedule = {}
+	}
+	computed_tag := gcm_compute_tag(schedule.round_keys[:], 14, nonce, additional_data, ciphertext)
+	defer {
+		#secure computed_tag = {}
+	}
+	if !crypto.constant_time_equal(computed_tag[:], expected_tag[:]) {
+		crypto.wipe(plaintext[:len(ciphertext)])
+		return .Authentication_Failed
+	}
+	gcm_ctr_xor(plaintext[:len(ciphertext)], ciphertext, schedule.round_keys[:], 14, nonce)
+	return .None
+}

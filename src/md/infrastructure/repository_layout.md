@@ -56,6 +56,8 @@ secrets/                       the keys of the publisher, encrypted with sops
 .github/                       the workflows of the releases and of the site
 .project/                      the card of the project
 flake.nix  flake.lock  lexicon.lex  pins.lex  .sops.yaml  AGENTS.md  README.md  LICENSE
+vendor/
+  std/                         vendored Formula standard library, pinned in lexicon.lex and pins.lex
 build/                         the output, which git ignores
 ```
 
@@ -67,7 +69,7 @@ build/                         the output, which git ignores
 - **`resources/`.** A resource is not written here: the tool converts it from a source of another party (a font, a pointer theme) or from the mark, and each has its license.
 - **`secrets/`, `.sops.yaml`, `.github/`, `.project/`.** The keys of a release, the workflows that the host of the repository runs, and the card that the host shows. A tool of the host reads each at its fixed place.
 - **`flake.nix`, `AGENTS.md`, `README.md`, `LICENSE`.** The entry points of a repository are at its root.
-- **`lexicon.lex`, `pins.lex`.** The declaration of the external inputs and their pins are at the root of a lexicon, where `lexicons.update` reads them ([host_pins.md](host_pins.md)).
+- **`lexicon.lex`, `pins.lex`, `vendor/`.** The declaration of the external inputs, their pins, and vendored source trees (`vendor/std`, the Formula standard library) sit at the root of the project, where Formula and `lexicons.update` read them ([host_pins.md](host_pins.md)). Formula automatically resolves `std:` from `vendor/std` and verifies `BASE_CONTRACT` without `--collection std=...`.
 
 `src/md` is under `src` because the intent is kept near the code that it explains.
 
@@ -330,7 +332,7 @@ Subtle points:
 
 The tool holds each rule at the start of each build, and in `modustool check` ([`docs/TOOLS.md`](../../../docs/TOOLS.md), "The imports of the sources of the system"). The reader is the parser of the library of the compiler. It reads each file of `src/`, also a file that a build tag leaves out: the check is stricter than the compiler, never looser.
 
-- A source of `src/` that is not a test imports a package of `base:`, `modus:` or `internal:` only, and a kernel source `base:`, `modus:contract/` and `modulus:` only. A package of the core library is refused: it reaches the host. `gt:` is refused too: the toolkit of rich modules serves outside modules only, which import `gt:` and the core library on the target modus ([third_party_module.md](third_party_module.md); [../features/desktop_to_browser.md](../features/desktop_to_browser.md), "The toolkit of rich modules"). This rule binds the code of the system, and no outside module.
+- A source of `src/` that is not a test imports a package of `base:`, `modus:`, `driver:`, `lex:`, `internal:`, or the freestanding `std:binary/modus` module file writer only, and a kernel source imports `base:`, `modus:contract/` and `modulus:` only. `std:binary/modus` (from `vendor/std/binary/modus`) replaces `modus:contract/module_file_writer` as the single freestanding module file writer; it imports only `base:intrinsics` and has zero host dependencies. Other `std:` packages remain refused in non-test `src/` sources because they reach the host. `gt:` is refused too: the toolkit of rich modules serves outside modules only, which import `gt:` and the core library on the target modus ([third_party_module.md](third_party_module.md); [../features/desktop_to_browser.md](../features/desktop_to_browser.md), "The toolkit of rich modules"). This rule binds the code of the system, and no outside module.
 - A test imports a package of the core library only with `#+build !freestanding` as its first build line.
 - The kernel and a kernel part import a contract package or a kernel part only. A contract package imports a contract package only: nothing of `modus:` outside the folder `contract`, and no internal part.
 - `modulus:` is refused in each file of `src/` outside `src/modulus`, and so is a relative path that lands in `src/modulus`.

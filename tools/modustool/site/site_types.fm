@@ -1568,7 +1568,7 @@ site_types_read :: proc(site: ^Site) -> bool {
 				rt.arr_push(&fields, Site_Type_Field{
 					name      = field.name,
 					type_text = text,
-					type_key  = site_wire_form_key(field.type),
+					type_key  = site_wire_form_key(module.Type(field.type)),
 					offset    = int(field.offset),
 					size      = size,
 				})
@@ -1610,7 +1610,7 @@ site_record_field_type_text :: proc(field: build.Field_Description, size: int) -
 	case .Hexadecimal:
 		return foundation.join("hexadecimal u", rt.fmt_int(size * 8))
 	case .Status:
-		return value_kinds.CONTRACT_ENUM_TYPES[field.contract_enum].name
+		return value_kinds.CONTRACT_ENUM_TYPES[value_kinds.Contract_Enum(field.contract_enum)].name
 	case .Module_Name:
 		return foundation.join("Module_Name(", rt.fmt_u64(u64(field.detail)), ")")
 	case .Hash:
@@ -1644,7 +1644,7 @@ site_record_field_type_text :: proc(field: build.Field_Description, size: int) -
 		return foundation.join("Text(", rt.fmt_u64(u64(field.detail)), ")")
 	case .None, .Record, .Handle, .Table, .Bytes, .Enum, .Enum_Set:
 	}
-	return site_module_type_name(field.type)
+	return site_module_type_name(module.Type(field.type))
 }
 
 // site_type_uses_make records where each type is named: the types whose

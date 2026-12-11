@@ -1,0 +1,325 @@
+#module gzip
+
+// Pure-Formula RFC 1952 Gzip stream encoder and decoder (`parse_header`,
+// `compress`, `decompress_into`, `decompress`) using `std:compress/deflate`
+// and `hash.crc32`. Zero OS imports and strict bounds checks against
+// truncated or hostile inputs.
+//
+// ```formula
+// #module example
+//
+// #import "std:compress/gzip"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	backing: [65536]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	payload := transmute([]u8)string("formula gzip compression repeats repeats repeats!")
+// 	compressed, comp_err := gzip.compress(payload, gzip.Options{filename = "msg.txt"}, alloc)
+// 	assert(comp_err == .None)
+// 	defer memory.free_slice(compressed, alloc)
+// 	restored, header, dec_err := gzip.decompress(compressed, allocator = alloc)
+// 	assert(dec_err == .None && header.filename == "msg.txt" && memory.bytes_equal(restored, payload))
+// 	memory.free_slice(restored, alloc)
+// 	return 0
+// }
+// ```
+
+#import "std:compress"
+#import "std:compress/deflate"
+#import "std:hash"
+#import "std:memory"
+
+// First RFC 1952 Gzip magic header byte (`0x1F`).
+MAGIC_0 :: u8(0x1F)
+
+// Second RFC 1952 Gzip magic header byte (`0x8B`).
+MAGIC_1 :: u8(0x8B)
+
+// Standard Gzip operating system identifier for unknown OS.
+OS_UNKNOWN :: u8(255)
+
+// Standard Gzip operating system identifier for Unix.
+OS_UNIX :: u8(3)
+
+// Parsed RFC 1952 Gzip header metadata returned by `parse_header` and `decompress`.
+Header :: struct {
+	modification_time: u32,    // Unix timestamp in seconds (0 if unavailable)
+	extra_flags:       u8,     // XFL compression level hint
+	operating_system:  u8,     // OS identifier (3 = Unix, 255 = unknown)
+	filename:          string, // optional original filename slice inside source
+	comment:           string, // optional comment slice inside source
+	extra_data:        []u8,   // optional FEXTRA subfield payload slice inside source
+	has_text_flag:     bool,   // true when FTEXT bit is set
+	has_header_crc:    bool,   // true when FHCRC bit is set and verified
+	header_length:     int,    // byte offset where the Deflate stream begins
+}
+
+// Configuration for RFC 1952 Gzip compression.
+Options :: struct {
+	deflate:            deflate.Options, // Deflate encoder options
+	modification_time:  u32,             // Unix timestamp written to MTIME
+	operating_system:   u8,              // 0 defaults to `OS_UNKNOWN` (255)
+	filename:           string,          // optional FNAME header string (must not contain NUL)
+	comment:            string,          // optional FCOMMENT header string (must not contain NUL)
+	include_header_crc: bool,            // emit 16-bit FHCRC checksum over the Gzip header
+}
+
+@(private)
+FLAG_TEXT :: u8(0x01)
+@(private)
+FLAG_HCRC :: u8(0x02)
+@(private)
+FLAG_EXTRA :: u8(0x04)
+@(private)
+FLAG_NAME :: u8(0x08)
+@(private)
+FLAG_COMMENT :: u8(0x10)
+@(private)
+FLAG_RESERVED :: u8(0xE0)
+
+@(private)
+read_u16_le_at :: proc "contextless" (data: []u8, offset: int) -> u16 {
+	return u16(data[offset]) | (u16(data[offset + 1]) << 8)
+}
+
+@(private)
+read_u32_le_at :: proc "contextless" (data: []u8, offset: int) -> u32 {
+	return u32(data[offset]) |
+		(u32(data[offset + 1]) << 8) |
+		(u32(data[offset + 2]) << 16) |
+		(u32(data[offset + 3]) << 24)
+}
+
+@(private)
+write_u16_le_at :: proc "contextless" (data: []u8, offset: int, value: u16) {
+	data[offset] = u8(value & 0xFF)
+	data[offset + 1] = u8((value >> 8) & 0xFF)
+}
+
+@(private)
+write_u32_le_at :: proc "contextless" (data: []u8, offset: int, value: u32) {
+	data[offset] = u8(value & 0xFF)
+	data[offset + 1] = u8((value >> 8) & 0xFF)
+	data[offset + 2] = u8((value >> 16) & 0xFF)
+	data[offset + 3] = u8((value >> 24) & 0xFF)
+}
+
+// Parses and validates an RFC 1952 Gzip header, including optional FEXTRA,
+// FNAME, FCOMMENT, and FHCRC header checksum.
+parse_header :: proc "contextless" (source: []u8) -> (header: Header, error: compress.Error) {
+	// Minimum valid Gzip stream is 10-byte header + 2-byte deflate + 8-byte trailer = 20 bytes;
+	// header itself requires at least 10 bytes.
+	if len(source) < 10 do return Header{}, .Truncated_Input
+	if source[0] != MAGIC_0 || source[1] != MAGIC_1 do return Header{}, .Invalid_Header
+	if source[2] != 8 do return Header{}, .Unsupported_Format
+
+	flags := source[3]
+	if (flags & FLAG_RESERVED) != 0 do return Header{}, .Invalid_Header
+
+	parsed := Header{
+		modification_time = read_u32_le_at(source, 4),
+		extra_flags       = source[8],
+		operating_system  = source[9],
+		has_text_flag     = (flags & FLAG_TEXT) != 0,
+		has_header_crc    = (flags & FLAG_HCRC) != 0,
+	}
+
+	cursor := 10
+	if (flags & FLAG_EXTRA) != 0 {
+		if cursor + 2 > len(source) do return Header{}, .Truncated_Input
+		extra_length := int(read_u16_le_at(source, cursor))
+		cursor += 2
+		if cursor + extra_length > len(source) do return Header{}, .Truncated_Input
+		parsed.extra_data = source[cursor : cursor + extra_length]
+		cursor += extra_length
+	}
+
+	if (flags & FLAG_NAME) != 0 {
+		name_start := cursor
+		for cursor < len(source) && source[cursor] != 0 {
+			cursor += 1
+		}
+		if cursor >= len(source) do return Header{}, .Truncated_Input
+		parsed.filename = transmute(string)(source[name_start:cursor])
+		cursor += 1
+	}
+
+	if (flags & FLAG_COMMENT) != 0 {
+		comment_start := cursor
+		for cursor < len(source) && source[cursor] != 0 {
+			cursor += 1
+		}
+		if cursor >= len(source) do return Header{}, .Truncated_Input
+		parsed.comment = transmute(string)(source[comment_start:cursor])
+		cursor += 1
+	}
+
+	if (flags & FLAG_HCRC) != 0 {
+		if cursor + 2 > len(source) do return Header{}, .Truncated_Input
+		expected_crc16 := read_u16_le_at(source, cursor)
+		actual_crc16 := u16(hash.crc32(source[:cursor]) & 0xFFFF)
+		if actual_crc16 != expected_crc16 do return Header{}, .Invalid_Checksum
+		cursor += 2
+	}
+
+	parsed.header_length = cursor
+	return parsed, .None
+}
+
+// Compresses `source` as a standard RFC 1952 Gzip stream into newly allocated bytes using `allocator`.
+compress :: proc(
+	source:    []u8,
+	options:   Options = {},
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (compressed: []u8, error: compress.Error) {
+	if allocator.procedure == nil do return nil, .Invalid_Argument
+
+	// Reject embedded NUL bytes inside FNAME or FCOMMENT strings.
+	filename_bytes := transmute([]u8)options.filename
+	for value in filename_bytes {
+		if value == 0 do return nil, .Invalid_Argument
+	}
+	comment_bytes := transmute([]u8)options.comment
+	for value in comment_bytes {
+		if value == 0 do return nil, .Invalid_Argument
+	}
+
+	header_size := 10
+	flags := u8(0)
+	if len(filename_bytes) > 0 {
+		flags |= FLAG_NAME
+		header_size += len(filename_bytes) + 1
+	}
+	if len(comment_bytes) > 0 {
+		flags |= FLAG_COMMENT
+		header_size += len(comment_bytes) + 1
+	}
+	if options.include_header_crc {
+		flags |= FLAG_HCRC
+		header_size += 2
+	}
+
+	max_size := header_size + deflate.compress_bound(len(source)) + 8
+	output, alloc_err := memory.allocate_bytes_non_zeroed(max_size, 1, allocator, location)
+	if alloc_err == .Mode_Not_Implemented {
+		output, alloc_err = memory.allocate_bytes(max_size, 1, allocator, location)
+	}
+	if alloc_err != .None do return nil, .Out_Of_Memory
+
+	output[0] = MAGIC_0
+	output[1] = MAGIC_1
+	output[2] = 8 // Deflate
+	output[3] = flags
+	write_u32_le_at(output, 4, options.modification_time)
+	output[8] = 0 // XFL
+	operating_system := options.operating_system
+	if operating_system == 0 do operating_system = OS_UNKNOWN
+	output[9] = operating_system
+
+	cursor := 10
+	if len(filename_bytes) > 0 {
+		_ = memory.bytes_copy(output[cursor : cursor + len(filename_bytes)], filename_bytes)
+		cursor += len(filename_bytes)
+		output[cursor] = 0
+		cursor += 1
+	}
+	if len(comment_bytes) > 0 {
+		_ = memory.bytes_copy(output[cursor : cursor + len(comment_bytes)], comment_bytes)
+		cursor += len(comment_bytes)
+		output[cursor] = 0
+		cursor += 1
+	}
+	if options.include_header_crc {
+		header_crc16 := u16(hash.crc32(output[:cursor]) & 0xFFFF)
+		write_u16_le_at(output, cursor, header_crc16)
+		cursor += 2
+	}
+
+	deflate_written, deflate_error := deflate.compress_into(output[cursor : max_size - 8], source, options.deflate, allocator, location)
+	if deflate_error != .None {
+		memory.free_slice(output, allocator, location)
+		return nil, deflate_error
+	}
+	cursor += deflate_written
+
+	write_u32_le_at(output, cursor, hash.crc32(source))
+	write_u32_le_at(output, cursor + 4, u32(len(source) & 0xFFFF_FFFF))
+	cursor += 8
+
+	if cursor < len(output) {
+		shrunk, shrink_err := memory.resize_bytes_non_zeroed(output, cursor, 1, allocator, location)
+		if shrink_err == .None {
+			return shrunk, .None
+		}
+	}
+	return output[:cursor], .None
+}
+
+// Decompresses an RFC 1952 Gzip stream from `source` into `destination`, validating
+// the header, optional FHCRC, Deflate stream, trailing IEEE CRC-32, and ISIZE.
+decompress_into :: proc "contextless" (
+	destination: []u8,
+	source:      []u8,
+) -> (written: int, header: Header, error: compress.Error) {
+	parsed, header_error := parse_header(source)
+	if header_error != .None do return 0, Header{}, header_error
+	if parsed.header_length + 8 > len(source) do return 0, Header{}, .Truncated_Input
+
+	deflate_slice := source[parsed.header_length : len(source) - 8]
+	decoded_length, consumed, inflate_error := deflate.decompress_stream(destination, deflate_slice)
+	if inflate_error != .None do return 0, Header{}, inflate_error
+
+	trailer_offset := parsed.header_length + consumed
+	if trailer_offset + 8 != len(source) do return 0, Header{}, .Invalid_Data
+
+	expected_crc := read_u32_le_at(source, trailer_offset)
+	expected_size := read_u32_le_at(source, trailer_offset + 4)
+	actual_crc := hash.crc32(destination[:decoded_length])
+	actual_size := u32(decoded_length & 0xFFFF_FFFF)
+	if actual_crc != expected_crc do return 0, Header{}, .Invalid_Checksum
+	if actual_size != expected_size do return 0, Header{}, .Invalid_Data
+
+	return decoded_length, parsed, .None
+}
+
+// Decompresses an RFC 1952 Gzip stream into newly allocated bytes using `allocator`,
+// returning both the decompressed payload and the parsed `Header`.
+decompress :: proc(
+	source:              []u8,
+	maximum_output_size: int = 0,
+	allocator:           Allocator = context.allocator,
+	location := #caller_location,
+) -> (decompressed: []u8, header: Header, error: compress.Error) {
+	if allocator.procedure == nil || maximum_output_size < 0 do return nil, Header{}, .Invalid_Argument
+	parsed, header_error := parse_header(source)
+	if header_error != .None do return nil, Header{}, header_error
+	if parsed.header_length + 8 > len(source) do return nil, Header{}, .Truncated_Input
+
+	deflate_slice := source[parsed.header_length : len(source) - 8]
+	decoded, consumed, inflate_error := deflate.decompress_stream_alloc(deflate_slice, maximum_output_size, allocator, location)
+	if inflate_error != .None do return nil, Header{}, inflate_error
+
+	trailer_offset := parsed.header_length + consumed
+	if trailer_offset + 8 != len(source) {
+		memory.free_slice(decoded, allocator, location)
+		return nil, Header{}, .Invalid_Data
+	}
+
+	expected_crc := read_u32_le_at(source, trailer_offset)
+	expected_size := read_u32_le_at(source, trailer_offset + 4)
+	actual_crc := hash.crc32(decoded)
+	actual_size := u32(len(decoded) & 0xFFFF_FFFF)
+	if actual_crc != expected_crc {
+		memory.free_slice(decoded, allocator, location)
+		return nil, Header{}, .Invalid_Checksum
+	}
+	if actual_size != expected_size {
+		memory.free_slice(decoded, allocator, location)
+		return nil, Header{}, .Invalid_Data
+	}
+
+	return decoded, parsed, .None
+}

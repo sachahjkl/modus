@@ -1,0 +1,152 @@
+#+build !linux !windows
+#module socket
+
+net :: #import "std:net/address"
+#import "std:temporal"
+
+// Safe `.Unsupported` stubs for freestanding and Modus targets, which have no system sockets.
+
+// ============================================================================
+// Common Handle Operations
+// ============================================================================
+
+@(private)
+handle_local_address :: proc "contextless" (handle: Socket_Handle) -> (address: net.Socket_Address, err: Socket_Error) {
+	if !handle.open do return {}, .Closed
+	return {}, .Unsupported
+}
+
+@(private)
+handle_set_option_duration :: proc "contextless" (handle: Socket_Handle, option: Socket_Option, value: temporal.Duration) -> Socket_Error {
+	if !handle.open do return .Closed
+	if option != .Receive_Timeout && option != .Send_Timeout do return .Invalid_Address
+	return .Unsupported
+}
+
+@(private)
+handle_set_option_bool :: proc "contextless" (handle: Socket_Handle, option: Socket_Option, value: bool) -> Socket_Error {
+	if !handle.open do return .Closed
+	return .Unsupported
+}
+
+@(private)
+handle_close :: proc "contextless" (handle: ^Socket_Handle) {
+	if handle == nil || !handle.open do return
+	handle.raw = 0
+	handle.open = false
+}
+
+// ============================================================================
+// TCP Listener and Stream Operations
+// ============================================================================
+
+// Binds and listens for incoming TCP connections on `address` (port 0 selects an
+// ephemeral OS-assigned port; inspect it with `tcp_local_address`).
+@(require_results)
+tcp_listen :: proc "contextless" (address: net.Socket_Address, backlog: i32 = 128) -> (listener: Tcp_Listener, err: Socket_Error) {
+	return {}, .Unsupported
+}
+
+// Accepts one incoming TCP connection on `listener`, returning the connected
+// `Tcp_Stream` and the remote peer's `address.Socket_Address`.
+@(require_results)
+tcp_accept :: proc "contextless" (listener: Tcp_Listener) -> (stream: Tcp_Stream, peer: net.Socket_Address, err: Socket_Error) {
+	if !listener.handle.open do return {}, {}, .Closed
+	return {}, {}, .Unsupported
+}
+
+// Opens an outbound TCP connection to remote `address`.
+@(require_results)
+tcp_connect :: proc "contextless" (address: net.Socket_Address) -> (stream: Tcp_Stream, err: Socket_Error) {
+	return {}, .Unsupported
+}
+
+// Reads up to `len(buffer)` bytes from `stream`. Returns `(0, .Closed)` when the
+// peer cleanly closes the connection, or `(0, .Timed_Out)` if a read timeout expires.
+@(require_results)
+tcp_read :: proc "contextless" (stream: Tcp_Stream, buffer: []u8) -> (bytes_read: int, err: Socket_Error) {
+	if !stream.handle.open do return 0, .Closed
+	if len(buffer) == 0 do return 0, .None
+	return 0, .Unsupported
+}
+
+// Writes up to `len(data)` bytes to `stream` without raising a broken-pipe signal.
+@(require_results)
+tcp_write :: proc "contextless" (stream: Tcp_Stream, data: []u8) -> (bytes_written: int, err: Socket_Error) {
+	if !stream.handle.open do return 0, .Closed
+	if len(data) == 0 do return 0, .None
+	return 0, .Unsupported
+}
+
+// Enables or disables non-blocking I/O mode on a `Socket_Handle`.
+@(private)
+handle_set_nonblocking :: proc "contextless" (handle: Socket_Handle, nonblocking: bool) -> Socket_Error {
+	if !handle.open do return .Closed
+	return .Unsupported
+}
+
+// Accepts one incoming TCP connection on a non-blocking `listener`, returning `.Would_Block` when none is queued.
+@(require_results)
+tcp_accept_nonblocking :: proc "contextless" (listener: Tcp_Listener) -> (stream: Tcp_Stream, peer: net.Socket_Address, err: Socket_Error) {
+	if !listener.handle.open do return {}, {}, .Closed
+	return {}, {}, .Unsupported
+}
+
+// Non-blocking read from `stream`, returning `.Would_Block` when no bytes are immediately available.
+@(require_results)
+tcp_read_nonblocking :: proc "contextless" (stream: Tcp_Stream, buffer: []u8) -> (bytes_read: int, err: Socket_Error) {
+	if !stream.handle.open do return 0, .Closed
+	if len(buffer) == 0 do return 0, .None
+	return 0, .Unsupported
+}
+
+// Non-blocking write to `stream`, returning `.Would_Block` when the kernel send buffer is full.
+@(require_results)
+tcp_write_nonblocking :: proc "contextless" (stream: Tcp_Stream, data: []u8) -> (bytes_written: int, err: Socket_Error) {
+	if !stream.handle.open do return 0, .Closed
+	if len(data) == 0 do return 0, .None
+	return 0, .Unsupported
+}
+
+// Shuts down the receive, send, or both halves of connected `stream`.
+shutdown :: proc "contextless" (stream: Tcp_Stream, manner: Shutdown_Manner) -> Socket_Error {
+	if !stream.handle.open do return .Closed
+	_ = manner
+	return .Unsupported
+}
+
+// ============================================================================
+// UDP Datagram Socket Operations
+// ============================================================================
+
+// Binds a UDP socket to `address` (port 0 selects an ephemeral OS-assigned port).
+@(require_results)
+udp_bind :: proc "contextless" (address: net.Socket_Address) -> (sock: Udp_Socket, err: Socket_Error) {
+	return {}, .Unsupported
+}
+
+// Sends one UDP datagram containing `data` to `destination`.
+@(require_results)
+udp_send_to :: proc "contextless" (sock: Udp_Socket, data: []u8, destination: net.Socket_Address) -> (bytes_sent: int, err: Socket_Error) {
+	if !sock.handle.open do return 0, .Closed
+	return 0, .Unsupported
+}
+
+// Receives one UDP datagram into `buffer`, returning its length and sender `peer`.
+@(require_results)
+udp_recv_from :: proc "contextless" (sock: Udp_Socket, buffer: []u8) -> (bytes_read: int, peer: net.Socket_Address, err: Socket_Error) {
+	if !sock.handle.open do return 0, {}, .Closed
+	return 0, {}, .Unsupported
+}
+
+// ============================================================================
+// Unified Socket Lifecycle, Options, and Readiness Polling
+// ============================================================================
+
+// Waits up to `timeout` for `handle` to become readable
+// (`timeout < 0` waits indefinitely; `timeout == 0` checks without blocking).
+@(require_results)
+poll_readable_handle :: proc "contextless" (handle: Socket_Handle, timeout: temporal.Duration) -> (ready: bool, err: Socket_Error) {
+	if !handle.open do return false, .Closed
+	return false, .Unsupported
+}

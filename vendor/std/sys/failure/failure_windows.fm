@@ -1,0 +1,10 @@
+#module failure
+
+#import "std:sys/windows/start"
+
+// Writes `text` to the standard error through the start of the program, which calls the procedures of Windows through
+// the slots of its table: this module declares no foreign procedure, as the start module does.
+@(private)
+write_standard_error :: proc "contextless" (text: []u8) {
+	start.write_standard_error(text)
+}

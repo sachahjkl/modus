@@ -1,0 +1,1217 @@
+#module http
+
+// Thin Layer 3 host HTTP/1.1 and HTTPS client with UDP DNS host resolution
+// built over `std:net/socket`, `std:net/tls`, `std:net/address`, and `std:os`.
+// Supports IPv4/IPv6 literals, localhost resolution, UDP DNS queries using
+// /etc/resolv.conf nameservers on Linux, streaming response bodies via
+// `Http_Stream` (`http_stream_open`, `http_stream_read`, `http_stream_close`)
+// with incremental chunked transfer decoding, and allocator-backed one-shot
+// helpers (`http_request`, `http_get`, `http_post`, `response_destroy`) using
+// the uniform `allocator: Allocator = context.allocator` contract. Compiles
+// cleanly to safe `.Unsupported` stubs on freestanding and Modus targets.
+
+#import "base:target"
+#import "std:collections"
+#import "std:compress/deflate"
+#import "std:compress/gzip"
+#import "std:compress/zlib"
+#import "std:crypto"
+#import "std:crypto/sha256"
+#import "std:memory"
+net :: #import "std:net/address"
+#import "std:os"
+#import "std:net/socket"
+#import "std:strings"
+#import "std:temporal"
+#import "std:net/tls"
+
+// Closed error enumeration returned by host HTTP client and DNS resolver procedures.
+Client_Error :: enum u8 {
+	None                 = 0,
+	Invalid_Argument     = 1,
+	Invalid_Url          = 2,
+	Unsupported_Scheme   = 3,
+	Dns_Failed           = 4,
+	Connect_Failed       = 5,
+	Tls_Handshake_Failed = 6,
+	Transport_Error      = 7,
+	Timed_Out            = 8,
+	Malformed_Response   = 9,
+	Incomplete_Response  = 10,
+	Buffer_Too_Small     = 11,
+	Unsupported          = 12,
+	Out_Of_Memory        = 13,
+}
+
+// Configuration options for `http_stream_open`, `http_request`, `http_get`, and `http_post`.
+// Zero value selects sensible defaults (15 second timeout, 16 MiB response limit,
+// AES-128-GCM TLS 1.3 cipher suite, OS-seeded entropy).
+Client_Options :: struct {
+	headers:              []Header,         // extra or overriding request headers
+	timeout_milliseconds: i32,              // socket send/receive timeout in milliseconds (<= 0 defaults to 15000)
+	max_response_bytes:   int,              // maximum buffered body length in `http_request` (<= 0 defaults to 16 MiB)
+	verify_tls_hostname:  bool,             // when true (or when peer verification is active), verifies peer certificate hostname
+	insecure_skip_verify: bool,             // when true, disables CA chain verification (for self-signed/dev endpoints only)
+	tls_trust_store:      ^tls.Trust_Store,     // optional custom root CA store; nil loads the OS CA store automatically
+	tls_backend:          tls.External_Backend, // optional external TLS backend (e.g. `openssl.backend()`); zero uses pure-Formula TLS
+	tls_server_name:      string,           // optional explicit SNI/verification hostname override for HTTPS connections
+	tls_cipher_suite:     tls.Cipher_Suite, // preferred TLS 1.3 cipher suite (zero selects AES-128-GCM-SHA256)
+	tls_entropy:          [64]u8,           // optional caller-supplied TLS entropy when `has_tls_entropy` is true
+	has_tls_entropy:      bool,             // when true, uses `tls_entropy` instead of reading host entropy
+	compressed:           bool,             // when true, sends `Accept-Encoding: gzip, deflate` and transparently decompresses `http_request` responses
+}
+
+// Buffered HTTP/1.1 response returned by `http_request`, `http_get`, and `http_post`,
+// with all header and body storage owned by `allocator`. Release with `response_destroy`.
+Client_Response :: struct {
+	status:          Status,    // 3-digit HTTP status code
+	reason:          string,    // reason phrase from the status line
+	headers:         []Header,  // parsed response headers
+	body:            []u8,      // decoded response body bytes
+	allocator:       Allocator, // allocator owning header and body backing storage
+	raw_headers:     []u8,      // backing buffer for reason and header string slices
+	headers_backing: []Header,  // backing allocation for `headers`
+	body_backing:    []u8,      // backing allocation for `body`
+}
+
+// Releases all header and body storage owned by `response` using its allocator
+// and resets `response` to empty. Safe to call more than once.
+response_destroy :: proc(response: ^Client_Response, location := #caller_location) {
+	if response == nil do return
+	if response.allocator.procedure != nil {
+		if len(response.body_backing) > 0 {
+			memory.free_slice(response.body_backing, response.allocator, location)
+		}
+		if len(response.headers_backing) > 0 {
+			memory.free_slice(response.headers_backing, response.allocator, location)
+		}
+		if len(response.raw_headers) > 0 {
+			memory.free_slice(response.raw_headers, response.allocator, location)
+		}
+	}
+	response^ = {}
+}
+
+@(private)
+Chunk_Decode_Phase :: enum u8 {
+	Read_Size_Line = 0,
+	Read_Data      = 1,
+	Read_Data_Cr   = 2,
+	Read_Data_Lf   = 3,
+	Read_Trailers  = 4,
+	Finished       = 5,
+}
+
+// Open streaming HTTP/1.1 or HTTPS response handle returned by `http_stream_open`.
+// Read decoded body chunks incrementally with `http_stream_read` (suitable for
+// live Server-Sent Events streams fed into `Sse_Parser`) and close with
+// `http_stream_close`.
+Http_Stream :: struct {
+	status:             Status,             // parsed HTTP response status code
+	reason:             string,             // parsed HTTP reason phrase
+	headers:            []Header,           // parsed response headers owned by `allocator`
+	allocator:          Allocator,          // allocator owning `raw_headers` and `headers_backing`
+	raw_headers:        []u8,               // backing buffer for `reason`, `headers`, and initial `pending`
+	headers_backing:    []Header,           // backing allocation for `headers`
+	tcp:                socket.Tcp_Stream,  // underlying TCP stream
+	tls_stream:         ^tls.Tls_Stream,    // heap-backed TLS 1.3 stream when `is_https` is true
+	tls_backing:        []u8,               // OS virtual memory backing `tls_stream`
+	is_https:           bool,               // true when using TLS 1.3 transport
+	open:               bool,               // true while transport is open
+	done:               bool,               // true once complete response body has been delivered
+	is_chunked:         bool,               // true when response uses chunked transfer coding
+	has_content_length: bool,               // true when Content-Length delimits the body
+	content_length:     int,                // declared Content-Length when `has_content_length` is true
+	body_bytes_read:    int,                // decoded body bytes delivered so far
+	pending:            []u8,               // buffered raw body bytes already read from transport
+	pending_offset:     int,                // read cursor into `pending`
+	read_scratch:       [2048]u8,           // staging buffer for incremental transport reads
+	chunk_phase:        Chunk_Decode_Phase, // incremental chunked decoder state
+	chunk_remaining:    int,                // remaining bytes in the active chunk
+	chunk_line:         [64]u8,             // current chunk size or trailer line accumulator
+	chunk_line_length:  int,                // bytes currently stored in `chunk_line`
+	chunk_saw_cr:       bool,               // true after CR in a chunk header or trailer line
+}
+
+// Default timeout in milliseconds applied when `Client_Options.timeout_milliseconds <= 0`.
+DEFAULT_CLIENT_TIMEOUT_MS :: i32(15000)
+
+// Default maximum response body size in bytes applied when `Client_Options.max_response_bytes <= 0`.
+DEFAULT_MAX_RESPONSE_BYTES :: 16 * 1024 * 1024
+
+@(private)
+MAX_RESPONSE_HEADER_BYTES :: 64 * 1024
+
+// ============================================================================
+// DNS Host Resolution
+// ============================================================================
+
+@(private)
+is_ascii_space_or_tab :: proc "contextless" (value: u8) -> bool {
+	return value == ' ' || value == '\t'
+}
+
+// Parses IPv4 nameserver entries from Unix resolv.conf content into `destination`,
+// returning the number of valid IPv4 addresses written.
+parse_resolv_conf_nameservers :: proc "contextless" (content: string, destination: []net.Ip4) -> int {
+	if len(destination) == 0 do return 0
+	bytes := transmute([]u8)content
+	count := 0
+	cursor := 0
+	for cursor < len(bytes) && count < len(destination) {
+		line_start := cursor
+		for cursor < len(bytes) && bytes[cursor] != '\n' {
+			cursor += 1
+		}
+		line_end := cursor
+		if cursor < len(bytes) && bytes[cursor] == '\n' {
+			cursor += 1
+		}
+		if line_end > line_start && bytes[line_end - 1] == '\r' {
+			line_end -= 1
+		}
+
+		// Strip comments starting at '#' or ';'.
+		for index := line_start; index < line_end; index += 1 {
+			if bytes[index] == '#' || bytes[index] == ';' {
+				line_end = index
+				break
+			}
+		}
+
+		// Skip leading whitespace.
+		pos := line_start
+		for pos < line_end && is_ascii_space_or_tab(bytes[pos]) {
+			pos += 1
+		}
+		line := content[pos:line_end]
+		if !strings.has_prefix(line, "nameserver") do continue
+		after := line[len("nameserver"):]
+		if len(after) == 0 || !is_ascii_space_or_tab(after[0]) do continue
+
+		token_start := 0
+		for token_start < len(after) && is_ascii_space_or_tab(after[token_start]) {
+			token_start += 1
+		}
+		token_end := token_start
+		for token_end < len(after) && !is_ascii_space_or_tab(after[token_end]) {
+			token_end += 1
+		}
+		if token_end <= token_start do continue
+
+		address, ip_err := net.parse_ip4(after[token_start:token_end])
+		if ip_err == .None {
+			destination[count] = address
+			count += 1
+		}
+	}
+	return count
+}
+
+@(private)
+dns_transaction_id :: proc(host: string) -> u16 {
+	nanos := u64(os.monotonic_nanoseconds())
+	mix := nanos ~ (nanos >> 17) ~ u64(0x5A3C_1927)
+	host_bytes := transmute([]u8)host
+	for value in host_bytes {
+		mix = (mix * 1099511628211) ~ u64(value)
+	}
+	id := u16((mix ~ (mix >> 16)) & 0xFFFF)
+	if id == 0 do id = 0x1337
+	return id
+}
+
+// Queries a single UDP DNS nameserver at `nameserver` for the first IPv4 A
+// record matching `host`.
+@(require_results)
+dns_query_a :: proc(
+	host:                 string,
+	nameserver:           net.Socket_Address,
+	timeout_milliseconds: i32 = 3000,
+) -> (address: net.Ip4, err: Client_Error) {
+	if len(host) == 0 do return {}, .Invalid_Url
+	timeout := timeout_milliseconds
+	if timeout <= 0 do timeout = 3000
+
+	tx_id := dns_transaction_id(host)
+	query_buffer: [512]u8
+	query_packet, enc_err := net.dns_encode_query(query_buffer[:], tx_id, host, net.DNS_TYPE_A, net.DNS_CLASS_IN)
+	if enc_err != .None do return {}, .Dns_Failed
+
+	bind_address := net.socket_address(net.IP4_UNSPECIFIED, 0)
+	if _, is_v6 := nameserver.address.(net.Ip6); is_v6 {
+		bind_address = net.socket_address(net.IP6_UNSPECIFIED, 0)
+	}
+	udp, bind_err := socket.udp_bind(bind_address)
+	if bind_err == .Unsupported do return {}, .Unsupported
+	if bind_err != .None do return {}, .Dns_Failed
+	defer socket.udp_close(&udp)
+
+	_ = socket.udp_set_timeout(udp, temporal.from_milliseconds(i64(timeout)))
+	sent, send_err := socket.udp_send_to(udp, query_packet, nameserver)
+	if send_err == .Timed_Out do return {}, .Timed_Out
+	if send_err != .None || sent != len(query_packet) do return {}, .Dns_Failed
+
+	reply_buffer: [1024]u8
+	for _ in 0 ..< 4 {
+		received, _, recv_err := socket.udp_recv_from(udp, reply_buffer[:])
+		if recv_err == .Timed_Out do return {}, .Timed_Out
+		if recv_err != .None || received < net.DNS_HEADER_SIZE do return {}, .Dns_Failed
+
+		reply := reply_buffer[:received]
+		header, hdr_err := net.dns_decode_header(reply)
+		if hdr_err != .None do continue
+		if header.id != tx_id do continue
+		if (header.flags & net.DNS_FLAG_QR) == 0 do continue
+		if net.dns_header_rcode(header.flags) != .No_Error do return {}, .Dns_Failed
+
+		resolved, _, a_err := net.dns_decode_first_a_record(reply)
+		if a_err != .None do return {}, .Dns_Failed
+		return resolved, .None
+	}
+	return {}, .Dns_Failed
+}
+
+// Resolves `host` to an `address.Ip_Address`. Accepts IPv4 literals, IPv6 literals,
+// localhost (mapping to 127.0.0.1), and hostnames resolved via UDP DNS queries
+// to nameservers parsed from /etc/resolv.conf on Linux (falling back to public
+// resolvers when unavailable).
+@(require_results)
+resolve_host :: proc(
+	host:                 string,
+	timeout_milliseconds: i32 = 3000,
+) -> (address: net.Ip_Address, err: Client_Error) {
+	if len(host) == 0 do return {}, .Invalid_Url
+
+	if ip4_value, ip4_err := net.parse_ip4(host); ip4_err == .None {
+		return ip4_value, .None
+	}
+	if ip6_value, ip6_err := net.parse_ip6(host); ip6_err == .None {
+		return ip6_value, .None
+	}
+	if strings.ascii_equal_fold(host, "localhost") || strings.ascii_equal_fold(host, "localhost.") {
+		return net.IP4_LOOPBACK, .None
+	}
+	if os_addr, os_ok := resolve_host_os(host); os_ok {
+		return os_addr, .None
+	}
+
+	nameservers: [8]net.Ip4
+	nameserver_count := 0
+	search_domains: [4]string
+	search_count := 0
+	resolv_buffer: [4096]u8
+	resolv_len := 0
+
+	#if target.OS == .Linux {
+		resolv_len = resolve_linux_read_resolv_conf(resolv_buffer[:])
+		if resolv_len > 0 {
+			resolv_str := transmute(string)(resolv_buffer[:resolv_len])
+			nameserver_count = parse_resolv_conf_nameservers(resolv_str, nameservers[:])
+			// Parse `search` / `domain` directives for short hostnames (e.g. Tailscale MagicDNS).
+			srest := resolv_str
+			for len(srest) > 0 && search_count < len(search_domains) {
+				nl := strings.index_byte(srest, '\n')
+				sline := nl < 0 ? srest : srest[:nl]
+				srest = nl < 0 ? "" : srest[nl + 1:]
+				if hash_i := strings.index_byte(sline, '#'); hash_i >= 0 do sline = sline[:hash_i]
+				sline = strings.trim_space(sline)
+				after := ""
+				if strings.has_prefix(sline, "search") && len(sline) > 6 && is_ascii_space_or_tab(sline[6]) {
+					after = strings.trim_left_space(sline[6:])
+				} else if strings.has_prefix(sline, "domain") && len(sline) > 6 && is_ascii_space_or_tab(sline[6]) {
+					after = strings.trim_left_space(sline[6:])
+				}
+				for len(after) > 0 && search_count < len(search_domains) {
+					sp := strings.index_any(after, " \t")
+					dom := sp < 0 ? after : after[:sp]
+					after = sp < 0 ? "" : strings.trim_left_space(after[sp + 1:])
+					if len(dom) > 0 {
+						search_domains[search_count] = dom
+						search_count += 1
+					}
+				}
+			}
+		}
+	}
+	if nameserver_count == 0 {
+		nameservers[0] = net.Ip4{1, 1, 1, 1}
+		nameservers[1] = net.Ip4{8, 8, 8, 8}
+		nameserver_count = 2
+	}
+
+	last_error := Client_Error.Dns_Failed
+	for index in 0 ..< nameserver_count {
+		endpoint := net.socket_address(nameservers[index], 53)
+		resolved, query_err := dns_query_a(host, endpoint, timeout_milliseconds)
+		if query_err == .None {
+			return resolved, .None
+		}
+		if query_err == .Unsupported do return {}, .Unsupported
+		// For short hostnames without a dot, retry with configured search domains (e.g. Tailscale MagicDNS).
+		if strings.index_byte(host, '.') < 0 {
+			for si in 0 ..< search_count {
+				dom := search_domains[si]
+				fqdn_buf: [256]u8
+				if len(host) + 1 + len(dom) <= len(fqdn_buf) {
+					_ = memory.bytes_copy(fqdn_buf[:len(host)], transmute([]u8)host)
+					fqdn_buf[len(host)] = '.'
+					_ = memory.bytes_copy(fqdn_buf[len(host) + 1 : len(host) + 1 + len(dom)], transmute([]u8)dom)
+					fqdn := transmute(string)fqdn_buf[:len(host) + 1 + len(dom)]
+					if s_res, s_err := dns_query_a(fqdn, endpoint, timeout_milliseconds); s_err == .None {
+						return s_res, .None
+					}
+				}
+			}
+		}
+		last_error = query_err
+	}
+	return {}, last_error
+}
+
+// ============================================================================
+// Internal Transport and Framing Helpers
+// ============================================================================
+
+@(private)
+client_fill_entropy :: proc(destination: ^[64]u8) {
+	#if target.OS == .Linux || target.OS == .Windows {
+		crypto.rand_bytes(destination[:])
+		return
+	} else {
+		// Deterministic fallback seeded from monotonic clock and stack address on non-OS targets.
+		seed_material: [32]u8
+		t1 := u64(os.monotonic_nanoseconds())
+		t2 := u64(uintptr(destination))
+		for index in 0 ..< 8 {
+			seed_material[index] = u8((t1 >> u64(index * 8)) & 0xFF)
+			seed_material[8 + index] = u8((t2 >> u64(index * 8)) & 0xFF)
+			seed_material[16 + index] = u8(((t1 ~ t2) >> u64(index * 8)) & 0xFF)
+			seed_material[24 + index] = u8(((t1 + u64(index) * 0x9E3779B97F4A7C15) >> u64((index & 7) * 8)) & 0xFF)
+		}
+		first_half := sha256.hash(seed_material[:])
+		seed_material[0] ~= 0xA5
+		second_half := sha256.hash(seed_material[:])
+		for index in 0 ..< 32 {
+			destination[index] = first_half[index]
+			destination[32 + index] = second_half[index]
+		}
+	}
+}
+
+@(private)
+stream_transport_write_all :: proc(stream: ^Http_Stream, data: []u8) -> Client_Error {
+	if len(data) == 0 do return .None
+	if stream.is_https {
+		written, err := tls.tls_write(stream.tls_stream, data)
+		if err != .None || written != len(data) do return .Transport_Error
+		return .None
+	}
+	sock_err := socket.tcp_write_all(stream.tcp, data)
+	if sock_err == .Timed_Out do return .Timed_Out
+	if sock_err != .None do return .Transport_Error
+	return .None
+}
+
+@(private)
+stream_transport_read :: proc(stream: ^Http_Stream, buffer: []u8) -> (bytes_read: int, closed: bool, err: Client_Error) {
+	if stream.is_https {
+		count, tls_err := tls.tls_read(stream.tls_stream, buffer)
+		if tls_err == .Closed do return 0, true, .None
+		if tls_err != .None do return 0, false, .Transport_Error
+		if count <= 0 do return 0, true, .None
+		return count, false, .None
+	}
+	count, sock_err := socket.tcp_read(stream.tcp, buffer)
+	if sock_err == .Closed do return 0, true, .None
+	if sock_err == .Timed_Out do return 0, false, .Timed_Out
+	if sock_err != .None do return 0, false, .Transport_Error
+	if count <= 0 do return 0, true, .None
+	return count, false, .None
+}
+
+@(private)
+stream_refill_pending :: proc(stream: ^Http_Stream) -> (closed: bool, err: Client_Error) {
+	if stream.pending_offset < len(stream.pending) do return false, .None
+	count, is_closed, read_err := stream_transport_read(stream, stream.read_scratch[:])
+	if read_err != .None do return false, read_err
+	if is_closed || count <= 0 {
+		stream.pending = nil
+		stream.pending_offset = 0
+		return true, .None
+	}
+	stream.pending = stream.read_scratch[:count]
+	stream.pending_offset = 0
+	return false, .None
+}
+
+@(private)
+stream_next_raw_byte :: proc(stream: ^Http_Stream) -> (value: u8, closed: bool, err: Client_Error) {
+	is_closed, refill_err := stream_refill_pending(stream)
+	if refill_err != .None do return 0, false, refill_err
+	if is_closed do return 0, true, .None
+	value = stream.pending[stream.pending_offset]
+	stream.pending_offset += 1
+	return value, false, .None
+}
+
+@(private)
+find_header_terminator :: proc "contextless" (data: []u8) -> int {
+	if len(data) < 4 do return -1
+	limit := len(data) - 3
+	for index in 0 ..< limit {
+		if data[index] == '\r' && data[index + 1] == '\n' && data[index + 2] == '\r' && data[index + 3] == '\n' {
+			return index
+		}
+	}
+	return -1
+}
+
+@(private)
+header_list_has :: proc "contextless" (headers: []Header, name: string) -> bool {
+	_, found := header_get(headers, name)
+	return found
+}
+
+@(private)
+response_has_chunked_encoding :: proc "contextless" (headers: []Header) -> bool {
+	for header in headers {
+		if !strings.ascii_equal_fold(header.name, "Transfer-Encoding") do continue
+		value := header.value
+		start := 0
+		for index in 0 ..= len(value) {
+			at_end := index == len(value)
+			if at_end || value[index] == ',' {
+				token := strings.trim_space(value[start:index])
+				if strings.ascii_equal_fold(token, "chunked") do return true
+				start = index + 1
+			}
+		}
+	}
+	return false
+}
+
+@(private)
+count_crlf_lines :: proc "contextless" (data: []u8) -> int {
+	count := 0
+	for index := 0; index + 1 < len(data); index += 1 {
+		if data[index] == '\r' && data[index + 1] == '\n' {
+			count += 1
+		}
+	}
+	return count
+}
+
+@(private)
+parse_response_headers_only :: proc(
+	raw:       []u8,
+	allocator: Allocator,
+	location:  Source_Place,
+) -> (
+	status:             Status,
+	reason:             string,
+	headers:            []Header,
+	headers_backing:    []Header,
+	body_start:         int,
+	has_content_length: bool,
+	content_length:     int,
+	err:                Client_Error,
+) {
+	line_end := find_crlf(raw, 0)
+	if line_end < 0 do return {}, "", nil, nil, 0, false, 0, .Malformed_Response
+	line_bytes := raw[:line_end]
+	if contains_bare_lf(line_bytes) do return {}, "", nil, nil, 0, false, 0, .Malformed_Response
+	line := transmute(string)line_bytes
+
+	space_pos := strings.index_byte(line, ' ')
+	if space_pos <= 0 do return {}, "", nil, nil, 0, false, 0, .Malformed_Response
+	_, _, ver_err := parse_http_version(line[:space_pos])
+	if ver_err != .None do return {}, "", nil, nil, 0, false, 0, .Malformed_Response
+
+	after_version := line[space_pos + 1:]
+	if len(after_version) < 3 do return {}, "", nil, nil, 0, false, 0, .Malformed_Response
+	code := u16(0)
+	for index in 0 ..< 3 {
+		ch := after_version[index]
+		if ch < '0' || ch > '9' do return {}, "", nil, nil, 0, false, 0, .Malformed_Response
+		code = code * 10 + u16(ch - '0')
+	}
+	if code < 100 || code > 599 do return {}, "", nil, nil, 0, false, 0, .Malformed_Response
+
+	reason_text := ""
+	if len(after_version) > 3 {
+		if after_version[3] != ' ' do return {}, "", nil, nil, 0, false, 0, .Malformed_Response
+		reason_text = after_version[4:]
+		if !is_valid_header_value(reason_text) do return {}, "", nil, nil, 0, false, 0, .Malformed_Response
+	}
+
+	line_estimate := count_crlf_lines(raw)
+	if line_estimate < 8 do line_estimate = 8
+	header_storage, alloc_err := memory.make_slice(Header, line_estimate, allocator, location)
+	if alloc_err != .None do return {}, "", nil, nil, 0, false, 0, .Out_Of_Memory
+
+	parsed_headers, parsed_body_start, has_cl, parsed_cl, hdr_err := parse_headers_block(raw, line_end + 2, header_storage)
+	if hdr_err != .None {
+		memory.free_slice(header_storage, allocator, location)
+		return {}, "", nil, nil, 0, false, 0, .Malformed_Response
+	}
+
+	return Status(code), reason_text, parsed_headers, header_storage, parsed_body_start, has_cl, parsed_cl, .None
+}
+
+@(private)
+builder_append_text :: proc(builder: ^strings.Builder, text: string) -> bool {
+	_, write_err := strings.builder_write_string(builder, text)
+	return write_err == .None
+}
+
+@(private)
+builder_append_bytes :: proc(builder: ^strings.Builder, data: []u8) -> bool {
+	_, write_err := strings.builder_write_bytes(builder, data)
+	return write_err == .None
+}
+
+@(private)
+builder_append_u64 :: proc(builder: ^strings.Builder, value: u64) -> bool {
+	_, write_err := strings.builder_write_u64(builder, value)
+	return write_err == .None
+}
+
+@(private)
+build_request_wire :: proc(
+	builder:       ^strings.Builder,
+	method:        Method,
+	parsed_url:    net.Url,
+	port:          u16,
+	is_https:      bool,
+	extra_headers: []Header,
+	body:          []u8,
+) -> Client_Error {
+	// Build request target: path (default "/") + optional "?query".
+	target_path := parsed_url.path
+	if len(target_path) == 0 do target_path = "/"
+	if !is_valid_target(target_path) do return .Invalid_Url
+	if parsed_url.has_query && !is_valid_target(parsed_url.query) do return .Invalid_Url
+
+	if !builder_append_text(builder, method_name(method)) do return .Out_Of_Memory
+	if !builder_append_text(builder, " ") do return .Out_Of_Memory
+	if !builder_append_text(builder, target_path) do return .Out_Of_Memory
+	if parsed_url.has_query {
+		if !builder_append_text(builder, "?") do return .Out_Of_Memory
+		if !builder_append_text(builder, parsed_url.query) do return .Out_Of_Memory
+	}
+	if !builder_append_text(builder, " HTTP/1.1\r\n") do return .Out_Of_Memory
+
+	// Emit Host header if not supplied by caller.
+	if !header_list_has(extra_headers, "Host") {
+		if !builder_append_text(builder, "Host: ") do return .Out_Of_Memory
+		if parsed_url.is_ip6_host {
+			if !builder_append_text(builder, "[") do return .Out_Of_Memory
+			if !builder_append_text(builder, parsed_url.host) do return .Out_Of_Memory
+			if !builder_append_text(builder, "]") do return .Out_Of_Memory
+		} else {
+			if !builder_append_text(builder, parsed_url.host) do return .Out_Of_Memory
+		}
+		default_port := u16(443) if is_https else u16(80)
+		if port != default_port {
+			if !builder_append_text(builder, ":") do return .Out_Of_Memory
+			if !builder_append_u64(builder, u64(port)) do return .Out_Of_Memory
+		}
+		if !builder_append_text(builder, "\r\n") do return .Out_Of_Memory
+	}
+
+	if !header_list_has(extra_headers, "Connection") {
+		if !builder_append_text(builder, "Connection: close\r\n") do return .Out_Of_Memory
+	}
+	if !header_list_has(extra_headers, "User-Agent") {
+		if !builder_append_text(builder, "User-Agent: formula-http/1.0\r\n") do return .Out_Of_Memory
+	}
+
+	has_length_or_te := false
+	for header in extra_headers {
+		if !is_valid_header_name(header.name) || !is_valid_header_value(header.value) {
+			return .Invalid_Argument
+		}
+		if strings.ascii_equal_fold(header.name, "Content-Length") ||
+		   strings.ascii_equal_fold(header.name, "Transfer-Encoding") {
+			has_length_or_te = true
+		}
+		if !builder_append_text(builder, header.name) do return .Out_Of_Memory
+		if !builder_append_text(builder, ": ") do return .Out_Of_Memory
+		if !builder_append_text(builder, header.value) do return .Out_Of_Memory
+		if !builder_append_text(builder, "\r\n") do return .Out_Of_Memory
+	}
+
+	need_content_length := len(body) > 0 || method == .Post || method == .Put || method == .Patch
+	if need_content_length && !has_length_or_te {
+		if !builder_append_text(builder, "Content-Length: ") do return .Out_Of_Memory
+		if !builder_append_u64(builder, u64(len(body))) do return .Out_Of_Memory
+		if !builder_append_text(builder, "\r\n") do return .Out_Of_Memory
+	}
+
+	if !builder_append_text(builder, "\r\n") do return .Out_Of_Memory
+	if len(body) > 0 {
+		if !builder_append_bytes(builder, body) do return .Out_Of_Memory
+	}
+	return .None
+}
+
+// ============================================================================
+// Streaming HTTP/1.1 & HTTPS Client
+// ============================================================================
+
+// Opens an HTTP/1.1 or HTTPS connection to `url`, sends `method` with optional
+// `body` and `options`, and reads the response status line and headers using
+// `allocator`. Call `http_stream_read` to consume the response body incrementally
+// and always finish with `http_stream_close`.
+@(require_results)
+http_stream_open :: proc(
+	method:    Method,
+	url:       string,
+	body:      []u8 = nil,
+	options:   Client_Options = {},
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (stream: Http_Stream, err: Client_Error) {
+	if len(url) == 0 || allocator.procedure == nil do return {}, .Invalid_Argument
+
+	parsed_url, url_err := net.parse_url(url)
+	if url_err != .None || len(parsed_url.host) == 0 do return {}, .Invalid_Url
+
+	is_https := false
+	if strings.ascii_equal_fold(parsed_url.scheme, "http") {
+		is_https = false
+	} else if strings.ascii_equal_fold(parsed_url.scheme, "https") {
+		is_https = true
+	} else {
+		return {}, .Unsupported_Scheme
+	}
+
+	port := parsed_url.port
+	if !parsed_url.has_port {
+		port = u16(443) if is_https else u16(80)
+	}
+
+	timeout := options.timeout_milliseconds
+	if timeout <= 0 do timeout = DEFAULT_CLIENT_TIMEOUT_MS
+
+	resolved_ip, dns_err := resolve_host(parsed_url.host, timeout)
+	if dns_err != .None do return {}, dns_err
+
+	endpoint := net.Socket_Address{address = resolved_ip, port = port}
+	tcp, connect_err := socket.tcp_connect(endpoint)
+	if connect_err == .Unsupported do return {}, .Unsupported
+	if connect_err != .None do return {}, .Connect_Failed
+	_ = socket.tcp_set_timeout(tcp, temporal.from_milliseconds(i64(timeout)))
+
+	result: Http_Stream
+	result.allocator = allocator
+	result.tcp = tcp
+	result.is_https = is_https
+	result.open = true
+
+	if is_https {
+		tls_mem, mem_ok := os.memory_allocate(size_of(tls.Tls_Stream))
+		if !mem_ok {
+			socket.tcp_close(&result.tcp)
+			return {}, .Out_Of_Memory
+		}
+		result.tls_backing = tls_mem
+		result.tls_stream = (^tls.Tls_Stream)(raw_data(tls_mem))
+
+		entropy: [64]u8
+		if options.has_tls_entropy {
+			entropy = options.tls_entropy
+		} else {
+			client_fill_entropy(&entropy)
+		}
+
+		suite := options.tls_cipher_suite
+		if u16(suite) == 0 do suite = .Tls_Aes_128_Gcm_Sha256
+
+		server_name := options.tls_server_name
+		if len(server_name) == 0 {
+			server_name = parsed_url.host
+		}
+
+		tls_err := tls.Tls_Error.None
+		if options.tls_backend.connect != nil {
+			tls_err = options.tls_backend.connect(
+				options.tls_backend.user_data,
+				result.tls_stream,
+				result.tcp,
+				server_name,
+				"http/1.1",
+				!options.insecure_skip_verify,
+				options.verify_tls_hostname || !options.insecure_skip_verify,
+				options.tls_trust_store,
+			)
+		} else {
+			hs_buf, hs_ok := os.memory_allocate(tls.HANDSHAKE_BUFFER_CAPACITY)
+			if !hs_ok {
+				crypto.wipe(entropy[:])
+				http_stream_close(&result, location)
+				return {}, .Out_Of_Memory
+			}
+			defer _ = os.memory_free(hs_buf)
+
+			owned_store: tls.Trust_Store
+			has_owned_store := false
+			defer if has_owned_store do tls.trust_store_destroy(&owned_store, location)
+
+			active_store: ^tls.Trust_Store = nil
+			now_unix: i64 = 0
+			if !options.insecure_skip_verify {
+				if options.tls_trust_store != nil {
+					active_store = options.tls_trust_store
+				} else {
+					loaded, load_err := tls.trust_store_load_system(allocator, location)
+					if load_err != .None {
+						crypto.wipe(entropy[:])
+						http_stream_close(&result, location)
+						return {}, .Tls_Handshake_Failed
+					}
+					owned_store = loaded
+					has_owned_store = true
+					active_store = &owned_store
+				}
+				now_unix, _ = temporal.instant_to_unix_seconds(temporal.instant_now())
+			}
+
+			tls_err = tls.tls_connect(
+				result.tls_stream,
+				result.tcp,
+				server_name,
+				entropy,
+				suite,
+				"http/1.1",
+				options.verify_tls_hostname || active_store != nil,
+				active_store,
+				now_unix,
+				hs_buf,
+			)
+		}
+		crypto.wipe(entropy[:])
+		if tls_err != .None {
+			http_stream_close(&result)
+			return {}, .Tls_Handshake_Failed
+		}
+	}
+
+	// Serialize and transmit the request in a scoped builder so its storage is
+	// released before response header allocation begins.
+	{
+		wire_builder := strings.builder_make(256, allocator, location)
+		defer strings.destroy(&wire_builder, location)
+		send_headers := options.headers
+		extra_stack: [64]Header
+		if options.compressed && !header_list_has(options.headers, "Accept-Encoding") && len(options.headers) < len(extra_stack) {
+			for h, i in options.headers { extra_stack[i] = h }
+			extra_stack[len(options.headers)] = Header{name = "Accept-Encoding", value = "gzip, deflate"}
+			send_headers = extra_stack[:len(options.headers) + 1]
+		}
+		wire_err := build_request_wire(&wire_builder, method, parsed_url, port, is_https, send_headers, body)
+		if wire_err != .None {
+			http_stream_close(&result, location)
+			return {}, wire_err
+		}
+		send_err := stream_transport_write_all(&result, transmute([]u8)strings.to_string(&wire_builder))
+		if send_err != .None {
+			http_stream_close(&result, location)
+			return {}, send_err
+		}
+	}
+
+	// Read raw response bytes until the "\r\n\r\n" header terminator arrives.
+	header_buffer := collections.array_make(u8, 0, allocator, location)
+	defer collections.destroy(&header_buffer, location)
+	header_end := -1
+	for header_end < 0 {
+		count, is_closed, read_err := stream_transport_read(&result, result.read_scratch[:])
+		if read_err != .None {
+			http_stream_close(&result, location)
+			return {}, read_err
+		}
+		if is_closed || count <= 0 {
+			http_stream_close(&result, location)
+			return {}, .Incomplete_Response
+		}
+		if header_buffer.count + count > MAX_RESPONSE_HEADER_BYTES {
+			http_stream_close(&result, location)
+			return {}, .Malformed_Response
+		}
+		if collections.append_slice(&header_buffer, result.read_scratch[:count], location) != .None {
+			http_stream_close(&result, location)
+			return {}, .Out_Of_Memory
+		}
+		header_end = find_header_terminator(collections.to_slice(&header_buffer))
+	}
+
+	raw_received := collections.to_slice(&header_buffer)
+	status, reason, headers, headers_backing, body_start, has_cl, cl_value, parse_err := parse_response_headers_only(raw_received[:header_end + 4], allocator, location)
+	if parse_err != .None {
+		http_stream_close(&result, location)
+		return {}, parse_err
+	}
+
+	// Transfer header buffer ownership to `result` so slices remain valid until `http_stream_close`.
+	if header_buffer.data != nil && header_buffer.capacity > 0 {
+		result.raw_headers = header_buffer.data[:header_buffer.capacity]
+	}
+	header_buffer = {}
+	result.headers_backing = headers_backing
+	result.status = status
+	result.reason = reason
+	result.headers = headers
+	if body_start < len(raw_received) {
+		result.pending = raw_received[body_start:]
+		result.pending_offset = 0
+	}
+
+	status_code := u16(status)
+	body_forbidden := method == .Head || (status_code >= 100 && status_code < 200) || status_code == 204 || status_code == 304
+	if body_forbidden {
+		result.done = true
+	} else if response_has_chunked_encoding(headers) {
+		result.is_chunked = true
+		result.chunk_phase = .Read_Size_Line
+	} else if has_cl {
+		result.has_content_length = true
+		result.content_length = cl_value
+		if cl_value == 0 do result.done = true
+	}
+
+	return result, .None
+}
+
+@(private)
+http_stream_read_chunked :: proc(stream: ^Http_Stream, buffer: []u8) -> (bytes_read: int, done: bool, err: Client_Error) {
+	for {
+		switch stream.chunk_phase {
+		case .Finished:
+			stream.done = true
+			return 0, true, .None
+
+		case .Read_Size_Line:
+			value, closed, read_err := stream_next_raw_byte(stream)
+			if read_err != .None do return 0, false, read_err
+			if closed do return 0, true, .Incomplete_Response
+			if stream.chunk_saw_cr {
+				if value != '\n' do return 0, true, .Malformed_Response
+				stream.chunk_saw_cr = false
+				chunk_size, size_ok := parse_chunk_size(stream.chunk_line[:stream.chunk_line_length])
+				stream.chunk_line_length = 0
+				if !size_ok do return 0, true, .Malformed_Response
+				if chunk_size == 0 {
+					stream.chunk_phase = .Read_Trailers
+				} else {
+					stream.chunk_remaining = chunk_size
+					stream.chunk_phase = .Read_Data
+				}
+			} else if value == '\r' {
+				stream.chunk_saw_cr = true
+			} else if value == '\n' {
+				return 0, true, .Malformed_Response
+			} else {
+				if stream.chunk_line_length >= len(stream.chunk_line) do return 0, true, .Malformed_Response
+				stream.chunk_line[stream.chunk_line_length] = value
+				stream.chunk_line_length += 1
+			}
+
+		case .Read_Data:
+			closed, refill_err := stream_refill_pending(stream)
+			if refill_err != .None do return 0, false, refill_err
+			if closed do return 0, true, .Incomplete_Response
+			available := len(stream.pending) - stream.pending_offset
+			take := len(buffer)
+			if available < take do take = available
+			if stream.chunk_remaining < take do take = stream.chunk_remaining
+			_ = memory.bytes_copy(buffer[:take], stream.pending[stream.pending_offset : stream.pending_offset + take])
+			stream.pending_offset += take
+			stream.chunk_remaining -= take
+			stream.body_bytes_read += take
+			if stream.chunk_remaining == 0 {
+				stream.chunk_phase = .Read_Data_Cr
+			}
+			return take, false, .None
+
+		case .Read_Data_Cr:
+			value, closed, read_err := stream_next_raw_byte(stream)
+			if read_err != .None do return 0, false, read_err
+			if closed do return 0, true, .Incomplete_Response
+			if value != '\r' do return 0, true, .Malformed_Response
+			stream.chunk_phase = .Read_Data_Lf
+
+		case .Read_Data_Lf:
+			value, closed, read_err := stream_next_raw_byte(stream)
+			if read_err != .None do return 0, false, read_err
+			if closed do return 0, true, .Incomplete_Response
+			if value != '\n' do return 0, true, .Malformed_Response
+			stream.chunk_phase = .Read_Size_Line
+
+		case .Read_Trailers:
+			value, closed, read_err := stream_next_raw_byte(stream)
+			if read_err != .None do return 0, false, read_err
+			if closed do return 0, true, .Incomplete_Response
+			if stream.chunk_saw_cr {
+				if value != '\n' do return 0, true, .Malformed_Response
+				stream.chunk_saw_cr = false
+				if stream.chunk_line_length == 0 {
+					stream.chunk_phase = .Finished
+					stream.done = true
+					return 0, true, .None
+				}
+				stream.chunk_line_length = 0
+			} else if value == '\r' {
+				stream.chunk_saw_cr = true
+			} else if value == '\n' {
+				return 0, true, .Malformed_Response
+			} else {
+				// Count non-empty trailer line bytes so empty line detection stays exact.
+				stream.chunk_line_length += 1
+			}
+		}
+	}
+}
+
+// Reads the next chunk of decoded response body bytes from `stream` into `buffer`.
+// Transparently decodes chunked transfer coding when present. Returns
+// `(bytes_read, done, err)`; when `done` is true, any final `bytes_read > 0`
+// must still be processed by the caller before stopping.
+@(require_results)
+http_stream_read :: proc(stream: ^Http_Stream, buffer: []u8) -> (bytes_read: int, done: bool, err: Client_Error) {
+	if stream == nil do return 0, true, .Invalid_Argument
+	if stream.done do return 0, true, .None
+	if !stream.open do return 0, true, .Transport_Error
+	if len(buffer) == 0 do return 0, false, .None
+
+	if stream.is_chunked {
+		return http_stream_read_chunked(stream, buffer)
+	}
+
+	if stream.has_content_length {
+		remaining := stream.content_length - stream.body_bytes_read
+		if remaining <= 0 {
+			stream.done = true
+			return 0, true, .None
+		}
+		closed, refill_err := stream_refill_pending(stream)
+		if refill_err != .None do return 0, false, refill_err
+		if closed do return 0, true, .Incomplete_Response
+		available := len(stream.pending) - stream.pending_offset
+		take := len(buffer)
+		if available < take do take = available
+		if remaining < take do take = remaining
+		_ = memory.bytes_copy(buffer[:take], stream.pending[stream.pending_offset : stream.pending_offset + take])
+		stream.pending_offset += take
+		stream.body_bytes_read += take
+		if stream.body_bytes_read >= stream.content_length {
+			stream.done = true
+		}
+		return take, stream.done, .None
+	}
+
+	// Close-delimited (EOF) body.
+	closed, refill_err := stream_refill_pending(stream)
+	if refill_err != .None do return 0, false, refill_err
+	if closed {
+		stream.done = true
+		return 0, true, .None
+	}
+	available := len(stream.pending) - stream.pending_offset
+	take := len(buffer)
+	if available < take do take = available
+	_ = memory.bytes_copy(buffer[:take], stream.pending[stream.pending_offset : stream.pending_offset + take])
+	stream.pending_offset += take
+	stream.body_bytes_read += take
+	return take, false, .None
+}
+
+// Closes `stream`, releasing its underlying TCP socket, any TLS 1.3 state,
+// and any owned response header buffers. Safe to call more than once.
+http_stream_close :: proc(stream: ^Http_Stream, location := #caller_location) {
+	if stream == nil do return
+	if stream.is_https && stream.tls_stream != nil {
+		tls.tls_close(stream.tls_stream)
+		if len(stream.tls_backing) > 0 {
+			_ = os.memory_free(stream.tls_backing)
+		}
+		stream.tls_stream = nil
+		stream.tls_backing = nil
+		stream.tcp = {}
+	} else {
+		socket.tcp_close(&stream.tcp)
+	}
+	if stream.allocator.procedure != nil {
+		if len(stream.headers_backing) > 0 {
+			memory.free_slice(stream.headers_backing, stream.allocator, location)
+		}
+		if len(stream.raw_headers) > 0 {
+			memory.free_slice(stream.raw_headers, stream.allocator, location)
+		}
+	}
+	stream.headers_backing = nil
+	stream.raw_headers = nil
+	stream.headers = nil
+	stream.reason = ""
+	stream.pending = nil
+	stream.pending_offset = 0
+	stream.open = false
+	stream.done = true
+}
+
+// ============================================================================
+// One-Shot HTTP/1.1 & HTTPS Client Helpers
+// ============================================================================
+
+// Performs a complete HTTP/1.1 or HTTPS request (GET, POST, PUT, DELETE,
+// or any `Method`) to `url`, buffering headers and the decoded response body
+// (Content-Length, chunked, or close-delimited) using `allocator`.
+// Release the returned `Client_Response` with `response_destroy`.
+@(require_results)
+http_request :: proc(
+	method:    Method,
+	url:       string,
+	body:      []u8 = nil,
+	options:   Client_Options = {},
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (response: Client_Response, err: Client_Error) {
+	stream, open_err := http_stream_open(method, url, body, options, allocator, location)
+	if open_err != .None do return {}, open_err
+	defer http_stream_close(&stream, location)
+
+	max_bytes := options.max_response_bytes
+	if max_bytes <= 0 do max_bytes = DEFAULT_MAX_RESPONSE_BYTES
+
+	body_buffer := collections.array_make(u8, 0, allocator, location)
+	defer collections.destroy(&body_buffer, location)
+	chunk: [2048]u8
+	for {
+		count, done, read_err := http_stream_read(&stream, chunk[:])
+		if read_err != .None do return {}, read_err
+		if count > 0 {
+			if body_buffer.count + count > max_bytes do return {}, .Buffer_Too_Small
+			if collections.append_slice(&body_buffer, chunk[:count], location) != .None {
+				return {}, .Out_Of_Memory
+			}
+		}
+		if done do break
+	}
+
+	// Transfer header and body allocations to the returned response so defers release nothing owned.
+	result := Client_Response{
+		status          = stream.status,
+		reason          = stream.reason,
+		headers         = stream.headers,
+		body            = collections.to_slice(&body_buffer),
+		allocator       = allocator,
+		raw_headers     = stream.raw_headers,
+		headers_backing = stream.headers_backing,
+	}
+	if body_buffer.data != nil && body_buffer.capacity > 0 {
+		result.body_backing = body_buffer.data[:body_buffer.capacity]
+	}
+	stream.raw_headers = nil
+	stream.headers_backing = nil
+	stream.headers = nil
+	stream.reason = ""
+	stream.pending = nil
+	body_buffer = {}
+	// Transparent gzip / deflate decompression when `options.compressed` is enabled.
+	if options.compressed && len(result.body) > 0 {
+		if enc, has_enc := header_get(result.headers, "Content-Encoding"); has_enc {
+			enc_trimmed := trim_ows(enc)
+			decoded: []u8 = nil
+			dec_ok := false
+			too_big := false
+			if strings.ascii_equal_fold(enc_trimmed, "gzip") || strings.ascii_equal_fold(enc_trimmed, "x-gzip") {
+				out, _, g_err := gzip.decompress(result.body, max_bytes, allocator, location)
+				if g_err == .None {
+					decoded, dec_ok = out, true
+				} else if g_err == .Output_Too_Small {
+					too_big = true
+				}
+			} else if strings.ascii_equal_fold(enc_trimmed, "deflate") {
+				out, z_err := zlib.decompress(result.body, max_bytes, allocator, location)
+				if z_err == .None {
+					decoded, dec_ok = out, true
+				} else if z_err == .Output_Too_Small {
+					too_big = true
+				} else {
+					raw_out, d_err := deflate.decompress(result.body, max_bytes, allocator, location)
+					if d_err == .None {
+						decoded, dec_ok = raw_out, true
+					} else if d_err == .Output_Too_Small {
+						too_big = true
+					}
+				}
+			}
+			if too_big {
+				response_destroy(&result, location)
+				return {}, .Buffer_Too_Small
+			}
+			if dec_ok {
+				if len(result.body_backing) > 0 {
+					memory.free_slice(result.body_backing, allocator, location)
+				}
+				result.body = decoded
+				result.body_backing = decoded
+			}
+		}
+	}
+	return result, .None
+}
+
+// Performs an HTTP/1.1 or HTTPS GET request to `url`, allocating the parsed
+// response headers and decoded body using `allocator`.
+// Release the returned `Client_Response` with `response_destroy`.
+@(require_results)
+http_get :: proc(
+	url:       string,
+	options:   Client_Options = {},
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (response: Client_Response, err: Client_Error) {
+	return http_request(.Get, url, nil, options, allocator, location)
+}
+
+// Performs an HTTP/1.1 or HTTPS POST request to `url` with `content_type` and
+// `body`, allocating the parsed response headers and decoded body using `allocator`.
+// Release the returned `Client_Response` with `response_destroy`.
+@(require_results)
+http_post :: proc(
+	url:          string,
+	content_type: string,
+	body:         []u8,
+	options:      Client_Options = {},
+	allocator:    Allocator = context.allocator,
+	location := #caller_location,
+) -> (response: Client_Response, err: Client_Error) {
+	if len(content_type) == 0 || header_list_has(options.headers, "Content-Type") {
+		return http_request(.Post, url, body, options, allocator, location)
+	}
+
+	updated := options
+	stack_headers: [64]Header
+	total := len(options.headers) + 1
+	if total <= len(stack_headers) {
+		for index in 0 ..< len(options.headers) {
+			stack_headers[index] = options.headers[index]
+		}
+		stack_headers[len(options.headers)] = Header{name = "Content-Type", value = content_type}
+		updated.headers = stack_headers[:total]
+		return http_request(.Post, url, body, updated, allocator, location)
+	}
+
+	if allocator.procedure == nil do return {}, .Invalid_Argument
+	merged, alloc_err := memory.make_slice(Header, total, allocator, location)
+	if alloc_err != .None do return {}, .Out_Of_Memory
+	defer memory.free_slice(merged, allocator, location)
+	for index in 0 ..< len(options.headers) {
+		merged[index] = options.headers[index]
+	}
+	merged[len(options.headers)] = Header{name = "Content-Type", value = content_type}
+	updated.headers = merged
+	return http_request(.Post, url, body, updated, allocator, location)
+}

@@ -1,0 +1,416 @@
+#module os
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "std:sys/windows"
+#import "std:temporal"
+#import "std:text/utf16"
+
+@(private)
+append_windows_argument :: proc(builder: ^strings.Builder, argument: string) -> bool {
+	bytes := transmute([]u8)argument
+	needs_quotes := len(bytes) == 0
+	for ch in bytes {
+		if ch == ' ' || ch == '\t' || ch == '"' {
+			needs_quotes = true
+			break
+		}
+	}
+	if !needs_quotes {
+		_, err := strings.builder_write_string(builder, argument)
+		return err == .None
+	}
+	if strings.builder_write_byte(builder, '"') != .None do return false
+	backslashes := 0
+	for ch in bytes {
+		if ch == '\\' {
+			backslashes += 1
+		} else if ch == '"' {
+			if _, err := strings.builder_write_repeated(builder, '\\', backslashes * 2 + 1); err != .None do return false
+			if strings.builder_write_byte(builder, '"') != .None do return false
+			backslashes = 0
+		} else {
+			if backslashes > 0 {
+				if _, err := strings.builder_write_repeated(builder, '\\', backslashes); err != .None do return false
+				backslashes = 0
+			}
+			if strings.builder_write_byte(builder, ch) != .None do return false
+		}
+	}
+	if backslashes > 0 {
+		if _, err := strings.builder_write_repeated(builder, '\\', backslashes * 2); err != .None do return false
+	}
+	return strings.builder_write_byte(builder, '"') == .None
+}
+
+@(private)
+build_windows_command_line :: proc(command: []string, allocator: Allocator) -> (command_utf16: []u16, err: Error) {
+	builder := strings.builder_make(64, allocator)
+	defer strings.destroy(&builder)
+
+	// Normalize forward slashes in the executable path for Windows CreateProcessW.
+	exe_builder := strings.builder_make(len(command[0]), allocator)
+	defer strings.destroy(&exe_builder)
+	for ch in transmute([]u8)command[0] {
+		out_ch := ch
+		if out_ch == '/' do out_ch = '\\'
+		if strings.builder_write_byte(&exe_builder, out_ch) != .None do return nil, .Out_Of_Memory
+	}
+	if !append_windows_argument(&builder, strings.to_string(&exe_builder)) do return nil, .Out_Of_Memory
+	for index in 1 ..< len(command) {
+		if strings.builder_write_byte(&builder, ' ') != .None do return nil, .Out_Of_Memory
+		if !append_windows_argument(&builder, command[index]) do return nil, .Out_Of_Memory
+	}
+	units, encode_err := utf16.encode_alloc(strings.to_string(&builder), allocator)
+	return units, allocator_error_to_os_error(encode_err)
+}
+
+@(private)
+build_windows_environment_block :: proc(extra_environment: []string, allocator: Allocator) -> (block_utf16: []u16, err: Error) {
+	if len(extra_environment) == 0 do return nil, .None
+	base_entries, env_err := platform_environ_list(allocator, #location())
+	if env_err != .None do return nil, env_err
+
+	entries := collections.array_make(string, len(base_entries) + len(extra_environment), allocator)
+	defer collections.destroy(&entries)
+	for entry in base_entries {
+		if app_err := collections.append(&entries, entry); app_err != .None {
+			return nil, allocator_error_to_os_error(app_err)
+		}
+	}
+	for override in extra_environment {
+		eq := strings.index_byte(override, '=')
+		key := override[:eq]
+		entry_slice := collections.to_slice(&entries)
+		replaced := false
+		for index in 0 ..< len(entry_slice) {
+			existing := entry_slice[index]
+			existing_eq := strings.index_byte(existing, '=')
+			if existing_eq > 0 && strings.ascii_equal_fold(existing[:existing_eq], key) {
+				entry_slice[index] = override
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			if app_err := collections.append(&entries, override); app_err != .None {
+				return nil, allocator_error_to_os_error(app_err)
+			}
+		}
+	}
+
+	// Each entry and its NUL, then the NUL of the block, which encode_alloc writes.
+	builder := strings.builder_make(256, allocator)
+	defer strings.destroy(&builder)
+	entry_slice := collections.to_slice(&entries)
+	for entry in entry_slice {
+		if _, write_err := strings.builder_write_string(&builder, entry); write_err != .None do return nil, .Out_Of_Memory
+		if strings.builder_write_byte(&builder, 0) != .None do return nil, .Out_Of_Memory
+	}
+	if len(entry_slice) == 0 {
+		if strings.builder_write_byte(&builder, 0) != .None do return nil, .Out_Of_Memory
+	}
+	units, encode_err := utf16.encode_alloc(strings.to_string(&builder), allocator)
+	return units, allocator_error_to_os_error(encode_err)
+}
+
+@(private)
+windows_prepare_stdio_handle :: proc(spec: File, default_device: u32, is_input: bool) -> (handle: windows.Handle, owned: bool, err: Error) {
+	if spec.kind == .Null {
+		nul_utf16 := [4]u16{'N', 'U', 'L', 0}
+		access := windows.GENERIC_READ if is_input else windows.GENERIC_WRITE
+		share := windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE
+		nul_handle, opened := windows.file_open(windows.wstring(&nul_utf16[0]), access, share, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL)
+		if !opened do return nil, false, windows_error_to_error(windows.last_error())
+		_ = windows.handle_set_inheritable(nul_handle, true)
+		return nul_handle, true, .None
+	}
+
+	source: windows.Handle = nil
+	if spec.kind == .Closed {
+		source = windows.standard_handle(default_device)
+	} else {
+		resolved, ok := windows_resolve_handle(spec)
+		if !ok do return nil, false, .Invalid_File
+		source = resolved
+	}
+	if !windows.handle_valid(source) do return source, false, .None
+
+	// Duplicate as an inheritable handle so the caller never has to mutate inheritance flags on its own handle.
+	current_proc := windows.GetCurrentProcess()
+	duplicated: windows.Handle = nil
+	if bool(windows.DuplicateHandle(current_proc, source, current_proc, &duplicated, 0, true, windows.DUPLICATE_SAME_ACCESS)) {
+		return duplicated, true, .None
+	}
+	return source, false, .None
+}
+
+@(private)
+platform_process_start :: proc(desc: Process_Desc) -> (proc_handle: Process, err: Error) {
+	prep_arena := memory.growing_arena_make(heap_allocator(), 65536)
+	defer memory.growing_arena_destroy(&prep_arena)
+	prep_alloc := memory.growing_arena_allocator(&prep_arena)
+
+	command_utf16, cmd_err := build_windows_command_line(desc.command, prep_alloc)
+	if cmd_err != .None || len(command_utf16) == 0 do return Process{}, cmd_err
+
+	working_directory_scratch: utf16.Scratch
+	defer utf16.scratch_release(&working_directory_scratch)
+	working_directory_utf16: windows.wstring = nil
+	if len(desc.working_dir) > 0 {
+		encoded, cwd_err := windows_utf16_encode(&working_directory_scratch, desc.working_dir, true)
+		if cwd_err != .None do return Process{}, cwd_err
+		working_directory_utf16 = encoded
+	}
+
+	env_ptr: rawptr = nil
+	creation_flags: u32 = 0
+	if len(desc.env) > 0 {
+		environment_utf16, env_err := build_windows_environment_block(desc.env, prep_alloc)
+		if env_err != .None || len(environment_utf16) == 0 do return Process{}, env_err
+		env_ptr = raw_data(environment_utf16)
+		creation_flags = windows.CREATE_UNICODE_ENVIRONMENT
+	}
+
+	startup: windows.Startup_Info_W
+	startup.cb = u32(size_of(windows.Startup_Info_W))
+	redirect_any := desc.stdin.kind != .Closed || desc.stdout.kind != .Closed || desc.stderr.kind != .Closed
+	inherit_handles := false
+
+	in_owned := false
+	out_owned := false
+	err_owned := false
+	if redirect_any {
+		in_h, in_own, in_err := windows_prepare_stdio_handle(desc.stdin, windows.STD_INPUT_HANDLE, true)
+		if in_err != .None do return Process{}, in_err
+		out_h, out_own, out_err := windows_prepare_stdio_handle(desc.stdout, windows.STD_OUTPUT_HANDLE, false)
+		if out_err != .None {
+			if in_own do _ = windows.file_close(in_h)
+			return Process{}, out_err
+		}
+		err_h, err_own, err_err := windows_prepare_stdio_handle(desc.stderr, windows.STD_ERROR_HANDLE, false)
+		if err_err != .None {
+			if in_own do _ = windows.file_close(in_h)
+			if out_own do _ = windows.file_close(out_h)
+			return Process{}, err_err
+		}
+		startup.flags = windows.STARTF_USESTDHANDLES
+		startup.std_input = in_h
+		startup.std_output = out_h
+		startup.std_error = err_h
+		in_owned = in_own
+		out_owned = out_own
+		err_owned = err_own
+		inherit_handles = true
+	}
+
+	info: windows.Process_Information
+	created := windows.process_create(nil, windows.wstring(raw_data(command_utf16)), inherit_handles, creation_flags, &startup, &info, env_ptr, working_directory_utf16)
+	last := windows.last_error()
+
+	if in_owned do _ = windows.file_close(startup.std_input)
+	if out_owned do _ = windows.file_close(startup.std_output)
+	if err_owned do _ = windows.file_close(startup.std_error)
+
+	if !created do return Process{}, windows_error_to_error(last)
+	_ = windows.file_close(info.thread_handle)
+	return Process{
+		pid     = i32(info.process_id),
+		handle  = info.process_handle,
+		running = true,
+	}, .None
+}
+
+@(private)
+platform_process_wait :: proc(proc_handle: ^Process, timeout: temporal.Duration) -> (state: Process_State, err: Error) {
+	if !windows.handle_valid(proc_handle.handle) do return {}, .Invalid_Argument
+	wait_ms := windows.INFINITE
+	if timeout >= 0 {
+		ms := i64(timeout) / 1_000_000
+		if ms >= i64(windows.INFINITE) {
+			wait_ms = windows.INFINITE - 1
+		} else if ms > 0 {
+			wait_ms = u32(ms)
+		} else {
+			wait_ms = 0
+		}
+	}
+	wait_status := windows.wait_single_object(proc_handle.handle, wait_ms)
+	if wait_status == windows.WAIT_TIMEOUT {
+		return Process_State{pid = int(proc_handle.pid), exited = false}, .Timeout
+	}
+	if wait_status != windows.WAIT_OBJECT_0 do return {}, windows_error_to_error(windows.last_error())
+	code, code_ok := windows.process_exit_code(proc_handle.handle)
+	if !code_ok do return {}, windows_error_to_error(windows.last_error())
+	proc_handle.running = false
+	proc_handle.exited = true
+	proc_handle.exit_code = int(code)
+	return Process_State{
+		pid       = int(proc_handle.pid),
+		exited    = true,
+		exit_code = int(code),
+		success   = code == 0,
+	}, .None
+}
+
+@(private)
+platform_process_kill :: proc(proc_handle: ^Process) -> Error {
+	if !windows.handle_valid(proc_handle.handle) do return .Invalid_Argument
+	if !windows.process_terminate(proc_handle.handle, 1) do return windows_error_to_error(windows.last_error())
+	return .None
+}
+
+@(private)
+platform_process_close :: proc(proc_handle: ^Process) -> Error {
+	if windows.handle_valid(proc_handle.handle) {
+		closed := windows.file_close(proc_handle.handle)
+		proc_handle.handle = nil
+		if !closed do return windows_error_to_error(windows.last_error())
+	}
+	return .None
+}
+
+@(private)
+platform_process_run :: proc(desc: Process_Desc, allocator: Allocator, location: Source_Place) -> (output: Process_Output, err: Error) {
+	out_read, out_write, out_pipe_err := pipe()
+	if out_pipe_err != .None do return {}, out_pipe_err
+	err_read, err_write, err_pipe_err := pipe()
+	if err_pipe_err != .None {
+		_ = close(out_read)
+		_ = close(out_write)
+		return {}, err_pipe_err
+	}
+
+	run_desc := desc
+	run_desc.stdout = out_write
+	run_desc.stderr = err_write
+
+	child, start_err := platform_process_start(run_desc)
+	_ = close(out_write)
+	_ = close(err_write)
+	if start_err != .None {
+		_ = close(out_read)
+		_ = close(err_read)
+		return {}, start_err
+	}
+	defer _ = process_close(&child)
+
+	// Accumulate pipe output on the heap so callers passing a fixed bump arena only
+	// pay for the exact final byte count once instead of geometric growth + shrink copies.
+	out_accum := collections.array_make(u8, 256, heap_allocator())
+	defer collections.destroy(&out_accum)
+	err_accum := collections.array_make(u8, 256, heap_allocator())
+	defer collections.destroy(&err_accum)
+	out_open := true
+	err_open := true
+	drain_err := Error.None
+	chunk: [8192]u8
+
+	for out_open || err_open {
+		did_read := false
+		if out_open {
+			avail, peek_ok := windows.pipe_available_bytes(out_read.handle)
+			if !peek_ok {
+				out_open = false
+			} else if avail > 0 {
+				to_read := int(avail)
+				if to_read > len(chunk) do to_read = len(chunk)
+				n, read_ok := windows.read_bytes(out_read.handle, chunk[:to_read])
+				if !read_ok || n == 0 {
+					out_open = false
+				} else {
+					did_read = true
+					if app_err := collections.append_slice(&out_accum, chunk[:int(n)]); app_err != .None {
+						drain_err = allocator_error_to_os_error(app_err)
+						break
+					}
+				}
+			}
+		}
+		if err_open {
+			avail, peek_ok := windows.pipe_available_bytes(err_read.handle)
+			if !peek_ok {
+				err_open = false
+			} else if avail > 0 {
+				to_read := int(avail)
+				if to_read > len(chunk) do to_read = len(chunk)
+				n, read_ok := windows.read_bytes(err_read.handle, chunk[:to_read])
+				if !read_ok || n == 0 {
+					err_open = false
+				} else {
+					did_read = true
+					if app_err := collections.append_slice(&err_accum, chunk[:int(n)]); app_err != .None {
+						drain_err = allocator_error_to_os_error(app_err)
+						break
+					}
+				}
+			}
+		}
+		if !did_read && (out_open || err_open) {
+			windows.sleep_milliseconds(1)
+		}
+	}
+
+	_ = close(out_read)
+	_ = close(err_read)
+
+	state, wait_err := process_wait(&child)
+	if drain_err != .None do return {}, drain_err
+	if wait_err != .None do return {}, wait_err
+
+	out_src := collections.to_slice(&out_accum)
+	err_src := collections.to_slice(&err_accum)
+	out_final: []u8
+	err_final: []u8
+	if len(out_src) > 0 {
+		buf, alloc_err := memory.make_slice_non_zeroed(u8, len(out_src), allocator, location)
+		if alloc_err == .Mode_Not_Implemented {
+			buf, alloc_err = memory.make_slice(u8, len(out_src), allocator, location)
+		}
+		if alloc_err != .None do return {}, allocator_error_to_os_error(alloc_err)
+		_ = memory.bytes_copy(buf, out_src)
+		out_final = buf
+	}
+	if len(err_src) > 0 {
+		buf, alloc_err := memory.make_slice_non_zeroed(u8, len(err_src), allocator, location)
+		if alloc_err == .Mode_Not_Implemented {
+			buf, alloc_err = memory.make_slice(u8, len(err_src), allocator, location)
+		}
+		if alloc_err != .None {
+			if len(out_final) > 0 do memory.free(out_final, allocator, location)
+			return {}, allocator_error_to_os_error(alloc_err)
+		}
+		_ = memory.bytes_copy(buf, err_src)
+		err_final = buf
+	}
+	return Process_Output{
+		exit_code    = state.exit_code,
+		stdout_bytes = out_final,
+		stderr_bytes = err_final,
+	}, .None
+}
+
+@(private)
+platform_process_open :: proc(process_identifier: int) -> (proc_handle: Process, err: Error) {
+	access := windows.PROCESS_QUERY_LIMITED_INFORMATION | windows.SYNCHRONIZE
+	handle := windows.OpenProcess(access, false, u32(process_identifier))
+	if !windows.handle_valid(handle) do return Process{}, windows_error_to_error(windows.last_error())
+	return Process{pid = i32(process_identifier), handle = handle, running = true}, .None
+}
+
+@(private)
+platform_process_list :: proc(allocator: Allocator, location: Source_Place) -> (pids: []int, err: Error) {
+	_ = allocator
+	_ = location
+	return nil, .Unsupported
+}
+
+@(private)
+platform_process_info_by_pid :: proc(process_id: int, selection: Process_Info_Fields, allocator: Allocator, location: Source_Place) -> (info: Process_Info, err: Error) {
+	_ = process_id
+	_ = selection
+	_ = allocator
+	_ = location
+	return {}, .Unsupported
+}

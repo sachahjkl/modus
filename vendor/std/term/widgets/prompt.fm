@@ -1,0 +1,325 @@
+#module widgets
+
+// The prompts as widgets: a state, an update that takes one key, and a view
+// that writes the state (src/md/features/terminal.md, "Raw input and the
+// prompts"). `std:term` reads the keys from a terminal and draws the views;
+// a test gives the keys and reads the views, with no terminal.
+
+#import "std:io"
+#import "std:term/style"
+#import "std:text/utf8"
+
+// What a key does.
+Key_Kind :: enum u8 {
+	Other        = 0, // a byte or a sequence that no prompt reads, read whole
+	Character    = 1, // a code point to type: `character`
+	Enter        = 2,
+	Tab          = 3,
+	Backspace    = 4,
+	Delete       = 5,
+	Escape       = 6,
+	Up           = 7,
+	Down         = 8,
+	Left         = 9,
+	Right        = 10,
+	Home         = 11,
+	End          = 12,
+	Interrupt    = 13, // Ctrl-C, which raw input reads as a key
+	End_Of_Input = 14, // Ctrl-D
+}
+
+// One key of a terminal.
+Key :: struct {
+	kind:      Key_Kind,
+	character: rune, // the code point of a `Character`
+}
+
+// The state of a prompt after a key.
+Prompt_Status :: enum u8 {
+	Pending   = 0,
+	Done      = 1,
+	Cancelled = 2,
+}
+
+@(private = "file")
+ESCAPE :: u8(0x1B)
+
+// The key of the CSI or SS3 sequence whose final byte is final, with the number of its parameter (`ESC [ 3 ~`).
+@(private = "file")
+sequence_key :: proc "contextless" (final: u8, parameter: int) -> Key_Kind {
+	switch final {
+	case 'A': return .Up
+	case 'B': return .Down
+	case 'C': return .Right
+	case 'D': return .Left
+	case 'H': return .Home
+	case 'F': return .End
+	case '~':
+		switch parameter {
+		case 1, 7: return .Home
+		case 3:    return .Delete
+		case 4, 8: return .End
+		}
+	}
+	return .Other
+}
+
+// Reads one key from the start of bytes, as a terminal in raw mode sends it, and returns it with the count of its
+// bytes; 0 bytes give a key `.Other` of 0 bytes. An incomplete sequence at the end of bytes is one key `.Other`.
+key_decode :: proc "contextless" (bytes: []u8) -> (key: Key, used: int) {
+	if len(bytes) == 0 do return Key{}, 0
+	first := bytes[0]
+	if first == ESCAPE {
+		if len(bytes) == 1 do return Key{kind = .Escape}, 1
+		if bytes[1] == 'O' {
+			if len(bytes) < 3 do return Key{}, len(bytes)
+			return Key{kind = sequence_key(bytes[2], 0)}, 3
+		}
+		if bytes[1] != '[' do return Key{kind = .Escape}, 1
+		// CSI: parameters, then a final byte from 0x40 to 0x7E.
+		parameter := 0
+		index := 2
+		for index < len(bytes) {
+			value := bytes[index]
+			if value >= 0x40 && value <= 0x7E do return Key{kind = sequence_key(value, parameter)}, index + 1
+			if value >= '0' && value <= '9' && parameter < 1000 do parameter = parameter * 10 + int(value - '0')
+			index += 1
+		}
+		return Key{}, len(bytes)
+	}
+	switch first {
+	case '\r', '\n': return Key{kind = .Enter}, 1
+	case '\t':       return Key{kind = .Tab}, 1
+	case 0x7F, 0x08: return Key{kind = .Backspace}, 1
+	case 0x03:       return Key{kind = .Interrupt}, 1
+	case 0x04:       return Key{kind = .End_Of_Input}, 1
+	}
+	if first < 0x20 do return Key{}, 1
+	if !utf8.full_rune(bytes) do return Key{}, len(bytes)
+	code_point, width := utf8.decode_rune(bytes)
+	if width <= 0 || !utf8.is_valid_rune(code_point) || (code_point == 0xFFFD && width == 1) do return Key{}, 1
+	return Key{kind = .Character, character = rune(code_point)}, width
+}
+
+// Writes the head of a prompt: `?` in the accent, a space and the question, strong.
+@(private = "file")
+output_question :: proc(output: ^style.Output, question: string, theme: Theme, capabilities: style.Capabilities) {
+	style.output_span(output, theme.accent, "?", capabilities)
+	style.output_write(output, " ")
+	style.output_span(output, theme.strong, question, capabilities)
+}
+
+// Writes the end of a prompt that ended: its answer in the accent, or `cancelled` muted.
+@(private = "file")
+output_answer :: proc(output: ^style.Output, status: Prompt_Status, answer: string, theme: Theme, capabilities: style.Capabilities) {
+	style.output_write(output, " ")
+	if status == .Cancelled {
+		style.output_span(output, theme.muted, "cancelled", capabilities)
+	} else {
+		style.output_span(output, theme.accent, answer, capabilities)
+	}
+}
+
+// ============================================================================
+// Confirm
+// ============================================================================
+
+// A question that takes yes or no.
+Confirm :: struct {
+	question:    string,
+	default_yes: bool, // the answer of Enter
+	answer:      bool, // once done
+	status:      Prompt_Status,
+}
+
+// Takes one key: `y` or `n` in either case answers, Enter takes the default, Escape and Ctrl-C cancel.
+confirm_update :: proc "contextless" (state: ^Confirm, key: Key) -> Prompt_Status {
+	if state.status != .Pending do return state.status
+	#partial switch key.kind {
+	case .Character:
+		switch key.character {
+		case 'y', 'Y':
+			state.answer = true
+			state.status = .Done
+		case 'n', 'N':
+			state.answer = false
+			state.status = .Done
+		}
+	case .Enter:
+		state.answer = state.default_yes
+		state.status = .Done
+	case .Escape, .Interrupt:
+		state.status = .Cancelled
+	}
+	return state.status
+}
+
+// Writes the prompt: `? question (y/N)` while it waits, `? question yes` once it ended.
+confirm_view :: proc(state: Confirm, theme: Theme, capabilities: style.Capabilities, writer: io.Writer) -> io.Error {
+	output := style.Output{writer = writer}
+	output_question(&output, state.question, theme, capabilities)
+	if state.status == .Pending {
+		style.output_write(&output, " ")
+		style.output_span(&output, theme.muted, "(Y/n)" if state.default_yes else "(y/N)", capabilities)
+	} else {
+		output_answer(&output, state.status, "yes" if state.answer else "no", theme, capabilities)
+	}
+	return output.error
+}
+
+// ============================================================================
+// Choice
+// ============================================================================
+
+// A question that takes one of options.
+Choice :: struct {
+	question: string,
+	options:  []string,
+	selected: int, // the option under the marker; the answer once done
+	status:   Prompt_Status,
+}
+
+// The marker of the option that Enter takes.
+CHOICE_MARKER :: "❯"
+
+// Takes one key: Up and Down (or `k` and `j`) move, Enter takes the option, Escape and Ctrl-C cancel. A choice with no
+// option cancels at Enter.
+choice_update :: proc "contextless" (state: ^Choice, key: Key) -> Prompt_Status {
+	if state.status != .Pending do return state.status
+	count := len(state.options)
+	#partial switch key.kind {
+	case .Up:
+		if state.selected > 0 do state.selected -= 1
+	case .Down:
+		if state.selected + 1 < count do state.selected += 1
+	case .Character:
+		if key.character == 'k' && state.selected > 0 do state.selected -= 1
+		if key.character == 'j' && state.selected + 1 < count do state.selected += 1
+	case .Enter:
+		state.status = .Done if count > 0 else .Cancelled
+	case .Escape, .Interrupt:
+		state.status = .Cancelled
+	}
+	return state.status
+}
+
+// Writes the prompt: the question, then each option on its line, the selected one after the marker in the accent;
+// once it ended, one line with the option taken.
+choice_view :: proc(state: Choice, theme: Theme, capabilities: style.Capabilities, writer: io.Writer) -> io.Error {
+	output := style.Output{writer = writer}
+	output_question(&output, state.question, theme, capabilities)
+	if state.status != .Pending {
+		answer := ""
+		if state.selected >= 0 && state.selected < len(state.options) do answer = state.options[state.selected]
+		output_answer(&output, state.status, answer, theme, capabilities)
+		return output.error
+	}
+	for option, index in state.options {
+		style.output_write(&output, "\n")
+		if index == state.selected {
+			style.output_span(&output, theme.accent, CHOICE_MARKER, capabilities)
+			style.output_write(&output, " ")
+			style.output_span(&output, theme.accent, option, capabilities)
+		} else {
+			style.output_write(&output, "  ")
+			style.output_write(&output, option)
+		}
+	}
+	return output.error
+}
+
+// ============================================================================
+// Line input
+// ============================================================================
+
+// A question that takes a line of text, which lives in buffer, a storage of the caller.
+Line_Input :: struct {
+	question: string,
+	buffer:   []u8,
+	length:   int, // the bytes of the text in buffer
+	cursor:   int, // the byte of the text where a character goes
+	status:   Prompt_Status,
+}
+
+// The text of a line input.
+line_input_text :: proc "contextless" (state: Line_Input) -> string {
+	return string(state.buffer[:state.length])
+}
+
+// The start of the code point before byte offset of text, or 0.
+@(private = "file")
+previous_start :: proc "contextless" (text: []u8, offset: int) -> int {
+	index := offset - 1
+	for index > 0 && !utf8.rune_start(text[index]) do index -= 1
+	return max(index, 0)
+}
+
+// The end of the code point at byte offset of text.
+@(private = "file")
+next_end :: proc "contextless" (text: []u8, offset: int) -> int {
+	index := offset + 1
+	for index < len(text) && !utf8.rune_start(text[index]) do index += 1
+	return min(index, len(text))
+}
+
+// Takes one key: a character goes at the cursor when it fits; Left, Right, Home and End move; Backspace and Delete
+// erase; Enter ends; Escape, Ctrl-C, and Ctrl-D on an empty line cancel.
+line_input_update :: proc "contextless" (state: ^Line_Input, key: Key) -> Prompt_Status {
+	if state.status != .Pending do return state.status
+	text := state.buffer[:state.length]
+	#partial switch key.kind {
+	case .Character:
+		encoded, width := utf8.encode_rune(key.character)
+		if width <= 0 || state.length + width > len(state.buffer) do return state.status
+		for index := state.length - 1; index >= state.cursor; index -= 1 do state.buffer[index + width] = state.buffer[index]
+		for index in 0 ..< width do state.buffer[state.cursor + index] = encoded[index]
+		state.length += width
+		state.cursor += width
+	case .Backspace:
+		if state.cursor == 0 do return state.status
+		start := previous_start(text, state.cursor)
+		removed := state.cursor - start
+		for index in state.cursor ..< state.length do state.buffer[index - removed] = state.buffer[index]
+		state.length -= removed
+		state.cursor = start
+	case .Delete:
+		if state.cursor >= state.length do return state.status
+		end := next_end(text, state.cursor)
+		removed := end - state.cursor
+		for index in end ..< state.length do state.buffer[index - removed] = state.buffer[index]
+		state.length -= removed
+	case .Left:
+		if state.cursor > 0 do state.cursor = previous_start(text, state.cursor)
+	case .Right:
+		if state.cursor < state.length do state.cursor = next_end(text, state.cursor)
+	case .Home:
+		state.cursor = 0
+	case .End:
+		state.cursor = state.length
+	case .Enter:
+		state.status = .Done
+	case .Escape, .Interrupt:
+		state.status = .Cancelled
+	case .End_Of_Input:
+		if state.length == 0 do state.status = .Cancelled
+	}
+	return state.status
+}
+
+// Writes the prompt: `? question text` while it waits, the text in the accent once it ended.
+line_input_view :: proc(state: Line_Input, theme: Theme, capabilities: style.Capabilities, writer: io.Writer) -> io.Error {
+	output := style.Output{writer = writer}
+	output_question(&output, state.question, theme, capabilities)
+	if state.status == .Pending {
+		style.output_write(&output, " ")
+		style.output_write(&output, line_input_text(state))
+	} else {
+		output_answer(&output, state.status, line_input_text(state), theme, capabilities)
+	}
+	return output.error
+}
+
+// The column of the cursor in the line that `line_input_view` writes while the prompt waits, from 0.
+line_input_cursor_column :: proc "contextless" (state: Line_Input) -> int {
+	return 2 + style.display_width(state.question) + 1 + style.display_width(string(state.buffer[:state.cursor]))
+}

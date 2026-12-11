@@ -1,0 +1,7 @@
+#module std_contract
+
+// The `base:` compiler contract version (`base:runtime.BASE_CONTRACT`) that this standard library was written against
+// (`src/md/features/vendor.md`, "`std` as an input"). When a project vendors `std` under `vendor/std`, the compiler
+// checks this number against its own `BASE_CONTRACT` and reports a mismatch with both ways out:
+// `formula vendor update std` or `formula upgrade`.
+BASE_CONTRACT :: 1

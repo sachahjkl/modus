@@ -1,0 +1,156 @@
+#module collections
+
+// Inline fixed-capacity array with zero heap allocations.
+// Zero-initialized value is valid, empty, and holds up to Capacity elements.
+Fixed_Array :: struct($Element: typeid, $Capacity: int) {
+	data:   [Capacity]Element,
+	length: int,
+}
+
+// Returns the number of live elements stored in `array`.
+fixed_array_len :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity)) -> int {
+	if array == nil do return 0
+	return array.length
+}
+
+// Returns the compile-time maximum capacity of `array`.
+fixed_array_capacity :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity)) -> int {
+	if array == nil do return 0
+	return Capacity
+}
+
+// Returns the number of free slots remaining in `array`.
+fixed_array_remaining :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity)) -> int {
+	if array == nil || array.length >= Capacity do return 0
+	return Capacity - array.length
+}
+
+// Reports whether `array` contains zero elements.
+fixed_array_is_empty :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity)) -> bool {
+	return array == nil || array.length <= 0
+}
+
+// Reports whether `array` has reached its fixed capacity.
+fixed_array_is_full :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity)) -> bool {
+	return array == nil || array.length >= Capacity
+}
+
+// Returns a slice view over the live elements of `array`.
+fixed_array_to_slice :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity)) -> []Element {
+	if array == nil || array.length <= 0 do return nil
+	return array.data[:array.length]
+}
+
+// Appends `value` to the back of `array`, returning false when full.
+fixed_array_append :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity), value: Element) -> bool {
+	if array == nil || array.length < 0 || array.length >= Capacity do return false
+	array.data[array.length] = value
+	array.length += 1
+	return true
+}
+
+// Appends all elements of `values` to `array`, returning false without modifying `array` if capacity is insufficient.
+fixed_array_append_slice :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity), values: []Element) -> bool {
+	if array == nil || array.length < 0 do return false
+	if len(values) == 0 do return true
+	if len(values) > Capacity - array.length do return false
+	for index in 0 ..< len(values) {
+		array.data[array.length + index] = values[index]
+	}
+	array.length += len(values)
+	return true
+}
+
+// Removes and returns the last element of `array`.
+fixed_array_pop :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity)) -> (value: Element, ok: bool) {
+	zero: Element
+	if array == nil || array.length <= 0 do return zero, false
+	array.length -= 1
+	value = array.data[array.length]
+	array.data[array.length] = zero
+	return value, true
+}
+
+// Returns the first element of `array` without removing it.
+fixed_array_front :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity)) -> (value: Element, ok: bool) {
+	zero: Element
+	if array == nil || array.length <= 0 do return zero, false
+	return array.data[0], true
+}
+
+// Returns the last element of `array` without removing it.
+fixed_array_back :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity)) -> (value: Element, ok: bool) {
+	zero: Element
+	if array == nil || array.length <= 0 do return zero, false
+	return array.data[array.length - 1], true
+}
+
+// Reads the element at `index`, returning false when `index` is out of bounds.
+fixed_array_get :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity), index: int) -> (value: Element, ok: bool) {
+	zero: Element
+	if array == nil || index < 0 || index >= array.length do return zero, false
+	return array.data[index], true
+}
+
+// Returns a pointer to the element at `index`, or nil when `index` is out of bounds.
+fixed_array_get_ptr :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity), index: int) -> ^Element {
+	if array == nil || index < 0 || index >= array.length do return nil
+	return &array.data[index]
+}
+
+// Overwrites the element at `index`, returning false when `index` is out of bounds.
+fixed_array_set :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity), index: int, value: Element) -> bool {
+	if array == nil || index < 0 || index >= array.length do return false
+	array.data[index] = value
+	return true
+}
+
+// Inserts `value` at `index`, shifting later elements right by one.
+fixed_array_insert :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity), index: int, value: Element) -> bool {
+	if array == nil || array.length < 0 || array.length >= Capacity do return false
+	if index < 0 || index > array.length do return false
+	position := array.length
+	for position > index {
+		array.data[position] = array.data[position - 1]
+		position -= 1
+	}
+	array.data[index] = value
+	array.length += 1
+	return true
+}
+
+// Removes the element at `index`, preserving the relative order of remaining elements.
+fixed_array_ordered_remove :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity), index: int) -> bool {
+	if array == nil || index < 0 || index >= array.length do return false
+	for position := index; position + 1 < array.length; position += 1 {
+		array.data[position] = array.data[position + 1]
+	}
+	array.length -= 1
+	zero: Element
+	array.data[array.length] = zero
+	return true
+}
+
+// Removes the element at `index` in O(1) time by moving the last element into its slot.
+fixed_array_unordered_remove :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity), index: int) -> bool {
+	if array == nil || index < 0 || index >= array.length do return false
+	array.length -= 1
+	if index < array.length {
+		array.data[index] = array.data[array.length]
+	}
+	zero: Element
+	array.data[array.length] = zero
+	return true
+}
+
+// Resets `array` to empty and zeroes all previously live slots.
+fixed_array_clear :: proc "contextless" (array: ^Fixed_Array($Element, $Capacity)) {
+	if array == nil do return
+	if array.length > 0 && size_of(Element) > 0 {
+		zero: Element
+		for index in 0 ..< array.length {
+			array.data[index] = zero
+		}
+	}
+	array.length = 0
+}

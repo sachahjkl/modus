@@ -1,0 +1,234 @@
+#module crypto
+
+// Constant-time GF(2^255 - 19) field arithmetic in 5 radix-2^51 limbs, shared by `std:crypto/ed25519` and
+// `std:crypto/x25519`.
+
+#import "std:bytes"
+
+// Field element modulo 2^255 - 19 represented as five 51-bit limbs.
+Fe25519 :: [5]u64
+
+@(private = "file")
+FE25519_LIMB_MASK :: u64(0x7FFFFFFFFFFFF) // 2^51 - 1
+
+// Returns the additive identity (0) in GF(2^255 - 19).
+fe25519_zero :: proc "contextless" () -> Fe25519 {
+	return Fe25519{0, 0, 0, 0, 0}
+}
+
+// Returns the multiplicative identity (1) in GF(2^255 - 19).
+fe25519_one :: proc "contextless" () -> Fe25519 {
+	return Fe25519{1, 0, 0, 0, 0}
+}
+
+// Propagates carries across the five 51-bit limbs of value.
+fe25519_carry :: proc "contextless" (value: Fe25519) -> Fe25519 {
+	r := value
+	carry := r[0] >> 51; r[0] &= FE25519_LIMB_MASK; r[1] += carry
+	carry = r[1] >> 51; r[1] &= FE25519_LIMB_MASK; r[2] += carry
+	carry = r[2] >> 51; r[2] &= FE25519_LIMB_MASK; r[3] += carry
+	carry = r[3] >> 51; r[3] &= FE25519_LIMB_MASK; r[4] += carry
+	carry = r[4] >> 51; r[4] &= FE25519_LIMB_MASK; r[0] += carry * 19
+	carry = r[0] >> 51; r[0] &= FE25519_LIMB_MASK; r[1] += carry
+	return r
+}
+
+// Returns left + right in GF(2^255 - 19).
+fe25519_add :: proc "contextless" (left: Fe25519, right: Fe25519) -> Fe25519 {
+	return fe25519_carry(Fe25519{
+		left[0] + right[0],
+		left[1] + right[1],
+		left[2] + right[2],
+		left[3] + right[3],
+		left[4] + right[4],
+	})
+}
+
+// Returns left - right in GF(2^255 - 19).
+fe25519_sub :: proc "contextless" (left: Fe25519, right: Fe25519) -> Fe25519 {
+	// Add 2*p before subtracting a reduced right operand so every limb stays positive.
+	return fe25519_carry(Fe25519{
+		(left[0] + 0xFFFFFFFFFFFDA) - right[0],
+		(left[1] + 0xFFFFFFFFFFFFE) - right[1],
+		(left[2] + 0xFFFFFFFFFFFFE) - right[2],
+		(left[3] + 0xFFFFFFFFFFFFE) - right[3],
+		(left[4] + 0xFFFFFFFFFFFFE) - right[4],
+	})
+}
+
+// Returns -value in GF(2^255 - 19).
+fe25519_neg :: proc "contextless" (value: Fe25519) -> Fe25519 {
+	return fe25519_sub(fe25519_zero(), value)
+}
+
+// Returns left * right in GF(2^255 - 19).
+fe25519_mul :: proc "contextless" (left: Fe25519, right: Fe25519) -> Fe25519 {
+	a0 := u128(left[0]); a1 := u128(left[1]); a2 := u128(left[2]); a3 := u128(left[3]); a4 := u128(left[4])
+	b0 := u128(right[0]); b1 := u128(right[1]); b2 := u128(right[2]); b3 := u128(right[3]); b4 := u128(right[4])
+
+	b1_19 := b1 * 19
+	b2_19 := b2 * 19
+	b3_19 := b3 * 19
+	b4_19 := b4 * 19
+
+	t0 := a0 * b0 + a1 * b4_19 + a2 * b3_19 + a3 * b2_19 + a4 * b1_19
+	t1 := a0 * b1 + a1 * b0 + a2 * b4_19 + a3 * b3_19 + a4 * b2_19
+	t2 := a0 * b2 + a1 * b1 + a2 * b0 + a3 * b4_19 + a4 * b3_19
+	t3 := a0 * b3 + a1 * b2 + a2 * b1 + a3 * b0 + a4 * b4_19
+	t4 := a0 * b4 + a1 * b3 + a2 * b2 + a3 * b1 + a4 * b0
+
+	mask := u128(FE25519_LIMB_MASK)
+	carry := t0 >> 51; r0 := u64(t0 & mask); t1 += carry
+	carry = t1 >> 51; r1 := u64(t1 & mask); t2 += carry
+	carry = t2 >> 51; r2 := u64(t2 & mask); t3 += carry
+	carry = t3 >> 51; r3 := u64(t3 & mask); t4 += carry
+	carry = t4 >> 51; r4 := u64(t4 & mask)
+
+	r0 += u64(carry) * 19
+	c0 := r0 >> 51
+	r0 &= FE25519_LIMB_MASK
+	r1 += c0
+	return Fe25519{r0, r1, r2, r3, r4}
+}
+
+// Returns value^2 in GF(2^255 - 19).
+fe25519_sq :: proc "contextless" (value: Fe25519) -> Fe25519 {
+	return fe25519_mul(value, value)
+}
+
+// Returns value * factor in GF(2^255 - 19) for a small scalar factor.
+fe25519_mul_small :: proc "contextless" (value: Fe25519, factor: u64) -> Fe25519 {
+	f := u128(factor)
+	t0 := u128(value[0]) * f
+	t1 := u128(value[1]) * f
+	t2 := u128(value[2]) * f
+	t3 := u128(value[3]) * f
+	t4 := u128(value[4]) * f
+
+	mask := u128(FE25519_LIMB_MASK)
+	carry := t0 >> 51; r0 := u64(t0 & mask); t1 += carry
+	carry = t1 >> 51; r1 := u64(t1 & mask); t2 += carry
+	carry = t2 >> 51; r2 := u64(t2 & mask); t3 += carry
+	carry = t3 >> 51; r3 := u64(t3 & mask); t4 += carry
+	carry = t4 >> 51; r4 := u64(t4 & mask)
+
+	r0 += u64(carry) * 19
+	c0 := r0 >> 51
+	r0 &= FE25519_LIMB_MASK
+	r1 += c0
+	return Fe25519{r0, r1, r2, r3, r4}
+}
+
+// Conditionally swaps left and right in constant time when swap & 1 == 1.
+fe25519_cswap :: proc "contextless" (left: ^Fe25519, right: ^Fe25519, swap: u64) {
+	mask := u64(0) - (swap & 1)
+	for index in 0 ..< 5 {
+		diff := mask & (left[index] ~ right[index])
+		left[index] ~= diff
+		right[index] ~= diff
+	}
+}
+
+// Decodes 32 little-endian bytes into a field element (clearing bit 255).
+fe25519_from_bytes :: proc "contextless" (data: [32]u8) -> Fe25519 {
+	raw := data
+	w0 := bytes.unchecked_get_u64_le(raw[0:])
+	w1 := bytes.unchecked_get_u64_le(raw[8:])
+	w2 := bytes.unchecked_get_u64_le(raw[16:])
+	w3 := bytes.unchecked_get_u64_le(raw[24:])
+	r0 := w0 & FE25519_LIMB_MASK
+	r1 := ((w0 >> 51) | (w1 << 13)) & FE25519_LIMB_MASK
+	r2 := ((w1 >> 38) | (w2 << 26)) & FE25519_LIMB_MASK
+	r3 := ((w2 >> 25) | (w3 << 39)) & FE25519_LIMB_MASK
+	r4 := (w3 >> 12) & FE25519_LIMB_MASK
+	return Fe25519{r0, r1, r2, r3, r4}
+}
+
+// Encodes value canonically modulo 2^255 - 19 into 32 little-endian bytes.
+fe25519_to_bytes :: proc "contextless" (value: Fe25519) -> [32]u8 {
+	h := fe25519_carry(fe25519_carry(value))
+
+	// Constant-time conditional subtraction of p = 2^255 - 19.
+	q := (h[0] + 19) >> 51
+	q = (h[1] + q) >> 51
+	q = (h[2] + q) >> 51
+	q = (h[3] + q) >> 51
+	q = (h[4] + q) >> 51
+
+	h[0] += 19 * q
+	carry := h[0] >> 51; h[0] &= FE25519_LIMB_MASK; h[1] += carry
+	carry = h[1] >> 51; h[1] &= FE25519_LIMB_MASK; h[2] += carry
+	carry = h[2] >> 51; h[2] &= FE25519_LIMB_MASK; h[3] += carry
+	carry = h[3] >> 51; h[3] &= FE25519_LIMB_MASK; h[4] += carry
+	h[4] &= FE25519_LIMB_MASK
+
+	w0 := h[0] | (h[1] << 51)
+	w1 := (h[1] >> 13) | (h[2] << 38)
+	w2 := (h[2] >> 26) | (h[3] << 25)
+	w3 := (h[3] >> 39) | (h[4] << 12)
+
+	out: [32]u8
+	bytes.unchecked_put_u64_le(out[0:], w0)
+	bytes.unchecked_put_u64_le(out[8:], w1)
+	bytes.unchecked_put_u64_le(out[16:], w2)
+	bytes.unchecked_put_u64_le(out[24:], w3)
+	return out
+}
+
+@(private = "file")
+fe25519_pow_2_250_1 :: proc "contextless" (z: Fe25519) -> (z_250_0: Fe25519, z11: Fe25519) {
+	z2 := fe25519_sq(z)
+	z9 := fe25519_mul(fe25519_sq(fe25519_sq(z2)), z)
+	z11 = fe25519_mul(z9, z2)
+	z_5_0 := fe25519_mul(fe25519_sq(z11), z9)
+
+	t := z_5_0
+	for _ in 0 ..< 5 do t = fe25519_sq(t)
+	z_10_0 := fe25519_mul(t, z_5_0)
+
+	t = z_10_0
+	for _ in 0 ..< 10 do t = fe25519_sq(t)
+	z_20_0 := fe25519_mul(t, z_10_0)
+
+	t = z_20_0
+	for _ in 0 ..< 20 do t = fe25519_sq(t)
+	z_40_0 := fe25519_mul(t, z_20_0)
+
+	t = z_40_0
+	for _ in 0 ..< 10 do t = fe25519_sq(t)
+	z_50_0 := fe25519_mul(t, z_10_0)
+
+	t = z_50_0
+	for _ in 0 ..< 50 do t = fe25519_sq(t)
+	z_100_0 := fe25519_mul(t, z_50_0)
+
+	t = z_100_0
+	for _ in 0 ..< 100 do t = fe25519_sq(t)
+	z_200_0 := fe25519_mul(t, z_100_0)
+
+	t = z_200_0
+	for _ in 0 ..< 50 do t = fe25519_sq(t)
+	z_250_0 = fe25519_mul(t, z_50_0)
+	return z_250_0, z11
+}
+
+// Computes z^(2^252 - 3) in GF(2^255 - 19).
+fe25519_pow_2_252_3 :: proc "contextless" (z: Fe25519) -> Fe25519 {
+	z_250_0, _ := fe25519_pow_2_250_1(z)
+	return fe25519_mul(fe25519_sq(fe25519_sq(z_250_0)), z)
+}
+
+// Computes the multiplicative inverse z^(p - 2) in GF(2^255 - 19).
+fe25519_invert :: proc "contextless" (z: Fe25519) -> Fe25519 {
+	z_250_0, z11 := fe25519_pow_2_250_1(z)
+	t := z_250_0
+	for _ in 0 ..< 5 do t = fe25519_sq(t)
+	return fe25519_mul(t, z11)
+}
+
+// Reports whether left and right represent the same canonical element of GF(2^255 - 19) in constant time.
+fe25519_equal :: proc "contextless" (left: Fe25519, right: Fe25519) -> bool {
+	a := fe25519_to_bytes(left)
+	b := fe25519_to_bytes(right)
+	return constant_time_equal(a[:], b[:])
+}

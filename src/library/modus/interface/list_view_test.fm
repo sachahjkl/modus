@@ -248,7 +248,7 @@ list_view_highlight_match_ci_and_draw :: proc(t: ^testing.T) {
 		if problem != .None {
 			continue
 		}
-		switch p in primitive {
+		#partial switch p in primitive {
 		case draw_record.Draw_Rectangle:
 			if p.color == draw_record.opaque(theme.chosen) {
 				highlight_rects += 1

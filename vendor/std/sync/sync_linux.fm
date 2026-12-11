@@ -1,0 +1,203 @@
+#module sync
+
+#import "std:sys/linux"
+#import "std:temporal"
+
+// ============================================================================
+// OS-Aware Mutex, Cond, Sema, and Futex (Linux Futex Implementation)
+// ============================================================================
+
+// Blocking mutual exclusion lock backed by Linux futex wait/wake.
+// The zero value is unlocked and ready for immediate use.
+Mutex :: struct {
+	state: Atomic(u32), // 0 = unlocked, 1 = locked uncontended, 2 = locked with waiters
+}
+
+// Acquires mutex, sleeping in the Linux kernel via futex when contended.
+mutex_lock :: proc "contextless" (mutex: ^Mutex) {
+	if mutex == nil do return
+	previous, acquired := mutex.state.compare_exchange(0, 1, .Acquire, .Relaxed)
+	if acquired do return
+	state := previous
+	for {
+		if state == 2 {
+			_ = linux.futex_wait_private((^u32)(rawptr(&mutex.state)), 2)
+		} else {
+			old, swapped := mutex.state.compare_exchange(1, 2, .Relaxed, .Relaxed)
+			if swapped || old == 2 {
+				_ = linux.futex_wait_private((^u32)(rawptr(&mutex.state)), 2)
+			}
+		}
+		state = mutex.state.exchange(2, .Acquire)
+		if state == 0 do return
+	}
+}
+
+// Attempts to acquire mutex once without blocking, returning true on success.
+mutex_try_lock :: proc "contextless" (mutex: ^Mutex) -> bool {
+	if mutex == nil do return false
+	_, acquired := mutex.state.compare_exchange(0, 1, .Acquire, .Relaxed)
+	return acquired
+}
+
+// Releases mutex and wakes one waiting thread if contended.
+mutex_unlock :: proc "contextless" (mutex: ^Mutex) {
+	if mutex == nil do return
+	previous := mutex.state.sub(1, .Release)
+	if previous != 1 {
+		wake_pointer := (^u32)(rawptr(&mutex.state))
+		mutex.state.store(0, .Release)
+		_ = linux.futex_wake_private(wake_pointer, 1)
+	}
+}
+
+// Blocking condition variable backed by Linux futex wait/wake.
+// The zero value is ready for immediate use.
+Cond :: struct {
+	sequence: Atomic(u32),
+}
+
+// Atomically releases mutex, waits for a signal or broadcast on cond, and re-acquires mutex.
+// Callers must re-check their wait predicate in a loop to handle spurious wakeups.
+cond_wait :: proc "contextless" (cond: ^Cond, mutex: ^Mutex) {
+	if cond == nil || mutex == nil do return
+	observed := cond.sequence.load(.Relaxed)
+	mutex_unlock(mutex)
+	_ = linux.futex_wait_private((^u32)(rawptr(&cond.sequence)), observed)
+	mutex_lock(mutex)
+}
+
+// Atomically releases mutex, waits up to duration for a signal or broadcast on cond,
+// and re-acquires mutex. Returns false on timeout, or true if woken or signalled.
+cond_wait_with_timeout :: proc "contextless" (cond: ^Cond, mutex: ^Mutex, duration: temporal.Duration) -> bool {
+	if cond == nil || mutex == nil do return false
+	observed := cond.sequence.load(.Relaxed)
+	if duration <= 0 {
+		mutex_unlock(mutex)
+		mutex_lock(mutex)
+		return cond.sequence.load(.Acquire) != observed
+	}
+	nanoseconds := i64(duration)
+	timeout := linux.Time_Specification{
+		seconds     = nanoseconds / temporal.NANOSECONDS_PER_SECOND,
+		nanoseconds = nanoseconds % temporal.NANOSECONDS_PER_SECOND,
+	}
+	mutex_unlock(mutex)
+	status := linux.futex_wait_private_timeout((^u32)(rawptr(&cond.sequence)), observed, &timeout)
+	mutex_lock(mutex)
+	return status != linux.ETIMEDOUT
+}
+
+// Wakes one thread waiting on cond.
+cond_signal :: proc "contextless" (cond: ^Cond) {
+	if cond == nil do return
+	wake_pointer := (^u32)(rawptr(&cond.sequence))
+	_ = cond.sequence.add(1, .Release)
+	_ = linux.futex_wake_private(wake_pointer, 1)
+}
+
+// Wakes all threads currently waiting on cond.
+cond_broadcast :: proc "contextless" (cond: ^Cond) {
+	if cond == nil do return
+	wake_pointer := (^u32)(rawptr(&cond.sequence))
+	_ = cond.sequence.add(1, .Release)
+	_ = linux.futex_wake_private(wake_pointer, 0x7FFF_FFFF)
+}
+
+// Counting semaphore backed by Linux futex wait/wake.
+// The zero value has count 0 and is ready for immediate use.
+Sema :: struct {
+	count: Atomic(u32),
+}
+
+// Decrements sema, blocking in the Linux kernel while its count is zero.
+sema_wait :: proc "contextless" (sema: ^Sema) {
+	if sema == nil do return
+	for {
+		current := sema.count.load(.Acquire)
+		if current > 0 {
+			_, acquired := sema.count.compare_exchange(current, current - 1, .Acquire, .Relaxed)
+			if acquired do return
+			continue
+		}
+		_ = linux.futex_wait_private((^u32)(rawptr(&sema.count)), 0)
+	}
+}
+
+// Decrements sema within duration using process-private Linux futex wait.
+// Returns true if acquired, or false if duration elapsed without a post.
+sema_wait_with_timeout :: proc(sema: ^Sema, duration: temporal.Duration) -> bool {
+	if sema == nil do return false
+	for {
+		current := sema.count.load(.Acquire)
+		if current == 0 do break
+		_, acquired := sema.count.compare_exchange(current, current - 1, .Acquire, .Relaxed)
+		if acquired do return true
+	}
+	if duration <= 0 do return false
+	start := temporal.monotonic_now()
+	for {
+		current := sema.count.load(.Acquire)
+		if current > 0 {
+			_, acquired := sema.count.compare_exchange(current, current - 1, .Acquire, .Relaxed)
+			if acquired do return true
+			continue
+		}
+		elapsed := temporal.monotonic_since(start)
+		if elapsed >= duration do return false
+		rem := i64(duration - elapsed)
+		timeout := linux.Time_Specification{
+			seconds     = rem / temporal.NANOSECONDS_PER_SECOND,
+			nanoseconds = rem % temporal.NANOSECONDS_PER_SECOND,
+		}
+		_ = linux.futex_wait_private_timeout((^u32)(rawptr(&sema.count)), 0, &timeout)
+	}
+}
+
+// Increments sema by count (default 1) and wakes up to count waiting threads.
+sema_post :: proc "contextless" (sema: ^Sema, count: int = 1) {
+	if sema == nil || count <= 0 do return
+	delta := u32(count)
+	wake_pointer := (^u32)(rawptr(&sema.count))
+	_ = sema.count.add(delta, .Release)
+	_ = linux.futex_wake_private(wake_pointer, delta)
+}
+
+// Blocks while futex equals expected using process-private Linux futex wait.
+// Callers must re-check their wait condition in a loop to handle spurious wakeups.
+futex_wait :: proc "contextless" (futex: ^Futex, expected: u32) {
+	if futex == nil do return
+	_ = linux.futex_wait_private((^u32)(rawptr(futex)), expected)
+}
+
+// Blocks while futex equals expected for up to duration using process-private Linux futex wait.
+// Returns false if the wait timed out, or true if woken or if futex already differed from expected.
+futex_wait_with_timeout :: proc "contextless" (futex: ^Futex, expected: u32, duration: temporal.Duration) -> bool {
+	if futex == nil do return false
+	if futex.load(.Acquire) != expected do return true
+	if duration <= 0 do return false
+	nanoseconds := i64(duration)
+	timeout := linux.Time_Specification{
+		seconds     = nanoseconds / temporal.NANOSECONDS_PER_SECOND,
+		nanoseconds = nanoseconds % temporal.NANOSECONDS_PER_SECOND,
+	}
+	status := linux.futex_wait_private_timeout((^u32)(rawptr(futex)), expected, &timeout)
+	return status != linux.ETIMEDOUT
+}
+
+// Wakes one thread waiting on futex.
+futex_signal :: proc "contextless" (futex: ^Futex) {
+	if futex == nil do return
+	_ = linux.futex_wake_private((^u32)(rawptr(futex)), 1)
+}
+
+// Wakes all threads currently waiting on futex.
+futex_broadcast :: proc "contextless" (futex: ^Futex) {
+	if futex == nil do return
+	_ = linux.futex_wake_private((^u32)(rawptr(futex)), 0x7FFF_FFFF)
+}
+
+// Returns the Linux thread identifier of the calling thread.
+current_thread_id :: proc "contextless" () -> int {
+	return int(linux.thread_identifier())
+}

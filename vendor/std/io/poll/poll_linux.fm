@@ -1,0 +1,63 @@
+#module poll
+
+#import "std:sys/linux"
+
+// Maximum entries polled without heap allocation (8 KiB on the stack).
+@(private)
+LINUX_POLL_STACK_CAPACITY :: 1024
+
+@(private)
+platform_poll_wait :: proc(entries: []Poll_Entry, timeout_milliseconds: int) -> (int, Poll_Error) {
+	count := len(entries)
+	if count > LINUX_POLL_STACK_CAPACITY {
+		return 0, .Invalid_Argument
+	}
+
+	descriptors: [LINUX_POLL_STACK_CAPACITY]linux.Poll_Fd
+	for index in 0 ..< count {
+		entries[index].ready = {}
+		requested := entries[index].events
+		linux_events: linux.Fd_Poll_Events
+		if .Readable in requested do linux_events += {.In}
+		if .Writable in requested do linux_events += {.Out}
+		descriptors[index] = linux.Poll_Fd{
+			fd      = i32(entries[index].handle),
+			events  = linux_events,
+			revents = {},
+		}
+	}
+
+	timeout_clamped: i32
+	if timeout_milliseconds < 0 {
+		timeout_clamped = -1
+	} else if timeout_milliseconds > int(0x7FFF_FFFF) {
+		timeout_clamped = i32(0x7FFF_FFFF)
+	} else {
+		timeout_clamped = i32(timeout_milliseconds)
+	}
+
+	ready_count := 0
+	for {
+		ready, err := linux.poll(descriptors[:count], timeout_clamped)
+		if err == .EINTR {
+			continue
+		}
+		if err != .NONE {
+			return 0, .System_Error
+		}
+		ready_count = ready
+		break
+	}
+
+	for index in 0 ..< count {
+		observed := descriptors[index].revents
+		ready_flags: Event_Flags
+		if .In in observed || .Pri in observed do ready_flags += {.Readable}
+		if .Out in observed do ready_flags += {.Writable}
+		if .Err in observed || .Nval in observed do ready_flags += {.Error}
+		if .Hup in observed || .Rdhup in observed do ready_flags += {.Hangup}
+		entries[index].ready = ready_flags
+	}
+
+	return ready_count, .None
+}

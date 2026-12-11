@@ -1,0 +1,483 @@
+#+build !linux !windows
+#module os
+
+#import "base:intrinsics"
+#import "base:target"
+#import "std:io"
+#import "std:memory"
+#import "std:sys/modus"
+#import "std:temporal"
+
+// Direct Modus kernel-ring platform bindings, with safe fallback stubs on bare
+// freestanding targets.
+
+@(private)
+platform_memory_allocate :: proc(size: int) -> (bytes: []u8, ok: bool) {
+	#if target.OS == .Modus {
+		return modus.memory_allocate(size)
+	}
+	_ = size
+	return nil, false
+}
+
+@(private)
+platform_memory_free :: proc(bytes: []u8) -> bool {
+	#if target.OS == .Modus {
+		return modus.memory_free(bytes)
+	}
+	_ = bytes
+	return false
+}
+
+@(private)
+platform_arena_reserve :: proc(size: int) -> (arena: memory.Arena, ok: bool) {
+	#if target.OS == .Modus {
+		if slice, aok := modus.memory_allocate(size); aok && len(slice) >= size {
+			arena = memory.arena_make_zeroed(slice[:size])
+			arena.reserved = len(slice)
+			return arena, true
+		}
+	}
+	_ = size
+	return memory.Arena{}, false
+}
+
+@(private)
+platform_arena_release :: proc(arena: memory.Arena) {
+	#if target.OS == .Modus {
+		if raw_data(arena.buffer) != nil && len(arena.buffer) > 0 {
+			_ = modus.memory_free(arena.buffer)
+		}
+	}
+	_ = arena
+}
+
+@(private)
+platform_arena_discard :: proc(arena: memory.Arena) -> memory.Arena {
+	return arena
+}
+
+@(private)
+platform_vmem_reserve :: proc(size: uint) -> (memory_slice: []u8, err: Error) {
+	#if target.OS == .Modus {
+		if slice, ok := modus.memory_allocate(int(size)); ok {
+			return slice, .None
+		}
+		return nil, .Out_Of_Memory
+	}
+	_ = size
+	return nil, .Unsupported
+}
+
+@(private)
+platform_vmem_commit :: proc(ptr: rawptr, size: uint) -> Error {
+	#if target.OS == .Modus {
+		// `modus.memory_allocate` maps writable demand-paged memory directly.
+		if ptr != nil && size > 0 do return .None
+		return .Invalid_Argument
+	}
+	_ = ptr
+	_ = size
+	return .Unsupported
+}
+
+@(private)
+platform_vmem_decommit :: proc(ptr: rawptr, size: uint) -> Error {
+	#if target.OS == .Modus {
+		if modus.memory_protect(ptr, size, false, false, false) do return .None
+		return .Invalid_Argument
+	}
+	_ = ptr
+	_ = size
+	return .Unsupported
+}
+
+@(private)
+platform_vmem_release :: proc(ptr: rawptr, size: uint) {
+	#if target.OS == .Modus {
+		if ptr != nil && size > 0 {
+			_ = modus.memory_free(([^]u8)(ptr)[:int(size)])
+		}
+	}
+	_ = ptr
+	_ = size
+}
+
+@(private)
+platform_vmem_protect :: proc(ptr: rawptr, size: uint, read: bool, write: bool, exec: bool) -> Error {
+	#if target.OS == .Modus {
+		if modus.memory_protect(ptr, size, read, write, exec) do return .None
+		return .Permission_Denied
+	}
+	_ = ptr
+	_ = size
+	_ = read
+	_ = write
+	_ = exec
+	return .Unsupported
+}
+
+@(private)
+platform_initialize_args :: proc "c" (argument_count: i32, argument_values: [^]cstring) {
+	_ = argument_count
+	_ = argument_values
+	args = nil
+}
+
+@(private)
+platform_command_line_arguments :: proc(allocator: Allocator, location: Source_Place) -> (arguments: []string, err: Error) {
+	_ = allocator
+	_ = location
+	return nil, .Unsupported
+}
+
+@(private)
+platform_exit :: proc(exit_code: int) {
+	#if target.OS == .Modus {
+		modus.process_exit(exit_code)
+	}
+	_ = exit_code
+	intrinsics.trap()
+}
+
+@(private)
+platform_pid :: proc() -> int {
+	return 0
+}
+
+@(private)
+platform_current_thread_id :: proc() -> int {
+	#if target.OS == .Modus {
+		return modus.current_thread_id()
+	}
+	return 0
+}
+
+@(private)
+platform_processor_count :: proc() -> int {
+	#if target.OS == .Modus {
+		return modus.processor_count()
+	}
+	return 1
+}
+
+@(private)
+platform_write_standard_output :: proc(text: string) -> bool {
+	#if target.OS == .Modus {
+		return modus.log_write(transmute([]u8)text, .Info)
+	}
+	_ = text
+	return false
+}
+
+@(private)
+platform_write_standard_error :: proc(text: string) -> bool {
+	#if target.OS == .Modus {
+		return modus.log_write(transmute([]u8)text, .Error)
+	}
+	_ = text
+	return false
+}
+
+@(private)
+platform_stream_is_terminal :: proc(stream: Standard_Stream) -> bool {
+	_ = stream
+	return false
+}
+
+@(private)
+platform_monotonic_nanoseconds :: proc() -> i64 {
+	#if target.OS == .Modus {
+		return modus.monotonic_nanoseconds()
+	} else {
+		return -1
+	}
+}
+
+@(private)
+platform_executable_path :: proc(allocator: Allocator, location: Source_Place) -> (result: string, err: Error) {
+	_ = allocator
+	_ = location
+	return "", .Unsupported
+}
+
+@(private)
+platform_file_open :: proc(path: string, flags: File_Flags, perm: Permissions) -> (file: File, err: Error) {
+	_ = path
+	_ = flags
+	_ = perm
+	return File{}, .Unsupported
+}
+
+@(private)
+platform_file_close :: proc(file: File) -> Error {
+	_ = file
+	return .Unsupported
+}
+
+@(private)
+platform_file_read :: proc(file: File, buf: []u8) -> (n: int, err: Error) {
+	_ = file
+	_ = buf
+	return 0, .Unsupported
+}
+
+@(private)
+platform_file_write :: proc(file: File, data: []u8) -> (n: int, err: Error) {
+	_ = file
+	_ = data
+	return 0, .Unsupported
+}
+
+@(private)
+platform_file_read_at :: proc(file: File, buf: []u8, offset: i64) -> (n: int, err: Error) {
+	_ = file
+	_ = buf
+	_ = offset
+	return 0, .Unsupported
+}
+
+@(private)
+platform_file_write_at :: proc(file: File, data: []u8, offset: i64) -> (n: int, err: Error) {
+	_ = file
+	_ = data
+	_ = offset
+	return 0, .Unsupported
+}
+
+@(private)
+platform_file_seek :: proc(file: File, offset: i64, whence: io.Seek_From) -> (pos: i64, err: Error) {
+	_ = file
+	_ = offset
+	_ = whence
+	return 0, .Unsupported
+}
+
+@(private)
+platform_file_flush :: proc(file: File) -> Error {
+	_ = file
+	return .Unsupported
+}
+
+@(private)
+platform_file_sync :: proc(file: File) -> Error {
+	_ = file
+	return .Unsupported
+}
+
+@(private)
+platform_file_truncate :: proc(file: File, length: i64) -> Error {
+	_ = file
+	_ = length
+	return .Unsupported
+}
+
+@(private)
+platform_file_size :: proc(file: File) -> (size: i64, err: Error) {
+	_ = file
+	return 0, .Unsupported
+}
+
+@(private)
+platform_file_size_path :: proc(path: string) -> (size: i64, err: Error) {
+	_ = path
+	return 0, .Unsupported
+}
+
+@(private)
+platform_file_fd :: proc "contextless" (file: File) -> uintptr {
+	_ = file
+	return ~uintptr(0)
+}
+
+@(private)
+platform_fstat :: proc(file: File, allocator: Allocator, location: Source_Place) -> (info: File_Info, err: Error) {
+	_ = file
+	_ = allocator
+	_ = location
+	return {}, .Unsupported
+}
+
+@(private)
+platform_pipe :: proc() -> (read_file: File, write_file: File, err: Error) {
+	return File{}, File{}, .Unsupported
+}
+
+@(private)
+platform_remove :: proc(path: string) -> Error {
+	_ = path
+	return .Unsupported
+}
+
+@(private)
+platform_remove_all :: proc(path: string) -> Error {
+	_ = path
+	return .Unsupported
+}
+
+@(private)
+platform_rename :: proc(old_path: string, new_path: string) -> Error {
+	_ = old_path
+	_ = new_path
+	return .Unsupported
+}
+
+@(private)
+platform_chmod :: proc(path: string, perm: Permissions) -> Error {
+	_ = path
+	_ = perm
+	return .Unsupported
+}
+
+@(private)
+platform_symlink :: proc(old_name: string, new_name: string) -> Error {
+	_ = old_name
+	_ = new_name
+	return .Unsupported
+}
+
+@(private)
+platform_read_link :: proc(path: string, allocator: Allocator, location: Source_Place) -> (target: string, err: Error) {
+	_ = path
+	_ = allocator
+	_ = location
+	return "", .Unsupported
+}
+
+@(private)
+platform_exists :: proc(path: string) -> bool {
+	_ = path
+	return false
+}
+
+@(private)
+platform_is_dir :: proc(path: string) -> bool {
+	_ = path
+	return false
+}
+
+@(private)
+platform_is_file :: proc(path: string) -> bool {
+	_ = path
+	return false
+}
+
+@(private)
+platform_stat :: proc(path: string, allocator: Allocator, follow_links: bool, location: Source_Place) -> (info: File_Info, err: Error) {
+	_ = path
+	_ = allocator
+	_ = follow_links
+	_ = location
+	return {}, .Unsupported
+}
+
+@(private)
+platform_make_directory :: proc(path: string, perm: Permissions) -> Error {
+	_ = path
+	_ = perm
+	return .Unsupported
+}
+
+@(private)
+platform_read_directory :: proc(dir_path: string, allocator: Allocator, location: Source_Place) -> (entries: []File_Info, err: Error) {
+	_ = dir_path
+	_ = allocator
+	_ = location
+	return nil, .Unsupported
+}
+
+@(private)
+platform_working_directory :: proc(allocator: Allocator, location: Source_Place) -> (directory: string, err: Error) {
+	_ = allocator
+	_ = location
+	return "", .Unsupported
+}
+
+@(private)
+platform_change_directory :: proc(path: string) -> Error {
+	_ = path
+	return .Unsupported
+}
+
+@(private)
+platform_lookup_env :: proc(key: string, allocator: Allocator, location: Source_Place) -> (value: string, found: bool) {
+	_ = key
+	_ = allocator
+	_ = location
+	return "", false
+}
+
+@(private)
+platform_set_env :: proc(key: string, value: string) -> Error {
+	_ = key
+	_ = value
+	return .Unsupported
+}
+
+@(private)
+platform_unset_env :: proc(key: string) -> Error {
+	_ = key
+	return .Unsupported
+}
+
+@(private)
+platform_environ_list :: proc(allocator: Allocator, location: Source_Place) -> (entries: []string, err: Error) {
+	_ = allocator
+	_ = location
+	return nil, .Unsupported
+}
+
+@(private)
+platform_process_start :: proc(desc: Process_Desc) -> (proc_handle: Process, err: Error) {
+	_ = desc
+	return Process{}, .Unsupported
+}
+
+@(private)
+platform_process_wait :: proc(proc_handle: ^Process, timeout: temporal.Duration) -> (state: Process_State, err: Error) {
+	_ = proc_handle
+	_ = timeout
+	return {}, .Unsupported
+}
+
+@(private)
+platform_process_kill :: proc(proc_handle: ^Process) -> Error {
+	_ = proc_handle
+	return .Unsupported
+}
+
+@(private)
+platform_process_close :: proc(proc_handle: ^Process) -> Error {
+	_ = proc_handle
+	return .Unsupported
+}
+
+@(private)
+platform_process_run :: proc(desc: Process_Desc, allocator: Allocator, location: Source_Place) -> (output: Process_Output, err: Error) {
+	_ = desc
+	_ = allocator
+	_ = location
+	return {}, .Unsupported
+}
+
+@(private)
+platform_process_open :: proc(process_identifier: int) -> (proc_handle: Process, err: Error) {
+	_ = process_identifier
+	return Process{}, .Unsupported
+}
+
+@(private)
+platform_process_list :: proc(allocator: Allocator, location: Source_Place) -> (pids: []int, err: Error) {
+	_ = allocator
+	_ = location
+	return nil, .Unsupported
+}
+
+@(private)
+platform_process_info_by_pid :: proc(process_id: int, selection: Process_Info_Fields, allocator: Allocator, location: Source_Place) -> (info: Process_Info, err: Error) {
+	_ = process_id
+	_ = selection
+	_ = allocator
+	_ = location
+	return {}, .Unsupported
+}

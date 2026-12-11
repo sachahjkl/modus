@@ -1,0 +1,74 @@
+#module collections
+
+// Inline fixed-capacity UTF-8 string with zero heap allocations.
+// Zero-initialized value is valid, empty, and holds up to Capacity bytes.
+Small_String :: struct($Capacity: int) {
+	data:   [Capacity]u8,
+	length: int,
+}
+
+// Creates a `Small_String` initialized from text, returning false when text exceeds Capacity bytes.
+small_string_from :: proc "contextless" (text: string, $Capacity: int) -> (result: Small_String(Capacity), ok: bool) {
+	if Capacity < 0 || len(text) > Capacity do return result, false
+	for index in 0 ..< len(text) {
+		result.data[index] = text[index]
+	}
+	result.length = len(text)
+	return result, true
+}
+
+// Appends one byte to target, returning false when full.
+small_string_append_byte :: proc "contextless" (target: ^Small_String($Capacity), value: u8) -> bool {
+	if target == nil || target.length < 0 || target.length >= Capacity do return false
+	target.data[target.length] = value
+	target.length += 1
+	return true
+}
+
+// Appends all bytes of text to target, returning false without modifying target if capacity is insufficient.
+small_string_append_string :: proc "contextless" (target: ^Small_String($Capacity), text: string) -> bool {
+	if target == nil || target.length < 0 do return false
+	if len(text) == 0 do return true
+	if len(text) > Capacity - target.length do return false
+	for index in 0 ..< len(text) {
+		target.data[target.length + index] = text[index]
+	}
+	target.length += len(text)
+	return true
+}
+
+// Returns a string view over the live bytes of target.
+small_string_to_string :: proc "contextless" (target: ^Small_String($Capacity)) -> string {
+	if target == nil || target.length <= 0 do return ""
+	end := target.length
+	if end > Capacity do end = Capacity
+	return transmute(string)target.data[:end]
+}
+
+// Resets target to empty and zeroes all previously written bytes.
+small_string_clear :: proc "contextless" (target: ^Small_String($Capacity)) {
+	if target == nil do return
+	end := target.length
+	if end > Capacity do end = Capacity
+	for index in 0 ..< end {
+		target.data[index] = 0
+	}
+	target.length = 0
+}
+
+// Returns the current byte length of target.
+small_string_len :: proc "contextless" (target: ^Small_String($Capacity)) -> int {
+	if target == nil || target.length < 0 do return 0
+	return target.length
+}
+
+// Returns the compile-time maximum byte capacity of target.
+small_string_capacity :: proc "contextless" (target: ^Small_String($Capacity)) -> int {
+	if target == nil || Capacity < 0 do return 0
+	return Capacity
+}
+
+// Reports whether target contains zero bytes.
+small_string_is_empty :: proc "contextless" (target: ^Small_String($Capacity)) -> bool {
+	return target == nil || target.length <= 0
+}

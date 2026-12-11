@@ -1,0 +1,318 @@
+#module ssh
+
+// Freestanding OpenSSH Ed25519 key parsing, public-key/signature wire blobs
+// (RFC 8709), and `~/.ssh/known_hosts` matching (plain and `|1|` HMAC-SHA1
+// hashed hostnames). Imports zero OS modules.
+
+#import "std:crypto"
+#import "std:crypto/ed25519"
+#import "std:crypto/legacy/sha1"
+#import "std:encoding/base"
+#import "std:memory"
+#import "std:strings"
+
+// Parsed Ed25519 keypair from an OpenSSH private key file.
+Ed25519_Keypair :: struct {
+	seed:       ed25519.Seed,
+	public_key: ed25519.Public_Key,
+}
+
+ed25519_keypair_wipe :: proc "contextless" (kp: ^Ed25519_Keypair) {
+	if kp == nil do return
+	crypto.wipe_value(&kp.seed)
+	crypto.wipe_value(&kp.public_key)
+}
+
+// Encodes an RFC 8709 `ssh-ed25519` public key wire blob (51 bytes:
+// `string "ssh-ed25519" || string <32-byte pubkey>`).
+encode_ed25519_public_blob :: proc "contextless" (out: []u8, pub: ed25519.Public_Key) -> (blob: []u8, ok: bool) {
+	w := wire_writer_make(out)
+	if !wire_write_string(&w, "ssh-ed25519") do return nil, false
+	if !wire_write_bytes(&w, pub[:]) do return nil, false
+	return wire_written(&w), true
+}
+
+// Parses an RFC 8709 `ssh-ed25519` public key wire blob.
+parse_ed25519_public_blob :: proc "contextless" (blob: []u8) -> (pub: ed25519.Public_Key, ok: bool) {
+	r := wire_reader_make(blob)
+	key_type, tok := wire_read_string(&r)
+	if !tok || key_type != "ssh-ed25519" do return {}, false
+	raw, rok := wire_read_bytes(&r)
+	if !rok || len(raw) != 32 || wire_remaining(&r) != 0 do return {}, false
+	_ = memory.bytes_copy(pub[:], raw)
+	return pub, true
+}
+
+// Encodes an RFC 8709 `ssh-ed25519` signature wire blob (83 bytes:
+// `string "ssh-ed25519" || string <64-byte sig>`).
+encode_ed25519_signature_blob :: proc "contextless" (out: []u8, sig: ed25519.Signature) -> (blob: []u8, ok: bool) {
+	w := wire_writer_make(out)
+	if !wire_write_string(&w, "ssh-ed25519") do return nil, false
+	if !wire_write_bytes(&w, sig[:]) do return nil, false
+	return wire_written(&w), true
+}
+
+// Parses an RFC 8709 `ssh-ed25519` signature wire blob.
+parse_ed25519_signature_blob :: proc "contextless" (blob: []u8) -> (sig: ed25519.Signature, ok: bool) {
+	r := wire_reader_make(blob)
+	sig_type, tok := wire_read_string(&r)
+	if !tok || sig_type != "ssh-ed25519" do return {}, false
+	raw, rok := wire_read_bytes(&r)
+	if !rok || len(raw) != 64 || wire_remaining(&r) != 0 do return {}, false
+	_ = memory.bytes_copy(sig[:], raw)
+	return sig, true
+}
+
+// ============================================================================
+// OpenSSH Private Key Parser (`-----BEGIN OPENSSH PRIVATE KEY-----`)
+// ============================================================================
+
+@(private)
+OPENSSH_KEY_BEGIN :: "-----BEGIN OPENSSH PRIVATE KEY-----"
+@(private)
+OPENSSH_KEY_END :: "-----END OPENSSH PRIVATE KEY-----"
+@(private)
+OPENSSH_AUTH_MAGIC :: "openssh-key-v1\x00"
+
+// Parses an unencrypted OpenSSH `ssh-ed25519` private key (`openssh-key-v1`).
+// Returns `.Key_Encrypted` if the key is encrypted with a passphrase.
+parse_openssh_ed25519_private_key :: proc(pem: string) -> (kp: Ed25519_Keypair, err: Error) {
+	begin_idx := strings.index_string(pem, OPENSSH_KEY_BEGIN)
+	if begin_idx < 0 do return {}, .Key_Parse_Failed
+	after_begin := pem[begin_idx + len(OPENSSH_KEY_BEGIN):]
+	end_idx := strings.index_string(after_begin, OPENSSH_KEY_END)
+	if end_idx < 0 do return {}, .Key_Parse_Failed
+	b64_raw := after_begin[:end_idx]
+
+	// Strip ASCII whitespace into a stack buffer before base64 decoding.
+	b64_clean: [4096]u8
+	defer crypto.wipe_value(&b64_clean)
+	clean_len := 0
+	for ch in transmute([]u8)b64_raw {
+		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' do continue
+		if clean_len >= len(b64_clean) do return {}, .Key_Parse_Failed
+		b64_clean[clean_len] = ch
+		clean_len += 1
+	}
+
+	decoded_buf: [3072]u8
+	defer crypto.wipe_value(&decoded_buf)
+	decoded, dec_err := base.base64_decode_into(decoded_buf[:], transmute(string)b64_clean[:clean_len])
+	if dec_err != .None do return {}, .Key_Parse_Failed
+
+	if len(decoded) < len(OPENSSH_AUTH_MAGIC) do return {}, .Key_Parse_Failed
+	if transmute(string)decoded[:len(OPENSSH_AUTH_MAGIC)] != OPENSSH_AUTH_MAGIC do return {}, .Key_Parse_Failed
+
+	r := wire_reader_make(decoded[len(OPENSSH_AUTH_MAGIC):])
+	ciphername, ok1 := wire_read_string(&r)
+	kdfname, ok2 := wire_read_string(&r)
+	_, ok3 := wire_read_bytes(&r) // kdfoptions
+	num_keys, ok4 := wire_read_u32(&r)
+	if !ok1 || !ok2 || !ok3 || !ok4 || num_keys < 1 do return {}, .Key_Parse_Failed
+
+	if ciphername != "none" || kdfname != "none" {
+		return {}, .Key_Encrypted
+	}
+
+	pub_blob, ok5 := wire_read_bytes(&r)
+	priv_section, ok6 := wire_read_bytes(&r)
+	if !ok5 || !ok6 do return {}, .Key_Parse_Failed
+
+	pub_from_header, pub_ok := parse_ed25519_public_blob(pub_blob)
+	if !pub_ok do return {}, .Key_Parse_Failed
+
+	pr := wire_reader_make(priv_section)
+	check1, c1ok := wire_read_u32(&pr)
+	check2, c2ok := wire_read_u32(&pr)
+	if !c1ok || !c2ok || check1 != check2 do return {}, .Key_Parse_Failed
+
+	key_type, ktok := wire_read_string(&pr)
+	if !ktok || key_type != "ssh-ed25519" do return {}, .Key_Parse_Failed
+	pub_inner, piok := wire_read_bytes(&pr)
+	priv_inner, priok := wire_read_bytes(&pr)
+	if !piok || !priok || len(pub_inner) != 32 || len(priv_inner) != 64 do return {}, .Key_Parse_Failed
+
+	if !crypto.constant_time_equal(pub_inner, pub_from_header[:]) do return {}, .Key_Parse_Failed
+	if !crypto.constant_time_equal(priv_inner[32:64], pub_from_header[:]) do return {}, .Key_Parse_Failed
+
+	_ = memory.bytes_copy(kp.seed[:], priv_inner[0:32])
+	kp.public_key = pub_from_header
+	return kp, .None
+}
+
+// ============================================================================
+// `~/.ssh/known_hosts` Verification (Plain and `|1|` HMAC-SHA1 Hashed)
+// ============================================================================
+
+Known_Host_Result :: enum u8 {
+	Not_Found = 0,
+	Match     = 1,
+	Mismatch  = 2,
+}
+
+Host_Key_Policy :: enum u8 {
+	Trust_On_First_Use = 0, // match known_hosts; append if absent; reject on mismatch
+	Strict             = 1, // require pre-existing known_hosts match
+	Insecure_Accept    = 2, // accept any valid Ed25519 host key (tests only)
+}
+
+@(private)
+hmac_sha1 :: proc "contextless" (key: []u8, msg: []u8) -> [sha1.DIGEST_SIZE]u8 {
+	k_block: [64]u8
+	if len(key) > 64 {
+		kh := sha1.init()
+		sha1.update(&kh, key)
+		kd := sha1.final(&kh)
+		_ = memory.bytes_copy(k_block[:20], kd[:])
+	} else {
+		_ = memory.bytes_copy(k_block[:len(key)], key)
+	}
+
+	ipad: [64]u8
+	opad: [64]u8
+	for i in 0 ..< 64 {
+		ipad[i] = k_block[i] ~ 0x36
+		opad[i] = k_block[i] ~ 0x5C
+	}
+
+	inner := sha1.init()
+	sha1.update(&inner, ipad[:])
+	sha1.update(&inner, msg)
+	inner_digest := sha1.final(&inner)
+
+	outer := sha1.init()
+	sha1.update(&outer, opad[:])
+	sha1.update(&outer, inner_digest[:])
+	return sha1.final(&outer)
+}
+
+@(private)
+known_host_pattern_matches :: proc(pattern: string, target: string) -> bool {
+	if len(pattern) == 0 do return false
+	if strings.has_prefix(pattern, "|1|") {
+		rest := pattern[3:]
+		sep := strings.index_byte(rest, '|')
+		if sep <= 0 || sep + 1 >= len(rest) do return false
+		salt_b64 := rest[:sep]
+		hash_b64 := rest[sep + 1:]
+		salt_buf: [64]u8
+		hash_buf: [64]u8
+		salt, serr := base.base64_decode_into(salt_buf[:], salt_b64)
+		expected, herr := base.base64_decode_into(hash_buf[:], hash_b64)
+		if serr != .None || herr != .None || len(expected) != sha1.DIGEST_SIZE do return false
+		computed := hmac_sha1(salt, transmute([]u8)target)
+		return crypto.constant_time_equal(computed[:], expected)
+	}
+	return strings.ascii_equal_fold(pattern, target)
+}
+
+@(private)
+format_host_target :: proc "contextless" (out: []u8, host: string, port: u16) -> string {
+	if port == 22 || port == 0 {
+		n := min(len(host), len(out))
+		_ = memory.bytes_copy(out[:n], transmute([]u8)host[:n])
+		return transmute(string)out[:n]
+	}
+	// Format `[host]:port`.
+	cursor := 0
+	if cursor < len(out) { out[cursor] = '['; cursor += 1 }
+	hn := min(len(host), len(out) - cursor)
+	_ = memory.bytes_copy(out[cursor : cursor + hn], transmute([]u8)host[:hn])
+	cursor += hn
+	if cursor + 2 <= len(out) { out[cursor] = ']'; out[cursor + 1] = ':'; cursor += 2 }
+	// Decimal port
+	digits: [6]u8
+	dc := 0
+	pv := int(port)
+	for pv > 0 && dc < 6 {
+		digits[dc] = u8('0' + (pv % 10))
+		pv /= 10
+		dc += 1
+	}
+	for i := dc - 1; i >= 0 && cursor < len(out); i -= 1 {
+		out[cursor] = digits[i]
+		cursor += 1
+	}
+	return transmute(string)out[:cursor]
+}
+
+// Checks `server_pub` against the contents of a `known_hosts` file for `(host, port)`.
+known_hosts_check :: proc(known_hosts_text: string, host: string, port: u16, server_pub: ed25519.Public_Key) -> Known_Host_Result {
+	target_buf: [320]u8
+	target := format_host_target(target_buf[:], host, port)
+	if len(target) == 0 do return .Not_Found
+
+	saw_mismatch := false
+	rest := known_hosts_text
+	for len(rest) > 0 {
+		nl := strings.index_byte(rest, '\n')
+		line := nl < 0 ? rest : rest[:nl]
+		rest = nl < 0 ? "" : rest[nl + 1:]
+		line = strings.trim_space(line)
+		if len(line) == 0 || line[0] == '#' || line[0] == '@' do continue
+
+		// Field 1: host patterns (comma-separated)
+		sp1 := strings.index_any(line, " \t")
+		if sp1 <= 0 do continue
+		patterns := line[:sp1]
+		after1 := strings.trim_left_space(line[sp1 + 1:])
+		// Field 2: key type
+		sp2 := strings.index_any(after1, " \t")
+		if sp2 <= 0 do continue
+		key_type := after1[:sp2]
+		if key_type != "ssh-ed25519" do continue
+		after2 := strings.trim_left_space(after1[sp2 + 1:])
+		// Field 3: base64 public key blob
+		sp3 := strings.index_any(after2, " \t")
+		key_b64 := sp3 < 0 ? after2 : after2[:sp3]
+
+		// Check if any comma-separated pattern matches `target`.
+		matched := false
+		p_rest := patterns
+		for len(p_rest) > 0 {
+			cm := strings.index_byte(p_rest, ',')
+			pat := cm < 0 ? p_rest : p_rest[:cm]
+			p_rest = cm < 0 ? "" : p_rest[cm + 1:]
+			if known_host_pattern_matches(pat, target) {
+				matched = true
+				break
+			}
+		}
+		if !matched do continue
+
+		blob_buf: [128]u8
+		blob, berr := base.base64_decode_into(blob_buf[:], key_b64)
+		if berr != .None do continue
+		entry_pub, pok := parse_ed25519_public_blob(blob)
+		if !pok do continue
+		if crypto.constant_time_equal(entry_pub[:], server_pub[:]) {
+			return .Match
+		}
+		saw_mismatch = true
+	}
+	return saw_mismatch ? .Mismatch : .Not_Found
+}
+
+// Formats a single `known_hosts` entry line (`host ssh-ed25519 <base64>\n`) into `out`.
+format_known_host_line :: proc(out: []u8, host: string, port: u16, pub: ed25519.Public_Key) -> (line: string, ok: bool) {
+	target_buf: [320]u8
+	target := format_host_target(target_buf[:], host, port)
+	blob_buf: [64]u8
+	blob, bok := encode_ed25519_public_blob(blob_buf[:], pub)
+	if !bok do return "", false
+	b64_buf: [128]u8
+	b64, eerr := base.base64_encode_into(b64_buf[:], blob)
+	if eerr != .None do return "", false
+
+	need := len(target) + 1 + len("ssh-ed25519") + 1 + len(b64) + 1
+	if need > len(out) do return "", false
+	c := 0
+	_ = memory.bytes_copy(out[c : c + len(target)], transmute([]u8)target); c += len(target)
+	out[c] = ' '; c += 1
+	kt := "ssh-ed25519"
+	_ = memory.bytes_copy(out[c : c + len(kt)], transmute([]u8)kt); c += len(kt)
+	out[c] = ' '; c += 1
+	_ = memory.bytes_copy(out[c : c + len(b64)], b64); c += len(b64)
+	out[c] = '\n'; c += 1
+	return transmute(string)out[:c], true
+}

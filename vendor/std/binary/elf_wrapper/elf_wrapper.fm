@@ -1,0 +1,617 @@
+#module elf_wrapper
+
+// The ELF wrapper of a module of modus: a position-independent static
+// executable of Linux on x86-64. Its first page holds the ELF headers,
+// `STUB_CODE`, and the position-independent Linux syscall shims for
+// `std:sys/linux` imports; the module file follows, unchanged, from the
+// second page (`FILE_START`); non-loaded ELF64 `.strtab`, `.symtab`,
+// `.shstrtab`, and section headers follow the module file so gdb, perf,
+// nm, and readelf resolve procedure names. Program headers map each
+// segment of the module from the file in place, and the whole file read-only
+// for the stub. The stub applies the rebases at the load address, binds
+// `.Import_Slots` to the Linux syscall shims, makes read-only-after-load
+// segments read-only, sets r15 to the default context, calls the entry
+// export, and exits with its result.
+//
+// ```formula
+// #module example
+//
+// #import "std:binary/elf_wrapper"
+//
+// main :: proc() -> int {
+// 	assert(elf_wrapper.fits_i32(0x7FFFFFFF))
+// 	assert(!elf_wrapper.fits_i32(0x80000000))
+// 	assert(elf_wrapper.SEGMENTS_MOST == 16)
+// 	return 0
+// }
+// ```
+
+#import "base:compiler"
+module :: #import "modus:contract/module"
+#import "std:binary/elf"
+#import "std:binary/image"
+#import "std:sys/linux"
+
+FILE_START :: 0x1000 // The place of the module file in the ELF file: one page of headers and stub before it.
+IMAGE :: 0x1000      // The address of the module, from the load address.
+STUB :: 0x800        // The place of the stub in the first page.
+
+// SEGMENTS_MOST is the count of segments of a module that the wrapper
+// maps: the program headers fit before the stub.
+SEGMENTS_MOST :: 16
+
+// The stub, written once. The build patches the values that name the
+// module at the places STUB_* (each a 32-bit value, a displacement from the
+// end of its instruction or a count). rbx holds the load address of the
+// module; the rebase loop reads the RELR words of the table Rebases (an even
+// word: a location, then the cursor after it; an odd word: a bitmap of the
+// 63 locations from the cursor); the bind loop reads the records of
+// Import_Slots and stores the runtime address of each Linux syscall shim;
+// the segment loop reads the records of Segments. syscall overwrites rcx and
+// r11, so the segment loop counts in r13.
+STUB_CODE :: [?]u8{
+	0x31, 0xED,                               // 00 xor ebp, ebp
+	0x48, 0x83, 0xE4, 0xF0,                   // 02 and rsp, -16
+	0x48, 0x8D, 0x1D, 0, 0, 0, 0,             // 06 lea rbx, [rip + the module]
+	0x48, 0x8D, 0x35, 0, 0, 0, 0,             // 0d lea rsi, [rip + the rebase words]
+	0xB9, 0, 0, 0, 0,                         // 14 mov ecx, the count of rebase words
+	0x31, 0xD2,                               // 19 xor edx, edx: the cursor
+	0x85, 0xC9,                               // 1b rebase: test ecx, ecx
+	0x74, 0x32,                               // 1d jz bind (0x1f + 0x32 = 0x51)
+	0x48, 0xAD,                               // 1f lodsq
+	0xFF, 0xC9,                               // 21 dec ecx
+	0xA8, 0x01,                               // 23 test al, 1
+	0x75, 0x0A,                               // 25 jnz bitmap (0x27 + 0x0a = 0x31)
+	0x48, 0x01, 0x1C, 0x03,                   // 27 add [rbx + rax], rbx
+	0x48, 0x8D, 0x50, 0x08,                   // 2b lea rdx, [rax + 8]
+	0xEB, 0xEA,                               // 2f jmp rebase (0x31 - 0x16 = 0x1b)
+	0x48, 0x89, 0xD7,                         // 31 bitmap: mov rdi, rdx
+	0x48, 0xD1, 0xE8,                         // 34 shr rax, 1
+	0xA8, 0x01,                               // 37 bit: test al, 1
+	0x74, 0x04,                               // 39 jz skip (0x3b + 0x04 = 0x3f)
+	0x48, 0x01, 0x1C, 0x3B,                   // 3b add [rbx + rdi], rbx
+	0x48, 0x83, 0xC7, 0x08,                   // 3f skip: add rdi, 8
+	0x48, 0xD1, 0xE8,                         // 43 shr rax, 1
+	0x75, 0xEF,                               // 46 jnz bit (0x48 - 0x11 = 0x37)
+	0x48, 0x81, 0xC2, 0xF8, 0x01, 0, 0,       // 48 add rdx, 8 * 63
+	0xEB, 0xCA,                               // 4f jmp rebase (0x51 - 0x36 = 0x1b)
+	0x48, 0x8D, 0x35, 0, 0, 0, 0,             // 51 bind: lea rsi, [rip + import_slot record 1]
+	0xB9, 0, 0, 0, 0,                         // 58 mov ecx, the count of import slots
+	0x4C, 0x8D, 0x35, 0, 0, 0, 0,             // 5d lea r14, [rip + syscall offset table]
+	0x85, 0xC9,                               // 64 bind_loop: test ecx, ecx
+	0x74, 0x1E,                               // 66 jz protect (0x68 + 0x1e = 0x86)
+	0x48, 0x8B, 0x06,                         // 68 mov rax, [rsi]: memory_offset
+	0x8B, 0x56, 0x0C,                         // 6b mov edx, [rsi + 12]: export_index (1-based)
+	0xFF, 0xCA,                               // 6e dec edx
+	0x49, 0x63, 0x14, 0x96,                   // 70 movsxd rdx, dword [r14 + rdx*4]
+	0x4C, 0x01, 0xF2,                         // 74 add rdx, r14
+	0x48, 0x89, 0x14, 0x03,                   // 77 mov [rbx + rax], rdx
+	0x48, 0x81, 0xC6, 0, 0, 0, 0,             // 7b add rsi, the size of an import_slot record
+	0xFF, 0xC9,                               // 82 dec ecx
+	0xEB, 0xDE,                               // 84 jmp bind_loop (0x86 - 0x22 = 0x64)
+	0x4C, 0x8D, 0x25, 0, 0, 0, 0,             // 86 protect: lea r12, [rip + segment record 1]
+	0x41, 0xBD, 0, 0, 0, 0,                   // 8d mov r13d, the count of segments
+	0x45, 0x85, 0xED,                         // 93 segment: test r13d, r13d
+	0x74, 0x33,                               // 96 jz call_entry (0x98 + 0x33 = 0xcb)
+	0x41, 0xF6, 0x44, 0x24, 0x20, 0x08,       // 98 test byte [r12 + 32], Read_Only_After_Load
+	0x74, 0x1F,                               // 9e jz next (0xa0 + 0x1f = 0xbf)
+	0x49, 0x8B, 0x7C, 0x24, 0x10,             // a0 mov rdi, [r12 + 16]: memory_offset
+	0x48, 0x01, 0xDF,                         // a5 add rdi, rbx
+	0x49, 0x8B, 0x74, 0x24, 0x18,             // a8 mov rsi, [r12 + 24]: memory_size
+	0xBA, 0x01, 0, 0, 0,                      // ad mov edx, PROT_READ
+	0xB8, 0x0A, 0, 0, 0,                      // b2 mov eax, 10: mprotect
+	0x0F, 0x05,                               // b7 syscall
+	0x85, 0xC0,                               // b9 test eax, eax
+	0x79, 0x02,                               // bb jns next (0xbd + 0x02 = 0xbf)
+	0x0F, 0x0B,                               // bd ud2
+	0x49, 0x81, 0xC4, 0, 0, 0, 0,             // bf next: add r12, the size of a segment record
+	0x41, 0xFF, 0xCD,                         // c6 dec r13d
+	0xEB, 0xC8,                               // c9 jmp segment (0xcb - 0x38 = 0x93)
+	0x4C, 0x8D, 0x3D, 0, 0, 0, 0,             // cb call_entry: lea r15, [rip + default context]
+	0xE8, 0, 0, 0, 0,                         // d2 call the entry
+	0x89, 0xC7,                               // d7 mov edi, eax
+	0xB8, 0xE7, 0, 0, 0,                      // d9 mov eax, 231: exit_group
+	0x0F, 0x05,                               // de syscall
+}
+STUB_MODULE :: 0x09        // ends at 0x0d
+STUB_REBASES :: 0x10       // ends at 0x14
+STUB_REBASE_COUNT :: 0x15
+STUB_IMPORTS :: 0x54       // ends at 0x58
+STUB_IMPORT_COUNT :: 0x59
+STUB_SYSCALLS :: 0x60      // ends at 0x64
+STUB_IMPORT_SIZE :: 0x7E
+STUB_SEGMENTS :: 0x89      // ends at 0x8d
+STUB_SEGMENT_COUNT :: 0x8F
+STUB_SEGMENT_SIZE :: 0xC2
+STUB_CONTEXT :: 0xCE       // ends at 0xd2
+STUB_ENTRY :: 0xD3         // ends at 0xd7
+
+// Symbol names of the 24 Linux x86-64 syscall shims (order matches `linux.Slots`).
+SYSCALL_NAMES :: [linux.EXPORT_COUNT]string{
+	"__formula_linux_open",
+	"__formula_linux_close",
+	"__formula_linux_read",
+	"__formula_linux_write",
+	"__formula_linux_lseek",
+	"__formula_linux_unlink",
+	"__formula_linux_mkdir",
+	"__formula_linux_ftruncate",
+	"__formula_linux_mmap",
+	"__formula_linux_munmap",
+	"__formula_linux_mprotect",
+	"__formula_linux_clock_gettime",
+	"__formula_linux_nanosleep",
+	"__formula_linux_pipe2",
+	"__formula_linux_socket",
+	"__formula_linux_connect",
+	"__formula_linux_bind",
+	"__formula_linux_listen",
+	"__formula_linux_accept4",
+	"__formula_linux_poll",
+	"__formula_linux_ioctl",
+	"__formula_linux_fcntl",
+	"__formula_linux_exit",
+	"__formula_linux_getpid",
+}
+
+// Writes `bytes` into `output` at `at` and returns the next offset.
+emit_bytes :: proc(output: []u8, at: int, bytes: []u8) -> int {
+	for index in 0 ..< len(bytes) do output[at + index] = bytes[index]
+	return at + len(bytes)
+}
+
+// Emits a direct 0..3-argument Linux x86-64 syscall shim: `mov eax, number; syscall; ret`.
+emit_syscall_direct :: proc(output: []u8, at: int, number: int) -> int {
+	output[at] = 0xB8
+	elf.put_u32(output, at + 1, number)
+	output[at + 5] = 0x0F
+	output[at + 6] = 0x05
+	output[at + 7] = 0xC3
+	return at + 8
+}
+
+// Emits a 4..6-argument Linux x86-64 syscall shim: `mov r10, rcx; mov eax, number; syscall; ret`.
+emit_syscall_four_arguments :: proc(output: []u8, at: int, number: int) -> int {
+	output[at + 0] = 0x49
+	output[at + 1] = 0x89
+	output[at + 2] = 0xCA
+	return emit_syscall_direct(output, at + 3, number)
+}
+
+// Emits open(path, flags, mode) -> openat(AT_FDCWD=-100, path, flags, mode) (syscall 257).
+emit_syscall_open :: proc(output: []u8, at: int) -> int {
+	code := [?]u8{
+		0x49, 0x89, 0xD2,                         // mov r10, rdx
+		0x48, 0x89, 0xF2,                         // mov rdx, rsi
+		0x48, 0x89, 0xFE,                         // mov rsi, rdi
+		0x48, 0xC7, 0xC7, 0x9C, 0xFF, 0xFF, 0xFF, // mov rdi, -100
+		0xB8, 0x01, 0x01, 0x00, 0x00,             // mov eax, 257
+		0x0F, 0x05,                               // syscall
+		0xC3,                                     // ret
+	}
+	return emit_bytes(output, at, code[:])
+}
+
+// Emits unlink(path) -> unlinkat(AT_FDCWD=-100, path, 0) (syscall 263).
+emit_syscall_unlink :: proc(output: []u8, at: int) -> int {
+	code := [?]u8{
+		0x48, 0x89, 0xFE,                         // mov rsi, rdi
+		0x48, 0xC7, 0xC7, 0x9C, 0xFF, 0xFF, 0xFF, // mov rdi, -100
+		0x31, 0xD2,                               // xor edx, edx
+		0xB8, 0x07, 0x01, 0x00, 0x00,             // mov eax, 263
+		0x0F, 0x05,                               // syscall
+		0xC3,                                     // ret
+	}
+	return emit_bytes(output, at, code[:])
+}
+
+// Emits mkdir(path, mode) -> mkdirat(AT_FDCWD=-100, path, mode) (syscall 258).
+emit_syscall_mkdir :: proc(output: []u8, at: int) -> int {
+	code := [?]u8{
+		0x48, 0x89, 0xF2,                         // mov rdx, rsi
+		0x48, 0x89, 0xFE,                         // mov rsi, rdi
+		0x48, 0xC7, 0xC7, 0x9C, 0xFF, 0xFF, 0xFF, // mov rdi, -100
+		0xB8, 0x02, 0x01, 0x00, 0x00,             // mov eax, 258
+		0x0F, 0x05,                               // syscall
+		0xC3,                                     // ret
+	}
+	return emit_bytes(output, at, code[:])
+}
+
+// Emits the 24-entry `i32` offset table at `table_at` and all 24 syscall shims
+// immediately after it in page 0. Records each shim's start and size in
+// `starts`/`sizes` and returns the byte offset past the last shim.
+emit_syscalls :: proc(output: []u8, table_at: int, starts: []int, sizes: []int) -> int {
+	cursor := table_at + linux.EXPORT_COUNT * 4
+	for index in 0 ..< linux.EXPORT_COUNT {
+		starts[index] = cursor
+		next := cursor
+		switch index {
+		case 0:  next = emit_syscall_open(output, cursor)
+		case 1:  next = emit_syscall_direct(output, cursor, 3)            // close
+		case 2:  next = emit_syscall_direct(output, cursor, 0)            // read
+		case 3:  next = emit_syscall_direct(output, cursor, 1)            // write
+		case 4:  next = emit_syscall_direct(output, cursor, 8)            // lseek
+		case 5:  next = emit_syscall_unlink(output, cursor)
+		case 6:  next = emit_syscall_mkdir(output, cursor)
+		case 7:  next = emit_syscall_direct(output, cursor, 77)           // ftruncate
+		case 8:  next = emit_syscall_four_arguments(output, cursor, 9)    // mmap
+		case 9:  next = emit_syscall_direct(output, cursor, 11)           // munmap
+		case 10: next = emit_syscall_direct(output, cursor, 10)           // mprotect
+		case 11: next = emit_syscall_direct(output, cursor, 228)          // clock_gettime
+		case 12: next = emit_syscall_direct(output, cursor, 35)           // nanosleep
+		case 13: next = emit_syscall_direct(output, cursor, 293)          // pipe2
+		case 14: next = emit_syscall_direct(output, cursor, 41)           // socket
+		case 15: next = emit_syscall_direct(output, cursor, 42)           // connect
+		case 16: next = emit_syscall_direct(output, cursor, 49)           // bind
+		case 17: next = emit_syscall_direct(output, cursor, 50)           // listen
+		case 18: next = emit_syscall_four_arguments(output, cursor, 288)  // accept4
+		case 19: next = emit_syscall_direct(output, cursor, 7)            // poll
+		case 20: next = emit_syscall_direct(output, cursor, 16)           // ioctl
+		case 21: next = emit_syscall_direct(output, cursor, 72)           // fcntl
+		case 22: next = emit_syscall_direct(output, cursor, 231)          // exit_group
+		case 23: next = emit_syscall_direct(output, cursor, 39)           // getpid
+		}
+		sizes[index] = next - cursor
+		elf.put_u32(output, table_at + index * 4, starts[index] - table_at)
+		cursor = next
+	}
+	return cursor
+}
+
+// rights gives the rights of a program header (1 run, 2 write, 4 read) for
+// the flags of a segment. The stub writes the rebases and import slots in a
+// segment that is read-only after the load, so it maps it writable and removes
+// Write after.
+rights :: proc(flags: module.Segment_Flags) -> int {
+	result := 0
+	if .Read in flags do result |= 4
+	if .Write in flags do result |= 2
+	if .Execute in flags do result |= 1
+	return result
+}
+
+// Reads a 64-bit little-endian integer from `bytes` at byte offset `at`.
+get_u64 :: proc(bytes: []u8, at: int) -> u64 {
+	value: u64 = 0
+	for index in 0 ..< 8 do value |= u64(bytes[at + index]) << uint(8 * index)
+	return value
+}
+
+// Reports whether `value` fits in a signed 32-bit integer displacement.
+fits_i32 :: proc(value: int) -> bool {
+	return value >= -0x80000000 && value <= 0x7FFFFFFF
+}
+
+// Reports whether `[at, at + size)` lies inside a writable segment of `file`.
+segment_writable :: proc(file: []u8, segment_count: int, at: u64, size: u64) -> bool {
+	ok := false
+	for index in 1 ..= segment_count {
+		segment, _ := module.record(file, .Segments, u32(index), module.Segment)
+		if .Write in segment.flags && at >= segment.memory_offset && at + size >= at && at + size <= segment.memory_offset + segment.memory_size {
+			ok = true
+		}
+	}
+	return ok
+}
+
+// Reports whether offset `at` lies inside an executable segment of `file`.
+segment_executable :: proc(file: []u8, segment_count: int, at: u64) -> bool {
+	ok := false
+	for index in 1 ..= segment_count {
+		segment, _ := module.record(file, .Segments, u32(index), module.Segment)
+		if .Execute in segment.flags && at >= segment.memory_offset && at < segment.memory_offset + segment.memory_size {
+			ok = true
+		}
+	}
+	return ok
+}
+
+// rebases_valid checks that every RELR word addresses an 8-byte word inside a
+// writable segment of the module, without overflow.
+rebases_valid :: proc(file: []u8, segment_count: int, memory_size: u64) -> bool {
+	rebases := module.table(file, .Rebases)
+	ok := true
+	cursor: u64 = 0
+	have_cursor := false
+	for index in 0 ..< int(rebases.count) {
+		word := get_u64(file, int(rebases.offset) + index * 8)
+		if (word & 1) == 0 {
+			if word % 8 != 0 || word + 8 < word || word + 8 > memory_size || !segment_writable(file, segment_count, word, 8) {
+				ok = false
+			}
+			cursor = word + 8
+			have_cursor = true
+		} else {
+			if !have_cursor do ok = false
+			for bit in 0 ..< 63 {
+				if ((word >> uint(bit + 1)) & 1) != 0 {
+					offset := u64(bit) * 8
+					at := cursor + offset
+					if at < cursor || at + 8 < at || at + 8 > memory_size || !segment_writable(file, segment_count, at, 8) {
+						ok = false
+					}
+				}
+			}
+			next := cursor + 63 * 8
+			if next < cursor do ok = false
+			cursor = next
+		}
+	}
+	return ok
+}
+
+// imports_valid checks that every import is the supported `std:sys/linux`
+// contract (`linux.IMPORT_HASH`) and that every `module.Import_Slot` targets an
+// 8-byte aligned writable slot with a valid 1-based export index 1..24.
+imports_valid :: proc(file: []u8, segment_count: int, memory_size: u64) -> (import_count: int, slot_count: int, ok: bool) {
+	raw_imports := int(module.count(file, .Imports))
+	raw_slots := int(module.count(file, .Import_Slots))
+	if raw_imports > 1 do import_count = raw_imports - 1
+	if raw_slots > 1 do slot_count = raw_slots - 1
+	ok = true
+	if import_count > 1 do ok = false
+	if import_count == 0 && slot_count > 0 do ok = false
+	if ok && import_count == 1 {
+		imported, imported_ok := module.record(file, .Imports, 1, module.Import)
+		if !imported_ok do ok = false
+		expected := linux.IMPORT_HASH
+		for index in 0 ..< module.HASH_SIZE {
+			if imported.hash[index] != expected[index] do ok = false
+		}
+		if slot_count > 0 && int(module.table(file, .Import_Slots).record_size) < size_of(module.Import_Slot) {
+			ok = false
+		}
+		for index in 1 ..= slot_count {
+			slot, slot_ok := module.record(file, .Import_Slots, u32(index), module.Import_Slot)
+			if !slot_ok || slot.import_index != 1 || slot.export_index < 1 || slot.export_index > linux.EXPORT_COUNT {
+				ok = false
+			}
+			if slot.memory_offset % 8 != 0 || slot.memory_offset + 8 < slot.memory_offset || slot.memory_offset + 8 > memory_size || !segment_writable(file, segment_count, slot.memory_offset, 8) {
+				ok = false
+			}
+		}
+	}
+	return import_count, slot_count, ok
+}
+
+// A program header: a loaded segment with its rights, file_size bytes from
+// the file at offset, memory_size bytes at address from the load address.
+program_header :: proc(output: []u8, index: int, rights: int, offset: int, address: int, file_size: int, memory_size: int) {
+	at := 64 + 56 * index
+	elf.put_u32(output, at, 1)
+	elf.put_u32(output, at + 4, rights)
+	elf.put_u64(output, at + 8, offset)
+	elf.put_u64(output, at + 16, address)
+	elf.put_u64(output, at + 24, address)
+	elf.put_u64(output, at + 32, file_size)
+	elf.put_u64(output, at + 40, memory_size)
+	elf.put_u64(output, at + 48, 0x1000)
+}
+
+// mappable says if the wrapper maps the segments of a module from its file
+// as a loader of modus makes them. The program headers come in the order of
+// the addresses, each file offset is page-aligned for ELF PT_LOAD, and the
+// rest of the last page of a segment that the stub does not write is zero.
+mappable :: proc(file: []u8, segment_count: int) -> bool {
+	ok := true
+	end := 0
+	for index in 1 ..= segment_count {
+		segment, _ := module.record(file, .Segments, u32(index), module.Segment)
+		if segment.memory_size == 0 || segment.file_offset % 0x1000 != 0 do ok = false
+		if .Read_Only_After_Load in segment.flags && (.Read not_in segment.flags || .Write not_in segment.flags) do ok = false
+		if int(segment.memory_offset) < end do ok = false
+		end = int(segment.memory_offset + segment.memory_size)
+		if .Write not_in segment.flags {
+			start := int(segment.file_offset + segment.file_size)
+			page_end := (start + 0xFFF) / 0x1000 * 0x1000
+			for at in start ..< page_end {
+				if at < len(file) && file[at] != 0 do ok = false
+			}
+		}
+	}
+	return ok
+}
+
+// Internal implementation shared by `write_file` and `write_workspace`.
+write_internal :: proc(file: []u8, name: string, has_workspace: bool, workspace: compiler.Workspace, context_place: int) -> bool {
+	ok := module.validate(file) == .None
+	head: module.Header
+	segment_count := 0
+	if ok {
+		head, _ = module.header(file)
+		segment_count = int(module.count(file, .Segments)) - 1
+		ok = head.entry_export != 0 && segment_count >= 0 && segment_count <= SEGMENTS_MOST
+	}
+	slot_count := 0
+	if ok {
+		_, own_hash := module.own_hash_place(file)
+		ok = !own_hash && module.count(file, .Record_Outputs) <= 1 && module.count(file, .Record_Inputs) <= 1
+		ok = ok && (segment_count == 0 || int(module.table(file, .Segments).record_size) >= size_of(module.Segment))
+	}
+	if ok {
+		imports_ok: bool
+		_, slot_count, imports_ok = imports_valid(file, segment_count, head.memory_size)
+		ok = imports_ok
+	}
+	if ok do ok = mappable(file, segment_count)
+	if ok do ok = rebases_valid(file, segment_count, head.memory_size)
+	file_address := FILE_START // whole module file mapped read-only before module segments
+	image_address := elf.align_up(FILE_START + len(file), 0x1000)
+	entry: uintptr
+	if ok {
+		entry, ok = module.export_address(file, uintptr(image_address), head.entry_export)
+		ok = ok && int(entry) >= image_address && segment_executable(file, segment_count, u64(int(entry) - image_address))
+	}
+	if ok {
+		rebases := module.table(file, .Rebases)
+		segments := module.table(file, .Segments)
+		import_slots := module.table(file, .Import_Slots)
+		table_at := elf.align8(STUB + len(STUB_CODE))
+		imports_displacement := 0
+		syscalls_displacement := 0
+		import_record_size := 0
+		if slot_count > 0 {
+			imports_displacement = file_address + int(import_slots.offset) + int(import_slots.record_size) - (STUB + STUB_IMPORTS + 4)
+			syscalls_displacement = table_at - (STUB + STUB_SYSCALLS + 4)
+			import_record_size = int(import_slots.record_size)
+		}
+		context_displacement := 0
+		if context_place >= 0 {
+			context_displacement = (image_address + context_place) - (STUB + STUB_CONTEXT + 4)
+		}
+		ok = fits_i32(image_address - (STUB + STUB_MODULE + 4)) &&
+		     fits_i32(file_address + int(rebases.offset) - (STUB + STUB_REBASES + 4)) &&
+		     fits_i32(imports_displacement) &&
+		     fits_i32(syscalls_displacement) &&
+		     import_record_size <= 0x7FFFFFFF &&
+		     fits_i32(file_address + int(segments.offset) + int(segments.record_size) - (STUB + STUB_SEGMENTS + 4)) &&
+		     fits_i32(context_displacement) &&
+		     fits_i32(int(entry) - (STUB + STUB_ENTRY + 4)) &&
+		     int(segments.record_size) <= 0x7FFFFFFF
+		if ok {
+			// Locate the executable segment for `.text` section header & symbols.
+			text_address := image_address
+			text_offset := FILE_START
+			text_size := 0
+			for index in 1 ..= segment_count {
+				segment, _ := module.record(file, .Segments, u32(index), module.Segment)
+				if .Execute in segment.flags {
+					text_address = image_address + int(segment.memory_offset)
+					text_offset = FILE_START + int(segment.file_offset)
+					text_size = int(segment.file_size)
+				}
+			}
+
+			// Emit shims into a page-0 scratch buffer first so we know their
+			// exact addresses and sizes for `.symtab` before sizing `output`.
+			page_zero := compiler.bytes_new(FILE_START)
+			shim_starts: [linux.EXPORT_COUNT]int
+			shim_sizes: [linux.EXPORT_COUNT]int
+			stub_total_size := len(STUB_CODE)
+			if slot_count > 0 {
+				shims_end := emit_syscalls(page_zero, table_at, shim_starts[:], shim_sizes[:])
+				assert(shims_end <= FILE_START)
+				stub_total_size = shims_end - STUB
+			}
+
+			// Collect symbols: `_start`, optional syscall shims, and compiled procedures.
+			procedure_symbol_capacity := 1
+			if has_workspace do procedure_symbol_capacity = compiler.procedure_count(workspace)
+			shim_symbol_count := 0
+			if slot_count > 0 do shim_symbol_count = linux.EXPORT_COUNT
+			maximum_symbols := 1 + shim_symbol_count + procedure_symbol_capacity
+			symbol_bytes := compiler.bytes_new(maximum_symbols * size_of(elf.Symbol))
+			symbols := ([^]elf.Symbol)(raw_data(symbol_bytes))[:maximum_symbols]
+			symbol_count := 0
+			symbols[symbol_count] = elf.Symbol{
+				name = "_start",
+				address = STUB,
+				size = len(STUB_CODE),
+				section = elf.SECTION_STUB,
+			}
+			symbol_count += 1
+			if slot_count > 0 {
+				names := SYSCALL_NAMES
+				for index in 0 ..< linux.EXPORT_COUNT {
+					symbols[symbol_count] = elf.Symbol{
+						name = names[index],
+						address = shim_starts[index],
+						size = shim_sizes[index],
+						section = elf.SECTION_STUB,
+					}
+					symbol_count += 1
+				}
+			}
+			if has_workspace {
+				program, program_ok := image.from_workspace(workspace)
+				if program_ok do symbol_count = elf.procedure_symbols(program.procedures, text_address, symbols, symbol_count)
+			} else {
+				symbols[symbol_count] = elf.Symbol{
+					name = "entry",
+					address = int(entry),
+					size = 0,
+					section = elf.SECTION_TEXT,
+				}
+				symbol_count += 1
+			}
+
+			// The module file, unchanged, after the first page, followed by ELF symbols.
+			prefix_size := FILE_START + len(file)
+			total_size := elf.symbol_table_total_size(prefix_size, symbols[:symbol_count])
+			output := compiler.bytes_new(total_size)
+			if slot_count > 0 {
+				copy(output[table_at:STUB + stub_total_size], page_zero[table_at:STUB + stub_total_size])
+			}
+			copy(output[FILE_START:prefix_size], file)
+
+			// The header of the file: a position-independent executable.
+			output[0] = 0x7F
+			output[1] = u8('E')
+			output[2] = u8('L')
+			output[3] = u8('F')
+			output[4] = 2 // 64 bits
+			output[5] = 1 // little-endian
+			output[6] = 1 // version
+			elf.put_u16(output, 16, 3)    // a shared object: loaded at any address
+			elf.put_u16(output, 18, 0x3E) // x86-64
+			elf.put_u32(output, 20, 1)
+			elf.put_u64(output, 24, STUB)
+			elf.put_u64(output, 32, 64)
+			elf.put_u16(output, 52, 64)
+			elf.put_u16(output, 54, 56)
+			elf.put_u16(output, 56, 2 + segment_count)
+
+			// The first page with the stub, then the whole module file read-only,
+			// then one program header for each segment of the module in ascending
+			// virtual address order so `.data` + `.bss` sits last for brk mapping.
+			program_header(output, 0, 5, 0, 0, 0x1000, 0x1000)
+			program_header(output, 1, 4, FILE_START, file_address, len(file), len(file))
+			for index in 1 ..= segment_count {
+				segment, _ := module.record(file, .Segments, u32(index), module.Segment)
+				offset := FILE_START + int(segment.file_offset)
+				address := image_address + int(segment.memory_offset)
+				program_header(output, 1 + index, rights(segment.flags), offset, address, int(segment.file_size), int(segment.memory_size))
+			}
+
+			// The stub and the values of this module.
+			stub := STUB_CODE
+			for index in 0 ..< len(stub) do output[STUB + index] = stub[index]
+			elf.put_u32(output, STUB + STUB_MODULE, image_address - (STUB + STUB_MODULE + 4))
+			elf.put_u32(output, STUB + STUB_REBASES, file_address + int(rebases.offset) - (STUB + STUB_REBASES + 4))
+			elf.put_u32(output, STUB + STUB_REBASE_COUNT, int(rebases.count))
+			elf.put_u32(output, STUB + STUB_IMPORTS, imports_displacement)
+			elf.put_u32(output, STUB + STUB_IMPORT_COUNT, slot_count)
+			elf.put_u32(output, STUB + STUB_SYSCALLS, syscalls_displacement)
+			elf.put_u32(output, STUB + STUB_IMPORT_SIZE, import_record_size)
+			elf.put_u32(output, STUB + STUB_SEGMENTS, file_address + int(segments.offset) + int(segments.record_size) - (STUB + STUB_SEGMENTS + 4))
+			elf.put_u32(output, STUB + STUB_SEGMENT_COUNT, segment_count)
+			elf.put_u32(output, STUB + STUB_SEGMENT_SIZE, int(segments.record_size))
+			elf.put_u32(output, STUB + STUB_CONTEXT, context_displacement)
+			elf.put_u32(output, STUB + STUB_ENTRY, int(entry) - (STUB + STUB_ENTRY + 4))
+
+			elf.symbol_table_write(output, prefix_size, STUB, STUB, stub_total_size, text_address, text_offset, text_size, symbols[:symbol_count])
+			ok = compiler.output_write(name, output, true)
+		}
+	}
+	return ok
+}
+
+// Writes the ELF wrapper of a standalone Modus module file, emitting `_start`
+// and `entry` (plus syscall shims when present) in `.symtab`.
+write_file :: proc(file: []u8, name: string) -> bool {
+	empty: compiler.Workspace
+	return write_internal(file, name, false, empty, -1)
+}
+
+// Writes the ELF wrapper of a Modus module built from `workspace`, initializing
+// r15 to the default context and emitting every compiled procedure in `.symtab`.
+write_workspace :: proc(workspace: compiler.Workspace, file: []u8, name: string) -> bool {
+	return write_internal(file, name, true, workspace, compiler.output_context_place(workspace))
+}
+
+// Writes the ELF wrapper of a Modus module file (`write(file, name)` or
+// `write(workspace, file, name)`). Refuses files that fail `module.validate`,
+// have no entry, exceed `SEGMENTS_MOST`, use unsupported imports, or carry an
+// own-hash place or record streams.
+write :: proc{write_file, write_workspace}

@@ -1,0 +1,186 @@
+#module build_tags
+
+// The build tags of a Formula source file (`std:lang/build_tags`): the tags at the end of its name and its `#+build`
+// lines, and whether they hold for a target. The compiler reads them here, and so does each tool that must pick the
+// files that the compiler picks, such as the runner of the tests of modus in `formulatool`, so that the rule has one
+// copy (src/md/infrastructure/backends.md, "File names and build tags").
+
+#import "std:strings"
+
+// The kind of a tag at the end of a file name and of a term of a `#+build` line: the systems and the architectures of
+// `base:target`, in lower case. Any other word is no tag.
+Tag_Kind :: enum u8 {
+	None,
+	System,
+	Architecture,
+}
+
+// The target that tags hold for: a system and an architecture, with the names of `base:target` (Linux or linux,
+// amd64).
+Target :: struct {
+	system:       string,
+	architecture: string,
+}
+
+tag_kind :: proc(tag: string) -> Tag_Kind {
+	switch tag {
+	case "windows", "darwin", "linux", "essence", "freebsd", "openbsd", "netbsd", "haiku", "wasi", "js", "orca", "freestanding", "modus":
+		return .System
+	case "amd64", "i386", "arm32", "arm64", "wasm32", "wasm64p32", "riscv64":
+		return .Architecture
+	}
+	return .None
+}
+
+// Reports whether `tag`, a system or an architecture, names `target`.
+tag_holds :: proc(target: Target, tag: string) -> bool {
+	kind := tag_kind(tag)
+	if kind == .Architecture do return tag == target.architecture
+	if kind == .System do return strings.ascii_equal_fold(tag, target.system)
+	return false
+}
+
+// A fault of the tags at the end of a file name: such a file never builds, or builds where its reader does not expect
+// it. The compiler refuses it.
+Name_Fault :: enum u8 {
+	None,
+	Order,             // `_amd64_linux`: the architecture before the system
+	Two_Systems,       // `_linux_windows`
+	Two_Architectures, // `_amd64_arm64`
+}
+
+// The tags at the end of a file name and the name before them: `a_linux_amd64.fm` has the stem `a`.
+Name_Tags :: struct {
+	stem:         string,
+	system:       string,
+	architecture: string,
+	fault:        Name_Fault,
+}
+
+// Reads the tags at the end of the file name `name`: at most two, the system then the architecture. The first part that
+// is no tag ends the scan, so `_other` and `_unix` are names.
+name_tags :: proc(name: string) -> Name_Tags {
+	result: Name_Tags
+	stem := name[:len(name) - 3] if strings.has_suffix(name, ".fm") else name
+	result.stem = stem
+	last := strings.last_index_byte(stem, '_')
+	if last < 0 do return result
+	last_part := stem[last + 1:]
+	last_kind := tag_kind(last_part)
+	if last_kind == .None do return result
+	if last_kind == .System {
+		result.system = last_part
+	} else {
+		result.architecture = last_part
+	}
+	stem = stem[:last]
+	result.stem = stem
+	before := strings.last_index_byte(stem, '_')
+	if before < 0 do return result
+	before_part := stem[before + 1:]
+	before_kind := tag_kind(before_part)
+	if before_kind == .None do return result
+	if before_kind == .System && last_kind == .Architecture {
+		result.system = before_part
+	} else if before_kind == .Architecture && last_kind == .System {
+		result.architecture = before_part
+		result.fault = .Order
+	} else if before_kind == .System {
+		result.fault = .Two_Systems
+	} else {
+		result.fault = .Two_Architectures
+	}
+	result.stem = stem[:before]
+	return result
+}
+
+// Reports whether each tag of a file name holds for `target`: a name joins its tags with AND.
+name_tags_hold :: proc(target: Target, tags: Name_Tags) -> bool {
+	if len(tags.system) > 0 && !tag_holds(target, tags.system) do return false
+	if len(tags.architecture) > 0 && !tag_holds(target, tags.architecture) do return false
+	return true
+}
+
+// Reports whether a file is a test file of its module: `_test`, then the tags of the file (`_test_linux.fm`,
+// `_test_amd64.fm`, `_test_linux_amd64.fm`). The compiler loads it only in the module that it tests.
+name_is_test :: proc(tags: Name_Tags) -> bool {
+	return strings.has_suffix(tags.stem, "_test")
+}
+
+// What the `#+build` lines of a file say for a target.
+Verdict :: enum u8 {
+	Holds,        // each line holds
+	Excluded,     // a line does not hold
+	Unknown_Term, // a term names no system and no architecture: the compiler refuses it, whatever the other terms say
+}
+
+// The `#+build` lines before `#module`: a comma is OR, white space is AND, `!` is NOT, and each line must hold.
+Lines :: struct {
+	verdict:    Verdict,
+	// The first unknown term, in bytes from the start of the source.
+	term_start: int,
+	term_end:   int,
+	// A line has the term `amd64`, not negated, in each of its clauses: only amd64 builds the file.
+	amd64_only: bool,
+}
+
+lines_read :: proc(target: Target, source: string) -> Lines {
+	result := Lines{verdict = .Holds}
+	bytes := transmute([]u8)source
+	excluded := false
+	position := 0
+	for position < len(bytes) {
+		line_start := position
+		for position < len(bytes) && bytes[position] != '\n' do position += 1
+		line_end := position
+		if position < len(bytes) do position += 1
+		for line_start < line_end && (bytes[line_start] == ' ' || bytes[line_start] == '\t') do line_start += 1
+		for line_end > line_start && (bytes[line_end - 1] == ' ' || bytes[line_end - 1] == '\t' || bytes[line_end - 1] == '\r') do line_end -= 1
+		line := source[line_start:line_end]
+		if len(line) == 0 || strings.has_prefix(line, "//") do continue
+		if !strings.has_prefix(line, "#+build") {
+			if strings.has_prefix(line, "#+") do continue
+			// The first line that is no comment and no tag (`#module`) ends the lines of tags.
+			break
+		}
+		line_holds := false
+		line_amd64_only := true
+		cursor := line_start + 7
+		for {
+			// One clause, up to a comma: its terms must all hold.
+			clause_holds := true
+			clause_has_term := false
+			clause_has_amd64 := false
+			for cursor < line_end && bytes[cursor] != ',' {
+				for cursor < line_end && (bytes[cursor] == ' ' || bytes[cursor] == '\t') do cursor += 1
+				term_start := cursor
+				for cursor < line_end && bytes[cursor] != ' ' && bytes[cursor] != '\t' && bytes[cursor] != ',' do cursor += 1
+				if cursor == term_start do continue
+				clause_has_term = true
+				term := source[term_start:cursor]
+				negated := strings.has_prefix(term, "!")
+				if negated do term = term[1:]
+				if tag_kind(term) == .None {
+					if result.verdict != .Unknown_Term {
+						result.verdict = .Unknown_Term
+						result.term_start = term_start
+						result.term_end = cursor
+					}
+					continue
+				}
+				if term == "amd64" && !negated do clause_has_amd64 = true
+				holds := tag_holds(target, term)
+				if negated do holds = !holds
+				if !holds do clause_holds = false
+			}
+			if clause_has_term && clause_holds do line_holds = true
+			if !clause_has_amd64 do line_amd64_only = false
+			if cursor >= line_end do break
+			cursor += 1
+		}
+		if !line_holds do excluded = true
+		if line_amd64_only do result.amd64_only = true
+	}
+	if excluded && result.verdict == .Holds do result.verdict = .Excluded
+	return result
+}

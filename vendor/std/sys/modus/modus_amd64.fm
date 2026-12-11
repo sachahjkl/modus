@@ -1,0 +1,15 @@
+#+build amd64
+#module modus
+
+#import "base:intrinsics"
+#import "base:target"
+
+// Returns the address of the calling thread's `Thread_Record` from `%gs:0`
+// on Modus x86-64, or 0 on non-Modus targets.
+thread_record_address :: proc "contextless" () -> uintptr {
+	#if target.OS == .Modus {
+		return intrinsics.x86_gs_load(0)
+	} else {
+		return 0
+	}
+}

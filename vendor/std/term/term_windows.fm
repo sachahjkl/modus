@@ -1,0 +1,42 @@
+#module term
+
+#import "std:os"
+#import "std:sys/windows"
+#import "std:term/style"
+
+@(private = "file")
+handle_of :: proc(stream: os.Standard_Stream) -> windows.Handle {
+	device := windows.STD_OUTPUT_HANDLE
+	if stream == .Input do device = windows.STD_INPUT_HANDLE
+	else if stream == .Error do device = windows.STD_ERROR_HANDLE
+	return windows.standard_handle(device)
+}
+
+// A console counts as a terminal only when it takes VT sequences: a console
+// older than Windows 10 refuses the mode, and its output stays plain.
+@(private)
+platform_terminal_enable :: proc(stream: os.Standard_Stream) -> bool {
+	handle := handle_of(stream)
+	if !windows.handle_valid(handle) do return false
+	mode: u32
+	if !bool(windows.GetConsoleMode(handle, &mode)) do return false
+	if stream == .Input do return true
+	_ = windows.SetConsoleOutputCP(windows.CP_UTF8)
+	if (mode & windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0 do return true
+	return bool(windows.SetConsoleMode(handle, mode | windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING))
+}
+
+@(private)
+platform_terminal_width :: proc(stream: os.Standard_Stream) -> int {
+	handle := handle_of(stream)
+	if !windows.handle_valid(handle) do return 0
+	info: windows.CONSOLE_SCREEN_BUFFER_INFO
+	if !bool(windows.GetConsoleScreenBufferInfo(handle, &info)) do return 0
+	return int(info.srWindow.Right) - int(info.srWindow.Left) + 1
+}
+
+// The console of Windows 10 and later shows 24-bit colors with no TERM.
+@(private)
+platform_console_colors :: proc "contextless" () -> style.Color_Level {
+	return .True_Color
+}

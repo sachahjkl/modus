@@ -6,7 +6,7 @@ _rt :: #import "base:runtime"
 #import "std:memory"
 #import "std:testing"
 #import "modus:contract/module"
-#import "modus:contract/module_file_writer"
+module_file_writer :: #import "std:binary/modus"
 op :: #import "modus:contract/operation"
 
 @(private = "file")
@@ -18,7 +18,7 @@ test_value_field := [1]module_file_writer.Field_Description{
 test_display_parts: Display_Module_Parts
 
 @(private = "file")
-test_display_needs: [5]module.Parameter_Need
+test_display_needs: [5]module_file_writer.Parameter_Need
 
 // Build a minimal valid module file in memory with the given exports, records,
 // and optional record streams, using the contract module file writer.
@@ -30,7 +30,7 @@ build_test_module :: proc(
 	record_outputs: []module_file_writer.Record_Output_Part = nil,
 	record_inputs: []module_file_writer.Record_Input_Part = nil,
 	enums: []module_file_writer.Enum_Description = nil,
-	parameter_settings: []module.Parameter_Setting = nil,
+	parameter_settings: []module_file_writer.Parameter_Setting = nil,
 ) -> []u8 {
 	code := [16]u8{0 = 0xC3} // Single ret instruction.
 	segments := [1]module_file_writer.Segment_Part{
@@ -314,7 +314,7 @@ module_fills_contract_refuses_missing_export_and_wrong_signatures :: proc(t: ^te
 	testing.expect_value(t, res.difference, module.Difference.Missing_Export)
 
 	// Wrong parameter count (pointer takes an Integer parameter).
-	extra_param_types := [1]module.Type{.Integer}
+	extra_param_types := [1]module_file_writer.Type{.Integer}
 	extra_param_names := [1]string{"id"}
 	wrong_count_exports := [3]module_file_writer.Export_Part{
 		{name = "pointer", code_offset = 0, parameters = extra_param_types[:], parameter_names = extra_param_names[:], result = .Table, result_detail = 1, error_record = 4},
@@ -396,8 +396,8 @@ module_fills_contract_checks_parameter_types_directions_and_rings :: proc(t: ^te
 	param_names := [2]string{"data", "target"}
 
 	// Wrong parameter direction (.Change instead of .Read).
-	wrong_dir_types := [2]module.Type{.Bytes, .Handle}
-	wrong_dir_dirs := [2]module.Direction{.Change, .Read}
+	wrong_dir_types := [2]module_file_writer.Type{.Bytes, .Handle}
+	wrong_dir_dirs := [2]module_file_writer.Direction{.Change, .Read}
 	wrong_dir_details := [2]u32{0, transmute(u32)op.Rights{.Read}}
 	wrong_dir_exports := [1]module_file_writer.Export_Part{
 		{name = "commit_block", code_offset = 0, parameters = wrong_dir_types[:], parameter_names = param_names[:], parameter_details = wrong_dir_details[:], parameter_directions = wrong_dir_dirs[:], result = .Integer},
@@ -410,8 +410,8 @@ module_fills_contract_checks_parameter_types_directions_and_rings :: proc(t: ^te
 	testing.expect_value(t, res.parameter, u32(1))
 
 	// Wrong parameter type (.Text instead of .Bytes).
-	wrong_type_types := [2]module.Type{.Text, .Handle}
-	wrong_type_dirs := [2]module.Direction{.Read, .Read}
+	wrong_type_types := [2]module_file_writer.Type{.Text, .Handle}
+	wrong_type_dirs := [2]module_file_writer.Direction{.Read, .Read}
 	wrong_type_exports := [1]module_file_writer.Export_Part{
 		{name = "commit_block", code_offset = 0, parameters = wrong_type_types[:], parameter_names = param_names[:], parameter_details = wrong_dir_details[:], parameter_directions = wrong_type_dirs[:], result = .Integer},
 	}

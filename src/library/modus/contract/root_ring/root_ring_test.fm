@@ -1011,6 +1011,7 @@ RACE_STALL_BOUND_NS :: i64(60_000_000_000)
 
 @(private = "file")
 ready_race_writer :: proc "contextless" (raw: rawptr) {
+	context = context_default()
 	race := (^Ready_Ring_Race)(raw)
 	since := os.monotonic_nanoseconds()
 	last := intrinsics.atomic_load(&race.progress)

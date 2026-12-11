@@ -1,0 +1,12 @@
+#+build !linux !windows
+#module tls
+
+// Freestanding / non-Linux / non-Windows fallback: callers supply explicit
+// PEM or DER roots via `trust_store_add_pem` or `trust_store_add_der`.
+
+@(require_results)
+trust_store_load_system :: proc(allocator: Allocator = context.allocator, location := #caller_location) -> (store: Trust_Store, err: Tls_Error) {
+	_ = allocator
+	_ = location
+	return {}, .Unsupported_Platform
+}

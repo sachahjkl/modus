@@ -1,0 +1,196 @@
+#module collections
+
+#import "std:memory"
+
+// Growable circular ring queue backed by an `Allocator`.
+// Zero-initialized value is valid and lazily adopts `context.allocator`.
+// Capacity is always zero or a power of two so index wrapping uses a bitmask.
+Queue :: struct($Element: typeid) {
+	data:      [^]Element, // contiguous circular element storage
+	capacity:  int,        // allocated element capacity (0 or power of two)
+	head:      int,        // index of the front element
+	count:     int,        // number of live elements
+	allocator: Allocator,  // allocator used for growth and destruction
+}
+
+// Creates a `Queue` backed by allocator, optionally reserving capacity elements.
+queue_make :: proc($Element: typeid, capacity: int = 0, allocator: Allocator = context.allocator, location := #caller_location) -> Queue(Element) {
+	result := Queue(Element){allocator = allocator}
+	if capacity > 0 {
+		_ = queue_reserve(&result, capacity, location)
+	}
+	return result
+}
+
+// Ensures queue can store at least minimum_capacity elements without reallocating.
+queue_reserve :: proc(queue: ^Queue($Element), minimum_capacity: int, location := #caller_location) -> memory.Allocator_Error {
+	if queue == nil || minimum_capacity < 0 do return .Invalid_Argument
+	if queue.allocator.procedure == nil {
+		queue.allocator = context.allocator
+	}
+	if minimum_capacity <= queue.capacity do return .None
+	if queue.allocator.procedure == nil do return .Invalid_Argument
+
+	element_size := size_of(Element)
+	max_elements := int(0x3FFF_FFFF_FFFF_FFFF)
+	if element_size > 0 {
+		limit := int(0x7FFF_FFFF_FFFF_FFFF) / element_size
+		if limit < max_elements do max_elements = limit
+	}
+	if minimum_capacity > max_elements do return .Out_Of_Memory
+
+	new_capacity := queue.capacity
+	if new_capacity < 8 do new_capacity = 8
+	for new_capacity < minimum_capacity {
+		if new_capacity > max_elements / 2 do return .Out_Of_Memory
+		new_capacity *= 2
+	}
+
+	if element_size == 0 {
+		queue.capacity = new_capacity
+		queue.head = 0
+		return .None
+	}
+
+	buffer, alloc_err := memory.make_slice_non_zeroed(Element, new_capacity, queue.allocator, location)
+	if alloc_err == .Mode_Not_Implemented {
+		buffer, alloc_err = memory.make_slice(Element, new_capacity, queue.allocator, location)
+	}
+	if alloc_err != .None do return alloc_err
+
+	if queue.data != nil && queue.capacity > 0 && queue.count > 0 {
+		old_mask := queue.capacity - 1
+		for index in 0 ..< queue.count {
+			buffer[index] = queue.data[(queue.head + index) & old_mask]
+		}
+	}
+	if queue.data != nil && queue.capacity > 0 {
+		memory.free(queue.data[:queue.capacity], queue.allocator, location)
+	}
+	queue.data = raw_data(buffer)
+	queue.capacity = new_capacity
+	queue.head = 0
+	return .None
+}
+
+// Appends value to the back of queue, growing backing storage when needed.
+queue_push_back :: proc(queue: ^Queue($Element), value: Element, location := #caller_location) -> memory.Allocator_Error {
+	if queue == nil do return .Invalid_Argument
+	if queue.count >= queue.capacity {
+		next_capacity := queue.capacity * 2
+		if next_capacity < 8 do next_capacity = 8
+		if err := queue_reserve(queue, next_capacity, location); err != .None do return err
+	}
+	if size_of(Element) > 0 {
+		tail := (queue.head + queue.count) & (queue.capacity - 1)
+		queue.data[tail] = value
+	}
+	queue.count += 1
+	return .None
+}
+
+// Prepends value to the front of queue, growing backing storage when needed.
+queue_push_front :: proc(queue: ^Queue($Element), value: Element, location := #caller_location) -> memory.Allocator_Error {
+	if queue == nil do return .Invalid_Argument
+	if queue.count >= queue.capacity {
+		next_capacity := queue.capacity * 2
+		if next_capacity < 8 do next_capacity = 8
+		if err := queue_reserve(queue, next_capacity, location); err != .None do return err
+	}
+	queue.head = (queue.head + queue.capacity - 1) & (queue.capacity - 1)
+	if size_of(Element) > 0 {
+		queue.data[queue.head] = value
+	}
+	queue.count += 1
+	return .None
+}
+
+// Removes and returns the front element of queue.
+queue_pop_front :: proc(queue: ^Queue($Element)) -> (value: Element, ok: bool) {
+	zero: Element
+	if queue == nil || queue.count <= 0 do return zero, false
+	if size_of(Element) > 0 && queue.data != nil {
+		value = queue.data[queue.head]
+		queue.data[queue.head] = zero
+	}
+	if queue.capacity > 0 {
+		queue.head = (queue.head + 1) & (queue.capacity - 1)
+	}
+	queue.count -= 1
+	return value, true
+}
+
+// Removes and returns the back element of queue.
+queue_pop_back :: proc(queue: ^Queue($Element)) -> (value: Element, ok: bool) {
+	zero: Element
+	if queue == nil || queue.count <= 0 do return zero, false
+	queue.count -= 1
+	if size_of(Element) > 0 && queue.data != nil {
+		tail := (queue.head + queue.count) & (queue.capacity - 1)
+		value = queue.data[tail]
+		queue.data[tail] = zero
+	}
+	return value, true
+}
+
+// Returns the front element of queue without removing it.
+queue_front :: proc "contextless" (queue: ^Queue($Element)) -> (value: Element, ok: bool) {
+	zero: Element
+	if queue == nil || queue.count <= 0 do return zero, false
+	if size_of(Element) == 0 || queue.data == nil do return zero, true
+	return queue.data[queue.head], true
+}
+
+// Returns the back element of queue without removing it.
+queue_back :: proc "contextless" (queue: ^Queue($Element)) -> (value: Element, ok: bool) {
+	zero: Element
+	if queue == nil || queue.count <= 0 do return zero, false
+	if size_of(Element) == 0 || queue.data == nil do return zero, true
+	tail := (queue.head + queue.count - 1) & (queue.capacity - 1)
+	return queue.data[tail], true
+}
+
+// Returns a pointer to the front element of queue without removing it, or nil when empty.
+queue_front_ptr :: proc "contextless" (queue: ^Queue($Element)) -> ^Element {
+	if queue == nil || queue.count <= 0 || queue.data == nil do return nil
+	return &queue.data[queue.head]
+}
+
+// Returns a pointer to the back element of queue without removing it, or nil when empty.
+queue_back_ptr :: proc "contextless" (queue: ^Queue($Element)) -> ^Element {
+	if queue == nil || queue.count <= 0 || queue.data == nil do return nil
+	tail := (queue.head + queue.count - 1) & (queue.capacity - 1)
+	return &queue.data[tail]
+}
+
+// Returns the number of live elements currently stored in queue.
+queue_len :: proc "contextless" (queue: ^Queue($Element)) -> int {
+	if queue == nil do return 0
+	return queue.count
+}
+
+// Removes all elements from queue while keeping its allocated backing storage.
+queue_clear :: proc "contextless" (queue: ^Queue($Element)) {
+	if queue == nil do return
+	if queue.data != nil && queue.capacity > 0 && size_of(Element) > 0 {
+		zero: Element
+		mask := queue.capacity - 1
+		for index in 0 ..< queue.count {
+			queue.data[(queue.head + index) & mask] = zero
+		}
+	}
+	queue.head = 0
+	queue.count = 0
+}
+
+// Releases the backing storage of queue through its Allocator and resets it to empty.
+queue_destroy :: proc(queue: ^Queue($Element), location := #caller_location) {
+	if queue == nil do return
+	if queue.data != nil && queue.capacity > 0 && size_of(Element) > 0 {
+		memory.free(queue.data[:queue.capacity], queue.allocator, location)
+	}
+	queue.data = nil
+	queue.capacity = 0
+	queue.head = 0
+	queue.count = 0
+}

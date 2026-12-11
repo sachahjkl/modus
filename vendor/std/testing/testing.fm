@@ -1,0 +1,281 @@
+#module testing
+
+// Unit tests: the expectations of a `@(test)` procedure, and the loop of a test executable (`runner.fm`).
+// Formats failure messages directly into `Test_State.message_buffer` via `std:format`. Only `expect_trap` allocates,
+// with `context.allocator`: it starts a child process and reads its output (`trap.fm`).
+//
+// ```formula
+// #module example
+//
+// #import "std:testing"
+//
+// main :: proc() -> int {
+// 	state: testing.T
+// 	testing.expect(&state, 2 + 2 == 4, "arithmetic")
+// 	testing.expect_value(&state, 6 * 7, 42)
+// 	testing.expectf(&state, true, "count={}", 3)
+// 	assert(!testing.failed(&state))
+// 	return 0
+// }
+// ```
+
+#import "base:intrinsics"
+#import "std:format"
+#import "std:temporal"
+#import "std:collections"
+
+// Cleanup callback registered on a test state via `cleanup`.
+Cleanup_Proc :: #type proc(user_data: rawptr)
+
+// One deferred cleanup entry stored on `Test_State`.
+Cleanup_Entry :: struct {
+	procedure: Cleanup_Proc,
+	user_data: rawptr,
+}
+
+// Maximum number of inline cleanup callbacks recorded per `Test_State`.
+MAX_CLEANUPS :: 256
+
+// Capacity in bytes of the inline failure message buffer on `Test_State`.
+MESSAGE_BUFFER_CAPACITY :: 512
+
+// Mutable test execution state passed to each `@(test)` procedure.
+Test_State :: struct {
+	failed:         int,
+	checks:         int,
+	last_message:   string,
+	last_file:      string,
+	last_line:      i32,
+	cleanups: collections.Fixed_Array(Cleanup_Entry, MAX_CLEANUPS),
+	fail_timeout:   temporal.Duration,
+	message_buffer: [MESSAGE_BUFFER_CAPACITY]u8,
+	// The name of the test, which a child process of `expect_trap` selects.
+	name:           string,
+	// The calls of `expect_trap` so far in this test.
+	trap_calls:     int,
+	// In a child process of `expect_trap`: the number of the call whose body it runs. 0 in the parent.
+	trap_target:    int,
+	// Called at each failed check; nil records only.
+	report_failure: Failure_Report,
+}
+
+// Canonical short alias matching `core:testing.T`.
+T :: Test_State
+
+// Called at each failed check, after the state records it: `run_tests` prints each failure with it, so a test that
+// fails two checks shows both, not only the last.
+Failure_Report :: #type proc(state: ^T)
+
+// Each failed check comes here: the count, the last failure (for a caller that reads the state), and the report.
+@(private)
+record_failure :: proc(state: ^T, message: string, loc: Source_Place) {
+	state.failed += 1
+	state.last_message = message
+	state.last_file = loc.file
+	state.last_line = loc.line
+	if state.report_failure != nil do state.report_failure(state)
+}
+
+@(private)
+record_formatted_failure :: proc(state: ^T, template: string, args: []any, loc: Source_Place) {
+	text, err := format.to_buffer(state.message_buffer[:], template, ..args)
+	record_failure(state, template if err == .Invalid_Argument else text, loc)
+}
+
+// Reports whether any failure has been recorded on state.
+failed :: proc "contextless" (state: ^T) -> bool {
+	if state == nil do return false
+	return state.failed > 0
+}
+
+// Registers procedure(user_data) to run when `run_cleanups` finishes the test (LIFO order).
+// Records a failure on state if `MAX_CLEANUPS` is exceeded.
+cleanup :: proc(state: ^T, procedure: Cleanup_Proc, user_data: rawptr = nil, loc := #caller_location) {
+	if state == nil || procedure == nil do return
+	if !collections.fixed_array_append(&state.cleanups, Cleanup_Entry{
+		procedure = procedure,
+		user_data = user_data,
+	}) {
+		failf(state, "testing.cleanup limit ({}) exceeded", MAX_CLEANUPS, loc = loc)
+		return
+	}
+}
+
+// Invokes all cleanup callbacks registered on state in last-in, first-out order.
+run_cleanups :: proc(state: ^T) {
+	if state == nil do return
+	for state.cleanups.length > 0 {
+		entry, _ := collections.fixed_array_pop(&state.cleanups)
+		state.cleanups.data[state.cleanups.length] = {}
+		if entry.procedure != nil {
+			entry.procedure(entry.user_data)
+		}
+	}
+}
+
+// Records one boolean expectation; returns condition.
+expect :: proc(state: ^T, condition: bool, message: string = "", loc := #caller_location) -> bool {
+	if state == nil do return condition
+	state.checks += 1
+	if !condition do record_failure(state, message, loc)
+	return condition
+}
+
+// Records one boolean expectation with a `{}` formatted failure message; returns condition.
+expectf :: proc(state: ^T, condition: bool, template: string, args: ..any, loc := #caller_location) -> bool {
+	if state == nil do return condition
+	state.checks += 1
+	if !condition {
+		record_formatted_failure(state, template, args, loc)
+	}
+	return condition
+}
+
+// Records an equality expectation between actual and expected; formats both values on mismatch.
+expect_value :: proc(state: ^T, actual, expected: $Value, loc := #caller_location) -> bool {
+	if state == nil do return actual == expected
+	state.checks += 1
+	matched := actual == expected
+	if !matched {
+		text, _ := format.to_buffer(state.message_buffer[:], "expected {}, got {}", expected, actual)
+		record_failure(state, text, loc)
+	}
+	return matched
+}
+
+// Sets the per-test failure timeout duration on state.
+set_fail_timeout :: proc(state: ^T, duration: temporal.Duration, loc := #caller_location) {
+	_ = loc
+	if state == nil do return
+	state.fail_timeout = duration
+}
+
+// Marks the current test as failed without aborting.
+fail :: proc(state: ^T, loc := #caller_location) {
+	if state == nil do return
+	record_failure(state, "", loc)
+}
+
+// Records a formatted failure message and marks the current test as failed without aborting.
+failf :: proc(state: ^T, template: string, args: ..any, loc := #caller_location) {
+	if state == nil do return
+	record_formatted_failure(state, template, args, loc)
+}
+
+// Records a formatted error message and marks the current test as failed without aborting.
+errorf :: proc(state: ^T, template: string, args: ..any, loc := #caller_location) {
+	if state == nil do return
+	record_formatted_failure(state, template, args, loc)
+}
+
+// Marks the current test as failed and traps immediately.
+fail_now :: proc(state: ^T, message: string = "", loc := #caller_location) {
+	if state != nil do record_failure(state, message, loc)
+	panic(message)
+}
+
+// Configuration describing one micro-benchmark case executed by `bench_run`.
+Benchmark :: struct {
+	name:         string,
+	warmup:       u64,
+	iterations:   u64,
+	bytes_per_op: u64,
+	body:         proc[..](),
+}
+
+// Timing and throughput summary returned by `benchmark_run` and `bench_run`.
+Benchmark_Result :: struct {
+	name:                 string,
+	iterations:           u64,
+	total_cycles:         u64,
+	cycles_per_iteration: u64,
+	min_cycles:           u64,
+	max_cycles:           u64,
+	total_nanoseconds:    u64,
+	nanoseconds_per_op:   f64,
+	bytes_per_op:         u64,
+	mebibytes_per_second: f64,
+}
+
+// Prevents the optimizer from eliminating computations that produce value.
+benchmark_black_box :: proc(value: ^$T) {
+	if value == nil do return
+	_ = intrinsics.volatile_load(value)
+}
+
+// Runs body for warmup iterations and then measures iterations timed runs,
+// recording elapsed nanoseconds, throughput in MiB/s, and cycle counts with
+// zero heap allocations.
+bench_run :: proc(
+	name:         string,
+	warmup:       u64,
+	iterations:   u64,
+	bytes_per_op: u64,
+	body:         proc[..](),
+) -> Benchmark_Result {
+	if body == nil || iterations == 0 {
+		return Benchmark_Result{
+			name         = name,
+			bytes_per_op = bytes_per_op,
+		}
+	}
+
+	for _ in 0 ..< warmup {
+		body()
+	}
+
+	start_time := temporal.monotonic_now()
+	total_cycles := u64(0)
+	min_cycles := ~u64(0)
+	max_cycles := u64(0)
+
+	for _ in 0 ..< iterations {
+		start_cycles := u64(intrinsics.read_cycle_counter())
+		body()
+		end_cycles := u64(intrinsics.read_cycle_counter())
+		elapsed := u64(0)
+		if end_cycles >= start_cycles {
+			elapsed = end_cycles - start_cycles
+		}
+		total_cycles += elapsed
+		if elapsed < min_cycles do min_cycles = elapsed
+		if elapsed > max_cycles do max_cycles = elapsed
+	}
+	end_time := temporal.monotonic_now()
+
+	elapsed_ns := i64(temporal.monotonic_diff(start_time, end_time))
+	if elapsed_ns < 0 do elapsed_ns = 0
+	total_nanoseconds := u64(elapsed_ns)
+	nanoseconds_per_op := f64(total_nanoseconds) / f64(iterations)
+
+	mebibytes_per_second := f64(0)
+	if bytes_per_op > 0 && total_nanoseconds > 0 {
+		total_bytes := f64(bytes_per_op) * f64(iterations)
+		mebibytes_per_second = (total_bytes * 1_000_000_000.0) / (f64(total_nanoseconds) * 1_048_576.0)
+	}
+
+	return Benchmark_Result{
+		name                 = name,
+		iterations           = iterations,
+		total_cycles         = total_cycles,
+		cycles_per_iteration = total_cycles / iterations,
+		min_cycles           = min_cycles,
+		max_cycles           = max_cycles,
+		total_nanoseconds    = total_nanoseconds,
+		nanoseconds_per_op   = nanoseconds_per_op,
+		bytes_per_op         = bytes_per_op,
+		mebibytes_per_second = mebibytes_per_second,
+	}
+}
+
+// Runs body for automatic warmup iterations and then measures iterations timed runs
+// with zero heap allocations.
+benchmark_run :: proc(name: string, iterations: u64, body: proc[..]()) -> Benchmark_Result {
+	if body == nil || iterations == 0 {
+		return Benchmark_Result{name = name}
+	}
+	warmup_iterations := iterations / 10
+	if warmup_iterations < 1 do warmup_iterations = 1
+	if warmup_iterations > 64 do warmup_iterations = 64
+	return bench_run(name, warmup_iterations, iterations, 0, body)
+}

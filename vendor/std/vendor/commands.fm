@@ -1,0 +1,630 @@
+#module vendor
+
+// Offline vendoring procedures (`vendor_check`, `vendor_list`, `vendor_hash`, `vendor_remove`)
+// implementing Step 3 of `src/md/features/vendor.md`. Designed as typed library procedures so
+// build programs and Modus can invoke them without spawning a command line.
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+
+// Result of `vendor_check` on a project root.
+Check_Report :: struct {
+	ok:            bool,
+	checked_count: int,
+	issues:        []string,
+	notes:         []string,
+}
+
+// One row returned by `vendor_list`.
+List_Entry :: struct {
+	name:      string,
+	source:    string,
+	reference: string,
+	commit:    string,
+	version:   string,
+	state:     string,
+}
+
+@(private = "file")
+string_list_push :: proc(items: ^[]string, count: ^int, text: string, allocator: Allocator) -> bool {
+	if count^ >= len(items^) {
+		nc := 8 if len(items^) == 0 else len(items^) * 2
+		raw, err := memory.allocate_bytes(nc * size_of(string), align_of(string), allocator)
+		if err != .None do return false
+		grown := ([^]string)(raw_data(raw))[:nc]
+		for i in 0 ..< count^ do grown[i] = (items^)[i]
+		items^ = grown
+	}
+	(items^)[count^] = text
+	count^ += 1
+	return true
+}
+
+@(private = "file")
+string_list_contains :: proc "contextless" (items: []string, target: string) -> bool {
+	for item in items {
+		if item == target do return true
+	}
+	return false
+}
+
+@(private = "file")
+join_path_two :: proc(left: string, right: string, allocator: Allocator) -> (joined: string, ok: bool) {
+	if len(left) == 0 || left == "." do return right, true
+	builder := strings.builder_make(len(left) + 1 + len(right), allocator)
+	write_ok := write_builder_string(&builder, left)
+	if write_ok && left[len(left) - 1] != '/' && left[len(left) - 1] != '\\' {
+		write_ok = write_builder_byte(&builder, '/')
+	}
+	if write_ok {
+		write_ok = write_builder_string(&builder, right)
+	}
+	if !write_ok {
+		strings.destroy(&builder)
+		return "", false
+	}
+	return strings.to_string(&builder), true
+}
+
+// Formats a `Lexicon_Input` into the CLI `<source>` spec accepted by `formula vendor add`.
+lexicon_input_source_spec :: proc(input: ^Lexicon_Input, allocator: Allocator = context.allocator) -> string {
+	builder := strings.builder_make(0, allocator)
+	switch input.source_kind {
+	case .Github:
+		_, _ = strings.builder_write_string(&builder, "github:")
+		_, _ = strings.builder_write_string(&builder, input.location)
+		if len(input.subpath) > 0 {
+			_ = strings.builder_write_byte(&builder, '/')
+			_, _ = strings.builder_write_string(&builder, input.subpath)
+		}
+	case .Git:
+		_, _ = strings.builder_write_string(&builder, "git:")
+		_, _ = strings.builder_write_string(&builder, input.location)
+	case .Archive:
+		_, _ = strings.builder_write_string(&builder, input.location)
+	}
+	switch input.ref_kind {
+	case .None:
+	case .Branch, .Tag, .Commit:
+		_ = strings.builder_write_byte(&builder, '@')
+		_, _ = strings.builder_write_string(&builder, input.ref_value)
+	case .Newest_Tag:
+		_, _ = strings.builder_write_string(&builder, "@newest")
+	}
+	return strings.to_string(&builder)
+}
+
+@(private = "file")
+lexicon_find_input :: proc "contextless" (manifest: ^Lexicon_File, name: string) -> (input: ^Lexicon_Input, found: bool) {
+	for i in 0 ..< int(manifest.input_count) {
+		if manifest.inputs[i].name == name do return &manifest.inputs[i], true
+	}
+	return nil, false
+}
+
+@(private = "file")
+lexicon_inputs_same_source :: proc "contextless" (a: ^Lexicon_Input, b: ^Lexicon_Input) -> bool {
+	return a.source_kind == b.source_kind && a.location == b.location && a.subpath == b.subpath
+}
+
+// Lightweight scan of a `.fm` file for `#import "<coll>:..."` and `#collection <name> "..."` directives.
+@(private = "file")
+scan_file_collections :: proc(source: string, imported: ^[]string, imported_count: ^int, directives: ^[]string, directive_count: ^int, allocator: Allocator) -> bool {
+	bytes := transmute([]u8)source
+	n := len(bytes)
+	pos := 0
+	for pos < n {
+		// Skip line comments (`// ...`) and block comments (`/* ... */`).
+		if bytes[pos] == '/' && pos + 1 < n {
+			if bytes[pos + 1] == '/' {
+				pos += 2
+				for pos < n && bytes[pos] != '\n' do pos += 1
+				continue
+			}
+			if bytes[pos + 1] == '*' {
+				pos += 2
+				depth := 1
+				for pos + 1 < n && depth > 0 {
+					if bytes[pos] == '/' && bytes[pos + 1] == '*' {
+						depth += 1
+						pos += 2
+					} else if bytes[pos] == '*' && bytes[pos + 1] == '/' {
+						depth -= 1
+						pos += 2
+					} else {
+						pos += 1
+					}
+				}
+				continue
+			}
+		}
+		// Skip string literals outside directives so `"#import ..."` inside strings is ignored.
+		if bytes[pos] == '"' {
+			pos += 1
+			for pos < n {
+				if bytes[pos] == '\\' && pos + 1 < n {
+					pos += 2
+					continue
+				}
+				if bytes[pos] == '"' {
+					pos += 1
+					break
+				}
+				pos += 1
+			}
+			continue
+		}
+		if bytes[pos] == '\'' {
+			pos += 1
+			for pos < n {
+				if bytes[pos] == '\\' && pos + 1 < n {
+					pos += 2
+					continue
+				}
+				if bytes[pos] == '\'' || bytes[pos] == '\n' {
+					pos += 1
+					break
+				}
+				pos += 1
+			}
+			continue
+		}
+		if bytes[pos] == '`' {
+			pos += 1
+			for pos < n && bytes[pos] != '`' do pos += 1
+			if pos < n do pos += 1
+			continue
+		}
+		if bytes[pos] == '#' {
+			if pos + 7 <= n && source[pos : pos + 7] == "#import" && (pos + 7 == n || bytes[pos + 7] == ' ' || bytes[pos + 7] == '\t') {
+				cur := pos + 7
+				for cur < n && (bytes[cur] == ' ' || bytes[cur] == '\t') do cur += 1
+				// Optional alias before string (`#import alias "coll:mod"`).
+				if cur < n && ((bytes[cur] >= 'a' && bytes[cur] <= 'z') || (bytes[cur] >= 'A' && bytes[cur] <= 'Z') || bytes[cur] == '_') {
+					for cur < n && ((bytes[cur] >= 'a' && bytes[cur] <= 'z') || (bytes[cur] >= 'A' && bytes[cur] <= 'Z') || (bytes[cur] >= '0' && bytes[cur] <= '9') || bytes[cur] == '_') do cur += 1
+					for cur < n && (bytes[cur] == ' ' || bytes[cur] == '\t') do cur += 1
+				}
+				if cur < n && bytes[cur] == '"' {
+					cur += 1
+					str_start := cur
+					for cur < n && bytes[cur] != '"' && bytes[cur] != '\n' do cur += 1
+					if cur < n && bytes[cur] == '"' {
+						imp := source[str_start:cur]
+						colon := strings.index_byte(imp, ':')
+						if colon > 0 {
+							coll := imp[:colon]
+							if coll != "base" && coll != "std" && coll != "formula" && coll != "tests" {
+								if !string_list_contains((imported^)[:imported_count^], coll) {
+									copied, clone_error := strings.clone(coll, allocator)
+									if clone_error != .None || !string_list_push(imported, imported_count, copied, allocator) {
+										return false
+									}
+								}
+							}
+						}
+					}
+				}
+				pos = cur
+				continue
+			}
+			if pos + 11 <= n && source[pos : pos + 11] == "#collection" && (pos + 11 == n || bytes[pos + 11] == ' ' || bytes[pos + 11] == '\t') {
+				cur := pos + 11
+				for cur < n && (bytes[cur] == ' ' || bytes[cur] == '\t') do cur += 1
+				name_start := cur
+				for cur < n && ((bytes[cur] >= 'a' && bytes[cur] <= 'z') || (bytes[cur] >= 'A' && bytes[cur] <= 'Z') || (bytes[cur] >= '0' && bytes[cur] <= '9') || bytes[cur] == '_') do cur += 1
+				if cur > name_start {
+					cname := source[name_start:cur]
+					if !string_list_contains((directives^)[:directive_count^], cname) {
+						copied, clone_error := strings.clone(cname, allocator)
+						if clone_error != .None || !string_list_push(directives, directive_count, copied, allocator) {
+							return false
+						}
+					}
+				}
+				pos = cur
+				continue
+			}
+		}
+		pos += 1
+	}
+	return true
+}
+
+@(private = "file")
+scan_project_sources :: proc(dir: string, depth: int, imported: ^[]string, imported_count: ^int, directives: ^[]string, directive_count: ^int, allocator: Allocator) -> bool {
+	if depth >= 32 do return true
+	entries, list_err := os.read_directory(dir, allocator)
+	if list_err == .Out_Of_Memory do return false
+	if list_err != .None do return true
+	for entry in entries {
+		if entry.name == "vendor" || entry.name == ".git" || entry.name == "build" || entry.name == "tmp" do continue
+		child, child_ok := join_path_two(dir, entry.name, allocator)
+		if !child_ok do return false
+		if entry.is_dir {
+			if !scan_project_sources(child, depth + 1, imported, imported_count, directives, directive_count, allocator) {
+				return false
+			}
+		} else if strings.has_suffix(entry.name, ".fm") {
+			raw, read_error := os.read_entire_file(child, allocator)
+			if read_error == .Out_Of_Memory do return false
+			if read_error == .None {
+				scan_ok := scan_file_collections(transmute(string)raw, imported, imported_count, directives, directive_count, allocator)
+				memory.free_slice(raw, allocator)
+				if !scan_ok do return false
+			}
+		}
+	}
+	return true
+}
+
+// Computes the MODTREEC v3 tree hash string (`"blake3:<64 hex>"`) of `folder_path`.
+vendor_hash :: proc(folder_path: string, allocator: Allocator = context.allocator) -> (hash_text: string, error_message: string, ok: bool) {
+	digest, err_msg, hash_ok := pins_compute_tree_hash(folder_path, allocator)
+	if !hash_ok do return "", err_msg, false
+	return pins_format_hash(digest, allocator), "", true
+}
+
+// Checks a project at `project_root`: verifies `lexicon.lex`, canonical `pins.lex`, every `vendor/<name>` tree hash,
+// transitive inputs declared in `vendor/<name>/lexicon.lex`, and imported collections in project `.fm` files.
+vendor_check :: proc(project_root: string, allocator: Allocator = context.allocator) -> Check_Report {
+	report := Check_Report{ok = true}
+	issues: []string
+	issue_count := 0
+	notes: []string
+	note_count := 0
+	allocation_failed := false
+
+	lexicon_path, lex_path_ok := join_path_two(project_root, "lexicon.lex", allocator)
+	pins_path, pins_path_ok := join_path_two(project_root, "pins.lex", allocator)
+	vendor_dir, vendor_dir_ok := join_path_two(project_root, "vendor", allocator)
+	if !lex_path_ok || !pins_path_ok || !vendor_dir_ok {
+		report.ok = false
+		return report
+	}
+
+	manifest: Lexicon_File
+	has_lexicon := false
+	if os.exists(lexicon_path) && !os.is_dir(lexicon_path) {
+		m, merr, mok := lexicon_load_file(lexicon_path, allocator)
+		if !mok {
+			_ = string_list_push(&issues, &issue_count, merr, allocator)
+			report.ok = false
+			report.issues = issues[:issue_count]
+			return report
+		}
+		manifest = m
+		has_lexicon = true
+	}
+
+	table: Pin_Table
+	has_pins := false
+	if os.exists(pins_path) && !os.is_dir(pins_path) {
+		t, raw_pins, perr, pok := pins_load_file(pins_path, allocator)
+		if !pok {
+			_ = string_list_push(&issues, &issue_count, perr, allocator)
+			report.ok = false
+			report.issues = issues[:issue_count]
+			return report
+		}
+		canonical, canonical_ok := pins_format_canonical(&t, allocator)
+		if !canonical_ok {
+			allocation_failed = true
+			_ = string_list_push(&issues, &issue_count, "out of memory while formatting pins.lex", allocator)
+		} else if len(raw_pins) != len(canonical) || !memory.bytes_equal(raw_pins, transmute([]u8)canonical) {
+			b := strings.builder_make(0, allocator)
+			_, _ = strings.builder_write_string(&b, pins_path)
+			_, _ = strings.builder_write_string(&b, ": file is not in canonical pins.lex form")
+			if !string_list_push(&issues, &issue_count, strings.to_string(&b), allocator) do allocation_failed = true
+		}
+		table = t
+		has_pins = true
+	}
+
+	// 1. Every input declared in `lexicon.lex` must have a pin in `pins.lex`.
+	if has_lexicon {
+		for i in 0 ..< int(manifest.input_count) {
+			inp := &manifest.inputs[i]
+			if _, found := pins_find(&table, inp.name); !found {
+				b := strings.builder_make(0, allocator)
+				_ = strings.builder_write_byte(&b, '`')
+				_, _ = strings.builder_write_string(&b, inp.name)
+				_, _ = strings.builder_write_string(&b, "` has no pin in pins.lex: run `formula vendor add ")
+				_, _ = strings.builder_write_string(&b, inp.name)
+				_ = strings.builder_write_byte(&b, ' ')
+				_, _ = strings.builder_write_string(&b, lexicon_input_source_spec(inp, allocator))
+				_ = strings.builder_write_byte(&b, '`')
+				if !string_list_push(&issues, &issue_count, strings.to_string(&b), allocator) do allocation_failed = true
+			}
+		}
+	}
+
+	// 2. Every pin in `pins.lex` must match its `vendor/<name>` tree hash, and its sub-lexicon inputs must be satisfied.
+	if has_pins {
+		for i in 0 ..< int(table.pin_count) {
+			pin := &table.pins[i]
+			copy_dir, copy_dir_ok := join_path_two(vendor_dir, pin.name, allocator)
+			if !copy_dir_ok {
+				allocation_failed = true
+				continue
+			}
+			if !os.is_dir(copy_dir) {
+				b := strings.builder_make(0, allocator)
+				_, _ = strings.builder_write_string(&b, "the copy `vendor/")
+				_, _ = strings.builder_write_string(&b, pin.name)
+				_, _ = strings.builder_write_string(&b, "` is missing: run `formula vendor sync`")
+				if !string_list_push(&issues, &issue_count, strings.to_string(&b), allocator) do allocation_failed = true
+				continue
+			}
+			actual, hash_err, hash_ok := pins_compute_tree_hash(copy_dir, allocator)
+			if !hash_ok {
+				if !string_list_push(&issues, &issue_count, hash_err, allocator) do allocation_failed = true
+				continue
+			}
+			report.checked_count += 1
+			if !digests_equal(actual, pin.tree) {
+				b := strings.builder_make(0, allocator)
+				_, _ = strings.builder_write_string(&b, "the copy `vendor/")
+				_, _ = strings.builder_write_string(&b, pin.name)
+				_, _ = strings.builder_write_string(&b, "` is not its pin: its tree is ")
+				_, _ = strings.builder_write_string(&b, pins_format_hash(actual, allocator))
+				_, _ = strings.builder_write_string(&b, ", the pin says ")
+				_, _ = strings.builder_write_string(&b, pin.tree_hex)
+				_, _ = strings.builder_write_string(&b, ": run `formula vendor sync`")
+				if !string_list_push(&issues, &issue_count, strings.to_string(&b), allocator) do allocation_failed = true
+			}
+
+			// Transitive inputs declared in `vendor/<name>/lexicon.lex`.
+			sub_lex_path, sub_lex_ok := join_path_two(copy_dir, "lexicon.lex", allocator)
+			if !sub_lex_ok {
+				allocation_failed = true
+				continue
+			}
+			if os.exists(sub_lex_path) && !os.is_dir(sub_lex_path) {
+				sub_m, sub_err, sub_ok := lexicon_load_file(sub_lex_path, allocator)
+				if !sub_ok {
+					if !string_list_push(&issues, &issue_count, sub_err, allocator) do allocation_failed = true
+				} else {
+					sub_pins: Pin_Table
+					sub_pins_path, sub_pins_ok := join_path_two(copy_dir, "pins.lex", allocator)
+					if !sub_pins_ok {
+						allocation_failed = true
+						continue
+					}
+					has_sub_pins := false
+					if os.exists(sub_pins_path) && !os.is_dir(sub_pins_path) {
+						sp, _, _, sp_ok := pins_load_file(sub_pins_path, allocator)
+						if sp_ok {
+							sub_pins = sp
+							has_sub_pins = true
+						}
+					}
+					for si in 0 ..< int(sub_m.input_count) {
+						sub_inp := &sub_m.inputs[si]
+						proj_pin, has_proj_pin := pins_find(&table, sub_inp.name)
+						proj_inp, has_proj_inp := lexicon_find_input(&manifest, sub_inp.name)
+						if !has_proj_pin && !has_proj_inp {
+							b := strings.builder_make(0, allocator)
+							_, _ = strings.builder_write_string(&b, "`vendor/")
+							_, _ = strings.builder_write_string(&b, pin.name)
+							_, _ = strings.builder_write_string(&b, "` needs input `")
+							_, _ = strings.builder_write_string(&b, sub_inp.name)
+							_, _ = strings.builder_write_string(&b, "`: run `formula vendor add ")
+							_, _ = strings.builder_write_string(&b, sub_inp.name)
+							_ = strings.builder_write_byte(&b, ' ')
+							_, _ = strings.builder_write_string(&b, lexicon_input_source_spec(sub_inp, allocator))
+							_ = strings.builder_write_byte(&b, '`')
+							if !string_list_push(&issues, &issue_count, strings.to_string(&b), allocator) do allocation_failed = true
+						} else if has_proj_inp && !lexicon_inputs_same_source(proj_inp, sub_inp) {
+							b := strings.builder_make(0, allocator)
+							_, _ = strings.builder_write_string(&b, "input `")
+							_, _ = strings.builder_write_string(&b, sub_inp.name)
+							_, _ = strings.builder_write_string(&b, "` has conflicting sources: project uses ")
+							_, _ = strings.builder_write_string(&b, lexicon_input_source_spec(proj_inp, allocator))
+							_, _ = strings.builder_write_string(&b, ", `vendor/")
+							_, _ = strings.builder_write_string(&b, pin.name)
+							_, _ = strings.builder_write_string(&b, "` uses ")
+							_, _ = strings.builder_write_string(&b, lexicon_input_source_spec(sub_inp, allocator))
+							if !string_list_push(&issues, &issue_count, strings.to_string(&b), allocator) do allocation_failed = true
+						} else if has_proj_pin && has_sub_pins {
+							if sp_rec, has_sp := pins_find(&sub_pins, sub_inp.name); has_sp && sp_rec.commit != proj_pin.commit {
+								b := strings.builder_make(0, allocator)
+								_, _ = strings.builder_write_string(&b, "note: `vendor/")
+								_, _ = strings.builder_write_string(&b, pin.name)
+								_, _ = strings.builder_write_string(&b, "` pins `")
+								_, _ = strings.builder_write_string(&b, sub_inp.name)
+								_, _ = strings.builder_write_string(&b, "` at ")
+								_, _ = strings.builder_write_string(&b, sp_rec.commit[:min(7, len(sp_rec.commit))])
+								_, _ = strings.builder_write_string(&b, "; project pin ")
+								_, _ = strings.builder_write_string(&b, proj_pin.commit[:min(7, len(proj_pin.commit))])
+								_, _ = strings.builder_write_string(&b, " wins")
+								if !string_list_push(&notes, &note_count, strings.to_string(&b), allocator) do allocation_failed = true
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// 3. Every external collection imported in project `.fm` files must have a pin or `#collection`.
+	imported: []string
+	imported_count := 0
+	directives: []string
+	directive_count := 0
+	if !scan_project_sources(project_root, 0, &imported, &imported_count, &directives, &directive_count, allocator) {
+		allocation_failed = true
+	}
+	for coll in imported[:imported_count] {
+		if string_list_contains(directives[:directive_count], coll) do continue
+		if _, found := pins_find(&table, coll); found do continue
+		b := strings.builder_make(0, allocator)
+		_ = strings.builder_write_byte(&b, '`')
+		_, _ = strings.builder_write_string(&b, coll)
+		_, _ = strings.builder_write_string(&b, "` has no pin in pins.lex: run `formula vendor add ")
+		_, _ = strings.builder_write_string(&b, coll)
+		_, _ = strings.builder_write_string(&b, " <source>`")
+		if !string_list_push(&issues, &issue_count, strings.to_string(&b), allocator) do allocation_failed = true
+	}
+
+	report.ok = issue_count == 0 && !allocation_failed
+	report.issues = issues[:issue_count]
+	report.notes = notes[:note_count]
+	return report
+}
+
+// Lists the vendored inputs of `project_root` with their source, reference, short commit, version, and copy state.
+vendor_list :: proc(project_root: string, allocator: Allocator = context.allocator) -> (entries: []List_Entry, error_message: string, ok: bool) {
+	lexicon_path, lex_path_ok := join_path_two(project_root, "lexicon.lex", allocator)
+	pins_path, pins_path_ok := join_path_two(project_root, "pins.lex", allocator)
+	vendor_dir, vendor_dir_ok := join_path_two(project_root, "vendor", allocator)
+	if !lex_path_ok || !pins_path_ok || !vendor_dir_ok {
+		return nil, "out of memory while building vendor paths", false
+	}
+
+	manifest: Lexicon_File
+	if os.exists(lexicon_path) && !os.is_dir(lexicon_path) {
+		m, merr, mok := lexicon_load_file(lexicon_path, allocator)
+		if !mok do return nil, merr, false
+		manifest = m
+	}
+	table: Pin_Table
+	if os.exists(pins_path) && !os.is_dir(pins_path) {
+		t, _, perr, pok := pins_load_file(pins_path, allocator)
+		if !pok do return nil, perr, false
+		table = t
+	}
+
+	// Collect unique input names from both `lexicon.lex` and `pins.lex`.
+	names: []string
+	name_count := 0
+	for i in 0 ..< int(manifest.input_count) {
+		if !string_list_push(&names, &name_count, manifest.inputs[i].name, allocator) {
+			return nil, "out of memory while listing vendored inputs", false
+		}
+	}
+	for i in 0 ..< int(table.pin_count) {
+		if !string_list_contains(names[:name_count], table.pins[i].name) {
+			if !string_list_push(&names, &name_count, table.pins[i].name, allocator) {
+				return nil, "out of memory while listing vendored inputs", false
+			}
+		}
+	}
+	for i := 1; i < name_count; i += 1 {
+		key := names[i]
+		place := i
+		for place > 0 && memory.bytes_compare(transmute([]u8)names[place - 1], transmute([]u8)key) > 0 {
+			names[place] = names[place - 1]
+			place -= 1
+		}
+		names[place] = key
+	}
+	if name_count == 0 do return nil, "", true
+	raw, alloc_err := memory.allocate_bytes(name_count * size_of(List_Entry), align_of(List_Entry), allocator)
+	if alloc_err != .None do return nil, "out of memory while listing vendored inputs", false
+	out := ([^]List_Entry)(raw_data(raw))[:name_count]
+
+	for i in 0 ..< name_count {
+		name := names[i]
+		row := List_Entry{name = name, source = "-", reference = "-", commit = "-", version = "-", state = "unpinned"}
+		if inp, has_inp := lexicon_find_input(&manifest, name); has_inp {
+			row.source = lexicon_input_source_spec(inp, allocator)
+			switch inp.ref_kind {
+			case .None:       row.reference = "default"
+			case .Branch, .Tag, .Commit: row.reference = inp.ref_value
+			case .Newest_Tag: row.reference = "newest_tag"
+			}
+		}
+		if pin, has_pin := pins_find(&table, name); has_pin {
+			if row.source == "-" do row.source = pin.address
+			if row.reference == "-" && len(pin.branch) > 0 do row.reference = pin.branch
+			row.commit = pin.commit[:min(7, len(pin.commit))]
+			if len(pin.version) > 0 do row.version = pin.version
+			copy_dir, copy_dir_ok := join_path_two(vendor_dir, name, allocator)
+			if !copy_dir_ok do return nil, "out of memory while building vendor path", false
+			if !os.is_dir(copy_dir) {
+				row.state = "missing"
+			} else {
+				actual, _, hok := pins_compute_tree_hash(copy_dir, allocator)
+				if !hok || !digests_equal(actual, pin.tree) do row.state = "modified"
+				else do row.state = "ok"
+			}
+		}
+		out[i] = row
+	}
+	return out, "", true
+}
+
+// Removes input `name` from `lexicon.lex`, `pins.lex`, and `vendor/<name>`.
+vendor_remove :: proc(project_root: string, name: string, allocator: Allocator = context.allocator) -> (error_message: string, ok: bool) {
+	if len(name) == 0 do return "input name must not be empty", false
+	lexicon_path, lex_path_ok := join_path_two(project_root, "lexicon.lex", allocator)
+	pins_path, pins_path_ok := join_path_two(project_root, "pins.lex", allocator)
+	vendor_dir, vendor_dir_ok := join_path_two(project_root, "vendor", allocator)
+	copy_dir := ""
+	copy_dir_ok := false
+	if vendor_dir_ok {
+		copy_dir, copy_dir_ok = join_path_two(vendor_dir, name, allocator)
+	}
+	if !lex_path_ok || !pins_path_ok || !vendor_dir_ok || !copy_dir_ok {
+		return "out of memory while building vendor paths", false
+	}
+
+	removed_any := false
+	if os.exists(lexicon_path) && !os.is_dir(lexicon_path) {
+		manifest, merr, mok := lexicon_load_file(lexicon_path, allocator)
+		if !mok do return merr, false
+		write := u32(0)
+		for i in u32(0) ..< manifest.input_count {
+			if manifest.inputs[i].name == name {
+				removed_any = true
+				continue
+			}
+			manifest.inputs[write] = manifest.inputs[i]
+			write += 1
+		}
+		if write != manifest.input_count {
+			manifest.input_count = write
+			formatted, format_ok := lexicon_format_canonical(&manifest, allocator)
+			if !format_ok do return "out of memory while formatting updated lexicon.lex", false
+			if os.write_entire_file(lexicon_path, transmute([]u8)formatted) != .None {
+				return "cannot write updated lexicon.lex", false
+			}
+		}
+	}
+	if os.exists(pins_path) && !os.is_dir(pins_path) {
+		table, _, perr, pok := pins_load_file(pins_path, allocator)
+		if !pok do return perr, false
+		write := u32(0)
+		for i in u32(0) ..< table.pin_count {
+			if table.pins[i].name == name {
+				removed_any = true
+				continue
+			}
+			table.pins[write] = table.pins[i]
+			write += 1
+		}
+		if write != table.pin_count {
+			table.pin_count = write
+			formatted, format_ok := pins_format_canonical(&table, allocator)
+			if !format_ok do return "out of memory while formatting updated pins.lex", false
+			if os.write_entire_file(pins_path, transmute([]u8)formatted) != .None {
+				return "cannot write updated pins.lex", false
+			}
+		}
+	}
+	if os.exists(copy_dir) {
+		if os.remove_all(copy_dir) != .None {
+			return "cannot remove vendored folder", false
+		}
+		removed_any = true
+	}
+	if !removed_any {
+		b := strings.builder_make(0, allocator)
+		_ = strings.builder_write_byte(&b, '`')
+		_, _ = strings.builder_write_string(&b, name)
+		_, _ = strings.builder_write_string(&b, "` is not an input in lexicon.lex or pins.lex")
+		return strings.to_string(&b), false
+	}
+	return "", true
+}

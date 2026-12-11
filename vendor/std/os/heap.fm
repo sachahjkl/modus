@@ -1,0 +1,457 @@
+#module os
+
+#import "base:intrinsics"
+#import "std:memory"
+
+@(private)
+Page_Allocation_Header :: struct {
+	base:       rawptr,
+	total_size: int,
+}
+#assert(size_of(Page_Allocation_Header) == 16)
+
+@(private)
+page_allocate_aligned :: proc(size: int, alignment: int) -> (data: []u8, err: memory.Allocator_Error) {
+	if size < 0 do return nil, .Invalid_Argument
+	if size == 0 do return nil, .None
+	effective_alignment := alignment
+	if effective_alignment == 0 do effective_alignment = 16
+	if effective_alignment < 0 || !memory.is_power_of_two(effective_alignment) do return nil, .Invalid_Argument
+	if effective_alignment < 16 do effective_alignment = 16
+
+	header_size :: size_of(Page_Allocation_Header)
+	extra := effective_alignment
+	if size > int(0x7FFF_FFFF_FFFF_FFFF) - extra do return nil, .Out_Of_Memory
+	total_size := extra + size
+
+	region, allocated := memory_allocate(total_size)
+	if !allocated || len(region) < total_size do return nil, .Out_Of_Memory
+
+	base_address := uintptr(raw_data(region))
+	mask := uintptr(effective_alignment - 1)
+	user_address := (base_address + uintptr(header_size) + mask) &~ mask
+	header := (^Page_Allocation_Header)(user_address - uintptr(header_size))
+	header^ = Page_Allocation_Header{
+		base       = raw_data(region),
+		total_size = len(region),
+	}
+	return ([^]u8)(user_address)[:size], .None
+}
+
+@(private)
+page_free_pointer :: proc(pointer: rawptr) -> bool {
+	if pointer == nil do return true
+	header := (^Page_Allocation_Header)(uintptr(pointer) - uintptr(size_of(Page_Allocation_Header)))^
+	if header.base == nil || header.total_size <= 0 do return false
+	return memory_free(([^]u8)(header.base)[:header.total_size])
+}
+
+@(private)
+page_allocator_proc :: proc(
+	allocator_data: rawptr,
+	mode:           memory.Allocator_Mode,
+	size:           int,
+	alignment:      int,
+	old_memory:     rawptr,
+	old_size:       int,
+	location:       Source_Place,
+) -> (data: []u8, err: memory.Allocator_Error) {
+	_ = allocator_data
+	switch mode {
+	case .Allocate, .Allocate_Non_Zeroed:
+		// OS virtual memory pages are already zero-initialized on both Linux and Windows.
+		return page_allocate_aligned(size, alignment)
+	case .Resize, .Resize_Non_Zeroed:
+		if size < 0 do return nil, .Invalid_Argument
+		if size == 0 {
+			if old_memory != nil do _ = page_free_pointer(old_memory)
+			return nil, .None
+		}
+		if old_memory == nil {
+			return page_allocate_aligned(size, alignment)
+		}
+		old_header := (^Page_Allocation_Header)(uintptr(old_memory) - uintptr(size_of(Page_Allocation_Header)))^
+		fresh, alloc_err := page_allocate_aligned(size, alignment)
+		if alloc_err != .None do return nil, alloc_err
+		copy_count := old_size
+		if copy_count < 0 do copy_count = 0
+		if old_header.base != nil && old_header.total_size > 0 {
+			available := int(uintptr(old_header.base) + uintptr(old_header.total_size) - uintptr(old_memory))
+			if copy_count > available do copy_count = available
+		}
+		if size < copy_count do copy_count = size
+		if copy_count > 0 {
+			_ = memory.bytes_copy(fresh[:copy_count], ([^]u8)(old_memory)[:copy_count])
+		}
+		if old_header.base != nil && old_header.total_size > 0 {
+			_ = memory_free(([^]u8)(old_header.base)[:old_header.total_size])
+		}
+		return fresh, .None
+	case .Free:
+		if old_memory == nil do return nil, .None
+		if !page_free_pointer(old_memory) do return nil, .Invalid_Pointer
+		return nil, .None
+	case .Free_All:
+		return nil, .Mode_Not_Implemented
+	case .Query_Features:
+		if old_memory != nil {
+			(^memory.Allocator_Mode_Set)(old_memory)^ = {.Allocate, .Allocate_Non_Zeroed, .Resize, .Resize_Non_Zeroed, .Free, .Query_Features}
+		}
+		return nil, .None
+	case .Query_Info:
+		return nil, .Mode_Not_Implemented
+	}
+	return nil, .Mode_Not_Implemented
+}
+
+// Returns a stateless OS page-backed Allocator using raw `memory_allocate` and `memory_free`.
+page_allocator :: proc() -> Allocator {
+	return Allocator{
+		procedure = transmute(rawptr)page_allocator_proc,
+		data      = nil,
+	}
+}
+
+@(private)
+HEAP_SLAB_CLASS_COUNT :: 11
+
+@(private)
+HEAP_META_TAG_MASK :: u64(0xFF00_0000_0000_0000)
+
+@(private)
+HEAP_META_SLAB_TAG :: u64(0xA500_0000_0000_0000)
+
+@(private)
+HEAP_META_LARGE_TAG :: u64(0x5A00_0000_0000_0000)
+
+@(private)
+Heap_Block_Header :: struct {
+	base:     rawptr,
+	metadata: u64,
+}
+#assert(size_of(Heap_Block_Header) == 16)
+
+@(private)
+Heap_Slab_Free_Node :: struct {
+	next: ^Heap_Slab_Free_Node,
+}
+
+@(private)
+Heap_Slab_Class :: struct {
+	lock:         Atomic(u32),
+	free_head:    ^Heap_Slab_Free_Node,
+	bump_current: uintptr,
+	bump_end:     uintptr,
+}
+
+@(private)
+heap_slab_classes: [HEAP_SLAB_CLASS_COUNT]Heap_Slab_Class
+
+@(private)
+heap_slab_slot_size :: proc "contextless" (class_index: int) -> int {
+	switch class_index {
+	case 0:  return 32
+	case 1:  return 48
+	case 2:  return 80
+	case 3:  return 144
+	case 4:  return 272
+	case 5:  return 528
+	case 6:  return 1040
+	case 7:  return 2064
+	case 8:  return 4112
+	case 9:  return 8208
+	case 10: return 16400
+	}
+	return 0
+}
+
+@(private)
+heap_slab_chunk_size :: proc "contextless" (class_index: int) -> int {
+	if class_index <= 6 do return 65536
+	return 262144
+}
+
+@(private)
+heap_slab_class_for_bytes :: proc "contextless" (required_bytes: int) -> int {
+	if required_bytes <= 32 do return 0
+	if required_bytes <= 48 do return 1
+	if required_bytes <= 80 do return 2
+	if required_bytes <= 144 do return 3
+	if required_bytes <= 272 do return 4
+	if required_bytes <= 528 do return 5
+	if required_bytes <= 1040 do return 6
+	if required_bytes <= 2064 do return 7
+	if required_bytes <= 4112 do return 8
+	if required_bytes <= 8208 do return 9
+	if required_bytes <= 16400 do return 10
+	return -1
+}
+
+@(private)
+heap_slab_lock :: proc "contextless" (lock: ^Atomic(u32)) {
+	for {
+		_, acquired := lock.compare_exchange(0, 1, .Acquire, .Relaxed)
+		if acquired do return
+		for lock.load(.Relaxed) != 0 {
+			intrinsics.cpu_relax()
+		}
+	}
+}
+
+@(private)
+heap_slab_unlock :: proc "contextless" (lock: ^Atomic(u32)) {
+	lock.store(0, .Release)
+}
+
+@(private)
+heap_slab_allocate_slot :: proc(class_index: int) -> (slot_base: rawptr, from_freelist: bool, ok: bool) {
+	slot_size := heap_slab_slot_size(class_index)
+	if slot_size <= 0 do return nil, false, false
+	slab_class := &heap_slab_classes[class_index]
+
+	heap_slab_lock(&slab_class.lock)
+	if slab_class.free_head != nil {
+		node := slab_class.free_head
+		slab_class.free_head = node.next
+		heap_slab_unlock(&slab_class.lock)
+		return rawptr(node), true, true
+	}
+	if slab_class.bump_current + uintptr(slot_size) <= slab_class.bump_end {
+		slot_address := slab_class.bump_current
+		slab_class.bump_current += uintptr(slot_size)
+		heap_slab_unlock(&slab_class.lock)
+		return rawptr(slot_address), false, true
+	}
+	heap_slab_unlock(&slab_class.lock)
+
+	// Allocate a fresh OS virtual memory chunk outside the lock to keep contention minimal.
+	chunk_size := heap_slab_chunk_size(class_index)
+	region, allocated := memory_allocate(chunk_size)
+	if !allocated || len(region) < slot_size do return nil, false, false
+
+	heap_slab_lock(&slab_class.lock)
+	if slab_class.free_head != nil {
+		node := slab_class.free_head
+		slab_class.free_head = node.next
+		heap_slab_unlock(&slab_class.lock)
+		_ = memory_free(region)
+		return rawptr(node), true, true
+	}
+	if slab_class.bump_current + uintptr(slot_size) <= slab_class.bump_end {
+		slot_address := slab_class.bump_current
+		slab_class.bump_current += uintptr(slot_size)
+		heap_slab_unlock(&slab_class.lock)
+		_ = memory_free(region)
+		return rawptr(slot_address), false, true
+	}
+	chunk_base := uintptr(raw_data(region))
+	slab_class.bump_current = chunk_base + uintptr(slot_size)
+	slab_class.bump_end = chunk_base + uintptr(len(region))
+	heap_slab_unlock(&slab_class.lock)
+	return rawptr(chunk_base), false, true
+}
+
+@(private)
+heap_allocate_aligned :: proc(size: int, alignment: int, zero_memory: bool) -> (data: []u8, err: memory.Allocator_Error) {
+	if size < 0 do return nil, .Invalid_Argument
+	if size == 0 do return nil, .None
+	effective_alignment := alignment
+	if effective_alignment == 0 do effective_alignment = 16
+	if effective_alignment < 0 || !memory.is_power_of_two(effective_alignment) do return nil, .Invalid_Argument
+	if effective_alignment < 16 do effective_alignment = 16
+
+	header_size :: size_of(Heap_Block_Header)
+	if size > int(0x7FFF_FFFF_FFFF_FFFF) - effective_alignment do return nil, .Out_Of_Memory
+	required_bytes := effective_alignment + size
+	class_index := heap_slab_class_for_bytes(required_bytes)
+
+	if class_index >= 0 {
+		slot_base, from_freelist, allocated := heap_slab_allocate_slot(class_index)
+		if !allocated || slot_base == nil do return nil, .Out_Of_Memory
+		base_address := uintptr(slot_base)
+		mask := uintptr(effective_alignment - 1)
+		user_address := (base_address + uintptr(header_size) + mask) &~ mask
+		header := (^Heap_Block_Header)(user_address - uintptr(header_size))
+		header^ = Heap_Block_Header{
+			base     = slot_base,
+			metadata = HEAP_META_SLAB_TAG | u64(class_index),
+		}
+		user_slice := ([^]u8)(user_address)[:size]
+		if zero_memory && from_freelist {
+			memory.bytes_zero(user_slice)
+		}
+		return user_slice, .None
+	}
+
+	region, allocated := memory_allocate(required_bytes)
+	if !allocated || len(region) < required_bytes do return nil, .Out_Of_Memory
+	if u64(len(region)) > ~HEAP_META_TAG_MASK {
+		_ = memory_free(region)
+		return nil, .Out_Of_Memory
+	}
+
+	base_address := uintptr(raw_data(region))
+	mask := uintptr(effective_alignment - 1)
+	user_address := (base_address + uintptr(header_size) + mask) &~ mask
+	header := (^Heap_Block_Header)(user_address - uintptr(header_size))
+	header^ = Heap_Block_Header{
+		base     = raw_data(region),
+		metadata = HEAP_META_LARGE_TAG | u64(len(region)),
+	}
+	return ([^]u8)(user_address)[:size], .None
+}
+
+@(private)
+heap_free_pointer :: proc(pointer: rawptr) -> bool {
+	if pointer == nil do return true
+	header_pointer := (^Heap_Block_Header)(uintptr(pointer) - uintptr(size_of(Heap_Block_Header)))
+	header := header_pointer^
+	tag := header.metadata & HEAP_META_TAG_MASK
+	if tag == HEAP_META_SLAB_TAG {
+		class_index := int(header.metadata & 0xFF)
+		if class_index < 0 || class_index >= HEAP_SLAB_CLASS_COUNT || header.base == nil do return false
+		header_pointer.metadata = 0
+		node := (^Heap_Slab_Free_Node)(header.base)
+		slab_class := &heap_slab_classes[class_index]
+		heap_slab_lock(&slab_class.lock)
+		node.next = slab_class.free_head
+		slab_class.free_head = node
+		heap_slab_unlock(&slab_class.lock)
+		return true
+	}
+	if tag == HEAP_META_LARGE_TAG {
+		total_size := int(header.metadata & ~HEAP_META_TAG_MASK)
+		if header.base == nil || total_size <= 0 do return false
+		header_pointer.metadata = 0
+		return memory_free(([^]u8)(header.base)[:total_size])
+	}
+	return false
+}
+
+@(private)
+heap_resize_aligned :: proc(old_memory: rawptr, old_size: int, new_size: int, alignment: int, zero_tail: bool) -> (data: []u8, err: memory.Allocator_Error) {
+	if new_size < 0 do return nil, .Invalid_Argument
+	if new_size == 0 {
+		if old_memory != nil do _ = heap_free_pointer(old_memory)
+		return nil, .None
+	}
+	if old_memory == nil {
+		return heap_allocate_aligned(new_size, alignment, zero_tail)
+	}
+
+	effective_alignment := alignment
+	if effective_alignment == 0 do effective_alignment = 16
+	if effective_alignment < 0 || !memory.is_power_of_two(effective_alignment) do return nil, .Invalid_Argument
+	if effective_alignment < 16 do effective_alignment = 16
+
+	old_header := (^Heap_Block_Header)(uintptr(old_memory) - uintptr(size_of(Heap_Block_Header)))^
+	tag := old_header.metadata & HEAP_META_TAG_MASK
+	old_is_slab := false
+	old_class_index := -1
+	old_region_size := 0
+	if tag == HEAP_META_SLAB_TAG {
+		old_class_index = int(old_header.metadata & 0xFF)
+		if old_class_index < 0 || old_class_index >= HEAP_SLAB_CLASS_COUNT || old_header.base == nil do return nil, .Invalid_Pointer
+		old_is_slab = true
+		old_region_size = heap_slab_slot_size(old_class_index)
+	} else if tag == HEAP_META_LARGE_TAG {
+		old_region_size = int(old_header.metadata & ~HEAP_META_TAG_MASK)
+		if old_header.base == nil || old_region_size <= 0 do return nil, .Invalid_Pointer
+	} else {
+		return nil, .Invalid_Pointer
+	}
+
+	usable_capacity := int(uintptr(old_header.base) + uintptr(old_region_size) - uintptr(old_memory))
+	if usable_capacity < 0 do return nil, .Invalid_Pointer
+
+	aligned_ok := (uintptr(old_memory) & uintptr(effective_alignment - 1)) == 0
+	keep_in_place := aligned_ok && new_size <= usable_capacity
+	if keep_in_place {
+		if !old_is_slab {
+			if new_size <= 16384 || new_size <= usable_capacity / 4 {
+				keep_in_place = false
+			}
+		} else if new_size <= int(0x7FFF_FFFF_FFFF_FFFF) - effective_alignment {
+			target_class := heap_slab_class_for_bytes(effective_alignment + new_size)
+			if target_class >= 0 && target_class + 2 <= old_class_index {
+				keep_in_place = false
+			}
+		}
+	}
+
+	if keep_in_place {
+		preserved := old_size
+		if preserved < 0 do preserved = 0
+		if preserved > usable_capacity do preserved = usable_capacity
+		result_slice := ([^]u8)(old_memory)[:new_size]
+		if zero_tail && new_size > preserved {
+			memory.bytes_zero(result_slice[preserved:new_size])
+		}
+		return result_slice, .None
+	}
+
+	fresh, alloc_err := heap_allocate_aligned(new_size, effective_alignment, false)
+	if alloc_err != .None do return nil, alloc_err
+	copy_count := old_size
+	if copy_count < 0 do copy_count = 0
+	if copy_count > usable_capacity do copy_count = usable_capacity
+	if new_size < copy_count do copy_count = new_size
+	if copy_count > 0 {
+		_ = memory.bytes_copy(fresh[:copy_count], ([^]u8)(old_memory)[:copy_count])
+	}
+	if zero_tail && new_size > copy_count {
+		memory.bytes_zero(fresh[copy_count:new_size])
+	}
+	_ = heap_free_pointer(old_memory)
+	return fresh, .None
+}
+
+@(private)
+heap_allocator_proc :: proc(
+	allocator_data: rawptr,
+	mode:           memory.Allocator_Mode,
+	size:           int,
+	alignment:      int,
+	old_memory:     rawptr,
+	old_size:       int,
+	location:       Source_Place,
+) -> (data: []u8, err: memory.Allocator_Error) {
+	_ = allocator_data
+	switch mode {
+	case .Allocate:
+		return heap_allocate_aligned(size, alignment, true)
+	case .Allocate_Non_Zeroed:
+		return heap_allocate_aligned(size, alignment, false)
+	case .Resize:
+		return heap_resize_aligned(old_memory, old_size, size, alignment, true)
+	case .Resize_Non_Zeroed:
+		return heap_resize_aligned(old_memory, old_size, size, alignment, false)
+	case .Free:
+		if old_memory == nil do return nil, .None
+		if !heap_free_pointer(old_memory) do return nil, .Invalid_Pointer
+		return nil, .None
+	case .Free_All:
+		return nil, .Mode_Not_Implemented
+	case .Query_Features:
+		if old_memory != nil {
+			(^memory.Allocator_Mode_Set)(old_memory)^ = {.Allocate, .Allocate_Non_Zeroed, .Resize, .Resize_Non_Zeroed, .Free, .Query_Features}
+		}
+		return nil, .None
+	case .Query_Info:
+		return nil, .Mode_Not_Implemented
+	}
+	return nil, .Mode_Not_Implemented
+}
+
+// The default of `context.allocator` on a hosted target: the heap below.
+#context_default allocator = Allocator{
+	procedure = transmute(rawptr)heap_allocator_proc,
+}
+
+// Returns the thread-safe segregated size-class slab Allocator backed by OS virtual memory.
+heap_allocator :: proc "contextless" () -> Allocator {
+	return Allocator{
+		procedure = transmute(rawptr)heap_allocator_proc,
+		data      = nil,
+	}
+}

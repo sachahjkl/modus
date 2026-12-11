@@ -1,0 +1,1855 @@
+#module deflate
+
+// Pure-Formula RFC 1951 Deflate/Inflate codec (`compress`, `compress_into`,
+// `compress_bound`, `stored_bound`, `decompress`, `decompress_into`,
+// `decompress_stream`, `decompress_stream_alloc`) supporting stored, fixed
+// Huffman, and dynamic Huffman blocks with LZ77 match finding. Zero OS imports
+// and strict bounds checking against truncated or hostile inputs.
+//
+// ```formula
+// #module example
+//
+// #import "std:compress/deflate"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	backing: [65536]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	payload := transmute([]u8)string("formula deflate compression repeats repeats repeats!")
+// 	compressed, comp_err := deflate.compress(payload, allocator = alloc)
+// 	assert(comp_err == .None)
+// 	defer memory.free_slice(compressed, alloc)
+// 	restored, dec_err := deflate.decompress(compressed, allocator = alloc)
+// 	assert(dec_err == .None && memory.bytes_equal(restored, payload))
+// 	memory.free_slice(restored, alloc)
+// 	return 0
+// }
+// ```
+
+#import "base:intrinsics"
+#import "std:compress"
+#import "std:memory"
+
+// Standard RFC 1951 Deflate block types (2-bit BTYPE field).
+Block_Type :: enum u8 {
+	Stored          = 0,
+	Fixed_Huffman   = 1,
+	Dynamic_Huffman = 2,
+	Reserved        = 3,
+}
+
+// Block selection mode for Deflate compression.
+Mode :: enum u8 {
+	Auto            = 0, // picks the smallest of stored, fixed Huffman, and dynamic Huffman per block
+	Stored          = 1, // uncompressed stored blocks only
+	Fixed_Huffman   = 2, // LZ77 with RFC 1951 fixed Huffman codes
+	Dynamic_Huffman = 3, // LZ77 with per-block canonical dynamic Huffman codes
+}
+
+// Configuration for Deflate compression.
+// Zero value uses automatic per-block mode selection.
+Options :: struct {
+	mode: Mode, // block mode (0 defaults to automatic selection)
+}
+
+// ============================================================================
+// Internal Endian, Bitstream, and RFC 1951 Tables
+// ============================================================================
+
+@(private)
+read_u16_le_at :: proc "contextless" (data: []u8, offset: int) -> u16 {
+	return intrinsics.unaligned_load((^u16)(&data[offset]))
+}
+
+@(private)
+write_u16_le_at :: proc "contextless" (data: []u8, offset: int, value: u16) {
+	intrinsics.unaligned_store((^u16)(&data[offset]), value)
+}
+
+@(private)
+DEFLATE_HASH_SIZE :: 4096
+
+@(private)
+DEFLATE_WINDOW_SIZE :: 32768
+
+@(private)
+DEFLATE_MAX_BLOCK_TOKENS :: 16384
+
+@(private)
+DEFLATE_LENGTH_BASE :: [29]u16{
+	3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+	35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+}
+
+@(private)
+DEFLATE_LENGTH_EXTRA :: [29]u8{
+	0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+	3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+}
+
+@(private)
+DEFLATE_DISTANCE_BASE :: [30]u16{
+	1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
+	257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+}
+
+@(private)
+DEFLATE_DISTANCE_EXTRA :: [30]u8{
+	0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
+	7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+}
+
+@(private)
+DEFLATE_CODE_LENGTH_ORDER :: [19]u8{
+	16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+}
+
+@(private)
+Deflate_Bit_Writer :: struct {
+	destination: []u8,
+	position:    int,
+	bit_buffer:  u64,
+	bit_count:   u32,
+	overflow:    bool,
+}
+
+@(private)
+deflate_bit_writer_write :: proc "contextless" (writer: ^Deflate_Bit_Writer, value: u32, count: u32) {
+	if writer.overflow || count == 0 do return
+	writer.bit_buffer |= u64(value) << writer.bit_count
+	writer.bit_count += count
+	if writer.bit_count >= 32 {
+		if writer.position + 4 <= len(writer.destination) {
+			intrinsics.unaligned_store((^u32)(&writer.destination[writer.position]), u32(writer.bit_buffer))
+			writer.position += 4
+			writer.bit_buffer >>= 32
+			writer.bit_count -= 32
+		} else {
+			for writer.bit_count >= 8 {
+				if writer.position >= len(writer.destination) {
+					writer.overflow = true
+					return
+				}
+				writer.destination[writer.position] = u8(writer.bit_buffer & 0xFF)
+				writer.position += 1
+				writer.bit_buffer >>= 8
+				writer.bit_count -= 8
+			}
+		}
+	}
+}
+
+@(private)
+deflate_bit_writer_align_byte :: proc "contextless" (writer: ^Deflate_Bit_Writer) {
+	if writer.overflow do return
+	for writer.bit_count >= 8 {
+		if writer.position >= len(writer.destination) {
+			writer.overflow = true
+			return
+		}
+		writer.destination[writer.position] = u8(writer.bit_buffer & 0xFF)
+		writer.position += 1
+		writer.bit_buffer >>= 8
+		writer.bit_count -= 8
+	}
+	if writer.bit_count > 0 {
+		if writer.position >= len(writer.destination) {
+			writer.overflow = true
+			return
+		}
+		writer.destination[writer.position] = u8(writer.bit_buffer & 0xFF)
+		writer.position += 1
+		writer.bit_buffer = 0
+		writer.bit_count = 0
+	}
+}
+
+@(private)
+deflate_reverse_bits :: proc "contextless" (code: u32, bit_count: u32) -> u32 {
+	result := u32(0)
+	value := code
+	for _ in 0 ..< bit_count {
+		result = (result << 1) | (value & 1)
+		value >>= 1
+	}
+	return result
+}
+
+@(private)
+Deflate_Bit_Reader :: struct {
+	source:     []u8,
+	position:   int,
+	bit_buffer: u64,
+	bit_count:  u32,
+}
+
+@(private)
+deflate_bit_reader_refill :: proc "contextless" (reader: ^Deflate_Bit_Reader) {
+	if reader.bit_count <= 32 {
+		if reader.position + 4 <= len(reader.source) {
+			reader.bit_buffer |= u64(intrinsics.unaligned_load((^u32)(&reader.source[reader.position]))) << reader.bit_count
+			reader.position += 4
+			reader.bit_count += 32
+		} else {
+			for reader.bit_count <= 56 && reader.position < len(reader.source) {
+				reader.bit_buffer |= u64(reader.source[reader.position]) << reader.bit_count
+				reader.position += 1
+				reader.bit_count += 8
+			}
+		}
+	}
+}
+
+@(private)
+deflate_bit_reader_read_bits :: proc "contextless" (reader: ^Deflate_Bit_Reader, count: u32) -> (value: u32, ok: bool) {
+	if count == 0 do return 0, true
+	if reader.bit_count < count {
+		deflate_bit_reader_refill(reader)
+		if reader.bit_count < count do return 0, false
+	}
+	mask := (u64(1) << count) - 1
+	result := u32(reader.bit_buffer & mask)
+	reader.bit_buffer >>= count
+	reader.bit_count -= count
+	return result, true
+}
+
+@(private)
+deflate_bit_reader_align_byte :: proc "contextless" (reader: ^Deflate_Bit_Reader) {
+	discard := reader.bit_count & 7
+	reader.bit_buffer >>= discard
+	reader.bit_count -= discard
+	// Return any whole buffered bytes back to the byte position for exact framing.
+	whole_bytes := int(reader.bit_count >> 3)
+	reader.position -= whole_bytes
+	reader.bit_buffer = 0
+	reader.bit_count = 0
+}
+
+@(private)
+deflate_bit_reader_read_aligned_u16_le :: proc "contextless" (reader: ^Deflate_Bit_Reader) -> (value: u16, ok: bool) {
+	if reader.position + 2 > len(reader.source) do return 0, false
+	result := read_u16_le_at(reader.source, reader.position)
+	reader.position += 2
+	return result, true
+}
+
+@(private)
+DEFLATE_FAST_BITS :: 10
+
+@(private)
+DEFLATE_FAST_SIZE :: 1 << DEFLATE_FAST_BITS
+
+@(private)
+DEFLATE_FAST_MASK :: u64(DEFLATE_FAST_SIZE - 1)
+
+@(private)
+Deflate_Huffman_Table :: struct {
+	counts:  [16]u16,
+	symbols: [288]u16,
+	fast:    [DEFLATE_FAST_SIZE]u16, // (length << 9) | symbol; 0 if length > DEFLATE_FAST_BITS or unused
+}
+
+@(private)
+deflate_huffman_build_decode :: proc "contextless" (table: ^Deflate_Huffman_Table, code_lengths: []u8) -> bool {
+	for index in 0 ..< 16 {
+		table.counts[index] = 0
+	}
+	fast_u64 := ([^]u64)(rawptr(&table.fast[0]))
+	for index in 0 ..< DEFLATE_FAST_SIZE / 4 {
+		fast_u64[index] = 0
+	}
+
+	for length in code_lengths {
+		if length > 15 do return false
+		table.counts[length] += 1
+	}
+	if int(table.counts[0]) == len(code_lengths) {
+		return true
+	}
+
+	remaining := 1
+	for bits in 1 ..= 15 {
+		remaining <<= 1
+		remaining -= int(table.counts[bits])
+		if remaining < 0 do return false
+	}
+
+	offsets: [16]u16
+	next_code: [16]u32
+	offsets[1] = 0
+	code := u32(0)
+	for bits in 1 ..< 15 {
+		offsets[bits + 1] = offsets[bits] + table.counts[bits]
+	}
+	for bits in 1 ..= 15 {
+		code = (code + u32(table.counts[bits - 1])) << 1
+		next_code[bits] = code
+	}
+
+	for symbol in 0 ..< len(code_lengths) {
+		length := code_lengths[symbol]
+		if length != 0 {
+			table.symbols[offsets[length]] = u16(symbol)
+			offsets[length] += 1
+			sym_code := next_code[length]
+			next_code[length] = sym_code + 1
+			if length <= DEFLATE_FAST_BITS {
+				rev := deflate_reverse_bits(sym_code, u32(length))
+				entry := u16((u32(length) << 9) | u32(symbol))
+				step := u32(1) << u32(length)
+				for slot := rev; slot < DEFLATE_FAST_SIZE; slot += step {
+					table.fast[slot] = entry
+				}
+			}
+		}
+	}
+	return true
+}
+
+@(private)
+deflate_huffman_decode_slow :: proc "contextless" (reader: ^Deflate_Bit_Reader, table: ^Deflate_Huffman_Table) -> (symbol: u16, ok: bool) {
+	code := 0
+	first := 0
+	index := 0
+	for bits in 1 ..= 15 {
+		bit, bit_ok := deflate_bit_reader_read_bits(reader, 1)
+		if !bit_ok do return 0, false
+		code |= int(bit)
+		count := int(table.counts[bits])
+		if code - count < first {
+			return table.symbols[index + (code - first)], true
+		}
+		index += count
+		first += count
+		first <<= 1
+		code <<= 1
+	}
+	return 0, false
+}
+
+@(private)
+deflate_huffman_decode :: proc "contextless" (reader: ^Deflate_Bit_Reader, table: ^Deflate_Huffman_Table) -> (symbol: u16, ok: bool) {
+	if reader.bit_count < 15 {
+		deflate_bit_reader_refill(reader)
+	}
+	entry := table.fast[reader.bit_buffer & DEFLATE_FAST_MASK]
+	if entry != 0 {
+		bits := u32(entry >> 9)
+		if bits > reader.bit_count do return 0, false
+		reader.bit_buffer >>= bits
+		reader.bit_count -= bits
+		return entry & 0x1FF, true
+	}
+	return deflate_huffman_decode_slow(reader, table)
+}
+
+@(private)
+deflate_build_fixed_decode_tables :: proc "contextless" (
+	literal_table:  ^Deflate_Huffman_Table,
+	distance_table: ^Deflate_Huffman_Table,
+) -> bool {
+	literal_lengths: [288]u8
+	for symbol in 0 ..< 144 do literal_lengths[symbol] = 8
+	for symbol in 144 ..< 256 do literal_lengths[symbol] = 9
+	for symbol in 256 ..< 280 do literal_lengths[symbol] = 7
+	for symbol in 280 ..< 288 do literal_lengths[symbol] = 8
+	if !deflate_huffman_build_decode(literal_table, literal_lengths[:]) do return false
+
+	distance_lengths: [32]u8
+	for symbol in 0 ..< 32 do distance_lengths[symbol] = 5
+	return deflate_huffman_build_decode(distance_table, distance_lengths[:])
+}
+
+// ============================================================================
+// RFC 1951 Compressor (LZ77 + Stored / Fixed Huffman / Dynamic Huffman)
+// ============================================================================
+
+@(private)
+Deflate_Token :: struct {
+	length:   u16, // literal byte (0..255) when distance == 0, else match length (3..258)
+	distance: u16, // 0 for literal, 1..32768 for match
+}
+
+@(private)
+deflate_hash3_u32 :: proc "contextless" (three_bytes: u32) -> int {
+	return int((three_bytes * u32(2654435761)) >> 20)
+}
+
+@(private)
+deflate_hash3 :: proc "contextless" (source: []u8, offset: int) -> int {
+	packed := u32(source[offset]) | (u32(source[offset + 1]) << 8) | (u32(source[offset + 2]) << 16)
+	return deflate_hash3_u32(packed)
+}
+
+@(private)
+DEFLATE_LENGTH_SLOT_TABLE :: [259]u8{
+	0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 9, 9, 10,
+	10, 11, 11, 12, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14, 14, 15,
+	15, 15, 15, 16, 16, 16, 16, 16, 16, 16, 16, 17, 17, 17, 17, 17,
+	17, 17, 17, 18, 18, 18, 18, 18, 18, 18, 18, 19, 19, 19, 19, 19,
+	19, 19, 19, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20,
+	20, 20, 20, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21,
+	21, 21, 21, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
+	22, 22, 22, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23,
+	23, 23, 23, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24,
+	24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24,
+	24, 24, 24, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25,
+	25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25,
+	25, 25, 25, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26,
+	26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26,
+	26, 26, 26, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27,
+	27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27,
+	27, 27, 28,
+}
+
+@(private)
+deflate_length_slot :: proc "contextless" (match_length: int) -> int {
+	if match_length >= 258 do return 28
+	return int(DEFLATE_LENGTH_SLOT_TABLE[match_length])
+}
+
+@(private)
+deflate_distance_slot :: proc "contextless" (distance: int) -> int {
+	if distance <= 4 do return distance - 1
+	x := u32(distance - 1)
+	b := u32(31) - intrinsics.count_leading_zeros(x)
+	return int((b << 1) + ((x >> (b - 1)) & 1))
+}
+
+@(private)
+deflate_canonical_codes_from_lengths :: proc "contextless" (lengths: []u8, codes: []u16) {
+	bit_length_count: [16]u32
+	for length in lengths {
+		if length > 0 && length <= 15 {
+			bit_length_count[length] += 1
+		}
+	}
+	next_code: [16]u32
+	code := u32(0)
+	for bits in 1 ..= 15 {
+		code = (code + bit_length_count[bits - 1]) << 1
+		next_code[bits] = code
+	}
+	for symbol in 0 ..< len(lengths) {
+		length := lengths[symbol]
+		if length > 0 {
+			codes[symbol] = u16(deflate_reverse_bits(next_code[length], u32(length)))
+			next_code[length] += 1
+		} else {
+			codes[symbol] = 0
+		}
+	}
+}
+
+@(private)
+deflate_build_code_lengths :: proc "contextless" (
+	frequencies:  []u32,
+	maximum_bits: int,
+	lengths:      []u8,
+) {
+	symbol_count := len(frequencies)
+	for index in 0 ..< symbol_count {
+		lengths[index] = 0
+	}
+
+	// Gather active symbols (maximum 286 for literal/length alphabet).
+	active_symbols: [288]u16
+	active_weights: [288]u32
+	active_count := 0
+	for symbol in 0 ..< symbol_count {
+		if frequencies[symbol] > 0 {
+			active_symbols[active_count] = u16(symbol)
+			active_weights[active_count] = frequencies[symbol]
+			active_count += 1
+		}
+	}
+
+	if active_count == 0 {
+		return
+	}
+	if active_count == 1 {
+		lengths[active_symbols[0]] = 1
+		return
+	}
+
+	// Deterministic insertion sort ascending by (weight, symbol).
+	for index in 1 ..< active_count {
+		key_weight := active_weights[index]
+		key_symbol := active_symbols[index]
+		cursor := index - 1
+		for cursor >= 0 && (active_weights[cursor] > key_weight || (active_weights[cursor] == key_weight && active_symbols[cursor] > key_symbol)) {
+			active_weights[cursor + 1] = active_weights[cursor]
+			active_symbols[cursor + 1] = active_symbols[cursor]
+			cursor -= 1
+		}
+		active_weights[cursor + 1] = key_weight
+		active_symbols[cursor + 1] = key_symbol
+	}
+
+	// Linear-time two-queue Huffman tree construction over up to 288 leaves (575 nodes).
+	node_weights: [576]u64
+	node_parents: [576]i16
+	node_depths:  [576]u8
+
+	for index in 0 ..< active_count {
+		node_weights[index] = u64(active_weights[index])
+		node_parents[index] = -1
+	}
+
+	leaf_head := 0
+	internal_head := active_count
+	internal_tail := active_count
+
+	for _ in 0 ..< active_count - 1 {
+		first_node := 0
+		if leaf_head < active_count && (internal_head >= internal_tail || node_weights[leaf_head] <= node_weights[internal_head]) {
+			first_node = leaf_head
+			leaf_head += 1
+		} else {
+			first_node = internal_head
+			internal_head += 1
+		}
+
+		second_node := 0
+		if leaf_head < active_count && (internal_head >= internal_tail || node_weights[leaf_head] <= node_weights[internal_head]) {
+			second_node = leaf_head
+			leaf_head += 1
+		} else {
+			second_node = internal_head
+			internal_head += 1
+		}
+
+		parent_index := internal_tail
+		internal_tail += 1
+		node_weights[parent_index] = node_weights[first_node] + node_weights[second_node]
+		node_parents[parent_index] = -1
+		node_parents[first_node] = i16(parent_index)
+		node_parents[second_node] = i16(parent_index)
+	}
+
+	root_index := internal_tail - 1
+	node_depths[root_index] = 0
+	for index := root_index - 1; index >= 0; index -= 1 {
+		node_depths[index] = node_depths[int(node_parents[index])] + 1
+	}
+
+	// Enforce maximum bit length and rebalance the Kraft sum to exact equality.
+	exceeded := false
+	for index in 0 ..< active_count {
+		if int(node_depths[index]) > maximum_bits {
+			node_depths[index] = u8(maximum_bits)
+			exceeded = true
+		}
+	}
+
+	if exceeded {
+		target_kraft := u32(1) << u32(maximum_bits)
+		kraft := u32(0)
+		for index in 0 ..< active_count {
+			kraft += u32(1) << u32(maximum_bits - int(node_depths[index]))
+		}
+
+		// Downward pass: lengthen the deepest code below maximum_bits until kraft <= target.
+		for kraft > target_kraft {
+			best_index := -1
+			best_depth := 0
+			for index in 0 ..< active_count {
+				depth := int(node_depths[index])
+				if depth < maximum_bits && depth > best_depth {
+					best_depth = depth
+					best_index = index
+				}
+			}
+			if best_index < 0 do break
+			node_depths[best_index] += 1
+			kraft -= u32(1) << u32(maximum_bits - int(node_depths[best_index]))
+		}
+
+		// Upward pass: shorten highest-frequency eligible codes to reach exact Kraft equality.
+		for kraft < target_kraft {
+			gap := target_kraft - kraft
+			improved := false
+			for index := active_count - 1; index >= 0; index -= 1 {
+				depth := int(node_depths[index])
+				if depth > 1 {
+					gain := u32(1) << u32(maximum_bits - depth)
+					if gain <= gap {
+						node_depths[index] -= 1
+						kraft += gain
+						improved = true
+						break
+					}
+				}
+			}
+			if !improved do break
+		}
+	}
+
+	for index in 0 ..< active_count {
+		lengths[active_symbols[index]] = node_depths[index]
+	}
+}
+
+@(private)
+deflate_rle_code_lengths :: proc "contextless" (
+	combined:    []u8,
+	rle_symbols: []u8,
+	rle_extras:  []u8,
+) -> int {
+	count := 0
+	length := len(combined)
+	index := 0
+	for index < length {
+		current := combined[index]
+		run := 1
+		for index + run < length && combined[index + run] == current {
+			run += 1
+		}
+		if current == 0 {
+			for run >= 11 {
+				take := run
+				if take > 138 do take = 138
+				rle_symbols[count] = 18
+				rle_extras[count] = u8(take - 11)
+				count += 1
+				run -= take
+			}
+			if run >= 3 {
+				rle_symbols[count] = 17
+				rle_extras[count] = u8(run - 3)
+				count += 1
+				run = 0
+			}
+			for _ in 0 ..< run {
+				rle_symbols[count] = 0
+				rle_extras[count] = 0
+				count += 1
+			}
+		} else {
+			rle_symbols[count] = current
+			rle_extras[count] = 0
+			count += 1
+			run -= 1
+			for run >= 3 {
+				take := run
+				if take > 6 do take = 6
+				rle_symbols[count] = 16
+				rle_extras[count] = u8(take - 3)
+				count += 1
+				run -= take
+			}
+			for _ in 0 ..< run {
+				rle_symbols[count] = current
+				rle_extras[count] = 0
+				count += 1
+			}
+		}
+		index += 1
+		for index < length && combined[index] == current {
+			index += 1
+		}
+	}
+	return count
+}
+
+@(private)
+deflate_emit_tokens_with_codes :: proc "contextless" (
+	writer:           ^Deflate_Bit_Writer,
+	tokens:           []Deflate_Token,
+	literal_codes:    []u16,
+	literal_lengths:  []u8,
+	distance_codes:   []u16,
+	distance_lengths: []u8,
+) {
+	if writer.overflow do return
+
+	dst_ptr := raw_data(writer.destination)
+	dst_cap := len(writer.destination)
+	pos := writer.position
+	bit_buf := writer.bit_buffer
+	bit_cnt := writer.bit_count
+
+	lit_codes := raw_data(literal_codes)
+	lit_lens := raw_data(literal_lengths)
+	dist_codes := raw_data(distance_codes)
+	dist_lens := raw_data(distance_lengths)
+
+	for token in tokens {
+		if token.distance == 0 {
+			symbol := int(token.length)
+			bit_buf |= u64(lit_codes[symbol]) << bit_cnt
+			bit_cnt += u32(lit_lens[symbol])
+		} else {
+			match_length := int(token.length)
+			length_slot := deflate_length_slot(match_length)
+			length_symbol := 257 + length_slot
+			bit_buf |= u64(lit_codes[length_symbol]) << bit_cnt
+			bit_cnt += u32(lit_lens[length_symbol])
+			extra_length_bits := u32(DEFLATE_LENGTH_EXTRA[length_slot])
+			if extra_length_bits > 0 {
+				bit_buf |= u64(match_length - int(DEFLATE_LENGTH_BASE[length_slot])) << bit_cnt
+				bit_cnt += extra_length_bits
+			}
+			if bit_cnt >= 32 {
+				if pos + 4 <= dst_cap {
+					intrinsics.unaligned_store((^u32)(&dst_ptr[pos]), u32(bit_buf))
+					pos += 4
+					bit_buf >>= 32
+					bit_cnt -= 32
+				} else {
+					for bit_cnt >= 8 {
+						if pos >= dst_cap {
+							writer.overflow = true
+							return
+						}
+						dst_ptr[pos] = u8(bit_buf & 0xFF)
+						pos += 1
+						bit_buf >>= 8
+						bit_cnt -= 8
+					}
+				}
+			}
+
+			distance := int(token.distance)
+			distance_slot := deflate_distance_slot(distance)
+			bit_buf |= u64(dist_codes[distance_slot]) << bit_cnt
+			bit_cnt += u32(dist_lens[distance_slot])
+			extra_distance_bits := u32(DEFLATE_DISTANCE_EXTRA[distance_slot])
+			if extra_distance_bits > 0 {
+				bit_buf |= u64(distance - int(DEFLATE_DISTANCE_BASE[distance_slot])) << bit_cnt
+				bit_cnt += extra_distance_bits
+			}
+		}
+
+		if bit_cnt >= 32 {
+			if pos + 4 <= dst_cap {
+				intrinsics.unaligned_store((^u32)(&dst_ptr[pos]), u32(bit_buf))
+				pos += 4
+				bit_buf >>= 32
+				bit_cnt -= 32
+			} else {
+				for bit_cnt >= 8 {
+					if pos >= dst_cap {
+						writer.overflow = true
+						return
+					}
+					dst_ptr[pos] = u8(bit_buf & 0xFF)
+					pos += 1
+					bit_buf >>= 8
+					bit_cnt -= 8
+				}
+			}
+		}
+	}
+
+	writer.position = pos
+	writer.bit_buffer = bit_buf
+	writer.bit_count = bit_cnt
+	// End-of-block symbol (256).
+	deflate_bit_writer_write(writer, u32(lit_codes[256]), u32(lit_lens[256]))
+}
+
+@(private)
+deflate_emit_stored_blocks :: proc "contextless" (
+	writer:   ^Deflate_Bit_Writer,
+	source:   []u8,
+	is_final: bool,
+) {
+	if len(source) == 0 {
+		deflate_bit_writer_write(writer, u32(1) if is_final else u32(0), 1)
+		deflate_bit_writer_write(writer, 0, 2)
+		deflate_bit_writer_align_byte(writer)
+		if writer.position + 4 > len(writer.destination) {
+			writer.overflow = true
+			return
+		}
+		write_u16_le_at(writer.destination, writer.position, 0)
+		write_u16_le_at(writer.destination, writer.position + 2, 0xFFFF)
+		writer.position += 4
+		return
+	}
+
+	offset := 0
+	for offset < len(source) && !writer.overflow {
+		chunk := len(source) - offset
+		if chunk > 65535 do chunk = 65535
+		chunk_final := is_final && (offset + chunk >= len(source))
+		deflate_bit_writer_write(writer, u32(1) if chunk_final else u32(0), 1)
+		deflate_bit_writer_write(writer, 0, 2)
+		deflate_bit_writer_align_byte(writer)
+		if writer.position + 4 + chunk > len(writer.destination) {
+			writer.overflow = true
+			return
+		}
+		write_u16_le_at(writer.destination, writer.position, u16(chunk))
+		write_u16_le_at(writer.destination, writer.position + 2, ~u16(chunk))
+		writer.position += 4
+		_ = memory.bytes_copy(writer.destination[writer.position : writer.position + chunk], source[offset : offset + chunk])
+		writer.position += chunk
+		offset += chunk
+	}
+}
+
+@(private)
+deflate_emit_block :: proc "contextless" (
+	writer:        ^Deflate_Bit_Writer,
+	raw_block:     []u8,
+	tokens:        []Deflate_Token,
+	literal_freq:  []u32,
+	distance_freq: []u32,
+	mode:          Mode,
+	is_final:      bool,
+) {
+	if mode == .Stored {
+		deflate_emit_stored_blocks(writer, raw_block, is_final)
+		return
+	}
+
+	// Precompute fixed Huffman lengths & bit cost.
+	fixed_lit_lengths: [288]u8
+	for symbol in 0 ..< 144 do fixed_lit_lengths[symbol] = 8
+	for symbol in 144 ..< 256 do fixed_lit_lengths[symbol] = 9
+	for symbol in 256 ..< 280 do fixed_lit_lengths[symbol] = 7
+	for symbol in 280 ..< 288 do fixed_lit_lengths[symbol] = 8
+	fixed_dist_lengths: [30]u8
+	for symbol in 0 ..< 30 do fixed_dist_lengths[symbol] = 5
+
+	// Compute dynamic Huffman trees when Auto or Dynamic_Huffman is requested.
+	dynamic_lit_lengths: [286]u8
+	dynamic_dist_lengths: [30]u8
+	rle_symbols: [320]u8
+	rle_extras: [320]u8
+	code_length_lengths: [19]u8
+	rle_count := 0
+	hlit := 257
+	hdist := 1
+	hclen := 4
+
+	extra_bits_total := 0
+	for slot in 0 ..< 29 {
+		extra_bits_total += int(literal_freq[257 + slot]) * int(DEFLATE_LENGTH_EXTRA[slot])
+	}
+	for slot in 0 ..< 30 {
+		extra_bits_total += int(distance_freq[slot]) * int(DEFLATE_DISTANCE_EXTRA[slot])
+	}
+
+	fixed_bits := 3 + extra_bits_total
+	for symbol in 0 ..< 286 {
+		fixed_bits += int(literal_freq[symbol]) * int(fixed_lit_lengths[symbol])
+	}
+	for symbol in 0 ..< 30 {
+		fixed_bits += int(distance_freq[symbol]) * 5
+	}
+
+	dynamic_bits := fixed_bits + 1 // sentinel larger than fixed when not computed
+	if mode == .Auto || mode == .Dynamic_Huffman {
+		deflate_build_code_lengths(literal_freq[:286], 15, dynamic_lit_lengths[:])
+
+		has_distance := false
+		for count in distance_freq[:30] {
+			if count > 0 {
+				has_distance = true
+				break
+			}
+		}
+		if has_distance {
+			deflate_build_code_lengths(distance_freq[:30], 15, dynamic_dist_lengths[:])
+		} else {
+			// Emit one dummy distance code of length 1 so every RFC 1951 inflater accepts the tree.
+			dynamic_dist_lengths[0] = 1
+		}
+
+		hlit = 286
+		for hlit > 257 && dynamic_lit_lengths[hlit - 1] == 0 {
+			hlit -= 1
+		}
+		hdist = 30
+		for hdist > 1 && dynamic_dist_lengths[hdist - 1] == 0 {
+			hdist -= 1
+		}
+
+		combined: [316]u8
+		for index in 0 ..< hlit do combined[index] = dynamic_lit_lengths[index]
+		for index in 0 ..< hdist do combined[hlit + index] = dynamic_dist_lengths[index]
+		rle_count = deflate_rle_code_lengths(combined[:hlit + hdist], rle_symbols[:], rle_extras[:])
+
+		code_length_freq: [19]u32
+		rle_extra_bits := 0
+		for index in 0 ..< rle_count {
+			sym := rle_symbols[index]
+			code_length_freq[sym] += 1
+			if sym == 16 {
+				rle_extra_bits += 2
+			} else if sym == 17 {
+				rle_extra_bits += 3
+			} else if sym == 18 {
+				rle_extra_bits += 7
+			}
+		}
+		deflate_build_code_lengths(code_length_freq[:], 7, code_length_lengths[:])
+
+		hclen = 19
+		for hclen > 4 && code_length_lengths[DEFLATE_CODE_LENGTH_ORDER[hclen - 1]] == 0 {
+			hclen -= 1
+		}
+
+		dynamic_bits = 3 + 5 + 5 + 4 + hclen * 3 + rle_extra_bits + extra_bits_total
+		for sym in 0 ..< 19 {
+			dynamic_bits += int(code_length_freq[sym]) * int(code_length_lengths[sym])
+		}
+		for symbol in 0 ..< hlit {
+			dynamic_bits += int(literal_freq[symbol]) * int(dynamic_lit_lengths[symbol])
+		}
+		for symbol in 0 ..< hdist {
+			dynamic_bits += int(distance_freq[symbol]) * int(dynamic_dist_lengths[symbol])
+		}
+	}
+
+	// Stored block bit cost (including byte alignment padding).
+	padding_bits := int((8 - ((writer.bit_count + 3) & 7)) & 7)
+	stored_chunks := 1
+	if len(raw_block) > 65535 {
+		stored_chunks = (len(raw_block) + 65534) / 65535
+	}
+	stored_bits := 3 + padding_bits + stored_chunks * 32 + (stored_chunks - 1) * 8 + len(raw_block) * 8
+
+	chosen := mode
+	if mode == .Auto {
+		if stored_bits <= fixed_bits && stored_bits <= dynamic_bits {
+			chosen = .Stored
+		} else if dynamic_bits < fixed_bits {
+			chosen = .Dynamic_Huffman
+		} else {
+			chosen = .Fixed_Huffman
+		}
+	}
+
+	if chosen == .Stored {
+		deflate_emit_stored_blocks(writer, raw_block, is_final)
+		return
+	}
+
+	if chosen == .Fixed_Huffman {
+		fixed_lit_codes: [288]u16
+		fixed_dist_codes: [30]u16
+		deflate_canonical_codes_from_lengths(fixed_lit_lengths[:], fixed_lit_codes[:])
+		deflate_canonical_codes_from_lengths(fixed_dist_lengths[:], fixed_dist_codes[:])
+
+		deflate_bit_writer_write(writer, u32(1) if is_final else u32(0), 1)
+		deflate_bit_writer_write(writer, 1, 2) // BTYPE = 01 (Fixed Huffman)
+		deflate_emit_tokens_with_codes(writer, tokens, fixed_lit_codes[:], fixed_lit_lengths[:], fixed_dist_codes[:], fixed_dist_lengths[:])
+		return
+	}
+
+	// Dynamic Huffman block (BTYPE = 10).
+	code_length_codes: [19]u16
+	dynamic_lit_codes: [286]u16
+	dynamic_dist_codes: [30]u16
+	deflate_canonical_codes_from_lengths(code_length_lengths[:], code_length_codes[:])
+	deflate_canonical_codes_from_lengths(dynamic_lit_lengths[:hlit], dynamic_lit_codes[:hlit])
+	deflate_canonical_codes_from_lengths(dynamic_dist_lengths[:hdist], dynamic_dist_codes[:hdist])
+
+	deflate_bit_writer_write(writer, u32(1) if is_final else u32(0), 1)
+	deflate_bit_writer_write(writer, 2, 2) // BTYPE = 10 (Dynamic Huffman)
+	deflate_bit_writer_write(writer, u32(hlit - 257), 5)
+	deflate_bit_writer_write(writer, u32(hdist - 1), 5)
+	deflate_bit_writer_write(writer, u32(hclen - 4), 4)
+	for index in 0 ..< hclen {
+		deflate_bit_writer_write(writer, u32(code_length_lengths[DEFLATE_CODE_LENGTH_ORDER[index]]), 3)
+	}
+	for index in 0 ..< rle_count {
+		sym := int(rle_symbols[index])
+		deflate_bit_writer_write(writer, u32(code_length_codes[sym]), u32(code_length_lengths[sym]))
+		if sym == 16 {
+			deflate_bit_writer_write(writer, u32(rle_extras[index]), 2)
+		} else if sym == 17 {
+			deflate_bit_writer_write(writer, u32(rle_extras[index]), 3)
+		} else if sym == 18 {
+			deflate_bit_writer_write(writer, u32(rle_extras[index]), 7)
+		}
+	}
+
+	deflate_emit_tokens_with_codes(writer, tokens, dynamic_lit_codes[:hlit], dynamic_lit_lengths[:hlit], dynamic_dist_codes[:hdist], dynamic_dist_lengths[:hdist])
+}
+
+// Returns the exact byte size of an uncompressed RFC 1951 stored Deflate stream
+// for `input_size` bytes.
+stored_bound :: proc "contextless" (input_size: int) -> int {
+	if input_size <= 0 do return 5
+	block_count := (input_size + 65534) / 65535
+	return input_size + block_count * 5
+}
+
+// Returns a safe upper bound in bytes for compressing `input_size` bytes with
+// `compress_into` under automatic or stored mode.
+compress_bound :: proc "contextless" (input_size: int) -> int {
+	if input_size <= 0 do return 5
+	// Worst case when forced dynamic/fixed Huffman on incompressible data: ~9 bits/byte + header overhead.
+	stored_size := stored_bound(input_size)
+	expanded_size := input_size + (input_size / 4) + 512
+	if expanded_size > stored_size do return expanded_size
+	return stored_size
+}
+
+// Compresses `source` into `destination` as a raw RFC 1951 Deflate stream using
+// temporary scratch memory allocated from `allocator` (freed before return).
+compress_into :: proc(
+	destination: []u8,
+	source:      []u8,
+	options:     Options = {},
+	allocator:   Allocator = context.allocator,
+	location := #caller_location,
+) -> (written: int, error: compress.Error) {
+	if options.mode == .Stored || len(source) == 0 {
+		writer := Deflate_Bit_Writer{destination = destination}
+		deflate_emit_stored_blocks(&writer, source, true)
+		deflate_bit_writer_align_byte(&writer)
+		if writer.overflow do return 0, .Output_Too_Small
+		return writer.position, .None
+	}
+
+	if allocator.procedure == nil do return 0, .Invalid_Argument
+
+	hash_table, hash_err := memory.make_slice(u32, DEFLATE_HASH_SIZE, allocator, location)
+	if hash_err != .None {
+		return 0, .Out_Of_Memory
+	}
+	defer memory.free_slice(hash_table, allocator, location)
+
+	token_capacity := len(source)
+	if token_capacity > DEFLATE_MAX_BLOCK_TOKENS do token_capacity = DEFLATE_MAX_BLOCK_TOKENS
+	tokens, tokens_err := memory.make_slice(Deflate_Token, token_capacity, allocator, location)
+	if tokens_err != .None {
+		return 0, .Out_Of_Memory
+	}
+	defer memory.free_slice(tokens, allocator, location)
+
+	writer := Deflate_Bit_Writer{destination = destination}
+	literal_freq: [286]u32
+	distance_freq: [30]u32
+
+	source_length := len(source)
+	src_ptr := raw_data(source)
+	hash_ptr := raw_data(hash_table)
+	tok_ptr := raw_data(tokens)
+	cursor := 0
+	block_start := 0
+	token_count := 0
+
+	for cursor < source_length && !writer.overflow {
+		best_length := 0
+		best_distance := 0
+
+		if cursor + 3 <= source_length {
+			cur3: u32
+			if cursor + 4 <= source_length {
+				cur3 = intrinsics.unaligned_load((^u32)(&src_ptr[cursor])) & 0x00FF_FFFF
+			} else {
+				cur3 = u32(src_ptr[cursor]) | (u32(src_ptr[cursor + 1]) << 8) | (u32(src_ptr[cursor + 2]) << 16)
+			}
+			bucket := deflate_hash3_u32(cur3)
+			stored := hash_ptr[bucket]
+			hash_ptr[bucket] = u32(cursor + 1)
+
+			if stored != 0 {
+				candidate := int(stored) - 1
+				distance := cursor - candidate
+				if distance > 0 && distance <= DEFLATE_WINDOW_SIZE {
+					// candidate < cursor and cursor + 3 <= source_length guarantees candidate + 4 <= source_length.
+					cand3 := intrinsics.unaligned_load((^u32)(&src_ptr[candidate])) & 0x00FF_FFFF
+					if cand3 == cur3 {
+						limit := source_length - cursor
+						if limit > 258 do limit = 258
+						matched := 3
+						for matched + 8 <= limit {
+							a := intrinsics.unaligned_load((^u64)(&src_ptr[candidate + matched]))
+							b := intrinsics.unaligned_load((^u64)(&src_ptr[cursor + matched]))
+							diff := a ~ b
+							if diff != 0 {
+								matched += int(intrinsics.count_trailing_zeros(diff) >> 3)
+								break
+							}
+							matched += 8
+						}
+						for matched < limit && src_ptr[candidate + matched] == src_ptr[cursor + matched] {
+							matched += 1
+						}
+						best_length = matched
+						best_distance = distance
+					}
+				}
+			}
+		}
+
+		if best_length >= 3 {
+			tok_ptr[token_count] = Deflate_Token{length = u16(best_length), distance = u16(best_distance)}
+			token_count += 1
+			literal_freq[257 + deflate_length_slot(best_length)] += 1
+			distance_freq[deflate_distance_slot(best_distance)] += 1
+
+			update_end := cursor + best_length
+			if update_end > source_length - 2 do update_end = source_length - 2
+			fast_end := update_end
+			if fast_end > source_length - 3 do fast_end = source_length - 3
+			step := cursor + 1
+			for step < fast_end {
+				h := deflate_hash3_u32(intrinsics.unaligned_load((^u32)(&src_ptr[step])) & 0x00FF_FFFF)
+				hash_ptr[h] = u32(step + 1)
+				step += 1
+			}
+			for step < update_end {
+				hash_ptr[deflate_hash3(source, step)] = u32(step + 1)
+				step += 1
+			}
+			cursor += best_length
+		} else {
+			literal_byte := src_ptr[cursor]
+			tok_ptr[token_count] = Deflate_Token{length = u16(literal_byte), distance = 0}
+			token_count += 1
+			literal_freq[literal_byte] += 1
+			cursor += 1
+		}
+
+		if token_count == token_capacity || cursor >= source_length {
+			literal_freq[256] = 1
+			is_final := cursor >= source_length
+			deflate_emit_block(
+				&writer,
+				source[block_start:cursor],
+				tokens[:token_count],
+				literal_freq[:],
+				distance_freq[:],
+				options.mode,
+				is_final,
+			)
+			for index in 0 ..< 286 do literal_freq[index] = 0
+			for index in 0 ..< 30 do distance_freq[index] = 0
+			token_count = 0
+			block_start = cursor
+		}
+	}
+
+	deflate_bit_writer_align_byte(&writer)
+
+	if writer.overflow {
+		if options.mode == .Auto && len(destination) >= stored_bound(len(source)) {
+			fallback_writer := Deflate_Bit_Writer{destination = destination}
+			deflate_emit_stored_blocks(&fallback_writer, source, true)
+			deflate_bit_writer_align_byte(&fallback_writer)
+			if !fallback_writer.overflow {
+				return fallback_writer.position, .None
+			}
+		}
+		return 0, .Output_Too_Small
+	}
+	return writer.position, .None
+}
+
+// Compresses `source` as a raw RFC 1951 Deflate stream into newly allocated bytes using `allocator`.
+compress :: proc(
+	source:    []u8,
+	options:   Options = {},
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (compressed: []u8, error: compress.Error) {
+	if allocator.procedure == nil do return nil, .Invalid_Argument
+	bound := compress_bound(len(source))
+	output, alloc_err := memory.allocate_bytes_non_zeroed(bound, 1, allocator, location)
+	if alloc_err == .Mode_Not_Implemented {
+		output, alloc_err = memory.allocate_bytes(bound, 1, allocator, location)
+	}
+	if alloc_err != .None do return nil, .Out_Of_Memory
+
+	written, compress_error := compress_into(output, source, options, allocator, location)
+	if compress_error != .None {
+		memory.free_slice(output, allocator, location)
+		return nil, compress_error
+	}
+	if written == 0 {
+		memory.free_slice(output, allocator, location)
+		return nil, .None
+	}
+	if written < len(output) {
+		shrunk, shrink_err := memory.resize_bytes_non_zeroed(output, written, 1, allocator, location)
+		if shrink_err == .None {
+			return shrunk, .None
+		}
+	}
+	return output[:written], .None
+}
+
+// ============================================================================
+// RFC 1951 Inflate (Stored, Fixed Huffman, Dynamic Huffman)
+// ============================================================================
+
+@(private)
+deflate_parse_stored_header :: proc "contextless" (reader: ^Deflate_Bit_Reader) -> (count: int, error: compress.Error) {
+	deflate_bit_reader_align_byte(reader)
+	block_length, length_ok := deflate_bit_reader_read_aligned_u16_le(reader)
+	if !length_ok do return 0, .Truncated_Input
+	complement, complement_ok := deflate_bit_reader_read_aligned_u16_le(reader)
+	if !complement_ok do return 0, .Truncated_Input
+	if block_length != ~complement do return 0, .Invalid_Data
+	return int(block_length), .None
+}
+
+@(private)
+deflate_parse_dynamic_tables :: proc "contextless" (
+	reader:            ^Deflate_Bit_Reader,
+	literal_table:     ^Deflate_Huffman_Table,
+	distance_table:    ^Deflate_Huffman_Table,
+	code_length_table: ^Deflate_Huffman_Table,
+) -> compress.Error {
+	literal_count_bits, hlit_ok := deflate_bit_reader_read_bits(reader, 5)
+	distance_count_bits, hdist_ok := deflate_bit_reader_read_bits(reader, 5)
+	code_count_bits, hclen_ok := deflate_bit_reader_read_bits(reader, 4)
+	if !hlit_ok || !hdist_ok || !hclen_ok do return .Truncated_Input
+
+	literal_count := int(literal_count_bits) + 257
+	distance_count := int(distance_count_bits) + 1
+	code_count := int(code_count_bits) + 4
+	if literal_count > 286 || distance_count > 30 do return .Invalid_Data
+
+	code_lengths: [19]u8
+	for index in 0 ..< code_count {
+		bits_value, bits_ok := deflate_bit_reader_read_bits(reader, 3)
+		if !bits_ok do return .Truncated_Input
+		code_lengths[DEFLATE_CODE_LENGTH_ORDER[index]] = u8(bits_value)
+	}
+	if !deflate_huffman_build_decode(code_length_table, code_lengths[:]) do return .Invalid_Data
+
+	combined_lengths: [320]u8
+	total_symbols := literal_count + distance_count
+	symbol_index := 0
+	for symbol_index < total_symbols {
+		symbol, symbol_ok := deflate_huffman_decode(reader, code_length_table)
+		if !symbol_ok do return .Invalid_Data
+		if symbol < 16 {
+			combined_lengths[symbol_index] = u8(symbol)
+			symbol_index += 1
+		} else if symbol == 16 {
+			if symbol_index == 0 do return .Invalid_Data
+			extra, extra_ok := deflate_bit_reader_read_bits(reader, 2)
+			if !extra_ok do return .Truncated_Input
+			repeat := 3 + int(extra)
+			if symbol_index + repeat > total_symbols do return .Invalid_Data
+			previous_length := combined_lengths[symbol_index - 1]
+			for _ in 0 ..< repeat {
+				combined_lengths[symbol_index] = previous_length
+				symbol_index += 1
+			}
+		} else if symbol == 17 {
+			extra, extra_ok := deflate_bit_reader_read_bits(reader, 3)
+			if !extra_ok do return .Truncated_Input
+			repeat := 3 + int(extra)
+			if symbol_index + repeat > total_symbols do return .Invalid_Data
+			for _ in 0 ..< repeat {
+				combined_lengths[symbol_index] = 0
+				symbol_index += 1
+			}
+		} else if symbol == 18 {
+			extra, extra_ok := deflate_bit_reader_read_bits(reader, 7)
+			if !extra_ok do return .Truncated_Input
+			repeat := 11 + int(extra)
+			if symbol_index + repeat > total_symbols do return .Invalid_Data
+			for _ in 0 ..< repeat {
+				combined_lengths[symbol_index] = 0
+				symbol_index += 1
+			}
+		} else {
+			return .Invalid_Data
+		}
+	}
+
+	// End-of-block symbol 256 must have a non-zero code length.
+	if combined_lengths[256] == 0 do return .Invalid_Data
+	if !deflate_huffman_build_decode(literal_table, combined_lengths[:literal_count]) do return .Invalid_Data
+	if !deflate_huffman_build_decode(distance_table, combined_lengths[literal_count:total_symbols]) do return .Invalid_Data
+	return .None
+}
+
+@(private)
+deflate_decode_symbol_lengths :: proc "contextless" (
+	reader:         ^Deflate_Bit_Reader,
+	symbol:         u16,
+	distance_table: ^Deflate_Huffman_Table,
+	history_length: int,
+) -> (match_length: int, distance: int, error: compress.Error) {
+	if symbol > 285 do return 0, 0, .Invalid_Data
+	length_slot := int(symbol - 257)
+	match_len := int(DEFLATE_LENGTH_BASE[length_slot])
+	extra_length_bits := u32(DEFLATE_LENGTH_EXTRA[length_slot])
+	if extra_length_bits > 0 {
+		extra_value, extra_ok := deflate_bit_reader_read_bits(reader, extra_length_bits)
+		if !extra_ok do return 0, 0, .Truncated_Input
+		match_len += int(extra_value)
+	}
+
+	distance_symbol, distance_ok := deflate_huffman_decode(reader, distance_table)
+	if !distance_ok || distance_symbol > 29 do return 0, 0, .Invalid_Data
+	dist := int(DEFLATE_DISTANCE_BASE[distance_symbol])
+	extra_distance_bits := u32(DEFLATE_DISTANCE_EXTRA[distance_symbol])
+	if extra_distance_bits > 0 {
+		extra_value, extra_ok := deflate_bit_reader_read_bits(reader, extra_distance_bits)
+		if !extra_ok do return 0, 0, .Truncated_Input
+		dist += int(extra_value)
+	}
+
+	if dist <= 0 || dist > history_length || dist > DEFLATE_WINDOW_SIZE {
+		return 0, 0, .Invalid_Data
+	}
+	return match_len, dist, .None
+}
+
+@(private)
+deflate_copy_match_fast :: proc "contextless" (dst_ptr: [^]u8, dst_cap: int, dst_pos: int, distance: int, match_length: int) {
+	match_pos := dst_pos - distance
+	if distance >= 8 {
+		if dst_pos + match_length + 8 <= dst_cap {
+			intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos]), intrinsics.unaligned_load((^u64)(&dst_ptr[match_pos])))
+			if match_length > 8 {
+				copied := 8
+				for copied < match_length {
+					intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + copied]), intrinsics.unaligned_load((^u64)(&dst_ptr[match_pos + copied])))
+					copied += 8
+				}
+			}
+		} else {
+			copied := 0
+			for copied + 8 <= match_length {
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + copied]), intrinsics.unaligned_load((^u64)(&dst_ptr[match_pos + copied])))
+				copied += 8
+			}
+			for copied < match_length {
+				dst_ptr[dst_pos + copied] = dst_ptr[match_pos + copied]
+				copied += 1
+			}
+		}
+	} else if distance == 1 && dst_pos + match_length + 8 <= dst_cap {
+		pattern := u64(dst_ptr[match_pos]) * u64(0x0101_0101_0101_0101)
+		copied := 0
+		for copied < match_length {
+			intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + copied]), pattern)
+			copied += 8
+		}
+	} else if distance == 2 && dst_pos + match_length + 8 <= dst_cap {
+		pattern := u64(intrinsics.unaligned_load((^u16)(&dst_ptr[match_pos]))) * u64(0x0001_0001_0001_0001)
+		copied := 0
+		for copied < match_length {
+			intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + copied]), pattern)
+			copied += 8
+		}
+	} else if distance == 4 && dst_pos + match_length + 8 <= dst_cap {
+		half := u64(intrinsics.unaligned_load((^u32)(&dst_ptr[match_pos])))
+		pattern := half | (half << 32)
+		copied := 0
+		for copied < match_length {
+			intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + copied]), pattern)
+			copied += 8
+		}
+	} else {
+		for index in 0 ..< match_length {
+			dst_ptr[dst_pos + index] = dst_ptr[match_pos + index]
+		}
+	}
+}
+
+@(private)
+deflate_decode_huffman_block :: proc "contextless" (
+	reader:         ^Deflate_Bit_Reader,
+	destination:    []u8,
+	output_cursor:  ^int,
+	literal_table:  ^Deflate_Huffman_Table,
+	distance_table: ^Deflate_Huffman_Table,
+) -> compress.Error {
+	src_ptr := raw_data(reader.source)
+	src_len := len(reader.source)
+	src_pos := reader.position
+	bit_buf := reader.bit_buffer
+	bit_cnt := reader.bit_count
+
+	dst_ptr := raw_data(destination)
+	dst_cap := len(destination)
+	dst_pos := output_cursor^
+
+	lit_fast := ([^]u16)(rawptr(&literal_table.fast[0]))
+	dist_fast := ([^]u16)(rawptr(&distance_table.fast[0]))
+
+	// Fast inner loop away from input/output buffer ends: no per-byte output bounds checks
+	// and guaranteed >= 32 bits in bit_buf after refill.
+	for src_pos + 8 <= src_len && dst_pos + 266 <= dst_cap {
+		if bit_cnt < 20 {
+			bit_buf |= u64(intrinsics.unaligned_load((^u32)(&src_ptr[src_pos]))) << bit_cnt
+			src_pos += 4
+			bit_cnt += 32
+		}
+
+		symbol: u16
+		entry := lit_fast[bit_buf & DEFLATE_FAST_MASK]
+		if entry != 0 {
+			bits := u32(entry >> 9)
+			symbol = entry & 0x1FF
+			bit_buf >>= bits
+			bit_cnt -= bits
+		} else {
+			reader.position = src_pos
+			reader.bit_buffer = bit_buf
+			reader.bit_count = bit_cnt
+			sym, sym_ok := deflate_huffman_decode_slow(reader, literal_table)
+			if !sym_ok {
+				output_cursor^ = dst_pos
+				return .Invalid_Data
+			}
+			symbol = sym
+			src_pos = reader.position
+			bit_buf = reader.bit_buffer
+			bit_cnt = reader.bit_count
+		}
+
+		if symbol < 256 {
+			dst_ptr[dst_pos] = u8(symbol)
+			dst_pos += 1
+			// Decode a second literal immediately if enough bits are buffered.
+			if bit_cnt >= DEFLATE_FAST_BITS {
+				entry2 := lit_fast[bit_buf & DEFLATE_FAST_MASK]
+				if entry2 != 0 {
+					sym2 := entry2 & 0x1FF
+					if sym2 < 256 {
+						bits2 := u32(entry2 >> 9)
+						bit_buf >>= bits2
+						bit_cnt -= bits2
+						dst_ptr[dst_pos] = u8(sym2)
+						dst_pos += 1
+					}
+				}
+			}
+			continue
+		}
+		if symbol == 256 {
+			reader.position = src_pos
+			reader.bit_buffer = bit_buf
+			reader.bit_count = bit_cnt
+			output_cursor^ = dst_pos
+			return .None
+		}
+
+		if symbol > 285 {
+			reader.position = src_pos
+			reader.bit_buffer = bit_buf
+			reader.bit_count = bit_cnt
+			output_cursor^ = dst_pos
+			return .Invalid_Data
+		}
+		length_slot := int(symbol - 257)
+		match_length := int(DEFLATE_LENGTH_BASE[length_slot])
+		extra_length_bits := u32(DEFLATE_LENGTH_EXTRA[length_slot])
+		if extra_length_bits > 0 {
+			match_length += int(bit_buf & ((u64(1) << extra_length_bits) - 1))
+			bit_buf >>= extra_length_bits
+			bit_cnt -= extra_length_bits
+		}
+
+		if bit_cnt < 28 {
+			bit_buf |= u64(intrinsics.unaligned_load((^u32)(&src_ptr[src_pos]))) << bit_cnt
+			src_pos += 4
+			bit_cnt += 32
+		}
+
+		distance_symbol: u16
+		dist_entry := dist_fast[bit_buf & DEFLATE_FAST_MASK]
+		if dist_entry != 0 {
+			dbits := u32(dist_entry >> 9)
+			distance_symbol = dist_entry & 0x1FF
+			bit_buf >>= dbits
+			bit_cnt -= dbits
+		} else {
+			reader.position = src_pos
+			reader.bit_buffer = bit_buf
+			reader.bit_count = bit_cnt
+			dsym, dok := deflate_huffman_decode_slow(reader, distance_table)
+			if !dok {
+				output_cursor^ = dst_pos
+				return .Invalid_Data
+			}
+			distance_symbol = dsym
+			src_pos = reader.position
+			bit_buf = reader.bit_buffer
+			bit_cnt = reader.bit_count
+		}
+
+		if distance_symbol > 29 {
+			reader.position = src_pos
+			reader.bit_buffer = bit_buf
+			reader.bit_count = bit_cnt
+			output_cursor^ = dst_pos
+			return .Invalid_Data
+		}
+		distance := int(DEFLATE_DISTANCE_BASE[distance_symbol])
+		extra_distance_bits := u32(DEFLATE_DISTANCE_EXTRA[distance_symbol])
+		if extra_distance_bits > 0 {
+			distance += int(bit_buf & ((u64(1) << extra_distance_bits) - 1))
+			bit_buf >>= extra_distance_bits
+			bit_cnt -= extra_distance_bits
+		}
+
+		if distance <= 0 || distance > dst_pos || distance > DEFLATE_WINDOW_SIZE {
+			reader.position = src_pos
+			reader.bit_buffer = bit_buf
+			reader.bit_count = bit_cnt
+			output_cursor^ = dst_pos
+			return .Invalid_Data
+		}
+
+		match_pos := dst_pos - distance
+		if distance >= 8 {
+			intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos]), intrinsics.unaligned_load((^u64)(&dst_ptr[match_pos])))
+			if match_length > 8 {
+				copied := 8
+				for copied < match_length {
+					intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + copied]), intrinsics.unaligned_load((^u64)(&dst_ptr[match_pos + copied])))
+					copied += 8
+				}
+			}
+		} else if distance == 1 {
+			pattern := u64(dst_ptr[match_pos]) * u64(0x0101_0101_0101_0101)
+			copied := 0
+			for copied < match_length {
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + copied]), pattern)
+				copied += 8
+			}
+		} else {
+			deflate_copy_match_fast(dst_ptr, dst_cap, dst_pos, distance, match_length)
+		}
+		dst_pos += match_length
+	}
+
+	// Safe tail loop for the final bytes near input or output buffer boundaries.
+	for {
+		if bit_cnt < 20 {
+			if src_pos + 4 <= src_len {
+				bit_buf |= u64(intrinsics.unaligned_load((^u32)(&src_ptr[src_pos]))) << bit_cnt
+				src_pos += 4
+				bit_cnt += 32
+			} else {
+				for bit_cnt <= 56 && src_pos < src_len {
+					bit_buf |= u64(src_ptr[src_pos]) << bit_cnt
+					src_pos += 1
+					bit_cnt += 8
+				}
+			}
+		}
+
+		symbol: u16
+		entry := lit_fast[bit_buf & DEFLATE_FAST_MASK]
+		if entry != 0 {
+			bits := u32(entry >> 9)
+			if bits > bit_cnt {
+				reader.position = src_pos
+				reader.bit_buffer = bit_buf
+				reader.bit_count = bit_cnt
+				output_cursor^ = dst_pos
+				return .Invalid_Data
+			}
+			symbol = entry & 0x1FF
+			bit_buf >>= bits
+			bit_cnt -= bits
+		} else {
+			reader.position = src_pos
+			reader.bit_buffer = bit_buf
+			reader.bit_count = bit_cnt
+			sym, sym_ok := deflate_huffman_decode_slow(reader, literal_table)
+			if !sym_ok {
+				output_cursor^ = dst_pos
+				return .Invalid_Data
+			}
+			symbol = sym
+			src_pos = reader.position
+			bit_buf = reader.bit_buffer
+			bit_cnt = reader.bit_count
+		}
+
+		if symbol < 256 {
+			if dst_pos >= dst_cap {
+				reader.position = src_pos
+				reader.bit_buffer = bit_buf
+				reader.bit_count = bit_cnt
+				output_cursor^ = dst_pos
+				return .Output_Too_Small
+			}
+			dst_ptr[dst_pos] = u8(symbol)
+			dst_pos += 1
+		} else if symbol == 256 {
+			reader.position = src_pos
+			reader.bit_buffer = bit_buf
+			reader.bit_count = bit_cnt
+			output_cursor^ = dst_pos
+			return .None
+		} else {
+			if symbol > 285 {
+				reader.position = src_pos
+				reader.bit_buffer = bit_buf
+				reader.bit_count = bit_cnt
+				output_cursor^ = dst_pos
+				return .Invalid_Data
+			}
+			length_slot := int(symbol - 257)
+			match_length := int(DEFLATE_LENGTH_BASE[length_slot])
+			extra_length_bits := u32(DEFLATE_LENGTH_EXTRA[length_slot])
+			if extra_length_bits > 0 {
+				if bit_cnt < extra_length_bits {
+					reader.position = src_pos
+					reader.bit_buffer = bit_buf
+					reader.bit_count = bit_cnt
+					output_cursor^ = dst_pos
+					return .Truncated_Input
+				}
+				match_length += int(bit_buf & ((u64(1) << extra_length_bits) - 1))
+				bit_buf >>= extra_length_bits
+				bit_cnt -= extra_length_bits
+			}
+
+			if bit_cnt < 28 {
+				if src_pos + 4 <= src_len {
+					bit_buf |= u64(intrinsics.unaligned_load((^u32)(&src_ptr[src_pos]))) << bit_cnt
+					src_pos += 4
+					bit_cnt += 32
+				} else {
+					for bit_cnt <= 56 && src_pos < src_len {
+						bit_buf |= u64(src_ptr[src_pos]) << bit_cnt
+						src_pos += 1
+						bit_cnt += 8
+					}
+				}
+			}
+
+			distance_symbol: u16
+			dist_entry := dist_fast[bit_buf & DEFLATE_FAST_MASK]
+			if dist_entry != 0 {
+				dbits := u32(dist_entry >> 9)
+				if dbits > bit_cnt {
+					reader.position = src_pos
+					reader.bit_buffer = bit_buf
+					reader.bit_count = bit_cnt
+					output_cursor^ = dst_pos
+					return .Invalid_Data
+				}
+				distance_symbol = dist_entry & 0x1FF
+				bit_buf >>= dbits
+				bit_cnt -= dbits
+			} else {
+				reader.position = src_pos
+				reader.bit_buffer = bit_buf
+				reader.bit_count = bit_cnt
+				dsym, dok := deflate_huffman_decode_slow(reader, distance_table)
+				if !dok {
+					output_cursor^ = dst_pos
+					return .Invalid_Data
+				}
+				distance_symbol = dsym
+				src_pos = reader.position
+				bit_buf = reader.bit_buffer
+				bit_cnt = reader.bit_count
+			}
+
+			if distance_symbol > 29 {
+				reader.position = src_pos
+				reader.bit_buffer = bit_buf
+				reader.bit_count = bit_cnt
+				output_cursor^ = dst_pos
+				return .Invalid_Data
+			}
+			distance := int(DEFLATE_DISTANCE_BASE[distance_symbol])
+			extra_distance_bits := u32(DEFLATE_DISTANCE_EXTRA[distance_symbol])
+			if extra_distance_bits > 0 {
+				if bit_cnt < extra_distance_bits {
+					reader.position = src_pos
+					reader.bit_buffer = bit_buf
+					reader.bit_count = bit_cnt
+					output_cursor^ = dst_pos
+					return .Truncated_Input
+				}
+				distance += int(bit_buf & ((u64(1) << extra_distance_bits) - 1))
+				bit_buf >>= extra_distance_bits
+				bit_cnt -= extra_distance_bits
+			}
+
+			if distance <= 0 || distance > dst_pos || distance > DEFLATE_WINDOW_SIZE {
+				reader.position = src_pos
+				reader.bit_buffer = bit_buf
+				reader.bit_count = bit_cnt
+				output_cursor^ = dst_pos
+				return .Invalid_Data
+			}
+			if match_length > dst_cap - dst_pos {
+				reader.position = src_pos
+				reader.bit_buffer = bit_buf
+				reader.bit_count = bit_cnt
+				output_cursor^ = dst_pos
+				return .Output_Too_Small
+			}
+
+			deflate_copy_match_fast(dst_ptr, dst_cap, dst_pos, distance, match_length)
+			dst_pos += match_length
+		}
+	}
+}
+
+@(private)
+deflate_decode_huffman_block_writer :: proc(
+	reader:              ^Deflate_Bit_Reader,
+	writer:              ^compress.Byte_Writer,
+	literal_table:       ^Deflate_Huffman_Table,
+	distance_table:      ^Deflate_Huffman_Table,
+	maximum_output_size: int,
+	location:            Source_Place,
+) -> compress.Error {
+	for {
+		symbol, symbol_ok := deflate_huffman_decode(reader, literal_table)
+		if !symbol_ok do return .Invalid_Data
+
+		if symbol < 256 {
+			if maximum_output_size > 0 && writer.length >= maximum_output_size do return .Output_Too_Small
+			if !compress.writer_push_byte(writer, u8(symbol), location) do return .Out_Of_Memory
+		} else if symbol == 256 {
+			return .None
+		} else {
+			match_length, distance, sym_err := deflate_decode_symbol_lengths(reader, symbol, distance_table, writer.length)
+			if sym_err != .None do return sym_err
+			if maximum_output_size > 0 && match_length > maximum_output_size - writer.length {
+				return .Output_Too_Small
+			}
+			if !compress.writer_reserve(writer, match_length, location) do return .Out_Of_Memory
+			deflate_copy_match_fast(writer.data, writer.capacity, writer.length, distance, match_length)
+			writer.length += match_length
+		}
+	}
+}
+
+// Decompresses a raw RFC 1951 Deflate stream from `source` into `destination`,
+// returning both decoded byte count (`written`) and input bytes consumed (`consumed`).
+decompress_stream :: proc "contextless" (
+	destination: []u8,
+	source:      []u8,
+) -> (written: int, consumed: int, error: compress.Error) {
+	reader := Deflate_Bit_Reader{source = source, position = 0}
+	output_cursor := 0
+	literal_table: Deflate_Huffman_Table
+	distance_table: Deflate_Huffman_Table
+	code_length_table: Deflate_Huffman_Table
+
+	for {
+		final_flag, final_ok := deflate_bit_reader_read_bits(&reader, 1)
+		if !final_ok do return 0, 0, .Truncated_Input
+		block_type, type_ok := deflate_bit_reader_read_bits(&reader, 2)
+		if !type_ok do return 0, 0, .Truncated_Input
+
+		switch block_type {
+		case u32(Block_Type.Stored):
+			count, hdr_err := deflate_parse_stored_header(&reader)
+			if hdr_err != .None do return 0, 0, hdr_err
+			if count > len(source) - reader.position do return 0, 0, .Truncated_Input
+			if count > len(destination) - output_cursor do return 0, 0, .Output_Too_Small
+			if count > 0 {
+				_ = memory.bytes_copy(destination[output_cursor : output_cursor + count], source[reader.position : reader.position + count])
+				reader.position += count
+				output_cursor += count
+			}
+		case u32(Block_Type.Fixed_Huffman):
+			if !deflate_build_fixed_decode_tables(&literal_table, &distance_table) do return 0, 0, .Invalid_Data
+			block_error := deflate_decode_huffman_block(&reader, destination, &output_cursor, &literal_table, &distance_table)
+			if block_error != .None do return 0, 0, block_error
+		case u32(Block_Type.Dynamic_Huffman):
+			dyn_err := deflate_parse_dynamic_tables(&reader, &literal_table, &distance_table, &code_length_table)
+			if dyn_err != .None do return 0, 0, dyn_err
+			block_error := deflate_decode_huffman_block(&reader, destination, &output_cursor, &literal_table, &distance_table)
+			if block_error != .None do return 0, 0, block_error
+		case:
+			return 0, 0, .Invalid_Data
+		}
+
+		if final_flag == 1 do break
+	}
+
+	deflate_bit_reader_align_byte(&reader)
+	return output_cursor, reader.position, .None
+}
+
+// Decompresses a raw RFC 1951 Deflate stream from `source` into `destination`.
+decompress_into :: proc "contextless" (destination: []u8, source: []u8) -> (written: int, error: compress.Error) {
+	decoded_length, _, inflate_error := decompress_stream(destination, source)
+	if inflate_error != .None do return 0, inflate_error
+	return decoded_length, .None
+}
+
+// Decompresses a raw RFC 1951 Deflate stream into newly allocated bytes using
+// `allocator`, returning both the decompressed slice and input bytes consumed.
+// When `maximum_output_size` is positive, rejects inflated outputs larger than that bound.
+decompress_stream_alloc :: proc(
+	source:              []u8,
+	maximum_output_size: int = 0,
+	allocator:           Allocator = context.allocator,
+	location := #caller_location,
+) -> (decompressed: []u8, consumed: int, error: compress.Error) {
+	if allocator.procedure == nil || maximum_output_size < 0 do return nil, 0, .Invalid_Argument
+
+	writer := compress.Byte_Writer{allocator = allocator}
+	defer compress.writer_destroy(&writer, location)
+
+	reader := Deflate_Bit_Reader{source = source, position = 0}
+	literal_table: Deflate_Huffman_Table
+	distance_table: Deflate_Huffman_Table
+	code_length_table: Deflate_Huffman_Table
+
+	for {
+		final_flag, final_ok := deflate_bit_reader_read_bits(&reader, 1)
+		if !final_ok do return nil, 0, .Truncated_Input
+		block_type, type_ok := deflate_bit_reader_read_bits(&reader, 2)
+		if !type_ok do return nil, 0, .Truncated_Input
+
+		switch block_type {
+		case u32(Block_Type.Stored):
+			count, hdr_err := deflate_parse_stored_header(&reader)
+			if hdr_err != .None do return nil, 0, hdr_err
+			if count > len(source) - reader.position do return nil, 0, .Truncated_Input
+			if maximum_output_size > 0 && count > maximum_output_size - writer.length {
+				return nil, 0, .Output_Too_Small
+			}
+			if !compress.writer_push_bytes(&writer, source[reader.position : reader.position + count], location) {
+				return nil, 0, .Out_Of_Memory
+			}
+			reader.position += count
+		case u32(Block_Type.Fixed_Huffman):
+			if !deflate_build_fixed_decode_tables(&literal_table, &distance_table) do return nil, 0, .Invalid_Data
+			block_error := deflate_decode_huffman_block_writer(&reader, &writer, &literal_table, &distance_table, maximum_output_size, location)
+			if block_error != .None do return nil, 0, block_error
+		case u32(Block_Type.Dynamic_Huffman):
+			dyn_err := deflate_parse_dynamic_tables(&reader, &literal_table, &distance_table, &code_length_table)
+			if dyn_err != .None do return nil, 0, dyn_err
+			block_error := deflate_decode_huffman_block_writer(&reader, &writer, &literal_table, &distance_table, maximum_output_size, location)
+			if block_error != .None do return nil, 0, block_error
+		case:
+			return nil, 0, .Invalid_Data
+		}
+
+		if final_flag == 1 do break
+	}
+
+	deflate_bit_reader_align_byte(&reader)
+	out, fin_ok := compress.writer_finish(&writer, location)
+	if !fin_ok do return nil, 0, .Out_Of_Memory
+	return out, reader.position, .None
+}
+
+// Decompresses a raw RFC 1951 Deflate stream into newly allocated bytes using `allocator`.
+// When `maximum_output_size` is positive, rejects inflated outputs larger than that bound.
+decompress :: proc(
+	source:              []u8,
+	maximum_output_size: int = 0,
+	allocator:           Allocator = context.allocator,
+	location := #caller_location,
+) -> (decompressed: []u8, error: compress.Error) {
+	out, _, err := decompress_stream_alloc(source, maximum_output_size, allocator, location)
+	return out, err
+}

@@ -1,0 +1,850 @@
+#module elf
+
+// The writers of Linux on x86-64 from an image (`binary_image.Image`): a static executable at a fixed address, whose stub
+// calls its entry and exits with its result (`executable_file`), a dynamic one (`file_dynamic`) and a relocatable
+// object (`object_file`, object.fm). `formula build` and a build program call the same writers.
+//
+// ```formula
+// #module example
+//
+// #import "std:binary/elf"
+//
+// main :: proc() -> int {
+// 	buf: [8]u8
+// 	elf.put_u64(buf[:], 0, elf.IMAGE)
+// 	assert(elf.get_u64(buf[:], 0) == elf.IMAGE)
+// 	return 0
+// }
+// ```
+
+#import "base:compiler"
+binary_image :: #import "std:binary/image"
+#import "std:memory"
+
+// Base virtual address of the first static ELF page containing headers and stub.
+BASE :: 0x400000
+// Virtual load address of the compiled program image.
+IMAGE :: 0x401000
+// Byte offset of the entry stub inside the first ELF page.
+STUB :: 0x800
+
+// Writes a 16-bit little-endian integer into `bytes` at byte offset `at`.
+put_u16 :: proc(bytes: []u8, at: int, value: int) {
+	bytes[at] = u8(value & 0xFF)
+	bytes[at + 1] = u8((value >> 8) & 0xFF)
+}
+
+// Writes a 32-bit little-endian integer into `bytes` at byte offset `at`.
+put_u32 :: proc(bytes: []u8, at: int, value: int) {
+	for i in 0..<4 do bytes[at + i] = u8((value >> uint(8 * i)) & 0xFF)
+}
+
+// Writes a 64-bit little-endian integer into `bytes` at byte offset `at`.
+put_u64 :: proc(bytes: []u8, at: int, value: int) {
+	for i in 0..<8 do bytes[at + i] = u8((value >> uint(8 * i)) & 0xFF)
+}
+
+// Reads a 64-bit little-endian integer from `bytes` at byte offset `at`.
+get_u64 :: proc(bytes: []u8, at: int) -> int {
+	value := 0
+	for i in 0..<8 do value |= int(bytes[at + i]) << uint(8 * i)
+	return value
+}
+
+// Writes one ELF PT_LOAD program header with rights (1 run, 2 write, 4 read).
+segment :: proc(file: []u8, index: int, rights: int, offset: int, address: int, size: int) {
+	at := 64 + 56 * index
+	put_u32(file, at, 1)
+	put_u32(file, at + 4, rights)
+	put_u64(file, at + 8, offset)
+	put_u64(file, at + 16, address)
+	put_u64(file, at + 24, address)
+	put_u64(file, at + 32, size)
+	put_u64(file, at + 40, size)
+	put_u64(file, at + 48, 0x1000)
+}
+
+// Section index of the stub section emitted by symbol table generation.
+SECTION_STUB :: 1
+// Section index of the text section emitted by symbol table generation.
+SECTION_TEXT :: 2
+
+// One function symbol emitted into the non-loaded ELF64 `.symtab` section.
+Symbol :: struct {
+	name:    string,
+	address: int,
+	size:    int,
+	section: int,
+}
+
+// Rounds `value` up to the next multiple of 8.
+align8 :: proc(value: int) -> int {
+	return (value + 7) & ~int(7)
+}
+
+// Writes one ELF64 section header (Elf64_Shdr, 64 bytes) at byte offset `at`.
+section_header :: proc(file: []u8, at: int, name: int, kind: int, flags: int, address: int, offset: int, size: int, link: int, info: int, align: int, entsize: int) {
+	put_u32(file, at + 0, name)
+	put_u32(file, at + 4, kind)
+	put_u64(file, at + 8, flags)
+	put_u64(file, at + 16, address)
+	put_u64(file, at + 24, offset)
+	put_u64(file, at + 32, size)
+	put_u32(file, at + 40, link)
+	put_u32(file, at + 44, info)
+	put_u64(file, at + 48, align)
+	put_u64(file, at + 56, entsize)
+}
+
+// Section name string table (`.shstrtab`): offsets 0, 1, 7, 13, 21, 29.
+SHSTRTAB :: [?]u8{
+	0,
+	'.', 's', 't', 'u', 'b', 0,
+	'.', 't', 'e', 'x', 't', 0,
+	'.', 's', 't', 'r', 't', 'a', 'b', 0,
+	'.', 's', 'y', 'm', 't', 'a', 'b', 0,
+	'.', 's', 'h', 's', 't', 'r', 't', 'a', 'b', 0,
+}
+
+// Returns the total ELF file size after appending `.strtab`, `.symtab`,
+// `.shstrtab`, and 6 section headers after `prefix_size`.
+symbol_table_total_size :: proc(prefix_size: int, symbols: []Symbol) -> int {
+	strtab_size := 1
+	for symbol in symbols {
+		strtab_size += len(symbol.name) + 1
+	}
+	symtab_offset := align8(prefix_size + strtab_size)
+	symtab_size := (1 + len(symbols)) * 24
+	shstrtab_offset := symtab_offset + symtab_size
+	section_headers_offset := align8(shstrtab_offset + len(SHSTRTAB))
+	return section_headers_offset + 6 * 64
+}
+
+// Appends non-loaded ELF64 `.strtab`, `.symtab`, `.shstrtab`, and section
+// headers after `prefix_size` and patches the ELF64 header section fields.
+symbol_table_write :: proc(file: []u8, prefix_size: int, stub_address: int, stub_offset: int, stub_size: int, text_address: int, text_offset: int, text_size: int, symbols: []Symbol) {
+	strtab_offset := prefix_size
+	strtab_size := 1
+	for symbol in symbols {
+		strtab_size += len(symbol.name) + 1
+	}
+	symtab_offset := align8(strtab_offset + strtab_size)
+	symtab_size := (1 + len(symbols)) * 24
+	shstrtab_offset := symtab_offset + symtab_size
+	shstrtab := SHSTRTAB
+	section_headers_offset := align8(shstrtab_offset + len(shstrtab))
+
+	// Write `.strtab` and `.symtab` entries in lockstep (entry 0 is STN_UNDEF).
+	string_cursor := 1
+	for index in 0 ..< len(symbols) {
+		symbol := symbols[index]
+		name_offset := string_cursor
+		for byte_index in 0 ..< len(symbol.name) {
+			file[strtab_offset + string_cursor] = symbol.name[byte_index]
+			string_cursor += 1
+		}
+		file[strtab_offset + string_cursor] = 0
+		string_cursor += 1
+
+		entry := symtab_offset + (1 + index) * 24
+		put_u32(file, entry + 0, name_offset)
+		file[entry + 4] = 0x12 // STB_GLOBAL | STT_FUNC
+		file[entry + 5] = 0
+		put_u16(file, entry + 6, symbol.section)
+		put_u64(file, entry + 8, symbol.address)
+		put_u64(file, entry + 16, symbol.size)
+	}
+
+	// Write `.shstrtab`.
+	for index in 0 ..< len(shstrtab) {
+		file[shstrtab_offset + index] = shstrtab[index]
+	}
+
+	// Write the 6 section headers: NULL, .stub, .text, .strtab, .symtab, .shstrtab.
+	section_header(file, section_headers_offset + 0 * 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	section_header(file, section_headers_offset + 1 * 64, 1, 1, 6, stub_address, stub_offset, stub_size, 0, 0, 16, 0)
+	section_header(file, section_headers_offset + 2 * 64, 7, 1, 6, text_address, text_offset, text_size, 0, 0, 16, 0)
+	section_header(file, section_headers_offset + 3 * 64, 13, 3, 0, 0, strtab_offset, strtab_size, 0, 0, 1, 0)
+	section_header(file, section_headers_offset + 4 * 64, 21, 2, 0, 0, symtab_offset, symtab_size, 3, 1, 8, 24)
+	section_header(file, section_headers_offset + 5 * 64, 29, 3, 0, 0, shstrtab_offset, len(shstrtab), 0, 0, 1, 0)
+
+	// Patch ELF64 header: e_shoff, e_shentsize, e_shnum, e_shstrndx.
+	put_u64(file, 40, section_headers_offset)
+	put_u16(file, 58, 64)
+	put_u16(file, 60, 6)
+	put_u16(file, 62, 5)
+}
+
+// Appends each procedure of an image with code and a name into `output` starting at `start_index`, at its place
+// past `text_address`, returning the new symbol count.
+procedure_symbols :: proc(procedures: []binary_image.Procedure, text_address: int, output: []Symbol, start_index: int) -> int {
+	count := start_index
+	for procedure in procedures {
+		if procedure.size > 0 && len(procedure.name) > 0 && count < len(output) {
+			output[count] = Symbol{
+				name = procedure.name,
+				address = text_address + procedure.place,
+				size = procedure.size,
+				section = SECTION_TEXT,
+			}
+			count += 1
+		}
+	}
+	return count
+}
+
+
+
+// Emits a static Linux x86-64 ELF executable for `workspace` calling `entry` into output `name`.
+// Returns false if `entry` does not exist in `workspace` or writing the output fails.
+write :: proc(workspace: compiler.Workspace, entry: string, name: string) -> bool {
+	program, program_ok := binary_image.from_workspace(workspace)
+	if !program_ok do return false
+	file := executable_file(program, compiler.procedure_place(workspace, entry), binary_image.compiler_bytes_allocator())
+	return len(file) > 0 && compiler.output_write(name, file, true)
+}
+
+// The static Linux x86-64 ELF executable of `program`, whose stub calls the procedure at `entry` and exits with its
+// result, in memory of `allocator`: `formula build` writes each Linux executable with it, and `write` each one of a
+// build program. When the image has `initialize_arguments`, the stub first gives the arguments of the process to the
+// procedure of `std:os` that fills `os.args`. Nil when there is no entry.
+executable_file :: proc(program: binary_image.Image, entry: int, allocator: Allocator, location := #caller_location) -> []u8 {
+	main := entry
+	if main < 0 do return nil
+	image := program.bytes
+	rebases := program.rebases
+	rodata := program.rodata_start
+	data := program.data_start
+	context_place := program.context_place
+
+	stub_plain := [?]u8{
+		0x31, 0xED,                   // 00 xor ebp, ebp
+		0x48, 0x8B, 0x3C, 0x24,       // 02 mov rdi, [rsp]     (argc)
+		0x48, 0x8D, 0x74, 0x24, 0x08, // 06 lea rsi, [rsp + 8] (argv)
+		0x48, 0x83, 0xE4, 0xF0,       // 0b and rsp, -16
+		0x49, 0xBF, 0, 0, 0, 0, 0, 0, 0, 0, // 0f mov r15, the default context
+		0xE8, 0, 0, 0, 0,             // 19 call the entry
+		0x89, 0xC7,                   // 1e mov edi, eax
+		0xB8, 0xE7, 0, 0, 0,          // 20 mov eax, 231 (exit_group)
+		0x0F, 0x05,                   // 25 syscall
+	}
+	// When `main` reads `os.args`, the stub gives argc and argv to `os.hosted_initialize_args` first, as the start of an
+	// object does, and keeps them for the entry; the two pushes keep the stack on 16 bytes.
+	stub_arguments := [?]u8{
+		0x31, 0xED,                   // 00 xor ebp, ebp
+		0x48, 0x8B, 0x3C, 0x24,       // 02 mov rdi, [rsp]     (argc)
+		0x48, 0x8D, 0x74, 0x24, 0x08, // 06 lea rsi, [rsp + 8] (argv)
+		0x48, 0x83, 0xE4, 0xF0,       // 0b and rsp, -16
+		0x49, 0xBF, 0, 0, 0, 0, 0, 0, 0, 0, // 0f mov r15, the default context
+		0x57,                         // 19 push rdi
+		0x56,                         // 1a push rsi
+		0xE8, 0, 0, 0, 0,             // 1b call os.hosted_initialize_args
+		0x5E,                         // 20 pop rsi
+		0x5F,                         // 21 pop rdi
+		0xE8, 0, 0, 0, 0,             // 22 call the entry
+		0x89, 0xC7,                   // 27 mov edi, eax
+		0xB8, 0xE7, 0, 0, 0,          // 29 mov eax, 231 (exit_group)
+		0x0F, 0x05,                   // 2e syscall
+	}
+	arguments := program.initialize_arguments >= 0
+	body := stub_arguments[:] if arguments else stub_plain[:]
+	entry_field := 0x23 if arguments else 0x1A
+	// The block of the thread-local variables of the main thread, below its thread pointer (src/md/features/
+	// thread_local.md): an anonymous `mmap` of the block and of 64 bytes, the thread pointer at the address plus the size
+	// of the block, `[tp] = tp`, then `arch_prctl(ARCH_SET_FS, tp)`; and the size of the block into
+	// `threads.thread_local_block_size`, which a new thread of `std:threads` reads.
+	tls_start := [?]u8{
+		0xB8, 0x09, 0, 0, 0,                      // 00 mov eax, 9 (mmap)
+		0x31, 0xFF,                               // 05 xor edi, edi
+		0xBE, 0, 0, 0, 0,                         // 07 mov esi, the bytes of the mapping
+		0xBA, 0x03, 0, 0, 0,                      // 0c mov edx, 3 (PROT_READ | PROT_WRITE)
+		0x41, 0xBA, 0x22, 0, 0, 0,                // 11 mov r10d, 0x22 (MAP_PRIVATE | MAP_ANONYMOUS)
+		0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, // 17 mov r8, -1
+		0x45, 0x31, 0xC9,                         // 1e xor r9d, r9d
+		0x0F, 0x05,                               // 21 syscall
+		0x48, 0x8D, 0xB0, 0, 0, 0, 0,             // 23 lea rsi, [rax + the size of the block]
+		0x48, 0x89, 0x36,                         // 2a mov [rsi], rsi
+		0xBF, 0x02, 0x10, 0, 0,                   // 2d mov edi, 0x1002 (ARCH_SET_FS)
+		0xB8, 0x9E, 0, 0, 0,                      // 32 mov eax, 158 (arch_prctl)
+		0x0F, 0x05,                               // 37 syscall
+	}
+	tls_size_store := [?]u8{
+		0x48, 0xC7, 0x05, 0, 0, 0, 0, 0, 0, 0, 0, // 00 mov qword ptr [rip + the size global], the size of the block
+	}
+	block := (program.thread_local_size + 63) &~ 63
+	prefix := 0
+	if block > 0 {
+		prefix = len(tls_start)
+		if program.thread_local_size_place >= 0 do prefix += len(tls_size_store)
+	}
+	stub_size := prefix + len(body)
+
+	maximum_symbols := 1 + len(program.procedures)
+	symbols, symbols_error := memory.make_slice(Symbol, maximum_symbols, allocator, location)
+	if symbols_error != .None do return nil
+	symbols[0] = Symbol{name = "_start", address = BASE + STUB, size = stub_size, section = SECTION_STUB}
+	symbol_count := procedure_symbols(program.procedures, IMAGE, symbols, 1)
+
+	data_memory_size := len(image) - data
+	data_file_size := binary_image.data_initialized_size(image, data, rebases)
+	image_file_size := data + data_file_size
+	prefix_size := 0x1000 + image_file_size
+	total_size := symbol_table_total_size(prefix_size, symbols[:symbol_count])
+	file, file_error := memory.make_slice(u8, total_size, allocator, location)
+	if file_error != .None do return nil
+
+	// The image at its address: each rebase adds the address of the image.
+	copy(file[0x1000:prefix_size], image[:image_file_size])
+	for place in rebases {
+		at := 0x1000 + int(place)
+		put_u64(file, at, get_u64(file, at) + IMAGE)
+	}
+
+	// The header of the file.
+	file[0] = 0x7F
+	file[1] = u8('E')
+	file[2] = u8('L')
+	file[3] = u8('F')
+	file[4] = 2 // 64 bits
+	file[5] = 1 // little-endian
+	file[6] = 1 // version
+	put_u16(file, 16, 2)    // an executable
+	put_u16(file, 18, 0x3E) // x86-64
+	put_u32(file, 20, 1)
+	put_u64(file, 24, BASE + STUB)
+	put_u64(file, 32, 64)
+	put_u16(file, 52, 64)
+	put_u16(file, 54, 56)
+	put_u16(file, 56, 3)
+
+	segment(file, 0, 5, 0, BASE, 0x1000 + rodata)
+	segment(file, 1, 4, 0x1000 + rodata, IMAGE + rodata, data - rodata)
+	program_header(file, 2, PT_LOAD, 6, 0x1000 + data, IMAGE + data, data_file_size, data_memory_size, 0x1000)
+
+	// The stub: the thread-local block of the main thread, then argc/argv in rdi/rsi, aligned stack, context in r15,
+	// `os.args` when `main` reads it, call entry, then exit_group.
+	if block > 0 {
+		for index in 0 ..< len(tls_start) do file[STUB + index] = tls_start[index]
+		put_u32(file, STUB + 0x08, (block + 64 + 0xFFF) &~ 0xFFF)
+		put_u32(file, STUB + 0x26, block)
+		if program.thread_local_size_place >= 0 {
+			at := STUB + len(tls_start)
+			for index in 0 ..< len(tls_size_store) do file[at + index] = tls_size_store[index]
+			put_u32(file, at + 3, (IMAGE + program.thread_local_size_place) - (BASE + at + len(tls_size_store)))
+			put_u32(file, at + 7, block)
+		}
+	}
+	at := STUB + prefix
+	for index in 0 ..< len(body) do file[at + index] = body[index]
+	put_u64(file, at + 17, IMAGE + context_place)
+	if arguments do put_u32(file, at + 0x1C, (IMAGE + program.initialize_arguments) - (BASE + at + 0x20))
+	put_u32(file, at + entry_field, (IMAGE + main) - (BASE + at + entry_field + 4))
+	// Each thread offset of the code: the place of its variable in the block less the size of the block.
+	for reference := 0; reference + 2 < len(program.code_references); reference += 3 {
+		if program.code_references[reference + 1] != 4 do continue
+		variable := program.thread_locals[program.code_references[reference + 2]]
+		put_u32(file, 0x1000 + int(program.code_references[reference]), variable.place - block)
+	}
+
+	symbol_table_write(file, prefix_size, BASE + STUB, STUB, stub_size, IMAGE, 0x1000, rodata, symbols[:symbol_count])
+	return file
+}
+
+// One shared library and its imported procedure names for dynamic ELF linking.
+Import_Library :: struct {
+	library_name: string,   // shared object SONAME or file name, for example "libraylib.so"
+	procedures:   []string, // exported symbol names to import and patch in `.text`
+}
+
+// Internal resolved shared-library import entry during dynamic ELF emission.
+Resolved_Import :: struct {
+	procedure_name: string,
+	name_offset:    int,
+	got_address:    int,
+}
+
+// Internal resolved shared-library entry during dynamic ELF emission.
+Resolved_Library :: struct {
+	library_name: string,
+	name_offset:  int,
+}
+
+// Byte offset of `.interp` inside page 0 (leaves room for up to 9 program headers).
+INTERP_OFFSET :: 0x240
+
+// ELF64 program header type for a loadable memory segment.
+PT_LOAD    :: 1
+// ELF64 program header type for dynamic linking metadata.
+PT_DYNAMIC :: 2
+// ELF64 program header type for the dynamic linker path.
+PT_INTERP  :: 3
+// ELF64 program header type for the program header table itself.
+PT_PHDR    :: 6
+
+// ELF64 dynamic table terminator tag.
+DT_NULL     :: 0
+// ELF64 dynamic table tag naming a required shared library.
+DT_NEEDED   :: 1
+// ELF64 dynamic table tag pointing to the SysV symbol hash table.
+DT_HASH     :: 4
+// ELF64 dynamic table tag pointing to the dynamic string table.
+DT_STRTAB   :: 5
+// ELF64 dynamic table tag pointing to the dynamic symbol table.
+DT_SYMTAB   :: 6
+// ELF64 dynamic table tag pointing to the Rela relocation table.
+DT_RELA     :: 7
+// ELF64 dynamic table tag giving the total byte size of the Rela table.
+DT_RELASZ   :: 8
+// ELF64 dynamic table tag giving the byte size of one Rela entry.
+DT_RELAENT  :: 9
+// ELF64 dynamic table tag giving the byte size of the dynamic string table.
+DT_STRSZ    :: 10
+// ELF64 dynamic table tag giving the byte size of one dynamic symbol entry.
+DT_SYMENT   :: 11
+// ELF64 dynamic table tag requesting eager relocation binding.
+DT_BIND_NOW :: 24
+// ELF64 dynamic table tag specifying the runtime library search path.
+DT_RUNPATH  :: 29
+// ELF64 dynamic table tag holding linker behavior flags.
+DT_FLAGS    :: 30
+// ELF64 dynamic flag bit requesting eager symbol resolution at load time.
+DF_BIND_NOW :: 8
+
+// x86-64 relocation type filling a `.got` entry with the resolved symbol address.
+R_X86_64_GLOB_DAT :: 6
+
+// Section name string table for dynamic executables.
+DYNAMIC_SHSTRTAB :: [?]u8{
+	0,
+	'.', 'i', 'n', 't', 'e', 'r', 'p', 0,          // 1
+	'.', 's', 't', 'u', 'b', 0,                    // 9
+	'.', 't', 'e', 'x', 't', 0,                    // 15
+	'.', 'h', 'a', 's', 'h', 0,                    // 21
+	'.', 'd', 'y', 'n', 's', 'y', 'm', 0,          // 27
+	'.', 'd', 'y', 'n', 's', 't', 'r', 0,          // 35
+	'.', 'r', 'e', 'l', 'a', '.', 'd', 'y', 'n', 0,// 43
+	'.', 'd', 'y', 'n', 'a', 'm', 'i', 'c', 0,     // 53
+	'.', 'g', 'o', 't', 0,                         // 62
+	'.', 's', 't', 'r', 't', 'a', 'b', 0,          // 67
+	'.', 's', 'y', 'm', 't', 'a', 'b', 0,          // 75
+	'.', 's', 'h', 's', 't', 'r', 't', 'a', 'b', 0,// 83
+}
+
+// Rounds `value` upward to the next multiple of power-of-two `alignment`.
+align_up :: proc "contextless" (value: int, alignment: int) -> int {
+	return (value + alignment - 1) &~ (alignment - 1)
+}
+
+
+
+// Writes a NUL-terminated string into `bytes` at `at` and returns the offset after the NUL byte.
+put_cstring :: proc "contextless" (bytes: []u8, at: int, text: string) -> int {
+	if len(text) > 0 {
+		copy(bytes[at:at + len(text)], transmute([]u8)text)
+	}
+	bytes[at + len(text)] = 0
+	return at + len(text) + 1
+}
+
+// Writes one ELF64 program header (Elf64_Phdr, 56 bytes) at slot `index`.
+program_header :: proc(file: []u8, index: int, kind: int, flags: int, offset: int, address: int, file_size: int, memory_size: int, alignment: int) {
+	at := 64 + 56 * index
+	put_u32(file, at + 0, kind)
+	put_u32(file, at + 4, flags)
+	put_u64(file, at + 8, offset)
+	put_u64(file, at + 16, address)
+	put_u64(file, at + 24, address)
+	put_u64(file, at + 32, file_size)
+	put_u64(file, at + 40, memory_size)
+	put_u64(file, at + 48, alignment)
+}
+
+// Writes one ELF64 `.dynamic` entry (Elf64_Dyn, 16 bytes) at byte offset `at`.
+dynamic_entry :: proc(file: []u8, at: int, tag: int, value: int) {
+	put_u64(file, at + 0, tag)
+	put_u64(file, at + 8, value)
+}
+
+// Reports whether `name` matches any referenced foreign procedure in `workspace`.
+foreign_referenced :: proc(workspace: compiler.Workspace, foreign_total: int, name: string) -> bool {
+	for index in 0 ..< foreign_total {
+		if compiler.foreign_name(workspace, index) == name do return true
+	}
+	return false
+}
+
+// Builds a dynamic Linux x86-64 ELF executable (ET_EXEC) with `PT_PHDR`,
+// `PT_INTERP`, `PT_LOAD` segments, and `PT_DYNAMIC` linking `libraries` with
+// zero external linker. Patches each imported procedure stub in `.text` with
+// an indirect RIP-relative jump through `.got`. When a single `Import_Library`
+// has empty `procedures`, all referenced foreign procedures in `workspace` are
+// imported automatically; when `procedures` is non-empty, only symbols
+// referenced by `workspace` are emitted into `.dynsym` and `.got`. Returns
+// empty on invalid inputs or missing `entry`.
+file_dynamic :: proc(
+	workspace:   compiler.Workspace,
+	entry:       string,
+	libraries:   []Import_Library,
+	interpreter: string = "/lib64/ld-linux-x86-64.so.2",
+	rpath:       string = "$ORIGIN",
+) -> []u8 {
+	result: []u8
+	program, program_ok := binary_image.from_workspace(workspace)
+	if !program_ok do return nil
+	main := compiler.procedure_place(workspace, entry)
+	image := program.bytes
+	rebases := program.rebases
+	rodata := program.rodata_start
+	data := program.data_start
+	context_place := program.context_place
+
+	ok := main >= 0 && context_place >= 0 && rodata >= 0 && data >= rodata && len(image) >= data &&
+	      rodata % 0x1000 == 0 && data % 0x1000 == 0 && len(image) % 0x1000 == 0 &&
+	      len(interpreter) > 0 && INTERP_OFFSET + len(interpreter) + 1 <= STUB
+
+	// Resolve active referenced shared-library imports present in `workspace`.
+	foreign_total := len(program.foreign)
+	library_capacity := len(libraries) + 1
+	import_capacity := foreign_total + 1
+	for library in libraries do import_capacity += len(library.procedures)
+	libraries_bytes := compiler.bytes_new(library_capacity * size_of(Resolved_Library))
+	imports_bytes := compiler.bytes_new(import_capacity * size_of(Resolved_Import))
+	resolved_libraries := ([^]Resolved_Library)(raw_data(libraries_bytes))[:library_capacity]
+	resolved_imports := ([^]Resolved_Import)(raw_data(imports_bytes))[:import_capacity]
+	library_count := 0
+	import_count := 0
+
+	for library in libraries {
+		if len(library.library_name) == 0 do ok = false
+		first := import_count
+		if len(library.procedures) == 0 && len(libraries) == 1 {
+			for foreign_index in 0 ..< foreign_total {
+				procedure_name := program.foreign[foreign_index].name
+				if len(procedure_name) == 0 do continue
+				declaration := program.foreign[foreign_index].place
+				if declaration < 0 || declaration + 6 > rodata do ok = false
+				duplicate := false
+				for existing in 0 ..< import_count {
+					if resolved_imports[existing].procedure_name == procedure_name do duplicate = true
+				}
+				if duplicate do continue
+				resolved_imports[import_count] = Resolved_Import{
+					procedure_name = procedure_name,
+				}
+				import_count += 1
+			}
+		} else {
+			for procedure_name in library.procedures {
+				if len(procedure_name) == 0 || !foreign_referenced(workspace, foreign_total, procedure_name) do continue
+				duplicate := false
+				for existing in 0 ..< import_count {
+					if resolved_imports[existing].procedure_name == procedure_name do duplicate = true
+				}
+				if duplicate do continue
+				resolved_imports[import_count] = Resolved_Import{
+					procedure_name = procedure_name,
+				}
+				import_count += 1
+			}
+		}
+		if import_count > first {
+			resolved_libraries[library_count] = Resolved_Library{
+				library_name = library.library_name,
+			}
+			library_count += 1
+		}
+	}
+
+	stub := [?]u8{
+		0x31, 0xED,                         // 00 xor ebp, ebp
+		0x48, 0x8B, 0x3C, 0x24,             // 02 mov rdi, [rsp]     (argc)
+		0x48, 0x8D, 0x74, 0x24, 0x08,       // 06 lea rsi, [rsp + 8] (argv)
+		0x48, 0x83, 0xE4, 0xF0,             // 0b and rsp, -16
+		0x49, 0xBF, 0, 0, 0, 0, 0, 0, 0, 0, // 0f mov r15, the default context
+		0xE8, 0, 0, 0, 0,                   // 19 call the entry
+		0x89, 0xC7,                         // 1e mov edi, eax
+		0xB8, 0xE7, 0, 0, 0,                // 20 mov eax, 231 (exit_group)
+		0x0F, 0x05,                         // 25 syscall
+	}
+
+	// Layout dynamic read-only and read-write segments immediately after page 0
+	// so the Formula image (with `.data` + `.bss` tail) sits last in both file
+	// and virtual address order, letting the Linux loader map `.bss` via brk.
+	dynamic_ro_offset := 0x1000
+	hash_offset := dynamic_ro_offset
+	hash_size := (4 + import_count) * 4 // nbucket(1), nchain(1+N), bucket[1], chain[1+N]
+	dynsym_offset := align_up(hash_offset + hash_size, 8)
+	dynsym_size := (1 + import_count) * 24
+	dynstr_offset := dynsym_offset + dynsym_size
+	dynstr_cursor := 1
+	for library_index in 0 ..< library_count {
+		resolved_libraries[library_index].name_offset = dynstr_cursor
+		dynstr_cursor += len(resolved_libraries[library_index].library_name) + 1
+	}
+	rpath_name_offset := 0
+	if len(rpath) > 0 {
+		rpath_name_offset = dynstr_cursor
+		dynstr_cursor += len(rpath) + 1
+	}
+	for import_index in 0 ..< import_count {
+		resolved_imports[import_index].name_offset = dynstr_cursor
+		dynstr_cursor += len(resolved_imports[import_index].procedure_name) + 1
+	}
+	dynstr_size := dynstr_cursor
+	rela_offset := align_up(dynstr_offset + dynstr_size, 8)
+	rela_size := import_count * 24
+	dynamic_ro_size := (rela_offset + rela_size) - dynamic_ro_offset
+
+	// Layout dynamic read-write segment (page-aligned after dynamic RO segment):
+	// `.dynamic` followed by `.got`.
+	dynamic_rw_offset := align_up(dynamic_ro_offset + dynamic_ro_size, 0x1000)
+	dynamic_offset := dynamic_rw_offset
+	// Entries: DT_NEEDED*L + optional DT_RUNPATH + HASH/STRTAB/SYMTAB/STRSZ/SYMENT
+	//          + optional RELA/RELASZ/RELAENT + BIND_NOW + FLAGS + NULL.
+	dynamic_entry_count := library_count + (1 if len(rpath) > 0 else 0) + 5 + (3 if import_count > 0 else 0) + 3
+	dynamic_size := dynamic_entry_count * 16
+	got_offset := align_up(dynamic_offset + dynamic_size, 8)
+	got_size := import_count * 8
+	if got_size == 0 do got_size = 8
+	dynamic_rw_size := (got_offset + got_size) - dynamic_rw_offset
+
+	// Layout Formula image after `dynamic_rw`, omitting trailing `.bss` zeroes.
+	image_offset := align_up(dynamic_rw_offset + dynamic_rw_size, 0x1000)
+	image_address := BASE + image_offset
+	data_memory_size := len(image) - data
+	data_file_size := binary_image.data_initialized_size(image, data, rebases)
+	image_file_size := data + data_file_size
+
+	// Collect non-loaded `.symtab` symbols for tooling (`readelf`, `nm`, `gdb`, `perf`).
+	maximum_symbols := 1 + len(program.procedures)
+	symbol_bytes := compiler.bytes_new(maximum_symbols * size_of(Symbol))
+	symbols := ([^]Symbol)(raw_data(symbol_bytes))[:maximum_symbols]
+	symbols[0] = Symbol{name = "_start", address = BASE + STUB, size = len(stub), section = 2}
+	symbol_count := procedure_symbols(program.procedures, image_address, symbols, 1)
+	for index in 1 ..< symbol_count do symbols[index].section = 3
+
+	prefix_size := image_offset + image_file_size
+	strtab_offset := prefix_size
+	strtab_size := 1
+	for index in 0 ..< symbol_count do strtab_size += len(symbols[index].name) + 1
+	symtab_offset := align8(strtab_offset + strtab_size)
+	symtab_size := (1 + symbol_count) * 24
+	shstrtab_offset := symtab_offset + symtab_size
+	shstrtab := DYNAMIC_SHSTRTAB
+	section_headers_offset := align8(shstrtab_offset + len(shstrtab))
+	total_size := section_headers_offset + 13 * 64
+
+	if ok {
+		result = compiler.bytes_new(total_size)
+
+		// Copy Formula image prefix at `image_offset` and apply fixed-address rebases.
+		copy(result[image_offset:prefix_size], image[:image_file_size])
+		for place in rebases {
+			at := image_offset + int(place)
+			put_u64(result, at, get_u64(result, at) + image_address)
+		}
+
+		// Write `.interp` string inside page 0.
+		_ = put_cstring(result, INTERP_OFFSET, interpreter)
+
+		// Write `.stub` (`_start`): argc/argv, 16-byte stack alignment, default context in r15,
+		// call `entry`, then exit_group.
+		for index in 0 ..< len(stub) do result[STUB + index] = stub[index]
+		put_u64(result, STUB + 17, image_address + context_place)
+		put_u32(result, STUB + 26, (image_address + main) - (BASE + STUB + 30))
+
+		// Write `.hash`: nbucket = 1, nchain = 1 + import_count (all symbols are SHN_UNDEF).
+		put_u32(result, hash_offset + 0, 1)
+		put_u32(result, hash_offset + 4, 1 + import_count)
+
+		// Write `.dynstr`: libraries, optional rpath, imported procedure names.
+		for library_index in 0 ..< library_count {
+			_ = put_cstring(result, dynstr_offset + resolved_libraries[library_index].name_offset, resolved_libraries[library_index].library_name)
+		}
+		if len(rpath) > 0 {
+			_ = put_cstring(result, dynstr_offset + rpath_name_offset, rpath)
+		}
+		for import_index in 0 ..< import_count {
+			_ = put_cstring(result, dynstr_offset + resolved_imports[import_index].name_offset, resolved_imports[import_index].procedure_name)
+		}
+
+		// Write `.dynsym` and `.rela.dyn` (`R_X86_64_GLOB_DAT`), then patch every
+		// matching referenced foreign stub in `.text`.
+		for import_index in 0 ..< import_count {
+			symbol_entry := dynsym_offset + (1 + import_index) * 24
+			put_u32(result, symbol_entry + 0, resolved_imports[import_index].name_offset)
+			result[symbol_entry + 4] = 0x12 // STB_GLOBAL | STT_FUNC
+			result[symbol_entry + 5] = 0
+			put_u16(result, symbol_entry + 6, 0) // SHN_UNDEF
+			put_u64(result, symbol_entry + 8, 0)
+			put_u64(result, symbol_entry + 16, 0)
+
+			got_address := BASE + got_offset + import_index * 8
+			resolved_imports[import_index].got_address = got_address
+
+			rela_entry := rela_offset + import_index * 24
+			put_u64(result, rela_entry + 0, got_address)
+			put_u64(result, rela_entry + 8, ((1 + import_index) << 32) | R_X86_64_GLOB_DAT)
+			put_u64(result, rela_entry + 16, 0)
+		}
+		for foreign_index in 0 ..< foreign_total {
+			foreign_name := program.foreign[foreign_index].name
+			matched := -1
+			for import_index in 0 ..< import_count {
+				if resolved_imports[import_index].procedure_name == foreign_name {
+					matched = import_index
+					break
+				}
+			}
+			if matched < 0 do continue
+			declaration := program.foreign[foreign_index].place
+			if declaration < 0 || declaration + 6 > rodata {
+				ok = false
+				break
+			}
+			jump_at := image_offset + declaration
+			result[jump_at + 0] = 0xFF
+			result[jump_at + 1] = 0x25
+			put_u32(result, jump_at + 2, resolved_imports[matched].got_address - (image_address + declaration + 6))
+		}
+
+		// Write `.dynamic`.
+		dyn_cursor := dynamic_offset
+		for library_index in 0 ..< library_count {
+			dynamic_entry(result, dyn_cursor, DT_NEEDED, resolved_libraries[library_index].name_offset)
+			dyn_cursor += 16
+		}
+		if len(rpath) > 0 {
+			dynamic_entry(result, dyn_cursor, DT_RUNPATH, rpath_name_offset)
+			dyn_cursor += 16
+		}
+		dynamic_entry(result, dyn_cursor, DT_HASH, BASE + hash_offset)
+		dyn_cursor += 16
+		dynamic_entry(result, dyn_cursor, DT_STRTAB, BASE + dynstr_offset)
+		dyn_cursor += 16
+		dynamic_entry(result, dyn_cursor, DT_SYMTAB, BASE + dynsym_offset)
+		dyn_cursor += 16
+		dynamic_entry(result, dyn_cursor, DT_STRSZ, dynstr_size)
+		dyn_cursor += 16
+		dynamic_entry(result, dyn_cursor, DT_SYMENT, 24)
+		dyn_cursor += 16
+		if import_count > 0 {
+			dynamic_entry(result, dyn_cursor, DT_RELA, BASE + rela_offset)
+			dyn_cursor += 16
+			dynamic_entry(result, dyn_cursor, DT_RELASZ, rela_size)
+			dyn_cursor += 16
+			dynamic_entry(result, dyn_cursor, DT_RELAENT, 24)
+			dyn_cursor += 16
+		}
+		dynamic_entry(result, dyn_cursor, DT_BIND_NOW, 0)
+		dyn_cursor += 16
+		dynamic_entry(result, dyn_cursor, DT_FLAGS, DF_BIND_NOW)
+		dyn_cursor += 16
+		dynamic_entry(result, dyn_cursor, DT_NULL, 0)
+
+		// Write program headers in strictly ascending virtual address order,
+		// with `.data` + `.bss` as the final PT_LOAD segment.
+		phdr_count := 6
+		if rodata > 0 do phdr_count += 1
+		if data > rodata do phdr_count += 1
+		if data_memory_size > 0 do phdr_count += 1
+		phdr_index := 0
+		program_header(result, phdr_index, PT_PHDR, 4, 64, BASE + 64, phdr_count * 56, phdr_count * 56, 8)
+		phdr_index += 1
+		program_header(result, phdr_index, PT_INTERP, 4, INTERP_OFFSET, BASE + INTERP_OFFSET, len(interpreter) + 1, len(interpreter) + 1, 1)
+		phdr_index += 1
+		program_header(result, phdr_index, PT_LOAD, 5, 0, BASE, 0x1000, 0x1000, 0x1000)
+		phdr_index += 1
+		program_header(result, phdr_index, PT_LOAD, 4, dynamic_ro_offset, BASE + dynamic_ro_offset, dynamic_ro_size, dynamic_ro_size, 0x1000)
+		phdr_index += 1
+		program_header(result, phdr_index, PT_LOAD, 6, dynamic_rw_offset, BASE + dynamic_rw_offset, dynamic_rw_size, dynamic_rw_size, 0x1000)
+		phdr_index += 1
+		if rodata > 0 {
+			program_header(result, phdr_index, PT_LOAD, 5, image_offset, image_address, rodata, rodata, 0x1000)
+			phdr_index += 1
+		}
+		if data > rodata {
+			program_header(result, phdr_index, PT_LOAD, 4, image_offset + rodata, image_address + rodata, data - rodata, data - rodata, 0x1000)
+			phdr_index += 1
+		}
+		if data_memory_size > 0 {
+			program_header(result, phdr_index, PT_LOAD, 6, image_offset + data, image_address + data, data_file_size, data_memory_size, 0x1000)
+			phdr_index += 1
+		}
+		program_header(result, phdr_index, PT_DYNAMIC, 6, dynamic_offset, BASE + dynamic_offset, dynamic_size, dynamic_size, 8)
+		phdr_index += 1
+
+		// Write ELF64 header.
+		result[0] = 0x7F
+		result[1] = u8('E')
+		result[2] = u8('L')
+		result[3] = u8('F')
+		result[4] = 2 // 64-bit
+		result[5] = 1 // little-endian
+		result[6] = 1 // ELF version
+		put_u16(result, 16, 2)    // ET_EXEC
+		put_u16(result, 18, 0x3E) // EM_X86_64
+		put_u32(result, 20, 1)
+		put_u64(result, 24, BASE + STUB)
+		put_u64(result, 32, 64)
+		put_u64(result, 40, section_headers_offset)
+		put_u16(result, 52, 64)
+		put_u16(result, 54, 56)
+		put_u16(result, 56, phdr_index)
+		put_u16(result, 58, 64)
+		put_u16(result, 60, 13)
+		put_u16(result, 62, 12)
+
+		// Write non-loaded `.strtab`, `.symtab`, `.shstrtab`, and 13 section headers.
+		string_cursor := 1
+		for index in 0 ..< symbol_count {
+			symbol := symbols[index]
+			name_offset := string_cursor
+			for byte_index in 0 ..< len(symbol.name) {
+				result[strtab_offset + string_cursor] = symbol.name[byte_index]
+				string_cursor += 1
+			}
+			result[strtab_offset + string_cursor] = 0
+			string_cursor += 1
+
+			entry_at := symtab_offset + (1 + index) * 24
+			put_u32(result, entry_at + 0, name_offset)
+			result[entry_at + 4] = 0x12 // STB_GLOBAL | STT_FUNC
+			result[entry_at + 5] = 0
+			put_u16(result, entry_at + 6, symbol.section)
+			put_u64(result, entry_at + 8, symbol.address)
+			put_u64(result, entry_at + 16, symbol.size)
+		}
+		for index in 0 ..< len(shstrtab) do result[shstrtab_offset + index] = shstrtab[index]
+
+		section_header(result, section_headers_offset + 0 * 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+		section_header(result, section_headers_offset + 1 * 64, 1, 1, 2, BASE + INTERP_OFFSET, INTERP_OFFSET, len(interpreter) + 1, 0, 0, 1, 0)
+		section_header(result, section_headers_offset + 2 * 64, 9, 1, 6, BASE + STUB, STUB, len(stub), 0, 0, 16, 0)
+		section_header(result, section_headers_offset + 3 * 64, 15, 1, 6, image_address, image_offset, rodata, 0, 0, 16, 0)
+		section_header(result, section_headers_offset + 4 * 64, 21, 5, 2, BASE + hash_offset, hash_offset, hash_size, 5, 0, 8, 4)
+		section_header(result, section_headers_offset + 5 * 64, 27, 11, 2, BASE + dynsym_offset, dynsym_offset, dynsym_size, 6, 1, 8, 24)
+		section_header(result, section_headers_offset + 6 * 64, 35, 3, 2, BASE + dynstr_offset, dynstr_offset, dynstr_size, 0, 0, 1, 0)
+		section_header(result, section_headers_offset + 7 * 64, 43, 4, 2, BASE + rela_offset, rela_offset, rela_size, 5, 0, 8, 24)
+		section_header(result, section_headers_offset + 8 * 64, 53, 6, 3, BASE + dynamic_offset, dynamic_offset, dynamic_size, 6, 0, 8, 16)
+		section_header(result, section_headers_offset + 9 * 64, 62, 1, 3, BASE + got_offset, got_offset, got_size, 0, 0, 8, 8)
+		section_header(result, section_headers_offset + 10 * 64, 67, 3, 0, 0, strtab_offset, strtab_size, 0, 0, 1, 0)
+		section_header(result, section_headers_offset + 11 * 64, 75, 2, 0, 0, symtab_offset, symtab_size, 10, 1, 8, 24)
+		section_header(result, section_headers_offset + 12 * 64, 83, 3, 0, 0, shstrtab_offset, len(shstrtab), 0, 0, 1, 0)
+	}
+	if !ok do result = nil
+	return result
+}
+
+// Emits a dynamic Linux x86-64 ELF executable via `file_dynamic` and writes it
+// to output `name` through `compiler.output_write`.
+write_dynamic :: proc(
+	workspace:   compiler.Workspace,
+	entry:       string,
+	name:        string,
+	libraries:   []Import_Library,
+	interpreter: string = "/lib64/ld-linux-x86-64.so.2",
+	rpath:       string = "$ORIGIN",
+) -> bool {
+	bytes := file_dynamic(workspace, entry, libraries, interpreter, rpath)
+	return len(bytes) > 0 && compiler.output_write(name, bytes, true)
+}

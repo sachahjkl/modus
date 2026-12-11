@@ -1,0 +1,120 @@
+#module format
+
+// Console printing built directly over `std:sys/linux`, `std:sys/windows`, and
+// `std:sys/modus` with zero dependency on `std:os` and zero heap allocation.
+// The write of the bytes follows the target: `format_os_linux.fm`,
+// `format_os_windows.fm`, `format_os_other.fm`.
+
+#import "base:target"
+#import "std:io"
+#import "std:memory"
+
+// Keep stack footprint small on Modus/freestanding budgeted thread stacks while
+// keeping 4 KiB batching on hosted OSes.
+@(private)
+CONSOLE_SINK_CAPACITY :: 4096 if (target.OS == .Linux || target.OS == .Windows) else 512
+
+@(private)
+Console_Sink :: struct {
+	buffer:   [CONSOLE_SINK_CAPACITY]u8,
+	used:     int,
+	is_error: bool,
+}
+
+@(private)
+console_sink_flush :: proc(sink: ^Console_Sink) {
+	if sink == nil || sink.used <= 0 do return
+	write_console_bytes(sink.is_error, sink.buffer[:sink.used])
+	sink.used = 0
+}
+
+@(private)
+console_sink_write :: proc(sink: ^Console_Sink, source: []u8) -> (count: int, err: io.Error) {
+	if sink == nil do return 0, .Invalid_Argument
+	if len(source) == 0 do return 0, .None
+	if len(source) <= len(sink.buffer) - sink.used {
+		_ = memory.bytes_copy(sink.buffer[sink.used : sink.used + len(source)], source)
+		sink.used += len(source)
+		return len(source), .None
+	}
+	console_sink_flush(sink)
+	if len(source) >= len(sink.buffer) {
+		write_console_bytes(sink.is_error, source)
+		return len(source), .None
+	}
+	_ = memory.bytes_copy(sink.buffer[:len(source)], source)
+	sink.used = len(source)
+	return len(source), .None
+}
+
+@(private)
+console_sink_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        io.Stream_Mode,
+	payload:     []u8,
+	offset:      i64,
+	whence:      io.Seek_From,
+) -> (n: i64, err: io.Error) {
+	_ = offset
+	_ = whence
+	sink := (^Console_Sink)(stream_data)
+	if sink == nil do return 0, .Invalid_Argument
+	switch mode {
+	case .Write:
+		written, write_err := console_sink_write(sink, payload)
+		return i64(written), write_err
+	case .Write_Byte:
+		if len(payload) == 0 do return 0, .Invalid_Argument
+		written, write_err := console_sink_write(sink, payload[:1])
+		return i64(written), write_err
+	case .Flush:
+		console_sink_flush(sink)
+		return 0, .None
+	case .Close, .Destroy:
+		console_sink_flush(sink)
+		return 0, .None
+	case .Read, .Read_Byte, .Seek, .Size:
+		return 0, .Unsupported
+	}
+	return 0, .Unsupported
+}
+
+@(private)
+print_to_console :: proc(is_error: bool, append_newline: bool, template: string, args: []any) {
+	sink := Console_Sink{is_error = is_error}
+	writer := io.Writer(io.Stream{
+		procedure = console_sink_stream_proc,
+		data      = rawptr(&sink),
+	})
+	_, err := format_template_to_writer(writer, template, args)
+	if err == .None && append_newline {
+		_ = io.stream_write_byte(writer, '\n')
+	}
+	console_sink_flush(&sink)
+}
+
+// Formats template with args and writes the result to standard output.
+print :: proc(template: string, args: ..any) {
+	print_to_console(false, false, template, args)
+}
+
+// Formats template with args followed by '\n' and writes the result to standard output.
+println :: proc(template: string, args: ..any) {
+	print_to_console(false, true, template, args)
+}
+
+// Formats template with args and writes the result to standard error.
+eprint :: proc(template: string, args: ..any) {
+	print_to_console(true, false, template, args)
+}
+
+// Formats template with args followed by '\n' and writes the result to standard error.
+eprintln :: proc(template: string, args: ..any) {
+	print_to_console(true, true, template, args)
+}
+
+// Formats template with args into a temporary string allocated on `context.temp_allocator`.
+// Returns an empty string on format error or allocation failure.
+temp :: proc(template: string, args: ..any, location := #caller_location) -> string {
+	return format_to_allocated_string(template, args, false, context.temp_allocator, location)
+}

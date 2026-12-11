@@ -1,0 +1,249 @@
+#module os
+
+// Portable host operating-system layer built cleanly over `std:sys/linux` and
+// `std:sys/windows` with unified value-handle file I/O, virtual memory,
+// thread-safe segregated slab heap allocation, directory traversal, environment
+// management, and child process execution.
+//
+// ```formula
+// #module example
+//
+// #import "std:os"
+//
+// main :: proc() -> int {
+// 	assert(os.Standard_Stream.Output != os.Standard_Stream.Error)
+// 	assert(os.processor_count() >= 1)
+// 	return 0
+// }
+// ```
+
+#import "base:target"
+#import "std:temporal"
+
+#if target.OS == .Windows {
+	// Native path component separator byte ('\' on Windows, '/' on POSIX and freestanding).
+	Path_Separator :: u8('\\')
+} else {
+	// Native path component separator byte ('\' on Windows, '/' on POSIX and freestanding).
+	Path_Separator :: u8('/')
+}
+
+// Logical standard stream selector for `stream_is_terminal`.
+Standard_Stream :: enum u8 {
+	Input  = 0,
+	Output = 1,
+	Error  = 2,
+}
+
+// Filesystem entry classification stored in `File_Info.type`.
+File_Type :: enum u8 {
+	Regular   = 0,
+	Directory = 1,
+	Symlink   = 2,
+	Other     = 3,
+}
+
+// POSIX-style file permission bit positions for `Permissions`, `open`, `chmod`, and `make_directory`.
+Permission :: enum u32 {
+	Execute_Other = 0,
+	Write_Other   = 1,
+	Read_Other    = 2,
+	Execute_Group = 3,
+	Write_Group   = 4,
+	Read_Group    = 5,
+	Execute_User  = 6,
+	Write_User    = 7,
+	Read_User     = 8,
+}
+
+// Bit set of POSIX file permission bits (matching `mode_t` bits 0..8).
+Permissions :: bit_set[Permission; u32]
+#assert(size_of(Permissions) == 4)
+
+// Default permissions for newly created regular files (`0o644`).
+Permissions_Default_File :: Permissions{.Read_User, .Write_User, .Read_Group, .Read_Other}
+
+// Default permissions for newly created directories (`0o755`).
+Permissions_Default_Directory :: Permissions{
+	.Read_User, .Write_User, .Execute_User,
+	.Read_Group, .Execute_Group,
+	.Read_Other, .Execute_Other,
+}
+
+// Converts an octal POSIX permission mask (bits 0..8) into `Permissions`.
+perm_number :: proc "contextless" (mode: u32) -> Permissions {
+	return transmute(Permissions)(mode & 0o777)
+}
+
+// Portable file open option flags for `open`.
+File_Flag :: enum u32 {
+	Read          = 0,
+	Write         = 1,
+	Create        = 2,
+	Trunc         = 3,
+	Append        = 4,
+	Excl          = 5,
+	Non_Blocking  = 6,
+	Close_On_Exec = 7,
+	Inheritable   = 8,
+}
+
+// Bit set of portable file open flags passed to `open`.
+File_Flags :: bit_set[File_Flag; u32]
+
+// Classification distinguishing closed, OS-backed, standard stream, and null handles.
+File_Kind :: enum u8 {
+	Closed = 0,
+	Handle = 1,
+	Stdin  = 2,
+	Stdout = 3,
+	Stderr = 4,
+	Null   = 5,
+}
+
+// Lightweight value-based operating-system file handle (zero heap allocation).
+// The zero value is closed and safely rejected by all file operations.
+File :: struct {
+	descriptor: i32,       // Linux file descriptor when kind == .Handle (0/1/2 for std streams)
+	handle:     rawptr,    // Windows HANDLE when kind == .Handle
+	kind:       File_Kind, // handle classification; `.Closed` for zero-initialized handles
+}
+
+// Process standard input file handle.
+stdin :: File{descriptor = 0, kind = .Stdin}
+
+// Process standard output file handle.
+stdout :: File{descriptor = 1, kind = .Stdout}
+
+// Process standard error file handle.
+stderr :: File{descriptor = 2, kind = .Stderr}
+
+// Null device sentinel (`/dev/null` on Linux, Windows NUL device) for file I/O and process redirection.
+null_file :: File{descriptor = -1, kind = .Null}
+
+// Reports whether file refers to an open or active handle rather than the closed zero value.
+file_is_valid :: proc "contextless" (file: File) -> bool {
+	return file.kind != .Closed
+}
+
+// Metadata for a filesystem entry returned by `stat`, `lstat`, `fstat`, and `read_directory`.
+File_Info :: struct {
+	name:              string,        // entry base name in UTF-8
+	fullpath:          string,        // path to the entry
+	size:              i64,           // file byte size when available, or 0
+	is_dir:            bool,          // true when the entry is a directory
+	type:              File_Type,     // filesystem entry kind
+	mode:              Permissions,   // POSIX permission bits
+	modification_time: temporal.Instant, // last content modification timestamp (UTC)
+	access_time:       temporal.Instant, // last access timestamp (UTC)
+	creation_time:     temporal.Instant, // creation or status-change timestamp (UTC)
+}
+
+// Handle representing a running or completed operating-system process.
+// The zero value is inactive.
+Process :: struct {
+	pid:       i32,    // operating-system process identifier
+	handle:    rawptr, // Windows process handle (nil on Linux or after `process_close`)
+	running:   bool,   // true while the process has not yet been observed exited
+	exited:    bool,   // true once `process_wait` has observed termination
+	exit_code: int,    // recorded exit code once `exited` is true
+	closed:    bool,   // true once `process_close` released the handle
+}
+
+// Final termination status of an operating-system process.
+Process_State :: struct {
+	pid:       int,  // operating-system process identifier
+	exited:    bool, // true once the process has exited
+	exit_code: int,  // process exit status code
+	success:   bool, // true when the process terminated normally with exit code 0
+}
+
+// Declarative child process launch description with optional standard stream redirections.
+// Leave `stdin`, `stdout`, or `stderr` zero-initialized to inherit the parent stream, pass
+// `null_file` to redirect to the OS null device, or pass an open `File` (regular file or pipe).
+Process_Desc :: struct {
+	working_dir: string,   // child working directory; empty inherits parent directory
+	command:     []string, // argv where command[0] is the executable name or path
+	env:         []string, // additional or overriding KEY=VALUE entries layered onto parent env
+	stdin:       File,     // standard input redirection (zero = inherit)
+	stdout:      File,     // standard output redirection (zero = inherit)
+	stderr:      File,     // standard error redirection (zero = inherit)
+}
+
+// Captured exit status and standard stream bytes returned by `process_run`.
+Process_Output :: struct {
+	exit_code:    int,  // child process exit code (or 128 + signal on Linux)
+	stdout_bytes: []u8, // bytes read from child standard output
+	stderr_bytes: []u8, // bytes read from child standard error
+}
+
+// Sentinel timeout requesting an unbounded wait in `process_wait`.
+TIMEOUT_INFINITE :: temporal.Duration(-1)
+
+// Portable operating-system error categories.
+Error :: enum i32 {
+	None              = 0,
+	Not_Found         = 1,
+	Permission_Denied = 2,
+	Already_Exists    = 3,
+	Invalid_Argument  = 4,
+	IO_Error          = 5,
+	Unsupported       = 6,
+	EOF               = 7,
+	Timeout           = 8,
+	Broken_Pipe       = 9,
+	Invalid_Command   = 10,
+	Invalid_File      = 11,
+	Invalid_Dir       = 12,
+	Out_Of_Memory     = 13,
+}
+
+// Returns a human-readable message describing err.
+error_string :: proc "contextless" (err: Error) -> string {
+	switch err {
+	case .None:              return "no error"
+	case .Not_Found:         return "not found"
+	case .Permission_Denied: return "permission denied"
+	case .Already_Exists:    return "already exists"
+	case .Invalid_Argument:  return "invalid argument"
+	case .IO_Error:          return "i/o error"
+	case .Unsupported:       return "unsupported"
+	case .EOF:               return "end of file"
+	case .Timeout:           return "timeout"
+	case .Broken_Pipe:       return "broken pipe"
+	case .Invalid_Command:   return "invalid command"
+	case .Invalid_File:      return "invalid file"
+	case .Invalid_Dir:       return "invalid directory"
+	case .Out_Of_Memory:     return "out of memory"
+	}
+	return "unknown error"
+}
+
+// Field selector flags for `process_info_by_pid`.
+Process_Info_Field :: enum u8 {
+	Executable_Path = 0,
+	Command_Line    = 1,
+	Command_Args    = 2,
+	Working_Dir     = 3,
+	Environment     = 4,
+	Username        = 5,
+	Priority        = 6,
+	PPID            = 7,
+}
+
+// Bit set of metadata fields requested from `process_info_by_pid`.
+Process_Info_Fields :: bit_set[Process_Info_Field; u32]
+
+// Snapshot of process metadata returned by `process_info_by_pid`.
+Process_Info :: struct {
+	pid:             int,
+	ppid:            int,
+	priority:        int,
+	executable_path: string,
+	command_line:    string,
+	command_args:    []string,
+	working_dir:     string,
+	environment:     []string,
+	username:        string,
+	fields:          Process_Info_Fields,
+}

@@ -1,0 +1,120 @@
+#module os
+
+#import "std:collections"
+#import "std:memory"
+#import "std:sys/windows"
+#import "std:text/utf16"
+
+@(private)
+platform_set_env :: proc(key: string, value: string) -> Error {
+	key_scratch: utf16.Scratch
+	key_utf16, key_err := windows_utf16_encode(&key_scratch, key, false)
+	if key_err != .None do return key_err
+	defer utf16.scratch_release(&key_scratch)
+
+	if len(value) == 0 {
+		empty: [1]u16 = {0}
+		if !windows.environment_variable_set_utf16(key_utf16, windows.wstring(&empty[0])) {
+			return windows_error_to_error(windows.last_error())
+		}
+		return .None
+	}
+	val_scratch: utf16.Scratch
+	value_utf16, val_err := windows_utf16_encode(&val_scratch, value, false)
+	if val_err != .None do return val_err
+	defer utf16.scratch_release(&val_scratch)
+
+	if !windows.environment_variable_set_utf16(key_utf16, value_utf16) {
+		return windows_error_to_error(windows.last_error())
+	}
+	return .None
+}
+
+@(private)
+platform_unset_env :: proc(key: string) -> Error {
+	key_scratch: utf16.Scratch
+	key_utf16, key_err := windows_utf16_encode(&key_scratch, key, false)
+	if key_err != .None do return key_err
+	defer utf16.scratch_release(&key_scratch)
+
+	if !windows.environment_variable_set_utf16(key_utf16, nil) {
+		return windows_error_to_error(windows.last_error())
+	}
+	return .None
+}
+
+@(private)
+platform_lookup_env :: proc(key: string, allocator: Allocator, location: Source_Place) -> (value: string, found: bool) {
+	key_scratch: utf16.Scratch
+	key_utf16, key_err := windows_utf16_encode(&key_scratch, key, false)
+	if key_err != .None do return "", false
+	defer utf16.scratch_release(&key_scratch)
+
+	needed := windows.environment_variable_utf16(key_utf16, nil)
+	if needed == 0 {
+		if windows.last_error() == windows.ERROR_ENVVAR_NOT_FOUND do return "", false
+		return "", true
+	}
+
+	units, alloc_err := memory.make_slice_non_zeroed(u16, int(needed) + 1, heap_allocator(), location)
+	if alloc_err != .None do return "", false
+	defer memory.free(units, heap_allocator(), location)
+
+	written := windows.environment_variable_utf16(key_utf16, units)
+	if written == 0 && windows.last_error() == windows.ERROR_ENVVAR_NOT_FOUND do return "", false
+	if written == 0 do return "", true
+
+	decoded, dec_err := windows_utf16_decode(units[:int(written)], allocator, location)
+	if dec_err != .None do return "", false
+	return decoded, true
+}
+
+@(private)
+platform_environ_list :: proc(allocator: Allocator, location: Source_Place) -> (entries: []string, err: Error) {
+	block := windows.environment_strings_utf16()
+	if block == nil do return nil, windows_error_to_error(windows.last_error())
+	defer _ = windows.environment_strings_free(block)
+
+	list := collections.array_make(string, 32, allocator, location)
+	defer collections.destroy(&list, location)
+
+	offset := 0
+	fail_err := Error.None
+	for block[offset] != 0 {
+		entry_start := offset
+		for block[offset] != 0 {
+			offset += 1
+		}
+		entry_len := offset - entry_start
+		if entry_len > 0 {
+			decoded, dec_err := windows_utf16_decode(([^]u16)(block)[entry_start:offset], allocator, location)
+			if dec_err != .None {
+				fail_err = dec_err
+				break
+			}
+			if app_err := collections.append(&list, decoded, location); app_err != .None {
+				memory.free(decoded, allocator, location)
+				fail_err = allocator_error_to_os_error(app_err)
+				break
+			}
+		}
+		offset += 1
+	}
+
+	items := collections.to_slice(&list)
+	if fail_err != .None {
+		for item in items do memory.free(item, allocator, location)
+		return nil, fail_err
+	}
+	if len(items) == 0 do return nil, .None
+
+	result, slice_err := memory.make_slice_non_zeroed(string, len(items), allocator, location)
+	if slice_err != .None {
+		for item in items do memory.free(item, allocator, location)
+		return nil, allocator_error_to_os_error(slice_err)
+	}
+	for index in 0 ..< len(items) {
+		result[index] = items[index]
+	}
+	return result, .None
+}

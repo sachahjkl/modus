@@ -1,0 +1,77 @@
+#module processor
+
+// The processors of the machine: a set of processors, the processors of its fastest class, and a way to keep a process
+// on a set (src/md/features/windows_availability.md, "The first users: the processors of `std:os/processor`"). A module
+// of its own, so a program that does not import it does not check this code.
+
+#import "base:intrinsics"
+
+// The most processors that a `Set` holds: 8,192. Linux holds at most 8,192 on x86-64 (NR_CPUS_RANGE_END and the
+// default of MAXSMP in `arch/x86/Kconfig`). Windows Server 2025 holds at most 2,048 logical processors (Microsoft
+// Learn, "Hyper-V maximum scale limits"), in groups of at most 64 that can hold fewer, so its indexes need more than
+// 2,048. A processor past the bound is reported (`.Too_Many_Processors`), never dropped.
+PROCESSOR_MOST :: 8192
+
+// The most Windows processor groups that a `Set` holds: one word of 64 processors for each.
+GROUP_MOST :: PROCESSOR_MOST / 64
+
+// A set of processors, by index. Word `n` holds the processors 64 * n to 64 * n + 63. On Windows the index of a
+// processor is 64 times its group plus its number in the group, so word `n` is the affinity mask of group `n` and a set
+// covers every processor group. On Linux the index is the number of the processor (`cpuN`), so the words are the
+// affinity mask of `sched_setaffinity`.
+Set :: struct {
+	words: [GROUP_MOST]u64,
+}
+
+// What kept a procedure of this module from its whole answer.
+Error :: enum u8 {
+	None,
+	// The machine has a processor that a `Set` cannot hold: its index is `PROCESSOR_MOST` or above. The answer holds
+	// each processor that a set can hold; `pin_process` changed nothing.
+	Too_Many_Processors,
+	// The set to pin holds no processor.
+	Empty_Set,
+	// The system refused the call or gave no answer, or the set holds no processor where the way can pin it.
+	Refused,
+	// The memory for the answer of the system was not available.
+	Out_Of_Memory,
+	// The system has no way to do it: a target with no processors to choose, or a Windows that lacks the procedure.
+	Not_Supported,
+}
+
+// Adds the processor `processor` to `set`. False when the index is outside a set.
+set_add :: proc "contextless" (set: ^Set, processor: int) -> bool {
+	if processor < 0 || processor >= PROCESSOR_MOST do return false
+	set.words[processor / 64] |= u64(1) << u64(processor % 64)
+	return true
+}
+
+// True when `set` holds the processor `processor`.
+set_contains :: proc "contextless" (set: Set, processor: int) -> bool {
+	if processor < 0 || processor >= PROCESSOR_MOST do return false
+	return set.words[processor / 64] & (u64(1) << u64(processor % 64)) != 0
+}
+
+// The count of processors in `set`.
+set_count :: proc "contextless" (set: Set) -> int {
+	count := 0
+	for word in set.words do count += int(intrinsics.count_ones(word))
+	return count
+}
+
+// The processors of the fastest class of the machine: the performance cores of a hybrid processor, or every processor
+// when all have one class, so `pin_process(performance_processors())` keeps a program off the efficiency cores.
+// Windows: the CPU sets of the highest efficiency class (`windows_performance_processors`). Linux: the processors of
+// `/sys/devices/cpu_core`, else those of the highest `cpu_capacity`, else every processor
+// (`linux_performance_processors`).
+performance_processors :: proc() -> (processors: Set, err: Error) {
+	return platform_performance_processors()
+}
+
+// Keeps each thread of the process on the processors of `processors`, also each thread that it starts later. Windows:
+// the default CPU sets of the process where Windows has them (`windows_pin_process_cpu_sets`, from 10.0.20348), else
+// the affinity mask of the process in its processor group (`windows_pin_process_affinity`). Linux: the affinity of each
+// thread of the process (`sched_setaffinity`).
+pin_process :: proc(processors: Set) -> Error {
+	return platform_pin_process(processors)
+}

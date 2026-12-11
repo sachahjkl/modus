@@ -1,0 +1,7 @@
+#+build !amd64
+#module modus
+
+// Non-x86-64 fallback: Modus currently targets x86-64 only.
+thread_record_address :: proc "contextless" () -> uintptr {
+	return 0
+}

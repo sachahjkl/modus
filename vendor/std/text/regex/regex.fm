@@ -1,0 +1,1122 @@
+#module regex
+
+// Freestanding linear-time Thompson NFA regular expression engine.
+// Guaranteed O(n * m) matching time with zero exponential backtracking and zero
+// OS imports. Works identically in `#run`, Linux, Windows, UEFI, and Modus.
+//
+// Supported syntax:
+//   - Literal bytes and `.` (any byte except `\n`)
+//   - Anchors `^` (start of text) and `$` (end of text)
+//   - Quantifiers `*` (zero or more), `+` (one or more), `?` (zero or one)
+//   - Alternation `|` and grouping `(...)`
+//   - Character classes `[abc]`, `[a-z0-9]`, negated `[^...]`
+//   - Escapes `\d`, `\D`, `\w`, `\W`, `\s`, `\S`, `\n`, `\t`, `\r`, `\\`, `\.`, etc.
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+
+// Error classification returned by `compile`, `find_all`, and `replace_all`.
+Regex_Error :: enum u8 {
+	None               = 0,
+	Empty_Pattern      = 1,
+	Unmatched_Paren    = 2,
+	Unclosed_Class     = 3,
+	Trailing_Escape    = 4,
+	Invalid_Quantifier = 5,
+	Invalid_Range      = 6,
+	Out_Of_Memory      = 7,
+}
+
+// Byte-offset span of a regular expression match in the input text.
+Match :: struct {
+	start:   int,
+	end:     int,
+	matched: bool,
+}
+
+// 256-bit byte membership set used by character classes and escape shorthands.
+Char_Class :: struct {
+	bits: [4]u64,
+}
+
+@(private)
+State_Kind :: enum u8 {
+	Match        = 0,
+	Literal      = 1,
+	Any_Char     = 2,
+	Char_Class   = 3,
+	Split        = 4,
+	Anchor_Start = 5,
+	Anchor_End   = 6,
+	Epsilon      = 7,
+}
+
+@(private)
+State :: struct {
+	kind:        State_Kind,
+	literal:     u8,
+	class_index: int,
+	out:         int,
+	out_alt:     int,
+}
+
+// Compiled Thompson NFA regular expression.
+Regex :: struct {
+	states:      []State,
+	classes:     []Char_Class,
+	start_state: int,
+	allocator:   Allocator,
+}
+
+@(private)
+Fragment :: struct {
+	start: int,
+	end:   int,
+}
+
+@(private)
+Parser :: struct {
+	pattern:   []u8,
+	cursor:    int,
+	states:    collections.Array(State),
+	classes:   collections.Array(Char_Class),
+	error:     Regex_Error,
+	allocator: Allocator,
+	location:  Source_Place,
+}
+
+@(private)
+class_set_byte :: proc "contextless" (character_class: ^Char_Class, value: u8) {
+	word_index := int(value >> 6)
+	bit_offset := u64(value & 63)
+	character_class.bits[word_index] |= u64(1) << bit_offset
+}
+
+@(private)
+class_contains_byte :: proc "contextless" (character_class: ^Char_Class, value: u8) -> bool {
+	word_index := int(value >> 6)
+	bit_offset := u64(value & 63)
+	return (character_class.bits[word_index] & (u64(1) << bit_offset)) != 0
+}
+
+@(private)
+class_set_range :: proc "contextless" (character_class: ^Char_Class, low: u8, high: u8) {
+	current := int(low)
+	limit := int(high)
+	for current <= limit {
+		class_set_byte(character_class, u8(current))
+		current += 1
+	}
+}
+
+@(private)
+class_invert :: proc "contextless" (character_class: ^Char_Class) {
+	for index in 0 ..< 4 {
+		character_class.bits[index] = ~character_class.bits[index]
+	}
+}
+
+@(private)
+class_union :: proc "contextless" (destination: ^Char_Class, source: Char_Class) {
+	for index in 0 ..< 4 {
+		destination.bits[index] |= source.bits[index]
+	}
+}
+
+@(private)
+make_digit_class :: proc "contextless" () -> Char_Class {
+	result: Char_Class
+	class_set_range(&result, '0', '9')
+	return result
+}
+
+@(private)
+make_word_class :: proc "contextless" () -> Char_Class {
+	result: Char_Class
+	class_set_range(&result, '0', '9')
+	class_set_range(&result, 'A', 'Z')
+	class_set_range(&result, 'a', 'z')
+	class_set_byte(&result, '_')
+	return result
+}
+
+@(private)
+make_whitespace_class :: proc "contextless" () -> Char_Class {
+	result: Char_Class
+	class_set_byte(&result, ' ')
+	class_set_byte(&result, '\t')
+	class_set_byte(&result, '\n')
+	class_set_byte(&result, '\r')
+	class_set_byte(&result, 0x0B) // vertical tab
+	class_set_byte(&result, 0x0C) // form feed
+	return result
+}
+
+@(private)
+parser_add_state :: proc(parser: ^Parser, state: State) -> int {
+	if parser.error != .None do return -1
+	index := parser.states.count
+	if collections.array_append(&parser.states, state, parser.location) != .None {
+		parser.error = .Out_Of_Memory
+		return -1
+	}
+	return index
+}
+
+@(private)
+parser_add_class :: proc(parser: ^Parser, character_class: Char_Class) -> int {
+	if parser.error != .None do return -1
+	index := parser.classes.count
+	if collections.array_append(&parser.classes, character_class, parser.location) != .None {
+		parser.error = .Out_Of_Memory
+		return -1
+	}
+	return index
+}
+
+// Decodes an escape sequence starting after `\`.
+// Returns either a character class (when `is_class` is true) or a single literal byte.
+@(private)
+decode_escape :: proc "contextless" (escaped: u8) -> (literal: u8, character_class: Char_Class, is_class: bool) {
+	switch escaped {
+	case 'd':
+		return 0, make_digit_class(), true
+	case 'D':
+		result := make_digit_class()
+		class_invert(&result)
+		return 0, result, true
+	case 'w':
+		return 0, make_word_class(), true
+	case 'W':
+		result := make_word_class()
+		class_invert(&result)
+		return 0, result, true
+	case 's':
+		return 0, make_whitespace_class(), true
+	case 'S':
+		result := make_whitespace_class()
+		class_invert(&result)
+		return 0, result, true
+	case 'n':
+		return '\n', Char_Class{}, false
+	case 't':
+		return '\t', Char_Class{}, false
+	case 'r':
+		return '\r', Char_Class{}, false
+	}
+	return escaped, Char_Class{}, false
+}
+
+@(private)
+parse_character_class :: proc(parser: ^Parser) -> Fragment {
+	// Consume opening '['.
+	parser.cursor += 1
+	if parser.cursor >= len(parser.pattern) {
+		parser.error = .Unclosed_Class
+		return Fragment{start = -1, end = -1}
+	}
+
+	negated := false
+	if parser.pattern[parser.cursor] == '^' {
+		negated = true
+		parser.cursor += 1
+		if parser.cursor >= len(parser.pattern) {
+			parser.error = .Unclosed_Class
+			return Fragment{start = -1, end = -1}
+		}
+	}
+
+	character_class: Char_Class
+	first_item := true
+	closed := false
+
+	for parser.cursor < len(parser.pattern) {
+		current_byte := parser.pattern[parser.cursor]
+		if current_byte == ']' && !first_item {
+			parser.cursor += 1
+			closed = true
+			break
+		}
+		first_item = false
+
+		low_byte: u8 = 0
+		low_class: Char_Class
+		low_is_class := false
+
+		if current_byte == '\\' {
+			parser.cursor += 1
+			if parser.cursor >= len(parser.pattern) {
+				parser.error = .Trailing_Escape
+				return Fragment{start = -1, end = -1}
+			}
+			low_byte, low_class, low_is_class = decode_escape(parser.pattern[parser.cursor])
+			parser.cursor += 1
+		} else {
+			low_byte = current_byte
+			parser.cursor += 1
+		}
+
+		// Check for a range `low-high` when `-` is not immediately followed by `]`.
+		if parser.cursor + 1 < len(parser.pattern) &&
+			parser.pattern[parser.cursor] == '-' &&
+			parser.pattern[parser.cursor + 1] != ']' {
+			if low_is_class {
+				parser.error = .Invalid_Range
+				return Fragment{start = -1, end = -1}
+			}
+			parser.cursor += 1 // consume '-'
+			high_byte: u8 = 0
+			high_is_class := false
+			if parser.pattern[parser.cursor] == '\\' {
+				parser.cursor += 1
+				if parser.cursor >= len(parser.pattern) {
+					parser.error = .Trailing_Escape
+					return Fragment{start = -1, end = -1}
+				}
+				high_byte, _, high_is_class = decode_escape(parser.pattern[parser.cursor])
+				parser.cursor += 1
+			} else {
+				high_byte = parser.pattern[parser.cursor]
+				parser.cursor += 1
+			}
+			if high_is_class || low_byte > high_byte {
+				parser.error = .Invalid_Range
+				return Fragment{start = -1, end = -1}
+			}
+			class_set_range(&character_class, low_byte, high_byte)
+		} else if low_is_class {
+			class_union(&character_class, low_class)
+		} else {
+			class_set_byte(&character_class, low_byte)
+		}
+	}
+
+	if !closed {
+		parser.error = .Unclosed_Class
+		return Fragment{start = -1, end = -1}
+	}
+	if negated {
+		class_invert(&character_class)
+	}
+
+	class_index := parser_add_class(parser, character_class)
+	if parser.error != .None do return Fragment{start = -1, end = -1}
+	state_index := parser_add_state(parser, State{
+		kind        = .Char_Class,
+		class_index = class_index,
+		out         = -1,
+		out_alt     = -1,
+	})
+	return Fragment{start = state_index, end = state_index}
+}
+
+@(private)
+parse_atom :: proc(parser: ^Parser) -> Fragment {
+	current_byte := parser.pattern[parser.cursor]
+
+	if current_byte == '(' {
+		parser.cursor += 1
+		inner := parse_alternation(parser)
+		if parser.error != .None do return Fragment{start = -1, end = -1}
+		if parser.cursor >= len(parser.pattern) || parser.pattern[parser.cursor] != ')' {
+			parser.error = .Unmatched_Paren
+			return Fragment{start = -1, end = -1}
+		}
+		parser.cursor += 1
+		return inner
+	}
+
+	if current_byte == '[' {
+		return parse_character_class(parser)
+	}
+
+	if current_byte == '.' {
+		parser.cursor += 1
+		state_index := parser_add_state(parser, State{
+			kind    = .Any_Char,
+			out     = -1,
+			out_alt = -1,
+		})
+		return Fragment{start = state_index, end = state_index}
+	}
+
+	if current_byte == '^' {
+		parser.cursor += 1
+		state_index := parser_add_state(parser, State{
+			kind    = .Anchor_Start,
+			out     = -1,
+			out_alt = -1,
+		})
+		return Fragment{start = state_index, end = state_index}
+	}
+
+	if current_byte == '$' {
+		parser.cursor += 1
+		state_index := parser_add_state(parser, State{
+			kind    = .Anchor_End,
+			out     = -1,
+			out_alt = -1,
+		})
+		return Fragment{start = state_index, end = state_index}
+	}
+
+	if current_byte == '\\' {
+		parser.cursor += 1
+		if parser.cursor >= len(parser.pattern) {
+			parser.error = .Trailing_Escape
+			return Fragment{start = -1, end = -1}
+		}
+		literal, character_class, is_class := decode_escape(parser.pattern[parser.cursor])
+		parser.cursor += 1
+		if is_class {
+			class_index := parser_add_class(parser, character_class)
+			if parser.error != .None do return Fragment{start = -1, end = -1}
+			state_index := parser_add_state(parser, State{
+				kind        = .Char_Class,
+				class_index = class_index,
+				out         = -1,
+				out_alt     = -1,
+			})
+			return Fragment{start = state_index, end = state_index}
+		}
+		state_index := parser_add_state(parser, State{
+			kind    = .Literal,
+			literal = literal,
+			out     = -1,
+			out_alt = -1,
+		})
+		return Fragment{start = state_index, end = state_index}
+	}
+
+	if current_byte == '*' || current_byte == '+' || current_byte == '?' {
+		parser.error = .Invalid_Quantifier
+		return Fragment{start = -1, end = -1}
+	}
+
+	parser.cursor += 1
+	state_index := parser_add_state(parser, State{
+		kind    = .Literal,
+		literal = current_byte,
+		out     = -1,
+		out_alt = -1,
+	})
+	return Fragment{start = state_index, end = state_index}
+}
+
+@(private)
+parse_quantified :: proc(parser: ^Parser) -> Fragment {
+	fragment := parse_atom(parser)
+	if parser.error != .None do return fragment
+
+	if parser.cursor < len(parser.pattern) {
+		quantifier := parser.pattern[parser.cursor]
+		if quantifier == '*' || quantifier == '+' || quantifier == '?' {
+			parser.cursor += 1
+			// Reject stacked quantifiers such as `a**`, `a++`, or `a+?`.
+			if parser.cursor < len(parser.pattern) {
+				next_byte := parser.pattern[parser.cursor]
+				if next_byte == '*' || next_byte == '+' || next_byte == '?' {
+					parser.error = .Invalid_Quantifier
+					return Fragment{start = -1, end = -1}
+				}
+			}
+
+			join_state := parser_add_state(parser, State{
+				kind    = .Epsilon,
+				out     = -1,
+				out_alt = -1,
+			})
+			if parser.error != .None do return Fragment{start = -1, end = -1}
+
+			if quantifier == '*' {
+				split_state := parser_add_state(parser, State{
+					kind    = .Split,
+					out     = fragment.start,
+					out_alt = join_state,
+				})
+				if parser.error != .None do return Fragment{start = -1, end = -1}
+				parser.states.data[fragment.end].out = split_state
+				return Fragment{start = split_state, end = join_state}
+			}
+			if quantifier == '+' {
+				split_state := parser_add_state(parser, State{
+					kind    = .Split,
+					out     = fragment.start,
+					out_alt = join_state,
+				})
+				if parser.error != .None do return Fragment{start = -1, end = -1}
+				parser.states.data[fragment.end].out = split_state
+				return Fragment{start = fragment.start, end = join_state}
+			}
+			// quantifier == '?'
+			split_state := parser_add_state(parser, State{
+				kind    = .Split,
+				out     = fragment.start,
+				out_alt = join_state,
+			})
+			if parser.error != .None do return Fragment{start = -1, end = -1}
+			parser.states.data[fragment.end].out = join_state
+			return Fragment{start = split_state, end = join_state}
+		}
+	}
+
+	return fragment
+}
+
+@(private)
+parse_sequence :: proc(parser: ^Parser) -> Fragment {
+	has_fragment := false
+	combined := Fragment{start = -1, end = -1}
+
+	for parser.cursor < len(parser.pattern) {
+		current_byte := parser.pattern[parser.cursor]
+		if current_byte == '|' || current_byte == ')' {
+			break
+		}
+		piece := parse_quantified(parser)
+		if parser.error != .None do return Fragment{start = -1, end = -1}
+		if !has_fragment {
+			combined = piece
+			has_fragment = true
+		} else {
+			parser.states.data[combined.end].out = piece.start
+			combined.end = piece.end
+		}
+	}
+
+	if !has_fragment {
+		empty_state := parser_add_state(parser, State{
+			kind    = .Epsilon,
+			out     = -1,
+			out_alt = -1,
+		})
+		return Fragment{start = empty_state, end = empty_state}
+	}
+	return combined
+}
+
+@(private)
+parse_alternation :: proc(parser: ^Parser) -> Fragment {
+	left := parse_sequence(parser)
+	if parser.error != .None do return left
+
+	for parser.cursor < len(parser.pattern) && parser.pattern[parser.cursor] == '|' {
+		parser.cursor += 1
+		right := parse_sequence(parser)
+		if parser.error != .None do return Fragment{start = -1, end = -1}
+
+		join_state := parser_add_state(parser, State{
+			kind    = .Epsilon,
+			out     = -1,
+			out_alt = -1,
+		})
+		if parser.error != .None do return Fragment{start = -1, end = -1}
+
+		split_state := parser_add_state(parser, State{
+			kind    = .Split,
+			out     = left.start,
+			out_alt = right.start,
+		})
+		if parser.error != .None do return Fragment{start = -1, end = -1}
+
+		parser.states.data[left.end].out = join_state
+		parser.states.data[right.end].out = join_state
+		left = Fragment{start = split_state, end = join_state}
+	}
+
+	return left
+}
+
+// Compiles a regular expression pattern into a Thompson NFA backed by `allocator`.
+compile :: proc(pattern: string, allocator: Allocator = context.allocator, location := #caller_location) -> (Regex, Regex_Error) {
+	if len(pattern) == 0 {
+		return Regex{}, .Empty_Pattern
+	}
+
+	parser := Parser{
+		pattern   = transmute([]u8)pattern,
+		cursor    = 0,
+		states    = collections.array_make(State, 0, allocator, location),
+		classes   = collections.array_make(Char_Class, 0, allocator, location),
+		error     = .None,
+		allocator = allocator,
+		location  = location,
+	}
+
+	root := parse_alternation(&parser)
+	if parser.error == .None && parser.cursor < len(parser.pattern) {
+		if parser.pattern[parser.cursor] == ')' {
+			parser.error = .Unmatched_Paren
+		} else {
+			parser.error = .Invalid_Quantifier
+		}
+	}
+
+	if parser.error == .None {
+		accept_state := parser_add_state(&parser, State{
+			kind    = .Match,
+			out     = -1,
+			out_alt = -1,
+		})
+		if parser.error == .None {
+			parser.states.data[root.end].out = accept_state
+		}
+	}
+
+	if parser.error != .None {
+		collections.array_destroy(&parser.states, location)
+		collections.array_destroy(&parser.classes, location)
+		return Regex{}, parser.error
+	}
+
+	// Copy into exact-sized slices owned by Regex so destroy can free them cleanly.
+	states_slice, states_err := memory.make_slice_non_zeroed(State, parser.states.count, allocator, location)
+	if states_err == .Mode_Not_Implemented {
+		states_slice, states_err = memory.make_slice(State, parser.states.count, allocator, location)
+	}
+	if states_err != .None {
+		collections.array_destroy(&parser.states, location)
+		collections.array_destroy(&parser.classes, location)
+		return Regex{}, .Out_Of_Memory
+	}
+	for index in 0 ..< parser.states.count {
+		states_slice[index] = parser.states.data[index]
+	}
+
+	classes_slice: []Char_Class = nil
+	if parser.classes.count > 0 {
+		classes_err: memory.Allocator_Error
+		classes_slice, classes_err = memory.make_slice_non_zeroed(Char_Class, parser.classes.count, allocator, location)
+		if classes_err == .Mode_Not_Implemented {
+			classes_slice, classes_err = memory.make_slice(Char_Class, parser.classes.count, allocator, location)
+		}
+		if classes_err != .None {
+			memory.free_slice(states_slice, allocator, location)
+			collections.array_destroy(&parser.states, location)
+			collections.array_destroy(&parser.classes, location)
+			return Regex{}, .Out_Of_Memory
+		}
+		for index in 0 ..< parser.classes.count {
+			classes_slice[index] = parser.classes.data[index]
+		}
+	}
+
+	collections.array_destroy(&parser.states, location)
+	collections.array_destroy(&parser.classes, location)
+
+	return Regex{
+		states      = states_slice,
+		classes     = classes_slice,
+		start_state = root.start,
+		allocator   = allocator,
+	}, .None
+}
+
+// Releases all memory owned by a compiled `Regex`.
+destroy :: proc(regex: ^Regex, location := #caller_location) {
+	if regex == nil do return
+	if len(regex.states) > 0 {
+		memory.free_slice(regex.states, regex.allocator, location)
+	}
+	if len(regex.classes) > 0 {
+		memory.free_slice(regex.classes, regex.allocator, location)
+	}
+	regex.states = nil
+	regex.classes = nil
+	regex.start_state = 0
+}
+
+// Scratch buffers for O(n * m) Thompson NFA simulation without recursion.
+@(private)
+Simulation_Buffers :: struct {
+	current_states: []int,
+	current_starts: []int,
+	next_states:    []int,
+	next_starts:    []int,
+	visited:        []int,
+	work_stack:     []int,
+	allocator:      Allocator,
+}
+
+@(private)
+simulation_buffers_init :: proc(state_count: int, allocator: Allocator, location: Source_Place) -> (Simulation_Buffers, bool) {
+	buffers := Simulation_Buffers{allocator = allocator}
+	err: memory.Allocator_Error
+
+	buffers.current_states, err = memory.make_slice_non_zeroed(int, state_count, allocator, location)
+	if err == .Mode_Not_Implemented do buffers.current_states, err = memory.make_slice(int, state_count, allocator, location)
+	if err != .None {
+		simulation_buffers_destroy(&buffers, location)
+		return Simulation_Buffers{}, false
+	}
+
+	buffers.current_starts, err = memory.make_slice_non_zeroed(int, state_count, allocator, location)
+	if err == .Mode_Not_Implemented do buffers.current_starts, err = memory.make_slice(int, state_count, allocator, location)
+	if err != .None {
+		simulation_buffers_destroy(&buffers, location)
+		return Simulation_Buffers{}, false
+	}
+
+	buffers.next_states, err = memory.make_slice_non_zeroed(int, state_count, allocator, location)
+	if err == .Mode_Not_Implemented do buffers.next_states, err = memory.make_slice(int, state_count, allocator, location)
+	if err != .None {
+		simulation_buffers_destroy(&buffers, location)
+		return Simulation_Buffers{}, false
+	}
+
+	buffers.next_starts, err = memory.make_slice_non_zeroed(int, state_count, allocator, location)
+	if err == .Mode_Not_Implemented do buffers.next_starts, err = memory.make_slice(int, state_count, allocator, location)
+	if err != .None {
+		simulation_buffers_destroy(&buffers, location)
+		return Simulation_Buffers{}, false
+	}
+
+	buffers.visited, err = memory.make_slice(int, state_count, allocator, location)
+	if err != .None {
+		simulation_buffers_destroy(&buffers, location)
+		return Simulation_Buffers{}, false
+	}
+
+	buffers.work_stack, err = memory.make_slice_non_zeroed(int, state_count, allocator, location)
+	if err == .Mode_Not_Implemented do buffers.work_stack, err = memory.make_slice(int, state_count, allocator, location)
+	if err != .None {
+		simulation_buffers_destroy(&buffers, location)
+		return Simulation_Buffers{}, false
+	}
+
+	return buffers, true
+}
+
+@(private)
+simulation_buffers_destroy :: proc(buffers: ^Simulation_Buffers, location: Source_Place) {
+	if buffers == nil do return
+	if len(buffers.current_states) > 0 do memory.free_slice(buffers.current_states, buffers.allocator, location)
+	if len(buffers.current_starts) > 0 do memory.free_slice(buffers.current_starts, buffers.allocator, location)
+	if len(buffers.next_states) > 0 do memory.free_slice(buffers.next_states, buffers.allocator, location)
+	if len(buffers.next_starts) > 0 do memory.free_slice(buffers.next_starts, buffers.allocator, location)
+	if len(buffers.visited) > 0 do memory.free_slice(buffers.visited, buffers.allocator, location)
+	if len(buffers.work_stack) > 0 do memory.free_slice(buffers.work_stack, buffers.allocator, location)
+	buffers.current_states = nil
+	buffers.current_starts = nil
+	buffers.next_states = nil
+	buffers.next_starts = nil
+	buffers.visited = nil
+	buffers.work_stack = nil
+}
+
+// Adds the epsilon closure of `entry_state` at `text_position` into `target_states` / `target_starts`.
+// States are deduplicated per `generation`. Because callers add threads in non-decreasing
+// `start_position` order, the first visit to each state always carries the leftmost start.
+@(private)
+add_epsilon_closure :: proc "contextless" (
+	regex:          ^Regex,
+	buffers:        ^Simulation_Buffers,
+	target_states:  []int,
+	target_starts:  []int,
+	target_count:   ^int,
+	entry_state:    int,
+	start_position: int,
+	text_position:  int,
+	text_length:    int,
+	generation:     int,
+) {
+	if entry_state < 0 || entry_state >= len(regex.states) do return
+	if buffers.visited[entry_state] == generation do return
+
+	stack_count := 0
+	buffers.work_stack[stack_count] = entry_state
+	stack_count += 1
+	buffers.visited[entry_state] = generation
+
+	for stack_count > 0 {
+		stack_count -= 1
+		state_index := buffers.work_stack[stack_count]
+		state := regex.states[state_index]
+
+		switch state.kind {
+		case .Epsilon:
+			if state.out >= 0 && buffers.visited[state.out] != generation {
+				buffers.visited[state.out] = generation
+				buffers.work_stack[stack_count] = state.out
+				stack_count += 1
+			}
+		case .Split:
+			// Push `out_alt` first so `out` is explored first from the LIFO stack.
+			if state.out_alt >= 0 && buffers.visited[state.out_alt] != generation {
+				buffers.visited[state.out_alt] = generation
+				buffers.work_stack[stack_count] = state.out_alt
+				stack_count += 1
+			}
+			if state.out >= 0 && buffers.visited[state.out] != generation {
+				buffers.visited[state.out] = generation
+				buffers.work_stack[stack_count] = state.out
+				stack_count += 1
+			}
+		case .Anchor_Start:
+			if text_position == 0 && state.out >= 0 && buffers.visited[state.out] != generation {
+				buffers.visited[state.out] = generation
+				buffers.work_stack[stack_count] = state.out
+				stack_count += 1
+			}
+		case .Anchor_End:
+			if text_position == text_length && state.out >= 0 && buffers.visited[state.out] != generation {
+				buffers.visited[state.out] = generation
+				buffers.work_stack[stack_count] = state.out
+				stack_count += 1
+			}
+		case .Match, .Literal, .Any_Char, .Char_Class:
+			count := target_count^
+			target_states[count] = state_index
+			target_starts[count] = start_position
+			target_count^ = count + 1
+		}
+	}
+}
+
+@(private)
+state_matches_byte :: proc "contextless" (regex: ^Regex, state: State, byte_value: u8) -> bool {
+	switch state.kind {
+	case .Literal:
+		return byte_value == state.literal
+	case .Any_Char:
+		return byte_value != '\n'
+	case .Char_Class:
+		return class_contains_byte(&regex.classes[state.class_index], byte_value)
+	case .Match, .Split, .Anchor_Start, .Anchor_End, .Epsilon:
+		return false
+	}
+	return false
+}
+
+// Runs the Thompson NFA from `search_start` to find the leftmost-longest match.
+// When `anchored_full` is true, only matches spanning `[0, len(text))` are accepted.
+@(private)
+execute_search :: proc "contextless" (
+	regex:          ^Regex,
+	text_bytes:     []u8,
+	search_start:   int,
+	anchored_full:  bool,
+	stop_on_match:  bool,
+	buffers:        ^Simulation_Buffers,
+	generation_ref: ^int,
+) -> Match {
+	text_length := len(text_bytes)
+	if regex == nil || len(regex.states) == 0 || search_start < 0 || search_start > text_length {
+		return Match{}
+	}
+
+	current_states := buffers.current_states
+	current_starts := buffers.current_starts
+	next_states := buffers.next_states
+	next_starts := buffers.next_starts
+	current_count := 0
+
+	best_matched := false
+	best_start := 0
+	best_end := 0
+
+	generation := generation_ref^
+	generation += 1
+	add_epsilon_closure(
+		regex,
+		buffers,
+		current_states,
+		current_starts,
+		&current_count,
+		regex.start_state,
+		search_start,
+		search_start,
+		text_length,
+		generation,
+	)
+
+	position := search_start
+	for {
+		// Record any accepting state reached at `position`.
+		for index in 0 ..< current_count {
+			state_index := current_states[index]
+			if regex.states[state_index].kind == .Match {
+				candidate_start := current_starts[index]
+				if !anchored_full || (candidate_start == 0 && position == text_length) {
+					if !best_matched ||
+						candidate_start < best_start ||
+						(candidate_start == best_start && position > best_end) {
+						best_matched = true
+						best_start = candidate_start
+						best_end = position
+					}
+					if stop_on_match {
+						generation_ref^ = generation
+						return Match{start = best_start, end = best_end, matched = true}
+					}
+				}
+			}
+		}
+
+		if position >= text_length {
+			break
+		}
+
+		byte_value := text_bytes[position]
+		next_position := position + 1
+		next_count := 0
+		generation += 1
+
+		// Advance all active threads on `byte_value` in non-decreasing start order.
+		for index in 0 ..< current_count {
+			state_index := current_states[index]
+			state_start := current_starts[index]
+			// Prune threads that cannot improve on an already-found leftmost match.
+			if best_matched && state_start > best_start {
+				continue
+			}
+			state := regex.states[state_index]
+			if state_matches_byte(regex, state, byte_value) {
+				add_epsilon_closure(
+					regex,
+					buffers,
+					next_states,
+					next_starts,
+					&next_count,
+					state.out,
+					state_start,
+					next_position,
+					text_length,
+					generation,
+				)
+			}
+		}
+
+		// Spawn a new unanchored match attempt at `next_position` if no earlier match exists.
+		if !anchored_full && !best_matched {
+			add_epsilon_closure(
+				regex,
+				buffers,
+				next_states,
+				next_starts,
+				&next_count,
+				regex.start_state,
+				next_position,
+				next_position,
+				text_length,
+				generation,
+			)
+		}
+
+		// Swap current and next state buffers.
+		temp_states := current_states
+		current_states = next_states
+		next_states = temp_states
+
+		temp_starts := current_starts
+		current_starts = next_starts
+		next_starts = temp_starts
+
+		current_count = next_count
+		position = next_position
+
+		if current_count == 0 && (anchored_full || best_matched) {
+			break
+		}
+	}
+
+	generation_ref^ = generation
+	if !best_matched do return Match{}
+	return Match{start = best_start, end = best_end, matched = true}
+}
+
+// Reports whether `regex` matches anywhere in `text`, respecting `^` and `$` anchors.
+is_match :: proc(regex: ^Regex, text: string, scratch: Allocator = context.allocator, location := #caller_location) -> bool {
+	if regex == nil || len(regex.states) == 0 do return false
+	buffers, ok := simulation_buffers_init(len(regex.states), scratch, location)
+	if !ok do return false
+	defer simulation_buffers_destroy(&buffers, location)
+
+	generation := 0
+	found := execute_search(regex, transmute([]u8)text, 0, false, true, &buffers, &generation)
+	return found.matched
+}
+
+// Reports whether `regex` matches the entire `text` from byte 0 to `len(text)`.
+is_full_match :: proc(regex: ^Regex, text: string, scratch: Allocator = context.allocator, location := #caller_location) -> bool {
+	if regex == nil || len(regex.states) == 0 do return false
+	buffers, ok := simulation_buffers_init(len(regex.states), scratch, location)
+	if !ok do return false
+	defer simulation_buffers_destroy(&buffers, location)
+
+	generation := 0
+	found := execute_search(regex, transmute([]u8)text, 0, true, false, &buffers, &generation)
+	return found.matched
+}
+
+// Finds the leftmost-longest match of `regex` in `text`.
+find :: proc(regex: ^Regex, text: string, scratch: Allocator = context.allocator, location := #caller_location) -> Match {
+	if regex == nil || len(regex.states) == 0 do return Match{}
+	buffers, ok := simulation_buffers_init(len(regex.states), scratch, location)
+	if !ok do return Match{}
+	defer simulation_buffers_destroy(&buffers, location)
+
+	generation := 0
+	return execute_search(regex, transmute([]u8)text, 0, false, false, &buffers, &generation)
+}
+
+// Finds all non-overlapping matches of `regex` in `text`.
+find_all :: proc(regex: ^Regex, text: string, allocator: Allocator = context.allocator, location := #caller_location) -> ([]Match, Regex_Error) {
+	if regex == nil || len(regex.states) == 0 do return nil, .None
+
+	buffers, ok := simulation_buffers_init(len(regex.states), allocator, location)
+	if !ok do return nil, .Out_Of_Memory
+	defer simulation_buffers_destroy(&buffers, location)
+
+	matches := collections.array_make(Match, 0, allocator, location)
+	text_bytes := transmute([]u8)text
+	text_length := len(text_bytes)
+	search_offset := 0
+	last_non_empty_end := -1
+	generation := 0
+
+	for search_offset <= text_length {
+		found := execute_search(regex, text_bytes, search_offset, false, false, &buffers, &generation)
+		if !found.matched do break
+
+		// Skip a zero-length match immediately following a non-empty match (RE2/Go semantics).
+		if found.start == found.end && found.start == last_non_empty_end {
+			search_offset = found.end + 1
+			continue
+		}
+
+		if collections.array_append(&matches, found, location) != .None {
+			collections.array_destroy(&matches, location)
+			return nil, .Out_Of_Memory
+		}
+
+		if found.end > found.start {
+			last_non_empty_end = found.end
+			search_offset = found.end
+		} else {
+			// Advance past zero-length match to guarantee termination.
+			search_offset = found.end + 1
+		}
+	}
+
+	if matches.count == 0 {
+		collections.array_destroy(&matches, location)
+		return nil, .None
+	}
+
+	result, slice_err := memory.make_slice_non_zeroed(Match, matches.count, allocator, location)
+	if slice_err == .Mode_Not_Implemented {
+		result, slice_err = memory.make_slice(Match, matches.count, allocator, location)
+	}
+	if slice_err != .None {
+		collections.array_destroy(&matches, location)
+		return nil, .Out_Of_Memory
+	}
+	for index in 0 ..< matches.count {
+		result[index] = matches.data[index]
+	}
+	collections.array_destroy(&matches, location)
+	return result, .None
+}
+
+// Replaces all non-overlapping matches of `regex` in `text` with `replacement`.
+replace_all :: proc(
+	regex:       ^Regex,
+	text:        string,
+	replacement: string,
+	allocator:   Allocator = context.allocator,
+	location := #caller_location,
+) -> (string, Regex_Error) {
+	if regex == nil || len(regex.states) == 0 {
+		if len(text) == 0 do return "", .None
+		copied, copy_err := memory.allocate_bytes_non_zeroed(len(text), 1, allocator, location)
+		if copy_err == .Mode_Not_Implemented {
+			copied, copy_err = memory.allocate_bytes(len(text), 1, allocator, location)
+		}
+		if copy_err != .None do return "", .Out_Of_Memory
+		_ = memory.bytes_copy(copied, transmute([]u8)text)
+		return transmute(string)copied, .None
+	}
+
+	buffers, ok := simulation_buffers_init(len(regex.states), allocator, location)
+	if !ok do return "", .Out_Of_Memory
+	defer simulation_buffers_destroy(&buffers, location)
+
+	builder := strings.builder_make(len(text), allocator, location)
+	text_bytes := transmute([]u8)text
+	text_length := len(text_bytes)
+	search_offset := 0
+	copy_cursor := 0
+	last_non_empty_end := -1
+	generation := 0
+
+	for search_offset <= text_length {
+		found := execute_search(regex, text_bytes, search_offset, false, false, &buffers, &generation)
+		if !found.matched do break
+
+		// Skip a zero-length match immediately following a non-empty match (RE2/Go semantics).
+		if found.start == found.end && found.start == last_non_empty_end {
+			search_offset = found.end + 1
+			continue
+		}
+
+		if found.start > copy_cursor {
+			_, write_err := strings.builder_write_bytes(&builder, text_bytes[copy_cursor:found.start], location)
+			if write_err != .None {
+				strings.destroy(&builder, location)
+				return "", .Out_Of_Memory
+			}
+		}
+
+		if len(replacement) > 0 {
+			_, write_err := strings.builder_write_string(&builder, replacement, location)
+			if write_err != .None {
+				strings.destroy(&builder, location)
+				return "", .Out_Of_Memory
+			}
+		}
+
+		copy_cursor = found.end
+		if found.end > found.start {
+			last_non_empty_end = found.end
+			search_offset = found.end
+		} else {
+			// Copy the single byte skipped after a zero-length match.
+			if found.end < text_length {
+				if strings.builder_write_byte(&builder, text_bytes[found.end], location) != .None {
+					strings.destroy(&builder, location)
+					return "", .Out_Of_Memory
+				}
+				copy_cursor = found.end + 1
+			}
+			search_offset = found.end + 1
+		}
+	}
+
+	if copy_cursor < text_length {
+		_, write_err := strings.builder_write_bytes(&builder, text_bytes[copy_cursor:text_length], location)
+		if write_err != .None {
+			strings.destroy(&builder, location)
+			return "", .Out_Of_Memory
+		}
+	}
+
+	output_length := strings.builder_len(&builder)
+	if output_length == 0 {
+		strings.destroy(&builder, location)
+		return "", .None
+	}
+
+	result_bytes, alloc_err := memory.allocate_bytes_non_zeroed(output_length, 1, allocator, location)
+	if alloc_err == .Mode_Not_Implemented {
+		result_bytes, alloc_err = memory.allocate_bytes(output_length, 1, allocator, location)
+	}
+	if alloc_err != .None {
+		strings.destroy(&builder, location)
+		return "", .Out_Of_Memory
+	}
+	_ = memory.bytes_copy(result_bytes, transmute([]u8)strings.to_string(&builder))
+	strings.destroy(&builder, location)
+	return transmute(string)result_bytes, .None
+}

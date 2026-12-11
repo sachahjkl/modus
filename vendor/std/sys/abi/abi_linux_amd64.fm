@@ -1,0 +1,11 @@
+#+build linux
+#module abi
+
+// Default Formula calling convention on Linux x86-64.
+Formula :: Formula_SysV
+
+// Contextless calling convention on Linux x86-64.
+Contextless :: SysV
+
+// Standard C calling convention on Linux x86-64.
+C :: SysV

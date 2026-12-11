@@ -1,0 +1,157 @@
+#module zlib
+
+// Pure-Formula RFC 1950 Zlib stream encoder and decoder (`compress`,
+// `compress_into`, `compress_bound`, `decompress`, `decompress_into`) using
+// `std:compress/deflate` and `hash.adler32`. Zero OS imports and strict bounds
+// checking against truncated or corrupted inputs.
+//
+// ```formula
+// #module example
+//
+// #import "std:compress/zlib"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	backing: [65536]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	payload := transmute([]u8)string("formula zlib compression repeats repeats repeats!")
+// 	compressed, comp_err := zlib.compress(payload, allocator = alloc)
+// 	assert(comp_err == .None)
+// 	defer memory.free_slice(compressed, alloc)
+// 	restored, dec_err := zlib.decompress(compressed, allocator = alloc)
+// 	assert(dec_err == .None && memory.bytes_equal(restored, payload))
+// 	memory.free_slice(restored, alloc)
+// 	return 0
+// }
+// ```
+
+#import "std:compress"
+#import "std:compress/deflate"
+#import "std:hash"
+#import "std:memory"
+
+@(private)
+read_u32_be_at :: proc "contextless" (data: []u8, offset: int) -> u32 {
+	return (u32(data[offset]) << 24) |
+		(u32(data[offset + 1]) << 16) |
+		(u32(data[offset + 2]) << 8) |
+		u32(data[offset + 3])
+}
+
+@(private)
+write_u32_be_at :: proc "contextless" (destination: []u8, offset: int, value: u32) {
+	destination[offset] = u8((value >> 24) & 0xFF)
+	destination[offset + 1] = u8((value >> 16) & 0xFF)
+	destination[offset + 2] = u8((value >> 8) & 0xFF)
+	destination[offset + 3] = u8(value & 0xFF)
+}
+
+@(private)
+zlib_validate_header :: proc "contextless" (source: []u8) -> compress.Error {
+	if len(source) < 6 do return .Truncated_Input
+	compression_method_flags := source[0]
+	flags := source[1]
+	if (compression_method_flags & 0x0F) != 8 do return .Unsupported_Format
+	if (compression_method_flags >> 4) > 7 do return .Invalid_Header
+	if ((u32(compression_method_flags) << 8) | u32(flags)) % 31 != 0 do return .Invalid_Header
+	if (flags & 0x20) != 0 do return .Unsupported_Format
+	return .None
+}
+
+// Returns a safe upper bound in bytes for compressing `input_size` bytes as an
+// RFC 1950 Zlib stream.
+compress_bound :: proc "contextless" (input_size: int) -> int {
+	return 2 + deflate.compress_bound(input_size) + 4
+}
+
+// Compresses `source` into `destination` as a standard RFC 1950 Zlib stream
+// (2-byte header, RFC 1951 Deflate stream, and big-endian Adler-32 trailer).
+compress_into :: proc(
+	destination: []u8,
+	source:      []u8,
+	options:     deflate.Options = {},
+	allocator:   Allocator = context.allocator,
+	location := #caller_location,
+) -> (written: int, error: compress.Error) {
+	if len(destination) < 6 do return 0, .Output_Too_Small
+	// CMF = 0x78 (Deflate, 32 KiB window), FLG = 0x01 (FCHECK valid, no preset dictionary).
+	destination[0] = 0x78
+	destination[1] = 0x01
+	payload_written, deflate_error := deflate.compress_into(destination[2 : len(destination) - 4], source, options, allocator, location)
+	if deflate_error != .None do return 0, deflate_error
+	trailer_offset := 2 + payload_written
+	write_u32_be_at(destination, trailer_offset, hash.adler32(source))
+	return trailer_offset + 4, .None
+}
+
+// Compresses `source` as an RFC 1950 Zlib stream into newly allocated bytes using `allocator`.
+compress :: proc(
+	source:    []u8,
+	options:   deflate.Options = {},
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (compressed: []u8, error: compress.Error) {
+	if allocator.procedure == nil do return nil, .Invalid_Argument
+	bound := compress_bound(len(source))
+	output, alloc_err := memory.allocate_bytes_non_zeroed(bound, 1, allocator, location)
+	if alloc_err == .Mode_Not_Implemented {
+		output, alloc_err = memory.allocate_bytes(bound, 1, allocator, location)
+	}
+	if alloc_err != .None do return nil, .Out_Of_Memory
+
+	written, compress_error := compress_into(output, source, options, allocator, location)
+	if compress_error != .None {
+		memory.free_slice(output, allocator, location)
+		return nil, compress_error
+	}
+	if written == 0 {
+		memory.free_slice(output, allocator, location)
+		return nil, .None
+	}
+	if written < len(output) {
+		shrunk, shrink_err := memory.resize_bytes_non_zeroed(output, written, 1, allocator, location)
+		if shrink_err == .None {
+			return shrunk, .None
+		}
+	}
+	return output[:written], .None
+}
+
+// Decompresses an RFC 1950 Zlib stream from `source` into `destination`, verifying
+// header check bits and the trailing Adler-32 checksum.
+decompress_into :: proc "contextless" (destination: []u8, source: []u8) -> (written: int, error: compress.Error) {
+	header_error := zlib_validate_header(source)
+	if header_error != .None do return 0, header_error
+
+	decoded_length, inflate_error := deflate.decompress_into(destination, source[2 : len(source) - 4])
+	if inflate_error != .None do return 0, inflate_error
+
+	expected_adler := read_u32_be_at(source, len(source) - 4)
+	actual_adler := hash.adler32(destination[:decoded_length])
+	if actual_adler != expected_adler do return 0, .Invalid_Checksum
+	return decoded_length, .None
+}
+
+// Decompresses an RFC 1950 Zlib stream into newly allocated bytes using `allocator`.
+decompress :: proc(
+	source:              []u8,
+	maximum_output_size: int = 0,
+	allocator:           Allocator = context.allocator,
+	location := #caller_location,
+) -> (decompressed: []u8, error: compress.Error) {
+	if allocator.procedure == nil || maximum_output_size < 0 do return nil, .Invalid_Argument
+	header_error := zlib_validate_header(source)
+	if header_error != .None do return nil, header_error
+
+	decoded, inflate_error := deflate.decompress(source[2 : len(source) - 4], maximum_output_size, allocator, location)
+	if inflate_error != .None do return nil, inflate_error
+
+	expected_adler := read_u32_be_at(source, len(source) - 4)
+	actual_adler := hash.adler32(decoded)
+	if actual_adler != expected_adler {
+		memory.free_slice(decoded, allocator, location)
+		return nil, .Invalid_Checksum
+	}
+	return decoded, .None
+}

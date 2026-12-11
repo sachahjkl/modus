@@ -1,0 +1,266 @@
+#module handles
+
+// Data-oriented, zero-is-initialization generational handles and dense-packed
+// slot pools. Live elements remain tightly packed in a contiguous slice for
+// cache-friendly linear iteration while external references stay ABA-safe and
+// O(1) across insertions and swap-removals.
+//
+// ```formula
+// #module example
+//
+// #import "std:handles"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	backing: [4096]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	pool, ok := handles.pool_make(int, 8, alloc)
+// 	assert(ok)
+// 	defer handles.pool_destroy(&pool)
+// 	first, ok_first := handles.pool_insert(&pool, 10)
+// 	second, ok_second := handles.pool_insert(&pool, 20)
+// 	assert(ok_first && ok_second && handles.handle_valid(first))
+// 	assert(handles.pool_remove(&pool, first))
+// 	assert(!handles.pool_contains(&pool, first))
+// 	value_pointer, found := handles.pool_get(&pool, second)
+// 	assert(found && value_pointer^ == 20)
+// 	values := handles.pool_values(&pool)
+// 	assert(len(values) == 1 && values[0] == 20)
+// 	return 0
+// }
+// ```
+
+#import "std:memory"
+
+// Generational opaque reference into a `Pool`.
+// The zero value (`generation == 0`) is always invalid.
+Handle :: struct {
+	index:      u32,
+	generation: u32,
+}
+
+// Sparse indirection slot mapping a `Handle` to its dense element index.
+Slot :: struct {
+	generation:         u32,
+	dense_index:        u32,
+	next_free_plus_one: u32,
+	occupied:           bool,
+}
+
+// Dense-packed generational storage pool backed by an explicit `Allocator`.
+// Zero-initialized `Pool` is valid and empty; assign `allocator` or use `pool_make`.
+Pool :: struct($Element: typeid) {
+	allocator:          Allocator,
+	elements:           []Element,
+	dense_to_slot:      []u32,
+	slots:              []Slot,
+	count:              int,
+	slot_count:         u32,
+	free_head_plus_one: u32,
+	fixed:              bool,
+}
+
+// Reports whether handle has a non-zero generation.
+handle_valid :: proc "contextless" (handle: Handle) -> bool {
+	return handle.generation != 0
+}
+
+// Reports whether left and right refer to the exact same slot and generation.
+handle_equal :: proc "contextless" (left: Handle, right: Handle) -> bool {
+	return left.index == right.index && left.generation == right.generation
+}
+
+// Advances a slot generation counter, skipping 0 so valid handles never become zero.
+next_generation :: proc "contextless" (generation: u32) -> u32 {
+	advanced := generation + 1
+	if advanced == 0 do return 1
+	return advanced
+}
+
+// Creates a growable `Pool` backed by `allocator`, optionally reserving `initial_capacity` slots.
+pool_make :: proc(
+	$Element:         typeid,
+	initial_capacity: int = 0,
+	allocator:        Allocator = context.allocator,
+	location := #caller_location,
+) -> (pool: Pool(Element), ok: bool) {
+	if initial_capacity < 0 do return Pool(Element){}, false
+	created := Pool(Element){allocator = allocator}
+	if initial_capacity > 0 {
+		if !pool_reserve(&created, initial_capacity, location) do return Pool(Element){}, false
+	}
+	return created, true
+}
+
+// Creates a fixed-capacity `Pool` allocated once using `allocator`.
+// Insertions fail cleanly once capacity live elements are reached.
+pool_make_fixed :: proc(
+	$Element:  typeid,
+	capacity:  int,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (pool: Pool(Element), ok: bool) {
+	if allocator.procedure == nil || capacity <= 0 do return Pool(Element){}, false
+	created := Pool(Element){allocator = allocator, fixed = true}
+	if !pool_allocate_capacity(&created, capacity, location) do return Pool(Element){}, false
+	return created, true
+}
+
+// Releases all backing storage owned by `pool` through its `Allocator` and resets `pool` to empty.
+pool_destroy :: proc(pool: ^Pool($Element), location := #caller_location) {
+	if pool == nil do return
+	if pool.allocator.procedure != nil {
+		memory.free_slice(pool.slots, pool.allocator, location)
+		memory.free_slice(pool.dense_to_slot, pool.allocator, location)
+		memory.free_slice(pool.elements, pool.allocator, location)
+	}
+	pool^ = Pool(Element){}
+}
+
+@(private)
+pool_allocate_capacity :: proc(pool: ^Pool($Element), new_capacity: int, location: Source_Place) -> bool {
+	if pool == nil || pool.allocator.procedure == nil || new_capacity <= len(pool.slots) do return false
+
+	new_elements, elements_err := memory.make_slice(Element, new_capacity, pool.allocator, location)
+	if elements_err != .None do return false
+
+	new_dense_to_slot, map_err := memory.make_slice(u32, new_capacity, pool.allocator, location)
+	if map_err != .None {
+		memory.free_slice(new_elements, pool.allocator, location)
+		return false
+	}
+
+	new_slots, slots_err := memory.make_slice(Slot, new_capacity, pool.allocator, location)
+	if slots_err != .None {
+		memory.free_slice(new_dense_to_slot, pool.allocator, location)
+		memory.free_slice(new_elements, pool.allocator, location)
+		return false
+	}
+
+	for index in 0 ..< pool.count {
+		new_elements[index] = pool.elements[index]
+		new_dense_to_slot[index] = pool.dense_to_slot[index]
+	}
+	for index in 0 ..< int(pool.slot_count) {
+		new_slots[index] = pool.slots[index]
+	}
+
+	memory.free_slice(pool.slots, pool.allocator, location)
+	memory.free_slice(pool.dense_to_slot, pool.allocator, location)
+	memory.free_slice(pool.elements, pool.allocator, location)
+
+	pool.elements = new_elements
+	pool.dense_to_slot = new_dense_to_slot
+	pool.slots = new_slots
+	return true
+}
+
+// Ensures pool has capacity for at least minimum_capacity live elements and slots.
+pool_reserve :: proc(pool: ^Pool($Element), minimum_capacity: int, location := #caller_location) -> bool {
+	if pool == nil || minimum_capacity < 0 do return false
+	if minimum_capacity <= len(pool.slots) do return true
+	if pool.fixed || pool.allocator.procedure == nil do return false
+
+	new_capacity := len(pool.slots)
+	if new_capacity < 8 do new_capacity = 8
+	for new_capacity < minimum_capacity {
+		if new_capacity > int(0x3FFF_FFFF_FFFF_FFFF) {
+			new_capacity = minimum_capacity
+			break
+		}
+		new_capacity *= 2
+	}
+	return pool_allocate_capacity(pool, new_capacity, location)
+}
+
+// Inserts value into pool in O(1) time and returns its unique generational `Handle`.
+pool_insert :: proc(pool: ^Pool($Element), value: Element, location := #caller_location) -> (handle: Handle, ok: bool) {
+	if pool == nil do return Handle{}, false
+
+	slot_index := u32(0)
+	if pool.free_head_plus_one != 0 {
+		slot_index = pool.free_head_plus_one - 1
+		pool.free_head_plus_one = pool.slots[slot_index].next_free_plus_one
+		pool.slots[slot_index].next_free_plus_one = 0
+	} else {
+		if int(pool.slot_count) >= len(pool.slots) {
+			if !pool_reserve(pool, int(pool.slot_count) + 1, location) do return Handle{}, false
+		}
+		slot_index = pool.slot_count
+		pool.slot_count += 1
+		pool.slots[slot_index].generation = 1
+	}
+
+	dense_index := u32(pool.count)
+	pool.elements[dense_index] = value
+	pool.dense_to_slot[dense_index] = slot_index
+	pool.slots[slot_index].dense_index = dense_index
+	pool.slots[slot_index].occupied = true
+	pool.count += 1
+
+	return Handle{
+		index      = slot_index,
+		generation = pool.slots[slot_index].generation,
+	}, true
+}
+
+// Reports whether handle refers to a currently live element in pool.
+pool_contains :: proc "contextless" (pool: ^Pool($Element), handle: Handle) -> bool {
+	if pool == nil || !handle_valid(handle) do return false
+	if handle.index >= pool.slot_count do return false
+	slot := pool.slots[handle.index]
+	return slot.occupied && slot.generation == handle.generation
+}
+
+// Looks up handle in O(1) time, returning a mutable pointer into dense storage and whether it is live.
+pool_get :: proc "contextless" (pool: ^Pool($Element), handle: Handle) -> (pointer: ^Element, found: bool) {
+	if !pool_contains(pool, handle) do return nil, false
+	dense_index := pool.slots[handle.index].dense_index
+	return &pool.elements[dense_index], true
+}
+
+// Removes the element referenced by handle in O(1) time using dense swap-remove.
+// Bumps the slot generation (never wrapping to 0) so all prior handles become stale.
+pool_remove :: proc "contextless" (pool: ^Pool($Element), handle: Handle) -> bool {
+	if !pool_contains(pool, handle) do return false
+
+	slot_index := handle.index
+	removed_dense := int(pool.slots[slot_index].dense_index)
+	last_dense := pool.count - 1
+
+	if removed_dense != last_dense {
+		moved_slot := pool.dense_to_slot[last_dense]
+		pool.elements[removed_dense] = pool.elements[last_dense]
+		pool.dense_to_slot[removed_dense] = moved_slot
+		pool.slots[moved_slot].dense_index = u32(removed_dense)
+	}
+
+	zero_value: Element
+	pool.elements[last_dense] = zero_value
+	pool.count -= 1
+
+	pool.slots[slot_index].occupied = false
+	pool.slots[slot_index].generation = next_generation(pool.slots[slot_index].generation)
+	pool.slots[slot_index].next_free_plus_one = pool.free_head_plus_one
+	pool.free_head_plus_one = slot_index + 1
+	return true
+}
+
+// Returns the number of live elements currently stored in pool.
+pool_count :: proc "contextless" (pool: ^Pool($Element)) -> int {
+	if pool == nil do return 0
+	return pool.count
+}
+
+// Returns the current element capacity of pool.
+pool_capacity :: proc "contextless" (pool: ^Pool($Element)) -> int {
+	if pool == nil do return 0
+	return len(pool.slots)
+}
+
+// Returns a contiguous slice view over all live elements for linear cache-friendly iteration.
+pool_values :: proc "contextless" (pool: ^Pool($Element)) -> []Element {
+	if pool == nil || pool.count <= 0 do return nil
+	return pool.elements[:pool.count]
+}

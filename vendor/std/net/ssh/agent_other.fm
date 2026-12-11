@@ -1,0 +1,10 @@
+#+build !linux !windows
+#module ssh
+
+@(private)
+platform_agent_exchange :: proc(agent_path: string, req_payload: []u8, resp_buf: []u8) -> (resp: []u8, err: Error) {
+	_ = agent_path
+	_ = req_payload
+	_ = resp_buf
+	return nil, .Agent_Unavailable
+}

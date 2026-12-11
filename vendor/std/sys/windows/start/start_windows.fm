@@ -1,0 +1,205 @@
+#module start
+
+// The start procedure, which only a program of Windows holds. It declares no foreign procedure: it calls each
+// `Procedure` through the slot of the import table that the table names (start.fm), which the loader of Windows filled
+// before the entry stub ran.
+
+// The types of the procedures of `Procedure`.
+@(private = "file")
+Rtl_Get_Version :: #type proc "win64" (version_information: ^Os_Version_Information) -> i32
+@(private = "file")
+Load_Library_Ex :: #type proc "win64" (library_file_name: [^]u16, file_handle: rawptr, flags: u32) -> rawptr
+@(private = "file")
+Get_Proc_Address :: #type proc "win64" (library_module: rawptr, procedure_name: cstring) -> rawptr
+@(private = "file")
+Get_Module_File_Name :: #type proc "win64" (module: rawptr, file_name: [^]u16, size: u32) -> u32
+@(private = "file")
+Wide_Char_To_Multi_Byte :: #type proc "win64" (code_page: u32, flags: u32, wide_text: [^]u16, wide_count: i32, text: [^]u8, text_count: i32, default_character: cstring, used_default_character: ^i32) -> i32
+@(private = "file")
+Get_Std_Handle :: #type proc "win64" (standard_device: u32) -> rawptr
+@(private = "file")
+Write_File :: #type proc "win64" (file_handle: rawptr, buffer: rawptr, bytes_to_write: u32, bytes_written: ^u32, overlapped: rawptr) -> i32
+@(private = "file")
+Exit_Process :: #type proc "win64" (exit_code: u32)
+
+// RTL_OSVERSIONINFOW, which RtlGetVersion fills.
+@(private = "file")
+Os_Version_Information :: struct {
+	size:          u32,
+	major_version: u32,
+	minor_version: u32,
+	build_number:  u32,
+	platform:      u32,
+	service_pack:  [128]u16,
+}
+#assert(size_of(Os_Version_Information) == 276)
+
+// The flag of LoadLibraryExW that searches the folder of the system only.
+@(private = "file")
+LOAD_LIBRARY_SEARCH_SYSTEM32 :: u32(0x0000_0800)
+// GetStdHandle(STD_ERROR_HANDLE): -12.
+@(private = "file")
+STD_ERROR_HANDLE :: u32(0xFFFF_FFF4)
+// The code page of UTF-8.
+@(private = "file")
+CP_UTF8 :: u32(65001)
+// MB_OK | MB_ICONERROR of MessageBoxW: one button and the icon of an error.
+@(private = "file")
+MESSAGE_BOX_ERROR :: u32(0x10)
+
+// The table of `startup`, which `write_standard_error` reads. `startup` writes it once, before the entry procedure and
+// before any thread.
+@(private = "file")
+program_table: ^Table
+
+// The address that the loader of Windows wrote into the slot of `procedure`.
+@(private = "file")
+procedure_address :: proc "contextless" (table: ^Table, procedure: Procedure) -> rawptr #no_bounds_check {
+	return (^rawptr)(uintptr(int(uintptr(table)) + int(table.procedures[int(procedure)])))^
+}
+
+// Runs before the entry procedure, called by the entry stub with the table of the writer. It reads the version of the
+// running Windows with RtlGetVersion, whose answer no manifest changes, and stops the program with a message when that
+// Windows is older than the minimum. Then it writes into each slot the address of its weak import, and leaves the slot
+// zero when the DLL or the name is missing. It loads a DLL from the folder of the system only: a DLL beside the program
+// does not replace one of the system.
+@(private)
+startup :: proc "win64" (table: ^Table) #no_bounds_check {
+	program_table = table
+	rtl_get_version := transmute(Rtl_Get_Version)procedure_address(table, .RtlGetVersion)
+	information := Os_Version_Information{size = size_of(Os_Version_Information)}
+	if rtl_get_version(&information) == 0 {
+		running := u64(information.major_version) << 48 | u64(information.minor_version) << 32 | u64(information.build_number)
+		if running < table.minimum do refuse(table, running)
+	}
+	load_library := transmute(Load_Library_Ex)procedure_address(table, .LoadLibraryExW)
+	get_proc_address := transmute(Get_Proc_Address)procedure_address(table, .GetProcAddress)
+	start := uintptr(table)
+	entries := ([^]Import)(rawptr(start + size_of(Table)))
+	module: rawptr
+	library := i32(-1)
+	for index in 0 ..< int(table.import_count) {
+		entry := entries[index]
+		if entry.library != library {
+			library = entry.library
+			module = load_library(([^]u16)(rawptr(start + uintptr(entry.library))), nil, LOAD_LIBRARY_SEARCH_SYSTEM32)
+		}
+		if module == nil do continue
+		slot := (^rawptr)(rawptr(uintptr(int(start) + int(entry.slot))))
+		slot^ = get_proc_address(module, cstring(rawptr(start + uintptr(entry.name))))
+	}
+}
+
+// Writes `text` to the standard error of the process, with no context and from any thread: the handler of the system
+// writes a failed check with it (`std:sys/failure`). Before `startup` it writes nothing.
+write_standard_error :: proc "contextless" (text: []u8) {
+	if program_table != nil do table_write_standard_error(program_table, text)
+}
+
+// Writes `text` to the standard error with `GetStdHandle` and `WriteFile` of `table`, again after a partial write.
+@(private = "file")
+table_write_standard_error :: proc "contextless" (table: ^Table, text: []u8) #no_bounds_check {
+	get_std_handle := transmute(Get_Std_Handle)procedure_address(table, .GetStdHandle)
+	write_file := transmute(Write_File)procedure_address(table, .WriteFile)
+	handle := get_std_handle(STD_ERROR_HANDLE)
+	at := 0
+	for at < len(text) {
+		written: u32
+		if write_file(handle, rawptr(uintptr(raw_data(text)) + uintptr(at)), u32(len(text) - at), &written, nil) == 0 || written == 0 do return
+		at += int(written)
+	}
+}
+
+// The type of MessageBoxW, which `refuse` loads from user32.dll: a program that shows no window imports nothing of it.
+@(private = "file")
+Message_Box :: #type proc "win64" (window: rawptr, text: [^]u16, caption: [^]u16, type: u32) -> i32
+
+// Writes `<program>.exe needs Windows <minimum> or later, and this Windows is <running>` to the standard error, or shows
+// it in a message box, then ends the process with `REFUSED_EXIT_CODE`.
+@(private = "file")
+refuse :: proc "contextless" (table: ^Table, running: u64) #no_bounds_check {
+	load_library := transmute(Load_Library_Ex)procedure_address(table, .LoadLibraryExW)
+	get_proc_address := transmute(Get_Proc_Address)procedure_address(table, .GetProcAddress)
+	get_module_file_name := transmute(Get_Module_File_Name)procedure_address(table, .GetModuleFileNameW)
+	exit_process := transmute(Exit_Process)procedure_address(table, .ExitProcess)
+	// The buffers need no zeros: each reads only what it was given.
+	path: [1024]u16 = ---
+	path_length := int(get_module_file_name(nil, &path[0], u32(len(path))))
+	// A path that the buffer cuts ends with its zero; a failure gives 0. The name of the program, which ends with this
+	// zero, is the caption of the message box.
+	if path_length >= len(path) do path_length = len(path) - 1
+	path[path_length] = 0
+	name_start := 0
+	for index in 0 ..< path_length {
+		if path[index] == '\\' || path[index] == '/' do name_start = index + 1
+	}
+	message: [1200]u16 = ---
+	used := 0
+	for index in name_start ..< path_length {
+		message[used] = path[index]
+		used += 1
+	}
+	used = append_text(message[:], used, " needs Windows ")
+	used = append_version(message[:], used, table.minimum)
+	used = append_text(message[:], used, " or later, and this Windows is ")
+	used = append_version(message[:], used, running)
+	if (table.flags & MESSAGE_BOX) != 0 {
+		message[used] = 0
+		user32_name := [?]u16{'u', 's', 'e', 'r', '3', '2', '.', 'd', 'l', 'l', 0}
+		user32 := load_library(&user32_name[0], nil, LOAD_LIBRARY_SEARCH_SYSTEM32)
+		if user32 != nil {
+			message_box := get_proc_address(user32, "MessageBoxW")
+			if message_box != nil {
+				show := transmute(Message_Box)message_box
+				_ = show(nil, &message[0], &path[name_start], MESSAGE_BOX_ERROR)
+			}
+		}
+	} else {
+		wide_char_to_multi_byte := transmute(Wide_Char_To_Multi_Byte)procedure_address(table, .WideCharToMultiByte)
+		message[used] = '\n'
+		used += 1
+		text: [3600]u8 = ---
+		length := wide_char_to_multi_byte(CP_UTF8, 0, &message[0], i32(used), &text[0], i32(len(text)), nil, nil)
+		if length > 0 do table_write_standard_error(table, text[:length])
+	}
+	exit_process(REFUSED_EXIT_CODE)
+}
+
+// `refuse` calls `append_text` and `append_version` twice each: inlined, each call is a copy of the loops, unrolled.
+@(private = "file")
+append_text :: #force_no_inline proc "contextless" (message: []u16, used: int, text: string) -> int #no_bounds_check {
+	at := used
+	for index in 0 ..< len(text) {
+		message[at] = u16(text[index])
+		at += 1
+	}
+	return at
+}
+
+// Writes `version` as `10.0.17763`: the major, the minor and the build.
+@(private = "file")
+append_version :: #force_no_inline proc "contextless" (message: []u16, used: int, version: u64) -> int #no_bounds_check {
+	parts := [3]u64{version >> 48, (version >> 32) & 0xFFFF, version & 0xFFFF_FFFF}
+	at := used
+	for part, index in parts {
+		if index > 0 {
+			message[at] = '.'
+			at += 1
+		}
+		digits: [10]u16 = ---
+		count := 0
+		value := part
+		for {
+			digits[count] = u16('0' + value % 10)
+			count += 1
+			value /= 10
+			if value == 0 do break
+		}
+		for count > 0 {
+			count -= 1
+			message[at] = digits[count]
+			at += 1
+		}
+	}
+	return at
+}

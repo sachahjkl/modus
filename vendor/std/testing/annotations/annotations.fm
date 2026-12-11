@@ -1,0 +1,622 @@
+#module annotations
+
+// The expectations that the comments of a test file state, and their comparison with the output of a check and with
+// the IR of a procedure (src/md/infrastructure/tests_as_code.md). `formula test` reads them; a test of this module
+// gives it an output that the compiler does not give yet, such as the notes of a diagnostic.
+
+#import "std:lang/lexer"
+#import "std:strings"
+
+MAX_ANNOTATIONS :: 256
+MAX_NOTES       :: 256
+MAX_ERRORS      :: 256
+MAX_PATTERNS    :: 512
+
+// A note of a diagnostic: `help: did you mean \`count\`?` has the label `help`.
+Note :: struct {
+	label: string,
+	text:  string,
+}
+
+// How grave a diagnostic is: `error:` or `warning:` in its head.
+Severity :: enum u8 {
+	Error,
+	Warning,
+}
+
+// `// expected-error: text[, line: ±N][, column: N][, fault: why | , missing: why]` on the line of an error, with its
+// caret line and its `// expected-note:` lines below; `// expected-warning:` has the same form for a warning. Each
+// annotation describes the output of today: a plain one an error that exists and must, a `fault` one an error that
+// exists and must go, a `missing` one an error that must exist and does not yet.
+Annotation :: struct {
+	severity:   Severity,
+	file:       string,
+	line:       int,
+	column:     int, // 0: any column
+	span:       int, // the bytes that the underline covers, from `// ^~~`; 0: any span
+	text:       string,
+	fault:      string, // the reason of an error that exists today and must go
+	missing:    string, // the reason of an error that must exist and is missing today
+	first_note: int,
+	note_count: int,
+	matched:    bool,
+}
+
+// One diagnostic of a check: `file:line:column: error: message` (or `warning:`), the underline below its line of
+// source, and its notes. An error about a whole file, as a fault of its name, is `file: error: message`.
+Error :: struct {
+	severity:   Severity,
+	file:       string,
+	line:       int, // 0 for an error that names no line: of a file, or of no file
+	column:     int,
+	span:       int,
+	message:    string,
+	first_note: int,
+	note_count: int,
+	matched:    bool,
+}
+
+// The mode of the code that a pattern reads: `ir:` and `asm:` read both.
+Mode :: enum u8 {
+	Both,
+	Debug,
+	Release,
+}
+
+// The text that a pattern reads: the IR of its procedure, or the disassembly of its machine code.
+Pattern_Kind :: enum u8 {
+	IR,
+	Assembly,
+}
+
+// One pattern over the code of one procedure: `// ir[ debug| release][ not]: text` over its IR, `// asm[ debug|
+// release][ not]: text` over its machine code.
+Pattern :: struct {
+	procedure: string, // the declaration below the block of the pattern
+	line:      int,
+	kind:      Pattern_Kind,
+	mode:      Mode,
+	negative:  bool,
+	text:      string,
+	indent:    string, // the white space before `//`, which `formula test --write-ir` keeps
+}
+
+// What the comments of a test file state.
+Expectations :: struct {
+	annotations:      [MAX_ANNOTATIONS]Annotation,
+	annotation_count: int,
+	notes:            [MAX_NOTES]Note,
+	note_count:       int,
+	patterns:         [MAX_PATTERNS]Pattern,
+	pattern_count:    int,
+	// The first malformed comment: its file, its line and what is wrong; `problem_line` is 0 for none.
+	problem_file:     string,
+	problem_line:     int,
+	problem:          string,
+	// The lines below an annotated line: its caret lines give the columns of its annotations in order, then its
+	// note lines belong to its first annotation.
+	below_line:       int,
+	caret_next:       int,
+	caret_end:        int,
+	note_owner:       int,
+	notes_started:    bool,
+}
+
+// The errors of the output of a check.
+Errors :: struct {
+	errors:     [MAX_ERRORS]Error,
+	count:      int,
+	notes:      [MAX_NOTES]Note,
+	note_count: int,
+}
+
+// The result of `compare`.
+Verdict :: enum u8 {
+	Matches,     // the errors are the plain annotations, one to one: no mark
+	Known_Fault, // the errors are the plain and the `fault` annotations: the output of today, with its marks
+	Fixed,       // the errors are the plain and the `missing` annotations: the marks must go
+	Differs,     // anything else; with marks, a regression
+}
+
+@(private = "file")
+problem :: proc(expectations: ^Expectations, file: string, line: int, text: string) {
+	if expectations.problem_line > 0 do return
+	expectations.problem_file = file
+	expectations.problem_line = line
+	expectations.problem = text
+}
+
+@(private = "file")
+decimal :: proc(text: string) -> (value: int, ok: bool) {
+	if len(text) == 0 do return 0, false
+	for index in 0 ..< len(text) {
+		digit := text[index]
+		if digit < '0' || digit > '9' do return 0, false
+		value = value * 10 + int(digit - '0')
+	}
+	return value, true
+}
+
+// Reads the annotations of `source`, the file `file`, and its IR patterns unless `annotations_only`: the comments
+// that the lexer skips between two tokens, so a string that holds `// expected-error:` states nothing.
+read_comments :: proc(expectations: ^Expectations, file: string, source: string, annotations_only: bool, allocator: Allocator = context.allocator, location := #caller_location) {
+	list, _ := lexer.tokenize(source, allocator, location)
+	line_offsets := lexer.build_line_offsets(source, allocator, location)
+	expectations.below_line = 0
+	tokens := list.tokens[:list.count]
+	gap_start := 0
+	for index := 0; index <= len(tokens); index += 1 {
+		gap_end := len(source)
+		if index < len(tokens) do gap_end = int(tokens[index].start)
+		if gap_end > len(source) do gap_end = len(source)
+		at := gap_start
+		for at + 1 < gap_end {
+			if source[at] == '/' && source[at + 1] == '*' {
+				depth := 1
+				at += 2
+				for at + 1 < gap_end && depth > 0 {
+					if source[at] == '/' && source[at + 1] == '*' {
+						depth += 1
+						at += 2
+					} else if source[at] == '*' && source[at + 1] == '/' {
+						depth -= 1
+						at += 2
+					} else {
+						at += 1
+					}
+				}
+				continue
+			}
+			if source[at] == '/' && source[at + 1] == '/' {
+				comment_end := at
+				for comment_end < gap_end && source[comment_end] != '\n' do comment_end += 1
+				read_comment(expectations, file, source, line_offsets, at, comment_end, annotations_only)
+				at = comment_end
+				continue
+			}
+			at += 1
+		}
+		if index < len(tokens) {
+			end := int(tokens[index].start + tokens[index].length)
+			if end > gap_start do gap_start = end
+		}
+	}
+	if !annotations_only do attach_patterns(expectations, file, source)
+}
+
+// Reads one comment `source[start:end]`, which starts with `//`.
+@(private = "file")
+read_comment :: proc(expectations: ^Expectations, file: string, source: string, line_offsets: []u32, start: int, end: int, annotations_only: bool) {
+	location := lexer.location_of_lines(line_offsets, start)
+	line := int(location.line)
+	line_start := start - int(location.column) + 1
+	standalone := strings.trim_space(source[line_start:start]) == ""
+	body := source[start + 2:end]
+	if len(body) > 0 && body[len(body) - 1] == '\r' do body = body[:len(body) - 1]
+	text := strings.trim_space(body)
+	if strings.has_prefix(text, "expected-error:") || strings.has_prefix(text, "expected-warning:") {
+		if standalone {
+			problem(expectations, file, line, "an annotation stands on a line of its own: put it on the line of its error")
+			return
+		}
+		read_annotations(expectations, file, line, text)
+		return
+	}
+	if standalone && text == "^" || standalone && strings.has_prefix(text, "^~") {
+		// The `^` stands under the column of the error, on the next lines of the annotations, before their notes.
+		if expectations.below_line == 0 || line != expectations.below_line + 1 || expectations.notes_started || expectations.caret_next >= expectations.caret_end {
+			problem(expectations, file, line, "a caret line `// ^` follows no annotation")
+			return
+		}
+		for index in 1 ..< len(text) {
+			if text[index] != '~' {
+				problem(expectations, file, line, "a caret line holds only `^`, then `~` under the rest of the span")
+				return
+			}
+		}
+		annotation := &expectations.annotations[expectations.caret_next]
+		if annotation.column != 0 {
+			problem(expectations, file, line, "an annotation has a caret line and a column")
+			return
+		}
+		caret := strings.index_byte(body, '^')
+		annotation.column = start + 2 + caret - line_start + 1
+		if len(text) > 1 do annotation.span = len(text)
+		expectations.caret_next += 1
+		expectations.below_line = line
+		return
+	}
+	if strings.has_prefix(text, "expected-note:") {
+		if !standalone || expectations.below_line == 0 || line != expectations.below_line + 1 || expectations.note_owner < 0 {
+			problem(expectations, file, line, "an expected note follows no annotated line: put it on the line below its error")
+			return
+		}
+		rest := strings.trim_space(text[len("expected-note:"):])
+		colon := strings.index_byte(rest, ':')
+		label := rest[:colon] if colon > 0 else ""
+		note_text := strings.trim_space(rest[colon + 1:]) if colon > 0 else ""
+		if label != "help" && label != "note" && label != "expected" {
+			problem(expectations, file, line, "an expected note names no label: write // expected-note: help: text (or note:, expected:)")
+			return
+		}
+		if len(note_text) == 0 {
+			problem(expectations, file, line, "an expected note states no text")
+			return
+		}
+		if expectations.note_count == MAX_NOTES do return
+		owner := &expectations.annotations[expectations.note_owner]
+		if owner.note_count == 0 do owner.first_note = expectations.note_count
+		expectations.notes[expectations.note_count] = Note{label = label, text = note_text}
+		expectations.note_count += 1
+		owner.note_count += 1
+		expectations.notes_started = true
+		expectations.below_line = line
+		return
+	}
+	if strings.has_prefix(text, "expected-") {
+		problem(expectations, file, line, "an unknown annotation: write // expected-error: text, // expected-warning: text, or // expected-note: label: text below it")
+		return
+	}
+	// A directive of the old form would check nothing in silence.
+	if standalone && (strings.has_prefix(text, "run:") || strings.has_prefix(text, "trap:") || strings.has_prefix(text, "error:") || strings.has_prefix(text, "code:") || strings.has_prefix(text, "host:") || strings.has_prefix(text, "fault:")) {
+		problem(expectations, file, line, "a directive of the old form checks nothing: write a @(test) procedure, an annotation or #+build (tests_as_code.md)")
+		return
+	}
+	if annotations_only || !standalone do return
+	kind := Pattern_Kind.IR
+	head := "ir"
+	if strings.has_prefix(text, "asm") {
+		kind = .Assembly
+		head = "asm"
+	}
+	if text != head && !strings.has_prefix(text, head) do return
+	if len(text) > len(head) && text[len(head)] != ':' && text[len(head)] != ' ' do return
+	colon := strings.index_byte(text, ':')
+	if colon < 0 do return
+	pattern := Pattern{line = line, kind = kind, text = strings.trim_space(text[colon + 1:]), indent = source[line_start:start]}
+	switch text[len(head):colon] {
+	case "":
+	case " not":
+		pattern.negative = true
+	case " debug":
+		pattern.mode = .Debug
+	case " debug not":
+		pattern.mode = .Debug
+		pattern.negative = true
+	case " release":
+		pattern.mode = .Release
+	case " release not":
+		pattern.mode = .Release
+		pattern.negative = true
+	case:
+		if kind == .IR do problem(expectations, file, line, "an unknown IR pattern: write // ir[ debug| release][ not]: text")
+		else do problem(expectations, file, line, "an unknown assembly pattern: write // asm[ debug| release][ not]: text")
+		return
+	}
+	if len(pattern.text) == 0 {
+		problem(expectations, file, line, "an IR pattern states no text" if kind == .IR else "an assembly pattern states no text")
+		return
+	}
+	if expectations.pattern_count < MAX_PATTERNS {
+		expectations.patterns[expectations.pattern_count] = pattern
+		expectations.pattern_count += 1
+	}
+}
+
+// Reads the annotations of one comment of a line of code: each part between two `//` that starts with
+// `expected-error:` or `expected-warning:` is one; another part is a remark.
+@(private = "file")
+read_annotations :: proc(expectations: ^Expectations, file: string, line: int, text: string) {
+	expectations.below_line = line
+	expectations.caret_next = expectations.annotation_count
+	expectations.note_owner = expectations.annotation_count
+	expectations.notes_started = false
+	rest := text
+	for len(rest) > 0 {
+		part := rest
+		next := strings.index(rest, "//")
+		if next >= 0 do part = rest[:next]
+		rest = rest[next + 2:] if next >= 0 else ""
+		part = strings.trim_space(part)
+		head := "expected-error:"
+		severity := Severity.Error
+		if strings.has_prefix(part, "expected-warning:") {
+			head = "expected-warning:"
+			severity = .Warning
+		}
+		if !strings.has_prefix(part, head) do continue
+		annotation := Annotation{severity = severity, file = file, line = line, text = strings.trim_space(part[len(head):])}
+		// `text[, line: ±N][, column: N][, fault: why | , missing: why]`: the reason comes last, so it may hold any text.
+		if comma := strings.index(annotation.text, ", fault:"); comma >= 0 {
+			annotation.fault = strings.trim_space(annotation.text[comma + len(", fault:"):])
+			annotation.text = strings.trim_space(annotation.text[:comma])
+			if len(annotation.fault) == 0 do problem(expectations, file, line, "a fault states no reason")
+		}
+		if comma := strings.index(annotation.text, ", missing:"); comma >= 0 {
+			annotation.missing = strings.trim_space(annotation.text[comma + len(", missing:"):])
+			annotation.text = strings.trim_space(annotation.text[:comma])
+			if len(annotation.missing) == 0 do problem(expectations, file, line, "a missing error states no reason")
+			if len(annotation.fault) > 0 do problem(expectations, file, line, "an annotation is a fault or a missing error, not both")
+		}
+		if comma := strings.index(annotation.text, ", column:"); comma >= 0 {
+			column, ok := decimal(strings.trim_space(annotation.text[comma + len(", column:"):]))
+			if !ok || column == 0 do problem(expectations, file, line, "a column is a number from 1")
+			annotation.column = column
+			annotation.text = strings.trim_space(annotation.text[:comma])
+		}
+		// An error on a line that cannot hold a comment (a blank line, the end of the file, a place that a fault
+		// gives in a string) is named from a line near it: `, line: +1` is the line below.
+		if comma := strings.index(annotation.text, ", line:"); comma >= 0 {
+			offset_text := strings.trim_space(annotation.text[comma + len(", line:"):])
+			sign := 0
+			if strings.has_prefix(offset_text, "+") do sign = 1
+			if strings.has_prefix(offset_text, "-") do sign = -1
+			offset, ok := decimal(offset_text[1:] if sign != 0 else "")
+			if sign == 0 || !ok || offset == 0 do problem(expectations, file, line, "a line is an offset with its sign: , line: +1 or , line: -2")
+			annotation.line = line + sign * offset
+			annotation.text = strings.trim_space(annotation.text[:comma])
+		}
+		if len(annotation.text) == 0 {
+			problem(expectations, file, line, "an annotation states no text of its error")
+		} else if expectations.annotation_count < MAX_ANNOTATIONS {
+			expectations.annotations[expectations.annotation_count] = annotation
+			expectations.annotation_count += 1
+		}
+	}
+	expectations.caret_end = expectations.annotation_count
+	if expectations.note_owner == expectations.annotation_count do expectations.note_owner = -1
+}
+
+// Gives each pattern the procedure that its block describes: the first declaration below the block, after comment
+// and attribute lines.
+@(private = "file")
+attach_patterns :: proc(expectations: ^Expectations, file: string, source: string) {
+	for index in 0 ..< expectations.pattern_count {
+		pattern := &expectations.patterns[index]
+		line_number := 0
+		pos := 0
+		bytes := transmute([]u8)source
+		name := ""
+		for pos < len(bytes) {
+			line_start := pos
+			for pos < len(bytes) && bytes[pos] != '\n' do pos += 1
+			line := source[line_start:pos]
+			if pos < len(bytes) do pos += 1
+			line_number += 1
+			if line_number <= pattern.line do continue
+			trimmed := strings.trim_space(line)
+			if len(trimmed) == 0 || strings.has_prefix(trimmed, "//") || strings.has_prefix(trimmed, "@") do continue
+			if separator := strings.index(trimmed, "::"); separator > 0 do name = strings.trim_space(trimmed[:separator])
+			break
+		}
+		if len(name) == 0 {
+			problem(expectations, file, pattern.line, "an IR pattern describes no declaration: put its block above a procedure" if pattern.kind == .IR else "an assembly pattern describes no declaration: put its block above a procedure")
+			return
+		}
+		pattern.procedure = name
+	}
+}
+
+// Reads the diagnostics of the output of a check: a head `file:line:column: error: message` (or `error: message` with no
+// place; `warning:` for a warning), the underline `^~~` below its line of source, and its notes, indented, as
+// `help: text`.
+read_errors :: proc(errors: ^Errors, output: string) {
+	bytes := transmute([]u8)output
+	pos := 0
+	for pos < len(bytes) {
+		line_start := pos
+		for pos < len(bytes) && bytes[pos] != '\n' do pos += 1
+		line := output[line_start:pos]
+		if pos < len(bytes) do pos += 1
+		trimmed := strings.trim_space(line)
+		if errors.count > 0 && len(line) > 0 && (line[0] == ' ' || line[0] == '\t') {
+			last := &errors.errors[errors.count - 1]
+			if strings.has_prefix(trimmed, "|") {
+				// The underline: only white space between `|` and `^`.
+				underline := strings.trim_space(trimmed[1:])
+				if strings.has_prefix(underline, "^") {
+					span := 1
+					for span < len(underline) && underline[span] == '~' do span += 1
+					if span == len(underline) do last.span = span
+				}
+				continue
+			}
+			colon := strings.index(trimmed, ": ")
+			label := trimmed[:colon] if colon > 0 else ""
+			if (label == "help" || label == "note" || label == "expected") && errors.note_count < MAX_NOTES {
+				if last.note_count == 0 do last.first_note = errors.note_count
+				errors.notes[errors.note_count] = Note{label = label, text = strings.trim_space(trimmed[colon + 2:])}
+				errors.note_count += 1
+				last.note_count += 1
+			}
+			continue
+		}
+		if errors.count == MAX_ERRORS do continue
+		if strings.has_prefix(line, "error: ") || strings.has_prefix(line, "warning: ") {
+			severity := Severity.Warning if line[0] == 'w' else Severity.Error
+			errors.errors[errors.count] = Error{severity = severity, message = strings.trim_space(line[len("warning: " if severity == .Warning else "error: "):])}
+			errors.count += 1
+			continue
+		}
+		severity := Severity.Error
+		head := ": error: "
+		marker := strings.index(line, head)
+		if marker < 0 {
+			head = ": warning: "
+			severity = .Warning
+			marker = strings.index(line, head)
+		}
+		if marker < 0 do continue
+		place := line[:marker]
+		error := Error{severity = severity, message = strings.trim_space(line[marker + len(head):])}
+		// The path may hold a colon, as `C:\...` does: the line and the column are the last two fields.
+		column_colon := strings.last_index_byte(place, ':')
+		if column_colon > 0 {
+			line_colon := strings.last_index_byte(place[:column_colon], ':')
+			line_value, line_ok := 0, false
+			if line_colon > 0 do line_value, line_ok = decimal(place[line_colon + 1:column_colon])
+			column_value, column_ok := decimal(place[column_colon + 1:])
+			if line_ok && column_ok {
+				error.file = place[:line_colon]
+				error.line = line_value
+				error.column = column_value
+			}
+		}
+		// No line and no column: the place is the file.
+		if error.line == 0 do error.file = place
+		errors.errors[errors.count] = error
+		errors.count += 1
+	}
+}
+
+// True when `error` is the diagnostic that `annotation` states: the same severity, the same line of the same file (any line of its file for an
+// error that names a file and no line, any line for an error with no place, when the annotation states no column), the
+// column and the span when the annotation gives them, a message that holds its text, and each note that it names among
+// the notes of the error. A note that no annotation names is free.
+annotation_matches :: proc(expectations: ^Expectations, errors: ^Errors, annotation: Annotation, error: Error) -> bool {
+	if annotation.severity != error.severity do return false
+	if error.line > 0 {
+		if annotation.file != error.file || annotation.line != error.line do return false
+		if annotation.column != 0 && annotation.column != error.column do return false
+		if annotation.span != 0 && annotation.span != error.span do return false
+	} else if annotation.column != 0 {
+		// An annotation that states a column states a place, which an error with no line does not have.
+		return false
+	} else if len(error.file) > 0 && annotation.file != error.file {
+		return false
+	}
+	if !strings.contains(error.message, annotation.text) do return false
+	for index in annotation.first_note ..< annotation.first_note + annotation.note_count {
+		expected := expectations.notes[index]
+		found := false
+		for k in error.first_note ..< error.first_note + error.note_count {
+			note := errors.notes[k]
+			if note.label == expected.label && strings.contains(note.text, expected.text) {
+				found = true
+				break
+			}
+		}
+		if !found do return false
+	}
+	return true
+}
+
+// True when the errors match, one to one, the plain annotations and those of one kind of mark: the `fault` ones (the
+// output of today) or the `missing` ones (the output once the faults are fixed). The flags `matched` of the
+// annotations and of the errors tell the pairs.
+matches_with :: proc(expectations: ^Expectations, errors: ^Errors, faults: bool) -> bool {
+	for k in 0 ..< expectations.annotation_count do expectations.annotations[k].matched = false
+	for index in 0 ..< errors.count do errors.errors[index].matched = false
+	all_match := true
+	for index in 0 ..< errors.count {
+		error := &errors.errors[index]
+		for k in 0 ..< expectations.annotation_count {
+			annotation := &expectations.annotations[k]
+			if annotation.matched || !annotation_counts(annotation^, faults) do continue
+			if !annotation_matches(expectations, errors, annotation^, error^) do continue
+			annotation.matched = true
+			error.matched = true
+			break
+		}
+		if !error.matched do all_match = false
+	}
+	for k in 0 ..< expectations.annotation_count {
+		annotation := expectations.annotations[k]
+		if annotation_counts(annotation, faults) && !annotation.matched do all_match = false
+	}
+	return all_match
+}
+
+// True when `annotation` takes part in the comparison with the output of today (`faults`) or with the output once the
+// faults are fixed.
+annotation_counts :: proc(annotation: Annotation, faults: bool) -> bool {
+	if len(annotation.fault) > 0 do return faults
+	if len(annotation.missing) > 0 do return !faults
+	return true
+}
+
+// Compares the errors with the annotations. With no mark, the errors must be the annotations. With marks, the errors
+// of today must be the plain and the `fault` annotations; once they are the plain and the `missing` ones, the faults
+// are fixed. Anything else is a regression; the flags `matched` then tell its difference from the output of today.
+compare :: proc(expectations: ^Expectations, errors: ^Errors) -> Verdict {
+	marked := false
+	for k in 0 ..< expectations.annotation_count {
+		annotation := expectations.annotations[k]
+		if len(annotation.fault) > 0 || len(annotation.missing) > 0 do marked = true
+	}
+	if !marked do return .Matches if matches_with(expectations, errors, true) else .Differs
+	// The fixed output first: a `fault` annotation names no note, so it matches the fixed error too when only its notes
+	// change.
+	if matches_with(expectations, errors, false) do return .Fixed
+	if matches_with(expectations, errors, true) do return .Known_Fault
+	return .Differs
+}
+
+// The wildcard of a pattern: `{{.*}}` matches any text of the line, as in FileCheck.
+WILDCARD :: "{{.*}}"
+
+// True when `line` holds `pattern`: its parts between wildcards, in order.
+line_holds :: proc(line: string, pattern: string) -> bool {
+	rest := line
+	parts := pattern
+	for {
+		part := parts
+		next := strings.index(parts, WILDCARD)
+		if next >= 0 do part = parts[:next]
+		at := strings.index(rest, part)
+		if at < 0 do return false
+		rest = rest[at + len(part):]
+		if next < 0 do return true
+		parts = parts[next + len(WILDCARD):]
+	}
+}
+
+// True when `pattern` reads the text of `kind` of `procedure` in `mode`.
+pattern_applies :: proc(pattern: Pattern, kind: Pattern_Kind, procedure: string, mode: Mode) -> bool {
+	return pattern.kind == kind && pattern.procedure == procedure && (pattern.mode == .Both || pattern.mode == mode)
+}
+
+// The first pattern that fails: its index, and for a negative pattern the line that holds it. `pattern` is -1 when
+// the patterns hold.
+Pattern_Failure :: struct {
+	pattern: int,
+	line:    string,
+}
+
+// Checks the patterns of `kind` of `procedure` in `mode` on `text`, as FileCheck reads them: each positive pattern
+// holds in a line after the line of the previous one, and a negative pattern in no line between the two positive
+// patterns around it (or the start, or the end).
+patterns_hold :: proc(expectations: ^Expectations, kind: Pattern_Kind, procedure: string, mode: Mode, text: string, allocator: Allocator = context.allocator, location := #caller_location) -> Pattern_Failure {
+	lines, _ := strings.split_lines(text, allocator, location)
+	cursor := 0
+	first_negative := -1
+	for index := 0; index <= expectations.pattern_count; index += 1 {
+		positive := index < expectations.pattern_count
+		if positive {
+			pattern := expectations.patterns[index]
+			if !pattern_applies(pattern, kind, procedure, mode) do continue
+			if pattern.negative {
+				if first_negative < 0 do first_negative = index
+				continue
+			}
+		}
+		found := len(lines)
+		if positive {
+			found = cursor
+			for found < len(lines) && !line_holds(lines[found], expectations.patterns[index].text) do found += 1
+			if found == len(lines) do return Pattern_Failure{pattern = index}
+		}
+		if first_negative >= 0 {
+			for k in first_negative ..< index {
+				negative := expectations.patterns[k]
+				if !negative.negative || !pattern_applies(negative, kind, procedure, mode) do continue
+				for line in cursor ..< found {
+					if line_holds(lines[line], negative.text) do return Pattern_Failure{pattern = k, line = lines[line]}
+				}
+			}
+			first_negative = -1
+		}
+		cursor = found + 1
+	}
+	return Pattern_Failure{pattern = -1}
+}

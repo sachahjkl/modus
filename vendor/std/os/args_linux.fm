@@ -1,0 +1,152 @@
+#module os
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "std:sys/linux"
+
+@(private)
+platform_initialize_args :: proc "c" (argument_count: i32, argument_values: [^]cstring) {
+	if argument_count <= 0 || argument_values == nil {
+		args = nil
+		return
+	}
+	count := int(argument_count)
+	byte_count := count * size_of(string)
+	mapped := linux.memory_map_raw(nil, uint(byte_count), linux.PROT_READ | linux.PROT_WRITE, linux.MAP_PRIVATE | linux.MAP_ANONYMOUS, -1, 0)
+	if mapped < 0 && mapped >= -4095 {
+		args = nil
+		return
+	}
+	entries := ([^]string)(uintptr(mapped))[:count]
+	for index in 0 ..< count {
+		raw_bytes := transmute([^]u8)argument_values[index]
+		if raw_bytes == nil {
+			entries[index] = ""
+			continue
+		}
+		length := 0
+		for raw_bytes[length] != 0 {
+			length += 1
+		}
+		entries[index] = transmute(string)(raw_bytes[:length])
+	}
+	args = entries
+}
+
+@(private)
+platform_command_line_arguments :: proc(allocator: Allocator, location: Source_Place) -> (arguments: []string, err: Error) {
+	raw, read_err := read_entire_file("/proc/self/cmdline", heap_allocator(), location)
+	if read_err != .None do return nil, read_err
+	defer memory.free(raw, heap_allocator(), location)
+	if len(raw) == 0 do return nil, .None
+
+	list := collections.array_make(string, 8, allocator, location)
+	defer collections.destroy(&list, location)
+
+	start := 0
+	for index in 0 ..< len(raw) {
+		if raw[index] == 0 {
+			cloned, clone_err := strings.clone(transmute(string)(raw[start:index]), allocator, location)
+			if clone_err != .None {
+				for item in collections.to_slice(&list) do memory.free(item, allocator, location)
+				return nil, allocator_error_to_os_error(clone_err)
+			}
+			if app_err := collections.append(&list, cloned, location); app_err != .None {
+				memory.free(cloned, allocator, location)
+				for item in collections.to_slice(&list) do memory.free(item, allocator, location)
+				return nil, allocator_error_to_os_error(app_err)
+			}
+			start = index + 1
+		}
+	}
+	if start < len(raw) {
+		cloned, clone_err := strings.clone(transmute(string)(raw[start:]), allocator, location)
+		if clone_err != .None {
+			for item in collections.to_slice(&list) do memory.free(item, allocator, location)
+			return nil, allocator_error_to_os_error(clone_err)
+		}
+		if app_err := collections.append(&list, cloned, location); app_err != .None {
+			memory.free(cloned, allocator, location)
+			for item in collections.to_slice(&list) do memory.free(item, allocator, location)
+			return nil, allocator_error_to_os_error(app_err)
+		}
+	}
+
+	items := collections.to_slice(&list)
+	if len(items) == 0 do return nil, .None
+	result, slice_err := memory.make_slice_non_zeroed(string, len(items), allocator, location)
+	if slice_err != .None {
+		for item in items do memory.free(item, allocator, location)
+		return nil, allocator_error_to_os_error(slice_err)
+	}
+	for index in 0 ..< len(items) {
+		result[index] = items[index]
+	}
+	return result, .None
+}
+
+@(private)
+platform_exit :: proc(exit_code: int) {
+	linux.process_exit(i32(exit_code))
+}
+
+@(private)
+platform_pid :: proc() -> int {
+	return int(linux.process_identifier())
+}
+
+@(private)
+platform_current_thread_id :: proc() -> int {
+	return int(linux.thread_identifier())
+}
+
+@(private)
+platform_processor_count :: proc() -> int {
+	mask: [128]u8
+	bytes_written := linux.scheduler_affinity_get(0, mask[:])
+	if bytes_written <= 0 do return 1
+	limit := int(bytes_written)
+	if limit > len(mask) do limit = len(mask)
+	count := 0
+	for index in 0 ..< limit {
+		bits := mask[index]
+		for bits != 0 {
+			bits &= bits - 1
+			count += 1
+		}
+	}
+	if count == 0 do return 1
+	return count
+}
+
+@(private)
+platform_write_standard_output :: proc(text: string) -> bool {
+	if len(text) == 0 do return true
+	return linux.write_standard_output(text) >= 0
+}
+
+@(private)
+platform_write_standard_error :: proc(text: string) -> bool {
+	if len(text) == 0 do return true
+	return linux.write_bytes(linux.STDERR, transmute([]u8)text) >= 0
+}
+
+@(private)
+platform_stream_is_terminal :: proc(stream: Standard_Stream) -> bool {
+	descriptor := linux.STDOUT
+	if stream == .Input do descriptor = linux.STDIN
+	else if stream == .Error do descriptor = linux.STDERR
+	termios: linux.Terminal_Modes
+	return linux.descriptor_ioctl(descriptor, linux.TCGETS, u64(uintptr(&termios))) == 0
+}
+
+@(private)
+platform_monotonic_nanoseconds :: proc() -> i64 {
+	return linux.monotonic_nanoseconds()
+}
+
+@(private)
+platform_executable_path :: proc(allocator: Allocator, location: Source_Place) -> (result: string, err: Error) {
+	return read_link("/proc/self/exe", allocator, location)
+}

@@ -1,0 +1,997 @@
+#module lz4
+
+// Pure-Formula LZ4 block (`compress_bound`, `compress_block`,
+// `compress_block_with_table`, `compress_block_alloc`, `decompress_block`) and
+// standard LZ4 Frame Format (`frame_compress`, `frame_compress_with_table`,
+// `frame_compress_bound`, `frame_content_size`, `frame_decompress`,
+// `frame_decompress_alloc`) codec using `hash.xxhash32`. Zero OS imports and
+// strict bounds checking against hostile or truncated inputs.
+//
+// ```formula
+// #module example
+//
+// #import "std:compress/lz4"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	backing: [65536]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	payload := transmute([]u8)string("formula lz4 compression repeats repeats repeats!")
+// 	options := lz4.Frame_Options{
+// 		include_content_size     = true,
+// 		include_content_checksum = true,
+// 	}
+// 	framed, ok_c := lz4.frame_compress(payload, options, alloc)
+// 	assert(ok_c)
+// 	defer memory.free_slice(framed, alloc)
+// 	restored, ok_d := lz4.frame_decompress_alloc(framed, allocator = alloc)
+// 	assert(ok_d && memory.bytes_equal(restored, payload))
+// 	memory.free_slice(restored, alloc)
+// 	return 0
+// }
+// ```
+
+#import "base:intrinsics"
+#import "std:hash"
+#import "std:memory"
+
+// Standard LZ4 Frame Format magic number (little-endian: 04 22 4D 18).
+FRAME_MAGIC :: u32(0x184D2204)
+
+// Required hash table entry count for `compress_block_with_table`.
+HASH_TABLE_SIZE :: 4096
+
+// Hash table index bit width (2^12 = 4096).
+HASH_LOG :: u32(12)
+
+// Minimum match length in LZ4 block encoding.
+MINIMUM_MATCH :: 4
+
+// Trailing literal bytes always emitted uncompressed at the end of a non-empty block.
+LAST_LITERALS :: 5
+
+// Minimum bytes remaining required to begin a new match search.
+MATCH_FIND_LIMIT :: 12
+
+// Maximum backward match distance representable in a 16-bit LZ4 offset.
+MAXIMUM_DISTANCE :: 65535
+
+// LZ4 Frame BD block maximum size code for 64 KB blocks.
+BLOCK_MAX_64KB :: u8(4)
+// LZ4 Frame BD block maximum size code for 256 KB blocks.
+BLOCK_MAX_256KB :: u8(5)
+// LZ4 Frame BD block maximum size code for 1 MB blocks.
+BLOCK_MAX_1MB :: u8(6)
+// LZ4 Frame BD block maximum size code for 4 MB blocks.
+BLOCK_MAX_4MB :: u8(7)
+
+// Configuration for LZ4 Frame compression.
+// Zero value produces a valid frame with 64 KB independent blocks.
+Frame_Options :: struct {
+	block_max_size_code:      u8,   // 0 defaults to `BLOCK_MAX_64KB` (4..7 valid)
+	include_content_size:     bool, // emit 8-byte uncompressed content size in header
+	include_content_checksum: bool, // emit 4-byte XXHash32 checksum of uncompressed content
+	include_block_checksum:   bool, // emit 4-byte XXHash32 checksum after each block
+}
+
+@(private)
+read_u16_le_at :: proc "contextless" (data: []u8, offset: int) -> u16 {
+	return intrinsics.unaligned_load((^u16)(&data[offset]))
+}
+
+@(private)
+read_u32_le_at :: proc "contextless" (data: []u8, offset: int) -> u32 {
+	return intrinsics.unaligned_load((^u32)(&data[offset]))
+}
+
+@(private)
+read_u64_le_at :: proc "contextless" (data: []u8, offset: int) -> u64 {
+	return intrinsics.unaligned_load((^u64)(&data[offset]))
+}
+
+@(private)
+write_u16_le_at :: proc "contextless" (data: []u8, offset: int, value: u16) {
+	intrinsics.unaligned_store((^u16)(&data[offset]), value)
+}
+
+@(private)
+write_u32_le_at :: proc "contextless" (data: []u8, offset: int, value: u32) {
+	intrinsics.unaligned_store((^u32)(&data[offset]), value)
+}
+
+@(private)
+write_u64_le_at :: proc "contextless" (data: []u8, offset: int, value: u64) {
+	intrinsics.unaligned_store((^u64)(&data[offset]), value)
+}
+
+// Returns the maximum compressed byte size of an LZ4 block for `input_size` bytes.
+compress_bound :: proc "contextless" (input_size: int) -> int {
+	if input_size <= 0 do return 0
+	return input_size + (input_size / 255) + 16
+}
+
+@(private)
+lz4_hash_sequence :: proc "contextless" (sequence: u32) -> int {
+	return int((sequence * u32(2654435761)) >> (32 - HASH_LOG))
+}
+
+@(private)
+lz4_write_extended_length :: proc "contextless" (destination: []u8, position: ^int, extra: int) -> bool {
+	remaining := extra
+	for remaining >= 255 {
+		if position^ >= len(destination) do return false
+		destination[position^] = 255
+		position^ += 1
+		remaining -= 255
+	}
+	if position^ >= len(destination) do return false
+	destination[position^] = u8(remaining)
+	position^ += 1
+	return true
+}
+
+// Compresses `source` into `destination` as a raw LZ4 block using caller-provided `hash_table` scratch.
+compress_block_with_table :: proc "contextless" (
+	destination: []u8,
+	source:      []u8,
+	hash_table:  ^[HASH_TABLE_SIZE]u32,
+) -> (written: int, ok: bool) {
+	if hash_table == nil do return 0, false
+	input_length := len(source)
+	if input_length == 0 do return 0, true
+
+	table_u64 := ([^]u64)(rawptr(hash_table))
+	for index in 0 ..< HASH_TABLE_SIZE / 2 {
+		table_u64[index] = 0
+	}
+
+	src_ptr := raw_data(source)
+	dst_ptr := raw_data(destination)
+	dst_capacity := len(destination)
+	table_ptr := ([^]u32)(rawptr(hash_table))
+
+	output_position := 0
+	anchor := 0
+
+	if input_length >= MATCH_FIND_LIMIT + 1 {
+		match_limit := input_length - LAST_LITERALS
+		match_find_limit := input_length - MATCH_FIND_LIMIT
+		cursor := 0
+
+		for cursor <= match_find_limit {
+			// Tight inner match search loop.
+			candidate := 0
+			distance := 0
+			found := false
+			for cursor <= match_find_limit {
+				sequence := intrinsics.unaligned_load((^u32)(&src_ptr[cursor]))
+				bucket := lz4_hash_sequence(sequence)
+				stored := table_ptr[bucket]
+				table_ptr[bucket] = u32(cursor + 1)
+				if stored != 0 {
+					cand := int(stored) - 1
+					dist := cursor - cand
+					if dist <= MAXIMUM_DISTANCE && intrinsics.unaligned_load((^u32)(&src_ptr[cand])) == sequence {
+						candidate = cand
+						distance = dist
+						found = true
+						break
+					}
+				}
+				cursor += 1 + ((cursor - anchor) >> 6)
+			}
+			if !found do break
+
+			// Extend match length starting at 4 bytes using 8-byte unaligned loads.
+			match_length := MINIMUM_MATCH
+			for cursor + match_length + 8 <= match_limit {
+				a := intrinsics.unaligned_load((^u64)(&src_ptr[candidate + match_length]))
+				b := intrinsics.unaligned_load((^u64)(&src_ptr[cursor + match_length]))
+				diff := a ~ b
+				if diff != 0 {
+					match_length += int(intrinsics.count_trailing_zeros(diff) >> 3)
+					break
+				}
+				match_length += 8
+			}
+			for cursor + match_length < match_limit && src_ptr[candidate + match_length] == src_ptr[cursor + match_length] {
+				match_length += 1
+			}
+
+			literal_length := cursor - anchor
+			token_literal := literal_length
+			if token_literal > 15 do token_literal = 15
+			match_extra := match_length - MINIMUM_MATCH
+			token_match := match_extra
+			if token_match > 15 do token_match = 15
+
+			if output_position >= dst_capacity do return 0, false
+			dst_ptr[output_position] = u8((token_literal << 4) | token_match)
+			output_position += 1
+
+			if literal_length < 15 && output_position + 16 <= dst_capacity && anchor + 16 <= input_length {
+				intrinsics.unaligned_store((^u64)(&dst_ptr[output_position]), intrinsics.unaligned_load((^u64)(&src_ptr[anchor])))
+				intrinsics.unaligned_store((^u64)(&dst_ptr[output_position + 8]), intrinsics.unaligned_load((^u64)(&src_ptr[anchor + 8])))
+				output_position += literal_length
+			} else {
+				if literal_length >= 15 {
+					if !lz4_write_extended_length(destination, &output_position, literal_length - 15) do return 0, false
+				}
+				if output_position + literal_length > dst_capacity do return 0, false
+				if literal_length > 0 {
+					if output_position + literal_length + 8 <= dst_capacity && anchor + literal_length + 8 <= input_length {
+						copied := 0
+						for copied < literal_length {
+							intrinsics.unaligned_store((^u64)(&dst_ptr[output_position + copied]), intrinsics.unaligned_load((^u64)(&src_ptr[anchor + copied])))
+							copied += 8
+						}
+					} else {
+						_ = memory.bytes_copy(destination[output_position : output_position + literal_length], source[anchor:cursor])
+					}
+					output_position += literal_length
+				}
+			}
+
+			if output_position + 2 > dst_capacity do return 0, false
+			intrinsics.unaligned_store((^u16)(&dst_ptr[output_position]), u16(distance))
+			output_position += 2
+
+			if match_extra >= 15 {
+				if !lz4_write_extended_length(destination, &output_position, match_extra - 15) do return 0, false
+			}
+
+			cursor += match_length
+			anchor = cursor
+			if cursor <= match_find_limit {
+				prev_sequence := intrinsics.unaligned_load((^u32)(&src_ptr[cursor - 2]))
+				table_ptr[lz4_hash_sequence(prev_sequence)] = u32(cursor - 1)
+			}
+		}
+	}
+
+	// Emit trailing literals sequence (low nibble = 0, no offset).
+	trailing_literals := input_length - anchor
+	token_literal := trailing_literals
+	if token_literal > 15 do token_literal = 15
+	if output_position >= dst_capacity do return 0, false
+	dst_ptr[output_position] = u8(token_literal << 4)
+	output_position += 1
+	if trailing_literals >= 15 {
+		if !lz4_write_extended_length(destination, &output_position, trailing_literals - 15) do return 0, false
+	}
+	if output_position + trailing_literals > dst_capacity do return 0, false
+	if trailing_literals > 0 {
+		_ = memory.bytes_copy(destination[output_position : output_position + trailing_literals], source[anchor:input_length])
+		output_position += trailing_literals
+	}
+	return output_position, true
+}
+
+// Compresses `source` into `destination` using a temporary hash table allocated from `allocator`.
+compress_block :: proc(
+	destination: []u8,
+	source:      []u8,
+	allocator:   Allocator = context.allocator,
+	location := #caller_location,
+) -> (written: int, ok: bool) {
+	if allocator.procedure == nil do return 0, false
+	if len(source) == 0 do return 0, true
+	table, alloc_err := memory.new([HASH_TABLE_SIZE]u32, allocator, location)
+	if alloc_err != .None do return 0, false
+	defer memory.free_ptr(table, allocator, location)
+	return compress_block_with_table(destination, source, table)
+}
+
+// Compresses `source` as a raw LZ4 block into newly allocated bytes using `allocator`.
+compress_block_alloc :: proc(source: []u8, allocator: Allocator = context.allocator, location := #caller_location) -> (compressed: []u8, ok: bool) {
+	if allocator.procedure == nil do return nil, false
+	if len(source) == 0 do return nil, true
+	bound := compress_bound(len(source))
+	output_buffer, out_err := memory.allocate_bytes_non_zeroed(bound, 1, allocator, location)
+	if out_err == .Mode_Not_Implemented {
+		output_buffer, out_err = memory.allocate_bytes(bound, 1, allocator, location)
+	}
+	if out_err != .None do return nil, false
+
+	table, table_err := memory.new([HASH_TABLE_SIZE]u32, allocator, location)
+	if table_err != .None {
+		memory.free_slice(output_buffer, allocator, location)
+		return nil, false
+	}
+	written, comp_ok := compress_block_with_table(output_buffer, source, table)
+	memory.free_ptr(table, allocator, location)
+	if !comp_ok {
+		memory.free_slice(output_buffer, allocator, location)
+		return nil, false
+	}
+	if written == 0 {
+		memory.free_slice(output_buffer, allocator, location)
+		return nil, true
+	}
+	if written < len(output_buffer) {
+		shrunk, shrink_err := memory.resize_bytes_non_zeroed(output_buffer, written, 1, allocator, location)
+		if shrink_err == .None {
+			return shrunk, true
+		}
+	}
+	return output_buffer[:written], true
+}
+
+// Decompresses a raw LZ4 block from `source` into `destination` with strict bounds checking
+// against truncated, overlapping, or hostile inputs.
+decompress_block :: proc "contextless" (destination: []u8, source: []u8) -> (written: int, ok: bool) {
+	input_length := len(source)
+	output_capacity := len(destination)
+	if input_length == 0 do return 0, true
+
+	src_ptr := raw_data(source)
+	dst_ptr := raw_data(destination)
+	src_pos := 0
+	dst_pos := 0
+
+	for src_pos < input_length {
+		token := src_ptr[src_pos]
+		src_pos += 1
+
+		lit_nibble := int(token >> 4)
+		match_nibble := int(token & 0x0F)
+
+		// Ultra-fast path for common short sequences (lit < 15, match < 15) away from buffer ends.
+		if lit_nibble < 15 && match_nibble < 15 && src_pos + 18 <= input_length && dst_pos + 40 <= output_capacity {
+			// Unconditional 16-byte literal wild-copy avoids branch mispredictions on lit_nibble.
+			intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos]), intrinsics.unaligned_load((^u64)(&src_ptr[src_pos])))
+			intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + 8]), intrinsics.unaligned_load((^u64)(&src_ptr[src_pos + 8])))
+			src_pos += lit_nibble
+			dst_pos += lit_nibble
+
+			offset := int(intrinsics.unaligned_load((^u16)(&src_ptr[src_pos])))
+			src_pos += 2
+			if offset == 0 || offset > dst_pos do return 0, false
+
+			match_length := match_nibble + MINIMUM_MATCH
+			match_pos := dst_pos - offset
+			if offset >= 16 {
+				// Unconditional 16-byte + optional 8-byte wild-copy (match_length is 4..18).
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos]), intrinsics.unaligned_load((^u64)(&dst_ptr[match_pos])))
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + 8]), intrinsics.unaligned_load((^u64)(&dst_ptr[match_pos + 8])))
+				if match_length > 16 {
+					intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + 16]), intrinsics.unaligned_load((^u64)(&dst_ptr[match_pos + 16])))
+				}
+				dst_pos += match_length
+				continue
+			} else if offset >= 8 {
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos]), intrinsics.unaligned_load((^u64)(&dst_ptr[match_pos])))
+				if match_length > 8 {
+					intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + 8]), intrinsics.unaligned_load((^u64)(&dst_ptr[match_pos + 8])))
+					if match_length > 16 {
+						intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + 16]), intrinsics.unaligned_load((^u64)(&dst_ptr[match_pos + 16])))
+					}
+				}
+				dst_pos += match_length
+				continue
+			} else if offset == 1 {
+				pattern := u64(dst_ptr[match_pos]) * u64(0x0101_0101_0101_0101)
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos]), pattern)
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + 8]), pattern)
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + 16]), pattern)
+				dst_pos += match_length
+				continue
+			} else if offset == 2 {
+				pattern := u64(intrinsics.unaligned_load((^u16)(&dst_ptr[match_pos]))) * u64(0x0001_0001_0001_0001)
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos]), pattern)
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + 8]), pattern)
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + 16]), pattern)
+				dst_pos += match_length
+				continue
+			} else if offset == 4 {
+				half := u64(intrinsics.unaligned_load((^u32)(&dst_ptr[match_pos])))
+				pattern := half | (half << 32)
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos]), pattern)
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + 8]), pattern)
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + 16]), pattern)
+				dst_pos += match_length
+				continue
+			} else {
+				for index in 0 ..< match_length {
+					dst_ptr[dst_pos + index] = dst_ptr[match_pos + index]
+				}
+				dst_pos += match_length
+				continue
+			}
+		}
+
+		literal_length := lit_nibble
+		if literal_length == 15 {
+			for {
+				if src_pos >= input_length do return 0, false
+				extra := int(src_ptr[src_pos])
+				src_pos += 1
+				if extra > output_capacity - dst_pos - literal_length do return 0, false
+				literal_length += extra
+				if extra != 255 do break
+			}
+		}
+
+		if literal_length > input_length - src_pos do return 0, false
+		if literal_length > output_capacity - dst_pos do return 0, false
+		if literal_length > 0 {
+			if src_pos + literal_length + 8 <= input_length && dst_pos + literal_length + 8 <= output_capacity {
+				copied := 0
+				for copied < literal_length {
+					intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + copied]), intrinsics.unaligned_load((^u64)(&src_ptr[src_pos + copied])))
+					copied += 8
+				}
+			} else {
+				_ = memory.bytes_copy(destination[dst_pos : dst_pos + literal_length], source[src_pos : src_pos + literal_length])
+			}
+			src_pos += literal_length
+			dst_pos += literal_length
+		}
+
+		if src_pos == input_length {
+			// The final sequence of an LZ4 block has literals only; a non-zero match nibble means truncation.
+			if match_nibble != 0 do return 0, false
+			return dst_pos, true
+		}
+
+		if src_pos + 2 > input_length do return 0, false
+		offset := int(intrinsics.unaligned_load((^u16)(&src_ptr[src_pos])))
+		src_pos += 2
+		if offset == 0 || offset > dst_pos do return 0, false
+
+		match_length := match_nibble + MINIMUM_MATCH
+		if match_nibble == 15 {
+			for {
+				if src_pos >= input_length do return 0, false
+				extra := int(src_ptr[src_pos])
+				src_pos += 1
+				if extra > output_capacity - dst_pos - match_length do return 0, false
+				match_length += extra
+				if extra != 255 do break
+			}
+		}
+
+		if match_length > output_capacity - dst_pos do return 0, false
+
+		match_pos := dst_pos - offset
+		if offset >= 8 {
+			if dst_pos + match_length + 8 <= output_capacity {
+				// Wild 8-byte copy: safe because destination has at least 8 bytes of trailing slack.
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos]), intrinsics.unaligned_load((^u64)(&dst_ptr[match_pos])))
+				if match_length > 8 {
+					copied := 8
+					for copied < match_length {
+						intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + copied]), intrinsics.unaligned_load((^u64)(&dst_ptr[match_pos + copied])))
+						copied += 8
+					}
+				}
+			} else {
+				copied := 0
+				for copied + 8 <= match_length {
+					word := intrinsics.unaligned_load((^u64)(&dst_ptr[match_pos + copied]))
+					intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + copied]), word)
+					copied += 8
+				}
+				for copied < match_length {
+					dst_ptr[dst_pos + copied] = dst_ptr[match_pos + copied]
+					copied += 1
+				}
+			}
+		} else if offset == 1 && dst_pos + match_length + 8 <= output_capacity {
+			pattern := u64(dst_ptr[match_pos]) * u64(0x0101_0101_0101_0101)
+			copied := 0
+			for copied < match_length {
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + copied]), pattern)
+				copied += 8
+			}
+		} else if offset == 2 && dst_pos + match_length + 8 <= output_capacity {
+			pattern := u64(intrinsics.unaligned_load((^u16)(&dst_ptr[match_pos]))) * u64(0x0001_0001_0001_0001)
+			copied := 0
+			for copied < match_length {
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + copied]), pattern)
+				copied += 8
+			}
+		} else if offset == 4 && dst_pos + match_length + 8 <= output_capacity {
+			half := u64(intrinsics.unaligned_load((^u32)(&dst_ptr[match_pos])))
+			pattern := half | (half << 32)
+			copied := 0
+			for copied < match_length {
+				intrinsics.unaligned_store((^u64)(&dst_ptr[dst_pos + copied]), pattern)
+				copied += 8
+			}
+		} else {
+			// Overlapping match (offset < 8) propagates byte-by-byte.
+			for index in 0 ..< match_length {
+				dst_ptr[dst_pos + index] = dst_ptr[match_pos + index]
+			}
+		}
+		dst_pos += match_length
+	}
+	return dst_pos, true
+}
+
+@(private)
+lz4_block_max_size_bytes :: proc "contextless" (code: u8) -> (size: int, ok: bool) {
+	switch code {
+	case BLOCK_MAX_64KB:  return 65536, true
+	case BLOCK_MAX_256KB: return 262144, true
+	case BLOCK_MAX_1MB:   return 1048576, true
+	case BLOCK_MAX_4MB:   return 4194304, true
+	}
+	return 0, false
+}
+
+@(private)
+lz4_effective_block_code :: proc "contextless" (options: Frame_Options) -> (code: u8, block_size: int, ok: bool) {
+	effective := options.block_max_size_code
+	if effective == 0 do effective = BLOCK_MAX_64KB
+	size, valid := lz4_block_max_size_bytes(effective)
+	if !valid do return 0, 0, false
+	return effective, size, true
+}
+
+// Returns the worst-case byte size of a standard LZ4 Frame for `input_size` bytes and `options`.
+frame_compress_bound :: proc "contextless" (input_size: int, options: Frame_Options = {}) -> int {
+	if input_size < 0 do return 0
+	_, block_size, valid := lz4_effective_block_code(options)
+	if !valid do return 0
+	header_size := 4 + 2 + 1 // magic + FLG + BD + HC
+	if options.include_content_size do header_size += 8
+	footer_size := 4 // EndMark
+	if options.include_content_checksum do footer_size += 4
+
+	block_count := 0
+	if input_size > 0 {
+		block_count = (input_size + block_size - 1) / block_size
+	}
+	per_block_overhead := 4
+	if options.include_block_checksum do per_block_overhead += 4
+	return header_size + input_size + block_count * per_block_overhead + footer_size
+}
+
+// Encodes `source` into `destination` using the standard LZ4 Frame Format (`0x184D2204`)
+// with caller-provided `hash_table` scratch.
+frame_compress_with_table :: proc "contextless" (
+	destination: []u8,
+	source:      []u8,
+	hash_table:  ^[HASH_TABLE_SIZE]u32,
+	options:     Frame_Options = {},
+) -> (written: int, ok: bool) {
+	if hash_table == nil do return 0, false
+	block_code, block_max_size, valid_code := lz4_effective_block_code(options)
+	if !valid_code do return 0, false
+
+	header_size := 7
+	if options.include_content_size do header_size += 8
+	if len(destination) < header_size + 4 do return 0, false
+
+	pos := 0
+	write_u32_le_at(destination, pos, FRAME_MAGIC)
+	pos += 4
+
+	descriptor_start := pos
+	flags: u8 = 0x60 // Version = 01 (bits 7..6), B.Indep = 1 (bit 5)
+	if options.include_block_checksum do flags |= 0x10
+	if options.include_content_size do flags |= 0x08
+	if options.include_content_checksum do flags |= 0x04
+	destination[pos] = flags
+	pos += 1
+
+	destination[pos] = (block_code & 0x07) << 4
+	pos += 1
+
+	if options.include_content_size {
+		write_u64_le_at(destination, pos, u64(len(source)))
+		pos += 8
+	}
+
+	header_checksum := u8((hash.xxhash32(destination[descriptor_start:pos], 0) >> 8) & 0xFF)
+	destination[pos] = header_checksum
+	pos += 1
+
+	// Compress each block independently; emit uncompressed block when compression does not shrink.
+	input_pos := 0
+	for input_pos < len(source) {
+		chunk_length := len(source) - input_pos
+		if chunk_length > block_max_size do chunk_length = block_max_size
+		chunk := source[input_pos : input_pos + chunk_length]
+
+		if pos + 4 > len(destination) do return 0, false
+		payload_start := pos + 4
+		compressed_size, comp_ok := compress_block_with_table(destination[payload_start:], chunk, hash_table)
+		block_length := 0
+		if comp_ok && compressed_size < chunk_length {
+			write_u32_le_at(destination, pos, u32(compressed_size))
+			block_length = compressed_size
+		} else {
+			if payload_start + chunk_length > len(destination) do return 0, false
+			write_u32_le_at(destination, pos, u32(chunk_length) | u32(0x80000000))
+			_ = memory.bytes_copy(destination[payload_start : payload_start + chunk_length], chunk)
+			block_length = chunk_length
+		}
+		pos = payload_start + block_length
+
+		if options.include_block_checksum {
+			if pos + 4 > len(destination) do return 0, false
+			block_hash := hash.xxhash32(destination[payload_start : payload_start + block_length], 0)
+			write_u32_le_at(destination, pos, block_hash)
+			pos += 4
+		}
+		input_pos += chunk_length
+	}
+
+	// EndMark (0x00000000).
+	if pos + 4 > len(destination) do return 0, false
+	write_u32_le_at(destination, pos, 0)
+	pos += 4
+
+	if options.include_content_checksum {
+		if pos + 4 > len(destination) do return 0, false
+		content_hash := hash.xxhash32(source, 0)
+		write_u32_le_at(destination, pos, content_hash)
+		pos += 4
+	}
+	return pos, true
+}
+
+// Compresses `source` into a newly allocated standard LZ4 Frame using `allocator`.
+frame_compress :: proc(
+	source:    []u8,
+	options:   Frame_Options = {},
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (compressed: []u8, ok: bool) {
+	if allocator.procedure == nil do return nil, false
+	bound := frame_compress_bound(len(source), options)
+	if bound <= 0 do return nil, false
+
+	output_buffer, out_err := memory.allocate_bytes_non_zeroed(bound, 1, allocator, location)
+	if out_err == .Mode_Not_Implemented {
+		output_buffer, out_err = memory.allocate_bytes(bound, 1, allocator, location)
+	}
+	if out_err != .None do return nil, false
+
+	table, table_err := memory.new([HASH_TABLE_SIZE]u32, allocator, location)
+	if table_err != .None {
+		memory.free_slice(output_buffer, allocator, location)
+		return nil, false
+	}
+
+	written, comp_ok := frame_compress_with_table(output_buffer, source, table, options)
+	memory.free_ptr(table, allocator, location)
+	if !comp_ok {
+		memory.free_slice(output_buffer, allocator, location)
+		return nil, false
+	}
+	if written == 0 {
+		memory.free_slice(output_buffer, allocator, location)
+		return nil, true
+	}
+	if written < len(output_buffer) {
+		shrunk, shrink_err := memory.resize_bytes_non_zeroed(output_buffer, written, 1, allocator, location)
+		if shrink_err == .None {
+			return shrunk, true
+		}
+	}
+	return output_buffer[:written], true
+}
+
+// Parses and validates an LZ4 Frame header, reporting whether content size is present and its value.
+frame_content_size :: proc "contextless" (source: []u8) -> (size: u64, has_size: bool, ok: bool) {
+	if len(source) < 7 do return 0, false, false
+	if read_u32_le_at(source, 0) != FRAME_MAGIC do return 0, false, false
+	flags := source[4]
+	block_desc := source[5]
+	if (flags & 0xC0) != 0x40 do return 0, false, false
+	if (flags & 0x02) != 0 do return 0, false, false
+	if (block_desc & 0x8F) != 0 do return 0, false, false
+	block_code := (block_desc >> 4) & 0x07
+	if _, valid_code := lz4_block_max_size_bytes(block_code); !valid_code do return 0, false, false
+
+	has_content_size := (flags & 0x08) != 0
+	has_dict_id := (flags & 0x01) != 0
+	desc_end := 6
+	if has_content_size do desc_end += 8
+	if has_dict_id do desc_end += 4
+	if len(source) < desc_end + 1 do return 0, false, false
+
+	expected_hc := u8((hash.xxhash32(source[4:desc_end], 0) >> 8) & 0xFF)
+	if source[desc_end] != expected_hc do return 0, false, false
+
+	if has_content_size {
+		return read_u64_le_at(source, 6), true, true
+	}
+	return 0, false, true
+}
+
+@(private)
+Lz4_Parsed_Frame_Header :: struct {
+	block_max_size:        int,
+	has_block_checksum:    bool,
+	has_content_size:      bool,
+	has_content_checksum:  bool,
+	expected_content_size: u64,
+	payload_offset:        int,
+}
+
+@(private)
+lz4_parse_frame_header :: proc "contextless" (source: []u8) -> (header: Lz4_Parsed_Frame_Header, ok: bool) {
+	if len(source) < 11 do return {}, false
+	if read_u32_le_at(source, 0) != FRAME_MAGIC do return {}, false
+
+	flags := source[4]
+	block_desc := source[5]
+	// Version must be 01, reserved bit 1 must be 0, DictID bit 0 unsupported, B.Indep required.
+	if (flags & 0xC0) != 0x40 do return {}, false
+	if (flags & 0x02) != 0 do return {}, false
+	if (flags & 0x01) != 0 do return {}, false
+	if (flags & 0x20) == 0 do return {}, false
+	if (block_desc & 0x8F) != 0 do return {}, false
+
+	block_code := (block_desc >> 4) & 0x07
+	block_max_size, valid_code := lz4_block_max_size_bytes(block_code)
+	if !valid_code do return {}, false
+
+	has_block_checksum := (flags & 0x10) != 0
+	has_content_size := (flags & 0x08) != 0
+	has_content_checksum := (flags & 0x04) != 0
+
+	pos := 6
+	expected_content_size: u64 = 0
+	if has_content_size {
+		if pos + 8 > len(source) do return {}, false
+		expected_content_size = read_u64_le_at(source, pos)
+		pos += 8
+	}
+
+	if pos >= len(source) do return {}, false
+	expected_hc := u8((hash.xxhash32(source[4:pos], 0) >> 8) & 0xFF)
+	if source[pos] != expected_hc do return {}, false
+	pos += 1
+
+	return Lz4_Parsed_Frame_Header{
+		block_max_size        = block_max_size,
+		has_block_checksum    = has_block_checksum,
+		has_content_size      = has_content_size,
+		has_content_checksum  = has_content_checksum,
+		expected_content_size = expected_content_size,
+		payload_offset        = pos,
+	}, true
+}
+
+// Decompresses a standard LZ4 Frame (`0x184D2204`) from `source` into `destination`.
+// Verifies frame magic, header checksum, optional block checksums, content size, and content checksum.
+frame_decompress :: proc "contextless" (destination: []u8, source: []u8) -> (written: int, ok: bool) {
+	hdr, hdr_ok := lz4_parse_frame_header(source)
+	if !hdr_ok do return 0, false
+	if hdr.has_content_size && hdr.expected_content_size > u64(len(destination)) do return 0, false
+
+	pos := hdr.payload_offset
+	dst_pos := 0
+	for {
+		if pos + 4 > len(source) do return 0, false
+		raw_block_header := read_u32_le_at(source, pos)
+		pos += 4
+		if raw_block_header == 0 do break
+
+		is_uncompressed := (raw_block_header & u32(0x80000000)) != 0
+		block_size := int(raw_block_header & u32(0x7FFFFFFF))
+		if block_size > hdr.block_max_size || block_size > len(source) - pos do return 0, false
+		block_bytes := source[pos : pos + block_size]
+		pos += block_size
+
+		if hdr.has_block_checksum {
+			if pos + 4 > len(source) do return 0, false
+			stored_block_hash := read_u32_le_at(source, pos)
+			pos += 4
+			if hash.xxhash32(block_bytes, 0) != stored_block_hash do return 0, false
+		}
+
+		if is_uncompressed {
+			if block_size > len(destination) - dst_pos do return 0, false
+			_ = memory.bytes_copy(destination[dst_pos : dst_pos + block_size], block_bytes)
+			dst_pos += block_size
+		} else {
+			block_out_limit := len(destination) - dst_pos
+			if block_out_limit > hdr.block_max_size do block_out_limit = hdr.block_max_size
+			decoded_count, dec_ok := decompress_block(destination[dst_pos : dst_pos + block_out_limit], block_bytes)
+			if !dec_ok do return 0, false
+			dst_pos += decoded_count
+		}
+	}
+
+	if hdr.has_content_checksum {
+		if pos + 4 > len(source) do return 0, false
+		stored_content_hash := read_u32_le_at(source, pos)
+		pos += 4
+		if hash.xxhash32(destination[:dst_pos], 0) != stored_content_hash do return 0, false
+	}
+
+	// Reject trailing garbage bytes outside the frame.
+	if pos != len(source) do return 0, false
+	if hdr.has_content_size && u64(dst_pos) != hdr.expected_content_size do return 0, false
+	return dst_pos, true
+}
+
+@(private)
+lz4_ensure_capacity :: proc(
+	buffer:    ^[]u8,
+	needed:    int,
+	allocator: Allocator,
+	location:  Source_Place,
+) -> bool {
+	if needed <= len(buffer^) do return true
+	new_cap := len(buffer^)
+	if new_cap < 1024 do new_cap = 1024
+	for new_cap < needed {
+		if new_cap > (1 << 29) {
+			new_cap = needed
+			break
+		}
+		new_cap *= 2
+	}
+	if len(buffer^) == 0 {
+		fresh, alloc_err := memory.allocate_bytes_non_zeroed(new_cap, 1, allocator, location)
+		if alloc_err == .Out_Of_Memory && new_cap > needed {
+			new_cap = needed
+			fresh, alloc_err = memory.allocate_bytes_non_zeroed(new_cap, 1, allocator, location)
+		}
+		if alloc_err == .Mode_Not_Implemented {
+			fresh, alloc_err = memory.allocate_bytes(new_cap, 1, allocator, location)
+		}
+		if alloc_err != .None do return false
+		buffer^ = fresh
+		return true
+	}
+	grown, resize_err := memory.resize_bytes_non_zeroed(buffer^, new_cap, 1, allocator, location)
+	if resize_err == .Out_Of_Memory && new_cap > needed {
+		new_cap = needed
+		grown, resize_err = memory.resize_bytes_non_zeroed(buffer^, new_cap, 1, allocator, location)
+	}
+	if resize_err == .Mode_Not_Implemented {
+		fresh, alloc_err := memory.allocate_bytes_non_zeroed(new_cap, 1, allocator, location)
+		if alloc_err == .Mode_Not_Implemented {
+			fresh, alloc_err = memory.allocate_bytes(new_cap, 1, allocator, location)
+		}
+		if alloc_err != .None do return false
+		_ = memory.bytes_copy(fresh[:len(buffer^)], buffer^)
+		memory.free_slice(buffer^, allocator, location)
+		buffer^ = fresh
+		return true
+	}
+	if resize_err != .None do return false
+	buffer^ = grown
+	return true
+}
+
+// Decompresses a standard LZ4 Frame into newly allocated bytes using `allocator`.
+// Uses the header content size when present, or streams blocks (bounded by
+// `maximum_output_size` when positive) when absent.
+frame_decompress_alloc :: proc(
+	source:              []u8,
+	maximum_output_size: int = 0,
+	allocator:           Allocator = context.allocator,
+	location := #caller_location,
+) -> (decompressed: []u8, ok: bool) {
+	if allocator.procedure == nil || maximum_output_size < 0 do return nil, false
+	hdr, hdr_ok := lz4_parse_frame_header(source)
+	if !hdr_ok do return nil, false
+
+	if hdr.has_content_size {
+		if maximum_output_size > 0 && hdr.expected_content_size > u64(maximum_output_size) do return nil, false
+		if hdr.expected_content_size > u64(int(0x7FFF_FFFF_FFFF_FFFF)) do return nil, false
+		capacity := int(hdr.expected_content_size)
+		buffer: []u8
+		if capacity > 0 {
+			alloc_err: memory.Allocator_Error
+			buffer, alloc_err = memory.allocate_bytes_non_zeroed(capacity, 1, allocator, location)
+			if alloc_err == .Mode_Not_Implemented {
+				buffer, alloc_err = memory.allocate_bytes(capacity, 1, allocator, location)
+			}
+			if alloc_err != .None do return nil, false
+		}
+		written, dec_ok := frame_decompress(buffer, source)
+		if !dec_ok {
+			memory.free_slice(buffer, allocator, location)
+			return nil, false
+		}
+		if written == 0 {
+			memory.free_slice(buffer, allocator, location)
+			return nil, true
+		}
+		return buffer[:written], true
+	}
+
+	buffer: []u8
+	pos := hdr.payload_offset
+	dst_pos := 0
+	for {
+		if pos + 4 > len(source) {
+			memory.free_slice(buffer, allocator, location)
+			return nil, false
+		}
+		raw_block_header := read_u32_le_at(source, pos)
+		pos += 4
+		if raw_block_header == 0 do break
+
+		is_uncompressed := (raw_block_header & u32(0x80000000)) != 0
+		block_size := int(raw_block_header & u32(0x7FFFFFFF))
+		if block_size > hdr.block_max_size || block_size > len(source) - pos {
+			memory.free_slice(buffer, allocator, location)
+			return nil, false
+		}
+		block_bytes := source[pos : pos + block_size]
+		pos += block_size
+
+		if hdr.has_block_checksum {
+			if pos + 4 > len(source) {
+				memory.free_slice(buffer, allocator, location)
+				return nil, false
+			}
+			stored_block_hash := read_u32_le_at(source, pos)
+			pos += 4
+			if hash.xxhash32(block_bytes, 0) != stored_block_hash {
+				memory.free_slice(buffer, allocator, location)
+				return nil, false
+			}
+		}
+
+		if is_uncompressed {
+			if maximum_output_size > 0 && block_size > maximum_output_size - dst_pos {
+				memory.free_slice(buffer, allocator, location)
+				return nil, false
+			}
+			if !lz4_ensure_capacity(&buffer, dst_pos + block_size, allocator, location) {
+				memory.free_slice(buffer, allocator, location)
+				return nil, false
+			}
+			_ = memory.bytes_copy(buffer[dst_pos : dst_pos + block_size], block_bytes)
+			dst_pos += block_size
+		} else {
+			block_out_limit := hdr.block_max_size
+			if maximum_output_size > 0 && block_out_limit > maximum_output_size - dst_pos {
+				block_out_limit = maximum_output_size - dst_pos
+			}
+			if block_out_limit < 0 || !lz4_ensure_capacity(&buffer, dst_pos + block_out_limit, allocator, location) {
+				memory.free_slice(buffer, allocator, location)
+				return nil, false
+			}
+			decoded_count, dec_ok := decompress_block(buffer[dst_pos : dst_pos + block_out_limit], block_bytes)
+			if !dec_ok {
+				memory.free_slice(buffer, allocator, location)
+				return nil, false
+			}
+			dst_pos += decoded_count
+		}
+	}
+
+	if hdr.has_content_checksum {
+		if pos + 4 > len(source) {
+			memory.free_slice(buffer, allocator, location)
+			return nil, false
+		}
+		stored_content_hash := read_u32_le_at(source, pos)
+		pos += 4
+		if hash.xxhash32(buffer[:dst_pos], 0) != stored_content_hash {
+			memory.free_slice(buffer, allocator, location)
+			return nil, false
+		}
+	}
+
+	if pos != len(source) {
+		memory.free_slice(buffer, allocator, location)
+		return nil, false
+	}
+	if dst_pos == 0 {
+		memory.free_slice(buffer, allocator, location)
+		return nil, true
+	}
+	if dst_pos < len(buffer) {
+		shrunk, shrink_err := memory.resize_bytes_non_zeroed(buffer, dst_pos, 1, allocator, location)
+		if shrink_err == .None {
+			return shrunk, true
+		}
+	}
+	return buffer[:dst_pos], true
+}

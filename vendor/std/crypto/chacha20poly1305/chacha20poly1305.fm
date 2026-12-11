@@ -1,0 +1,418 @@
+#module chacha20poly1305
+
+// Freestanding RFC 8439 ChaCha20 stream cipher, Poly1305 one-time
+// authenticator, and ChaCha20-Poly1305 AEAD with zero heap allocation,
+// zero OS imports, constant-time tag verification, and `#secure` secret zeroing.
+//
+// ```formula
+// #module example
+//
+// #import "std:crypto"
+// #import "std:crypto/chacha20poly1305"
+//
+// main :: proc() -> int {
+// 	key := chacha20poly1305.Key{
+// 		0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87,
+// 		0x88, 0x89, 0x8A, 0x8B, 0x8C, 0x8D, 0x8E, 0x8F,
+// 		0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97,
+// 		0x98, 0x99, 0x9A, 0x9B, 0x9C, 0x9D, 0x9E, 0x9F,
+// 	}
+// 	nonce := chacha20poly1305.Nonce{0x07, 0x00, 0x00, 0x00, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47}
+// 	plaintext := transmute([]u8)string("hello formula")
+// 	associated := transmute([]u8)string("header")
+// 	ciphertext: [13]u8
+// 	decrypted: [13]u8
+//
+// 	tag, seal_err := chacha20poly1305.seal(ciphertext[:], key, nonce, associated, plaintext)
+// 	assert(seal_err == .None)
+// 	open_err := chacha20poly1305.open(decrypted[:], key, nonce, associated, ciphertext[:], tag)
+// 	assert(open_err == .None && crypto.constant_time_equal(decrypted[:], plaintext))
+// 	crypto.wipe_value(&key)
+// 	return 0
+// }
+// ```
+
+byte_codec :: #import "std:bytes"
+#import "std:crypto"
+
+// Key size in bytes for ChaCha20 and ChaCha20-Poly1305 AEAD.
+KEY_SIZE :: 32
+
+// Nonce size in bytes for IETF RFC 8439 ChaCha20 and ChaCha20-Poly1305 AEAD.
+NONCE_SIZE :: 12
+
+// One-time key size in bytes for Poly1305.
+POLY1305_KEY_SIZE :: 32
+
+// Authentication tag size in bytes for Poly1305 and ChaCha20-Poly1305 AEAD.
+TAG_SIZE :: 16
+
+// 256-bit (32-byte) symmetric key.
+Key :: [32]u8
+
+// 96-bit (12-byte) IETF RFC 8439 nonce.
+Nonce :: [12]u8
+
+// 128-bit (16-byte) Poly1305 authentication tag.
+Tag :: [16]u8
+
+// Closed error enumeration returned by ChaCha20-Poly1305 AEAD operations.
+Error :: enum u8 {
+	None                  = 0,
+	Output_Too_Small      = 1,
+	Authentication_Failed = 2,
+}
+
+@(private)
+rotate_left_32 :: proc "contextless" (value: u32, shift: u32) -> u32 {
+	return (value << shift) | (value >> (32 - shift))
+}
+
+@(private)
+chacha20_quarter_round :: proc "contextless" (state: ^[16]u32, a: int, b: int, c: int, d: int) {
+	state[a] += state[b]
+	state[d] = rotate_left_32(state[d] ~ state[a], 16)
+	state[c] += state[d]
+	state[b] = rotate_left_32(state[b] ~ state[c], 12)
+	state[a] += state[b]
+	state[d] = rotate_left_32(state[d] ~ state[a], 8)
+	state[c] += state[d]
+	state[b] = rotate_left_32(state[b] ~ state[c], 7)
+}
+
+@(private)
+chacha20_block :: proc "contextless" (key: Key, counter: u32, nonce: Nonce) -> [64]u8 {
+	initial := [16]u32{
+		0x61707865, 0x3320646E, 0x79622D32, 0x6B206574,
+		byte_codec.unchecked_get_u32_le(key[:]), byte_codec.unchecked_get_u32_le(key[4:]), byte_codec.unchecked_get_u32_le(key[8:]), byte_codec.unchecked_get_u32_le(key[12:]),
+		byte_codec.unchecked_get_u32_le(key[16:]), byte_codec.unchecked_get_u32_le(key[20:]), byte_codec.unchecked_get_u32_le(key[24:]), byte_codec.unchecked_get_u32_le(key[28:]),
+		counter,
+		byte_codec.unchecked_get_u32_le(nonce[:]), byte_codec.unchecked_get_u32_le(nonce[4:]), byte_codec.unchecked_get_u32_le(nonce[8:]),
+	}
+	working := initial
+	defer {
+		#secure initial = {}
+		#secure working = {}
+	}
+
+	for _ in 0 ..< 10 {
+		chacha20_quarter_round(&working, 0, 4, 8, 12)
+		chacha20_quarter_round(&working, 1, 5, 9, 13)
+		chacha20_quarter_round(&working, 2, 6, 10, 14)
+		chacha20_quarter_round(&working, 3, 7, 11, 15)
+		chacha20_quarter_round(&working, 0, 5, 10, 15)
+		chacha20_quarter_round(&working, 1, 6, 11, 12)
+		chacha20_quarter_round(&working, 2, 7, 8, 13)
+		chacha20_quarter_round(&working, 3, 4, 9, 14)
+	}
+
+	output: [64]u8
+	for index in 0 ..< 16 {
+		byte_codec.unchecked_put_u32_le(output[index * 4:], working[index] + initial[index])
+	}
+	return output
+}
+
+// XORs source with the RFC 8439 ChaCha20 keystream into destination.
+// Destination may alias source for in-place encryption or decryption.
+// Returns false if destination is shorter than source.
+@(require_results)
+chacha20_xor :: proc "contextless" (
+	destination:     []u8,
+	source:          []u8,
+	key:             Key,
+	nonce:           Nonce,
+	initial_counter: u32 = 1,
+) -> bool {
+	if len(destination) < len(source) do return false
+	counter := initial_counter
+	offset := 0
+	for offset < len(source) {
+		keystream := chacha20_block(key, counter, nonce)
+		remaining := len(source) - offset
+		take := 64
+		if remaining < take do take = remaining
+		for index in 0 ..< take {
+			destination[offset + index] = source[offset + index] ~ keystream[index]
+		}
+		#secure keystream = {}
+		offset += take
+		counter += 1
+	}
+	return true
+}
+
+// Streaming Poly1305 one-time authenticator state using constant-time 5x26-bit limb arithmetic.
+Poly1305_State :: struct {
+	r:             [5]u64,
+	h:             [5]u64,
+	pad:           [4]u64,
+	buffer:        [16]u8,
+	buffer_length: int,
+}
+
+// Initializes a streaming `Poly1305_State` from a 32-byte one-time key.
+poly1305_init :: proc "contextless" (one_time_key: Key) -> Poly1305_State {
+	state: Poly1305_State
+	// Load clamped r into 5x26-bit limbs per RFC 8439 Section 2.5.
+	state.r[0] = u64(byte_codec.unchecked_get_u32_le(one_time_key[:])) & 0x3FFFFFF
+	state.r[1] = u64(byte_codec.unchecked_get_u32_le(one_time_key[3:]) >> 2) & 0x3FFFF03
+	state.r[2] = u64(byte_codec.unchecked_get_u32_le(one_time_key[6:]) >> 4) & 0x3FFC0FF
+	state.r[3] = u64(byte_codec.unchecked_get_u32_le(one_time_key[9:]) >> 6) & 0x3F03FFF
+	state.r[4] = u64(byte_codec.unchecked_get_u32_le(one_time_key[12:]) >> 8) & 0x00FFFFF
+
+	state.pad[0] = u64(byte_codec.unchecked_get_u32_le(one_time_key[16:]))
+	state.pad[1] = u64(byte_codec.unchecked_get_u32_le(one_time_key[20:]))
+	state.pad[2] = u64(byte_codec.unchecked_get_u32_le(one_time_key[24:]))
+	state.pad[3] = u64(byte_codec.unchecked_get_u32_le(one_time_key[28:]))
+	return state
+}
+
+@(private)
+poly1305_block :: proc "contextless" (state: ^Poly1305_State, block: []u8, high_bit: u64) {
+	r0 := state.r[0]
+	r1 := state.r[1]
+	r2 := state.r[2]
+	r3 := state.r[3]
+	r4 := state.r[4]
+
+	s1 := r1 * 5
+	s2 := r2 * 5
+	s3 := r3 * 5
+	s4 := r4 * 5
+
+	h0 := state.h[0] + (u64(byte_codec.unchecked_get_u32_le(block)) & 0x3FFFFFF)
+	h1 := state.h[1] + (u64(byte_codec.unchecked_get_u32_le(block[3:]) >> 2) & 0x3FFFFFF)
+	h2 := state.h[2] + (u64(byte_codec.unchecked_get_u32_le(block[6:]) >> 4) & 0x3FFFFFF)
+	h3 := state.h[3] + (u64(byte_codec.unchecked_get_u32_le(block[9:]) >> 6) & 0x3FFFFFF)
+	h4 := state.h[4] + (u64(byte_codec.unchecked_get_u32_le(block[12:]) >> 8) | high_bit)
+
+	d0 := h0 * r0 + h1 * s4 + h2 * s3 + h3 * s2 + h4 * s1
+	d1 := h0 * r1 + h1 * r0 + h2 * s4 + h3 * s3 + h4 * s2
+	d2 := h0 * r2 + h1 * r1 + h2 * r0 + h3 * s4 + h4 * s3
+	d3 := h0 * r3 + h1 * r2 + h2 * r1 + h3 * r0 + h4 * s4
+	d4 := h0 * r4 + h1 * r3 + h2 * r2 + h3 * r1 + h4 * r0
+
+	carry := d0 >> 26
+	h0 = d0 & 0x3FFFFFF
+	d1 += carry
+	carry = d1 >> 26
+	h1 = d1 & 0x3FFFFFF
+	d2 += carry
+	carry = d2 >> 26
+	h2 = d2 & 0x3FFFFFF
+	d3 += carry
+	carry = d3 >> 26
+	h3 = d3 & 0x3FFFFFF
+	d4 += carry
+	carry = d4 >> 26
+	h4 = d4 & 0x3FFFFFF
+	h0 += carry * 5
+	carry = h0 >> 26
+	h0 &= 0x3FFFFFF
+	h1 += carry
+
+	state.h[0] = h0
+	state.h[1] = h1
+	state.h[2] = h2
+	state.h[3] = h3
+	state.h[4] = h4
+}
+
+// Feeds message bytes into a streaming `Poly1305_State`.
+poly1305_update :: proc "contextless" (state: ^Poly1305_State, data: []u8) {
+	if state == nil || len(data) == 0 do return
+	cursor := 0
+	if state.buffer_length > 0 {
+		needed := 16 - state.buffer_length
+		take := len(data)
+		if needed < take do take = needed
+		for index in 0 ..< take {
+			state.buffer[state.buffer_length + index] = data[index]
+		}
+		state.buffer_length += take
+		cursor += take
+		if state.buffer_length == 16 {
+			poly1305_block(state, state.buffer[:], u64(1) << 24)
+			state.buffer_length = 0
+		}
+	}
+
+	for cursor + 16 <= len(data) {
+		poly1305_block(state, data[cursor : cursor + 16], u64(1) << 24)
+		cursor += 16
+	}
+
+	remaining := len(data) - cursor
+	if remaining > 0 {
+		for index in 0 ..< remaining {
+			state.buffer[index] = data[cursor + index]
+		}
+		state.buffer_length = remaining
+	}
+}
+
+// Finalizes a streaming `Poly1305_State`, returns its 16-byte tag, and wipes state with `#secure`.
+poly1305_final :: proc "contextless" (state: ^Poly1305_State) -> Tag {
+	if state == nil do return Tag{}
+	defer {
+		#secure state^ = {}
+	}
+
+	if state.buffer_length > 0 {
+		state.buffer[state.buffer_length] = 1
+		for index in state.buffer_length + 1 ..< 16 {
+			state.buffer[index] = 0
+		}
+		poly1305_block(state, state.buffer[:], 0)
+	}
+
+	h0 := state.h[0]
+	h1 := state.h[1]
+	h2 := state.h[2]
+	h3 := state.h[3]
+	h4 := state.h[4]
+
+	carry := h1 >> 26
+	h1 &= 0x3FFFFFF
+	h2 += carry
+	carry = h2 >> 26
+	h2 &= 0x3FFFFFF
+	h3 += carry
+	carry = h3 >> 26
+	h3 &= 0x3FFFFFF
+	h4 += carry
+	carry = h4 >> 26
+	h4 &= 0x3FFFFFF
+	h0 += carry * 5
+	carry = h0 >> 26
+	h0 &= 0x3FFFFFF
+	h1 += carry
+
+	// Constant-time conditional subtraction of p = 2^130 - 5.
+	g0 := h0 + 5
+	carry = g0 >> 26
+	g0 &= 0x3FFFFFF
+	g1 := h1 + carry
+	carry = g1 >> 26
+	g1 &= 0x3FFFFFF
+	g2 := h2 + carry
+	carry = g2 >> 26
+	g2 &= 0x3FFFFFF
+	g3 := h3 + carry
+	carry = g3 >> 26
+	g3 &= 0x3FFFFFF
+	g4 := h4 + carry - (u64(1) << 26)
+
+	select_g := (g4 >> 63) - 1
+	select_h := ~select_g
+	h0 = (h0 & select_h) | (g0 & select_g)
+	h1 = (h1 & select_h) | (g1 & select_g)
+	h2 = (h2 & select_h) | (g2 & select_g)
+	h3 = (h3 & select_h) | (g3 & select_g)
+	h4 = (h4 & select_h) | (g4 & select_g)
+
+	w0 := (h0 | (h1 << 26)) & 0xFFFFFFFF
+	w1 := ((h1 >> 6) | (h2 << 20)) & 0xFFFFFFFF
+	w2 := ((h2 >> 12) | (h3 << 14)) & 0xFFFFFFFF
+	w3 := ((h3 >> 18) | (h4 << 8)) & 0xFFFFFFFF
+
+	sum := w0 + state.pad[0]
+	w0 = sum & 0xFFFFFFFF
+	sum = w1 + state.pad[1] + (sum >> 32)
+	w1 = sum & 0xFFFFFFFF
+	sum = w2 + state.pad[2] + (sum >> 32)
+	w2 = sum & 0xFFFFFFFF
+	sum = w3 + state.pad[3] + (sum >> 32)
+	w3 = sum & 0xFFFFFFFF
+
+	tag: Tag
+	byte_codec.unchecked_put_u32_le(tag[:], u32(w0))
+	byte_codec.unchecked_put_u32_le(tag[4:], u32(w1))
+	byte_codec.unchecked_put_u32_le(tag[8:], u32(w2))
+	byte_codec.unchecked_put_u32_le(tag[12:], u32(w3))
+	return tag
+}
+
+// Computes the RFC 8439 Poly1305 authentication tag of message under a 32-byte one-time key.
+poly1305_mac :: proc "contextless" (one_time_key: Key, message: []u8) -> Tag {
+	state := poly1305_init(one_time_key)
+	poly1305_update(&state, message)
+	return poly1305_final(&state)
+}
+
+@(private)
+compute_tag :: proc "contextless" (
+	key:             Key,
+	nonce:           Nonce,
+	additional_data: []u8,
+	ciphertext:      []u8,
+) -> Tag {
+	block0 := chacha20_block(key, 0, nonce)
+	one_time_key: Key
+	defer {
+		#secure block0 = {}
+		#secure one_time_key = {}
+	}
+	for index in 0 ..< POLY1305_KEY_SIZE {
+		one_time_key[index] = block0[index]
+	}
+
+	mac := poly1305_init(one_time_key)
+	zeros: [16]u8
+
+	poly1305_update(&mac, additional_data)
+	aad_pad := (16 - (len(additional_data) & 15)) & 15
+	if aad_pad > 0 do poly1305_update(&mac, zeros[:aad_pad])
+
+	poly1305_update(&mac, ciphertext)
+	ct_pad := (16 - (len(ciphertext) & 15)) & 15
+	if ct_pad > 0 do poly1305_update(&mac, zeros[:ct_pad])
+
+	lengths: [16]u8
+	byte_codec.unchecked_put_u64_le(lengths[:], u64(len(additional_data)))
+	byte_codec.unchecked_put_u64_le(lengths[8:], u64(len(ciphertext)))
+	poly1305_update(&mac, lengths[:])
+	return poly1305_final(&mac)
+}
+
+// Encrypts plaintext into ciphertext and computes the 16-byte RFC 8439 ChaCha20-Poly1305 AEAD tag.
+// Ciphertext may alias plaintext for in-place sealing.
+@(require_results)
+seal :: proc "contextless" (
+	ciphertext:      []u8,
+	key:             Key,
+	nonce:           Nonce,
+	additional_data: []u8,
+	plaintext:       []u8,
+) -> (tag: Tag, err: Error) {
+	if len(ciphertext) < len(plaintext) do return Tag{}, .Output_Too_Small
+	sealed := ciphertext[:len(plaintext)]
+	if !chacha20_xor(sealed, plaintext, key, nonce, 1) do return Tag{}, .Output_Too_Small
+	computed_tag := compute_tag(key, nonce, additional_data, sealed)
+	return computed_tag, .None
+}
+
+// Verifies expected_tag in constant time before decrypting ciphertext into plaintext per RFC 8439.
+// On authentication failure, wipes plaintext[:len(ciphertext)] with `#secure` and returns `.Authentication_Failed`.
+@(require_results)
+open :: proc "contextless" (
+	plaintext:       []u8,
+	key:             Key,
+	nonce:           Nonce,
+	additional_data: []u8,
+	ciphertext:      []u8,
+	expected_tag:    Tag,
+) -> Error {
+	if len(plaintext) < len(ciphertext) do return .Output_Too_Small
+	computed_tag := compute_tag(key, nonce, additional_data, ciphertext)
+	defer {
+		#secure computed_tag = {}
+	}
+	if !crypto.constant_time_equal(computed_tag[:], expected_tag[:]) {
+		crypto.wipe(plaintext[:len(ciphertext)])
+		return .Authentication_Failed
+	}
+	if !chacha20_xor(plaintext[:len(ciphertext)], ciphertext, key, nonce, 1) do return .Output_Too_Small
+	return .None
+}

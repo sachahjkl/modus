@@ -1,0 +1,83 @@
+#module poll
+
+#import "std:sys/windows"
+
+@(private)
+mark_windows_entry_signaled :: proc(entry: ^Poll_Entry) {
+	if .Readable in entry.events {
+		entry.ready += {.Readable}
+	}
+	if .Writable in entry.events {
+		entry.ready += {.Writable}
+	}
+	if entry.ready == {} {
+		entry.ready += {.Readable}
+	}
+}
+
+@(private)
+platform_poll_wait :: proc(entries: []Poll_Entry, timeout_milliseconds: int) -> (int, Poll_Error) {
+	count := len(entries)
+	if count > windows.MAXIMUM_WAIT_OBJECTS {
+		return 0, .Invalid_Argument
+	}
+
+	timeout_dword: windows.DWORD
+	if timeout_milliseconds < 0 {
+		timeout_dword = windows.INFINITE
+	} else if timeout_milliseconds > int(0xFFFF_FFFE) {
+		timeout_dword = windows.DWORD(0xFFFF_FFFE)
+	} else {
+		timeout_dword = windows.DWORD(timeout_milliseconds)
+	}
+
+	if count == 0 {
+		if timeout_milliseconds > 0 {
+			windows.Sleep(timeout_dword)
+		}
+		return 0, .None
+	}
+
+	handles: [windows.MAXIMUM_WAIT_OBJECTS]windows.HANDLE
+	for index in 0 ..< count {
+		entries[index].ready = {}
+		handles[index] = windows.HANDLE(entries[index].handle)
+	}
+
+	wait_result := windows.WaitForMultipleObjects(windows.DWORD(count), &handles[0], false, timeout_dword)
+	if wait_result == windows.WAIT_TIMEOUT {
+		return 0, .None
+	}
+	if wait_result == windows.WAIT_FAILED {
+		return 0, .System_Error
+	}
+
+	ready_count := 0
+	if wait_result >= windows.WAIT_OBJECT_0 && wait_result < windows.WAIT_OBJECT_0 + u32(count) {
+		first_index := int(wait_result - windows.WAIT_OBJECT_0)
+		mark_windows_entry_signaled(&entries[first_index])
+		ready_count += 1
+
+		// Probe remaining handles with a zero timeout so all signaled entries are reported.
+		for index in 0 ..< count {
+			if index == first_index do continue
+			probe := windows.WaitForSingleObject(handles[index], 0)
+			if probe == windows.WAIT_OBJECT_0 {
+				mark_windows_entry_signaled(&entries[index])
+				ready_count += 1
+			} else if probe == windows.WAIT_ABANDONED_0 {
+				entries[index].ready += {.Error}
+				ready_count += 1
+			}
+		}
+		return ready_count, .None
+	}
+
+	if wait_result >= windows.WAIT_ABANDONED_0 && wait_result < windows.WAIT_ABANDONED_0 + u32(count) {
+		abandoned_index := int(wait_result - windows.WAIT_ABANDONED_0)
+		entries[abandoned_index].ready += {.Error}
+		return 1, .None
+	}
+
+	return 0, .System_Error
+}

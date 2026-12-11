@@ -1,0 +1,352 @@
+#module memory
+
+// Freestanding segregated size-class slab allocator (power-of-two classes 16..4096 bytes).
+// Allocations larger than 4096 bytes (or requiring alignment > 4096) delegate to `backing`.
+
+SLAB_MIN_SIZE    :: 16
+SLAB_MAX_SIZE    :: 4096
+SLAB_CLASS_COUNT :: 9
+SLAB_PAGE_SIZE   :: 16384
+
+@(private)
+Slab_Free_Node :: struct {
+	next: ^Slab_Free_Node,
+}
+
+@(private)
+Slab_Page :: struct {
+	next:        ^Slab_Page,
+	storage:     []u8,
+	class_index: int,
+	slot_size:   int,
+}
+
+@(private)
+Slab_Large_Node :: struct {
+	previous: ^Slab_Large_Node,
+	next:     ^Slab_Large_Node,
+	storage:  []u8,
+}
+
+// Segregated power-of-two slab allocator backed by any `Allocator`.
+Slab_Allocator :: struct {
+	backing:    Allocator,
+	free_lists: [SLAB_CLASS_COUNT]^Slab_Free_Node,
+	pages:      [SLAB_CLASS_COUNT]^Slab_Page,
+	large_head: ^Slab_Large_Node,
+}
+
+// Initializes `slab` to request slab pages and oversized blocks from `backing`.
+slab_allocator_init :: proc(slab: ^Slab_Allocator, backing: Allocator) {
+	if slab == nil do return
+	slab^ = Slab_Allocator{
+		backing = backing,
+	}
+}
+
+// Frees all slab pages and any remaining oversized allocations back to `slab.backing`.
+slab_allocator_destroy :: proc(slab: ^Slab_Allocator, location := #caller_location) {
+	if slab == nil do return
+
+	// Free all tracked oversized allocations.
+	large_node := slab.large_head
+	for large_node != nil {
+		next_large := large_node.next
+		if len(large_node.storage) > 0 {
+			free_slice(large_node.storage, slab.backing, location)
+		}
+		free_ptr(large_node, slab.backing, location)
+		large_node = next_large
+	}
+	slab.large_head = nil
+
+	// Free all slab pages across every size class.
+	for class_index in 0 ..< SLAB_CLASS_COUNT {
+		page := slab.pages[class_index]
+		for page != nil {
+			next_page := page.next
+			storage := page.storage
+			free_slice(storage, slab.backing, location)
+			page = next_page
+		}
+		slab.pages[class_index] = nil
+		slab.free_lists[class_index] = nil
+	}
+}
+
+@(private)
+slab_class_index_for :: proc "contextless" (effective_size: int) -> (int, bool) {
+	if effective_size <= 0 || effective_size > SLAB_MAX_SIZE do return -1, false
+	slot_size := SLAB_MIN_SIZE
+	for class_index in 0 ..< SLAB_CLASS_COUNT {
+		if effective_size <= slot_size do return class_index, true
+		slot_size *= 2
+	}
+	return -1, false
+}
+
+@(private)
+slab_slot_size_for_class :: proc "contextless" (class_index: int) -> int {
+	return SLAB_MIN_SIZE << uint(class_index)
+}
+
+@(private)
+slab_populate_page_freelist :: proc "contextless" (slab: ^Slab_Allocator, page: ^Slab_Page) {
+	slot_size := page.slot_size
+	class_index := page.class_index
+	base_address := uintptr(raw_data(page.storage))
+	first_offset := align_forward(size_of(Slab_Page), slot_size)
+	offset := first_offset
+	for offset + slot_size <= len(page.storage) {
+		node := (^Slab_Free_Node)(base_address + uintptr(offset))
+		node.next = slab.free_lists[class_index]
+		slab.free_lists[class_index] = node
+		offset += slot_size
+	}
+}
+
+@(private)
+slab_grow_class :: proc(slab: ^Slab_Allocator, class_index: int, location: Source_Place) -> Allocator_Error {
+	raw, alloc_err := allocate_bytes_non_zeroed(SLAB_PAGE_SIZE, SLAB_PAGE_SIZE, slab.backing, location)
+	if alloc_err != .None do return alloc_err
+	if len(raw) < SLAB_PAGE_SIZE {
+		free_slice(raw, slab.backing, location)
+		return .Out_Of_Memory
+	}
+
+	page := (^Slab_Page)(raw_data(raw))
+	page^ = Slab_Page{
+		next        = slab.pages[class_index],
+		storage     = raw,
+		class_index = class_index,
+		slot_size   = slab_slot_size_for_class(class_index),
+	}
+	slab.pages[class_index] = page
+	slab_populate_page_freelist(slab, page)
+	return .None
+}
+
+@(private)
+slab_find_large :: proc "contextless" (slab: ^Slab_Allocator, pointer: rawptr) -> ^Slab_Large_Node {
+	current := slab.large_head
+	for current != nil {
+		if raw_data(current.storage) == pointer do return current
+		current = current.next
+	}
+	return nil
+}
+
+@(private)
+slab_allocate_large :: proc(slab: ^Slab_Allocator, size: int, alignment: int, zeroed: bool, location: Source_Place) -> (data: []u8, err: Allocator_Error) {
+	node, node_err := new(Slab_Large_Node, slab.backing, location)
+	if node_err != .None do return nil, node_err
+
+	storage: []u8
+	storage_err: Allocator_Error
+	if zeroed {
+		storage, storage_err = allocate_bytes(size, alignment, slab.backing, location)
+	} else {
+		storage, storage_err = allocate_bytes_non_zeroed(size, alignment, slab.backing, location)
+	}
+	if storage_err != .None {
+		free_ptr(node, slab.backing, location)
+		return nil, storage_err
+	}
+
+	node.previous = nil
+	node.next = slab.large_head
+	node.storage = storage
+	if slab.large_head != nil {
+		slab.large_head.previous = node
+	}
+	slab.large_head = node
+	return storage, .None
+}
+
+@(private)
+slab_free_large_node :: proc(slab: ^Slab_Allocator, node: ^Slab_Large_Node, location: Source_Place) {
+	if node.previous != nil {
+		node.previous.next = node.next
+	} else {
+		slab.large_head = node.next
+	}
+	if node.next != nil {
+		node.next.previous = node.previous
+	}
+	if len(node.storage) > 0 {
+		free_slice(node.storage, slab.backing, location)
+	}
+	free_ptr(node, slab.backing, location)
+}
+
+@(private)
+slab_allocate_raw :: proc(slab: ^Slab_Allocator, size: int, alignment: int, zeroed: bool, location: Source_Place) -> (data: []u8, err: Allocator_Error) {
+	if size < 0 do return nil, .Invalid_Argument
+	if size == 0 do return nil, .None
+	effective_alignment := alignment
+	if effective_alignment == 0 do effective_alignment = 8
+	if effective_alignment < 0 || !is_power_of_two(effective_alignment) do return nil, .Invalid_Argument
+
+	effective_size := size
+	if effective_alignment > effective_size {
+		effective_size = effective_alignment
+	}
+
+	class_index, fits_slab := slab_class_index_for(effective_size)
+	if !fits_slab {
+		return slab_allocate_large(slab, size, effective_alignment, zeroed, location)
+	}
+
+	if slab.free_lists[class_index] == nil {
+		grow_err := slab_grow_class(slab, class_index, location)
+		if grow_err != .None do return nil, grow_err
+	}
+
+	node := slab.free_lists[class_index]
+	if node == nil do return nil, .Out_Of_Memory
+	slab.free_lists[class_index] = node.next
+
+	slice := ([^]u8)(node)[:size]
+	if zeroed {
+		bytes_zero(slice)
+	}
+	return slice, .None
+}
+
+@(private)
+slab_free_pointer :: proc(slab: ^Slab_Allocator, old_memory: rawptr, location: Source_Place) {
+	if old_memory == nil do return
+
+	if slab.large_head != nil {
+		large_node := slab_find_large(slab, old_memory)
+		if large_node != nil {
+			slab_free_large_node(slab, large_node, location)
+			return
+		}
+	}
+
+	// Slab pages are SLAB_PAGE_SIZE-aligned; masking yields the page header in O(1).
+	page_address := uintptr(old_memory) &~ uintptr(SLAB_PAGE_SIZE - 1)
+	page := (^Slab_Page)(page_address)
+	class_index := page.class_index
+	if class_index < 0 || class_index >= SLAB_CLASS_COUNT do return
+
+	node := (^Slab_Free_Node)(old_memory)
+	node.next = slab.free_lists[class_index]
+	slab.free_lists[class_index] = node
+}
+
+@(private)
+slab_free_all :: proc(slab: ^Slab_Allocator, location: Source_Place) {
+	// Release all large allocations back to backing.
+	large_node := slab.large_head
+	for large_node != nil {
+		next_large := large_node.next
+		if len(large_node.storage) > 0 {
+			free_slice(large_node.storage, slab.backing, location)
+		}
+		free_ptr(large_node, slab.backing, location)
+		large_node = next_large
+	}
+	slab.large_head = nil
+
+	// Rebuild every size class freelist across retained slab pages.
+	for class_index in 0 ..< SLAB_CLASS_COUNT {
+		slab.free_lists[class_index] = nil
+		page := slab.pages[class_index]
+		for page != nil {
+			slab_populate_page_freelist(slab, page)
+			page = page.next
+		}
+	}
+}
+
+@(private)
+slab_allocator_proc :: proc(
+	allocator_data: rawptr,
+	mode:           Allocator_Mode,
+	size:           int,
+	alignment:      int,
+	old_memory:     rawptr,
+	old_size:       int,
+	location:       Source_Place,
+) -> (data: []u8, err: Allocator_Error) {
+	slab := (^Slab_Allocator)(allocator_data)
+	if slab == nil do return nil, .Invalid_Argument
+
+	switch mode {
+	case .Allocate:
+		return slab_allocate_raw(slab, size, alignment, true, location)
+	case .Allocate_Non_Zeroed:
+		return slab_allocate_raw(slab, size, alignment, false, location)
+	case .Resize, .Resize_Non_Zeroed:
+		if size < 0 do return nil, .Invalid_Argument
+		if size == 0 {
+			if old_memory != nil {
+				slab_free_pointer(slab, old_memory, location)
+			}
+			return nil, .None
+		}
+		effective_alignment := alignment
+		if effective_alignment == 0 do effective_alignment = 8
+		if effective_alignment < 0 || !is_power_of_two(effective_alignment) do return nil, .Invalid_Argument
+
+		zero_grown := mode == .Resize
+		if old_memory == nil || old_size <= 0 {
+			return slab_allocate_raw(slab, size, effective_alignment, zero_grown, location)
+		}
+
+		// Check if old_memory is a slab slot that can satisfy the new size and alignment in place.
+		is_large := false
+		if slab.large_head != nil && slab_find_large(slab, old_memory) != nil {
+			is_large = true
+		}
+		if !is_large {
+			page_address := uintptr(old_memory) &~ uintptr(SLAB_PAGE_SIZE - 1)
+			page := (^Slab_Page)(page_address)
+			if size <= page.slot_size && (uintptr(old_memory) & uintptr(effective_alignment - 1)) == 0 {
+				resized := ([^]u8)(old_memory)[:size]
+				if zero_grown && size > old_size {
+					bytes_zero(resized[old_size:size])
+				}
+				return resized, .None
+			}
+		}
+
+		fresh, alloc_err := slab_allocate_raw(slab, size, effective_alignment, false, location)
+		if alloc_err != .None do return nil, alloc_err
+		copy_count := old_size
+		if size < copy_count do copy_count = size
+		if copy_count > 0 {
+			_ = bytes_copy(fresh[:copy_count], ([^]u8)(old_memory)[:copy_count])
+		}
+		if zero_grown && size > copy_count {
+			bytes_zero(fresh[copy_count:size])
+		}
+		slab_free_pointer(slab, old_memory, location)
+		return fresh, .None
+	case .Free:
+		slab_free_pointer(slab, old_memory, location)
+		return nil, .None
+	case .Free_All:
+		slab_free_all(slab, location)
+		return nil, .None
+	case .Query_Features:
+		if old_memory != nil {
+			(^Allocator_Mode_Set)(old_memory)^ = {.Allocate, .Allocate_Non_Zeroed, .Resize, .Resize_Non_Zeroed, .Free, .Free_All, .Query_Features}
+		}
+		return nil, .None
+	case .Query_Info:
+		return nil, .Mode_Not_Implemented
+	}
+	return nil, .Mode_Not_Implemented
+}
+
+// Wraps `slab` as a standard freestanding `Allocator`.
+slab_allocator :: proc(slab: ^Slab_Allocator) -> Allocator {
+	if slab == nil do return Allocator{}
+	return Allocator{
+		procedure = transmute(rawptr)slab_allocator_proc,
+		data      = rawptr(slab),
+	}
+}

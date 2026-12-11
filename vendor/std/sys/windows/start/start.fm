@@ -1,0 +1,182 @@
+#module start
+
+// The start of a Windows executable (src/md/features/windows_availability.md): the entry stub calls `startup`
+// (start_windows.fm) before the entry procedure, with a table that the writer places in `.idata`. `startup` stops the
+// program with a message on a Windows older than its minimum, then resolves each weak import into its slot. This file
+// holds what a writer needs on any system: the table and the stub. The writer of `formula build` and the writer of build
+// programs use the same table, the same stub and the same procedure.
+//
+// The module is small on purpose: the loader adds it to each program of Windows, and a program that does not import
+// `std:sys/windows` pays none of its `@(init)` procedures and none of its files.
+
+// A procedure that `startup` calls. The start module declares no foreign procedure: the writer imports each one eagerly
+// in each Windows executable and writes the place of its slot of the import table into the table. So a workspace has
+// no foreign procedure of the start to report, and `formula build` and a build program import them the same way.
+Procedure :: enum u8 {
+	RtlGetVersion,
+	LoadLibraryExW,
+	GetProcAddress,
+	GetModuleFileNameW,
+	WideCharToMultiByte,
+	GetStdHandle,
+	WriteFile,
+	ExitProcess,
+}
+
+// The count of `Procedure`.
+PROCEDURE_COUNT :: 8
+
+// The DLL and the name of a procedure that `startup` calls.
+Procedure_Import :: struct {
+	library: string, // the DLL with no extension, in lower case, as the import table names it
+	name:    string,
+}
+
+// The import of each `Procedure`, in its order.
+PROCEDURES :: [PROCEDURE_COUNT]Procedure_Import{
+	{library = "ntdll", name = "RtlGetVersion"},
+	{library = "kernel32", name = "LoadLibraryExW"},
+	{library = "kernel32", name = "GetProcAddress"},
+	{library = "kernel32", name = "GetModuleFileNameW"},
+	{library = "kernel32", name = "WideCharToMultiByte"},
+	{library = "kernel32", name = "GetStdHandle"},
+	{library = "kernel32", name = "WriteFile"},
+	{library = "kernel32", name = "ExitProcess"},
+}
+
+// The table that the entry stub passes to `startup`, followed by `import_count` entries `Import`, then the names of the
+// DLLs (UTF-16) and of the procedures. A place in the table is its distance in bytes from the start of the table, so
+// the table needs no base relocation.
+Table :: struct {
+	minimum:      u64, // the oldest Windows of the program, as `target.Os_Version` encodes it
+	flags:        u32, // `MESSAGE_BOX`, or 0 for the standard error
+	import_count: u32,
+	procedures:   [PROCEDURE_COUNT]i32, // the slot of the import table of each `Procedure`
+}
+#assert(size_of(Table) == 48)
+
+// A program of the subsystem of windows shows its refusal in a message box; a console program writes it to the standard
+// error.
+MESSAGE_BOX :: u32(1)
+
+// One weak import of the table: the places of its slot, of the name of its DLL and of its name.
+Import :: struct {
+	slot:    i32, // the 8 bytes that receive the address of the procedure, or stay zero
+	library: i32, // the name of the DLL with `.dll`, UTF-16, ended by a zero
+	name:    i32, // the name of the procedure, ended by a zero
+}
+#assert(size_of(Import) == 12)
+
+// One weak import as a writer gives it to `table_write`. The imports of one DLL come one after another.
+Source :: struct {
+	library: string, // the DLL with no extension, as `windows.library_dll` gives it
+	name:    string,
+	slot:    int,    // the distance in bytes from the start of the table to the slot, below 0 when the slot comes first
+}
+
+// The exit code of a program that its Windows is too old to run: ERROR_OLD_WIN_VERSION, "The specified program requires
+// a newer version of Windows."
+REFUSED_EXIT_CODE :: u32(1150)
+
+// The entry stub of a Windows executable, in `.bound`: it aligns the stack with the shadow space of Win64, calls
+// `startup` with the table, loads the default context into r15, calls the entry procedure and passes its result to
+// ExitProcess. Each field of 4 bytes is relative to the end of that field.
+STUB :: [44]u8{
+	0x31, 0xED,                   // 00 xor ebp, ebp
+	0x48, 0x83, 0xE4, 0xF0,       // 02 and rsp, -16
+	0x48, 0x83, 0xEC, 0x20,       // 06 sub rsp, 32
+	0x48, 0x8D, 0x0D, 0, 0, 0, 0, // 0a lea rcx, [rip + table]
+	0xE8, 0, 0, 0, 0,             // 11 call startup
+	0x4C, 0x8D, 0x3D, 0, 0, 0, 0, // 16 lea r15, [rip + default context]
+	0xE8, 0, 0, 0, 0,             // 1d call entry
+	0x89, 0xC1,                   // 22 mov ecx, eax
+	0xFF, 0x15, 0, 0, 0, 0,       // 24 call qword ptr [rip + ExitProcess slot of the import table]
+	0x0F, 0x0B,                   // 2a ud2
+}
+// The places in `STUB` of the distances to the table, to `startup`, to the default context, to the entry procedure and
+// to the slot of ExitProcess.
+STUB_TABLE   :: 0x0D
+STUB_STARTUP :: 0x12
+STUB_CONTEXT :: 0x19
+STUB_ENTRY   :: 0x1E
+STUB_EXIT    :: 0x26
+
+// The entry stub of a Windows executable whose `main` reads `os.args`: `STUB` with a call of the procedure of `std:os`
+// that fills `os.args`, with no argument, before the entry procedure, as `std:os` reads the command line of the process
+// on Windows. The places of the table, of `startup` and of the default context are those of `STUB`.
+STUB_ARGUMENTS :: [53]u8{
+	0x31, 0xED,                   // 00 xor ebp, ebp
+	0x48, 0x83, 0xE4, 0xF0,       // 02 and rsp, -16
+	0x48, 0x83, 0xEC, 0x20,       // 06 sub rsp, 32
+	0x48, 0x8D, 0x0D, 0, 0, 0, 0, // 0a lea rcx, [rip + table]
+	0xE8, 0, 0, 0, 0,             // 11 call startup
+	0x4C, 0x8D, 0x3D, 0, 0, 0, 0, // 16 lea r15, [rip + default context]
+	0x31, 0xC9,                   // 1d xor ecx, ecx
+	0x31, 0xD2,                   // 1f xor edx, edx
+	0xE8, 0, 0, 0, 0,             // 21 call os.hosted_initialize_args
+	0xE8, 0, 0, 0, 0,             // 26 call entry
+	0x89, 0xC1,                   // 2b mov ecx, eax
+	0xFF, 0x15, 0, 0, 0, 0,       // 2d call qword ptr [rip + ExitProcess slot of the import table]
+	0x0F, 0x0B,                   // 33 ud2
+}
+// The places in `STUB_ARGUMENTS` of the distances to the procedure that fills `os.args`, to the entry procedure and to
+// the slot of ExitProcess.
+STUB_ARGUMENTS_INITIALIZE :: 0x22
+STUB_ARGUMENTS_ENTRY      :: 0x27
+STUB_ARGUMENTS_EXIT       :: 0x2F
+
+// The size in bytes of the table of `imports`, with their names.
+table_size :: proc "contextless" (imports: []Source) -> int {
+	size := size_of(Table) + len(imports) * size_of(Import)
+	for entry, index in imports {
+		if index == 0 || entry.library != imports[index - 1].library do size += (len(entry.library) + len(".dll") + 1) * 2
+		size += len(entry.name) + 1
+	}
+	return size
+}
+
+// Writes the table of `imports` into `bytes`, which holds `table_size(imports)` zero bytes. `procedures` holds the slot of
+// the import table of each `Procedure`, in its order, as a distance from the table.
+table_write :: proc "contextless" (bytes: []u8, minimum: u64, flags: u32, procedures: []int, imports: []Source) #no_bounds_check {
+	table_put(bytes, 0, minimum, 8)
+	table_put(bytes, 8, u64(flags), 4)
+	table_put(bytes, 12, u64(len(imports)), 4)
+	for distance, index in procedures do table_put(bytes, 16 + 4 * index, u64(u32(i32(distance))), 4)
+	// The names of the DLLs first, in UTF-16 at even places, then the names of the procedures.
+	at := size_of(Table) + len(imports) * size_of(Import)
+	library_at := 0
+	for entry, index in imports {
+		if index == 0 || entry.library != imports[index - 1].library {
+			library_at = at
+			for character_index in 0 ..< len(entry.library) {
+				character := entry.library[character_index]
+				if character >= 'A' && character <= 'Z' do character += 'a' - 'A'
+				bytes[at] = character
+				at += 2
+			}
+			dll_extension := ".dll"
+			for character_index in 0 ..< len(dll_extension) {
+				bytes[at] = dll_extension[character_index]
+				at += 2
+			}
+			at += 2
+		}
+		entry_at := size_of(Table) + index * size_of(Import)
+		table_put(bytes, entry_at, u64(u32(i32(entry.slot))), 4)
+		table_put(bytes, entry_at + 4, u64(library_at), 4)
+	}
+	for entry, index in imports {
+		entry_at := size_of(Table) + index * size_of(Import)
+		table_put(bytes, entry_at + 8, u64(at), 4)
+		for character_index in 0 ..< len(entry.name) {
+			bytes[at] = entry.name[character_index]
+			at += 1
+		}
+		at += 1
+	}
+}
+
+@(private = "file")
+table_put :: proc "contextless" (bytes: []u8, at: int, value: u64, size: int) #no_bounds_check {
+	for index in 0 ..< size do bytes[at + index] = u8(value >> u64(8 * index))
+}

@@ -1,0 +1,193 @@
+#module fiber
+
+// Windows x86-64 fiber backend: guard-paged `VirtualAlloc` stacks, `WSAPoll` readiness
+// polling, and Vectored Exception Handler (`AddVectoredExceptionHandler`) hardware fault
+// isolation for `ACCESS_VIOLATION`, `INT_DIVIDE_BY_ZERO`, and `STACK_OVERFLOW`.
+
+#import "std:collections"
+#import "std:sys/windows"
+
+// The shadow space of Win64 above the return address of `fiber_entry_trampoline`, which a fiber enters by a `ret`, not
+// by a call: the trampoline keeps the homes of its argument registers there, as any procedure of the convention does
+// (src/md/features/calling_conventions.md).
+@(private)
+FIBER_ENTRY_SHADOW_BYTES :: 32
+
+@(private)
+Platform_Reactor :: struct {
+	open: bool,
+}
+
+@(private)
+Platform_Fault_Guard :: struct {
+	veh_handle: windows.PVOID,
+	installed:  bool,
+}
+
+// Windows Vectored Exception Handler: isolates hardware exceptions occurring inside a fiber
+// by rewriting `ContextRecord` directly back to the scheduler's saved frame inside
+// `fiber_swap_context`, whose Win64 epilogue then restores `xmm6..xmm15` from the stack.
+@(private)
+windows_fiber_veh :: proc "win64" (info: ^windows.EXCEPTION_POINTERS) -> windows.LONG {
+	active := current_fiber_tls
+	if active == nil || active.scheduler == nil || info == nil || info.ExceptionRecord == nil || info.ContextRecord == nil {
+		return windows.EXCEPTION_CONTINUE_SEARCH
+	}
+	code := info.ExceptionRecord.ExceptionCode
+	kind := Fiber_Fault_Kind.None
+	fault_address := uintptr(0)
+	switch code {
+	case windows.EXCEPTION_ACCESS_VIOLATION:
+		kind = .Access_Violation
+		if info.ExceptionRecord.NumberParameters >= 2 {
+			fault_address = uintptr(info.ExceptionRecord.ExceptionInformation[1])
+		}
+		if active.stack_base != nil && fault_address >= uintptr(active.stack_base) && fault_address < active.guard_page_end {
+			kind = .Stack_Overflow
+		}
+	case windows.EXCEPTION_ILLEGAL_INSTRUCTION:
+		kind = .Assertion_Failed
+	case windows.EXCEPTION_STACK_OVERFLOW:
+		kind = .Stack_Overflow
+	case windows.EXCEPTION_INT_DIVIDE_BY_ZERO:
+		kind = .Divide_By_Zero
+	case:
+		return windows.EXCEPTION_CONTINUE_SEARCH
+	}
+
+	active.fault = Fiber_Fault{
+		kind          = kind,
+		fault_address = fault_address,
+	}
+	active.state = .Faulted
+
+	scheduler := active.scheduler
+	frame := &scheduler.scheduler_frame
+	ctx := info.ContextRecord
+	ctx.Rip = frame.caller_rip
+	ctx.Rsp = frame.caller_rsp
+	ctx.Rbp = frame.caller_rbp
+	ctx.Rbx = frame.rbx
+	ctx.R12 = frame.r12
+	ctx.R13 = frame.r13
+	ctx.R14 = frame.r14
+	ctx.R15 = frame.r15
+	ctx.Rdi = frame.rdi
+	ctx.Rsi = frame.rsi
+	current_fiber_tls = nil
+	return windows.EXCEPTION_CONTINUE_EXECUTION
+}
+
+@(private)
+platform_stack_alloc :: proc(total_size: int) -> rawptr {
+	if total_size <= GUARD_PAGE_BYTES do return nil
+	base := windows.VirtualAlloc(nil, uint(total_size), windows.MEM_COMMIT | windows.MEM_RESERVE, windows.PAGE_READWRITE)
+	if base == nil do return nil
+	previous: windows.DWORD
+	// Use PAGE_NOACCESS rather than one-shot PAGE_GUARD so a guard-page hit raises
+	// EXCEPTION_ACCESS_VIOLATION (caught and classified as .Stack_Overflow above)
+	// without silently disarming the guard page on the first touch.
+	if !bool(windows.VirtualProtect(base, uint(GUARD_PAGE_BYTES), windows.PAGE_NOACCESS, &previous)) {
+		_ = windows.VirtualFree(base, 0, windows.MEM_RELEASE)
+		return nil
+	}
+	return base
+}
+
+@(private)
+platform_stack_free :: proc(base: rawptr, total_size: int) {
+	_ = total_size
+	if base == nil do return
+	_ = windows.VirtualFree(base, 0, windows.MEM_RELEASE)
+}
+
+@(private)
+platform_fault_guard_install :: proc(guard: ^Platform_Fault_Guard) -> bool {
+	if guard == nil do return false
+	handle := windows.AddVectoredExceptionHandler(1, windows_fiber_veh)
+	if handle == nil do return false
+	guard.veh_handle = handle
+	guard.installed = true
+	return true
+}
+
+@(private)
+platform_fault_guard_uninstall :: proc(guard: ^Platform_Fault_Guard) {
+	if guard == nil || !guard.installed do return
+	if guard.veh_handle != nil {
+		_ = windows.RemoveVectoredExceptionHandler(guard.veh_handle)
+	}
+	guard^ = {}
+}
+
+@(private)
+platform_reactor_init :: proc(reactor: ^Platform_Reactor) -> bool {
+	if reactor == nil do return false
+	reactor.open = true
+	return true
+}
+
+@(private)
+platform_reactor_destroy :: proc(reactor: ^Platform_Reactor) {
+	if reactor == nil do return
+	reactor^ = {}
+}
+
+@(private)
+platform_reactor_wake :: proc(reactor: ^Platform_Reactor) {
+	_ = reactor
+}
+
+@(private)
+platform_reactor_arm :: proc(reactor: ^Platform_Reactor, descriptor: uintptr, writable: bool, item: ^Fiber) -> bool {
+	_ = descriptor
+	_ = writable
+	_ = item
+	return reactor != nil && reactor.open
+}
+
+@(private)
+platform_reactor_disarm :: proc(reactor: ^Platform_Reactor, descriptor: uintptr) {
+	_ = reactor
+	_ = descriptor
+}
+
+@(private)
+platform_reactor_poll :: proc(scheduler: ^Scheduler, timeout_milliseconds: i32) {
+	if scheduler == nil || !scheduler.reactor.open do return
+	poll_fds: [64]windows.WSAPOLLFD
+	poll_fibers: [64]^Fiber
+	count := 0
+	for item in collections.to_slice(&scheduler.fibers) {
+		if item == nil || count >= len(poll_fds) do continue
+		if item.state != .Waiting_Read && item.state != .Waiting_Write do continue
+		poll_fds[count] = windows.WSAPOLLFD{
+			fd     = windows.SOCKET(item.wait_descriptor),
+			events = item.state == .Waiting_Write ? windows.POLLWRNORM : windows.POLLRDNORM,
+		}
+		poll_fibers[count] = item
+		count += 1
+	}
+	if count == 0 {
+		if timeout_milliseconds > 0 {
+			windows.Sleep(windows.DWORD(timeout_milliseconds))
+		}
+		return
+	}
+	// Cap wait slice so `scheduler_stop` is responsive on Windows without a wakeup socket.
+	wait_ms := timeout_milliseconds
+	if wait_ms < 0 || wait_ms > 50 do wait_ms = 50
+	ready := windows.WSAPoll(&poll_fds[0], u32(count), wait_ms)
+	if ready <= 0 do return
+	for index in 0 ..< count {
+		revents := poll_fds[index].revents
+		if revents == 0 do continue
+		status := Wait_Status.Ready
+		if (revents & windows.POLLERR) != 0 {
+			status = .Error
+		} else if (revents & windows.POLLHUP) != 0 && (revents & (windows.POLLRDNORM | windows.POLLWRNORM)) == 0 {
+			status = .Closed
+		}
+		scheduler_wake_fiber_io(scheduler, poll_fibers[index], status)
+	}
+}

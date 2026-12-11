@@ -1,0 +1,136 @@
+#module term
+
+// The terminal of a program: the `Capabilities` of its standard streams and
+// a live region, on the standard error unless the program chooses the
+// standard output (`Region_Stream`). The styles and the widgets that draw
+// into it are freestanding (`std:term/style`, `std:term/widgets`); this
+// module reads the system through `std:os` and `std:sys/*`.
+//
+// ```formula
+// #module example
+//
+// #import "std:term"
+//
+// main :: proc() -> int {
+// 	environment := term.Environment{term = "xterm-256color", no_color = "1"}
+// 	capabilities := term.capabilities_from(true, 80, environment)
+// 	assert(capabilities.terminal && capabilities.colors == .None && capabilities.width == 80)
+// 	return 0
+// }
+// ```
+
+#import "std:memory"
+#import "std:os"
+#import "std:term/style"
+
+// The colors and the width of a stream; see `std:term/style`.
+Capabilities :: style.Capabilities
+
+// The variables of the environment that decide the colors, as text.
+Environment :: struct {
+	no_color:       string,            // NO_COLOR: any text turns colors off
+	color_force:    string,            // CLICOLOR_FORCE: any text but 0 turns colors on in a pipe
+	color_term:     string,            // COLORTERM: truecolor or 24bit for 24 bits
+	term:           string,            // TERM: *-256color for 256 colors, *-direct for 24 bits, dumb for none
+	color_fg_bg:    string,            // COLORFGBG: "foreground;background" in palette indices
+	columns:        string,            // COLUMNS: the width when the system gives none
+	console_colors: style.Color_Level, // the colors of a terminal with no TERM: the console of Windows shows 24 bits
+}
+
+@(private = "file")
+has_suffix :: proc "contextless" (text: string, suffix: string) -> bool {
+	return len(text) >= len(suffix) && text[len(text) - len(suffix):] == suffix
+}
+
+@(private = "file")
+contains :: proc "contextless" (text: string, part: string) -> bool {
+	if len(part) > len(text) do return false
+	for start in 0 ..= len(text) - len(part) {
+		if text[start:start + len(part)] == part do return true
+	}
+	return false
+}
+
+@(private = "file")
+parse_count :: proc "contextless" (text: string) -> int {
+	value := 0
+	if len(text) == 0 do return 0
+	for index in 0 ..< len(text) {
+		digit := text[index]
+		if digit < '0' || digit > '9' || value > 100_000 do return 0
+		value = value * 10 + int(digit - '0')
+	}
+	return value
+}
+
+// Returns the colors of a stream: NO_COLOR wins, then CLICOLOR_FORCE, then
+// no color in a pipe or on a dumb terminal, then COLORTERM and TERM.
+color_level :: proc "contextless" (terminal: bool, environment: Environment) -> style.Color_Level {
+	if len(environment.no_color) > 0 do return .None
+	forced := len(environment.color_force) > 0 && environment.color_force != "0"
+	if !forced && (!terminal || environment.term == "dumb") do return .None
+	if environment.color_term == "truecolor" || environment.color_term == "24bit" do return .True_Color
+	if has_suffix(environment.term, "-direct") do return .True_Color
+	if contains(environment.term, "256color") do return .Ansi_256
+	if len(environment.term) == 0 && environment.console_colors != .None do return environment.console_colors
+	return .Ansi_16
+}
+
+// Returns the background that COLORFGBG names: its last field is the palette
+// index of the background, light for 7 and 9 to 15. Dark when it names none.
+background_of :: proc "contextless" (color_fg_bg: string) -> style.Background {
+	start := len(color_fg_bg)
+	for start > 0 && color_fg_bg[start - 1] != ';' do start -= 1
+	if start == 0 do return .Dark
+	index := parse_count(color_fg_bg[start:])
+	if index == 7 || (index >= 9 && index <= 15) do return .Light
+	return .Dark
+}
+
+// Returns the capabilities of a stream from facts: whether it is a terminal
+// that reads VT sequences, its width from the system (0 when unknown), and
+// the environment. A dumb terminal moves no cursor, so it counts as no terminal.
+capabilities_from :: proc "contextless" (terminal: bool, width: int, environment: Environment) -> Capabilities {
+	capabilities := Capabilities{
+		terminal   = terminal && environment.term != "dumb",
+		colors     = color_level(terminal, environment),
+		background = background_of(environment.color_fg_bg),
+	}
+	if terminal {
+		capabilities.width = width
+		if capabilities.width <= 0 do capabilities.width = parse_count(environment.columns)
+	}
+	return capabilities
+}
+
+// Reads the variables of the environment that decide the colors into
+// environment; the texts live in storage.
+environment_read :: proc(storage: []u8) -> Environment {
+	arena := memory.arena_make(storage)
+	allocator := memory.arena_allocator(&arena)
+	environment: Environment
+	environment.no_color, _ = os.lookup_env("NO_COLOR", allocator)
+	environment.color_force, _ = os.lookup_env("CLICOLOR_FORCE", allocator)
+	environment.color_term, _ = os.lookup_env("COLORTERM", allocator)
+	environment.term, _ = os.lookup_env("TERM", allocator)
+	environment.color_fg_bg, _ = os.lookup_env("COLORFGBG", allocator)
+	environment.columns, _ = os.lookup_env("COLUMNS", allocator)
+	environment.console_colors = platform_console_colors()
+	return environment
+}
+
+// Returns the capabilities of a standard stream (`.Output` or `.Error`). On
+// the console of Windows, it turns on the VT sequences first.
+detect :: proc(stream: os.Standard_Stream) -> Capabilities {
+	storage: [1024]u8
+	environment := environment_read(storage[:])
+	terminal := platform_terminal_enable(stream)
+	width := 0
+	if terminal do width = platform_terminal_width(stream)
+	return capabilities_from(terminal, width, environment)
+}
+
+// Returns the count of columns of the terminal of a standard stream, or 0 when it is no terminal.
+terminal_width :: proc(stream: os.Standard_Stream) -> int {
+	return platform_terminal_width(stream)
+}

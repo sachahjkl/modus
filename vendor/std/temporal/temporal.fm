@@ -1,0 +1,1133 @@
+#module temporal
+
+// Temporal-grade, zero-allocation, zero-is-initialization time and proleptic
+// Gregorian calendar arithmetic. Separates signed nanosecond `Duration`,
+// `Monotonic_Instant`, 128-bit Unix-epoch `Instant`, `Plain_Date`,
+// `Plain_Time`, `Plain_Date_Time`, `Utc_Offset`, `Offset_Date_Time`, and
+// half-open intervals with strict RFC 3339 / ISO 8601 parsing and formatting.
+//
+// ```formula
+// #module example
+//
+// #import "std:io"
+// #import "std:strings"
+// #import "std:temporal"
+//
+// main :: proc() -> int {
+// 	date, ok := temporal.plain_date_make(2024, 2, 29)
+// 	assert(ok && temporal.weekday(date) == .Thursday)
+// 	next_year, year_ok := temporal.plain_date_add_years(date, 1, .Constrain)
+// 	assert(year_ok && next_year.year == 2025 && next_year.month == 2 && next_year.day == 28)
+// 	instant, parse_ok := temporal.parse_instant("2024-02-29T14:30:00+02:00")
+// 	assert(parse_ok)
+// 	backing: [64]u8
+// 	builder := strings.builder_from_bytes(backing[:])
+// 	_, fmt_err := temporal.format_instant_utc(&builder, instant)
+// 	assert(fmt_err == .None && strings.to_string(&builder) == "2024-02-29T12:30:00Z")
+// 	return 0
+// }
+// ```
+
+#import "std:io"
+#import "std:strings"
+
+// Signed duration measured in nanoseconds.
+Duration :: distinct i64
+
+// Strictly monotonic clock reading measured in nanoseconds.
+Monotonic_Instant :: distinct i64
+
+// Exact point on the Unix timeline in signed nanoseconds since 1970-01-01T00:00:00Z.
+// Uses 128 bits to avoid Y2038 and Y2262 overflow.
+Instant :: distinct i128
+
+// Validated UTC offset in seconds within [-64800, +64800] (-18:00 to +18:00).
+Utc_Offset :: distinct i32
+
+// Duration of one nanosecond.
+Nanosecond  :: Duration(1)
+// Duration of one microsecond (1,000 nanoseconds).
+Microsecond :: Duration(1_000)
+// Duration of one millisecond (1,000,000 nanoseconds).
+Millisecond :: Duration(1_000_000)
+// Duration of one second (1,000,000,000 nanoseconds).
+Second      :: Duration(1_000_000_000)
+// Duration of one minute (60 seconds).
+Minute      :: Duration(60_000_000_000)
+// Duration of one hour (60 minutes).
+Hour        :: Duration(3_600_000_000_000)
+// Duration of one standard 24-hour day.
+Day         :: Duration(86_400_000_000_000)
+
+// Maximum representable signed 64-bit duration.
+MAX_DURATION :: Duration(9_223_372_036_854_775_807)
+// Minimum representable signed 64-bit duration.
+MIN_DURATION :: Duration(-9_223_372_036_854_775_807 - 1)
+
+// Minimum validated UTC offset in seconds (-18:00).
+MIN_UTC_OFFSET_SECONDS :: i32(-64_800)
+// Maximum validated UTC offset in seconds (+18:00).
+MAX_UTC_OFFSET_SECONDS :: i32(64_800)
+
+// Zero UTC offset.
+UTC :: Utc_Offset(0)
+
+// Number of nanoseconds in one second.
+NANOSECONDS_PER_SECOND :: i64(1_000_000_000)
+// Number of nanoseconds in one standard 24-hour day.
+NANOSECONDS_PER_DAY    :: i64(86_400_000_000_000)
+// Number of seconds in one standard 24-hour day.
+SECONDS_PER_DAY        :: i64(86_400)
+
+// ISO 8601 day of the week (Monday = 1 through Sunday = 7).
+Weekday :: enum u8 {
+	Monday    = 1,
+	Tuesday   = 2,
+	Wednesday = 3,
+	Thursday  = 4,
+	Friday    = 5,
+	Saturday  = 6,
+	Sunday    = 7,
+}
+
+// Gregorian calendar month (January = 1 through December = 12).
+Month :: enum int {
+	January   = 1,
+	February  = 2,
+	March     = 3,
+	April     = 4,
+	May       = 5,
+	June      = 6,
+	July      = 7,
+	August    = 8,
+	September = 9,
+	October   = 10,
+	November  = 11,
+	December  = 12,
+}
+
+// Controls how calendar month/year addition handles day overflow (for example Jan 31 + 1 month).
+Overflow_Policy :: enum u8 {
+	Reject    = 0,
+	Constrain = 1,
+}
+
+// ISO 8601 week-numbering year and week index (1..53).
+Iso_Week :: struct {
+	year: i32,
+	week: u8,
+}
+
+// Proleptic Gregorian civil calendar date with no time zone.
+// The zero value (0-0-0) is invalid under `plain_date_valid`.
+Plain_Date :: struct {
+	year:  i32,
+	month: u8,
+	day:   u8,
+}
+
+// Civil wall-clock time of day without date or time zone.
+// The zero value represents midnight (00:00:00.000000000).
+Plain_Time :: struct {
+	hour:       u8,
+	minute:     u8,
+	second:     u8,
+	nanosecond: u32,
+}
+
+// Combined civil calendar date and wall-clock time without time zone.
+Plain_Date_Time :: struct {
+	date: Plain_Date,
+	time: Plain_Time,
+}
+
+// Civil date-time paired with a fixed UTC offset.
+Offset_Date_Time :: struct {
+	date_time: Plain_Date_Time,
+	offset:    Utc_Offset,
+}
+
+// Half-open date interval [start, end).
+Date_Interval :: struct {
+	start: Plain_Date,
+	end:   Plain_Date,
+}
+
+// Half-open instant interval [start, end).
+Instant_Interval :: struct {
+	start: Instant,
+	end:   Instant,
+}
+
+// Computes Euclidean floor division of dividend by positive divisor.
+floor_divide_i64 :: proc "contextless" (dividend: i64, divisor: i64) -> i64 {
+	quotient := dividend / divisor
+	remainder := dividend % divisor
+	if remainder < 0 do quotient -= 1
+	return quotient
+}
+
+// Computes Euclidean modulo of dividend by positive divisor in [0, divisor).
+floor_modulo_i64 :: proc "contextless" (dividend: i64, divisor: i64) -> i64 {
+	remainder := dividend % divisor
+	if remainder < 0 do remainder += divisor
+	return remainder
+}
+
+// Computes Euclidean floor division of 128-bit dividend by positive divisor.
+floor_divide_i128 :: proc "contextless" (dividend: i128, divisor: i128) -> i128 {
+	quotient := dividend / divisor
+	remainder := dividend % divisor
+	if remainder < 0 do quotient -= 1
+	return quotient
+}
+
+// Computes Euclidean modulo of 128-bit dividend by positive divisor in [0, divisor).
+floor_modulo_i128 :: proc "contextless" (dividend: i128, divisor: i128) -> i128 {
+	remainder := dividend % divisor
+	if remainder < 0 do remainder += divisor
+	return remainder
+}
+
+// Adds two signed 64-bit integers with saturation at i64 bounds.
+saturating_add_i64 :: proc "contextless" (left: i64, right: i64) -> i64 {
+	max_value := i64(MAX_DURATION)
+	min_value := i64(MIN_DURATION)
+	if right > 0 && left > max_value - right do return max_value
+	if right < 0 && left < min_value - right do return min_value
+	return left + right
+}
+
+// Subtracts two signed 64-bit integers with saturation at i64 bounds.
+saturating_subtract_i64 :: proc "contextless" (left: i64, right: i64) -> i64 {
+	max_value := i64(MAX_DURATION)
+	min_value := i64(MIN_DURATION)
+	if right < 0 && left > max_value + right do return max_value
+	if right > 0 && left < min_value + right do return min_value
+	return left - right
+}
+
+// Creates a `Duration` from count nanoseconds.
+from_nanoseconds :: proc "contextless" (count: i64) -> Duration {
+	return Duration(count)
+}
+
+// Creates a `Duration` from count microseconds.
+from_microseconds :: proc "contextless" (count: i64) -> Duration {
+	return Duration(count * i64(Microsecond))
+}
+
+// Creates a `Duration` from count milliseconds.
+from_milliseconds :: proc "contextless" (count: i64) -> Duration {
+	return Duration(count * i64(Millisecond))
+}
+
+// Creates a `Duration` from count seconds.
+from_seconds :: proc "contextless" (count: i64) -> Duration {
+	return Duration(count * i64(Second))
+}
+
+// Creates a `Duration` from count minutes.
+from_minutes :: proc "contextless" (count: i64) -> Duration {
+	return Duration(count * i64(Minute))
+}
+
+// Creates a `Duration` from count hours.
+from_hours :: proc "contextless" (count: i64) -> Duration {
+	return Duration(count * i64(Hour))
+}
+
+// Creates a `Duration` from count 24-hour days.
+from_days :: proc "contextless" (count: i64) -> Duration {
+	return Duration(count * i64(Day))
+}
+
+// Returns duration in whole nanoseconds.
+to_nanoseconds :: proc "contextless" (duration: Duration) -> i64 {
+	return i64(duration)
+}
+
+// Returns duration truncated toward zero in whole microseconds.
+to_microseconds :: proc "contextless" (duration: Duration) -> i64 {
+	return i64(duration) / i64(Microsecond)
+}
+
+// Returns duration truncated toward zero in whole milliseconds.
+to_milliseconds :: proc "contextless" (duration: Duration) -> i64 {
+	return i64(duration) / i64(Millisecond)
+}
+
+// Returns duration truncated toward zero in whole seconds.
+to_seconds :: proc "contextless" (duration: Duration) -> i64 {
+	return i64(duration) / i64(Second)
+}
+
+// Returns duration as floating-point nanoseconds.
+duration_nanoseconds :: proc "contextless" (duration: Duration) -> f64 {
+	return f64(i64(duration))
+}
+
+// Returns duration as floating-point microseconds.
+duration_microseconds :: proc "contextless" (duration: Duration) -> f64 {
+	return f64(i64(duration)) / 1_000.0
+}
+
+// Returns duration as floating-point milliseconds.
+duration_milliseconds :: proc "contextless" (duration: Duration) -> f64 {
+	return f64(i64(duration)) / 1_000_000.0
+}
+
+// Returns duration as floating-point seconds.
+duration_seconds :: proc "contextless" (duration: Duration) -> f64 {
+	return f64(i64(duration)) / 1_000_000_000.0
+}
+
+// Adds two durations, saturating at `MIN_DURATION` or `MAX_DURATION` on overflow.
+duration_add_saturating :: proc "contextless" (left: Duration, right: Duration) -> Duration {
+	return Duration(saturating_add_i64(i64(left), i64(right)))
+}
+
+// Subtracts right from left, saturating at `MIN_DURATION` or `MAX_DURATION` on overflow.
+duration_subtract_saturating :: proc "contextless" (left: Duration, right: Duration) -> Duration {
+	return Duration(saturating_subtract_i64(i64(left), i64(right)))
+}
+
+// Returns the non-negative magnitude of duration, saturating `MIN_DURATION` to `MAX_DURATION`.
+duration_abs :: proc "contextless" (duration: Duration) -> Duration {
+	raw := i64(duration)
+	if raw == i64(MIN_DURATION) do return MAX_DURATION
+	if raw < 0 do return Duration(-raw)
+	return duration
+}
+
+// Returns the signed elapsed `Duration` from start to finish, saturating at `Duration` bounds.
+monotonic_diff :: proc "contextless" (start: Monotonic_Instant, finish: Monotonic_Instant) -> Duration {
+	return Duration(saturating_subtract_i64(i64(finish), i64(start)))
+}
+
+// Computes the non-negative elapsed duration between two monotonic clock readings.
+// Returns zero when finish is earlier than or equal to start.
+monotonic_elapsed :: proc "contextless" (start: Monotonic_Instant, finish: Monotonic_Instant) -> Duration {
+	if finish <= start do return Duration(0)
+	return Duration(saturating_subtract_i64(i64(finish), i64(start)))
+}
+
+// Returns the signed elapsed `Duration` since start using the monotonic clock.
+monotonic_since :: proc(start: Monotonic_Instant) -> Duration {
+	return monotonic_diff(start, monotonic_now())
+}
+
+// Advances a monotonic instant by delta with saturation.
+monotonic_advance :: proc "contextless" (instant: Monotonic_Instant, delta: Duration) -> Monotonic_Instant {
+	return Monotonic_Instant(saturating_add_i64(i64(instant), i64(delta)))
+}
+
+// Constructs an `Instant` from signed nanoseconds since the Unix epoch.
+instant_from_unix_nanoseconds :: proc "contextless" (nanoseconds: i128) -> Instant {
+	return Instant(nanoseconds)
+}
+
+// Returns signed nanoseconds since the Unix epoch corresponding to instant.
+instant_to_unix_nanoseconds :: proc "contextless" (instant: Instant) -> i128 {
+	return i128(instant)
+}
+
+// Constructs an `Instant` from whole Unix seconds and signed nanosecond offset.
+instant_from_unix_seconds :: proc "contextless" (seconds: i64, nanoseconds: i32 = 0) -> Instant {
+	return Instant(i128(seconds) * i128(NANOSECONDS_PER_SECOND) + i128(nanoseconds))
+}
+
+// Splits an `Instant` into Euclidean Unix seconds and sub-second nanoseconds in [0, 999_999_999].
+instant_to_unix_seconds :: proc "contextless" (instant: Instant) -> (seconds: i64, nanoseconds: u32) {
+	divisor := i128(NANOSECONDS_PER_SECOND)
+	whole_seconds := floor_divide_i128(i128(instant), divisor)
+	sub_nanoseconds := floor_modulo_i128(i128(instant), divisor)
+	return i64(whole_seconds), u32(sub_nanoseconds)
+}
+
+// Advances instant by delta.
+instant_add :: proc "contextless" (instant: Instant, delta: Duration) -> Instant {
+	return Instant(i128(instant) + i128(delta))
+}
+
+// Returns the signed duration from start to finish, saturating to `Duration` bounds.
+instant_difference :: proc "contextless" (start: Instant, finish: Instant) -> Duration {
+	delta := i128(finish) - i128(start)
+	if delta > i128(MAX_DURATION) do return MAX_DURATION
+	if delta < i128(MIN_DURATION) do return MIN_DURATION
+	return Duration(i64(delta))
+}
+
+// Reports whether year is a leap year in the proleptic Gregorian calendar.
+is_leap_year :: proc "contextless" (year: i32) -> bool {
+	if (year % 4) != 0 do return false
+	if (year % 100) != 0 do return true
+	return (year % 400) == 0
+}
+
+// Returns the number of days in (year, month), or 0 when month is outside 1..12.
+days_in_month :: proc "contextless" (year: i32, month: u8) -> u8 {
+	switch month {
+	case 1, 3, 5, 7, 8, 10, 12:
+		return 31
+	case 4, 6, 9, 11:
+		return 30
+	case 2:
+		if is_leap_year(year) do return 29
+		return 28
+	}
+	return 0
+}
+
+// Returns 366 for leap years and 365 for common years.
+days_in_year :: proc "contextless" (year: i32) -> u16 {
+	if is_leap_year(year) do return 366
+	return 365
+}
+
+// Reports whether date is a valid proleptic Gregorian calendar date.
+plain_date_valid :: proc "contextless" (date: Plain_Date) -> bool {
+	if date.month < 1 || date.month > 12 do return false
+	limit := days_in_month(date.year, date.month)
+	return date.day >= 1 && date.day <= limit
+}
+
+// Constructs and validates a `Plain_Date`.
+plain_date_make :: proc "contextless" (year: i32, month: u8, day: u8) -> (date: Plain_Date, ok: bool) {
+	candidate := Plain_Date{year = year, month = month, day = day}
+	if !plain_date_valid(candidate) do return Plain_Date{}, false
+	return candidate, true
+}
+
+// Converts a valid proleptic Gregorian `Plain_Date` to signed days since 1970-01-01
+// using Howard Hinnant's O(1) civil-from-days formula.
+days_since_epoch :: proc "contextless" (date: Plain_Date) -> i64 {
+	adjusted_year := i64(date.year)
+	month_value := i64(date.month)
+	if month_value <= 2 do adjusted_year -= 1
+	era := adjusted_year / 400
+	if adjusted_year < 0 do era = (adjusted_year - 399) / 400
+	year_of_era := u64(adjusted_year - era * 400)
+	shifted_month := month_value - 3
+	if month_value <= 2 do shifted_month = month_value + 9
+	day_of_year_march := u64((153 * shifted_month + 2) / 5 + i64(date.day) - 1)
+	day_of_era := year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year_march
+	return era * 146_097 + i64(day_of_era) - 719_468
+}
+
+// Converts signed days since 1970-01-01 to a proleptic Gregorian `Plain_Date`
+// using Howard Hinnant's O(1) civil-from-days formula.
+plain_date_from_epoch_days :: proc "contextless" (days: i64) -> Plain_Date {
+	shifted := days + 719_468
+	era := shifted / 146_097
+	if shifted < 0 do era = (shifted - 146_096) / 146_097
+	day_of_era := u64(shifted - era * 146_097)
+	year_of_era := (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365
+	year := i64(year_of_era) + era * 400
+	day_of_year_march := day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100)
+	march_month := (5 * day_of_year_march + 2) / 153
+	day := u8(day_of_year_march - (153 * march_month + 2) / 5 + 1)
+	month: u8
+	if march_month < 10 {
+		month = u8(march_month + 3)
+	} else {
+		month = u8(march_month - 9)
+	}
+	if month <= 2 do year += 1
+	return Plain_Date{year = i32(year), month = month, day = day}
+}
+
+// Returns the 1-based ordinal day within date's year (1..366).
+day_of_year :: proc "contextless" (date: Plain_Date) -> u16 {
+	first_day := days_since_epoch(Plain_Date{year = date.year, month = 1, day = 1})
+	return u16(days_since_epoch(date) - first_day + 1)
+}
+
+// Returns the ISO 8601 weekday (Monday = 1 .. Sunday = 7) of `Plain_Date` date.
+weekday_plain_date :: proc "contextless" (date: Plain_Date) -> Weekday {
+	// 1970-01-01 (day 0) was Thursday (4).
+	zero_based := floor_modulo_i64(days_since_epoch(date) + 3, 7)
+	return Weekday(u8(zero_based + 1))
+}
+
+// Returns the ISO 8601 week-numbering year and week number (1..53) of date.
+iso_week :: proc "contextless" (date: Plain_Date) -> Iso_Week {
+	// Every ISO week belongs to the year containing its Thursday.
+	day_number := i64(weekday(date))
+	thursday_days := days_since_epoch(date) + (4 - day_number)
+	thursday := plain_date_from_epoch_days(thursday_days)
+	first_january := days_since_epoch(Plain_Date{year = thursday.year, month = 1, day = 1})
+	week_number := u8((thursday_days - first_january) / 7 + 1)
+	return Iso_Week{year = thursday.year, week = week_number}
+}
+
+// Adds delta_days (positive or negative) to date.
+plain_date_add_days :: proc "contextless" (date: Plain_Date, delta_days: i64) -> Plain_Date {
+	return plain_date_from_epoch_days(days_since_epoch(date) + delta_days)
+}
+
+// Adds delta_months to date using policy when the original day exceeds the target month length.
+plain_date_add_months :: proc "contextless" (
+	date:         Plain_Date,
+	delta_months: i64,
+	policy:       Overflow_Policy = .Constrain,
+) -> (result: Plain_Date, ok: bool) {
+	if !plain_date_valid(date) do return Plain_Date{}, false
+	total_months := i64(date.year) * 12 + i64(date.month - 1) + delta_months
+	target_year := floor_divide_i64(total_months, 12)
+	target_month := u8(floor_modulo_i64(total_months, 12) + 1)
+	month_limit := days_in_month(i32(target_year), target_month)
+	target_day := date.day
+	if target_day > month_limit {
+		if policy == .Reject do return Plain_Date{}, false
+		target_day = month_limit
+	}
+	return Plain_Date{year = i32(target_year), month = target_month, day = target_day}, true
+}
+
+// Adds delta_years to date using policy when Feb 29 moves into a non-leap year.
+plain_date_add_years :: proc "contextless" (
+	date:        Plain_Date,
+	delta_years: i64,
+	policy:      Overflow_Policy = .Constrain,
+) -> (result: Plain_Date, ok: bool) {
+	return plain_date_add_months(date, delta_years * 12, policy)
+}
+
+// Returns the signed number of days from start to finish.
+plain_date_days_between :: proc "contextless" (start: Plain_Date, finish: Plain_Date) -> i64 {
+	return days_since_epoch(finish) - days_since_epoch(start)
+}
+
+// Reports whether time is a valid 24-hour wall-clock time.
+plain_time_valid :: proc "contextless" (time: Plain_Time) -> bool {
+	return time.hour < 24 && time.minute < 60 && time.second < 60 && time.nanosecond < 1_000_000_000
+}
+
+// Constructs and validates a `Plain_Time`.
+plain_time_make :: proc "contextless" (
+	hour:       u8,
+	minute:     u8,
+	second:     u8,
+	nanosecond: u32 = 0,
+) -> (time: Plain_Time, ok: bool) {
+	candidate := Plain_Time{hour = hour, minute = minute, second = second, nanosecond = nanosecond}
+	if !plain_time_valid(candidate) do return Plain_Time{}, false
+	return candidate, true
+}
+
+// Returns the number of nanoseconds elapsed since midnight for time.
+plain_time_to_nanoseconds_since_midnight :: proc "contextless" (time: Plain_Time) -> i64 {
+	seconds := i64(time.hour) * 3_600 + i64(time.minute) * 60 + i64(time.second)
+	return seconds * NANOSECONDS_PER_SECOND + i64(time.nanosecond)
+}
+
+// Converts nanoseconds since midnight in [0, 86_400_000_000_000) to a `Plain_Time`.
+plain_time_from_nanoseconds_since_midnight :: proc "contextless" (nanoseconds: i64) -> (time: Plain_Time, ok: bool) {
+	if nanoseconds < 0 || nanoseconds >= NANOSECONDS_PER_DAY do return Plain_Time{}, false
+	whole_seconds := nanoseconds / NANOSECONDS_PER_SECOND
+	sub_nanosecond := u32(nanoseconds % NANOSECONDS_PER_SECOND)
+	hour := u8(whole_seconds / 3_600)
+	remaining_seconds := whole_seconds % 3_600
+	minute := u8(remaining_seconds / 60)
+	second := u8(remaining_seconds % 60)
+	return Plain_Time{hour = hour, minute = minute, second = second, nanosecond = sub_nanosecond}, true
+}
+
+// Reports whether both the date and time components of date_time are valid.
+plain_date_time_valid :: proc "contextless" (date_time: Plain_Date_Time) -> bool {
+	return plain_date_valid(date_time.date) && plain_time_valid(date_time.time)
+}
+
+// Converts an exact `Instant` into a UTC `Plain_Date_Time`.
+plain_date_time_from_instant_utc :: proc "contextless" (instant: Instant) -> Plain_Date_Time {
+	day_nanoseconds := i128(NANOSECONDS_PER_DAY)
+	epoch_days := i64(floor_divide_i128(i128(instant), day_nanoseconds))
+	nanoseconds_of_day := i64(floor_modulo_i128(i128(instant), day_nanoseconds))
+	date := plain_date_from_epoch_days(epoch_days)
+	time, _ := plain_time_from_nanoseconds_since_midnight(nanoseconds_of_day)
+	return Plain_Date_Time{date = date, time = time}
+}
+
+// Interprets a validated `Plain_Date_Time` as UTC and returns its `Instant`.
+plain_date_time_to_instant_utc :: proc "contextless" (date_time: Plain_Date_Time) -> (instant: Instant, ok: bool) {
+	if !plain_date_time_valid(date_time) do return Instant(0), false
+	epoch_days := days_since_epoch(date_time.date)
+	nanoseconds_of_day := plain_time_to_nanoseconds_since_midnight(date_time.time)
+	total := i128(epoch_days) * i128(NANOSECONDS_PER_DAY) + i128(nanoseconds_of_day)
+	return Instant(total), true
+}
+
+// Reports whether offset lies in the valid UTC offset range [-18:00, +18:00].
+utc_offset_valid :: proc "contextless" (offset: Utc_Offset) -> bool {
+	raw := i32(offset)
+	return raw >= MIN_UTC_OFFSET_SECONDS && raw <= MAX_UTC_OFFSET_SECONDS
+}
+
+// Creates a validated `Utc_Offset` from signed seconds.
+utc_offset_from_seconds :: proc "contextless" (seconds: i32) -> (offset: Utc_Offset, ok: bool) {
+	candidate := Utc_Offset(seconds)
+	if !utc_offset_valid(candidate) do return UTC, false
+	return candidate, true
+}
+
+// Creates a validated `Utc_Offset` from signed hours and minutes (same sign or zero).
+utc_offset_from_hours_minutes :: proc "contextless" (hours: i32, minutes: i32) -> (offset: Utc_Offset, ok: bool) {
+	if minutes <= -60 || minutes >= 60 do return UTC, false
+	if (hours < 0 && minutes > 0) || (hours > 0 && minutes < 0) do return UTC, false
+	return utc_offset_from_seconds(hours * 3_600 + minutes * 60)
+}
+
+// Converts a validated `Offset_Date_Time` into its exact UTC `Instant`.
+offset_date_time_to_instant :: proc "contextless" (value: Offset_Date_Time) -> (instant: Instant, ok: bool) {
+	if !utc_offset_valid(value.offset) do return Instant(0), false
+	local_as_utc, valid := plain_date_time_to_instant_utc(value.date_time)
+	if !valid do return Instant(0), false
+	return Instant(i128(local_as_utc) - i128(value.offset) * i128(NANOSECONDS_PER_SECOND)), true
+}
+
+// Projects an exact `Instant` into a fixed `Utc_Offset` as an `Offset_Date_Time`.
+offset_date_time_from_instant :: proc "contextless" (instant: Instant, offset: Utc_Offset) -> (value: Offset_Date_Time, ok: bool) {
+	if !utc_offset_valid(offset) do return Offset_Date_Time{}, false
+	shifted := Instant(i128(instant) + i128(offset) * i128(NANOSECONDS_PER_SECOND))
+	return Offset_Date_Time{
+		date_time = plain_date_time_from_instant_utc(shifted),
+		offset    = offset,
+	}, true
+}
+
+// Reports whether date lies inside the half-open interval [start, end).
+date_interval_contains :: proc "contextless" (interval: Date_Interval, date: Plain_Date) -> bool {
+	if !plain_date_valid(interval.start) || !plain_date_valid(interval.end) || !plain_date_valid(date) do return false
+	point := days_since_epoch(date)
+	return point >= days_since_epoch(interval.start) && point < days_since_epoch(interval.end)
+}
+
+// Reports whether two half-open date intervals have a non-empty intersection.
+date_interval_overlaps :: proc "contextless" (left: Date_Interval, right: Date_Interval) -> bool {
+	if !plain_date_valid(left.start) || !plain_date_valid(left.end) do return false
+	if !plain_date_valid(right.start) || !plain_date_valid(right.end) do return false
+	left_start := days_since_epoch(left.start)
+	left_end := days_since_epoch(left.end)
+	right_start := days_since_epoch(right.start)
+	right_end := days_since_epoch(right.end)
+	if left_start >= left_end || right_start >= right_end do return false
+	return left_start < right_end && right_start < left_end
+}
+
+// Returns the intersection of two half-open date intervals and whether they overlap.
+date_interval_intersection :: proc "contextless" (left: Date_Interval, right: Date_Interval) -> (result: Date_Interval, overlaps: bool) {
+	if !date_interval_overlaps(left, right) do return Date_Interval{}, false
+	start_days := days_since_epoch(left.start)
+	right_start_days := days_since_epoch(right.start)
+	if right_start_days > start_days do start_days = right_start_days
+	end_days := days_since_epoch(left.end)
+	right_end_days := days_since_epoch(right.end)
+	if right_end_days < end_days do end_days = right_end_days
+	return Date_Interval{
+		start = plain_date_from_epoch_days(start_days),
+		end   = plain_date_from_epoch_days(end_days),
+	}, true
+}
+
+// Returns the number of days covered by interval (0 when end <= start).
+date_interval_span :: proc "contextless" (interval: Date_Interval) -> i64 {
+	if !plain_date_valid(interval.start) || !plain_date_valid(interval.end) do return 0
+	difference := days_since_epoch(interval.end) - days_since_epoch(interval.start)
+	if difference <= 0 do return 0
+	return difference
+}
+
+// Reports whether value lies inside the half-open instant interval [start, end).
+instant_interval_contains :: proc "contextless" (interval: Instant_Interval, value: Instant) -> bool {
+	return value >= interval.start && value < interval.end
+}
+
+// Reports whether two half-open instant intervals have a non-empty intersection.
+instant_interval_overlaps :: proc "contextless" (left: Instant_Interval, right: Instant_Interval) -> bool {
+	if left.start >= left.end || right.start >= right.end do return false
+	return left.start < right.end && right.start < left.end
+}
+
+// Returns the intersection of two half-open instant intervals and whether they overlap.
+instant_interval_intersection :: proc "contextless" (left: Instant_Interval, right: Instant_Interval) -> (result: Instant_Interval, overlaps: bool) {
+	if !instant_interval_overlaps(left, right) do return Instant_Interval{}, false
+	start := left.start
+	if right.start > start do start = right.start
+	end := left.end
+	if right.end < end do end = right.end
+	return Instant_Interval{start = start, end = end}, true
+}
+
+// Returns the saturating duration covered by interval (0 when end <= start).
+instant_interval_span :: proc "contextless" (interval: Instant_Interval) -> Duration {
+	if interval.end <= interval.start do return Duration(0)
+	return instant_difference(interval.start, interval.end)
+}
+
+// Parses exactly count ASCII decimal digits from bytes starting at offset.
+parse_fixed_digits :: proc "contextless" (bytes: []u8, offset: int, count: int) -> (value: i32, ok: bool) {
+	if offset < 0 || count <= 0 || offset + count > len(bytes) do return 0, false
+	accumulator := i32(0)
+	for index in 0 ..< count {
+		character := bytes[offset + index]
+		if character < '0' || character > '9' do return 0, false
+		accumulator = accumulator * 10 + i32(character - '0')
+	}
+	return accumulator, true
+}
+
+// Parses a strict ISO 8601 / RFC 3339 calendar date (`YYYY-MM-DD`).
+parse_plain_date :: proc "contextless" (text: string) -> (date: Plain_Date, ok: bool) {
+	bytes := transmute([]u8)text
+	if len(bytes) != 10 do return Plain_Date{}, false
+	if bytes[4] != '-' || bytes[7] != '-' do return Plain_Date{}, false
+	year, year_ok := parse_fixed_digits(bytes, 0, 4)
+	month, month_ok := parse_fixed_digits(bytes, 5, 2)
+	day, day_ok := parse_fixed_digits(bytes, 8, 2)
+	if !year_ok || !month_ok || !day_ok do return Plain_Date{}, false
+	return plain_date_make(year, u8(month), u8(day))
+}
+
+// Parses a strict ISO 8601 / RFC 3339 time (`HH:MM:SS` with optional `.f`..`.fffffffff`).
+parse_plain_time :: proc "contextless" (text: string) -> (time: Plain_Time, ok: bool) {
+	bytes := transmute([]u8)text
+	if len(bytes) < 8 do return Plain_Time{}, false
+	if bytes[2] != ':' || bytes[5] != ':' do return Plain_Time{}, false
+	hour, hour_ok := parse_fixed_digits(bytes, 0, 2)
+	minute, minute_ok := parse_fixed_digits(bytes, 3, 2)
+	second, second_ok := parse_fixed_digits(bytes, 6, 2)
+	if !hour_ok || !minute_ok || !second_ok do return Plain_Time{}, false
+	nanosecond := u32(0)
+	if len(bytes) > 8 {
+		if bytes[8] != '.' do return Plain_Time{}, false
+		fraction_length := len(bytes) - 9
+		if fraction_length < 1 || fraction_length > 9 do return Plain_Time{}, false
+		scale := u32(100_000_000)
+		for index in 9 ..< len(bytes) {
+			character := bytes[index]
+			if character < '0' || character > '9' do return Plain_Time{}, false
+			nanosecond += u32(character - '0') * scale
+			scale /= 10
+		}
+	}
+	return plain_time_make(u8(hour), u8(minute), u8(second), nanosecond)
+}
+
+// Parses a strict RFC 3339 timestamp with offset (`YYYY-MM-DD[T|t| ]HH:MM:SS[.frac](Z|z|[+-]HH:MM)`).
+parse_offset_date_time :: proc "contextless" (text: string) -> (value: Offset_Date_Time, ok: bool) {
+	bytes := transmute([]u8)text
+	if len(bytes) < 20 do return Offset_Date_Time{}, false
+	separator := bytes[10]
+	if separator != 'T' && separator != 't' && separator != ' ' do return Offset_Date_Time{}, false
+	date, date_ok := parse_plain_date(text[:10])
+	if !date_ok do return Offset_Date_Time{}, false
+
+	// Locate offset designator starting after `HH:MM:SS` (index 19).
+	offset_start := -1
+	for index in 19 ..< len(bytes) {
+		character := bytes[index]
+		if character == 'Z' || character == 'z' || character == '+' || character == '-' {
+			offset_start = index
+			break
+		}
+	}
+	if offset_start < 19 do return Offset_Date_Time{}, false
+
+	time, time_ok := parse_plain_time(text[11:offset_start])
+	if !time_ok do return Offset_Date_Time{}, false
+
+	offset := UTC
+	designator := bytes[offset_start]
+	if designator == 'Z' || designator == 'z' {
+		if offset_start + 1 != len(bytes) do return Offset_Date_Time{}, false
+	} else {
+		if len(bytes) - offset_start != 6 do return Offset_Date_Time{}, false
+		if bytes[offset_start + 3] != ':' do return Offset_Date_Time{}, false
+		offset_hours, hours_ok := parse_fixed_digits(bytes, offset_start + 1, 2)
+		offset_minutes, minutes_ok := parse_fixed_digits(bytes, offset_start + 4, 2)
+		if !hours_ok || !minutes_ok || offset_minutes >= 60 do return Offset_Date_Time{}, false
+		total_seconds := offset_hours * 3_600 + offset_minutes * 60
+		if designator == '-' do total_seconds = -total_seconds
+		parsed_offset, offset_ok := utc_offset_from_seconds(total_seconds)
+		if !offset_ok do return Offset_Date_Time{}, false
+		offset = parsed_offset
+	}
+
+	return Offset_Date_Time{
+		date_time = Plain_Date_Time{date = date, time = time},
+		offset    = offset,
+	}, true
+}
+
+// Parses a strict RFC 3339 timestamp directly into a UTC `Instant`.
+parse_instant :: proc "contextless" (text: string) -> (instant: Instant, ok: bool) {
+	parsed, parse_ok := parse_offset_date_time(text)
+	if !parse_ok do return Instant(0), false
+	return offset_date_time_to_instant(parsed)
+}
+
+@(private)
+write_padded_decimal :: proc(writer: io.Writer, value: u32, width: int) -> (written: int, err: io.Error) {
+	digits: [10]u8
+	current := value
+	for index := width - 1; index >= 0; index -= 1 {
+		digits[index] = u8('0' + (current % 10))
+		current /= 10
+	}
+	return io.write_all(writer, digits[:width])
+}
+
+@(private)
+write_u64_decimal :: proc(writer: io.Writer, value: u64) -> (written: int, err: io.Error) {
+	digits: [20]u8
+	position := 20
+	current := value
+	if current == 0 {
+		position = 19
+		digits[19] = '0'
+	} else {
+		for current > 0 {
+			position -= 1
+			digits[position] = u8('0' + (current % 10))
+			current /= 10
+		}
+	}
+	return io.write_all(writer, digits[position:20])
+}
+
+@(private)
+write_trimmed_fraction :: proc(writer: io.Writer, value: u64, width: int) -> (written: int, err: io.Error) {
+	if value == 0 do return 0, .None
+	digits: [10]u8
+	digits[0] = '.'
+	current := value
+	for index := width; index >= 1; index -= 1 {
+		digits[index] = u8('0' + (current % 10))
+		current /= 10
+	}
+	end := width + 1
+	for end > 2 && digits[end - 1] == '0' {
+		end -= 1
+	}
+	return io.write_all(writer, digits[:end])
+}
+
+// Formats a validated 4-digit year `Plain_Date` as `YYYY-MM-DD` into an `io.Writer`.
+format_plain_date_writer :: proc(writer: io.Writer, date: Plain_Date) -> (written: int, err: io.Error) {
+	if io.Stream(writer).procedure == nil || !plain_date_valid(date) do return 0, .Invalid_Argument
+	if date.year < 0 || date.year > 9_999 do return 0, .Invalid_Argument
+	total := 0
+	n, write_err := write_padded_decimal(writer, u32(date.year), 4)
+	total += n
+	if write_err != .None do return total, write_err
+	if byte_err := io.stream_write_byte(writer, '-'); byte_err != .None do return total, byte_err
+	total += 1
+	n, write_err = write_padded_decimal(writer, u32(date.month), 2)
+	total += n
+	if write_err != .None do return total, write_err
+	if byte_err := io.stream_write_byte(writer, '-'); byte_err != .None do return total, byte_err
+	total += 1
+	n, write_err = write_padded_decimal(writer, u32(date.day), 2)
+	total += n
+	return total, write_err
+}
+
+// Formats a validated 4-digit year `Plain_Date` as `YYYY-MM-DD` into a `^strings.Builder`.
+format_plain_date_builder :: proc(builder: ^strings.Builder, date: Plain_Date, location := #caller_location) -> (written: int, err: io.Error) {
+	if builder == nil do return 0, .Invalid_Argument
+	scratch: [16]u8
+	slice_writer := io.slice_writer_make(scratch[:])
+	_, format_err := format_plain_date_writer(io.slice_writer_to_writer(&slice_writer), date)
+	if format_err != .None do return 0, format_err
+	return strings.builder_write_bytes(builder, io.slice_writer_written(&slice_writer), location)
+}
+
+// Formats a validated 4-digit year `Plain_Date` as `YYYY-MM-DD` into a `^io.Slice_Writer`.
+format_plain_date_slice_writer :: proc(writer: ^io.Slice_Writer, date: Plain_Date) -> (written: int, err: io.Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	return format_plain_date_writer(io.slice_writer_to_writer(writer), date)
+}
+
+// Formats a validated 4-digit year `Plain_Date` as `YYYY-MM-DD` into an `io.Writer`, `^strings.Builder`, or `^io.Slice_Writer`.
+format_plain_date :: proc{
+	format_plain_date_writer,
+	format_plain_date_builder,
+	format_plain_date_slice_writer,
+}
+
+// Formats a validated `Plain_Time` as `HH:MM:SS` with trimmed fractional seconds into an `io.Writer`.
+format_plain_time_writer :: proc(writer: io.Writer, time: Plain_Time) -> (written: int, err: io.Error) {
+	if io.Stream(writer).procedure == nil || !plain_time_valid(time) do return 0, .Invalid_Argument
+	total := 0
+	n, write_err := write_padded_decimal(writer, u32(time.hour), 2)
+	total += n
+	if write_err != .None do return total, write_err
+	if byte_err := io.stream_write_byte(writer, ':'); byte_err != .None do return total, byte_err
+	total += 1
+	n, write_err = write_padded_decimal(writer, u32(time.minute), 2)
+	total += n
+	if write_err != .None do return total, write_err
+	if byte_err := io.stream_write_byte(writer, ':'); byte_err != .None do return total, byte_err
+	total += 1
+	n, write_err = write_padded_decimal(writer, u32(time.second), 2)
+	total += n
+	if write_err != .None do return total, write_err
+	if time.nanosecond > 0 {
+		n, write_err = write_trimmed_fraction(writer, u64(time.nanosecond), 9)
+		total += n
+		if write_err != .None do return total, write_err
+	}
+	return total, .None
+}
+
+// Formats a validated `Plain_Time` as `HH:MM:SS[.frac]` into a `^strings.Builder`.
+format_plain_time_builder :: proc(builder: ^strings.Builder, time: Plain_Time, location := #caller_location) -> (written: int, err: io.Error) {
+	if builder == nil do return 0, .Invalid_Argument
+	scratch: [32]u8
+	slice_writer := io.slice_writer_make(scratch[:])
+	_, format_err := format_plain_time_writer(io.slice_writer_to_writer(&slice_writer), time)
+	if format_err != .None do return 0, format_err
+	return strings.builder_write_bytes(builder, io.slice_writer_written(&slice_writer), location)
+}
+
+// Formats a validated `Plain_Time` as `HH:MM:SS[.frac]` into a `^io.Slice_Writer`.
+format_plain_time_slice_writer :: proc(writer: ^io.Slice_Writer, time: Plain_Time) -> (written: int, err: io.Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	return format_plain_time_writer(io.slice_writer_to_writer(writer), time)
+}
+
+// Formats a validated `Plain_Time` as `HH:MM:SS[.frac]` into an `io.Writer`, `^strings.Builder`, or `^io.Slice_Writer`.
+format_plain_time :: proc{
+	format_plain_time_writer,
+	format_plain_time_builder,
+	format_plain_time_slice_writer,
+}
+
+// Formats a validated `Offset_Date_Time` in canonical RFC 3339 format into an `io.Writer`.
+format_offset_date_time_writer :: proc(writer: io.Writer, value: Offset_Date_Time) -> (written: int, err: io.Error) {
+	if io.Stream(writer).procedure == nil || !utc_offset_valid(value.offset) do return 0, .Invalid_Argument
+	total := 0
+	n, write_err := format_plain_date_writer(writer, value.date_time.date)
+	total += n
+	if write_err != .None do return total, write_err
+	if byte_err := io.stream_write_byte(writer, 'T'); byte_err != .None do return total, byte_err
+	total += 1
+	n, write_err = format_plain_time_writer(writer, value.date_time.time)
+	total += n
+	if write_err != .None do return total, write_err
+	offset_seconds := i32(value.offset)
+	if offset_seconds == 0 {
+		if byte_err := io.stream_write_byte(writer, 'Z'); byte_err != .None do return total, byte_err
+		return total + 1, .None
+	}
+	sign := u8('+')
+	magnitude := offset_seconds
+	if offset_seconds < 0 {
+		sign = '-'
+		magnitude = -offset_seconds
+	}
+	hours := u32(magnitude / 3_600)
+	minutes := u32((magnitude % 3_600) / 60)
+	if byte_err := io.stream_write_byte(writer, sign); byte_err != .None do return total, byte_err
+	total += 1
+	n, write_err = write_padded_decimal(writer, hours, 2)
+	total += n
+	if write_err != .None do return total, write_err
+	if byte_err := io.stream_write_byte(writer, ':'); byte_err != .None do return total, byte_err
+	total += 1
+	n, write_err = write_padded_decimal(writer, minutes, 2)
+	total += n
+	return total, write_err
+}
+
+// Formats a validated `Offset_Date_Time` in canonical RFC 3339 format into a `^strings.Builder`.
+format_offset_date_time_builder :: proc(builder: ^strings.Builder, value: Offset_Date_Time, location := #caller_location) -> (written: int, err: io.Error) {
+	if builder == nil do return 0, .Invalid_Argument
+	scratch: [48]u8
+	slice_writer := io.slice_writer_make(scratch[:])
+	_, format_err := format_offset_date_time_writer(io.slice_writer_to_writer(&slice_writer), value)
+	if format_err != .None do return 0, format_err
+	return strings.builder_write_bytes(builder, io.slice_writer_written(&slice_writer), location)
+}
+
+// Formats a validated `Offset_Date_Time` in canonical RFC 3339 format into a `^io.Slice_Writer`.
+format_offset_date_time_slice_writer :: proc(writer: ^io.Slice_Writer, value: Offset_Date_Time) -> (written: int, err: io.Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	return format_offset_date_time_writer(io.slice_writer_to_writer(writer), value)
+}
+
+// Formats a validated `Offset_Date_Time` in canonical RFC 3339 format into an `io.Writer`, `^strings.Builder`, or `^io.Slice_Writer`.
+format_offset_date_time :: proc{
+	format_offset_date_time_writer,
+	format_offset_date_time_builder,
+	format_offset_date_time_slice_writer,
+}
+
+// Formats an exact `Instant` in canonical UTC RFC 3339 format (`YYYY-MM-DDTHH:MM:SS[.frac]Z`) into an `io.Writer`.
+format_instant_utc_writer :: proc(writer: io.Writer, instant: Instant) -> (written: int, err: io.Error) {
+	utc_value := Offset_Date_Time{
+		date_time = plain_date_time_from_instant_utc(instant),
+		offset    = UTC,
+	}
+	return format_offset_date_time_writer(writer, utc_value)
+}
+
+// Formats an exact `Instant` in canonical UTC RFC 3339 format into a `^strings.Builder`.
+format_instant_utc_builder :: proc(builder: ^strings.Builder, instant: Instant, location := #caller_location) -> (written: int, err: io.Error) {
+	if builder == nil do return 0, .Invalid_Argument
+	scratch: [48]u8
+	slice_writer := io.slice_writer_make(scratch[:])
+	_, format_err := format_instant_utc_writer(io.slice_writer_to_writer(&slice_writer), instant)
+	if format_err != .None do return 0, format_err
+	return strings.builder_write_bytes(builder, io.slice_writer_written(&slice_writer), location)
+}
+
+// Formats an exact `Instant` in canonical UTC RFC 3339 format into a `^io.Slice_Writer`.
+format_instant_utc_slice_writer :: proc(writer: ^io.Slice_Writer, instant: Instant) -> (written: int, err: io.Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	return format_instant_utc_writer(io.slice_writer_to_writer(writer), instant)
+}
+
+// Formats an exact `Instant` in canonical UTC RFC 3339 format into an `io.Writer`, `^strings.Builder`, or `^io.Slice_Writer`.
+format_instant_utc :: proc{
+	format_instant_utc_writer,
+	format_instant_utc_builder,
+	format_instant_utc_slice_writer,
+}
+
+// Formats a `Duration` as a compact human-readable string (for example `0s`, `500ns`, `1.5ms`, `1h2m3.5s`) into an `io.Writer`.
+format_duration_writer :: proc(writer: io.Writer, duration: Duration) -> (written: int, err: io.Error) {
+	if io.Stream(writer).procedure == nil do return 0, .Invalid_Argument
+	raw := i64(duration)
+	if raw == 0 {
+		return io.write_string(writer, "0s")
+	}
+
+	total := 0
+	magnitude: u64
+	if raw < 0 {
+		if byte_err := io.stream_write_byte(writer, '-'); byte_err != .None do return total, byte_err
+		total += 1
+		// Avoid signed overflow when raw == MIN_DURATION.
+		magnitude = u64(-(raw + 1)) + 1
+	} else {
+		magnitude = u64(raw)
+	}
+
+	if magnitude < 1_000 {
+		n, write_err := write_u64_decimal(writer, magnitude)
+		total += n
+		if write_err != .None do return total, write_err
+		n, write_err = io.write_string(writer, "ns")
+		return total + n, write_err
+	}
+
+	if magnitude < 1_000_000 {
+		whole := magnitude / 1_000
+		fraction := magnitude % 1_000
+		n, write_err := write_u64_decimal(writer, whole)
+		total += n
+		if write_err != .None do return total, write_err
+		n, write_err = write_trimmed_fraction(writer, fraction, 3)
+		total += n
+		if write_err != .None do return total, write_err
+		n, write_err = io.write_string(writer, "us")
+		return total + n, write_err
+	}
+
+	if magnitude < 1_000_000_000 {
+		whole := magnitude / 1_000_000
+		fraction := magnitude % 1_000_000
+		n, write_err := write_u64_decimal(writer, whole)
+		total += n
+		if write_err != .None do return total, write_err
+		n, write_err = write_trimmed_fraction(writer, fraction, 6)
+		total += n
+		if write_err != .None do return total, write_err
+		n, write_err = io.write_string(writer, "ms")
+		return total + n, write_err
+	}
+
+	whole_seconds := magnitude / 1_000_000_000
+	sub_nanoseconds := magnitude % 1_000_000_000
+	hours := whole_seconds / 3_600
+	minutes := (whole_seconds % 3_600) / 60
+	seconds := whole_seconds % 60
+
+	if hours > 0 {
+		n, write_err := write_u64_decimal(writer, hours)
+		total += n
+		if write_err != .None do return total, write_err
+		if byte_err := io.stream_write_byte(writer, 'h'); byte_err != .None do return total, byte_err
+		total += 1
+	}
+	if hours > 0 || minutes > 0 {
+		n, write_err := write_u64_decimal(writer, minutes)
+		total += n
+		if write_err != .None do return total, write_err
+		if byte_err := io.stream_write_byte(writer, 'm'); byte_err != .None do return total, byte_err
+		total += 1
+	}
+	n, write_err := write_u64_decimal(writer, seconds)
+	total += n
+	if write_err != .None do return total, write_err
+	n, write_err = write_trimmed_fraction(writer, sub_nanoseconds, 9)
+	total += n
+	if write_err != .None do return total, write_err
+	if byte_err := io.stream_write_byte(writer, 's'); byte_err != .None do return total, byte_err
+	return total + 1, .None
+}
+
+// Formats a `Duration` as a compact human-readable string into a `^strings.Builder`.
+format_duration_builder :: proc(builder: ^strings.Builder, duration: Duration, location := #caller_location) -> (written: int, err: io.Error) {
+	if builder == nil do return 0, .Invalid_Argument
+	scratch: [48]u8
+	slice_writer := io.slice_writer_make(scratch[:])
+	_, format_err := format_duration_writer(io.slice_writer_to_writer(&slice_writer), duration)
+	if format_err != .None do return 0, format_err
+	return strings.builder_write_bytes(builder, io.slice_writer_written(&slice_writer), location)
+}
+
+// Formats a `Duration` as a compact human-readable string into a `^io.Slice_Writer`.
+format_duration_slice_writer :: proc(writer: ^io.Slice_Writer, duration: Duration) -> (written: int, err: io.Error) {
+	if writer == nil do return 0, .Invalid_Argument
+	return format_duration_writer(io.slice_writer_to_writer(writer), duration)
+}
+
+// Formats a `Duration` as a compact human-readable string into an `io.Writer`, `^strings.Builder`, or `^io.Slice_Writer`.
+format_duration :: proc{
+	format_duration_writer,
+	format_duration_builder,
+	format_duration_slice_writer,
+}
+
+// ============================================================================
+// UTC Calendar & Clock Accessors for Instant
+// ============================================================================
+
+// Returns the UTC proleptic Gregorian calendar date `(year, month, day)` of instant.
+date :: proc "contextless" (instant: Instant) -> (year: int, month: Month, day: int) {
+	civil := plain_date_time_from_instant_utc(instant).date
+	return int(civil.year), Month(civil.month), int(civil.day)
+}
+
+// Returns the UTC 24-hour wall-clock time `(hour, minute, second)` of instant.
+clock :: proc "contextless" (instant: Instant) -> (hour: int, minute: int, second: int) {
+	wall_time := plain_date_time_from_instant_utc(instant).time
+	return int(wall_time.hour), int(wall_time.minute), int(wall_time.second)
+}
+
+// Returns the UTC 24-hour wall-clock time `(hour, minute, second, nanosecond)` of instant.
+precise_clock :: proc "contextless" (instant: Instant) -> (hour: int, minute: int, second: int, nanosecond: int) {
+	wall_time := plain_date_time_from_instant_utc(instant).time
+	return int(wall_time.hour), int(wall_time.minute), int(wall_time.second), int(wall_time.nanosecond)
+}
+
+// Returns the ISO 8601 weekday (Monday = 1 .. Sunday = 7) of UTC `Instant` instant.
+weekday_instant :: proc "contextless" (instant: Instant) -> Weekday {
+	return weekday_plain_date(plain_date_time_from_instant_utc(instant).date)
+}
+
+// Overloaded ISO 8601 weekday lookup for `Plain_Date` and UTC `Instant`.
+weekday :: proc{weekday_plain_date, weekday_instant}

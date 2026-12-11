@@ -1,0 +1,187 @@
+#module windows
+
+// Win32 Winsock 2 (`ws2_32.dll`) constants, structures, and bindings.
+// Raw DLL imports, structures, and Winsock constants keep their canonical Windows names.
+
+// Sentinel socket value returned on Winsock failure.
+INVALID_SOCKET :: SOCKET(~uintptr(0))
+// Return value indicating a Winsock function failure.
+SOCKET_ERROR   :: i32(-1)
+
+// Unspecified address family accepting IPv4 or IPv6 in GetAddrInfoW.
+AF_UNSPEC   :: i32(0)
+// Internet Protocol version 4 (IPv4) address family.
+AF_INET     :: i32(2)
+// Internet Protocol version 6 (IPv6) address family.
+AF_INET6    :: i32(23)
+
+// Stream socket type (TCP).
+SOCK_STREAM :: i32(1)
+// Datagram socket type (UDP).
+SOCK_DGRAM  :: i32(2)
+
+// Transmission Control Protocol number.
+IPPROTO_TCP :: i32(6)
+// User Datagram Protocol number.
+IPPROTO_UDP :: i32(17)
+
+// Socket option level for generic socket options.
+SOL_SOCKET   :: i32(0xFFFF)
+// Socket option allowing local address reuse.
+SO_REUSEADDR :: i32(0x0004)
+// Socket option configuring send timeout in milliseconds.
+SO_SNDTIMEO  :: i32(0x1005)
+// Socket option configuring receive timeout in milliseconds.
+SO_RCVTIMEO  :: i32(0x1006)
+// TCP option disabling the Nagle algorithm.
+TCP_NODELAY  :: i32(1)
+
+// Shutdown mode disabling receive operations on a socket.
+SD_RECEIVE :: i32(0)
+// Shutdown mode disabling send operations on a socket.
+SD_SEND    :: i32(1)
+// Shutdown mode disabling both receive and send operations on a socket.
+SD_BOTH    :: i32(2)
+
+// WSAPoll flag for normal readable data.
+POLLRDNORM :: i16(0x0100)
+// WSAPoll flag for out-of-band readable data.
+POLLRDBAND :: i16(0x0200)
+// WSAPoll flag combining normal and out-of-band readable data.
+POLLIN     :: i16(0x0300)
+// WSAPoll flag for priority readable data.
+POLLPRI    :: i16(0x0400)
+// WSAPoll flag for normal writable readiness.
+POLLWRNORM :: i16(0x0010)
+// WSAPoll flag alias for normal writable readiness.
+POLLOUT    :: i16(0x0010)
+// WSAPoll flag for priority writable readiness.
+POLLWRBAND :: i16(0x0020)
+// WSAPoll output flag indicating a socket error.
+POLLERR    :: i16(0x0001)
+// WSAPoll output flag indicating the peer closed the connection.
+POLLHUP    :: i16(0x0002)
+// WSAPoll output flag indicating an invalid socket handle.
+POLLNVAL   :: i16(0x0004)
+
+// Winsock error indicating a non-blocking operation cannot complete immediately.
+WSAEWOULDBLOCK :: i32(10035)
+// Winsock error indicating the connection was reset by the remote peer.
+WSAECONNRESET  :: i32(10054)
+// Winsock error indicating a socket operation timed out.
+WSAETIMEDOUT   :: i32(10060)
+
+// ioctlsocket command enabling or disabling non-blocking mode on a socket.
+FIONBIO :: u32(0x8004667E)
+
+// Maximum length of WSAData.szDescription excluding the NUL terminator.
+WSADESCRIPTION_LEN :: 256
+// Maximum length of WSAData.szSystemStatus excluding the NUL terminator.
+WSASYS_STATUS_LEN  :: 128
+
+// Win64 Winsock initialization data populated by WSAStartup (408 bytes, 8-byte aligned).
+// Win64 places iMaxSockets, iMaxUdpDg, and lpVendorInfo before szDescription (psdk_inc/_wsadata.h).
+WSAData :: struct {
+	wVersion:       WORD,
+	wHighVersion:   WORD,
+	iMaxSockets:    USHORT,
+	iMaxUdpDg:      USHORT,
+	lpVendorInfo:   LPSTR,
+	szDescription:  [WSADESCRIPTION_LEN + 1]CHAR,
+	szSystemStatus: [WSASYS_STATUS_LEN + 1]CHAR,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(WSAData) == 408)
+	#assert(align_of(WSAData) == 8)
+	#assert(offset_of(WSAData, iMaxSockets) == 4)
+	#assert(offset_of(WSAData, iMaxUdpDg) == 6)
+	#assert(offset_of(WSAData, lpVendorInfo) == 8)
+	#assert(offset_of(WSAData, szDescription) == 16)
+	#assert(offset_of(WSAData, szSystemStatus) == 273)
+}
+// Canonical Win32 alias for WSAData.
+WSADATA :: WSAData
+
+// Winsock poll descriptor passed to WSAPoll (16 bytes on x86-64).
+WSAPOLLFD :: struct {
+	fd:      SOCKET,
+	events:  SHORT,
+	revents: SHORT,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(WSAPOLLFD) == 16)
+	#assert(offset_of(WSAPOLLFD, events) == 8)
+	#assert(offset_of(WSAPOLLFD, revents) == 10)
+}
+// Formula-named alias for WSAPOLLFD.
+WSAPoll_Fd :: WSAPOLLFD
+
+// Winsock UTF-16 host address resolution node returned by GetAddrInfoW (48 bytes on x86-64).
+ADDRINFOW :: struct {
+	ai_flags:     INT,
+	ai_family:    INT,
+	ai_socktype:  INT,
+	ai_protocol:  INT,
+	ai_addrlen:   SIZE_T,
+	ai_canonname: PWSTR,
+	ai_addr:      rawptr,
+	ai_next:      ^ADDRINFOW,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(ADDRINFOW) == 48)
+	#assert(offset_of(ADDRINFOW, ai_addrlen) == 16)
+	#assert(offset_of(ADDRINFOW, ai_canonname) == 24)
+	#assert(offset_of(ADDRINFOW, ai_addr) == 32)
+	#assert(offset_of(ADDRINFOW, ai_next) == 40)
+}
+
+// The DLL of the procedures below: the writer of `formula build` imports each procedure from
+// ws2_32.dll and checks it against `exports/ws2_32.txt`.
+ws2_32 :: #foreign "system:Ws2_32.lib"
+
+#foreign ws2_32 {
+	// Initializes use of the Winsock DLL by a process (ws2_32.dll).
+	WSAStartup      :: proc "win64" (version_requested: WORD, wsa_data: ^WSAData) -> INT ---
+	// Terminates use of the Winsock DLL for the calling process (ws2_32.dll).
+	WSACleanup      :: proc "win64" () -> INT ---
+	// Returns the error status for the last Winsock operation that failed (ws2_32.dll).
+	WSAGetLastError :: proc "win64" () -> INT ---
+	// Polls an array of sockets for readiness status (ws2_32.dll).
+	WSAPoll         :: proc "win64" (descriptors: ^WSAPOLLFD, descriptor_count: ULONG, timeout_milliseconds: INT) -> INT ---
+	// Creates a socket bound to a transport service provider (ws2_32.dll).
+	socket          :: proc "win64" (address_family: INT, socket_type: INT, protocol: INT) -> SOCKET ---
+	// Closes an existing socket handle (ws2_32.dll).
+	closesocket     :: proc "win64" (descriptor: SOCKET) -> INT ---
+	// Associates a local address with a socket (ws2_32.dll).
+	bind            :: proc "win64" (descriptor: SOCKET, address: rawptr, address_length: INT) -> INT ---
+	// Places a socket in a state listening for incoming connections (ws2_32.dll).
+	listen          :: proc "win64" (descriptor: SOCKET, backlog: INT) -> INT ---
+	// Permits an incoming connection attempt on a listening socket (ws2_32.dll).
+	accept          :: proc "win64" (descriptor: SOCKET, address: rawptr, address_length: ^INT) -> SOCKET ---
+	// Establishes a connection to a specified remote socket address (ws2_32.dll).
+	connect         :: proc "win64" (descriptor: SOCKET, address: rawptr, address_length: INT) -> INT ---
+	// Sends data on a connected socket (ws2_32.dll).
+	send            :: proc "win64" (descriptor: SOCKET, buffer: rawptr, length: INT, flags: INT) -> INT ---
+	// Receives data from a connected or bound socket (ws2_32.dll).
+	recv            :: proc "win64" (descriptor: SOCKET, buffer: rawptr, length: INT, flags: INT) -> INT ---
+	// Sends a datagram to a specific destination address (ws2_32.dll).
+	sendto          :: proc "win64" (descriptor: SOCKET, buffer: rawptr, length: INT, flags: INT, destination: rawptr, destination_length: INT) -> INT ---
+	// Receives a datagram and captures the source address (ws2_32.dll).
+	recvfrom        :: proc "win64" (descriptor: SOCKET, buffer: rawptr, length: INT, flags: INT, source: rawptr, source_length: ^INT) -> INT ---
+	// Disables sends or receives on a connected socket (ws2_32.dll).
+	shutdown        :: proc "win64" (descriptor: SOCKET, how: INT) -> INT ---
+	// Sets a socket option value (ws2_32.dll).
+	setsockopt      :: proc "win64" (descriptor: SOCKET, level: INT, option_name: INT, option_value: rawptr, option_length: INT) -> INT ---
+	// Retrieves a socket option value (ws2_32.dll).
+	getsockopt      :: proc "win64" (descriptor: SOCKET, level: INT, option_name: INT, option_value: rawptr, option_length: ^INT) -> INT ---
+	// Retrieves the local address bound to a socket (ws2_32.dll).
+	getsockname     :: proc "win64" (descriptor: SOCKET, address: rawptr, address_length: ^INT) -> INT ---
+	// Retrieves the remote peer address of a connected socket (ws2_32.dll).
+	getpeername     :: proc "win64" (descriptor: SOCKET, address: rawptr, address_length: ^INT) -> INT ---
+	// Controls the I/O mode of a socket (ws2_32.dll).
+	ioctlsocket     :: proc "win64" (descriptor: SOCKET, command: ULONG, argument: ^ULONG) -> INT ---
+	// Resolves a UTF-16 host name and service name to socket addresses (ws2_32.dll).
+	GetAddrInfoW    :: proc "win64" (node_name: PCWSTR, service_name: PCWSTR, hints: ^ADDRINFOW, result: ^^ADDRINFOW) -> INT ---
+	// Frees address information dynamically allocated by GetAddrInfoW (ws2_32.dll).
+	FreeAddrInfoW   :: proc "win64" (addr_info: ^ADDRINFOW) ---
+}

@@ -1,0 +1,219 @@
+#module os
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "std:sys/windows"
+
+@(private)
+parse_windows_command_line :: proc(command_line: string, allocator: Allocator, location: Source_Place) -> (arguments: []string, err: Error) {
+	bytes := transmute([]u8)command_line
+	result := collections.array_make(string, 8, allocator, location)
+	defer collections.destroy(&result, location)
+
+	cursor := 0
+	for {
+		for cursor < len(bytes) && (bytes[cursor] == ' ' || bytes[cursor] == '\t') {
+			cursor += 1
+		}
+		if cursor >= len(bytes) do break
+
+		builder := strings.builder_make(32, allocator, location)
+		in_quotes := false
+		parse_failed := false
+		for cursor < len(bytes) {
+			ch := bytes[cursor]
+			if !in_quotes && (ch == ' ' || ch == '\t') do break
+			if ch == '\\' {
+				slashes := 0
+				for cursor < len(bytes) && bytes[cursor] == '\\' {
+					slashes += 1
+					cursor += 1
+				}
+				if cursor < len(bytes) && bytes[cursor] == '"' {
+					if _, werr := strings.builder_write_repeated(&builder, '\\', slashes / 2, location); werr != .None {
+						parse_failed = true
+						break
+					}
+					if (slashes & 1) == 1 {
+						if werr := strings.builder_write_byte(&builder, '"', location); werr != .None {
+							parse_failed = true
+							break
+						}
+					} else {
+						in_quotes = !in_quotes
+					}
+					cursor += 1
+				} else {
+					if _, werr := strings.builder_write_repeated(&builder, '\\', slashes, location); werr != .None {
+						parse_failed = true
+						break
+					}
+				}
+			} else if ch == '"' {
+				if in_quotes && cursor + 1 < len(bytes) && bytes[cursor + 1] == '"' {
+					if werr := strings.builder_write_byte(&builder, '"', location); werr != .None {
+						parse_failed = true
+						break
+					}
+					cursor += 2
+				} else {
+					in_quotes = !in_quotes
+					cursor += 1
+				}
+			} else {
+				if werr := strings.builder_write_byte(&builder, ch, location); werr != .None {
+					parse_failed = true
+					break
+				}
+				cursor += 1
+			}
+		}
+		if parse_failed {
+			strings.destroy(&builder, location)
+			for item in collections.to_slice(&result) do memory.free(item, allocator, location)
+			return nil, .Out_Of_Memory
+		}
+		cloned, clone_err := strings.clone(strings.to_string(&builder), allocator, location)
+		strings.destroy(&builder, location)
+		if clone_err != .None {
+			for item in collections.to_slice(&result) do memory.free(item, allocator, location)
+			return nil, allocator_error_to_os_error(clone_err)
+		}
+		if app_err := collections.append(&result, cloned, location); app_err != .None {
+			memory.free(cloned, allocator, location)
+			for item in collections.to_slice(&result) do memory.free(item, allocator, location)
+			return nil, allocator_error_to_os_error(app_err)
+		}
+	}
+
+	items := collections.to_slice(&result)
+	if len(items) == 0 do return nil, .None
+	out, slice_err := memory.make_slice_non_zeroed(string, len(items), allocator, location)
+	if slice_err != .None {
+		for item in items do memory.free(item, allocator, location)
+		return nil, allocator_error_to_os_error(slice_err)
+	}
+	for index in 0 ..< len(items) {
+		out[index] = items[index]
+	}
+	return out, .None
+}
+
+@(private)
+platform_initialize_args :: proc "c" (argument_count: i32, argument_values: [^]cstring) {
+	_ = argument_count
+	_ = argument_values
+	startup_context: Context
+	push_context startup_context {
+		// Keep parsed argv allocated for the process lifetime via `heap_allocator()`.
+		parsed, err := platform_command_line_arguments(heap_allocator(), #location())
+		if err != .None {
+			args = nil
+			return
+		}
+		args = parsed
+	}
+}
+
+@(private)
+platform_command_line_arguments :: proc(allocator: Allocator, location: Source_Place) -> (arguments: []string, err: Error) {
+	command_line_utf16 := windows.command_line_utf16()
+	if command_line_utf16 == nil do return nil, .IO_Error
+	utf8_line, dec_err := windows_utf16_decode_terminated(([^]u16)(command_line_utf16), heap_allocator(), location)
+	if dec_err != .None do return nil, dec_err
+	defer memory.free(utf8_line, heap_allocator(), location)
+	return parse_windows_command_line(utf8_line, allocator, location)
+}
+
+@(private)
+platform_exit :: proc(exit_code: int) {
+	windows.process_exit(u32(exit_code))
+}
+
+@(private)
+platform_pid :: proc() -> int {
+	return int(windows.process_identifier())
+}
+
+@(private)
+platform_current_thread_id :: proc() -> int {
+	return int(windows.thread_identifier())
+}
+
+@(private)
+platform_processor_count :: proc() -> int {
+	info := windows.system_info()
+	if info.number_of_processors == 0 do return 1
+	return int(info.number_of_processors)
+}
+
+@(private = "file")
+g_console_utf8_ready: bool
+
+@(private = "file")
+ensure_console_utf8 :: proc() {
+	if g_console_utf8_ready do return
+	g_console_utf8_ready = true
+	_ = windows.SetConsoleOutputCP(windows.CP_UTF8)
+	_ = windows.SetConsoleCP(windows.CP_UTF8)
+}
+
+@(private)
+platform_write_standard_output :: proc(text: string) -> bool {
+	ensure_console_utf8()
+	_, ok := windows.write_standard_output(text)
+	return ok
+}
+
+@(private)
+platform_write_standard_error :: proc(text: string) -> bool {
+	ensure_console_utf8()
+	handle := windows.standard_handle(windows.STD_ERROR_HANDLE)
+	if !windows.handle_valid(handle) do return false
+	_, ok := windows.write_bytes(handle, transmute([]u8)text)
+	return ok
+}
+
+@(private)
+platform_stream_is_terminal :: proc(stream: Standard_Stream) -> bool {
+	device := windows.STD_OUTPUT_HANDLE
+	if stream == .Input do device = windows.STD_INPUT_HANDLE
+	else if stream == .Error do device = windows.STD_ERROR_HANDLE
+	handle := windows.standard_handle(device)
+	if !windows.handle_valid(handle) do return false
+	mode: u32
+	if !bool(windows.GetConsoleMode(handle, &mode)) do return false
+	ensure_console_utf8()
+	if stream != .Input && (mode & windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING) == 0 {
+		_ = windows.SetConsoleMode(handle, mode | windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING)
+	}
+	return true
+}
+
+@(private)
+platform_monotonic_nanoseconds :: proc() -> i64 {
+	return windows.monotonic_nanoseconds()
+}
+
+@(private)
+platform_executable_path :: proc(allocator: Allocator, location: Source_Place) -> (result: string, err: Error) {
+	capacity := 1024
+	for capacity <= 65536 {
+		units, alloc_err := memory.make_slice_non_zeroed(u16, capacity, heap_allocator(), location)
+		if alloc_err != .None do return "", .Out_Of_Memory
+		count := windows.GetModuleFileNameW(nil, windows.wstring(raw_data(units)), u32(capacity))
+		if count == 0 {
+			memory.free(units, heap_allocator(), location)
+			return "", windows_error_to_error(windows.last_error())
+		}
+		if int(count) < capacity {
+			decoded, dec_err := windows_utf16_decode(units[:int(count)], allocator, location)
+			memory.free(units, heap_allocator(), location)
+			return decoded, dec_err
+		}
+		memory.free(units, heap_allocator(), location)
+		capacity *= 2
+	}
+	return "", .IO_Error
+}

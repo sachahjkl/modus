@@ -15,11 +15,12 @@ site_rt :: #import "site/rt"
 MAIN_ARENA_BYTES :: 1024 * 1024 * 1024
 
 // Command summary table shown in the site's reference page for modustool.
-site_tool_commands :: proc() -> [26]site_foundation.Command {
-	return [26]site_foundation.Command{
+site_tool_commands :: proc() -> [27]site_foundation.Command {
+	return [27]site_foundation.Command{
 		{name = "help", about = "show the commands of modustool"},
 		{name = "version", about = "show modustool and system release version"},
 		{name = "check", about = "run static repository checks"},
+		{name = "pins", about = "verify lexicon.lex, pins.lex, and vendored tree hashes"},
 		{name = "sbom", about = "generate or verify CycloneDX 1.6 SBOM"},
 		{name = "library-imports", about = "verify import layer boundaries across src/ and tools/"},
 		{name = "module-build", about = "build an external Formula module against the public SDK"},
@@ -79,8 +80,9 @@ print_help :: proc() {
 	commands.out_str("Commands:\n")
 	commands.out_str("  help                                 Show this help message\n")
 	commands.out_str("  version                              Show modustool and system release version\n")
-	commands.out_str("  check [changelog|roadmap|source_paths|catalog|zero_odin|library_imports|facts|sbom|static]\n")
+	commands.out_str("  check [changelog|roadmap|source_paths|catalog|zero_odin|library_imports|facts|sbom|pins|static]\n")
 	commands.out_str("                                       Run static repository checks (default: static)\n")
+	commands.out_str("  pins check                           Verify lexicon.lex, pins.lex, and vendored tree hashes\n")
 	commands.out_str("  sbom [--check] [--out=PATH]          Generate or verify CycloneDX 1.6 SBOM\n")
 	commands.out_str("  library-imports                      Verify import layer boundaries across src/ and tools/\n")
 	commands.out_str("  module-build <folder> [--out=PATH] [--system=DIR]\n")
@@ -195,6 +197,8 @@ main :: proc() -> int {
 		return commands.cmd_store_list(&arena, opts)
 	case .Store_Export:
 		return commands.cmd_store_export(&arena, opts)
+	case .Pins:
+		return commands.cmd_pins(&arena, opts)
 	case .Self_Test:
 		commands.out_str("modustool: run unit tests with `formula test tools/modustool/tests`\n")
 		return commands.EXIT_OK

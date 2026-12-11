@@ -1,0 +1,334 @@
+#module canvas
+
+// Dependency-free 2D pixel framebuffer and 5x7 ASCII bitmap font in pure
+// Formula. Pixels use native 0x00RRGGBB (little-endian BGRA bytes), which both
+// X11 24-bit ZPixmap and Windows 32-bit top-down BI_RGB DIBs consume directly.
+//
+// ```formula
+// #module example
+//
+// #import "std:media/canvas"
+//
+// main :: proc() -> int {
+// 	pixels: [64 * 32]u32
+// 	surface := canvas.Surface{pixels = pixels[:], width = 64, height = 32}
+// 	canvas.surface_clear(&surface, canvas.color_rgb(247, 245, 239))
+// 	canvas.rectangle_fill(&surface, 4, 4, 20, 10, canvas.color_rgb(179, 38, 30))
+// 	canvas.text_draw(&surface, 6, 18, "OK 42", 1, canvas.color_rgb(20, 20, 20))
+// 	assert(surface.pixels[5 * 64 + 5] == canvas.color_rgb(179, 38, 30))
+// 	assert(canvas.surface_checksum(&surface) != 0)
+// 	return 0
+// }
+// ```
+
+// Software 2D pixel surface in 0x00RRGGBB row-major format.
+Surface :: struct {
+	pixels: []u32,
+	width:  int,
+	height: int,
+}
+
+// Packs 8-bit red, green, and blue channels into a 0x00RRGGBB pixel value.
+color_rgb :: proc "contextless" (red: u8, green: u8, blue: u8) -> u32 {
+	return (u32(red) << 16) | (u32(green) << 8) | u32(blue)
+}
+
+// Blends `foreground` over `background` using `alpha` in 0..255.
+color_blend :: proc "contextless" (background: u32, foreground: u32, alpha: u32) -> u32 {
+	inverse := 255 - alpha
+	red := (((foreground >> 16) & 0xFF) * alpha + ((background >> 16) & 0xFF) * inverse) / 255
+	green := (((foreground >> 8) & 0xFF) * alpha + ((background >> 8) & 0xFF) * inverse) / 255
+	blue := ((foreground & 0xFF) * alpha + (background & 0xFF) * inverse) / 255
+	return (red << 16) | (green << 8) | blue
+}
+
+// Fills every pixel of `surface` with `color`.
+surface_clear :: proc(surface: ^Surface, color: u32) {
+	total := surface.width * surface.height
+	if total > len(surface.pixels) do total = len(surface.pixels)
+	for index in 0 ..< total {
+		surface.pixels[index] = color
+	}
+}
+
+// Sets a single pixel inside `surface` if `(x, y)` is within bounds.
+pixel_set :: proc(surface: ^Surface, x: int, y: int, color: u32) {
+	if x < 0 || y < 0 || x >= surface.width || y >= surface.height do return
+	index := y * surface.width + x
+	if index < len(surface.pixels) {
+		surface.pixels[index] = color
+	}
+}
+
+// Blends a single pixel inside `surface` with `alpha` in 0..255.
+pixel_blend :: proc(surface: ^Surface, x: int, y: int, color: u32, alpha: u32) {
+	if x < 0 || y < 0 || x >= surface.width || y >= surface.height do return
+	index := y * surface.width + x
+	if index < len(surface.pixels) {
+		surface.pixels[index] = color_blend(surface.pixels[index], color, alpha)
+	}
+}
+
+// Fills an axis-aligned rectangle clipped to `surface`.
+rectangle_fill :: proc(surface: ^Surface, x: int, y: int, width: int, height: int, color: u32) {
+	if width <= 0 || height <= 0 do return
+	start_x := x
+	start_y := y
+	end_x := x + width
+	end_y := y + height
+	if start_x < 0 do start_x = 0
+	if start_y < 0 do start_y = 0
+	if end_x > surface.width do end_x = surface.width
+	if end_y > surface.height do end_y = surface.height
+	if start_x >= end_x || start_y >= end_y do return
+	for row in start_y ..< end_y {
+		row_offset := row * surface.width
+		for column in start_x ..< end_x {
+			surface.pixels[row_offset + column] = color
+		}
+	}
+}
+
+// Draws the outline of an axis-aligned rectangle with `thickness` pixels.
+rectangle_outline :: proc(surface: ^Surface, x: int, y: int, width: int, height: int, thickness: int, color: u32) {
+	if width <= 0 || height <= 0 || thickness <= 0 do return
+	rectangle_fill(surface, x, y, width, thickness, color)
+	rectangle_fill(surface, x, y + height - thickness, width, thickness, color)
+	rectangle_fill(surface, x, y, thickness, height, color)
+	rectangle_fill(surface, x + width - thickness, y, thickness, height, color)
+}
+
+// Draws a 1-pixel line segment using Bresenham's integer algorithm.
+line_draw :: proc(surface: ^Surface, start_x: int, start_y: int, end_x: int, end_y: int, color: u32) {
+	x := start_x
+	y := start_y
+	delta_x := end_x - start_x
+	if delta_x < 0 do delta_x = -delta_x
+	delta_y := end_y - start_y
+	if delta_y < 0 do delta_y = -delta_y
+	step_x := 1
+	if start_x > end_x do step_x = -1
+	step_y := 1
+	if start_y > end_y do step_y = -1
+	balance := delta_x - delta_y
+	for {
+		pixel_set(surface, x, y, color)
+		if x == end_x && y == end_y do break
+		doubled := balance * 2
+		if doubled > -delta_y {
+			balance -= delta_y
+			x += step_x
+		}
+		if doubled < delta_x {
+			balance += delta_x
+			y += step_y
+		}
+	}
+}
+
+// Draws a filled circle clipped to `surface`.
+circle_fill :: proc(surface: ^Surface, center_x: int, center_y: int, radius: int, color: u32) {
+	if radius <= 0 do return
+	radius_squared := radius * radius
+	for offset_y in -radius ..= radius {
+		y := center_y + offset_y
+		if y < 0 || y >= surface.height do continue
+		row_offset := y * surface.width
+		y_squared := offset_y * offset_y
+		for offset_x in -radius ..= radius {
+			x := center_x + offset_x
+			if x < 0 || x >= surface.width do continue
+			if offset_x * offset_x + y_squared <= radius_squared {
+				surface.pixels[row_offset + x] = color
+			}
+		}
+	}
+}
+
+// Draws a 1-pixel circle ring clipped to `surface` with optional alpha blending.
+circle_ring :: proc(surface: ^Surface, center_x: int, center_y: int, radius: int, color: u32, alpha: u32) {
+	if radius <= 0 do return
+	outer_limit := radius * radius + radius
+	inner_limit := radius * radius - radius
+	for offset_y in -radius ..= radius {
+		y := center_y + offset_y
+		if y < 0 || y >= surface.height do continue
+		y_squared := offset_y * offset_y
+		for offset_x in -radius ..= radius {
+			x := center_x + offset_x
+			if x < 0 || x >= surface.width do continue
+			distance_squared := offset_x * offset_x + y_squared
+			if distance_squared >= inner_limit && distance_squared <= outer_limit {
+				pixel_blend(surface, x, y, color, alpha)
+			}
+		}
+	}
+}
+
+// 5x7 column-major bitmap font for ASCII 32..95 (lowercase folds to uppercase).
+// Each glyph occupies 5 bytes; bits 0..6 hold rows 0..6 from top to bottom.
+FONT_5X7 :: [64 * 5]u8{
+	// 32 ' ' .. 39 '\''
+	0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x5F, 0x00, 0x00,
+	0x00, 0x07, 0x00, 0x07, 0x00,
+	0x14, 0x7F, 0x14, 0x7F, 0x14,
+	0x24, 0x2A, 0x7F, 0x2A, 0x12,
+	0x23, 0x13, 0x08, 0x64, 0x62,
+	0x36, 0x49, 0x55, 0x22, 0x50,
+	0x00, 0x05, 0x03, 0x00, 0x00,
+	// 40 '(' .. 47 '/'
+	0x00, 0x1C, 0x22, 0x41, 0x00,
+	0x00, 0x41, 0x22, 0x1C, 0x00,
+	0x14, 0x08, 0x3E, 0x08, 0x14,
+	0x08, 0x08, 0x3E, 0x08, 0x08,
+	0x00, 0x50, 0x30, 0x00, 0x00,
+	0x08, 0x08, 0x08, 0x08, 0x08,
+	0x00, 0x60, 0x60, 0x00, 0x00,
+	0x20, 0x10, 0x08, 0x04, 0x02,
+	// 48 '0' .. 55 '7'
+	0x3E, 0x51, 0x49, 0x45, 0x3E,
+	0x00, 0x42, 0x7F, 0x40, 0x00,
+	0x42, 0x61, 0x51, 0x49, 0x46,
+	0x21, 0x41, 0x45, 0x4B, 0x31,
+	0x18, 0x14, 0x12, 0x7F, 0x10,
+	0x27, 0x45, 0x45, 0x45, 0x39,
+	0x3C, 0x4A, 0x49, 0x49, 0x30,
+	0x01, 0x71, 0x09, 0x05, 0x03,
+	// 56 '8' .. 63 '?'
+	0x36, 0x49, 0x49, 0x49, 0x36,
+	0x06, 0x49, 0x49, 0x29, 0x1E,
+	0x00, 0x36, 0x36, 0x00, 0x00,
+	0x00, 0x56, 0x36, 0x00, 0x00,
+	0x08, 0x14, 0x22, 0x41, 0x00,
+	0x14, 0x14, 0x14, 0x14, 0x14,
+	0x00, 0x41, 0x22, 0x14, 0x08,
+	0x02, 0x01, 0x51, 0x09, 0x06,
+	// 64 '@' .. 71 'G'
+	0x32, 0x49, 0x79, 0x41, 0x3E,
+	0x7E, 0x11, 0x11, 0x11, 0x7E,
+	0x7F, 0x49, 0x49, 0x49, 0x36,
+	0x3E, 0x41, 0x41, 0x41, 0x22,
+	0x7F, 0x41, 0x41, 0x22, 0x1C,
+	0x7F, 0x49, 0x49, 0x49, 0x41,
+	0x7F, 0x09, 0x09, 0x09, 0x01,
+	0x3E, 0x41, 0x49, 0x49, 0x7A,
+	// 72 'H' .. 79 'O'
+	0x7F, 0x08, 0x08, 0x08, 0x7F,
+	0x00, 0x41, 0x7F, 0x41, 0x00,
+	0x20, 0x40, 0x41, 0x3F, 0x01,
+	0x7F, 0x08, 0x14, 0x22, 0x41,
+	0x7F, 0x40, 0x40, 0x40, 0x40,
+	0x7F, 0x02, 0x0C, 0x02, 0x7F,
+	0x7F, 0x04, 0x08, 0x10, 0x7F,
+	0x3E, 0x41, 0x41, 0x41, 0x3E,
+	// 80 'P' .. 87 'W'
+	0x7F, 0x09, 0x09, 0x09, 0x06,
+	0x3E, 0x41, 0x51, 0x21, 0x5E,
+	0x7F, 0x09, 0x19, 0x29, 0x46,
+	0x46, 0x49, 0x49, 0x49, 0x31,
+	0x01, 0x01, 0x7F, 0x01, 0x01,
+	0x3F, 0x40, 0x40, 0x40, 0x3F,
+	0x1F, 0x20, 0x40, 0x20, 0x1F,
+	0x3F, 0x40, 0x38, 0x40, 0x3F,
+	// 88 'X' .. 95 '_'
+	0x63, 0x14, 0x08, 0x14, 0x63,
+	0x07, 0x08, 0x70, 0x08, 0x07,
+	0x61, 0x51, 0x49, 0x45, 0x43,
+	0x00, 0x7F, 0x41, 0x41, 0x00,
+	0x02, 0x04, 0x08, 0x10, 0x20,
+	0x00, 0x41, 0x41, 0x7F, 0x00,
+	0x04, 0x02, 0x01, 0x02, 0x04,
+	0x40, 0x40, 0x40, 0x40, 0x40,
+}
+
+// Draws one ASCII character at `(x, y)` using `scale >= 1`.
+glyph_draw :: proc(surface: ^Surface, x: int, y: int, character: u8, scale: int, color: u32) {
+	if scale <= 0 do return
+	code := character
+	if code >= 'a' && code <= 'z' do code = code - 32
+	if code < 32 || code > 95 do code = '?'
+	glyph_base := int(code - 32) * 5
+	for column in 0 ..< 5 {
+		bits := FONT_5X7[glyph_base + column]
+		for row in 0 ..< 7 {
+			if ((bits >> u32(row)) & 1) != 0 {
+				if scale == 1 {
+					pixel_set(surface, x + column, y + row, color)
+				} else {
+					rectangle_fill(surface, x + column * scale, y + row * scale, scale, scale, color)
+				}
+			}
+		}
+	}
+}
+
+// Draws ASCII text at `(x, y)` and returns the ending x coordinate.
+text_draw :: proc(surface: ^Surface, x: int, y: int, text: string, scale: int, color: u32) -> int {
+	if scale <= 0 do return x
+	cursor_x := x
+	advance := 6 * scale
+	for index in 0 ..< len(text) {
+		glyph_draw(surface, cursor_x, y, text[index], scale, color)
+		cursor_x += advance
+	}
+	return cursor_x
+}
+
+// Draws ASCII text truncated to at most `maximum_characters`.
+text_draw_clipped :: proc(surface: ^Surface, x: int, y: int, text: string, maximum_characters: int, scale: int, color: u32) -> int {
+	if scale <= 0 || maximum_characters <= 0 do return x
+	limit := len(text)
+	if limit > maximum_characters do limit = maximum_characters
+	cursor_x := x
+	advance := 6 * scale
+	for index in 0 ..< limit {
+		glyph_draw(surface, cursor_x, y, text[index], scale, color)
+		cursor_x += advance
+	}
+	return cursor_x
+}
+
+// Draws a decimal integer at `(x, y)` and returns the ending x coordinate.
+integer_draw :: proc(surface: ^Surface, x: int, y: int, value: int, scale: int, color: u32) -> int {
+	buffer: [24]u8
+	length := 0
+	negative := value < 0
+	remaining := value
+	if negative do remaining = -remaining
+	if remaining == 0 {
+		buffer[0] = '0'
+		length = 1
+	} else {
+		for remaining > 0 {
+			buffer[length] = u8('0' + (remaining % 10))
+			remaining /= 10
+			length += 1
+		}
+		if negative {
+			buffer[length] = '-'
+			length += 1
+		}
+		for index in 0 ..< length / 2 {
+			other := length - 1 - index
+			held := buffer[index]
+			buffer[index] = buffer[other]
+			buffer[other] = held
+		}
+	}
+	return text_draw(surface, x, y, string(buffer[:length]), scale, color)
+}
+
+// Returns a deterministic 64-bit FNV-1a checksum of every pixel in `surface`.
+surface_checksum :: proc(surface: ^Surface) -> u64 {
+	hash := u64(14695981039346656037)
+	total := surface.width * surface.height
+	if total > len(surface.pixels) do total = len(surface.pixels)
+	for index in 0 ..< total {
+		pixel := surface.pixels[index]
+		hash = (hash ~ u64(pixel & 0xFF)) * 1099511628211
+		hash = (hash ~ u64((pixel >> 8) & 0xFF)) * 1099511628211
+		hash = (hash ~ u64((pixel >> 16) & 0xFF)) * 1099511628211
+	}
+	return hash
+}

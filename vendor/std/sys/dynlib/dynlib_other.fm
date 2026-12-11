@@ -1,0 +1,29 @@
+#+build !linux !windows
+#module dynlib
+
+// Dynamic library loading is unsupported on freestanding targets; always returns `(nil, false)`.
+load_library :: proc(path: string, global_symbols: bool = false, allocator: Allocator = context.allocator, location := #caller_location) -> (library: Library, did_load: bool) {
+	_ = path
+	_ = global_symbols
+	_ = allocator
+	_ = location
+	return nil, false
+}
+
+// Dynamic library unloading is unsupported on freestanding targets; always returns `false`.
+unload_library :: proc(library: Library) -> (did_unload: bool) {
+	_ = library
+	return false
+}
+
+// Dynamic symbol resolution is unsupported on freestanding targets; always returns `(nil, false)`.
+symbol_address :: proc(library: Library, symbol: string) -> (ptr: rawptr, found: bool) {
+	_ = library
+	_ = symbol
+	return nil, false
+}
+
+// Returns an empty error string on freestanding targets.
+last_error :: proc() -> string {
+	return ""
+}

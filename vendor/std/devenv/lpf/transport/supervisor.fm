@@ -1,0 +1,245 @@
+#module transport
+
+// Out-of-process child provider supervisor with instant crash detection,
+// bounded restart budget, and zero UI-thread blocking for LPF v1.0.
+
+#import "std:format"
+#import "std:os"
+#import "std:temporal"
+#import "std:threads"
+wire :: #import "../wire"
+
+Session_State :: enum u8 {
+	Stopped     = 0,
+	Starting    = 1,
+	Handshaking = 2,
+	Ready       = 3,
+	Draining    = 4,
+	Crashed     = 5,
+	Recovering  = 6,
+	Failed      = 7,
+}
+
+CRASH_BUDGET_MAX :: 3
+CRASH_WINDOW_MS  :: i64(10_000)
+
+// Lightweight state shared between Supervisor and its child-waiter thread.
+Child_Monitor :: struct {
+	proc_handle: os.Process,
+	ctrl:        ^wire.Control_Header,
+	exited:      Atomic(u32),
+	exit_code:   Atomic(i32),
+	expected:    Atomic(u32), // 1 if host initiated clean shutdown
+}
+
+Supervisor :: struct {
+	state:          Session_State,
+	binary_path:    string,
+	ed_cap:         u32,
+	prov_cap:       u32,
+	channel:        Channel,
+	monitor:        Child_Monitor,
+	waiter_thread:  threads.Thread,
+	waiter_active:  bool,
+	crash_times_ms: [CRASH_BUDGET_MAX]i64,
+	crash_count:    int,
+	total_restarts: int,
+}
+
+@(private = "file")
+monitor_entry :: proc "contextless" (raw: rawptr) {
+	mon := (^Child_Monitor)(raw)
+	if mon == nil do return
+	context = Context{allocator = os.heap_allocator()}
+	state, _ := os.process_wait(&mon.proc_handle, os.TIMEOUT_INFINITE)
+	mon.exit_code.store(i32(state.exit_code), .Release)
+	mon.exited.store(1, .Release)
+	if mon.ctrl != nil {
+		if mon.expected.load(.Acquire) == 0 {
+			mon.ctrl.provider_state.store(u32(wire.Provider_State.Crashed), .Seq_Cst)
+		} else {
+			mon.ctrl.provider_state.store(u32(wire.Provider_State.Closed), .Seq_Cst)
+		}
+		_ = mon.ctrl.host_doorbell.add(1, .Release)
+		doorbell_wake(&mon.ctrl.host_doorbell)
+	}
+}
+
+supervisor_init :: proc(sup: ^Supervisor, binary_path: string, ed_cap: u32 = wire.DEFAULT_RING_CAP, prov_cap: u32 = wire.DEFAULT_RING_CAP) {
+	sup^ = Supervisor{
+		state       = .Stopped,
+		binary_path = binary_path,
+		ed_cap      = ed_cap,
+		prov_cap    = prov_cap,
+	}
+}
+
+// Spawns the out-of-process provider over a fresh shared-memory channel.
+supervisor_start :: proc(sup: ^Supervisor) -> bool {
+	if sup == nil || len(sup.binary_path) == 0 do return false
+	sup.state = .Starting
+
+	ch, ch_ok := channel_create_shm(sup.ed_cap, sup.prov_cap)
+	if !ch_ok {
+		sup.state = .Failed
+		return false
+	}
+	sup.channel = ch
+
+	fd_buf: [32]u8
+	size_buf: [32]u8
+	fd_str, _ := format.to_buffer(fd_buf[:], "{}", sup.channel.shm.fd)
+	size_str, _ := format.to_buffer(size_buf[:], "{}", sup.channel.geom.total_size)
+
+	argv := [6]string{sup.binary_path, "lpf", "--descriptor", fd_str, "--size", size_str}
+	proc_handle, err := os.process_start(os.Process_Desc{
+		command = argv[:],
+	})
+	// Parent closes memfd/handle descriptor immediately; mapping stays active until channel_destroy.
+	shm_close_fd(&sup.channel.shm)
+
+	if err != .None {
+		channel_destroy(&sup.channel)
+		sup.state = .Crashed
+		return false
+	}
+
+	sup.monitor = Child_Monitor{
+		proc_handle = proc_handle,
+		ctrl        = sup.channel.ctrl,
+	}
+	sup.monitor.exited.store(0, .Release)
+	sup.monitor.expected.store(0, .Release)
+
+	t, t_ok := threads.thread_spawn(monitor_entry, &sup.monitor)
+	if !t_ok {
+		_ = os.process_kill(&sup.monitor.proc_handle)
+		_, _ = os.process_wait(&sup.monitor.proc_handle, temporal.from_milliseconds(500))
+		_ = os.process_close(&sup.monitor.proc_handle)
+		channel_destroy(&sup.channel)
+		sup.state = .Failed
+		return false
+	}
+	sup.waiter_thread = t
+	sup.waiter_active = true
+	sup.state = .Handshaking
+	return true
+}
+
+// Waits for the child process to publish Provider_State.Ready (bounded timeout).
+supervisor_wait_ready :: proc(sup: ^Supervisor, timeout_ms: i64 = 2000) -> bool {
+	if sup == nil || sup.channel.ctrl == nil do return false
+	start := temporal.monotonic_now()
+	for {
+		pstate := wire.Provider_State(sup.channel.ctrl.provider_state.load(.Acquire))
+		if pstate == .Ready {
+			sup.state = .Ready
+			return true
+		}
+		if pstate == .Crashed || pstate == .Closed || sup.monitor.exited.load(.Acquire) != 0 {
+			sup.state = .Crashed
+			return false
+		}
+		elapsed := temporal.to_milliseconds(temporal.monotonic_diff(start, temporal.monotonic_now()))
+		if elapsed >= timeout_ms {
+			return false
+		}
+		rem := timeout_ms - elapsed
+		if rem > 50 do rem = 50
+		_ = host_wait_readable(&sup.channel, rem)
+	}
+}
+
+supervisor_is_crashed :: proc(sup: ^Supervisor) -> bool {
+	if sup == nil do return true
+	if sup.monitor.exited.load(.Acquire) != 0 && sup.monitor.expected.load(.Acquire) == 0 {
+		return true
+	}
+	if sup.channel.ctrl != nil {
+		pstate := wire.Provider_State(sup.channel.ctrl.provider_state.load(.Acquire))
+		if pstate == .Crashed do return true
+	}
+	return sup.state == .Crashed || sup.state == .Failed
+}
+
+// Force-kills the child process immediately (used on protocol corruption or crash-recovery tests).
+supervisor_kill_child :: proc(sup: ^Supervisor) {
+	if sup == nil do return
+	if !sup.monitor.proc_handle.closed && sup.monitor.exited.load(.Acquire) == 0 {
+		_ = os.process_kill(&sup.monitor.proc_handle)
+	}
+}
+
+// Stops the current child cleanly (or reaps a crashed one) and destroys the channel.
+supervisor_stop :: proc(sup: ^Supervisor, graceful: bool = true) {
+	if sup == nil do return
+	sup.monitor.expected.store(1, .Release)
+	if sup.channel.ctrl != nil {
+		if graceful {
+			sup.state = .Draining
+			_ = host_push(&sup.channel, wire.Msg_Header{kind = .Shutdown}, nil)
+		}
+		sup.channel.ctrl.host_state.store(u32(wire.Host_State.Closing), .Seq_Cst)
+		host_wake_provider(&sup.channel)
+	}
+
+	if sup.waiter_active {
+		if graceful {
+			// Give child a short bounded window to exit cleanly before SIGKILL.
+			start := temporal.monotonic_now()
+			for sup.monitor.exited.load(.Acquire) == 0 {
+				if temporal.to_milliseconds(temporal.monotonic_diff(start, temporal.monotonic_now())) >= 250 {
+					_ = os.process_kill(&sup.monitor.proc_handle)
+					break
+				}
+				threads.sleep(temporal.from_milliseconds(2))
+			}
+		} else {
+			if sup.monitor.exited.load(.Acquire) == 0 {
+				_ = os.process_kill(&sup.monitor.proc_handle)
+			}
+		}
+		_ = threads.thread_join(&sup.waiter_thread)
+		sup.waiter_active = false
+	}
+
+	if !sup.monitor.proc_handle.closed {
+		_ = os.process_close(&sup.monitor.proc_handle)
+	}
+	channel_destroy(&sup.channel)
+	sup.state = .Stopped
+}
+
+// Handles a crash or protocol corruption fault: kills and reaps the dead child,
+// checks the 3-crashes-in-10s circuit breaker, and starts a fresh provider channel.
+supervisor_recover :: proc(sup: ^Supervisor, now_ms: i64) -> bool {
+	if sup == nil do return false
+	// Reap old child and tear down potentially corrupted shared memory.
+	supervisor_stop(sup, graceful = false)
+
+	// Prune crash timestamps older than CRASH_WINDOW_MS.
+	kept := 0
+	for i in 0 ..< sup.crash_count {
+		if now_ms - sup.crash_times_ms[i] <= CRASH_WINDOW_MS {
+			sup.crash_times_ms[kept] = sup.crash_times_ms[i]
+			kept += 1
+		}
+	}
+	sup.crash_count = kept
+	if sup.crash_count >= CRASH_BUDGET_MAX {
+		sup.state = .Failed
+		return false
+	}
+	sup.crash_times_ms[sup.crash_count] = now_ms
+	sup.crash_count += 1
+	sup.state = .Recovering
+
+	if !supervisor_start(sup) do return false
+	if !supervisor_wait_ready(sup, 2000) {
+		supervisor_stop(sup, graceful = false)
+		sup.state = .Crashed
+		return false
+	}
+	sup.total_restarts += 1
+	return true
+}

@@ -1,0 +1,400 @@
+#module utf16
+
+// UTF-16, the text of Windows, of the names of a 7z archive and of the
+// resources of a PE file, to and from UTF-8. One rule for invalid input: a byte
+// that is not UTF-8 encodes as U+FFFD, the three bytes of a surrogate in WTF-8
+// encode as that unit, and an unpaired surrogate decodes as U+FFFD
+// (`Unpaired.Replace`) or as WTF-8 (`Unpaired.Keep`), which encodes back to
+// the same unit. A buffer that is too small is never filled in part: the call
+// returns false and the count that it needs. No OS import.
+//
+// ```formula
+// #module example
+//
+// #import "std:text/utf16"
+//
+// main :: proc() -> int {
+// 	units: [16]u16
+// 	count, encoded := utf16.encode_terminated(units[:], "caf\xC3\xA9 \xF0\x9F\x9A\x80")
+// 	assert(encoded && count == 8 && units[5] == 0xD83D && units[6] == 0xDE80 && units[7] == 0)
+// 	text: [16]u8
+// 	length, decoded := utf16.decode(text[:], units[:count - 1], .Keep)
+// 	assert(decoded && transmute(string)text[:length] == "caf\xC3\xA9 \xF0\x9F\x9A\x80")
+// 	lone := [1]u16{0xD800}
+// 	length, decoded = utf16.decode(text[:], lone[:], .Keep)
+// 	assert(decoded && transmute(string)text[:length] == "\xED\xA0\x80")
+// 	return 0
+// }
+// ```
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:text/utf8"
+
+// First unit of a high (leading) surrogate.
+HIGH_SURROGATE_FIRST :: u32(0xD800)
+
+// Last unit of a high (leading) surrogate.
+HIGH_SURROGATE_LAST :: u32(0xDBFF)
+
+// First unit of a low (trailing) surrogate.
+LOW_SURROGATE_FIRST :: u32(0xDC00)
+
+// Last unit of a low (trailing) surrogate.
+LOW_SURROGATE_LAST :: u32(0xDFFF)
+
+// The units on the stack of a `Scratch`: 260, the `MAX_PATH` of Windows. Measured on 2026-12-10, the paths of the
+// 1,621 files of the repository under the root of the CI checkout take 50 units at the median, 79 at the 99th
+// percentile and 104 at most; a thread name takes at most 64, a host of `std:net/http` 255.
+SCRATCH_UNITS :: 260
+
+// What decode makes of a surrogate that is not part of a pair. Each decode names it: a name of Windows or of an archive
+// takes `Unpaired.Keep`, a text that must be valid UTF-8 (a protocol, a display) takes `Unpaired.Replace`.
+Unpaired :: enum u8 {
+	Replace, // U+FFFD, the bytes EF BF BD: the result is valid UTF-8
+	Keep,    // WTF-8: the three bytes of its value (0xD800 is ED A0 80), which encode back to the same unit
+}
+
+// A buffer on the stack of the caller for the units of a text and its NUL, with memory of an allocator for a text
+// that does not fit. Give the memory back with `scratch_release`.
+Scratch :: struct {
+	stack:     [SCRATCH_UNITS]u16,
+	heap:      []u16,
+	allocator: Allocator,
+}
+
+// Bit 7 and the high byte of each unit of a 64-bit word: zero for four ASCII units.
+@(private = "file")
+UNIT_NOT_ASCII_64 :: u64(0xFF80_FF80_FF80_FF80)
+
+// Reports whether unit is a high (leading) surrogate, 0xD800 to 0xDBFF.
+is_high_surrogate :: proc "contextless" (unit: u32) -> bool {
+	return unit >= HIGH_SURROGATE_FIRST && unit <= HIGH_SURROGATE_LAST
+}
+
+// Reports whether unit is a low (trailing) surrogate, 0xDC00 to 0xDFFF.
+is_low_surrogate :: proc "contextless" (unit: u32) -> bool {
+	return unit >= LOW_SURROGATE_FIRST && unit <= LOW_SURROGATE_LAST
+}
+
+// Returns the code point of the pair of a high and a low surrogate.
+join_pair :: proc "contextless" (high: u32, low: u32) -> u32 {
+	return 0x10000 + ((high - HIGH_SURROGATE_FIRST) << 10) + (low - LOW_SURROGATE_FIRST)
+}
+
+// Returns the units of code_point: two, a pair, past U+FFFF. A surrogate value gives its own unit, as its WTF-8
+// bytes do; a value past U+10FFFF gives U+FFFD.
+encode_rune :: proc "contextless" (code_point: u32) -> (units: [2]u16, count: int) {
+	if code_point < 0x10000 {
+		units[0] = u16(code_point)
+		return units, 1
+	}
+	if code_point > utf8.MAXIMUM_RUNE {
+		units[0] = u16(utf8.REPLACEMENT_RUNE)
+		return units, 1
+	}
+	offset := code_point - 0x10000
+	units[0] = u16(HIGH_SURROGATE_FIRST + (offset >> 10))
+	units[1] = u16(LOW_SURROGATE_FIRST + (offset & 0x3FF))
+	return units, 2
+}
+
+// Returns the units of the first code point of text and its width in bytes: the one rule of encode. A byte that is
+// not UTF-8 gives U+FFFD and a width of 1, as `utf8.decode_rune` consumes it; the three bytes of a surrogate in WTF-8
+// (ED A0..BF 80..BF) give that unit. An empty text gives no unit and a width of 0.
+encode_next :: proc "contextless" (text: string) -> (units: [2]u16, count: int, width: int) {
+	if len(text) == 0 do return units, 0, 0
+	first := text[0]
+	if first < 0x80 {
+		units[0] = u16(first)
+		return units, 1, 1
+	}
+	// The forms that are valid whatever their continuation bytes hold, with no call: C2..DF, and E1..EC, EE, EF.
+	if first >= 0xC2 && first <= 0xDF && len(text) >= 2 && (text[1] & 0xC0) == 0x80 {
+		units[0] = u16((u32(first & 0x1F) << 6) | u32(text[1] & 0x3F))
+		return units, 1, 2
+	}
+	if first >= 0xE1 && first != 0xED && first <= 0xEF && len(text) >= 3 && (text[1] & 0xC0) == 0x80 && (text[2] & 0xC0) == 0x80 {
+		units[0] = u16((u32(first & 0x0F) << 12) | (u32(text[1] & 0x3F) << 6) | u32(text[2] & 0x3F))
+		return units, 1, 3
+	}
+	// ED A0..BF: a surrogate in WTF-8. ED 80..9F is UTF-8, which utf8.decode_rune reads below.
+	if first == 0xED && len(text) >= 3 && text[1] >= 0xA0 && text[1] <= 0xBF && (text[2] & 0xC0) == 0x80 {
+		units[0] = u16(0xD000 | (u32(text[1] & 0x3F) << 6) | u32(text[2] & 0x3F))
+		return units, 1, 3
+	}
+	code_point, code_width := utf8.decode_rune_string(text)
+	units, count = encode_rune(code_point)
+	return units, count, code_width
+}
+
+// Returns the first code point of units and the units that it takes: the one rule of decode. A pair gives its code
+// point. An unpaired surrogate gives U+FFFD with `Unpaired.Replace` and its own value with `Unpaired.Keep`. Empty units
+// give U+FFFD and 0.
+decode_rune :: proc "contextless" (units: []u16, unpaired: Unpaired) -> (code_point: u32, consumed: int) {
+	if len(units) == 0 do return utf8.REPLACEMENT_RUNE, 0
+	first := u32(units[0])
+	if first < HIGH_SURROGATE_FIRST || first > LOW_SURROGATE_LAST do return first, 1
+	if first <= HIGH_SURROGATE_LAST && len(units) >= 2 && is_low_surrogate(u32(units[1])) {
+		return join_pair(first, u32(units[1])), 2
+	}
+	if unpaired == .Keep do return first, 1
+	return utf8.REPLACEMENT_RUNE, 1
+}
+
+// Returns the units of text, with no NUL.
+encode_count :: proc "contextless" (text: string) -> int {
+	bytes := transmute([]u8)text
+	count := 0
+	offset := 0
+	for offset < len(bytes) {
+		if bytes[offset] < 0x80 {
+			ascii := utf8.count_ascii_prefix_bytes(bytes[offset:])
+			count += ascii
+			offset += ascii
+			continue
+		}
+		_, unit_count, width := encode_next(text[offset:])
+		count += unit_count
+		offset += width
+	}
+	return count
+}
+
+// Encodes text into destination, with no NUL, and returns the units written. When destination is too small, it writes
+// nothing and returns false and the units that text needs.
+encode :: proc "contextless" (destination: []u16, text: string) -> (count: int, ok: bool) {
+	// A byte gives at most one unit, so a destination as long as the text needs no count.
+	if len(text) > len(destination) {
+		needed := encode_count(text)
+		if needed > len(destination) do return needed, false
+	}
+	return encode_into(raw_data(destination), text), true
+}
+
+// Encodes text and a NUL into destination, and returns the units written, the NUL included. When destination is too
+// small, it writes nothing and returns false and the units that it needs, the NUL included.
+encode_terminated :: proc "contextless" (destination: []u16, text: string) -> (count: int, ok: bool) {
+	if len(text) + 1 > len(destination) {
+		needed := encode_count(text) + 1
+		if needed > len(destination) do return needed, false
+	}
+	written := encode_into(raw_data(destination), text)
+	destination[written] = 0
+	return written + 1, true
+}
+
+// Returns the units of text and a NUL, the last unit, in memory of allocator. `raw_data` of the result is a
+// NUL-terminated pointer; `memory.free(units, allocator)` gives the memory back.
+encode_alloc :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) -> (units: []u16, error: memory.Allocator_Error) {
+	count := encode_count(text) + 1
+	allocated, allocate_error := memory.make_slice_non_zeroed(u16, count, allocator, location)
+	if allocate_error != .None do return nil, allocate_error
+	written := encode_into(raw_data(allocated), text)
+	allocated[written] = 0
+	return allocated, .None
+}
+
+// Returns the units of text and a NUL, the last unit, in the stack of scratch, or in memory of allocator for a text
+// that does not fit. `raw_data` of the result is the NUL-terminated pointer for a call of Windows. Call
+// `scratch_release` before scratch holds another text.
+scratch_encode :: proc(scratch: ^Scratch, text: string, allocator: Allocator = context.allocator, location := #caller_location) -> (units: []u16, error: memory.Allocator_Error) {
+	scratch.heap = nil
+	count, fits := encode_terminated(scratch.stack[:], text)
+	if fits do return scratch.stack[:count], .None
+	allocated, allocate_error := memory.make_slice_non_zeroed(u16, count, allocator, location)
+	if allocate_error != .None do return nil, allocate_error
+	written := encode_into(raw_data(allocated), text)
+	allocated[written] = 0
+	scratch.heap = allocated
+	scratch.allocator = allocator
+	return allocated, .None
+}
+
+// Gives back the memory that `scratch_encode` took from its allocator.
+scratch_release :: proc(scratch: ^Scratch, location := #caller_location) {
+	if len(scratch.heap) == 0 do return
+	memory.free(scratch.heap, scratch.allocator, location)
+	scratch.heap = nil
+}
+
+// Returns text and its NUL as a fixed array, whose length a `#run` computes from the text. Called in a `#run`, it gives
+// a constant, so the units cost nothing at run time (src/md/features/string_value_parameters.md).
+//
+// ```formula
+// #module example
+//
+// #import "std:text/utf16"
+//
+// KERNEL32 :: #run utf16.literal("kernel32.dll")
+// #assert(len(KERNEL32) == 13)
+//
+// main :: proc() -> int {
+// 	name := KERNEL32
+// 	assert(name[0] == 'k' && name[11] == 'l' && name[12] == 0)
+// 	return 0
+// }
+// ```
+literal :: proc($text: string) -> [#run encode_count(text) + 1]u16 {
+	// The array holds the units, then its last unit, zero, is the NUL.
+	result: [#run encode_count(text) + 1]u16
+	_ = encode_into(raw_data(result[:]), text)
+	return result
+}
+
+// Returns the bytes of the UTF-8 of units. An unpaired surrogate takes three bytes with `Unpaired.Replace` and with
+// `Unpaired.Keep`, so the count is the same for both.
+decode_count :: proc "contextless" (units: []u16) -> int {
+	length := len(units)
+	count := 0
+	index := 0
+	for index < length {
+		for index + 4 <= length {
+			if intrinsics.unaligned_load((^u64)(&units[index])) & UNIT_NOT_ASCII_64 != 0 do break
+			index += 4
+			count += 4
+		}
+		if index >= length do break
+		unit := u32(units[index])
+		if unit < 0x80 {
+			count += 1
+			index += 1
+		} else if unit < 0x800 {
+			count += 2
+			index += 1
+		} else if is_high_surrogate(unit) && index + 1 < length && is_low_surrogate(u32(units[index + 1])) {
+			count += 4
+			index += 2
+		} else {
+			count += 3
+			index += 1
+		}
+	}
+	return count
+}
+
+// Decodes units into destination as UTF-8 and returns the bytes written. When destination is too small, it writes
+// nothing and returns false and the bytes that units need.
+decode :: proc "contextless" (destination: []u8, units: []u16, unpaired: Unpaired) -> (count: int, ok: bool) {
+	// A unit gives at most three bytes, so a destination of three bytes for each unit needs no count.
+	if len(units) * 3 > len(destination) {
+		needed := decode_count(units)
+		if needed > len(destination) do return needed, false
+	}
+	return decode_into(raw_data(destination), units, unpaired), true
+}
+
+// Returns the UTF-8 of units in memory of allocator.
+decode_alloc :: proc(units: []u16, unpaired: Unpaired, allocator: Allocator = context.allocator, location := #caller_location) -> (text: string, error: memory.Allocator_Error) {
+	count := decode_count(units)
+	if count == 0 do return "", .None
+	bytes, allocate_error := memory.allocate_bytes_non_zeroed(count, 1, allocator, location)
+	if allocate_error != .None do return "", allocate_error
+	_ = decode_into(raw_data(bytes), units, unpaired)
+	return transmute(string)bytes, .None
+}
+
+// Returns the units of a NUL-terminated text before its NUL; 0 for nil.
+terminated_length :: proc "contextless" (units: [^]u16) -> int {
+	if units == nil do return 0
+	length := 0
+	for units[length] != 0 do length += 1
+	return length
+}
+
+// Returns the UTF-8 of the NUL-terminated units, without the NUL, in memory of allocator.
+decode_terminated :: proc(units: [^]u16, unpaired: Unpaired, allocator: Allocator = context.allocator, location := #caller_location) -> (text: string, error: memory.Allocator_Error) {
+	if units == nil do return "", .None
+	return decode_alloc(units[:terminated_length(units)], unpaired, allocator, location)
+}
+
+// Writes the units of text at destination, which holds at least one unit for each byte, and returns the units written.
+@(private = "file")
+encode_into :: proc "contextless" (destination: [^]u16, text: string) -> int {
+	bytes := transmute([]u8)text
+	length := len(bytes)
+	offset := 0
+	count := 0
+	for offset < length {
+		if bytes[offset] < 0x80 {
+			// ASCII: eight bytes become eight units in two words.
+			for offset + 8 <= length {
+				word := intrinsics.unaligned_load((^u64)(&bytes[offset]))
+				if word & utf8.ASCII_HIGH_BITS_64 != 0 do break
+				intrinsics.unaligned_store((^u64)(&destination[count]), ascii_widen(word & 0xFFFF_FFFF))
+				intrinsics.unaligned_store((^u64)(&destination[count + 4]), ascii_widen(word >> 32))
+				offset += 8
+				count += 8
+			}
+			for offset < length && bytes[offset] < 0x80 {
+				destination[count] = u16(bytes[offset])
+				offset += 1
+				count += 1
+			}
+			continue
+		}
+		units, unit_count, width := encode_next(text[offset:])
+		destination[count] = units[0]
+		if unit_count == 2 do destination[count + 1] = units[1]
+		offset += width
+		count += unit_count
+	}
+	return count
+}
+
+// Writes the UTF-8 of units at destination, which holds decode_count(units) bytes, and returns the bytes written.
+@(private = "file")
+decode_into :: proc "contextless" (destination: [^]u8, units: []u16, unpaired: Unpaired) -> int {
+	length := len(units)
+	index := 0
+	count := 0
+	for index < length {
+		// ASCII: eight units become eight bytes in one word.
+		for index + 8 <= length {
+			low := intrinsics.unaligned_load((^u64)(&units[index]))
+			high := intrinsics.unaligned_load((^u64)(&units[index + 4]))
+			if (low | high) & UNIT_NOT_ASCII_64 != 0 do break
+			intrinsics.unaligned_store((^u64)(&destination[count]), ascii_narrow(low) | (ascii_narrow(high) << 32))
+			index += 8
+			count += 8
+		}
+		if index >= length do break
+		code_point, consumed := decode_rune(units[index:], unpaired)
+		index += consumed
+		// The forms of UTF-8, and of WTF-8 for a surrogate value that `Keep` gives.
+		if code_point < 0x80 {
+			destination[count] = u8(code_point)
+			count += 1
+		} else if code_point < 0x800 {
+			destination[count] = u8(0xC0 | (code_point >> 6))
+			destination[count + 1] = u8(0x80 | (code_point & 0x3F))
+			count += 2
+		} else if code_point < 0x10000 {
+			destination[count] = u8(0xE0 | (code_point >> 12))
+			destination[count + 1] = u8(0x80 | ((code_point >> 6) & 0x3F))
+			destination[count + 2] = u8(0x80 | (code_point & 0x3F))
+			count += 3
+		} else {
+			destination[count] = u8(0xF0 | (code_point >> 18))
+			destination[count + 1] = u8(0x80 | ((code_point >> 12) & 0x3F))
+			destination[count + 2] = u8(0x80 | ((code_point >> 6) & 0x3F))
+			destination[count + 3] = u8(0x80 | (code_point & 0x3F))
+			count += 4
+		}
+	}
+	return count
+}
+
+// Spreads four ASCII bytes, the low 32 bits of bytes, into four units.
+@(private = "file")
+ascii_widen :: proc "contextless" (bytes: u64) -> u64 {
+	value := (bytes | (bytes << 16)) & 0x0000_FFFF_0000_FFFF
+	return (value | (value << 8)) & 0x00FF_00FF_00FF_00FF
+}
+
+// Packs four ASCII units into four bytes, the low 32 bits of the result.
+@(private = "file")
+ascii_narrow :: proc "contextless" (units: u64) -> u64 {
+	value := (units | (units >> 8)) & 0x0000_FFFF_0000_FFFF
+	return (value | (value >> 16)) & 0xFFFF_FFFF
+}

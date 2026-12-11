@@ -1,0 +1,287 @@
+#module http
+
+// Freestanding incremental WHATWG Server-Sent Events (text/event-stream) stream
+// parser (`Sse_Parser`, `Sse_Event`, `sse_parser_init`, `sse_parser_destroy`,
+// `sse_event_destroy`, `sse_parser_feed`, `sse_parser_next_event`). Zero OS
+// imports: all storage comes from a uniform `Allocator` defaulting to
+// `context.allocator`. Handles arbitrary 1-byte or multi-byte chunks, UTF-8 BOM
+// stripping, CR/LF/CRLF line endings, multi-line data joining, persistent last
+// event IDs, retry intervals, and comment lines. Works identically in `#run`,
+// Linux, Windows, UEFI, and Modus.
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+
+// Single dispatched Server-Sent Events (text/event-stream) message.
+// Release non-empty string fields with `sse_event_destroy` when backed by a
+// freeing allocator.
+Sse_Event :: struct {
+	event:              string, // event type ("message" when no event field was sent)
+	data:               string, // payload with multi-line data fields joined by newline
+	id:                 string, // last event identifier active when this event was dispatched
+	retry_milliseconds: int,    // reconnection interval in milliseconds from retry field, or -1 if unset
+}
+
+// Incremental WHATWG Server-Sent Events (text/event-stream) parser.
+// Initialize with `sse_parser_init`, feed incoming chunks with
+// `sse_parser_feed`, drain completed events with `sse_parser_next_event`,
+// and release internal buffers with `sse_parser_destroy`.
+Sse_Parser :: struct {
+	allocator:          Allocator,                    // allocator backing scratch buffers and queued event strings
+	line_buffer:        collections.Array(u8),
+	data_buffer:        collections.Array(u8),
+	event_buffer:       collections.Array(u8),
+	id_buffer:          collections.Array(u8),
+	events:             collections.Queue(Sse_Event), // FIFO queue of dispatched events
+	retry_milliseconds: int,                          // latest valid reconnection interval in milliseconds (-1 when unset)
+	event_retry:        int,                          // reconnection interval seen in the current pending event (-1 when unset)
+	has_data:           bool,                         // true once at least one data field appeared in the current event
+	pending_lf:         bool,                         // true after CR so an immediately following LF is skipped as CRLF
+	bom_state:          u8,                           // 0=start, 1=saw 0xEF, 2=saw 0xEF 0xBB, 3=done
+}
+
+// Initializes `parser` to allocate buffers and decoded event strings using `allocator`.
+sse_parser_init :: proc(parser: ^Sse_Parser, allocator: Allocator = context.allocator, location := #caller_location) {
+	if parser == nil do return
+	parser^ = {}
+	parser.allocator = allocator
+	parser.line_buffer = collections.array_make(u8, 0, allocator, location)
+	parser.data_buffer = collections.array_make(u8, 0, allocator, location)
+	parser.event_buffer = collections.array_make(u8, 0, allocator, location)
+	parser.id_buffer = collections.array_make(u8, 0, allocator, location)
+	parser.events = collections.queue_make(Sse_Event, 0, allocator, location)
+	parser.retry_milliseconds = -1
+	parser.event_retry = -1
+}
+
+// Releases all string storage owned by a dispatched `Sse_Event` using `allocator`
+// and resets `event` to empty.
+sse_event_destroy :: proc(event: ^Sse_Event, allocator: Allocator = context.allocator, location := #caller_location) {
+	if event == nil do return
+	if allocator.procedure != nil {
+		if len(event.event) > 0 do memory.free_string(event.event, allocator, location)
+		if len(event.data) > 0 do memory.free_string(event.data, allocator, location)
+		if len(event.id) > 0 do memory.free_string(event.id, allocator, location)
+	}
+	event^ = {}
+}
+
+// Releases all internal buffers and any unconsumed queued events owned by `parser`.
+// Safe to call more than once.
+sse_parser_destroy :: proc(parser: ^Sse_Parser, location := #caller_location) {
+	if parser == nil do return
+	for {
+		ev, ok := collections.pop(&parser.events)
+		if !ok do break
+		sse_event_destroy(&ev, parser.allocator, location)
+	}
+	collections.destroy(&parser.events, location)
+	collections.destroy(&parser.line_buffer, location)
+	collections.destroy(&parser.data_buffer, location)
+	collections.destroy(&parser.event_buffer, location)
+	collections.destroy(&parser.id_buffer, location)
+	parser^ = {}
+}
+
+@(private)
+sse_contains_nul :: proc "contextless" (text: string) -> bool {
+	bytes := transmute([]u8)text
+	for ch in bytes {
+		if ch == 0 do return true
+	}
+	return false
+}
+
+@(private)
+sse_dispatch_event :: proc(parser: ^Sse_Parser, location: Source_Place) -> Http_Error {
+	if !parser.has_data {
+		// Per WHATWG EventSource spec, a blank line with no data resets event type and dispatches nothing.
+		collections.clear(&parser.event_buffer)
+		parser.event_retry = -1
+		return .None
+	}
+
+	raw_data_bytes := collections.to_slice(&parser.data_buffer)
+	if len(raw_data_bytes) > 0 && raw_data_bytes[len(raw_data_bytes) - 1] == '\n' {
+		raw_data_bytes = raw_data_bytes[:len(raw_data_bytes) - 1]
+	}
+
+	data_text := ""
+	if len(raw_data_bytes) > 0 {
+		cloned, clone_err := strings.clone(transmute(string)raw_data_bytes, parser.allocator, location)
+		if clone_err != .None do return .Out_Of_Memory
+		data_text = cloned
+	}
+
+	// Clone even default "message" so every non-empty event field has uniform allocator ownership.
+	event_source := "message"
+	raw_event_bytes := collections.to_slice(&parser.event_buffer)
+	if len(raw_event_bytes) > 0 {
+		event_source = transmute(string)raw_event_bytes
+	}
+	event_text, event_err := strings.clone(event_source, parser.allocator, location)
+	if event_err != .None {
+		if len(data_text) > 0 do memory.free_string(data_text, parser.allocator, location)
+		return .Out_Of_Memory
+	}
+
+	id_text := ""
+	raw_id_bytes := collections.to_slice(&parser.id_buffer)
+	if len(raw_id_bytes) > 0 {
+		cloned, clone_err := strings.clone(transmute(string)raw_id_bytes, parser.allocator, location)
+		if clone_err != .None {
+			if len(data_text) > 0 do memory.free_string(data_text, parser.allocator, location)
+			if len(event_text) > 0 do memory.free_string(event_text, parser.allocator, location)
+			return .Out_Of_Memory
+		}
+		id_text = cloned
+	}
+
+	dispatched := Sse_Event{
+		event              = event_text,
+		data               = data_text,
+		id                 = id_text,
+		retry_milliseconds = parser.event_retry,
+	}
+	if collections.push(&parser.events, dispatched, location) != .None {
+		sse_event_destroy(&dispatched, parser.allocator, location)
+		return .Out_Of_Memory
+	}
+
+	collections.clear(&parser.data_buffer)
+	collections.clear(&parser.event_buffer)
+	parser.has_data = false
+	parser.event_retry = -1
+	return .None
+}
+
+@(private)
+sse_finish_line :: proc(parser: ^Sse_Parser, location: Source_Place) -> Http_Error {
+	line_bytes := collections.to_slice(&parser.line_buffer)
+	defer collections.clear(&parser.line_buffer)
+
+	if len(line_bytes) == 0 {
+		return sse_dispatch_event(parser, location)
+	}
+	// Comment lines start with ':' and are ignored completely.
+	if line_bytes[0] == ':' {
+		return .None
+	}
+
+	line_text := transmute(string)line_bytes
+	field_name := line_text
+	field_value := ""
+	colon := strings.index_byte(line_text, ':')
+	if colon >= 0 {
+		field_name = line_text[:colon]
+		field_value = line_text[colon + 1:]
+		// Strip at most one leading U+0020 space after ':' per WHATWG spec.
+		if len(field_value) > 0 && field_value[0] == ' ' {
+			field_value = field_value[1:]
+		}
+	}
+
+	if field_name == "event" {
+		collections.clear(&parser.event_buffer)
+		if collections.append_slice(&parser.event_buffer, transmute([]u8)field_value, location) != .None {
+			return .Out_Of_Memory
+		}
+	} else if field_name == "data" {
+		parser.has_data = true
+		if collections.append_slice(&parser.data_buffer, transmute([]u8)field_value, location) != .None {
+			return .Out_Of_Memory
+		}
+		if collections.append(&parser.data_buffer, u8('\n'), location) != .None {
+			return .Out_Of_Memory
+		}
+	} else if field_name == "id" {
+		// Per WHATWG spec, ignore id fields containing a NUL byte.
+		if !sse_contains_nul(field_value) {
+			collections.clear(&parser.id_buffer)
+			if collections.append_slice(&parser.id_buffer, transmute([]u8)field_value, location) != .None {
+				return .Out_Of_Memory
+			}
+		}
+	} else if field_name == "retry" {
+		milliseconds, retry_ok := parse_content_length_value(field_value)
+		if retry_ok {
+			parser.retry_milliseconds = milliseconds
+			parser.event_retry = milliseconds
+		}
+	}
+	return .None
+}
+
+@(private)
+sse_process_byte :: proc(parser: ^Sse_Parser, value: u8, location: Source_Place) -> Http_Error {
+	if parser.pending_lf {
+		parser.pending_lf = false
+		if value == '\n' {
+			return .None
+		}
+	}
+	if value == '\r' {
+		parser.pending_lf = true
+		return sse_finish_line(parser, location)
+	}
+	if value == '\n' {
+		return sse_finish_line(parser, location)
+	}
+	if collections.append(&parser.line_buffer, value, location) != .None {
+		return .Out_Of_Memory
+	}
+	return .None
+}
+
+// Feeds an arbitrary byte slice `chunk` into `parser`, parsing any completed
+// Server-Sent Events into the parser's FIFO queue. Drain emitted events by
+// calling `sse_parser_next_event` in a loop.
+@(require_results)
+sse_parser_feed :: proc(parser: ^Sse_Parser, chunk: []u8, location := #caller_location) -> Http_Error {
+	if parser == nil do return .Invalid_Argument
+	if parser.allocator.procedure == nil {
+		if context.allocator.procedure == nil do return .Invalid_Argument
+		parser.allocator = context.allocator
+		parser.line_buffer.allocator = parser.allocator
+		parser.data_buffer.allocator = parser.allocator
+		parser.event_buffer.allocator = parser.allocator
+		parser.id_buffer.allocator = parser.allocator
+		parser.events.allocator = parser.allocator
+	}
+	for value in chunk {
+		if parser.bom_state < 3 {
+			if parser.bom_state == 0 {
+				if value == 0xEF {
+					parser.bom_state = 1
+					continue
+				}
+				parser.bom_state = 3
+			} else if parser.bom_state == 1 {
+				if value == 0xBB {
+					parser.bom_state = 2
+					continue
+				}
+				parser.bom_state = 3
+				if err := sse_process_byte(parser, 0xEF, location); err != .None do return err
+			} else if parser.bom_state == 2 {
+				parser.bom_state = 3
+				if value == 0xBF {
+					continue
+				}
+				if err := sse_process_byte(parser, 0xEF, location); err != .None do return err
+				if err := sse_process_byte(parser, 0xBB, location); err != .None do return err
+			}
+		}
+		if err := sse_process_byte(parser, value, location); err != .None do return err
+	}
+	return .None
+}
+
+// Removes and returns the next completed `Sse_Event` from `parser` in FIFO
+// order, or returns `({}, false)` when no complete event is available yet.
+@(require_results)
+sse_parser_next_event :: proc(parser: ^Sse_Parser) -> (event: Sse_Event, ok: bool) {
+	if parser == nil do return {}, false
+	return collections.pop(&parser.events)
+}

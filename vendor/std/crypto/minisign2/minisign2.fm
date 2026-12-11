@@ -1,0 +1,513 @@
+#module minisign2
+
+// Freestanding Minisign 2 (`minisign 2.0.0`, `SIGALG = "SL"`, `CTX = "minisign"`)
+// public key and detached signature encoding, parsing, signing, and verification
+// backed by `std:crypto/slh_dsa`, `std:crypto/sha256`, and `std:encoding/base`.
+// Zero heap allocation and zero OS imports.
+
+#import "std:crypto"
+#import "std:crypto/sha256"
+#import "std:crypto/slh_dsa"
+#import "std:encoding/base"
+
+// Two-byte algorithm identifier for Minisign 2 SLH-DSA-SHA2-128s keys and signatures.
+ALG :: [2]u8{'S', 'L'}
+
+// FIPS 205 signing context string required by Minisign 2.
+CTX :: "minisign"
+
+// Key identifier size in bytes.
+KEY_ID_SIZE :: 8
+
+// Raw binary size in bytes of a Minisign 2 public key (`"SL" || key_id[8] || pk[32]`).
+PUBKEY_RAW_SIZE :: 42
+
+// Base64 character length of an encoded Minisign 2 public key line (`U0...`).
+PUBKEY_B64_SIZE :: 56
+
+// Raw binary size in bytes of a Minisign 2 signature (`"SL" || key_id[8] || sig[7856]`).
+SIG_RAW_SIZE :: 7866
+
+// Base64 character length of an encoded Minisign 2 signature line (`U0...`).
+SIG_B64_SIZE :: 10488
+
+// Maximum untrusted comment length in bytes accepted by `minisign 2.0.0`.
+MAX_UNTRUSTED_COMMENT_SIZE :: 1002
+
+// Maximum trusted comment length in bytes supported in freestanding verification and signing.
+MAX_TRUSTED_COMMENT_SIZE :: 8192
+
+@(private)
+COMMENT_PREFIX :: "untrusted comment: "
+
+@(private)
+TRUSTED_COMMENT_PREFIX :: "trusted comment: "
+
+// Closed error enumeration returned by Minisign 2 parsing, signing, and verification.
+Error :: enum u8 {
+	None,
+	Invalid_Format,
+	Unsupported_Algorithm,
+	Key_Id_Mismatch,
+	Verification_Failed,
+	Buffer_Too_Small,
+	Comment_Too_Long,
+}
+
+// Returns a concise human-readable description of a Minisign 2 error.
+error_text :: proc "contextless" (err: Error) -> string {
+	switch err {
+	case .None:                  return "ok"
+	case .Invalid_Format:        return "malformed Minisign 2 signature file"
+	case .Unsupported_Algorithm: return "unsupported signature algorithm (Minisign 2 SLH-DSA-SHA2-128s required)"
+	case .Key_Id_Mismatch:       return "signature key ID does not match public key"
+	case .Verification_Failed:   return "Minisign 2 signature verification failed"
+	case .Buffer_Too_Small:      return "signature buffer too small"
+	case .Comment_Too_Long:      return "signature comment exceeds maximum length"
+	}
+	return "Minisign 2 error"
+}
+
+// Decoded Minisign 2 public key.
+Pubkey :: struct {
+	key_id: [KEY_ID_SIZE]u8,
+	pk:     [slh_dsa.PUBLIC_KEY_SIZE]u8,
+}
+
+// Minisign 2 secret key bundle containing its key identifier, secret key, and public key.
+Seckey :: struct {
+	key_id: [KEY_ID_SIZE]u8,
+	sk:     [slh_dsa.SECRET_KEY_SIZE]u8,
+	pk:     [slh_dsa.PUBLIC_KEY_SIZE]u8,
+}
+
+// Parsed Minisign 2 `.minisig2` detached signature.
+// `trusted_comment` and `untrusted_comment` borrow slices of the caller's input text.
+Signature :: struct {
+	key_id:            [KEY_ID_SIZE]u8,
+	sig:               [slh_dsa.SIGNATURE_SIZE]u8,
+	trusted_comment:   string,
+	untrusted_comment: string,
+}
+
+@(private)
+starts_with :: proc "contextless" (text: string, prefix: string) -> bool {
+	if len(text) < len(prefix) do return false
+	a := transmute([]u8)text
+	b := transmute([]u8)prefix
+	for i in 0 ..< len(b) {
+		if a[i] != b[i] do return false
+	}
+	return true
+}
+
+@(private)
+has_line_break :: proc "contextless" (text: string) -> bool {
+	bytes := transmute([]u8)text
+	for i in 0 ..< len(bytes) {
+		if bytes[i] == '\r' || bytes[i] == '\n' do return true
+	}
+	return false
+}
+
+// Matches `minisign.c` `is_printable`: tab, printable ASCII, or valid non-control UTF-8.
+@(private)
+is_printable :: proc "contextless" (text: string) -> bool {
+	bytes := transmute([]u8)text
+	i := 0
+	for i < len(bytes) {
+		c := bytes[i]
+		i += 1
+		if c == '\t' {
+			continue
+		} else if c >= 0x20 && c <= 0x7E {
+			continue
+		} else if c < 0x20 || c == 0x7F {
+			return false
+		}
+
+		need := 0
+		if c >= 0xC2 && c <= 0xDF {
+			need = 1
+		} else if c >= 0xE0 && c <= 0xEF {
+			need = 2
+		} else if c >= 0xF0 && c <= 0xF4 {
+			need = 3
+		} else {
+			return false
+		}
+		if i + need > len(bytes) do return false
+		for j in 0 ..< need {
+			cc := bytes[i + j]
+			if (cc & 0xC0) != 0x80 do return false
+		}
+		b1 := bytes[i]
+		if (c == 0xE0 && b1 < 0xA0) ||
+			(c == 0xED && b1 > 0x9F) ||
+			(c == 0xF0 && b1 < 0x90) ||
+			(c == 0xF4 && b1 > 0x8F) {
+			return false
+		}
+		mask := u8(0x07)
+		if need == 1 {
+			mask = 0x1F
+		} else if need == 2 {
+			mask = 0x0F
+		}
+		cp := u32(c & mask)
+		for j in 0 ..< need {
+			cp = (cp << 6) | u32(bytes[i + j] & 0x3F)
+		}
+		if cp <= 0x1F || (cp >= 0x7F && cp <= 0x9F) {
+			return false
+		}
+		i += need
+	}
+	return true
+}
+
+@(private)
+next_line :: proc "contextless" (text: string, cursor: ^int) -> (line: string, ok: bool) {
+	if cursor^ >= len(text) do return "", false
+	bytes := transmute([]u8)text
+	start := cursor^
+	pos := start
+	for pos < len(bytes) && bytes[pos] != '\n' {
+		pos += 1
+	}
+	end := pos
+	if end > start && bytes[end - 1] == '\r' {
+		end -= 1
+	}
+	if pos < len(bytes) && bytes[pos] == '\n' {
+		pos += 1
+	}
+	cursor^ = pos
+	return transmute(string)bytes[start:end], true
+}
+
+@(private)
+trim_spaces :: proc "contextless" (text: string) -> string {
+	bytes := transmute([]u8)text
+	start := 0
+	end := len(bytes)
+	for start < end && (bytes[start] == ' ' || bytes[start] == '\t' || bytes[start] == '\r') {
+		start += 1
+	}
+	for end > start && (bytes[end - 1] == ' ' || bytes[end - 1] == '\t' || bytes[end - 1] == '\r') {
+		end -= 1
+	}
+	return transmute(string)bytes[start:end]
+}
+
+@(private)
+copy_into :: proc "contextless" (dst: []u8, offset: int, src: []u8) -> int {
+	for i in 0 ..< len(src) {
+		dst[offset + i] = src[i]
+	}
+	return offset + len(src)
+}
+
+// Deterministically generates a Minisign 2 key pair from an 8-byte key identifier and 48-byte SLH-DSA seed.
+keygen_from_seed :: proc "contextless" (
+	key_id: [KEY_ID_SIZE]u8,
+	seed:   [slh_dsa.SEED_SIZE]u8,
+) -> (pub: Pubkey, sec: Seckey) {
+	pk, sk := slh_dsa.seed_keypair(seed)
+	pub = Pubkey{
+		key_id = key_id,
+		pk     = pk,
+	}
+	sec = Seckey{
+		key_id = key_id,
+		sk     = sk,
+		pk     = pk,
+	}
+	return pub, sec
+}
+
+// Parses a Minisign 2 public key from either a raw 1-line base64 string (`U0...`)
+// or a 2-line `untrusted comment: ...\nU0...` file, ignoring `\r\n` and trailing whitespace.
+parse_pubkey :: proc "contextless" (text: string) -> (pub: Pubkey, err: Error) {
+	bytes := transmute([]u8)text
+	end := len(bytes)
+	for end > 0 && (bytes[end - 1] == ' ' || bytes[end - 1] == '\t' || bytes[end - 1] == '\r' || bytes[end - 1] == '\n') {
+		end -= 1
+	}
+	trimmed := transmute(string)bytes[:end]
+	if len(trimmed) == 0 do return {}, .Invalid_Format
+
+	b64_line: string
+	cursor := 0
+	line1, has_line1 := next_line(trimmed, &cursor)
+	if !has_line1 do return {}, .Invalid_Format
+	if cursor < len(trimmed) {
+		if !starts_with(line1, COMMENT_PREFIX) {
+			return {}, .Invalid_Format
+		}
+		line2, has_line2 := next_line(trimmed, &cursor)
+		if !has_line2 || cursor < len(trimmed) {
+			return {}, .Invalid_Format
+		}
+		b64_line = trim_spaces(line2)
+	} else {
+		b64_line = trim_spaces(line1)
+	}
+
+	raw: [PUBKEY_RAW_SIZE]u8
+	decoded, dec_err := base.base64_decode_into(raw[:], b64_line)
+	if dec_err != .None || len(decoded) != PUBKEY_RAW_SIZE {
+		return {}, .Invalid_Format
+	}
+	alg := ALG
+	if raw[0] != alg[0] || raw[1] != alg[1] {
+		return {}, .Unsupported_Algorithm
+	}
+
+	for i in 0 ..< KEY_ID_SIZE {
+		pub.key_id[i] = raw[2 + i]
+	}
+	for i in 0 ..< slh_dsa.PUBLIC_KEY_SIZE {
+		pub.pk[i] = raw[10 + i]
+	}
+	return pub, .None
+}
+
+// Encodes `pub` as a 56-character base64 Minisign 2 public key line (`U0...`) into `dst`.
+encode_pubkey_line :: proc "contextless" (pub: Pubkey, dst: []u8) -> (text: string, ok: bool) {
+	if len(dst) < PUBKEY_B64_SIZE {
+		return "", false
+	}
+	alg := ALG
+	raw: [PUBKEY_RAW_SIZE]u8
+	raw[0] = alg[0]
+	raw[1] = alg[1]
+	for i in 0 ..< KEY_ID_SIZE {
+		raw[2 + i] = pub.key_id[i]
+	}
+	for i in 0 ..< slh_dsa.PUBLIC_KEY_SIZE {
+		raw[10 + i] = pub.pk[i]
+	}
+	written, enc_err := base.base64_encode_into(dst, raw[:])
+	if enc_err != .None do return "", false
+	return transmute(string)written, true
+}
+
+// Formats a 2-line Minisign 2 `.pub` file (`untrusted comment: <comment>\n<b64>\n`) into `dst`.
+format_pubkey_file :: proc "contextless" (
+	pub:     Pubkey,
+	comment: string,
+	dst:     []u8,
+) -> (text: string, ok: bool) {
+	if has_line_break(comment) || len(comment) > MAX_UNTRUSTED_COMMENT_SIZE {
+		return "", false
+	}
+	prefix := COMMENT_PREFIX
+	needed := len(prefix) + len(comment) + 1 + PUBKEY_B64_SIZE + 1
+	if len(dst) < needed {
+		return "", false
+	}
+	pos := 0
+	pos = copy_into(dst, pos, transmute([]u8)string(prefix))
+	pos = copy_into(dst, pos, transmute([]u8)comment)
+	dst[pos] = '\n'
+	pos += 1
+	_, line_ok := encode_pubkey_line(pub, dst[pos:])
+	if !line_ok do return "", false
+	pos += PUBKEY_B64_SIZE
+	dst[pos] = '\n'
+	pos += 1
+	return transmute(string)dst[:pos], true
+}
+
+// Parses a 3-line Minisign 2 `.minisig2` file into `out_sig` without heap allocation.
+parse_signature :: proc "contextless" (
+	text:    string,
+	out_sig: ^Signature,
+) -> Error {
+	if out_sig == nil do return .Invalid_Format
+	out_sig^ = {}
+
+	cursor := 0
+	line1, ok1 := next_line(text, &cursor)
+	if !ok1 || !starts_with(line1, COMMENT_PREFIX) {
+		return .Invalid_Format
+	}
+	untrusted_bytes := transmute([]u8)line1
+	untrusted := transmute(string)untrusted_bytes[len(COMMENT_PREFIX):]
+
+	line2, ok2 := next_line(text, &cursor)
+	if !ok2 do return .Invalid_Format
+	b64_line := trim_spaces(line2)
+
+	raw: [SIG_RAW_SIZE]u8
+	decoded, dec_err := base.base64_decode_into(raw[:], b64_line)
+	if dec_err != .None || len(decoded) == 0 {
+		out_sig^ = {}
+		return .Invalid_Format
+	}
+	alg := ALG
+	// Legacy Ed25519 signatures encode 74 raw bytes with "Ed" or "ED".
+	if len(decoded) == 74 && raw[0] == 'E' && (raw[1] == 'd' || raw[1] == 'D') {
+		out_sig^ = {}
+		return .Unsupported_Algorithm
+	}
+	if len(decoded) != SIG_RAW_SIZE {
+		out_sig^ = {}
+		return .Invalid_Format
+	}
+	if raw[0] != alg[0] || raw[1] != alg[1] {
+		out_sig^ = {}
+		return .Unsupported_Algorithm
+	}
+
+	line3, ok3 := next_line(text, &cursor)
+	if !ok3 || !starts_with(line3, TRUSTED_COMMENT_PREFIX) {
+		out_sig^ = {}
+		return .Invalid_Format
+	}
+	trusted_bytes := transmute([]u8)line3
+	trusted := transmute(string)trusted_bytes[len(TRUSTED_COMMENT_PREFIX):]
+	if len(trusted) > MAX_TRUSTED_COMMENT_SIZE {
+		out_sig^ = {}
+		return .Comment_Too_Long
+	}
+	if !is_printable(trusted) {
+		out_sig^ = {}
+		return .Invalid_Format
+	}
+
+	// Reject any unexpected trailing non-empty line (such as a legacy 4th global-sig line).
+	for cursor < len(text) {
+		extra, ok_extra := next_line(text, &cursor)
+		if !ok_extra do break
+		if len(trim_spaces(extra)) > 0 {
+			out_sig^ = {}
+			return .Invalid_Format
+		}
+	}
+
+	for i in 0 ..< KEY_ID_SIZE {
+		out_sig.key_id[i] = raw[2 + i]
+	}
+	for i in 0 ..< slh_dsa.SIGNATURE_SIZE {
+		out_sig.sig[i] = raw[2 + KEY_ID_SIZE + i]
+	}
+	out_sig.untrusted_comment = untrusted
+	out_sig.trusted_comment = trusted
+	return .None
+}
+
+// Verifies a Minisign 2 `.minisig2` detached signature over `data` against `pub`.
+// On success, writes the authenticated trusted comment slice into `out_trusted_comment` if non-nil.
+verify_bytes :: proc "contextless" (
+	data:                []u8,
+	sig_text:            string,
+	pub:                 Pubkey,
+	out_trusted_comment: ^string = nil,
+) -> Error {
+	parsed: Signature
+	parse_err := parse_signature(sig_text, &parsed)
+	if parse_err != .None do return parse_err
+
+	if !crypto.constant_time_equal(parsed.key_id[:], pub.key_id[:]) {
+		return .Key_Id_Mismatch
+	}
+	if len(parsed.trusted_comment) > MAX_TRUSTED_COMMENT_SIZE {
+		return .Comment_Too_Long
+	}
+
+	payload: [sha256.DIGEST_SIZE + MAX_TRUSTED_COMMENT_SIZE]u8
+	digest := sha256.hash_bytes(data)
+	for i in 0 ..< sha256.DIGEST_SIZE {
+		payload[i] = digest[i]
+	}
+	tbytes := transmute([]u8)parsed.trusted_comment
+	for i in 0 ..< len(tbytes) {
+		payload[sha256.DIGEST_SIZE + i] = tbytes[i]
+	}
+	payload_len := sha256.DIGEST_SIZE + len(tbytes)
+
+	ctx := transmute([]u8)string(CTX)
+	if !slh_dsa.verify_detached_ctx(parsed.sig[:], payload[:payload_len], ctx, pub.pk) {
+		return .Verification_Failed
+	}
+	if out_trusted_comment != nil {
+		out_trusted_comment^ = parsed.trusted_comment
+	}
+	return .None
+}
+
+// Signs `data` with Minisign 2 and writes a complete 3-line `.minisig2` file into `dst`.
+sign_bytes :: proc "contextless" (
+	data:              []u8,
+	sec:               Seckey,
+	rnd:               [slh_dsa.RANDOMIZER_SIZE]u8,
+	untrusted_comment: string,
+	trusted_comment:   string,
+	dst:               []u8,
+) -> (sig_text: string, err: Error) {
+	if len(untrusted_comment) > MAX_UNTRUSTED_COMMENT_SIZE ||
+		len(trusted_comment) > MAX_TRUSTED_COMMENT_SIZE {
+		return "", .Comment_Too_Long
+	}
+	if has_line_break(untrusted_comment) ||
+		has_line_break(trusted_comment) ||
+		!is_printable(trusted_comment) {
+		return "", .Invalid_Format
+	}
+
+	prefix1 := COMMENT_PREFIX
+	prefix3 := TRUSTED_COMMENT_PREFIX
+	total_len := len(prefix1) + len(untrusted_comment) + 1 + SIG_B64_SIZE + 1 + len(prefix3) + len(trusted_comment) + 1
+	if len(dst) < total_len {
+		return "", .Buffer_Too_Small
+	}
+
+	payload: [sha256.DIGEST_SIZE + MAX_TRUSTED_COMMENT_SIZE]u8
+	digest := sha256.hash_bytes(data)
+	for i in 0 ..< sha256.DIGEST_SIZE {
+		payload[i] = digest[i]
+	}
+	tbytes := transmute([]u8)trusted_comment
+	for i in 0 ..< len(tbytes) {
+		payload[sha256.DIGEST_SIZE + i] = tbytes[i]
+	}
+	payload_len := sha256.DIGEST_SIZE + len(tbytes)
+
+	sig_buf: [slh_dsa.SIGNATURE_SIZE]u8
+	ctx := transmute([]u8)string(CTX)
+	if !slh_dsa.sign_detached_ctx(&sig_buf, payload[:payload_len], ctx, sec.sk, rnd) {
+		return "", .Verification_Failed
+	}
+
+	alg := ALG
+	raw: [SIG_RAW_SIZE]u8
+	raw[0] = alg[0]
+	raw[1] = alg[1]
+	for i in 0 ..< KEY_ID_SIZE {
+		raw[2 + i] = sec.key_id[i]
+	}
+	for i in 0 ..< slh_dsa.SIGNATURE_SIZE {
+		raw[2 + KEY_ID_SIZE + i] = sig_buf[i]
+	}
+
+	pos := 0
+	pos = copy_into(dst, pos, transmute([]u8)string(prefix1))
+	pos = copy_into(dst, pos, transmute([]u8)untrusted_comment)
+	dst[pos] = '\n'
+	pos += 1
+
+	b64_written, enc_err := base.base64_encode_into(dst[pos:], raw[:])
+	if enc_err != .None do return "", .Buffer_Too_Small
+	pos += len(b64_written)
+	dst[pos] = '\n'
+	pos += 1
+
+	pos = copy_into(dst, pos, transmute([]u8)string(prefix3))
+	pos = copy_into(dst, pos, transmute([]u8)trusted_comment)
+	dst[pos] = '\n'
+	pos += 1
+
+	return transmute(string)dst[:pos], .None
+}

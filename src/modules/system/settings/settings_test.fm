@@ -6,7 +6,7 @@
 #import "modus:contract/chosen_values"
 #import "modus:contract/isolated"
 #import "modus:contract/module"
-#import "modus:contract/module_file_writer"
+module_file_writer :: #import "std:binary/modus"
 #import "modus:contract/network_mgmt"
 #import "modus:contract/scale_factor"
 #import "modus:contract/settings"
@@ -371,12 +371,12 @@ synthetic_settings_module :: proc(t: ^testing.T) -> []u8 {
 	enums := [1]module_file_writer.Enum_Description{
 		{name = "Toggle", size = 8, members = enum_members[:]},
 	}
-	set_types := [5]module.Type{.Integer, .Enum, .Integer, .Integer, .Text}
+	set_types := [5]module_file_writer.Type{.Integer, .Enum, .Integer, .Integer, .Text}
 	set_names := [5]string{"screen", "mode", "delay_ms", "profile", "home"}
 	enum_detail, enum_ok := module.enum_detail_make(1, 0)
 	testing.expect(t, enum_ok)
 	set_details := [5]u32{0, enum_detail, 0, 0, 0}
-	set_needs := [5]module.Parameter_Need{.Required, .Optional, .Optional, .Optional, .Optional}
+	set_needs := [5]module_file_writer.Parameter_Need{.Required, .Optional, .Optional, .Optional, .Optional}
 	exports := [4]module_file_writer.Export_Part{
 		{
 			name              = "set",
@@ -390,7 +390,7 @@ synthetic_settings_module :: proc(t: ^testing.T) -> []u8 {
 		{name = "profiles", result = .Table, result_detail = 1},
 		{name = "settings_state", result = .Table, result_detail = 2},
 	}
-	param_settings := [4]module.Parameter_Setting{
+	param_settings := [4]module_file_writer.Parameter_Setting{
 		{export_index = 1, parameter = 0, instances_export = 2},
 		{export_index = 1, parameter = 2, has_range = module.PARAMETER_RANGE_GIVEN, least = 250, most = 5000},
 		{export_index = 1, parameter = 3, choices_export = 3},

@@ -1,0 +1,221 @@
+#module sync
+
+#import "std:sys/windows"
+#import "std:temporal"
+
+// ============================================================================
+// OS-Aware Mutex, Cond, Sema, and Futex (Windows SRW_Lock & Condition_Variable)
+// ============================================================================
+
+// Blocking mutual exclusion lock backed by Windows `windows.SRW_Lock`.
+// The zero value is unlocked and ready for immediate use.
+Mutex :: struct {
+	lock: windows.SRW_Lock,
+}
+
+// Acquires mutex exclusively, blocking in the Windows kernel when contended.
+mutex_lock :: proc "contextless" (mutex: ^Mutex) {
+	if mutex == nil do return
+	windows.AcquireSRWLockExclusive(&mutex.lock)
+}
+
+// Attempts to acquire mutex once without blocking, returning true on success.
+mutex_try_lock :: proc "contextless" (mutex: ^Mutex) -> bool {
+	if mutex == nil do return false
+	return bool(windows.TryAcquireSRWLockExclusive(&mutex.lock))
+}
+
+// Releases mutex.
+mutex_unlock :: proc "contextless" (mutex: ^Mutex) {
+	if mutex == nil do return
+	windows.ReleaseSRWLockExclusive(&mutex.lock)
+}
+
+// Blocking condition variable backed by Windows `windows.Condition_Variable`.
+// The zero value is ready for immediate use.
+Cond :: struct {
+	condition: windows.Condition_Variable,
+}
+
+// Atomically releases mutex, waits for a signal or broadcast on cond, and re-acquires mutex.
+// Callers must re-check their wait predicate in a loop to handle spurious wakeups.
+cond_wait :: proc "contextless" (cond: ^Cond, mutex: ^Mutex) {
+	if cond == nil || mutex == nil do return
+	_ = windows.SleepConditionVariableSRW(&cond.condition, &mutex.lock, windows.INFINITE, 0)
+}
+
+// Atomically releases mutex, waits up to duration for a signal or broadcast on cond,
+// and re-acquires mutex. Returns false on timeout, or true if woken or signalled.
+cond_wait_with_timeout :: proc "contextless" (cond: ^Cond, mutex: ^Mutex, duration: temporal.Duration) -> bool {
+	if cond == nil || mutex == nil do return false
+	milliseconds: u32 = 0
+	if duration > 0 {
+		nanoseconds := i64(duration)
+		ms := (nanoseconds + 999_999) / 1_000_000
+		if ms >= i64(windows.INFINITE) {
+			milliseconds = windows.INFINITE - 1
+		} else {
+			milliseconds = u32(ms)
+		}
+	}
+	return bool(windows.SleepConditionVariableSRW(&cond.condition, &mutex.lock, milliseconds, 0))
+}
+
+// Wakes one thread waiting on cond.
+cond_signal :: proc "contextless" (cond: ^Cond) {
+	if cond == nil do return
+	windows.WakeConditionVariable(&cond.condition)
+}
+
+// Wakes all threads currently waiting on cond.
+cond_broadcast :: proc "contextless" (cond: ^Cond) {
+	if cond == nil do return
+	windows.WakeAllConditionVariable(&cond.condition)
+}
+
+// Counting semaphore backed by Windows `Mutex` and `Cond`.
+// The zero value has count 0 and is ready for immediate use.
+Sema :: struct {
+	mutex: Mutex,
+	cond:  Cond,
+	count: int,
+}
+
+// Decrements sema, blocking while its count is zero.
+sema_wait :: proc "contextless" (sema: ^Sema) {
+	if sema == nil do return
+	mutex_lock(&sema.mutex)
+	for sema.count <= 0 {
+		cond_wait(&sema.cond, &sema.mutex)
+	}
+	sema.count -= 1
+	mutex_unlock(&sema.mutex)
+}
+
+// Decrements sema within duration. Returns true if acquired, or false if duration elapsed without a post.
+sema_wait_with_timeout :: proc(sema: ^Sema, duration: temporal.Duration) -> bool {
+	if sema == nil do return false
+	mutex_lock(&sema.mutex)
+	defer mutex_unlock(&sema.mutex)
+	if sema.count > 0 {
+		sema.count -= 1
+		return true
+	}
+	if duration <= 0 do return false
+	start := temporal.monotonic_now()
+	for sema.count <= 0 {
+		elapsed := temporal.monotonic_since(start)
+		if elapsed >= duration do return false
+		_ = cond_wait_with_timeout(&sema.cond, &sema.mutex, duration - elapsed)
+	}
+	sema.count -= 1
+	return true
+}
+
+// Increments sema by count (default 1) and wakes waiting threads.
+sema_post :: proc "contextless" (sema: ^Sema, count: int = 1) {
+	if sema == nil || count <= 0 do return
+	mutex_lock(&sema.mutex)
+	sema.count += count
+	if count == 1 {
+		cond_signal(&sema.cond)
+	} else {
+		cond_broadcast(&sema.cond)
+	}
+	mutex_unlock(&sema.mutex)
+}
+
+@(private)
+WINDOWS_FUTEX_BUCKET_COUNT :: 64
+
+@(private)
+Windows_Futex_Bucket :: struct {
+	lock:      windows.SRW_Lock,
+	condition: windows.Condition_Variable,
+}
+
+@(private)
+windows_futex_buckets: [WINDOWS_FUTEX_BUCKET_COUNT]Windows_Futex_Bucket
+
+@(private)
+windows_futex_bucket :: proc "contextless" (futex: ^Futex) -> ^Windows_Futex_Bucket {
+	address := uintptr(rawptr(futex))
+	hash := (address >> 2) ~ (address >> 8)
+	return &windows_futex_buckets[hash & (WINDOWS_FUTEX_BUCKET_COUNT - 1)]
+}
+
+// Blocks in the Windows kernel while futex equals expected using a striped condition variable bucket.
+// Callers must re-check their wait condition in a loop to handle spurious wakeups.
+futex_wait :: proc "contextless" (futex: ^Futex, expected: u32) {
+	if futex == nil do return
+	if futex.load(.Acquire) != expected do return
+	bucket := windows_futex_bucket(futex)
+	windows.AcquireSRWLockExclusive(&bucket.lock)
+	if futex.load(.Acquire) == expected {
+		_ = windows.SleepConditionVariableSRW(&bucket.condition, &bucket.lock, windows.INFINITE, 0)
+	}
+	windows.ReleaseSRWLockExclusive(&bucket.lock)
+}
+
+// Blocks in the Windows kernel while futex equals expected for up to duration.
+// Returns false on timeout, or true if woken or if futex already differed from expected.
+futex_wait_with_timeout :: proc "contextless" (futex: ^Futex, expected: u32, duration: temporal.Duration) -> bool {
+	if futex == nil do return false
+	if futex.load(.Acquire) != expected do return true
+	if duration <= 0 do return false
+	frequency: windows.LARGE_INTEGER = 0
+	start_counter: windows.LARGE_INTEGER = 0
+	has_clock := bool(windows.QueryPerformanceFrequency(&frequency)) && i64(frequency) > 0 && bool(windows.QueryPerformanceCounter(&start_counter))
+	freq := i64(frequency)
+	start_val := i64(start_counter)
+	total_nanoseconds := i64(duration)
+	bucket := windows_futex_bucket(futex)
+	windows.AcquireSRWLockExclusive(&bucket.lock)
+	defer windows.ReleaseSRWLockExclusive(&bucket.lock)
+	for futex.load(.Acquire) == expected {
+		remaining_nanoseconds := total_nanoseconds
+		if has_clock {
+			now_counter: windows.LARGE_INTEGER = 0
+			if bool(windows.QueryPerformanceCounter(&now_counter)) {
+				elapsed_ticks := i64(now_counter) - start_val
+				elapsed_ns := (elapsed_ticks / freq) * temporal.NANOSECONDS_PER_SECOND + ((elapsed_ticks % freq) * temporal.NANOSECONDS_PER_SECOND) / freq
+				if elapsed_ns >= total_nanoseconds do return false
+				remaining_nanoseconds = total_nanoseconds - elapsed_ns
+			}
+		}
+		ms := (remaining_nanoseconds + 999_999) / 1_000_000
+		milliseconds: u32 = 1
+		if ms >= i64(windows.INFINITE) {
+			milliseconds = windows.INFINITE - 1
+		} else if ms > 0 {
+			milliseconds = u32(ms)
+		}
+		woke := bool(windows.SleepConditionVariableSRW(&bucket.condition, &bucket.lock, milliseconds, 0))
+		if !woke {
+			return futex.load(.Acquire) != expected
+		}
+		if !has_clock do break
+	}
+	return futex.load(.Acquire) != expected
+}
+
+// Wakes threads waiting on futex.
+futex_signal :: proc "contextless" (futex: ^Futex) {
+	if futex == nil do return
+	bucket := windows_futex_bucket(futex)
+	// Synchronize with waiters checking futex under bucket.lock before sleeping.
+	windows.AcquireSRWLockExclusive(&bucket.lock)
+	windows.ReleaseSRWLockExclusive(&bucket.lock)
+	// Wake all waiters in the hash bucket so address collisions cannot swallow a wakeup.
+	windows.WakeAllConditionVariable(&bucket.condition)
+}
+
+// Wakes all threads currently waiting on futex.
+futex_broadcast :: proc "contextless" (futex: ^Futex) {
+	futex_signal(futex)
+}
+
+// Returns the Windows thread identifier of the calling thread.
+current_thread_id :: proc "contextless" () -> int {
+	return int(windows.thread_identifier())
+}

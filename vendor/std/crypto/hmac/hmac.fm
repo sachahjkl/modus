@@ -1,0 +1,198 @@
+#module hmac
+
+// Freestanding RFC 2104 / RFC 4231 HMAC-SHA256 message authentication code
+// with zero heap allocation, zero OS imports, and `#secure` secret zeroing.
+//
+// ```formula
+// #module example
+//
+// #import "std:crypto/hmac"
+//
+// main :: proc() -> int {
+// 	key := transmute([]u8)string("Jefe")
+// 	msg := transmute([]u8)string("what do ya want for nothing?")
+// 	tag := hmac.mac(key, msg)
+// 	assert(hmac.verify(key, msg, tag))
+// 	return 0
+// }
+// ```
+
+#import "std:crypto"
+#import "std:crypto/sha256"
+#import "std:crypto/sha512"
+
+// Output MAC size in bytes for HMAC-SHA256.
+DIGEST_SIZE :: sha256.DIGEST_SIZE
+
+// 256-bit (32-byte) HMAC-SHA256 authentication code.
+Digest :: sha256.Digest
+
+// Streaming HMAC-SHA256 state.
+State :: struct {
+	inner: sha256.State,
+	outer: sha256.State,
+}
+
+// Initializes a streaming `State` with key and wipes key padding buffers with `#secure`.
+init :: proc "contextless" (key: []u8) -> State {
+	key_block: [sha256.BLOCK_SIZE]u8
+	inner_pad: [sha256.BLOCK_SIZE]u8
+	outer_pad: [sha256.BLOCK_SIZE]u8
+	defer {
+		#secure key_block = {}
+		#secure inner_pad = {}
+		#secure outer_pad = {}
+	}
+
+	if len(key) > sha256.BLOCK_SIZE {
+		hashed_key := sha256.hash(key)
+		defer {
+			#secure hashed_key = {}
+		}
+		for index in 0 ..< sha256.DIGEST_SIZE {
+			key_block[index] = hashed_key[index]
+		}
+	} else {
+		for index in 0 ..< len(key) {
+			key_block[index] = key[index]
+		}
+	}
+
+	for index in 0 ..< sha256.BLOCK_SIZE {
+		inner_pad[index] = key_block[index] ~ 0x36
+		outer_pad[index] = key_block[index] ~ 0x5C
+	}
+
+	result := State{
+		inner = sha256.init(),
+		outer = sha256.init(),
+	}
+	sha256.update(&result.inner, inner_pad[:])
+	sha256.update(&result.outer, outer_pad[:])
+	return result
+}
+
+// Feeds message bytes into a streaming `State`.
+update :: proc "contextless" (state: ^State, data: []u8) {
+	if state == nil do return
+	sha256.update(&state.inner, data)
+}
+
+// Finalizes a streaming `State`, returns its 32-byte MAC, and wipes state with `#secure`.
+final :: proc "contextless" (state: ^State) -> Digest {
+	if state == nil do return Digest{}
+	defer {
+		#secure state^ = {}
+	}
+	inner_digest := sha256.final(&state.inner)
+	defer {
+		#secure inner_digest = {}
+	}
+	sha256.update(&state.outer, inner_digest[:])
+	return sha256.final(&state.outer)
+}
+
+// Computes the RFC 2104 / RFC 4231 HMAC-SHA256 authentication code of message under key.
+mac :: proc "contextless" (key: []u8, message: []u8) -> Digest {
+	state := init(key)
+	update(&state, message)
+	return final(&state)
+}
+
+// Verifies expected_mac for message under key in constant time.
+@(require_results)
+verify :: proc "contextless" (key: []u8, message: []u8, expected_mac: Digest) -> bool {
+	computed := mac(key, message)
+	defer {
+		#secure computed = {}
+	}
+	return crypto.constant_time_equal(computed[:], expected_mac[:])
+}
+
+// Output MAC size in bytes for HMAC-SHA384.
+DIGEST_384_SIZE :: sha512.DIGEST_384_SIZE
+
+// 384-bit (48-byte) HMAC-SHA384 authentication code.
+Digest_384 :: sha512.Digest_384
+
+// Streaming HMAC-SHA384 state.
+State_384 :: struct {
+	inner: sha512.State,
+	outer: sha512.State,
+}
+
+// Initializes a streaming HMAC-SHA384 `State_384` with key and wipes key padding buffers with `#secure`.
+init_384 :: proc "contextless" (key: []u8) -> State_384 {
+	key_block: [sha512.BLOCK_SIZE]u8
+	inner_pad: [sha512.BLOCK_SIZE]u8
+	outer_pad: [sha512.BLOCK_SIZE]u8
+	defer {
+		#secure key_block = {}
+		#secure inner_pad = {}
+		#secure outer_pad = {}
+	}
+
+	if len(key) > sha512.BLOCK_SIZE {
+		hashed_key := sha512.hash_384_bytes(key)
+		defer {
+			#secure hashed_key = {}
+		}
+		for index in 0 ..< sha512.DIGEST_384_SIZE {
+			key_block[index] = hashed_key[index]
+		}
+	} else {
+		for index in 0 ..< len(key) {
+			key_block[index] = key[index]
+		}
+	}
+
+	for index in 0 ..< sha512.BLOCK_SIZE {
+		inner_pad[index] = key_block[index] ~ 0x36
+		outer_pad[index] = key_block[index] ~ 0x5C
+	}
+
+	result := State_384{
+		inner = sha512.init_384(),
+		outer = sha512.init_384(),
+	}
+	sha512.update(&result.inner, inner_pad[:])
+	sha512.update(&result.outer, outer_pad[:])
+	return result
+}
+
+// Feeds message bytes into a streaming HMAC-SHA384 `State_384`.
+update_384 :: proc "contextless" (state: ^State_384, data: []u8) {
+	if state == nil do return
+	sha512.update(&state.inner, data)
+}
+
+// Finalizes a streaming HMAC-SHA384 `State_384`, returns its 48-byte MAC, and wipes state with `#secure`.
+final_384 :: proc "contextless" (state: ^State_384) -> Digest_384 {
+	if state == nil do return Digest_384{}
+	defer {
+		#secure state^ = {}
+	}
+	inner_digest := sha512.final_384(&state.inner)
+	defer {
+		#secure inner_digest = {}
+	}
+	sha512.update(&state.outer, inner_digest[:])
+	return sha512.final_384(&state.outer)
+}
+
+// Computes the RFC 2104 / RFC 4231 HMAC-SHA384 authentication code of message under key.
+mac_384 :: proc "contextless" (key: []u8, message: []u8) -> Digest_384 {
+	state := init_384(key)
+	update_384(&state, message)
+	return final_384(&state)
+}
+
+// Verifies expected_mac for message under key using HMAC-SHA384 in constant time.
+@(require_results)
+verify_384 :: proc "contextless" (key: []u8, message: []u8, expected_mac: Digest_384) -> bool {
+	computed := mac_384(key, message)
+	defer {
+		#secure computed = {}
+	}
+	return crypto.constant_time_equal(computed[:], expected_mac[:])
+}

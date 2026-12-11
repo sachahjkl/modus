@@ -1,0 +1,357 @@
+#module style
+
+// Styled terminal text with no system call: colors named in 24 bits and
+// lowered to what the output shows, text attributes, padding, margins,
+// borders, a width, an alignment, a maximum width with wrapping or cutting,
+// the join of blocks, and the display width of a string. The `std:term`
+// module detects the `Capabilities` of a stream; tests and `#run` give them.
+//
+// ```formula
+// #module example
+//
+// #import "std:strings"
+// #import "std:term/style"
+//
+// main :: proc() -> int {
+// 	buffer: [256]u8
+// 	builder := strings.builder_from_bytes(buffer[:])
+// 	boxed := style.Style{border = .Rounded, padding = {0, 1, 0, 1}}
+// 	assert(style.render(boxed, "hi", {}, strings.builder_to_writer(&builder)) == .None)
+// 	assert(strings.to_string(&builder) == "╭────╮\n│ hi │\n╰────╯")
+// 	assert(style.display_width("日本") == 4)
+// 	return 0
+// }
+// ```
+
+#import "std:io"
+#import "std:strings"
+
+// The colors that a stream shows. `.None` writes no color sequence.
+Color_Level :: enum u8 {
+	None       = 0,
+	Ansi_16    = 1, // the 16 colors of the terminal palette
+	Ansi_256   = 2, // the 6x6x6 cube and the grey ramp of the 256-color palette
+	True_Color = 3, // 24 bits
+}
+
+// The brightness of the background of the terminal: it chooses one color of an adaptive pair.
+Background :: enum u8 {
+	Dark  = 0,
+	Light = 1,
+}
+
+// What an output stream can show. The zero value is a pipe: no color, no
+// escape sequence, no width limit.
+Capabilities :: struct {
+	terminal:   bool,        // a terminal that reads VT sequences: cursor moves and attributes work
+	colors:     Color_Level, // the colors that the stream shows
+	width:      int,         // the count of columns; 0 when unknown, which sets no limit
+	background: Background,  // chooses the color of an adaptive pair
+}
+
+// A color named in 24 bits (0xRRGGBB), with one value for a dark and one for
+// a light background. The zero value is the default color of the terminal.
+Color :: struct {
+	dark:    u32, // the color on a dark background, or on any background for `rgb`
+	light:   u32, // the color on a light background
+	defined: bool,
+}
+
+// Returns the color 0xRRGGBB on any background.
+rgb :: proc "contextless" (value: u32) -> Color {
+	return Color{dark = value & 0xFFFFFF, light = value & 0xFFFFFF, defined = true}
+}
+
+// Returns a color with one value for a light and one for a dark background.
+adaptive :: proc "contextless" (light: u32, dark: u32) -> Color {
+	return Color{dark = dark & 0xFFFFFF, light = light & 0xFFFFFF, defined = true}
+}
+
+// A text attribute that the terminal draws.
+Attribute :: enum u8 {
+	Bold,
+	Dim,
+	Italic,
+	Underline,
+	Strike,
+}
+
+// A set of text attributes.
+Attributes :: bit_set[Attribute; u8]
+
+// The kind of line that a border draws. `.Hidden` draws spaces, so the block keeps its size.
+Border_Kind :: enum u8 {
+	None    = 0,
+	Rounded = 1,
+	Normal  = 2,
+	Thick   = 3,
+	Double  = 4,
+	Hidden  = 5,
+}
+
+// One side of a block.
+Side :: enum u8 {
+	Top,
+	Right,
+	Bottom,
+	Left,
+}
+
+// A set of sides. A style with a border and no side draws all four.
+Sides :: bit_set[Side; u8]
+
+// Space on each side of a block, in lines (top, bottom) and columns (right, left), in the order of CSS.
+Edges :: struct {
+	top:    int,
+	right:  int,
+	bottom: int,
+	left:   int,
+}
+
+// The place of each line inside the width of its block.
+Alignment :: enum u8 {
+	Left   = 0,
+	Center = 1,
+	Right  = 2,
+}
+
+// The place of a shorter block inside the height of a horizontal join.
+Vertical_Alignment :: enum u8 {
+	Top    = 0,
+	Middle = 1,
+	Bottom = 2,
+}
+
+// What a line wider than its block does.
+Overflow :: enum u8 {
+	Wrap = 0, // breaks at a space, or inside a word longer than the width
+	Cut  = 1, // keeps the start and ends with `…`
+}
+
+// The look of a span or a block. The zero value is plain text. A record
+// literal names only the fields that it changes:
+// `Style{foreground = rgb(0x7AA2F7), attributes = {.Bold}, padding = {0, 1, 0, 1}}`.
+Style :: struct {
+	foreground:    Color,
+	background:    Color,      // fills the padding too
+	attributes:    Attributes,
+	padding:       Edges,      // inside the border, with the background
+	margin:        Edges,      // outside the border, with no color
+	border:        Border_Kind,
+	border_sides:  Sides,      // the sides that the border draws; empty for all four
+	border_color:  Color,
+	width:         int,        // the width of the text area; 0 for the widest line
+	maximum_width: int,        // the most columns of the whole block, margins included; 0 for no limit
+	alignment:     Alignment,
+	overflow:      Overflow,
+}
+
+// The columns that one tab advances to: the next multiple of this count from the start of its line.
+TAB_WIDTH :: 8
+
+// The text that ends a cut line.
+ELLIPSIS :: "…"
+
+// The sequence that turns off each attribute and color.
+RESET :: "\x1b[0m"
+
+// ============================================================================
+// Output with one error check
+// ============================================================================
+
+// A writer and the first error of its writes, so a renderer checks once at its end.
+Output :: struct {
+	writer: io.Writer,
+	error:  io.Error,
+}
+
+@(private = "file")
+SPACES :: "                                                                "
+
+// Writes text unless an earlier write failed.
+output_write :: proc(output: ^Output, text: string) {
+	if output.error != .None || len(text) == 0 do return
+	_, output.error = io.write_string(output.writer, text)
+}
+
+// Writes count spaces.
+output_spaces :: proc(output: ^Output, count: int) {
+	remaining := count
+	for remaining > 0 && output.error == .None {
+		chunk := remaining
+		if chunk > len(SPACES) do chunk = len(SPACES)
+		output_write(output, SPACES[:chunk])
+		remaining -= chunk
+	}
+}
+
+// Writes text count times.
+output_repeat :: proc(output: ^Output, text: string, count: int) {
+	for _ in 0 ..< count {
+		if output.error != .None do return
+		output_write(output, text)
+	}
+}
+
+// ============================================================================
+// Escape sequences
+// ============================================================================
+
+// Reports whether capabilities allow escape sequences: a terminal, or colors that a caller forced into a pipe.
+sequences_allowed :: proc "contextless" (capabilities: Capabilities) -> bool {
+	return capabilities.terminal || capabilities.colors != .None
+}
+
+// The SGR sequence of a style, held in place so that a renderer needs no allocation.
+Sequence :: struct {
+	bytes:  [96]u8,
+	length: int,
+}
+
+// Returns the bytes of sequence as a string.
+sequence_text :: proc "contextless" (sequence: ^Sequence) -> string {
+	return string(sequence.bytes[:sequence.length])
+}
+
+@(private = "file")
+sequence_add_byte :: proc "contextless" (sequence: ^Sequence, value: u8) {
+	if sequence.length < len(sequence.bytes) {
+		sequence.bytes[sequence.length] = value
+		sequence.length += 1
+	}
+}
+
+@(private = "file")
+sequence_add_number :: proc "contextless" (sequence: ^Sequence, value: int) {
+	if sequence.length > 2 do sequence_add_byte(sequence, ';')
+	digits: [4]u8
+	count := 0
+	remaining := value
+	for {
+		digits[count] = u8('0' + remaining % 10)
+		count += 1
+		remaining /= 10
+		if remaining == 0 || count == len(digits) do break
+	}
+	for count > 0 {
+		count -= 1
+		sequence_add_byte(sequence, digits[count])
+	}
+}
+
+@(private = "file")
+sequence_add_color :: proc "contextless" (sequence: ^Sequence, color: Color, capabilities: Capabilities, background: bool) {
+	if !color.defined do return
+	value := color.light if capabilities.background == .Light else color.dark
+	red := int((value >> 16) & 0xFF)
+	green := int((value >> 8) & 0xFF)
+	blue := int(value & 0xFF)
+	switch capabilities.colors {
+	case .None:
+		return
+	case .True_Color:
+		sequence_add_number(sequence, 48 if background else 38)
+		sequence_add_number(sequence, 2)
+		sequence_add_number(sequence, red)
+		sequence_add_number(sequence, green)
+		sequence_add_number(sequence, blue)
+	case .Ansi_256:
+		sequence_add_number(sequence, 48 if background else 38)
+		sequence_add_number(sequence, 5)
+		sequence_add_number(sequence, palette_256_index(value))
+	case .Ansi_16:
+		index := palette_16_index(value)
+		base := 40 if background else 30
+		if index >= 8 {
+			base = 100 if background else 90
+			index -= 8
+		}
+		sequence_add_number(sequence, base + index)
+	}
+}
+
+// Writes into sequence the SGR that turns on the colors and attributes of a
+// style under capabilities, or leaves it empty when the style changes nothing.
+sequence_make :: proc "contextless" (sequence: ^Sequence, foreground: Color, background: Color, attributes: Attributes, capabilities: Capabilities) {
+	sequence.length = 0
+	if !sequences_allowed(capabilities) do return
+	sequence_add_byte(sequence, 0x1B)
+	sequence_add_byte(sequence, '[')
+	if .Bold in attributes do sequence_add_number(sequence, 1)
+	if .Dim in attributes do sequence_add_number(sequence, 2)
+	if .Italic in attributes do sequence_add_number(sequence, 3)
+	if .Underline in attributes do sequence_add_number(sequence, 4)
+	if .Strike in attributes do sequence_add_number(sequence, 9)
+	sequence_add_color(sequence, foreground, capabilities, false)
+	sequence_add_color(sequence, background, capabilities, true)
+	if sequence.length == 2 {
+		sequence.length = 0
+		return
+	}
+	sequence_add_byte(sequence, 'm')
+}
+
+// ============================================================================
+// Spans
+// ============================================================================
+
+// Writes text with the colors and attributes of a style and none of its
+// frame (no padding, margin, border or width): the inline form, for one part
+// of a line.
+span :: proc(span_style: Style, text: string, capabilities: Capabilities, writer: io.Writer) -> io.Error {
+	output := Output{writer = writer}
+	output_span(&output, span_style, text, capabilities)
+	return output.error
+}
+
+// Writes a span into output; see `span`.
+output_span :: proc(output: ^Output, span_style: Style, text: string, capabilities: Capabilities) {
+	if len(text) == 0 do return
+	sequence: Sequence
+	sequence_make(&sequence, span_style.foreground, span_style.background, span_style.attributes, capabilities)
+	if sequence.length == 0 {
+		output_write(output, text)
+		return
+	}
+	output_write(output, sequence_text(&sequence))
+	output_write(output, text)
+	output_write(output, RESET)
+}
+
+// Composes a line or a paragraph from spans under one set of capabilities:
+// the builder form of a style. The text grows in a `strings.Builder`.
+Builder :: struct {
+	text:         strings.Builder,
+	capabilities: Capabilities,
+}
+
+// Returns an empty builder whose spans follow capabilities.
+builder_make :: proc(capabilities: Capabilities, allocator: Allocator = context.allocator, location := #caller_location) -> Builder {
+	return Builder{text = strings.builder_make(0, allocator, location), capabilities = capabilities}
+}
+
+// Adds text with the colors and attributes of span_style.
+builder_span :: proc(builder: ^Builder, span_style: Style, text: string) -> io.Error {
+	return span(span_style, text, builder.capabilities, strings.builder_to_writer(&builder.text))
+}
+
+// Adds text with no style.
+builder_text :: proc(builder: ^Builder, text: string, location := #caller_location) -> io.Error {
+	_, err := strings.builder_write_string(&builder.text, text, location)
+	return err
+}
+
+// Returns the text of builder; it stays valid until the next change of builder.
+builder_to_string :: proc "contextless" (builder: ^Builder) -> string {
+	return strings.to_string(&builder.text)
+}
+
+// Empties builder and keeps its memory.
+builder_clear :: proc "contextless" (builder: ^Builder) {
+	strings.clear(&builder.text)
+}
+
+// Releases the memory of builder.
+builder_destroy :: proc(builder: ^Builder, location := #caller_location) {
+	strings.destroy(&builder.text, location)
+}

@@ -1,0 +1,71 @@
+#module dynlib
+
+#import "std:memory"
+#import "std:sys/posix"
+
+@(private)
+cstring_length :: proc "contextless" (text: cstring) -> int {
+	if text == nil do return 0
+	raw := ([^]u8)(text)
+	length := 0
+	for raw[length] != 0 {
+		length += 1
+	}
+	return length
+}
+
+// Loads the shared library at path into the current process using POSIX `dlopen`.
+// Set global_symbols to true to expose symbols globally (`RTLD_GLOBAL`).
+load_library :: proc(path: string, global_symbols: bool = false, allocator: Allocator = context.allocator, location := #caller_location) -> (library: Library, did_load: bool) {
+	if len(path) == 0 do return nil, false
+	flags := posix.RTLD_NOW | (posix.RTLD_GLOBAL if global_symbols else posix.RTLD_LOCAL)
+	if len(path) < 1024 {
+		stack_buffer: [1024]u8
+		for index in 0 ..< len(path) {
+			stack_buffer[index] = path[index]
+		}
+		stack_buffer[len(path)] = 0
+		handle := posix.dlopen(cstring(&stack_buffer[0]), flags)
+		if handle == nil do return nil, false
+		return Library(rawptr(handle)), true
+	}
+	if allocator.procedure == nil do return nil, false
+	heap_buffer, alloc_err := memory.allocate_bytes(len(path) + 1, 1, allocator, location)
+	if alloc_err != .None || len(heap_buffer) < len(path) + 1 do return nil, false
+	defer memory.free(heap_buffer, allocator, location)
+	for index in 0 ..< len(path) {
+		heap_buffer[index] = path[index]
+	}
+	heap_buffer[len(path)] = 0
+	handle := posix.dlopen(cstring(raw_data(heap_buffer)), flags)
+	if handle == nil do return nil, false
+	return Library(rawptr(handle)), true
+}
+
+// Unloads a previously loaded shared library handle via POSIX `dlclose`.
+unload_library :: proc(library: Library) -> (did_unload: bool) {
+	if library == nil do return false
+	return posix.dlclose(posix.Symbol_Table(rawptr(library))) == 0
+}
+
+// Resolves symbol inside library via POSIX `dlsym`, returning its address and whether it was found.
+symbol_address :: proc(library: Library, symbol: string) -> (ptr: rawptr, found: bool) {
+	if library == nil || len(symbol) == 0 || len(symbol) >= 1024 do return nil, false
+	stack_buffer: [1024]u8
+	for index in 0 ..< len(symbol) {
+		stack_buffer[index] = symbol[index]
+	}
+	stack_buffer[len(symbol)] = 0
+	resolved := posix.dlsym(posix.Symbol_Table(rawptr(library)), cstring(&stack_buffer[0]))
+	if resolved == nil do return nil, false
+	return resolved, true
+}
+
+// Returns the most recent dynamic loader error string reported by POSIX `dlerror`, or empty if none.
+last_error :: proc() -> string {
+	message := posix.dlerror()
+	if message == nil do return ""
+	length := cstring_length(message)
+	if length == 0 do return ""
+	return transmute(string)(([^]u8)(message)[:length])
+}

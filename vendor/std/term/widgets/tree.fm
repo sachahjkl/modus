@@ -1,0 +1,96 @@
+#module widgets
+
+// Trees and key and value lines.
+
+#import "std:io"
+#import "std:term/style"
+
+// A node of a tree, in a list in depth-first order: the children of a node
+// follow it with a depth one more. A flat list needs no pointer and no allocation.
+Tree_Node :: struct {
+	label: string,
+	depth: int, // 0 for a root
+}
+
+// Reports whether the node at index has a later sibling at the same depth before its parent ends.
+@(private = "file")
+has_later_sibling :: proc "contextless" (nodes: []Tree_Node, index: int, depth: int) -> bool {
+	for later in index + 1 ..< len(nodes) {
+		if nodes[later].depth < depth do return false
+		if nodes[later].depth == depth do return true
+	}
+	return false
+}
+
+// Writes nodes as a tree, each child under its parent with the connectors ├── and └──.
+tree :: proc(nodes: []Tree_Node, theme: Theme, capabilities: style.Capabilities, writer: io.Writer) -> io.Error {
+	output := style.Output{writer = writer}
+	// The ancestor at each depth of the current node, to know whether its rail goes on.
+	ancestors: [64]int
+	for node, index in nodes {
+		if index > 0 do style.output_write(&output, "\n")
+		depth := node.depth
+		if depth < 0 do depth = 0
+		if depth >= len(ancestors) do depth = len(ancestors) - 1
+		ancestors[depth] = index
+		if depth > 0 {
+			rails: [64 * 8]u8
+			rails_length := 0
+			for level in 1 ..< depth {
+				piece := "│   " if has_later_sibling(nodes, ancestors[level], level) else "    "
+				for byte_index in 0 ..< len(piece) {
+					rails[rails_length] = piece[byte_index]
+					rails_length += 1
+				}
+			}
+			connector := "├── " if has_later_sibling(nodes, index, depth) else "└── "
+			for byte_index in 0 ..< len(connector) {
+				rails[rails_length] = connector[byte_index]
+				rails_length += 1
+			}
+			style.output_span(&output, theme.muted, string(rails[:rails_length]), capabilities)
+		}
+		style.output_write(&output, node.label)
+	}
+	return output.error
+}
+
+// ============================================================================
+// Key and value lines
+// ============================================================================
+
+// One line of facts: a key and its value.
+Key_Value :: struct {
+	key:   string,
+	value: string,
+}
+
+// Writes pairs one under the other: each key muted and padded to the widest
+// key, two spaces, then the value. The next lines of a value start under its first line.
+key_values :: proc(pairs: []Key_Value, theme: Theme, capabilities: style.Capabilities, writer: io.Writer) -> io.Error {
+	widest := 0
+	for pair in pairs {
+		key_width := style.display_width(pair.key)
+		if key_width > widest do widest = key_width
+	}
+	output := style.Output{writer = writer}
+	for pair, index in pairs {
+		if index > 0 do style.output_write(&output, "\n")
+		style.output_span(&output, theme.muted, pair.key, capabilities)
+		lines := style.line_iterator_make(pair.value)
+		first := true
+		for {
+			line, ok := style.line_next(&lines)
+			if !ok do break
+			if first {
+				style.output_spaces(&output, widest - style.display_width(pair.key) + 2)
+			} else {
+				style.output_write(&output, "\n")
+				style.output_spaces(&output, widest + 2)
+			}
+			first = false
+			style.output_line(&output, line, 0, .Left, "")
+		}
+	}
+	return output.error
+}

@@ -1,0 +1,602 @@
+#module os
+
+#import "std:io"
+#import "std:memory"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:temporal"
+
+@(private)
+linux_errno_to_error :: proc "contextless" (code: i64) -> Error {
+	if code == 0 do return .None
+	if code == -2 || code == -3 || code == -10 do return .Not_Found
+	if code == -1 || code == -13 do return .Permission_Denied
+	if code == -12 do return .Out_Of_Memory
+	if code == linux.EEXIST do return .Already_Exists
+	if code == -20 do return .Invalid_Dir
+	if code == linux.EISDIR do return .Invalid_File
+	if code == linux.EINVAL do return .Invalid_Argument
+	if code == linux.EPIPE do return .Broken_Pipe
+	if code == -38 do return .Unsupported
+	if code == -110 do return .Timeout
+	return .IO_Error
+}
+
+// Stack-first NUL-terminated path buffer with automatic fallback to `context.temp_allocator`
+// (or `heap_allocator()` if nil), eliminating arbitrary path length caps.
+@(private)
+Path_CString_Scratch :: struct {
+	stack_buffer: [512]u8,
+	heap_buffer:  []u8,
+	allocator:    Allocator,
+}
+
+@(private)
+path_cstring_acquire :: proc(scratch: ^Path_CString_Scratch, path_text: string) -> (pointer: [^]u8, err: Error) {
+	if len(path_text) == 0 do return nil, .Invalid_Argument
+	bytes := transmute([]u8)path_text
+	for ch in bytes {
+		if ch == 0 do return nil, .Invalid_Argument
+	}
+	needed := len(bytes) + 1
+	if needed <= len(scratch.stack_buffer) {
+		_ = memory.bytes_copy(scratch.stack_buffer[:len(bytes)], bytes)
+		scratch.stack_buffer[len(bytes)] = 0
+		return &scratch.stack_buffer[0], .None
+	}
+	alloc := context.temp_allocator
+	if alloc.procedure == nil do alloc = heap_allocator()
+	allocated, alloc_err := memory.allocate_bytes_non_zeroed(needed, 1, alloc)
+	if alloc_err != .None do return nil, allocator_error_to_os_error(alloc_err)
+	_ = memory.bytes_copy(allocated[:len(bytes)], bytes)
+	allocated[len(bytes)] = 0
+	scratch.heap_buffer = allocated
+	scratch.allocator = alloc
+	return raw_data(allocated), .None
+}
+
+@(private)
+path_cstring_join_acquire :: proc(
+	scratch:     ^Path_CString_Scratch,
+	parent_path: string,
+	child_name:  string,
+) -> (pointer: [^]u8, joined_text: string, err: Error) {
+	parent_bytes := transmute([]u8)parent_path
+	child_bytes := transmute([]u8)child_name
+	for ch in parent_bytes {
+		if ch == 0 do return nil, "", .Invalid_Argument
+	}
+	for ch in child_bytes {
+		if ch == 0 do return nil, "", .Invalid_Argument
+	}
+	need_slash := len(parent_bytes) > 0 && parent_bytes[len(parent_bytes) - 1] != '/'
+	total := len(parent_bytes) + (1 if need_slash else 0) + len(child_bytes)
+	needed := total + 1
+	target: []u8
+	if needed <= len(scratch.stack_buffer) {
+		target = scratch.stack_buffer[:needed]
+	} else {
+		alloc := context.temp_allocator
+		if alloc.procedure == nil do alloc = heap_allocator()
+		allocated, alloc_err := memory.allocate_bytes_non_zeroed(needed, 1, alloc)
+		if alloc_err != .None do return nil, "", allocator_error_to_os_error(alloc_err)
+		scratch.heap_buffer = allocated
+		scratch.allocator = alloc
+		target = allocated
+	}
+	cursor := 0
+	if len(parent_bytes) > 0 {
+		_ = memory.bytes_copy(target[:len(parent_bytes)], parent_bytes)
+		cursor = len(parent_bytes)
+	}
+	if need_slash {
+		target[cursor] = '/'
+		cursor += 1
+	}
+	if len(child_bytes) > 0 {
+		_ = memory.bytes_copy(target[cursor : cursor + len(child_bytes)], child_bytes)
+		cursor += len(child_bytes)
+	}
+	target[cursor] = 0
+	return raw_data(target), transmute(string)(target[:cursor]), .None
+}
+
+@(private)
+path_cstring_release :: proc(scratch: ^Path_CString_Scratch) {
+	if len(scratch.heap_buffer) > 0 && scratch.allocator.procedure != nil {
+		memory.free(scratch.heap_buffer, scratch.allocator)
+		scratch.heap_buffer = nil
+	}
+}
+
+@(private)
+linux_resolve_descriptor :: proc "contextless" (file: File) -> (descriptor: i32, ok: bool) {
+	switch file.kind {
+	case .Closed, .Null:
+		return -1, false
+	case .Stdin:
+		return linux.STDIN, true
+	case .Stdout:
+		return linux.STDOUT, true
+	case .Stderr:
+		return linux.STDERR, true
+	case .Handle:
+		if file.descriptor < 0 do return -1, false
+		return file.descriptor, true
+	}
+	return -1, false
+}
+
+@(private)
+platform_file_open :: proc(path: string, flags: File_Flags, perm: Permissions) -> (file: File, err: Error) {
+	has_read := .Read in flags
+	has_write := .Write in flags
+	if !has_read && !has_write do has_read = true
+
+	scratch: Path_CString_Scratch
+	c_path, path_err := path_cstring_acquire(&scratch, path)
+	if path_err != .None do return File{}, path_err
+	defer path_cstring_release(&scratch)
+
+	open_flags: i32 = 0
+	if !(.Inheritable in flags) || (.Close_On_Exec in flags) {
+		open_flags |= linux.O_CLOEXEC
+	}
+	if has_read && has_write {
+		open_flags |= linux.O_RDWR
+	} else if has_write {
+		open_flags |= linux.O_WRONLY
+	} else {
+		open_flags |= linux.O_RDONLY
+	}
+	if .Create in flags do open_flags |= linux.O_CREAT
+	if .Trunc in flags do open_flags |= linux.O_TRUNC
+	if .Append in flags do open_flags |= linux.O_APPEND
+	if .Excl in flags do open_flags |= linux.O_EXCL
+	if .Non_Blocking in flags do open_flags |= linux.O_NONBLOCK
+
+	descriptor := linux.file_open(c_path, open_flags, transmute(u32)perm)
+	if descriptor < 0 do return File{}, linux_errno_to_error(descriptor)
+	return File{descriptor = i32(descriptor), kind = .Handle}, .None
+}
+
+@(private)
+platform_file_close :: proc(file: File) -> Error {
+	if file.descriptor < 0 do return .Invalid_File
+	status := linux.file_close(file.descriptor)
+	if status < 0 do return linux_errno_to_error(status)
+	return .None
+}
+
+@(private)
+platform_file_read :: proc(file: File, buf: []u8) -> (n: int, err: Error) {
+	descriptor, ok := linux_resolve_descriptor(file)
+	if !ok do return 0, .Invalid_File
+	for {
+		count := linux.read_bytes(descriptor, buf)
+		if count == linux.EINTR do continue
+		if count < 0 do return 0, linux_errno_to_error(count)
+		if count == 0 do return 0, .EOF
+		return int(count), .None
+	}
+}
+
+@(private)
+platform_file_write :: proc(file: File, data: []u8) -> (n: int, err: Error) {
+	descriptor, ok := linux_resolve_descriptor(file)
+	if !ok do return 0, .Invalid_File
+	for {
+		count := linux.write_bytes(descriptor, data)
+		if count == linux.EINTR do continue
+		if count < 0 do return 0, linux_errno_to_error(count)
+		return int(count), .None
+	}
+}
+
+@(private)
+platform_file_read_at :: proc(file: File, buf: []u8, offset: i64) -> (n: int, err: Error) {
+	descriptor, ok := linux_resolve_descriptor(file)
+	if !ok do return 0, .Invalid_File
+	for {
+		count := linux.read_bytes_at(descriptor, buf, offset)
+		if count == linux.EINTR do continue
+		if count < 0 do return 0, linux_errno_to_error(count)
+		if count == 0 do return 0, .EOF
+		return int(count), .None
+	}
+}
+
+@(private)
+platform_file_write_at :: proc(file: File, data: []u8, offset: i64) -> (n: int, err: Error) {
+	descriptor, ok := linux_resolve_descriptor(file)
+	if !ok do return 0, .Invalid_File
+	total := 0
+	for total < len(data) {
+		count := linux.write_bytes_at(descriptor, data[total:], offset + i64(total))
+		if count == linux.EINTR do continue
+		if count < 0 do return total, linux_errno_to_error(count)
+		if count == 0 do return total, .IO_Error
+		total += int(count)
+	}
+	return total, .None
+}
+
+@(private)
+platform_file_seek :: proc(file: File, offset: i64, whence: io.Seek_From) -> (pos: i64, err: Error) {
+	descriptor, ok := linux_resolve_descriptor(file)
+	if !ok do return 0, .Invalid_File
+	linux_whence := linux.SEEK_SET
+	switch whence {
+	case .Start:
+		linux_whence = linux.SEEK_SET
+	case .Current:
+		linux_whence = linux.SEEK_CUR
+	case .End:
+		linux_whence = linux.SEEK_END
+	case:
+		return 0, .Invalid_Argument
+	}
+	result := linux.file_seek(descriptor, offset, linux_whence)
+	if result < 0 do return 0, linux_errno_to_error(result)
+	return result, .None
+}
+
+@(private)
+platform_file_flush :: proc(file: File) -> Error {
+	_, ok := linux_resolve_descriptor(file)
+	if !ok do return .Invalid_File
+	// Linux `File` handles are unbuffered OS descriptors.
+	return .None
+}
+
+@(private)
+platform_file_sync :: proc(file: File) -> Error {
+	descriptor, ok := linux_resolve_descriptor(file)
+	if !ok do return .Invalid_File
+	for {
+		status := linux.file_sync(descriptor)
+		if status == linux.EINTR do continue
+		if status < 0 do return linux_errno_to_error(status)
+		return .None
+	}
+}
+
+@(private)
+platform_file_truncate :: proc(file: File, length: i64) -> Error {
+	descriptor, ok := linux_resolve_descriptor(file)
+	if !ok do return .Invalid_File
+	for {
+		status := linux.file_truncate(descriptor, length)
+		if status == linux.EINTR do continue
+		if status < 0 do return linux_errno_to_error(status)
+		return .None
+	}
+}
+
+@(private)
+platform_file_size :: proc(file: File) -> (size: i64, err: Error) {
+	descriptor, ok := linux_resolve_descriptor(file)
+	if !ok do return 0, .Invalid_File
+	status: linux.File_Status
+	rc := linux.file_status_fd(descriptor, &status)
+	if rc != 0 do return 0, linux_errno_to_error(rc)
+	return status.size, .None
+}
+
+@(private)
+platform_file_size_path :: proc(path: string) -> (size: i64, err: Error) {
+	scratch: Path_CString_Scratch
+	c_path, path_err := path_cstring_acquire(&scratch, path)
+	if path_err != .None do return 0, path_err
+	defer path_cstring_release(&scratch)
+
+	status: linux.File_Status
+	rc := linux.file_status(c_path, &status)
+	if rc != 0 do return 0, linux_errno_to_error(rc)
+	if (status.mode & linux.S_IFMT) == linux.S_IFDIR do return 0, .Invalid_File
+	return status.size, .None
+}
+
+@(private)
+platform_file_fd :: proc "contextless" (file: File) -> uintptr {
+	descriptor, ok := linux_resolve_descriptor(file)
+	if !ok do return ~uintptr(0)
+	return uintptr(i64(descriptor))
+}
+
+@(private)
+file_info_from_linux_status :: proc(target_path: string, status: linux.File_Status, allocator: Allocator, location: Source_Place) -> (info: File_Info, err: Error) {
+	mode_kind := status.mode & linux.S_IFMT
+	kind := File_Type.Other
+	entry_is_dir := false
+	if mode_kind == linux.S_IFDIR {
+		kind = .Directory
+		entry_is_dir = true
+	} else if mode_kind == linux.S_IFREG {
+		kind = .Regular
+	} else if mode_kind == linux.S_IFLNK {
+		kind = .Symlink
+	}
+	base := os_base_name(target_path)
+	name_str := base
+	full_str := target_path
+	if allocator.procedure != nil {
+		if len(base) > 0 {
+			cloned_name, name_err := strings.clone(base, allocator, location)
+			if name_err != .None do return {}, allocator_error_to_os_error(name_err)
+			name_str = cloned_name
+		}
+		if len(target_path) > 0 {
+			cloned_full, full_err := strings.clone(target_path, allocator, location)
+			if full_err != .None {
+				if len(base) > 0 do memory.free(name_str, allocator, location)
+				return {}, allocator_error_to_os_error(full_err)
+			}
+			full_str = cloned_full
+		}
+	}
+	return File_Info{
+		name              = name_str,
+		fullpath          = full_str,
+		size              = status.size,
+		is_dir            = entry_is_dir,
+		type              = kind,
+		mode              = perm_number(status.mode),
+		modification_time = temporal.instant_from_unix_seconds(status.modification_seconds, i32(status.modification_nanoseconds)),
+		access_time       = temporal.instant_from_unix_seconds(status.access_seconds, i32(status.access_nanoseconds)),
+		creation_time     = temporal.instant_from_unix_seconds(status.change_seconds, i32(status.change_nanoseconds)),
+	}, .None
+}
+
+@(private)
+platform_fstat :: proc(file: File, allocator: Allocator, location: Source_Place) -> (info: File_Info, err: Error) {
+	descriptor, ok := linux_resolve_descriptor(file)
+	if !ok do return {}, .Invalid_File
+	status: linux.File_Status
+	rc := linux.file_status_fd(descriptor, &status)
+	if rc != 0 do return {}, linux_errno_to_error(rc)
+	return file_info_from_linux_status("", status, allocator, location)
+}
+
+@(private)
+platform_pipe :: proc() -> (read_file: File, write_file: File, err: Error) {
+	descriptors: [2]i32
+	pipe_err := linux.pipe2(&descriptors, {.CLOEXEC})
+	if pipe_err != .NONE do return File{}, File{}, linux_errno_to_error(-i64(i32(pipe_err)))
+	return File{descriptor = descriptors[0], kind = .Handle}, File{descriptor = descriptors[1], kind = .Handle}, .None
+}
+
+@(private)
+platform_remove :: proc(path: string) -> Error {
+	scratch: Path_CString_Scratch
+	c_path, path_err := path_cstring_acquire(&scratch, path)
+	if path_err != .None do return path_err
+	defer path_cstring_release(&scratch)
+
+	result := linux.file_unlink(c_path)
+	if result == 0 do return .None
+	if result == linux.EISDIR {
+		result = linux.directory_remove(c_path)
+	}
+	return linux_errno_to_error(result)
+}
+
+@(private)
+linux_remove_all_directory :: proc(directory_path: string, depth: int) -> Error {
+	if depth > 128 do return .IO_Error
+	dir_scratch: Path_CString_Scratch
+	c_path, path_err := path_cstring_acquire(&dir_scratch, directory_path)
+	if path_err != .None do return path_err
+	defer path_cstring_release(&dir_scratch)
+
+	for {
+		descriptor := linux.file_open(c_path, linux.O_RDONLY | linux.O_DIRECTORY | linux.O_CLOEXEC, 0)
+		if descriptor < 0 do return linux_errno_to_error(descriptor)
+		buffer: [4096]u8
+		removed_any := false
+		reopen := false
+		for {
+			count := linux.directory_read_entries(i32(descriptor), buffer[:])
+			if count == linux.EINTR do continue
+			if count < 0 {
+				_ = linux.file_close(i32(descriptor))
+				return linux_errno_to_error(count)
+			}
+			if count == 0 do break
+			offset := 0
+			for offset < int(count) {
+				if offset + 19 > int(count) do break
+				record_length := int(buffer[offset + 16]) | (int(buffer[offset + 17]) << 8)
+				if record_length <= 19 || offset + record_length > int(count) do break
+				entry_type := buffer[offset + 18]
+				name_start := offset + 19
+				name_end := name_start
+				for name_end < offset + record_length && buffer[name_end] != 0 {
+					name_end += 1
+				}
+				raw_name := transmute(string)(buffer[name_start:name_end])
+				if raw_name != "." && raw_name != ".." {
+					child_scratch: Path_CString_Scratch
+					child_cstr, child_text, join_err := path_cstring_join_acquire(&child_scratch, directory_path, raw_name)
+					if join_err != .None {
+						_ = linux.file_close(i32(descriptor))
+						return join_err
+					}
+					child_is_directory := false
+					if entry_type == linux.DT_DIR {
+						child_is_directory = true
+					} else if entry_type == linux.DT_UNKNOWN {
+						child_status: linux.File_Status
+						if linux.file_status_no_follow(child_cstr, &child_status) == 0 {
+							child_is_directory = (child_status.mode & linux.S_IFMT) == linux.S_IFDIR
+						}
+					}
+					if child_is_directory {
+						_ = linux.file_close(i32(descriptor))
+						sub_err := linux_remove_all_directory(child_text, depth + 1)
+						path_cstring_release(&child_scratch)
+						if sub_err != .None do return sub_err
+						removed_any = true
+						reopen = true
+						break
+					}
+					unlink_rc := linux.file_unlink(child_cstr)
+					path_cstring_release(&child_scratch)
+					if unlink_rc != 0 {
+						_ = linux.file_close(i32(descriptor))
+						return linux_errno_to_error(unlink_rc)
+					}
+					removed_any = true
+				}
+				offset += record_length
+			}
+			if reopen do break
+		}
+		if !reopen {
+			_ = linux.file_close(i32(descriptor))
+		}
+		if !removed_any do break
+	}
+	return linux_errno_to_error(linux.directory_remove(c_path))
+}
+
+@(private)
+platform_remove_all :: proc(path: string) -> Error {
+	scratch: Path_CString_Scratch
+	c_path, path_err := path_cstring_acquire(&scratch, path)
+	if path_err != .None do return path_err
+	defer path_cstring_release(&scratch)
+
+	status: linux.File_Status
+	rc := linux.file_status_no_follow(c_path, &status)
+	if rc != 0 do return linux_errno_to_error(rc)
+	if (status.mode & linux.S_IFMT) != linux.S_IFDIR {
+		return linux_errno_to_error(linux.file_unlink(c_path))
+	}
+	return linux_remove_all_directory(path, 0)
+}
+
+@(private)
+platform_rename :: proc(old_path: string, new_path: string) -> Error {
+	old_scratch: Path_CString_Scratch
+	old_cstr, old_err := path_cstring_acquire(&old_scratch, old_path)
+	if old_err != .None do return old_err
+	defer path_cstring_release(&old_scratch)
+
+	new_scratch: Path_CString_Scratch
+	new_cstr, new_err := path_cstring_acquire(&new_scratch, new_path)
+	if new_err != .None do return new_err
+	defer path_cstring_release(&new_scratch)
+
+	return linux_errno_to_error(linux.file_rename(old_cstr, new_cstr))
+}
+
+@(private)
+platform_chmod :: proc(path: string, perm: Permissions) -> Error {
+	scratch: Path_CString_Scratch
+	c_path, path_err := path_cstring_acquire(&scratch, path)
+	if path_err != .None do return path_err
+	defer path_cstring_release(&scratch)
+
+	return linux_errno_to_error(linux.file_mode_set(c_path, transmute(u32)perm))
+}
+
+@(private)
+platform_symlink :: proc(old_name: string, new_name: string) -> Error {
+	old_scratch: Path_CString_Scratch
+	old_cstr, old_err := path_cstring_acquire(&old_scratch, old_name)
+	if old_err != .None do return old_err
+	defer path_cstring_release(&old_scratch)
+
+	new_scratch: Path_CString_Scratch
+	new_cstr, new_err := path_cstring_acquire(&new_scratch, new_name)
+	if new_err != .None do return new_err
+	defer path_cstring_release(&new_scratch)
+
+	return linux_errno_to_error(linux.file_symlink(old_cstr, new_cstr))
+}
+
+@(private)
+platform_read_link :: proc(path: string, allocator: Allocator, location: Source_Place) -> (target: string, err: Error) {
+	scratch: Path_CString_Scratch
+	c_path, path_err := path_cstring_acquire(&scratch, path)
+	if path_err != .None do return "", path_err
+	defer path_cstring_release(&scratch)
+
+	stack_buffer: [4096]u8
+	count := linux.file_readlink(c_path, stack_buffer[:])
+	if count < 0 do return "", linux_errno_to_error(count)
+	if int(count) < len(stack_buffer) {
+		cloned, clone_err := strings.clone(transmute(string)(stack_buffer[:int(count)]), allocator, location)
+		if clone_err != .None do return "", allocator_error_to_os_error(clone_err)
+		return cloned, .None
+	}
+
+	capacity := 8192
+	for capacity <= 1_048_576 {
+		buf, alloc_err := memory.allocate_bytes_non_zeroed(capacity, 1, heap_allocator(), location)
+		if alloc_err != .None do return "", .Out_Of_Memory
+		grown := linux.file_readlink(c_path, buf)
+		if grown < 0 {
+			memory.free(buf, heap_allocator(), location)
+			return "", linux_errno_to_error(grown)
+		}
+		if int(grown) < capacity {
+			cloned, clone_err := strings.clone(transmute(string)(buf[:int(grown)]), allocator, location)
+			memory.free(buf, heap_allocator(), location)
+			if clone_err != .None do return "", allocator_error_to_os_error(clone_err)
+			return cloned, .None
+		}
+		memory.free(buf, heap_allocator(), location)
+		capacity *= 2
+	}
+	return "", .IO_Error
+}
+
+@(private)
+platform_exists :: proc(path: string) -> bool {
+	scratch: Path_CString_Scratch
+	c_path, path_err := path_cstring_acquire(&scratch, path)
+	if path_err != .None do return false
+	defer path_cstring_release(&scratch)
+
+	status: linux.File_Status
+	return linux.file_status(c_path, &status) == 0
+}
+
+@(private)
+platform_is_dir :: proc(path: string) -> bool {
+	scratch: Path_CString_Scratch
+	c_path, path_err := path_cstring_acquire(&scratch, path)
+	if path_err != .None do return false
+	defer path_cstring_release(&scratch)
+
+	status: linux.File_Status
+	if linux.file_status(c_path, &status) != 0 do return false
+	return (status.mode & linux.S_IFMT) == linux.S_IFDIR
+}
+
+@(private)
+platform_is_file :: proc(path: string) -> bool {
+	scratch: Path_CString_Scratch
+	c_path, path_err := path_cstring_acquire(&scratch, path)
+	if path_err != .None do return false
+	defer path_cstring_release(&scratch)
+
+	status: linux.File_Status
+	if linux.file_status(c_path, &status) != 0 do return false
+	return (status.mode & linux.S_IFMT) == linux.S_IFREG
+}
+
+@(private)
+platform_stat :: proc(path: string, allocator: Allocator, follow_links: bool, location: Source_Place) -> (info: File_Info, err: Error) {
+	scratch: Path_CString_Scratch
+	c_path, path_err := path_cstring_acquire(&scratch, path)
+	if path_err != .None do return {}, path_err
+	defer path_cstring_release(&scratch)
+
+	status: linux.File_Status
+	rc := linux.file_status(c_path, &status) if follow_links else linux.file_status_no_follow(c_path, &status)
+	if rc != 0 do return {}, linux_errno_to_error(rc)
+	return file_info_from_linux_status(path, status, allocator, location)
+}

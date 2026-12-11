@@ -1,0 +1,609 @@
+#module ssh
+
+// Freestanding SSHv2 wire codec (RFC 4251/4253/4252/4254), key derivation,
+// exchange-hash computation, and AEAD packet framing (`chacha20-poly1305@openssh.com`
+// and `aes128-gcm@openssh.com`). Imports zero OS modules.
+
+#import "std:crypto"
+#import "std:crypto/aes"
+#import "std:crypto/chacha20poly1305"
+#import "std:crypto/sha256"
+#import "std:memory"
+#import "std:strings"
+
+// Maximum SSH binary packet payload accepted (RFC 4253 Section 6.1 allows 35000+ bytes;
+// we allow up to 256 KiB to handle large SFTP/channel packets while bounding memory).
+MAX_PACKET_SIZE :: 256 * 1024
+
+// Client identification banner sent on connect (RFC 4253 Section 4.2).
+CLIENT_BANNER :: "SSH-2.0-FormulaSSH_1.0"
+
+// SSHv2 message numbers (RFC 4253 / 4252 / 4254).
+MSG_DISCONNECT                :: u8(1)
+MSG_IGNORE                    :: u8(2)
+MSG_UNIMPLEMENTED             :: u8(3)
+MSG_DEBUG                     :: u8(4)
+MSG_SERVICE_REQUEST           :: u8(5)
+MSG_SERVICE_ACCEPT            :: u8(6)
+MSG_EXT_INFO                  :: u8(7)
+MSG_KEXINIT                   :: u8(20)
+MSG_NEWKEYS                   :: u8(21)
+MSG_KEX_ECDH_INIT             :: u8(30)
+MSG_KEX_ECDH_REPLY            :: u8(31)
+MSG_USERAUTH_REQUEST          :: u8(50)
+MSG_USERAUTH_FAILURE          :: u8(51)
+MSG_USERAUTH_SUCCESS          :: u8(52)
+MSG_USERAUTH_BANNER           :: u8(53)
+MSG_USERAUTH_PK_OK            :: u8(60)
+MSG_GLOBAL_REQUEST            :: u8(80)
+MSG_REQUEST_SUCCESS           :: u8(81)
+MSG_REQUEST_FAILURE           :: u8(82)
+MSG_CHANNEL_OPEN              :: u8(90)
+MSG_CHANNEL_OPEN_CONFIRMATION :: u8(91)
+MSG_CHANNEL_OPEN_FAILURE      :: u8(92)
+MSG_CHANNEL_WINDOW_ADJUST     :: u8(93)
+MSG_CHANNEL_DATA              :: u8(94)
+MSG_CHANNEL_EXTENDED_DATA     :: u8(95)
+MSG_CHANNEL_EOF               :: u8(96)
+MSG_CHANNEL_CLOSE             :: u8(97)
+MSG_CHANNEL_REQUEST           :: u8(98)
+MSG_CHANNEL_SUCCESS           :: u8(99)
+MSG_CHANNEL_FAILURE           :: u8(100)
+
+// Closed error enumeration for all `std:net/ssh` operations.
+Error :: enum u8 {
+	None                     = 0,
+	Invalid_Argument         = 1,
+	Buffer_Too_Small         = 2,
+	Truncated                = 3,
+	Malformed_Packet         = 4,
+	Authentication_Failed    = 5,
+	Unsupported_Algorithm    = 6,
+	Protocol_Error           = 7,
+	Host_Key_Mismatch        = 8,
+	Host_Key_Unknown         = 9,
+	Dns_Failed               = 10,
+	Connect_Failed           = 11,
+	Io_Error                 = 12,
+	Timed_Out                = 13,
+	Closed                   = 14,
+	Auth_Denied              = 15,
+	Channel_Open_Failed      = 16,
+	Key_Parse_Failed         = 17,
+	Key_Encrypted            = 18,
+	Agent_Unavailable        = 19,
+	Out_Of_Memory            = 20,
+	Unsupported              = 21,
+}
+
+// Negotiated AEAD cipher suite.
+Cipher_Suite :: enum u8 {
+	None              = 0,
+	ChaCha20_Poly1305 = 1, // chacha20-poly1305@openssh.com
+	Aes128_Gcm        = 2, // aes128-gcm@openssh.com
+}
+
+// Per-direction symmetric cipher state.
+Cipher_State :: struct {
+	suite:    Cipher_Suite,
+	seq:      u32,
+	// For chacha20-poly1305@openssh.com: k1 = payload+poly1305 key, k2 = packet-length key.
+	k1:       chacha20poly1305.Key,
+	k2:       chacha20poly1305.Key,
+	// For aes128-gcm@openssh.com: 16-byte AES-128 key + 12-byte IV (4-byte fixed || 8-byte BE counter).
+	aes_key:  aes.Key_128,
+	aes_iv:   aes.Nonce,
+}
+
+cipher_state_wipe :: proc "contextless" (st: ^Cipher_State) {
+	if st == nil do return
+	crypto.wipe_value(&st.k1)
+	crypto.wipe_value(&st.k2)
+	crypto.wipe_value(&st.aes_key)
+	crypto.wipe_value(&st.aes_iv)
+	st.suite = .None
+	st.seq = 0
+}
+
+// ============================================================================
+// RFC 4251 Binary Reader & Writer
+// ============================================================================
+
+Wire_Reader :: struct {
+	data:   []u8,
+	offset: int,
+}
+
+wire_reader_make :: proc "contextless" (data: []u8) -> Wire_Reader {
+	return Wire_Reader{data = data, offset = 0}
+}
+
+wire_remaining :: proc "contextless" (r: ^Wire_Reader) -> int {
+	return len(r.data) - r.offset
+}
+
+wire_read_u8 :: proc "contextless" (r: ^Wire_Reader) -> (v: u8, ok: bool) {
+	if r.offset + 1 > len(r.data) do return 0, false
+	v = r.data[r.offset]
+	r.offset += 1
+	return v, true
+}
+
+wire_read_bool :: proc "contextless" (r: ^Wire_Reader) -> (v: bool, ok: bool) {
+	b, rok := wire_read_u8(r)
+	if !rok do return false, false
+	return b != 0, true
+}
+
+wire_read_u32 :: proc "contextless" (r: ^Wire_Reader) -> (v: u32, ok: bool) {
+	if r.offset + 4 > len(r.data) do return 0, false
+	d := r.data
+	o := r.offset
+	v = (u32(d[o]) << 24) | (u32(d[o + 1]) << 16) | (u32(d[o + 2]) << 8) | u32(d[o + 3])
+	r.offset += 4
+	return v, true
+}
+
+wire_read_u64 :: proc "contextless" (r: ^Wire_Reader) -> (v: u64, ok: bool) {
+	hi, ok1 := wire_read_u32(r)
+	lo, ok2 := wire_read_u32(r)
+	if !ok1 || !ok2 do return 0, false
+	return (u64(hi) << 32) | u64(lo), true
+}
+
+wire_read_bytes :: proc "contextless" (r: ^Wire_Reader) -> (s: []u8, ok: bool) {
+	n, nok := wire_read_u32(r)
+	if !nok do return nil, false
+	length := int(n)
+	if length < 0 || r.offset + length > len(r.data) do return nil, false
+	s = r.data[r.offset : r.offset + length]
+	r.offset += length
+	return s, true
+}
+
+wire_read_string :: proc "contextless" (r: ^Wire_Reader) -> (s: string, ok: bool) {
+	b, bok := wire_read_bytes(r)
+	if !bok do return "", false
+	return transmute(string)b, true
+}
+
+wire_read_fixed :: proc "contextless" (r: ^Wire_Reader, count: int) -> (s: []u8, ok: bool) {
+	if count < 0 || r.offset + count > len(r.data) do return nil, false
+	s = r.data[r.offset : r.offset + count]
+	r.offset += count
+	return s, true
+}
+
+Wire_Writer :: struct {
+	buf:    []u8,
+	offset: int,
+	failed: bool,
+}
+
+wire_writer_make :: proc "contextless" (buf: []u8) -> Wire_Writer {
+	return Wire_Writer{buf = buf, offset = 0, failed = false}
+}
+
+wire_written :: proc "contextless" (w: ^Wire_Writer) -> []u8 {
+	return w.buf[:w.offset]
+}
+
+wire_write_u8 :: proc "contextless" (w: ^Wire_Writer, v: u8) -> bool {
+	if w.failed || w.offset + 1 > len(w.buf) { w.failed = true; return false }
+	w.buf[w.offset] = v
+	w.offset += 1
+	return true
+}
+
+wire_write_bool :: proc "contextless" (w: ^Wire_Writer, v: bool) -> bool {
+	return wire_write_u8(w, v ? 1 : 0)
+}
+
+wire_write_u32 :: proc "contextless" (w: ^Wire_Writer, v: u32) -> bool {
+	if w.failed || w.offset + 4 > len(w.buf) { w.failed = true; return false }
+	o := w.offset
+	w.buf[o] = u8((v >> 24) & 0xFF)
+	w.buf[o + 1] = u8((v >> 16) & 0xFF)
+	w.buf[o + 2] = u8((v >> 8) & 0xFF)
+	w.buf[o + 3] = u8(v & 0xFF)
+	w.offset += 4
+	return true
+}
+
+wire_write_u64 :: proc "contextless" (w: ^Wire_Writer, v: u64) -> bool {
+	return wire_write_u32(w, u32(v >> 32)) && wire_write_u32(w, u32(v & 0xFFFFFFFF))
+}
+
+wire_write_raw :: proc "contextless" (w: ^Wire_Writer, data: []u8) -> bool {
+	if len(data) == 0 do return !w.failed
+	if w.failed || w.offset + len(data) > len(w.buf) { w.failed = true; return false }
+	_ = memory.bytes_copy(w.buf[w.offset : w.offset + len(data)], data)
+	w.offset += len(data)
+	return true
+}
+
+wire_write_bytes :: proc "contextless" (w: ^Wire_Writer, data: []u8) -> bool {
+	return wire_write_u32(w, u32(len(data))) && wire_write_raw(w, data)
+}
+
+wire_write_string :: proc "contextless" (w: ^Wire_Writer, s: string) -> bool {
+	return wire_write_bytes(w, transmute([]u8)s)
+}
+
+// Encodes an unsigned big-endian byte array as an RFC 4251 `mpint` (stripping
+// leading zero bytes and prepending 0x00 if the MSB is set).
+wire_write_mpint :: proc "contextless" (w: ^Wire_Writer, mag: []u8) -> bool {
+	start := 0
+	for start < len(mag) && mag[start] == 0 {
+		start += 1
+	}
+	trimmed := mag[start:]
+	if len(trimmed) == 0 {
+		return wire_write_u32(w, 0)
+	}
+	need_zero := (trimmed[0] & 0x80) != 0
+	total := len(trimmed) + (need_zero ? 1 : 0)
+	if !wire_write_u32(w, u32(total)) do return false
+	if need_zero {
+		if !wire_write_u8(w, 0) do return false
+	}
+	return wire_write_raw(w, trimmed)
+}
+
+// ============================================================================
+// Name-List Negotiation (RFC 4253 Section 7.1)
+// ============================================================================
+
+// Returns the first algorithm in `client_list` that also appears in `server_list`.
+negotiate_algorithm :: proc "contextless" (client_list, server_list: string) -> (chosen: string, ok: bool) {
+	c_rest := client_list
+	for len(c_rest) > 0 {
+		c_comma := strings.index_byte(c_rest, ',')
+		c_item := c_comma < 0 ? c_rest : c_rest[:c_comma]
+		c_rest = c_comma < 0 ? "" : c_rest[c_comma + 1:]
+		if len(c_item) == 0 do continue
+
+		s_rest := server_list
+		for len(s_rest) > 0 {
+			s_comma := strings.index_byte(s_rest, ',')
+			s_item := s_comma < 0 ? s_rest : s_rest[:s_comma]
+			s_rest = s_comma < 0 ? "" : s_rest[s_comma + 1:]
+			if c_item == s_item do return c_item, true
+		}
+	}
+	return "", false
+}
+
+// Returns true if `needle` appears in a comma-separated SSH name-list.
+name_list_contains :: proc "contextless" (list, needle: string) -> bool {
+	if len(needle) == 0 do return false
+	rest := list
+	for len(rest) > 0 {
+		comma := strings.index_byte(rest, ',')
+		item := comma < 0 ? rest : rest[:comma]
+		rest = comma < 0 ? "" : rest[comma + 1:]
+		if item == needle do return true
+	}
+	return false
+}
+
+// ============================================================================
+// Key Exchange Hash & Key Derivation (RFC 4253 Section 7.2 + RFC 8731)
+// ============================================================================
+
+@(private)
+sha256_update_u32 :: proc "contextless" (h: ^sha256.State, v: u32) {
+	b := [4]u8{u8((v >> 24) & 0xFF), u8((v >> 16) & 0xFF), u8((v >> 8) & 0xFF), u8(v & 0xFF)}
+	sha256.update(h, b[:])
+}
+
+@(private)
+sha256_update_ssh_bytes :: proc "contextless" (h: ^sha256.State, data: []u8) {
+	sha256_update_u32(h, u32(len(data)))
+	if len(data) > 0 do sha256.update(h, data)
+}
+
+@(private)
+sha256_update_mpint :: proc "contextless" (h: ^sha256.State, mag: []u8) {
+	start := 0
+	for start < len(mag) && mag[start] == 0 {
+		start += 1
+	}
+	trimmed := mag[start:]
+	if len(trimmed) == 0 {
+		sha256_update_u32(h, 0)
+		return
+	}
+	need_zero := (trimmed[0] & 0x80) != 0
+	sha256_update_u32(h, u32(len(trimmed) + (need_zero ? 1 : 0)))
+	if need_zero {
+		zero := [1]u8{0}
+		sha256.update(h, zero[:])
+	}
+	sha256.update(h, trimmed)
+}
+
+// Computes the RFC 8731 `curve25519-sha256` exchange hash H.
+compute_kex_hash :: proc "contextless" (
+	client_banner:  string,
+	server_banner:  string,
+	client_kexinit: []u8,
+	server_kexinit: []u8,
+	server_hostkey: []u8,
+	client_pub:     [32]u8,
+	server_pub:     [32]u8,
+	shared_secret:  [32]u8,
+) -> [32]u8 {
+	h := sha256.init()
+	sha256_update_ssh_bytes(&h, transmute([]u8)client_banner)
+	sha256_update_ssh_bytes(&h, transmute([]u8)server_banner)
+	sha256_update_ssh_bytes(&h, client_kexinit)
+	sha256_update_ssh_bytes(&h, server_kexinit)
+	sha256_update_ssh_bytes(&h, server_hostkey)
+	sha256_update_ssh_bytes(&h, client_pub[:])
+	sha256_update_ssh_bytes(&h, server_pub[:])
+	sha256_update_mpint(&h, shared_secret[:])
+	return sha256.final(&h)
+}
+
+// Derives `len(out)` bytes of RFC 4253 Section 7.2 key material for `letter` ('A'..'F').
+derive_key :: proc "contextless" (
+	out:           []u8,
+	shared_secret: [32]u8,
+	exchange_hash: [32]u8,
+	letter:        u8,
+	session_id:    [32]u8,
+) {
+	if len(out) == 0 do return
+	h := sha256.init()
+	sha256_update_mpint(&h, shared_secret[:])
+	sha256.update(&h, exchange_hash[:])
+	tag := [1]u8{letter}
+	sha256.update(&h, tag[:])
+	sha256.update(&h, session_id[:])
+	k1 := sha256.final(&h)
+	defer crypto.wipe_value(&k1)
+
+	copied := min(len(out), 32)
+	_ = memory.bytes_copy(out[:copied], k1[:copied])
+
+	for copied < len(out) {
+		h2 := sha256.init()
+		sha256_update_mpint(&h2, shared_secret[:])
+		sha256.update(&h2, exchange_hash[:])
+		sha256.update(&h2, out[:copied])
+		kn := sha256.final(&h2)
+		take := min(len(out) - copied, 32)
+		_ = memory.bytes_copy(out[copied : copied + take], kn[:take])
+		crypto.wipe_value(&kn)
+		copied += take
+	}
+}
+
+// Initializes a `Cipher_State` from KEX material (`is_client_to_server` chooses 'A'/'C' vs 'B'/'D').
+cipher_state_init :: proc "contextless" (
+	st:                  ^Cipher_State,
+	suite:               Cipher_Suite,
+	shared_secret:       [32]u8,
+	exchange_hash:       [32]u8,
+	session_id:          [32]u8,
+	is_client_to_server: bool,
+	seq:                 u32,
+) {
+	cipher_state_wipe(st)
+	st.suite = suite
+	st.seq = seq
+	iv_letter := is_client_to_server ? u8('A') : u8('B')
+	key_letter := is_client_to_server ? u8('C') : u8('D')
+
+	switch suite {
+	case .None:
+	case .ChaCha20_Poly1305:
+		key_mat: [64]u8
+		defer crypto.wipe_value(&key_mat)
+		derive_key(key_mat[:], shared_secret, exchange_hash, key_letter, session_id)
+		_ = memory.bytes_copy(st.k1[:], key_mat[0:32])
+		_ = memory.bytes_copy(st.k2[:], key_mat[32:64])
+	case .Aes128_Gcm:
+		derive_key(st.aes_iv[:], shared_secret, exchange_hash, iv_letter, session_id)
+		derive_key(st.aes_key[:], shared_secret, exchange_hash, key_letter, session_id)
+	}
+}
+
+// ============================================================================
+// Binary Packet Framing (Cleartext, chacha20-poly1305@openssh.com, aes128-gcm)
+// ============================================================================
+
+@(private)
+chacha_seq_nonce :: proc "contextless" (seq: u32) -> chacha20poly1305.Nonce {
+	// OpenSSH 64-bit BE sequence number placed in bytes 4..12 of IETF 96-bit nonce (bytes 0..4 = 0).
+	return chacha20poly1305.Nonce{
+		0, 0, 0, 0,
+		0, 0, 0, 0,
+		u8((seq >> 24) & 0xFF),
+		u8((seq >> 16) & 0xFF),
+		u8((seq >> 8) & 0xFF),
+		u8(seq & 0xFF),
+	}
+}
+
+@(private)
+aes_gcm_increment_iv :: proc "contextless" (iv: ^aes.Nonce) {
+	// RFC 5647 Section 7.1: treat bytes 4..12 as a 64-bit big-endian unsigned counter and increment by 1.
+	for i := 11; i >= 4; i -= 1 {
+		iv[i] += 1
+		if iv[i] != 0 do break
+	}
+}
+
+// Encodes `payload` into an SSHv2 binary packet in `out`, applying `cipher` (if active)
+// and incrementing `cipher.seq`. Returns the encoded wire slice.
+packet_encode :: proc "contextless" (
+	out:         []u8,
+	cipher:      ^Cipher_State,
+	payload:     []u8,
+	pad_entropy: []u8 = nil,
+) -> (wire: []u8, err: Error) {
+	if len(payload) == 0 || len(payload) > MAX_PACKET_SIZE do return nil, .Invalid_Argument
+
+	// Alignment block size: 8 for cleartext / chacha20-poly1305, 16 for AES-GCM.
+	// For AEAD ciphers (where packet_length is NOT part of encrypted block), (1 + payload + pad) must be a multiple of block_size.
+	// For cleartext, (4 + 1 + payload + pad) must be a multiple of 8.
+	block_size := 8
+	length_included := true
+	tag_size := 0
+	if cipher != nil && cipher.suite != .None {
+		tag_size = 16
+		length_included = false
+		if cipher.suite == .Aes128_Gcm do block_size = 16
+	}
+
+	unpadded := (length_included ? 4 : 0) + 1 + len(payload)
+	pad_len := block_size - (unpadded % block_size)
+	if pad_len < 4 do pad_len += block_size
+
+	packet_len := 1 + len(payload) + pad_len
+	total_wire := 4 + packet_len + tag_size
+	if total_wire > len(out) do return nil, .Buffer_Too_Small
+
+	// Write 4-byte big-endian packet_length.
+	plen := u32(packet_len)
+	out[0] = u8((plen >> 24) & 0xFF)
+	out[1] = u8((plen >> 16) & 0xFF)
+	out[2] = u8((plen >> 8) & 0xFF)
+	out[3] = u8(plen & 0xFF)
+	out[4] = u8(pad_len)
+	_ = memory.bytes_copy(out[5 : 5 + len(payload)], payload)
+
+	// Fill padding bytes.
+	pad_start := 5 + len(payload)
+	for i in 0 ..< pad_len {
+		out[pad_start + i] = i < len(pad_entropy) ? pad_entropy[i] : u8((i * 73 + 0x5A) & 0xFF)
+	}
+
+	if cipher == nil || cipher.suite == .None {
+		if cipher != nil do cipher.seq += 1
+		return out[:total_wire], .None
+	}
+
+	switch cipher.suite {
+	case .None:
+	case .ChaCha20_Poly1305:
+		nonce := chacha_seq_nonce(cipher.seq)
+		// 1. Encrypt 4-byte length with K_2 at counter 0.
+		plain_len := [4]u8{out[0], out[1], out[2], out[3]}
+		_ = chacha20poly1305.chacha20_xor(out[0:4], plain_len[:], cipher.k2, nonce, 0)
+		// 2. Derive 32-byte Poly1305 one-time key with K_1 at counter 0.
+		zeros: [32]u8
+		poly_key: chacha20poly1305.Key
+		defer crypto.wipe_value(&poly_key)
+		_ = chacha20poly1305.chacha20_xor(poly_key[:], zeros[:], cipher.k1, nonce, 0)
+		// 3. Encrypt payload (padding_length || payload || padding) with K_1 at counter 1.
+		_ = chacha20poly1305.chacha20_xor(out[4 : 4 + packet_len], out[4 : 4 + packet_len], cipher.k1, nonce, 1)
+		// 4. Poly1305 MAC over enc_len || enc_payload.
+		tag := chacha20poly1305.poly1305_mac(poly_key, out[:4 + packet_len])
+		_ = memory.bytes_copy(out[4 + packet_len : total_wire], tag[:])
+		cipher.seq += 1
+	case .Aes128_Gcm:
+		tag, serr := aes.gcm_seal_128(
+			out[4 : 4 + packet_len],
+			cipher.aes_key,
+			cipher.aes_iv,
+			out[0:4],
+			out[4 : 4 + packet_len],
+		)
+		if serr != .None do return nil, .Protocol_Error
+		_ = memory.bytes_copy(out[4 + packet_len : total_wire], tag[:])
+		aes_gcm_increment_iv(&cipher.aes_iv)
+		cipher.seq += 1
+	}
+
+	return out[:total_wire], .None
+}
+
+// Peeks the total wire byte count needed for the next SSHv2 packet starting at `wire[0:4]`.
+// Returns `(total_wire_bytes, packet_len, err)`. Requires `len(wire) >= 4`.
+packet_peek_wire_len :: proc "contextless" (
+	cipher: ^Cipher_State,
+	header: [4]u8,
+) -> (total_wire: int, packet_len: int, err: Error) {
+	plain_len := header
+	tag_size := 0
+	if cipher != nil && cipher.suite != .None {
+		tag_size = 16
+		if cipher.suite == .ChaCha20_Poly1305 {
+			nonce := chacha_seq_nonce(cipher.seq)
+			_ = chacha20poly1305.chacha20_xor(plain_len[:], header[:], cipher.k2, nonce, 0)
+		}
+	}
+	plen := (u32(plain_len[0]) << 24) | (u32(plain_len[1]) << 16) | (u32(plain_len[2]) << 8) | u32(plain_len[3])
+	if plen < 5 || int(plen) > MAX_PACKET_SIZE + 512 {
+		return 0, 0, .Malformed_Packet
+	}
+	return 4 + int(plen) + tag_size, int(plen), .None
+}
+
+// Decodes one complete SSHv2 packet from `wire` into `payload_out`, verifying the AEAD tag
+// before decrypting and incrementing `cipher.seq`. Returns `(payload, consumed, err)`.
+packet_decode :: proc "contextless" (
+	payload_out: []u8,
+	cipher:      ^Cipher_State,
+	wire:        []u8,
+) -> (payload: []u8, consumed: int, err: Error) {
+	if len(wire) < 4 do return nil, 0, .Truncated
+	hdr := [4]u8{wire[0], wire[1], wire[2], wire[3]}
+	total_wire, packet_len, perr := packet_peek_wire_len(cipher, hdr)
+	if perr != .None do return nil, 0, perr
+	if len(wire) < total_wire do return nil, 0, .Truncated
+
+	if packet_len > len(payload_out) do return nil, 0, .Buffer_Too_Small
+
+	if cipher == nil || cipher.suite == .None {
+		pad_len := int(wire[4])
+		if pad_len < 4 || 1 + pad_len > packet_len do return nil, 0, .Malformed_Packet
+		body_len := packet_len - 1 - pad_len
+		_ = memory.bytes_copy(payload_out[:body_len], wire[5 : 5 + body_len])
+		if cipher != nil do cipher.seq += 1
+		return payload_out[:body_len], total_wire, .None
+	}
+
+	switch cipher.suite {
+	case .None:
+	case .ChaCha20_Poly1305:
+		nonce := chacha_seq_nonce(cipher.seq)
+		zeros: [32]u8
+		poly_key: chacha20poly1305.Key
+		defer crypto.wipe_value(&poly_key)
+		_ = chacha20poly1305.chacha20_xor(poly_key[:], zeros[:], cipher.k1, nonce, 0)
+		expected_tag := chacha20poly1305.poly1305_mac(poly_key, wire[:4 + packet_len])
+		wire_tag := wire[4 + packet_len : total_wire]
+		if !crypto.constant_time_equal(expected_tag[:], wire_tag) {
+			return nil, 0, .Authentication_Failed
+		}
+		_ = chacha20poly1305.chacha20_xor(payload_out[:packet_len], wire[4 : 4 + packet_len], cipher.k1, nonce, 1)
+		cipher.seq += 1
+	case .Aes128_Gcm:
+		wire_tag: aes.Tag
+		_ = memory.bytes_copy(wire_tag[:], wire[4 + packet_len : total_wire])
+		oerr := aes.gcm_open_128(
+			payload_out[:packet_len],
+			cipher.aes_key,
+			cipher.aes_iv,
+			wire[0:4],
+			wire[4 : 4 + packet_len],
+			wire_tag,
+		)
+		if oerr != .None do return nil, 0, .Authentication_Failed
+		aes_gcm_increment_iv(&cipher.aes_iv)
+		cipher.seq += 1
+	}
+
+	pad_len := int(payload_out[0])
+	if pad_len < 4 || 1 + pad_len > packet_len do return nil, 0, .Malformed_Packet
+	body_len := packet_len - 1 - pad_len
+	// Shift payload down by 1 byte to drop padding_length.
+	if body_len > 0 {
+		_ = memory.bytes_copy(payload_out[:body_len], payload_out[1 : 1 + body_len])
+	}
+	return payload_out[:body_len], total_wire, .None
+}

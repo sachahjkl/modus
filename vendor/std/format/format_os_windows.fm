@@ -1,0 +1,18 @@
+#module format
+
+#import "std:sys/windows"
+
+@(private)
+write_console_bytes :: proc(is_error: bool, data: []u8) {
+	if len(data) == 0 do return
+	device := windows.STD_OUTPUT_HANDLE
+	if is_error do device = windows.STD_ERROR_HANDLE
+	handle := windows.standard_handle(device)
+	if !windows.handle_valid(handle) do return
+	offset := 0
+	for offset < len(data) {
+		written, ok := windows.write_bytes(handle, data[offset:])
+		if !ok || written == 0 do break
+		offset += int(written)
+	}
+}

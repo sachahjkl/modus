@@ -1,0 +1,79 @@
+#module ssh
+
+// Windows SSH agent transport over OpenSSH's `\\.\pipe\openssh-ssh-agent` named pipe.
+
+#import "base:target"
+#import "std:sys/windows"
+
+#if target.OS == .Windows {
+	@(private)
+	WIN_DEFAULT_AGENT_PIPE :: "\\\\.\\pipe\\openssh-ssh-agent"
+
+	@(private)
+	pipe_write_all :: proc "contextless" (h: windows.HANDLE, data: []u8) -> bool {
+		written := 0
+		for written < len(data) {
+			n: windows.DWORD
+			if !bool(windows.WriteFile(h, raw_data(data[written:]), windows.DWORD(len(data) - written), &n, nil)) || n == 0 {
+				return false
+			}
+			written += int(n)
+		}
+		return true
+	}
+
+	@(private)
+	pipe_read_exact :: proc "contextless" (h: windows.HANDLE, buf: []u8) -> bool {
+		filled := 0
+		for filled < len(buf) {
+			n: windows.DWORD
+			if !bool(windows.ReadFile(h, raw_data(buf[filled:]), windows.DWORD(len(buf) - filled), &n, nil)) || n == 0 {
+				return false
+			}
+			filled += int(n)
+		}
+		return true
+	}
+
+	@(private)
+	platform_agent_exchange :: proc(agent_path: string, req_payload: []u8, resp_buf: []u8) -> (resp: []u8, err: Error) {
+		path := len(agent_path) > 0 ? agent_path : WIN_DEFAULT_AGENT_PIPE
+		if len(path) >= 256 do return nil, .Agent_Unavailable
+		wpath: [257]u16
+		for i in 0 ..< len(path) {
+			wpath[i] = u16(path[i])
+		}
+		wpath[len(path)] = 0
+
+		h := windows.CreateFileW(
+			windows.LPCWSTR(raw_data(wpath[:])),
+			windows.GENERIC_READ | windows.GENERIC_WRITE,
+			0,
+			nil,
+			windows.OPEN_EXISTING,
+			0,
+			nil,
+		)
+		if h == windows.INVALID_HANDLE_VALUE || h == nil {
+			return nil, .Agent_Unavailable
+		}
+		defer _ = windows.CloseHandle(h)
+
+		hdr := [4]u8{
+			u8((len(req_payload) >> 24) & 0xFF),
+			u8((len(req_payload) >> 16) & 0xFF),
+			u8((len(req_payload) >> 8) & 0xFF),
+			u8(len(req_payload) & 0xFF),
+		}
+		if !pipe_write_all(h, hdr[:]) || !pipe_write_all(h, req_payload) {
+			return nil, .Io_Error
+		}
+
+		rhdr: [4]u8
+		if !pipe_read_exact(h, rhdr[:]) do return nil, .Io_Error
+		rlen := int((u32(rhdr[0]) << 24) | (u32(rhdr[1]) << 16) | (u32(rhdr[2]) << 8) | u32(rhdr[3]))
+		if rlen <= 0 || rlen > len(resp_buf) do return nil, .Buffer_Too_Small
+		if !pipe_read_exact(h, resp_buf[:rlen]) do return nil, .Io_Error
+		return resp_buf[:rlen], .None
+	}
+}

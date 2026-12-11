@@ -1,0 +1,933 @@
+#module lex
+
+// Reader and canonical writer for Lex data files (`lexicon.lex` and `pins.lex`,
+// src/md/features/vendor.md). Parses records (`{ name = value, ... }`), lists
+// (`[value, ...]`), strings, signed 64-bit integers, booleans, `blake3:<64 hex>`
+// hash literals, dotted calls (`name.name(arg, key = value)`), and block calls
+// (`lexicon { ... }`). Unsupported Lex forms (`let`, `with`, `if`, `match`,
+// string interpolation) are rejected with their line, column, and form name.
+//
+// ```formula
+// #module example
+//
+// #import "std:encoding/lex"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	storage: [16384]u8
+// 	arena := memory.arena_make(storage[:])
+// 	source := "lexicon { inputs = { raylib = github(\"someone/raylib\", branch = \"main\"), }, }"
+// 	doc, err, ok := lex.parse(source, "lexicon.lex", memory.arena_allocator(&arena))
+// 	assert(ok && len(err.message) == 0)
+// 	root := doc.values[doc.root]
+// 	assert(root.kind == .Call && root.text == "lexicon" && root.is_block_call)
+// 	args := lex.call_arguments(&doc, doc.root)
+// 	assert(len(args) == 1)
+// 	inputs, has_inputs := lex.record_find(&doc, args[0].value, "inputs")
+// 	assert(has_inputs)
+// 	raylib, has_raylib := lex.record_find(&doc, inputs.value, "raylib")
+// 	assert(has_raylib && doc.values[raylib.value].kind == .Call)
+// 	return 0
+// }
+// ```
+
+#import "std:hash/blake3"
+#import "std:memory"
+#import "std:sort"
+#import "std:strings"
+#import "std:text/utf8"
+
+// Index into `Document.values`; 0 is reserved as invalid.
+Value_Id :: distinct u32
+NO_VALUE :: Value_Id(0)
+
+// Maximum nesting depth of records, lists, and calls accepted by `parse`.
+MAX_NEST_DEPTH :: 128
+
+// Kind of a parsed Lex data value.
+Value_Kind :: enum u8 {
+	Invalid = 0,
+	Record,
+	List,
+	String,
+	Integer,
+	Boolean,
+	Hash,
+	Call,
+}
+
+// 1-based source position inside a Lex document.
+Place :: struct {
+	line:   int,
+	column: int,
+}
+
+// One `name = value` entry inside a Lex record.
+Field :: struct {
+	name:  string,
+	value: Value_Id,
+	place: Place,
+}
+
+// One positional or named (`name = value`) argument of a Lex call.
+Argument :: struct {
+	name:     string,
+	has_name: bool,
+	value:    Value_Id,
+	place:    Place,
+}
+
+// A single parsed Lex value stored inside `Document.values`.
+Value :: struct {
+	kind:          Value_Kind,
+	place:         Place,
+	text:          string,        // unescaped string content, raw hash text, or call target (`"github"`, `"a.b"`)
+	raw_text:      string,        // raw source slice between quotes for strings
+	int_value:     i64,
+	bool_value:    bool,
+	hash_digest:   blake3.Digest,
+	first_child:   u32,           // start index in `Document.fields`, `items`, or `arguments`
+	child_count:   u32,
+	is_block_call: bool,          // true for `name { ... }` form
+	had_escape:    bool,          // true when a string literal contained a `\` escape sequence
+}
+
+// Parsed Lex document with contiguous child pools for records, lists, and calls.
+Document :: struct {
+	source_path: string,
+	root:        Value_Id,
+	values:      []Value,
+	fields:      []Field,
+	items:       []Value_Id,
+	arguments:   []Argument,
+}
+
+// Parse failure location and message.
+Error :: struct {
+	path:    string,
+	line:    int,
+	column:  int,
+	message: string,
+}
+
+// Returns true when `name` is a reserved Lex keyword.
+is_keyword :: proc "contextless" (name: string) -> bool {
+	return name == "_" || name == "let" || name == "in" || name == "with" ||
+		name == "if" || name == "then" || name == "else" ||
+		name == "true" || name == "false" || name == "match"
+}
+
+// Parses a `blake3:<64 lowercase hex>` hash literal into its 32-byte digest.
+parse_blake3_hash :: proc "contextless" (text: string) -> (digest: blake3.Digest, ok: bool) {
+	if len(text) != 71 do return {}, false
+	if !strings.has_prefix(text, "blake3:") do return {}, false
+	bytes := transmute([]u8)text
+	for index in 0 ..< 32 {
+		c0 := bytes[7 + index * 2]
+		c1 := bytes[7 + index * 2 + 1]
+		hi: u8
+		if c0 >= '0' && c0 <= '9' do hi = c0 - '0'
+		else if c0 >= 'a' && c0 <= 'f' do hi = c0 - 'a' + 10
+		else do return {}, false
+		lo: u8
+		if c1 >= '0' && c1 <= '9' do lo = c1 - '0'
+		else if c1 >= 'a' && c1 <= 'f' do lo = c1 - 'a' + 10
+		else do return {}, false
+		digest[index] = (hi << 4) | lo
+	}
+	return digest, true
+}
+
+// Formats a 32-byte BLAKE3 digest as `"blake3:<64 lowercase hex>"`.
+format_blake3_hash :: proc(digest: blake3.Digest, allocator: Allocator = context.allocator) -> string {
+	hex := blake3.digest_hex(digest)
+	builder := strings.builder_make(71, allocator)
+	_, _ = strings.builder_write_string(&builder, "blake3:")
+	_, _ = strings.builder_write_string(&builder, transmute(string)(hex[:]))
+	return strings.to_string(&builder)
+}
+
+// Formats a parse `Error` as `"<path>:<line>:<column>: <message>"`.
+format_error :: proc(err: Error, allocator: Allocator = context.allocator) -> string {
+	builder := strings.builder_make(0, allocator)
+	if len(err.path) > 0 {
+		_, _ = strings.builder_write_string(&builder, err.path)
+	} else {
+		_, _ = strings.builder_write_string(&builder, "input.lex")
+	}
+	_ = strings.builder_write_byte(&builder, ':')
+	_, _ = strings.builder_write_i64(&builder, i64(err.line))
+	_ = strings.builder_write_byte(&builder, ':')
+	_, _ = strings.builder_write_i64(&builder, i64(err.column))
+	_, _ = strings.builder_write_string(&builder, ": ")
+	_, _ = strings.builder_write_string(&builder, err.message)
+	return strings.to_string(&builder)
+}
+
+// Returns the slice of fields belonging to record value `id`.
+record_fields :: proc "contextless" (doc: ^Document, id: Value_Id) -> []Field {
+	if id == NO_VALUE || int(id) >= len(doc.values) do return nil
+	v := doc.values[id]
+	if v.kind != .Record || v.child_count == 0 do return nil
+	return doc.fields[v.first_child : v.first_child + v.child_count]
+}
+
+// Looks up field `name` inside record value `id`.
+record_find :: proc "contextless" (doc: ^Document, id: Value_Id, name: string) -> (field: Field, found: bool) {
+	for entry in record_fields(doc, id) {
+		if entry.name == name do return entry, true
+	}
+	return {}, false
+}
+
+// Returns the slice of element `Value_Id`s belonging to list value `id`.
+list_items :: proc "contextless" (doc: ^Document, id: Value_Id) -> []Value_Id {
+	if id == NO_VALUE || int(id) >= len(doc.values) do return nil
+	v := doc.values[id]
+	if v.kind != .List || v.child_count == 0 do return nil
+	return doc.items[v.first_child : v.first_child + v.child_count]
+}
+
+// Returns the slice of arguments belonging to call value `id`.
+call_arguments :: proc "contextless" (doc: ^Document, id: Value_Id) -> []Argument {
+	if id == NO_VALUE || int(id) >= len(doc.values) do return nil
+	v := doc.values[id]
+	if v.kind != .Call || v.child_count == 0 do return nil
+	return doc.arguments[v.first_child : v.first_child + v.child_count]
+}
+
+// ============================================================================
+// Parser internals
+// ============================================================================
+
+@(private = "file")
+Parser :: struct {
+	allocator:   Allocator,
+	source_path: string,
+	source:      string,
+	bytes:       []u8,
+	pos:         int,
+	line:        int,
+	column:      int,
+	values:      []Value,
+	value_count: u32,
+	fields:      []Field,
+	field_count: u32,
+	items:       []Value_Id,
+	item_count:  u32,
+	args:        []Argument,
+	arg_count:   u32,
+	err:         Error,
+	has_error:   bool,
+}
+
+@(private = "file")
+parser_fail :: proc(p: ^Parser, place: Place, message: string) {
+	if p.has_error do return
+	p.has_error = true
+	p.err = Error{
+		path    = p.source_path,
+		line    = place.line,
+		column  = place.column,
+		message = message,
+	}
+}
+
+@(private = "file")
+parser_fail_named :: proc(p: ^Parser, place: Place, prefix: string, subject: string, suffix: string) {
+	if p.has_error do return
+	builder := strings.builder_make(0, p.allocator)
+	_, _ = strings.builder_write_string(&builder, prefix)
+	_, _ = strings.builder_write_string(&builder, subject)
+	_, _ = strings.builder_write_string(&builder, suffix)
+	parser_fail(p, place, strings.to_string(&builder))
+}
+
+@(private = "file")
+parser_place :: proc "contextless" (p: ^Parser) -> Place {
+	return Place{line = p.line, column = p.column}
+}
+
+@(private = "file")
+parser_advance :: proc(p: ^Parser) -> u8 {
+	ch := p.bytes[p.pos]
+	p.pos += 1
+	if ch == '\n' {
+		p.line += 1
+		p.column = 1
+	} else {
+		p.column += 1
+	}
+	return ch
+}
+
+@(private = "file")
+parser_skip_ws :: proc(p: ^Parser) {
+	for p.pos < len(p.bytes) {
+		ch := p.bytes[p.pos]
+		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
+			_ = parser_advance(p)
+			continue
+		}
+		if ch == '#' || (ch == '/' && p.pos + 1 < len(p.bytes) && p.bytes[p.pos + 1] == '/') {
+			for p.pos < len(p.bytes) && p.bytes[p.pos] != '\n' {
+				_ = parser_advance(p)
+			}
+			continue
+		}
+		break
+	}
+}
+
+@(private = "file")
+parser_peek :: proc(p: ^Parser) -> u8 {
+	parser_skip_ws(p)
+	if p.pos >= len(p.bytes) do return 0
+	return p.bytes[p.pos]
+}
+
+@(private = "file")
+is_ident_start :: proc "contextless" (ch: u8) -> bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
+}
+
+@(private = "file")
+is_ident_part :: proc "contextless" (ch: u8) -> bool {
+	return is_ident_start(ch) || (ch >= '0' && ch <= '9')
+}
+
+@(private = "file")
+parser_read_ident :: proc(p: ^Parser) -> (name: string, place: Place, ok: bool) {
+	parser_skip_ws(p)
+	place = parser_place(p)
+	if p.pos >= len(p.bytes) || !is_ident_start(p.bytes[p.pos]) do return "", place, false
+	start := p.pos
+	_ = parser_advance(p)
+	for p.pos < len(p.bytes) && is_ident_part(p.bytes[p.pos]) {
+		_ = parser_advance(p)
+	}
+	return p.source[start:p.pos], place, true
+}
+
+@(private = "file")
+parser_push_value :: proc(p: ^Parser, value: Value) -> (id: Value_Id, ok: bool) {
+	if int(p.value_count) >= len(p.values) {
+		nc := 32 if len(p.values) == 0 else len(p.values) * 2
+		raw, err := memory.allocate_bytes(nc * size_of(Value), align_of(Value), p.allocator)
+		if err != .None {
+			parser_fail(p, value.place, "out of memory while parsing Lex document")
+			return NO_VALUE, false
+		}
+		grown := ([^]Value)(raw_data(raw))[:nc]
+		for i in u32(0) ..< p.value_count do grown[i] = p.values[i]
+		p.values = grown
+	}
+	id = Value_Id(p.value_count)
+	p.values[p.value_count] = value
+	p.value_count += 1
+	return id, true
+}
+
+@(private = "file")
+parser_append_fields :: proc(p: ^Parser, src: []Field, place: Place) -> (first: u32, ok: bool) {
+	if len(src) == 0 do return 0, true
+	need := int(p.field_count) + len(src)
+	if need > len(p.fields) {
+		nc := max(need, max(len(p.fields) * 2, 32))
+		raw, err := memory.allocate_bytes(nc * size_of(Field), align_of(Field), p.allocator)
+		if err != .None {
+			parser_fail(p, place, "out of memory while parsing Lex record")
+			return 0, false
+		}
+		grown := ([^]Field)(raw_data(raw))[:nc]
+		for i in u32(0) ..< p.field_count do grown[i] = p.fields[i]
+		p.fields = grown
+	}
+	first = p.field_count
+	for f in src {
+		p.fields[p.field_count] = f
+		p.field_count += 1
+	}
+	return first, true
+}
+
+@(private = "file")
+parser_append_items :: proc(p: ^Parser, src: []Value_Id, place: Place) -> (first: u32, ok: bool) {
+	if len(src) == 0 do return 0, true
+	need := int(p.item_count) + len(src)
+	if need > len(p.items) {
+		nc := max(need, max(len(p.items) * 2, 32))
+		raw, err := memory.allocate_bytes(nc * size_of(Value_Id), align_of(Value_Id), p.allocator)
+		if err != .None {
+			parser_fail(p, place, "out of memory while parsing Lex list")
+			return 0, false
+		}
+		grown := ([^]Value_Id)(raw_data(raw))[:nc]
+		for i in u32(0) ..< p.item_count do grown[i] = p.items[i]
+		p.items = grown
+	}
+	first = p.item_count
+	for item in src {
+		p.items[p.item_count] = item
+		p.item_count += 1
+	}
+	return first, true
+}
+
+@(private = "file")
+parser_append_args :: proc(p: ^Parser, src: []Argument, place: Place) -> (first: u32, ok: bool) {
+	if len(src) == 0 do return 0, true
+	need := int(p.arg_count) + len(src)
+	if need > len(p.args) {
+		nc := max(need, max(len(p.args) * 2, 32))
+		raw, err := memory.allocate_bytes(nc * size_of(Argument), align_of(Argument), p.allocator)
+		if err != .None {
+			parser_fail(p, place, "out of memory while parsing Lex call")
+			return 0, false
+		}
+		grown := ([^]Argument)(raw_data(raw))[:nc]
+		for i in u32(0) ..< p.arg_count do grown[i] = p.args[i]
+		p.args = grown
+	}
+	first = p.arg_count
+	for a in src {
+		p.args[p.arg_count] = a
+		p.arg_count += 1
+	}
+	return first, true
+}
+
+@(private = "file")
+parser_parse_string :: proc(p: ^Parser) -> (id: Value_Id, ok: bool) {
+	place := parser_place(p)
+	_ = parser_advance(p) // '"'
+	raw_start := p.pos
+	had_escape := false
+	builder := strings.builder_make(0, p.allocator)
+	for p.pos < len(p.bytes) {
+		ch := p.bytes[p.pos]
+		if ch == '"' {
+			raw_end := p.pos
+			_ = parser_advance(p)
+			raw_slice := p.source[raw_start:raw_end]
+			if !utf8.is_valid_bytes(transmute([]u8)raw_slice, false) {
+				parser_fail(p, place, "string literal contains invalid UTF-8")
+				return NO_VALUE, false
+			}
+			text := strings.to_string(&builder) if had_escape else raw_slice
+			return parser_push_value(p, Value{
+				kind       = .String,
+				place      = place,
+				text       = text,
+				raw_text   = raw_slice,
+				had_escape = had_escape,
+			})
+		}
+		if ch == '\n' || ch == '\r' {
+			parser_fail(p, place, "unterminated string literal")
+			return NO_VALUE, false
+		}
+		if ch == '$' && p.pos + 1 < len(p.bytes) && p.bytes[p.pos + 1] == '{' {
+			parser_fail(p, parser_place(p), "unsupported Lex form `string interpolation`")
+			return NO_VALUE, false
+		}
+		if ch == '\\' {
+			if !had_escape {
+				had_escape = true
+				_, _ = strings.builder_write_string(&builder, p.source[raw_start:p.pos])
+			}
+			esc_place := parser_place(p)
+			_ = parser_advance(p)
+			if p.pos >= len(p.bytes) {
+				parser_fail(p, place, "unterminated string literal")
+				return NO_VALUE, false
+			}
+			esc := parser_advance(p)
+			switch esc {
+			case '"':  _ = strings.builder_write_byte(&builder, '"')
+			case '\\': _ = strings.builder_write_byte(&builder, '\\')
+			case 'n':  _ = strings.builder_write_byte(&builder, '\n')
+			case 'r':  _ = strings.builder_write_byte(&builder, '\r')
+			case 't':  _ = strings.builder_write_byte(&builder, '\t')
+			case '$':  _ = strings.builder_write_byte(&builder, '$')
+			case:
+				parser_fail(p, esc_place, "unsupported escape sequence in string literal")
+				return NO_VALUE, false
+			}
+			continue
+		}
+		if had_escape do _ = strings.builder_write_byte(&builder, ch)
+		_ = parser_advance(p)
+	}
+	parser_fail(p, place, "unterminated string literal")
+	return NO_VALUE, false
+}
+
+@(private = "file")
+parser_parse_integer :: proc(p: ^Parser) -> (id: Value_Id, ok: bool) {
+	place := parser_place(p)
+	neg := false
+	if p.bytes[p.pos] == '-' {
+		neg = true
+		_ = parser_advance(p)
+	}
+	if p.pos >= len(p.bytes) || p.bytes[p.pos] < '0' || p.bytes[p.pos] > '9' {
+		parser_fail(p, place, "expected integer literal")
+		return NO_VALUE, false
+	}
+	acc := u64(0)
+	limit := u64(1) << 63 if neg else (u64(1) << 63) - 1
+	for p.pos < len(p.bytes) {
+		ch := p.bytes[p.pos]
+		if ch == '_' {
+			_ = parser_advance(p)
+			continue
+		}
+		if ch < '0' || ch > '9' do break
+		digit := u64(ch - '0')
+		if acc > (limit - digit) / 10 {
+			parser_fail(p, place, "integer literal overflows signed 64-bit range")
+			return NO_VALUE, false
+		}
+		acc = acc * 10 + digit
+		_ = parser_advance(p)
+	}
+	signed_val := i64(0 - acc) if neg else i64(acc)
+	return parser_push_value(p, Value{kind = .Integer, place = place, int_value = signed_val})
+}
+
+@(private = "file")
+parser_parse_record :: proc(p: ^Parser, depth: int) -> (id: Value_Id, ok: bool) {
+	place := parser_place(p)
+	if depth >= MAX_NEST_DEPTH {
+		parser_fail(p, place, "Lex document nests too deeply")
+		return NO_VALUE, false
+	}
+	_ = parser_advance(p) // '{'
+
+	local_inline: [16]Field
+	local := local_inline[:]
+	local_count := 0
+	for {
+		ch := parser_peek(p)
+		if ch == '}' {
+			_ = parser_advance(p)
+			break
+		}
+		if ch == 0 {
+			parser_fail(p, place, "unterminated record (expected `}`)")
+			return NO_VALUE, false
+		}
+		fname, fplace, id_ok := parser_read_ident(p)
+		if !id_ok {
+			parser_fail(p, fplace, "expected field name")
+			return NO_VALUE, false
+		}
+		if is_keyword(fname) {
+			parser_fail_named(p, fplace, "keyword `", fname, "` cannot be used as a field name")
+			return NO_VALUE, false
+		}
+		for i in 0 ..< local_count {
+			if local[i].name == fname {
+				parser_fail_named(p, fplace, "duplicate field `", fname, "` in record")
+				return NO_VALUE, false
+			}
+		}
+		if parser_peek(p) != '=' {
+			parser_fail_named(p, parser_place(p), "expected `=` after field `", fname, "`")
+			return NO_VALUE, false
+		}
+		_ = parser_advance(p)
+		val_id, val_ok := parser_parse_value(p, depth + 1)
+		if !val_ok do return NO_VALUE, false
+		if local_count >= len(local) {
+			nc := len(local) * 2
+			raw, err := memory.allocate_bytes(nc * size_of(Field), align_of(Field), p.allocator)
+			if err != .None {
+				parser_fail(p, fplace, "out of memory while parsing Lex record")
+				return NO_VALUE, false
+			}
+			grown := ([^]Field)(raw_data(raw))[:nc]
+			for i in 0 ..< local_count do grown[i] = local[i]
+			local = grown
+		}
+		local[local_count] = Field{name = fname, value = val_id, place = fplace}
+		local_count += 1
+		next_ch := parser_peek(p)
+		if next_ch == ',' {
+			_ = parser_advance(p)
+		} else if next_ch != '}' {
+			parser_fail_named(p, parser_place(p), "expected `,` or `}` after field `", fname, "`")
+			return NO_VALUE, false
+		}
+	}
+	first, aok := parser_append_fields(p, local[:local_count], place)
+	if !aok do return NO_VALUE, false
+	return parser_push_value(p, Value{kind = .Record, place = place, first_child = first, child_count = u32(local_count)})
+}
+
+@(private = "file")
+parser_parse_list :: proc(p: ^Parser, depth: int) -> (id: Value_Id, ok: bool) {
+	place := parser_place(p)
+	if depth >= MAX_NEST_DEPTH {
+		parser_fail(p, place, "Lex document nests too deeply")
+		return NO_VALUE, false
+	}
+	_ = parser_advance(p) // '['
+
+	local_inline: [16]Value_Id
+	local := local_inline[:]
+	local_count := 0
+	for {
+		ch := parser_peek(p)
+		if ch == ']' {
+			_ = parser_advance(p)
+			break
+		}
+		if ch == 0 {
+			parser_fail(p, place, "unterminated list (expected `]`)")
+			return NO_VALUE, false
+		}
+		item_id, item_ok := parser_parse_value(p, depth + 1)
+		if !item_ok do return NO_VALUE, false
+		if local_count >= len(local) {
+			nc := len(local) * 2
+			raw, err := memory.allocate_bytes(nc * size_of(Value_Id), align_of(Value_Id), p.allocator)
+			if err != .None {
+				parser_fail(p, place, "out of memory while parsing Lex list")
+				return NO_VALUE, false
+			}
+			grown := ([^]Value_Id)(raw_data(raw))[:nc]
+			for i in 0 ..< local_count do grown[i] = local[i]
+			local = grown
+		}
+		local[local_count] = item_id
+		local_count += 1
+		next_ch := parser_peek(p)
+		if next_ch == ',' {
+			_ = parser_advance(p)
+		} else if next_ch != ']' {
+			parser_fail(p, parser_place(p), "expected `,` or `]` after list element")
+			return NO_VALUE, false
+		}
+	}
+	first, aok := parser_append_items(p, local[:local_count], place)
+	if !aok do return NO_VALUE, false
+	return parser_push_value(p, Value{kind = .List, place = place, first_child = first, child_count = u32(local_count)})
+}
+
+@(private = "file")
+parser_parse_call_args :: proc(p: ^Parser, callee: string, place: Place, depth: int) -> (id: Value_Id, ok: bool) {
+	if depth >= MAX_NEST_DEPTH {
+		parser_fail(p, place, "Lex document nests too deeply")
+		return NO_VALUE, false
+	}
+	_ = parser_advance(p) // '('
+	local_inline: [8]Argument
+	local := local_inline[:]
+	local_count := 0
+	for {
+		ch := parser_peek(p)
+		if ch == ')' {
+			_ = parser_advance(p)
+			break
+		}
+		if ch == 0 {
+			parser_fail_named(p, place, "unterminated call `", callee, "` (expected `)`)")
+			return NO_VALUE, false
+		}
+		// Look ahead for `name = value` named argument without consuming a value expression.
+		saved_pos := p.pos
+		saved_line := p.line
+		saved_col := p.column
+		arg_place := parser_place(p)
+		arg_name := ""
+		has_name := false
+		if cand, cplace, id_ok := parser_read_ident(p); id_ok && !is_keyword(cand) && parser_peek(p) == '=' {
+			_ = parser_advance(p) // '='
+			arg_name = cand
+			arg_place = cplace
+			has_name = true
+			for i in 0 ..< local_count {
+				if local[i].has_name && local[i].name == arg_name {
+					parser_fail_named(p, arg_place, "duplicate argument `", arg_name, "` in call")
+					return NO_VALUE, false
+				}
+			}
+		} else {
+			p.pos = saved_pos
+			p.line = saved_line
+			p.column = saved_col
+		}
+		val_id, val_ok := parser_parse_value(p, depth + 1)
+		if !val_ok do return NO_VALUE, false
+		if local_count >= len(local) {
+			nc := len(local) * 2
+			raw, err := memory.allocate_bytes(nc * size_of(Argument), align_of(Argument), p.allocator)
+			if err != .None {
+				parser_fail(p, arg_place, "out of memory while parsing Lex call")
+				return NO_VALUE, false
+			}
+			grown := ([^]Argument)(raw_data(raw))[:nc]
+			for i in 0 ..< local_count do grown[i] = local[i]
+			local = grown
+		}
+		local[local_count] = Argument{name = arg_name, has_name = has_name, value = val_id, place = arg_place}
+		local_count += 1
+		next_ch := parser_peek(p)
+		if next_ch == ',' {
+			_ = parser_advance(p)
+		} else if next_ch != ')' {
+			parser_fail_named(p, parser_place(p), "expected `,` or `)` in call `", callee, "`")
+			return NO_VALUE, false
+		}
+	}
+	first, aok := parser_append_args(p, local[:local_count], place)
+	if !aok do return NO_VALUE, false
+	return parser_push_value(p, Value{kind = .Call, place = place, text = callee, first_child = first, child_count = u32(local_count)})
+}
+
+@(private = "file")
+parser_parse_value :: proc(p: ^Parser, depth: int) -> (id: Value_Id, ok: bool) {
+	ch := parser_peek(p)
+	place := parser_place(p)
+	if ch == 0 {
+		parser_fail(p, place, "unexpected end of input")
+		return NO_VALUE, false
+	}
+	if ch == '{' do return parser_parse_record(p, depth)
+	if ch == '[' do return parser_parse_list(p, depth)
+	if ch == '"' do return parser_parse_string(p)
+	if ch == '-' || (ch >= '0' && ch <= '9') do return parser_parse_integer(p)
+	if ch == '|' {
+		parser_fail(p, place, "unsupported Lex form `function`")
+		return NO_VALUE, false
+	}
+	if !is_ident_start(ch) {
+		parser_fail(p, place, "unexpected character in Lex value")
+		return NO_VALUE, false
+	}
+	start := p.pos
+	first_ident, id_place, _ := parser_read_ident(p)
+	if first_ident == "true" || first_ident == "false" {
+		return parser_push_value(p, Value{kind = .Boolean, place = id_place, bool_value = first_ident == "true"})
+	}
+	if is_keyword(first_ident) {
+		parser_fail_named(p, id_place, "unsupported Lex form `", first_ident, "`")
+		return NO_VALUE, false
+	}
+	// Hash literal: `blake3:<64 lowercase hex>` (or any `<alg>:<hex>` immediately following identifier with no space).
+	if p.pos < len(p.bytes) && p.bytes[p.pos] == ':' {
+		_ = parser_advance(p)
+		for p.pos < len(p.bytes) {
+			hc := p.bytes[p.pos]
+			if (hc >= 'a' && hc <= 'z') || (hc >= 'A' && hc <= 'Z') || (hc >= '0' && hc <= '9') || hc == '_' || hc == '-' {
+				_ = parser_advance(p)
+			} else {
+				break
+			}
+		}
+		raw_hash := p.source[start:p.pos]
+		digest, hash_ok := parse_blake3_hash(raw_hash)
+		if !hash_ok {
+			parser_fail_named(p, id_place, "invalid hash literal `", raw_hash, "` (expected blake3:<64 lowercase hex digits>)")
+			return NO_VALUE, false
+		}
+		return parser_push_value(p, Value{kind = .Hash, place = id_place, text = raw_hash, hash_digest = digest})
+	}
+	// Dotted call target (`name` or `name.name...`), with no whitespace, comments, or keywords after `.`.
+	for p.pos < len(p.bytes) && p.bytes[p.pos] == '.' {
+		_ = parser_advance(p)
+		sub_place := parser_place(p)
+		if p.pos >= len(p.bytes) || !is_ident_start(p.bytes[p.pos]) {
+			parser_fail(p, sub_place, "expected identifier immediately after `.`")
+			return NO_VALUE, false
+		}
+		sub_start := p.pos
+		_ = parser_advance(p)
+		for p.pos < len(p.bytes) && is_ident_part(p.bytes[p.pos]) do _ = parser_advance(p)
+		sub_ident := p.source[sub_start:p.pos]
+		if is_keyword(sub_ident) {
+			parser_fail_named(p, sub_place, "keyword `", sub_ident, "` cannot appear after `.`")
+			return NO_VALUE, false
+		}
+	}
+	callee := p.source[start:p.pos]
+	next_ch := parser_peek(p)
+	if next_ch == '(' {
+		return parser_parse_call_args(p, callee, id_place, depth)
+	}
+	if next_ch == '{' {
+		rec_id, rec_ok := parser_parse_record(p, depth + 1)
+		if !rec_ok do return NO_VALUE, false
+		arg := [1]Argument{{value = rec_id, place = p.values[rec_id].place}}
+		first, aok := parser_append_args(p, arg[:], id_place)
+		if !aok do return NO_VALUE, false
+		return parser_push_value(p, Value{kind = .Call, place = id_place, text = callee, first_child = first, child_count = 1, is_block_call = true})
+	}
+	parser_fail_named(p, id_place, "unsupported Lex form `", callee, "` (expected call `(...)`, block `{ ... }`, or hash literal)")
+	return NO_VALUE, false
+}
+
+// Parses a Lex data document from `source`. Returns `(doc, err, ok)`.
+parse :: proc(source: string, source_path := "", allocator: Allocator = context.allocator) -> (doc: Document, err: Error, ok: bool) {
+	p := Parser{
+		allocator   = allocator,
+		source_path = source_path,
+		source      = source,
+		bytes       = transmute([]u8)source,
+		pos         = 0,
+		line        = 1,
+		column      = 1,
+	}
+	// Reserve index 0 as `NO_VALUE`.
+	if _, rok := parser_push_value(&p, Value{kind = .Invalid}); !rok {
+		return {}, p.err, false
+	}
+	root_id, root_ok := parser_parse_value(&p, 0)
+	if !root_ok do return {}, p.err, false
+	if parser_peek(&p) != 0 {
+		parser_fail(&p, parser_place(&p), "unexpected trailing content")
+		return {}, p.err, false
+	}
+	doc = Document{
+		source_path = source_path,
+		root        = root_id,
+		values      = p.values[:p.value_count],
+		fields      = p.fields[:p.field_count],
+		items       = p.items[:p.item_count],
+		arguments   = p.args[:p.arg_count],
+	}
+	return doc, {}, true
+}
+
+// ============================================================================
+// Canonical writer
+// ============================================================================
+
+@(private = "file")
+write_indent :: proc(builder: ^strings.Builder, indent: int) {
+	for _ in 0 ..< indent {
+		_, _ = strings.builder_write_string(builder, "  ")
+	}
+}
+
+// Writes `text` as a quoted, escaped Lex string literal into `builder`.
+write_escaped_string :: proc(builder: ^strings.Builder, text: string) #no_bounds_check {
+	_ = strings.builder_write_byte(builder, '"')
+	bytes := transmute([]u8)text
+	span_start := 0
+	for index := 0; index < len(bytes); index += 1 {
+		ch := bytes[index]
+		if ch != '"' && ch != '\\' && ch != '\n' && ch != '\r' && ch != '\t' && ch != '$' do continue
+		if index > span_start {
+			_, _ = strings.builder_write_string(builder, text[span_start:index])
+		}
+		switch ch {
+		case '"':  _, _ = strings.builder_write_string(builder, "\\\"")
+		case '\\': _, _ = strings.builder_write_string(builder, "\\\\")
+		case '\n': _, _ = strings.builder_write_string(builder, "\\n")
+		case '\r': _, _ = strings.builder_write_string(builder, "\\r")
+		case '\t': _, _ = strings.builder_write_string(builder, "\\t")
+		case '$':  _, _ = strings.builder_write_string(builder, "\\$")
+		}
+		span_start = index + 1
+	}
+	if span_start < len(bytes) {
+		_, _ = strings.builder_write_string(builder, text[span_start:])
+	}
+	_ = strings.builder_write_byte(builder, '"')
+}
+
+// Writes `doc.values[id]` in canonical Modus Lex form (2-space indent, record fields sorted in raw UTF-8 byte order,
+// trailing comma after every field and list item) into `builder`.
+write_canonical :: proc(builder: ^strings.Builder, doc: ^Document, id: Value_Id, indent := 0, allocator: Allocator = context.allocator) {
+	if id == NO_VALUE || int(id) >= len(doc.values) do return
+	v := doc.values[id]
+	switch v.kind {
+	case .Invalid:
+	case .Boolean:
+		_, _ = strings.builder_write_string(builder, "true" if v.bool_value else "false")
+	case .Integer:
+		_, _ = strings.builder_write_i64(builder, v.int_value)
+	case .String:
+		write_escaped_string(builder, v.text)
+	case .Hash:
+		hex := blake3.digest_hex(v.hash_digest)
+		_, _ = strings.builder_write_string(builder, "blake3:")
+		_, _ = strings.builder_write_string(builder, transmute(string)(hex[:]))
+	case .List:
+		items := list_items(doc, id)
+		if len(items) == 0 {
+			_, _ = strings.builder_write_string(builder, "[]")
+			return
+		}
+		_, _ = strings.builder_write_string(builder, "[\n")
+		for item in items {
+			write_indent(builder, indent + 1)
+			write_canonical(builder, doc, item, indent + 1, allocator)
+			_, _ = strings.builder_write_string(builder, ",\n")
+		}
+		write_indent(builder, indent)
+		_ = strings.builder_write_byte(builder, ']')
+	case .Record:
+		fields := record_fields(doc, id)
+		if len(fields) == 0 {
+			_, _ = strings.builder_write_string(builder, "{}")
+			return
+		}
+		// Copy fields into a scratch slice and sort strictly in raw UTF-8 byte order without mutating `doc`.
+		sorted_inline: [32]Field
+		sorted := sorted_inline[:len(fields)] if len(fields) <= len(sorted_inline) else nil
+		heap_sorted := false
+		if len(fields) > len(sorted_inline) {
+			raw, err := memory.allocate_bytes_non_zeroed(len(fields) * size_of(Field), align_of(Field), allocator)
+			if err != .None do return
+			sorted = ([^]Field)(raw_data(raw))[:len(fields)]
+			heap_sorted = true
+		}
+		defer if heap_sorted {
+			memory.free_slice(sorted, allocator)
+		}
+		for i in 0 ..< len(fields) do sorted[i] = fields[i]
+		sort.sort_slice(sorted, proc(a: Field, b: Field) -> bool {
+			return memory.bytes_compare(transmute([]u8)a.name, transmute([]u8)b.name) < 0
+		})
+		_, _ = strings.builder_write_string(builder, "{\n")
+		for f in sorted {
+			write_indent(builder, indent + 1)
+			_, _ = strings.builder_write_string(builder, f.name)
+			_, _ = strings.builder_write_string(builder, " = ")
+			write_canonical(builder, doc, f.value, indent + 1, allocator)
+			_, _ = strings.builder_write_string(builder, ",\n")
+		}
+		write_indent(builder, indent)
+		_ = strings.builder_write_byte(builder, '}')
+	case .Call:
+		_, _ = strings.builder_write_string(builder, v.text)
+		args := call_arguments(doc, id)
+		if v.is_block_call && len(args) == 1 && !args[0].has_name {
+			_ = strings.builder_write_byte(builder, ' ')
+			write_canonical(builder, doc, args[0].value, indent, allocator)
+			return
+		}
+		_ = strings.builder_write_byte(builder, '(')
+		for arg, i in args {
+			if i > 0 do _, _ = strings.builder_write_string(builder, ", ")
+			if arg.has_name {
+				_, _ = strings.builder_write_string(builder, arg.name)
+				_, _ = strings.builder_write_string(builder, " = ")
+			}
+			write_canonical(builder, doc, arg.value, indent, allocator)
+		}
+		_ = strings.builder_write_byte(builder, ')')
+	}
+}
+
+// Formats `doc` into canonical Modus Lex text ending with a single newline.
+format_canonical :: proc(doc: ^Document, allocator: Allocator = context.allocator) -> string {
+	builder := strings.builder_make(0, allocator)
+	write_canonical(&builder, doc, doc.root, 0, allocator)
+	_ = strings.builder_write_byte(&builder, '\n')
+	return strings.to_string(&builder)
+}

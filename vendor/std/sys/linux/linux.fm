@@ -1,0 +1,4551 @@
+#module linux
+
+// Linux x86-64 syscall import contract for Formula modules running on Linux
+// under elf_wrapper (host tools, compilation visualisers, and X11/Wayland
+// programs). Programs call files, memory, time, pipes, sockets, polling, and
+// process operations through `linux_slots`, which elf_wrapper binds to
+// position-independent Linux x86-64 syscall shims at startup.
+//
+// This module is specific to Linux: Modus rejects POSIX, ioctl, fcntl, and
+// negative errno conventions; Modus modules import modus:system directly.
+//
+// ```formula
+// #module example
+//
+// #import "std:sys/linux"
+//
+// main :: proc() -> int {
+// 	assert(size_of(linux.Slots) == linux.EXPORT_COUNT * 8)
+// 	assert(size_of(linux.Time_Specification) == 16)
+// 	assert(size_of(linux.Poll_Descriptor) == 8)
+// 	assert(size_of(linux.File_Status) == 144)
+// 	return 0
+// }
+// ```
+
+#import "base:intrinsics"
+#import "base:target"
+
+#if target.ARCH == .arm64 {
+	// Linux arm64 syscall number for `read`.
+	SYS_READ              :: uintptr(63)
+	// Linux arm64 syscall number for `write`.
+	SYS_WRITE             :: uintptr(64)
+	// Linux arm64 syscall number for `close`.
+	SYS_CLOSE             :: uintptr(57)
+	// Linux arm64 syscall number for `fstat`.
+	SYS_FSTAT             :: uintptr(80)
+	// Linux arm64 syscall number for `lseek`.
+	SYS_LSEEK             :: uintptr(62)
+	// Linux arm64 syscall number for `mmap`.
+	SYS_MMAP              :: uintptr(222)
+	// Linux arm64 syscall number for `mprotect`.
+	SYS_MPROTECT          :: uintptr(226)
+	// Linux arm64 syscall number for `munmap`.
+	SYS_MUNMAP            :: uintptr(215)
+	// Linux arm64 syscall number for `rt_sigaction`.
+	SYS_RT_SIGACTION      :: uintptr(134)
+	// Linux arm64 syscall number for `rt_sigprocmask`.
+	SYS_RT_SIGPROCMASK    :: uintptr(135)
+	// Linux arm64 syscall number for `rt_sigreturn`.
+	SYS_RT_SIGRETURN      :: uintptr(139)
+	// Linux arm64 syscall number for `ioctl`.
+	SYS_IOCTL             :: uintptr(29)
+	// Linux arm64 syscall number for `pread64`.
+	SYS_PREAD64           :: uintptr(67)
+	// Linux arm64 syscall number for `pwrite64`.
+	SYS_PWRITE64          :: uintptr(68)
+	// Linux arm64 syscall number for `sched_yield`.
+	SYS_SCHED_YIELD       :: uintptr(124)
+	// Linux arm64 syscall number for `madvise`.
+	SYS_MADVISE           :: uintptr(233)
+	// Linux arm64 syscall number for `nanosleep`.
+	SYS_NANOSLEEP         :: uintptr(101)
+	// Linux arm64 syscall number for `getpid`.
+	SYS_GETPID            :: uintptr(172)
+	// Linux arm64 syscall number for `socket`.
+	SYS_SOCKET            :: uintptr(198)
+	// Linux arm64 syscall number for `connect`.
+	SYS_CONNECT           :: uintptr(203)
+	// Linux arm64 syscall number for `accept`.
+	SYS_ACCEPT            :: uintptr(202)
+	// Linux arm64 syscall number for `sendto`.
+	SYS_SENDTO            :: uintptr(206)
+	// Linux arm64 syscall number for `recvfrom`.
+	SYS_RECVFROM          :: uintptr(207)
+	// Linux arm64 syscall number for `sendmsg`.
+	SYS_SENDMSG           :: uintptr(211)
+	// Linux arm64 syscall number for `recvmsg`.
+	SYS_RECVMSG           :: uintptr(212)
+	// Linux arm64 syscall number for `shutdown`.
+	SYS_SHUTDOWN          :: uintptr(210)
+	// Linux arm64 syscall number for `bind`.
+	SYS_BIND              :: uintptr(200)
+	// Linux arm64 syscall number for `listen`.
+	SYS_LISTEN            :: uintptr(201)
+	// Linux arm64 syscall number for `getsockname`.
+	SYS_GETSOCKNAME       :: uintptr(204)
+	// Linux arm64 syscall number for `setsockopt`.
+	SYS_SETSOCKOPT        :: uintptr(208)
+	// Linux arm64 syscall number for `getsockopt`.
+	SYS_GETSOCKOPT        :: uintptr(209)
+	// Linux arm64 syscall number for `clone`.
+	SYS_CLONE             :: uintptr(220)
+	// Linux arm64 syscall number for `execve`.
+	SYS_EXECVE            :: uintptr(221)
+	// Linux arm64 syscall number for thread exit.
+	SYS_EXIT              :: uintptr(93)
+	// Linux arm64 syscall number for `wait4`.
+	SYS_WAIT4             :: uintptr(260)
+	// Linux arm64 syscall number for `kill`.
+	SYS_KILL              :: uintptr(129)
+	// Linux arm64 syscall number for `fcntl`.
+	SYS_FCNTL             :: uintptr(25)
+	// Linux arm64 syscall number for `flock`.
+	SYS_FLOCK             :: uintptr(32)
+	// Linux arm64 syscall number for `fsync`.
+	SYS_FSYNC             :: uintptr(82)
+	// Linux arm64 syscall number for `ftruncate`.
+	SYS_FTRUNCATE         :: uintptr(46)
+	// Linux arm64 syscall number for `getcwd`.
+	SYS_GETCWD            :: uintptr(17)
+	// Linux arm64 syscall number for `chdir`.
+	SYS_CHDIR             :: uintptr(49)
+	// Linux arm64 syscall number for `fchmod`.
+	SYS_FCHMOD            :: uintptr(52)
+	// Linux arm64 syscall number for `umask`.
+	SYS_UMASK             :: uintptr(166)
+	// Linux arm64 syscall number for `getuid`.
+	SYS_GETUID            :: uintptr(174)
+	// Linux arm64 syscall number for `geteuid`.
+	SYS_GETEUID           :: uintptr(175)
+	// Linux arm64 syscall number for `getppid`.
+	SYS_GETPPID           :: uintptr(173)
+	// Linux arm64 syscall number for `setsid`.
+	SYS_SETSID            :: uintptr(157)
+	// Linux arm64 syscall number for `sigaltstack`.
+	SYS_SIGALTSTACK       :: uintptr(132)
+	// Linux arm64 syscall number for `setpriority`.
+	SYS_SETPRIORITY       :: uintptr(140)
+	// Linux arm64 syscall number for `prctl`.
+	SYS_PRCTL             :: uintptr(167)
+	// Linux arm64 syscall number for `setrlimit`.
+	SYS_SETRLIMIT         :: uintptr(164)
+	// Linux arm64 syscall number for `gettid`.
+	SYS_GETTID            :: uintptr(178)
+	// Linux arm64 syscall number for `futex`.
+	SYS_FUTEX             :: uintptr(98)
+	// Linux arm64 syscall number for `sched_setaffinity`.
+	SYS_SCHED_SETAFFINITY :: uintptr(122)
+	// Linux arm64 syscall number for `sched_getaffinity`.
+	SYS_SCHED_GETAFFINITY :: uintptr(123)
+	// Linux arm64 syscall number for `getdents64`.
+	SYS_GETDENTS64        :: uintptr(61)
+	// Linux arm64 syscall number for `clock_gettime`.
+	SYS_CLOCK_GETTIME     :: uintptr(113)
+	// Linux arm64 syscall number for `exit_group`.
+	SYS_EXIT_GROUP        :: uintptr(94)
+	// Linux arm64 syscall number for `epoll_ctl`.
+	SYS_EPOLL_CTL         :: uintptr(21)
+	// Linux arm64 syscall number for `tgkill`.
+	SYS_TGKILL            :: uintptr(131)
+	// Linux arm64 syscall number for `waitid`.
+	SYS_WAITID            :: uintptr(95)
+	// Linux arm64 syscall number for `inotify_add_watch`.
+	SYS_INOTIFY_ADD_WATCH :: uintptr(27)
+	// Linux arm64 syscall number for `inotify_rm_watch`.
+	SYS_INOTIFY_RM_WATCH  :: uintptr(28)
+	// Linux arm64 syscall number for `openat`.
+	SYS_OPENAT            :: uintptr(56)
+	// Linux arm64 syscall number for `mkdirat`.
+	SYS_MKDIRAT           :: uintptr(34)
+	// Linux arm64 syscall number for `newfstatat`.
+	SYS_NEWFSTATAT        :: uintptr(79)
+	// Linux arm64 syscall number for `unlinkat`.
+	SYS_UNLINKAT          :: uintptr(35)
+	// Linux arm64 syscall number for `renameat`.
+	SYS_RENAMEAT          :: uintptr(38)
+	// Linux arm64 syscall number for `symlinkat`.
+	SYS_SYMLINKAT         :: uintptr(36)
+	// Linux arm64 syscall number for `readlinkat`.
+	SYS_READLINKAT        :: uintptr(78)
+	// Linux arm64 syscall number for `fchmodat`.
+	SYS_FCHMODAT          :: uintptr(53)
+	// Linux arm64 syscall number for `faccessat`.
+	SYS_FACCESSAT         :: uintptr(48)
+	// Linux arm64 syscall number for `ppoll`.
+	SYS_PPOLL             :: uintptr(73)
+	// Linux arm64 syscall number for `unshare`.
+	SYS_UNSHARE           :: uintptr(97)
+	// Linux arm64 syscall number for `epoll_pwait`.
+	SYS_EPOLL_PWAIT       :: uintptr(22)
+	// Linux arm64 syscall number for `accept4`.
+	SYS_ACCEPT4           :: uintptr(242)
+	// Linux arm64 syscall number for `eventfd2`.
+	SYS_EVENTFD2          :: uintptr(19)
+	// Linux arm64 syscall number for `epoll_create1`.
+	SYS_EPOLL_CREATE1     :: uintptr(20)
+	// Linux arm64 syscall number for `dup3`.
+	SYS_DUP3              :: uintptr(24)
+	// Linux arm64 syscall number for `pipe2`.
+	SYS_PIPE2             :: uintptr(59)
+	// Linux arm64 syscall number for `inotify_init1`.
+	SYS_INOTIFY_INIT1     :: uintptr(26)
+	// Linux arm64 syscall number for `renameat2`.
+	SYS_RENAMEAT2         :: uintptr(276)
+	// Linux arm64 syscall number for `getrandom`.
+	SYS_GETRANDOM         :: uintptr(278)
+	// Linux arm64 syscall number for `memfd_create`.
+	SYS_MEMFD_CREATE      :: uintptr(279)
+	// Linux arm64 syscall number for `statx`.
+	SYS_STATX             :: uintptr(291)
+	// Linux arm64 syscall number for `pidfd_open`.
+	SYS_PIDFD_OPEN        :: uintptr(434)
+	// Linux arm64 syscall number for `close_range`.
+	SYS_CLOSE_RANGE       :: uintptr(436)
+} else {
+	// Linux x86-64 syscall number for `read`.
+	SYS_READ              :: uintptr(0)
+	// Linux x86-64 syscall number for `write`.
+	SYS_WRITE             :: uintptr(1)
+	// Linux x86-64 syscall number for `close`.
+	SYS_CLOSE             :: uintptr(3)
+	// Linux x86-64 syscall number for `fstat`.
+	SYS_FSTAT             :: uintptr(5)
+	// Linux x86-64 syscall number for `lseek`.
+	SYS_LSEEK             :: uintptr(8)
+	// Linux x86-64 syscall number for `mmap`.
+	SYS_MMAP              :: uintptr(9)
+	// Linux x86-64 syscall number for `mprotect`.
+	SYS_MPROTECT          :: uintptr(10)
+	// Linux x86-64 syscall number for `munmap`.
+	SYS_MUNMAP            :: uintptr(11)
+	// Linux x86-64 syscall number for `rt_sigaction`.
+	SYS_RT_SIGACTION      :: uintptr(13)
+	// Linux x86-64 syscall number for `rt_sigprocmask`.
+	SYS_RT_SIGPROCMASK    :: uintptr(14)
+	// Linux x86-64 syscall number for `rt_sigreturn`.
+	SYS_RT_SIGRETURN      :: uintptr(15)
+	// Linux x86-64 syscall number for `ioctl`.
+	SYS_IOCTL             :: uintptr(16)
+	// Linux x86-64 syscall number for `pread64`.
+	SYS_PREAD64           :: uintptr(17)
+	// Linux x86-64 syscall number for `pwrite64`.
+	SYS_PWRITE64          :: uintptr(18)
+	// Linux x86-64 syscall number for `sched_yield`.
+	SYS_SCHED_YIELD       :: uintptr(24)
+	// Linux x86-64 syscall number for `madvise`.
+	SYS_MADVISE           :: uintptr(28)
+	// Linux x86-64 syscall number for `nanosleep`.
+	SYS_NANOSLEEP         :: uintptr(35)
+	// Linux x86-64 syscall number for `getpid`.
+	SYS_GETPID            :: uintptr(39)
+	// Linux x86-64 syscall number for `socket`.
+	SYS_SOCKET            :: uintptr(41)
+	// Linux x86-64 syscall number for `connect`.
+	SYS_CONNECT           :: uintptr(42)
+	// Linux x86-64 syscall number for `accept`.
+	SYS_ACCEPT            :: uintptr(43)
+	// Linux x86-64 syscall number for `sendto`.
+	SYS_SENDTO            :: uintptr(44)
+	// Linux x86-64 syscall number for `recvfrom`.
+	SYS_RECVFROM          :: uintptr(45)
+	// Linux x86-64 syscall number for `sendmsg`.
+	SYS_SENDMSG           :: uintptr(46)
+	// Linux x86-64 syscall number for `recvmsg`.
+	SYS_RECVMSG           :: uintptr(47)
+	// Linux x86-64 syscall number for `shutdown`.
+	SYS_SHUTDOWN          :: uintptr(48)
+	// Linux x86-64 syscall number for `bind`.
+	SYS_BIND              :: uintptr(49)
+	// Linux x86-64 syscall number for `listen`.
+	SYS_LISTEN            :: uintptr(50)
+	// Linux x86-64 syscall number for `getsockname`.
+	SYS_GETSOCKNAME       :: uintptr(51)
+	// Linux x86-64 syscall number for `setsockopt`.
+	SYS_SETSOCKOPT        :: uintptr(54)
+	// Linux x86-64 syscall number for `getsockopt`.
+	SYS_GETSOCKOPT        :: uintptr(55)
+	// Linux x86-64 syscall number for `clone`.
+	SYS_CLONE             :: uintptr(56)
+	// Linux x86-64 syscall number for `execve`.
+	SYS_EXECVE            :: uintptr(59)
+	// Linux x86-64 syscall number for thread exit.
+	SYS_EXIT              :: uintptr(60)
+	// Linux x86-64 syscall number for `wait4`.
+	SYS_WAIT4             :: uintptr(61)
+	// Linux x86-64 syscall number for `kill`.
+	SYS_KILL              :: uintptr(62)
+	// Linux x86-64 syscall number for `fcntl`.
+	SYS_FCNTL             :: uintptr(72)
+	// Linux x86-64 syscall number for `flock`.
+	SYS_FLOCK             :: uintptr(73)
+	// Linux x86-64 syscall number for `fsync`.
+	SYS_FSYNC             :: uintptr(74)
+	// Linux x86-64 syscall number for `ftruncate`.
+	SYS_FTRUNCATE         :: uintptr(77)
+	// Linux x86-64 syscall number for `getcwd`.
+	SYS_GETCWD            :: uintptr(79)
+	// Linux x86-64 syscall number for `chdir`.
+	SYS_CHDIR             :: uintptr(80)
+	// Linux x86-64 syscall number for `fchmod`.
+	SYS_FCHMOD            :: uintptr(91)
+	// Linux x86-64 syscall number for `umask`.
+	SYS_UMASK             :: uintptr(95)
+	// Linux x86-64 syscall number for `getuid`.
+	SYS_GETUID            :: uintptr(102)
+	// Linux x86-64 syscall number for `geteuid`.
+	SYS_GETEUID           :: uintptr(107)
+	// Linux x86-64 syscall number for `getppid`.
+	SYS_GETPPID           :: uintptr(110)
+	// Linux x86-64 syscall number for `setsid`.
+	SYS_SETSID            :: uintptr(112)
+	// Linux x86-64 syscall number for `sigaltstack`.
+	SYS_SIGALTSTACK       :: uintptr(131)
+	// Linux x86-64 syscall number for `setpriority`.
+	SYS_SETPRIORITY       :: uintptr(141)
+	// Linux x86-64 syscall number for `prctl`.
+	SYS_PRCTL             :: uintptr(157)
+	// Linux x86-64 syscall number for `setrlimit`.
+	SYS_SETRLIMIT         :: uintptr(160)
+	// Linux x86-64 syscall number for `gettid`.
+	SYS_GETTID            :: uintptr(186)
+	// Linux x86-64 syscall number for `futex`.
+	SYS_FUTEX             :: uintptr(202)
+	// Linux x86-64 syscall number for `sched_setaffinity`.
+	SYS_SCHED_SETAFFINITY :: uintptr(203)
+	// Linux x86-64 syscall number for `sched_getaffinity`.
+	SYS_SCHED_GETAFFINITY :: uintptr(204)
+	// Linux x86-64 syscall number for `getdents64`.
+	SYS_GETDENTS64        :: uintptr(217)
+	// Linux x86-64 syscall number for `clock_gettime`.
+	SYS_CLOCK_GETTIME     :: uintptr(228)
+	// Linux x86-64 syscall number for `exit_group`.
+	SYS_EXIT_GROUP        :: uintptr(231)
+	// Linux x86-64 syscall number for `epoll_ctl`.
+	SYS_EPOLL_CTL         :: uintptr(233)
+	// Linux x86-64 syscall number for `tgkill`.
+	SYS_TGKILL            :: uintptr(234)
+	// Linux x86-64 syscall number for `waitid`.
+	SYS_WAITID            :: uintptr(247)
+	// Linux x86-64 syscall number for `inotify_add_watch`.
+	SYS_INOTIFY_ADD_WATCH :: uintptr(254)
+	// Linux x86-64 syscall number for `inotify_rm_watch`.
+	SYS_INOTIFY_RM_WATCH  :: uintptr(255)
+	// Linux x86-64 syscall number for `openat`.
+	SYS_OPENAT            :: uintptr(257)
+	// Linux x86-64 syscall number for `mkdirat`.
+	SYS_MKDIRAT           :: uintptr(258)
+	// Linux x86-64 syscall number for `newfstatat`.
+	SYS_NEWFSTATAT        :: uintptr(262)
+	// Linux x86-64 syscall number for `unlinkat`.
+	SYS_UNLINKAT          :: uintptr(263)
+	// Linux x86-64 syscall number for `renameat`.
+	SYS_RENAMEAT          :: uintptr(264)
+	// Linux x86-64 syscall number for `symlinkat`.
+	SYS_SYMLINKAT         :: uintptr(266)
+	// Linux x86-64 syscall number for `readlinkat`.
+	SYS_READLINKAT        :: uintptr(267)
+	// Linux x86-64 syscall number for `fchmodat`.
+	SYS_FCHMODAT          :: uintptr(268)
+	// Linux x86-64 syscall number for `faccessat`.
+	SYS_FACCESSAT         :: uintptr(269)
+	// Linux x86-64 syscall number for `ppoll`.
+	SYS_PPOLL             :: uintptr(271)
+	// Linux x86-64 syscall number for `unshare`.
+	SYS_UNSHARE           :: uintptr(272)
+	// Linux x86-64 syscall number for `epoll_pwait`.
+	SYS_EPOLL_PWAIT       :: uintptr(281)
+	// Linux x86-64 syscall number for `accept4`.
+	SYS_ACCEPT4           :: uintptr(288)
+	// Linux x86-64 syscall number for `eventfd2`.
+	SYS_EVENTFD2          :: uintptr(290)
+	// Linux x86-64 syscall number for `epoll_create1`.
+	SYS_EPOLL_CREATE1     :: uintptr(291)
+	// Linux x86-64 syscall number for `dup3`.
+	SYS_DUP3              :: uintptr(292)
+	// Linux x86-64 syscall number for `pipe2`.
+	SYS_PIPE2             :: uintptr(293)
+	// Linux x86-64 syscall number for `inotify_init1`.
+	SYS_INOTIFY_INIT1     :: uintptr(294)
+	// Linux x86-64 syscall number for `renameat2`.
+	SYS_RENAMEAT2         :: uintptr(316)
+	// Linux x86-64 syscall number for `getrandom`.
+	SYS_GETRANDOM         :: uintptr(318)
+	// Linux x86-64 syscall number for `memfd_create`.
+	SYS_MEMFD_CREATE      :: uintptr(319)
+	// Linux x86-64 syscall number for `statx`.
+	SYS_STATX             :: uintptr(332)
+	// Linux x86-64 syscall number for `pidfd_open`.
+	SYS_PIDFD_OPEN        :: uintptr(434)
+	// Linux x86-64 syscall number for `close_range`.
+	SYS_CLOSE_RANGE       :: uintptr(436)
+}
+
+// The releases of Linux that this module names, as `target.Os_Version` encodes a version: major << 48 | minor << 32,
+// so `#if target.OS_MINIMUM >= linux.KERNEL_6_9` compares them (src/md/features/windows_availability.md, "Linux: the
+// oldest kernel"): the floor, and each release from which a syscall or a flag of this module works, which the comment
+// of the flag names with the commit of Linux that added it. The first release of each syscall is in syscalls.txt. They
+// are untyped: the compilers of the seed and older compilers compile this module, and their `base:target` has no
+// `Os_Version`.
+KERNEL_4_18 :: 4 << 48 | 18 << 32
+KERNEL_4_19 :: 4 << 48 | 19 << 32
+KERNEL_5_1  :: 5 << 48 | 1 << 32
+KERNEL_5_2  :: 5 << 48 | 2 << 32
+KERNEL_5_3  :: 5 << 48 | 3 << 32
+KERNEL_5_4  :: 5 << 48 | 4 << 32
+KERNEL_5_5  :: 5 << 48 | 5 << 32
+KERNEL_5_6  :: 5 << 48 | 6 << 32
+KERNEL_5_7  :: 5 << 48 | 7 << 32
+KERNEL_5_8  :: 5 << 48 | 8 << 32
+KERNEL_5_9  :: 5 << 48 | 9 << 32
+KERNEL_5_10 :: 5 << 48 | 10 << 32
+KERNEL_5_11 :: 5 << 48 | 11 << 32
+KERNEL_5_14 :: 5 << 48 | 14 << 32
+KERNEL_5_15 :: 5 << 48 | 15 << 32
+KERNEL_5_16 :: 5 << 48 | 16 << 32
+KERNEL_5_18 :: 5 << 48 | 18 << 32
+KERNEL_5_19 :: 5 << 48 | 19 << 32
+KERNEL_6_1  :: 6 << 48 | 1 << 32
+KERNEL_6_3  :: 6 << 48 | 3 << 32
+KERNEL_6_5  :: 6 << 48 | 5 << 32
+KERNEL_6_6  :: 6 << 48 | 6 << 32
+KERNEL_6_7  :: 6 << 48 | 7 << 32
+KERNEL_6_8  :: 6 << 48 | 8 << 32
+KERNEL_6_9  :: 6 << 48 | 9 << 32
+KERNEL_6_10 :: 6 << 48 | 10 << 32
+KERNEL_6_11 :: 6 << 48 | 11 << 32
+KERNEL_6_12 :: 6 << 48 | 12 << 32
+KERNEL_6_13 :: 6 << 48 | 13 << 32
+KERNEL_6_14 :: 6 << 48 | 14 << 32
+KERNEL_6_15 :: 6 << 48 | 15 << 32
+KERNEL_6_16 :: 6 << 48 | 16 << 32
+KERNEL_6_17 :: 6 << 48 | 17 << 32
+
+// The oldest kernel that formula supports, the default and the lowest value of `--os-minimum` on Linux: the oldest
+// kernel of a major distribution still in its standard support on 2026-12-10, 4.18 of Red Hat Enterprise Linux 8,
+// whose maintenance support ends on 2029-05-31. A syscall of the library from a later release has its fallback
+// (`close_range`), or none exists and its caller gets ENOSYS (`pidfd_open`).
+KERNEL_FLOOR :: KERNEL_4_18
+// Reads a version of Linux `6.9`, two decimal numbers, as major << 48 | minor << 32, each below 2^16. A syscall comes
+// with a release `<major>.<minor>`, so a third number has no meaning here. Returns false for any other text.
+version_parse :: proc "contextless" (text: string) -> (version: u64, ok: bool) {
+	parts: [2]u64
+	count := 0
+	digits := 0
+	for index in 0 ..< len(text) {
+		character := text[index]
+		if character == '.' && digits > 0 && count < 1 {
+			count += 1
+			digits = 0
+			continue
+		}
+		if character < '0' || character > '9' || digits == 5 do return 0, false
+		parts[count] = parts[count] * 10 + u64(character - '0')
+		digits += 1
+	}
+	if digits == 0 || count != 1 || parts[0] > 0xFFFF || parts[1] > 0xFFFF do return 0, false
+	return parts[0] << 48 | parts[1] << 32, true
+}
+
+// The most bytes of the text of a version: two numbers of at most 5 digits, and a dot.
+VERSION_TEXT_MOST :: 11
+
+// Writes `version` as `6.9` into `buffer`, which holds `VERSION_TEXT_MOST` bytes, and returns the text.
+version_text :: proc "contextless" (buffer: ^[VERSION_TEXT_MOST]u8, version: u64) -> string {
+	parts := [2]u64{version >> 48, (version >> 32) & 0xFFFF}
+	used := 0
+	for part, index in parts {
+		if index > 0 {
+			buffer[used] = '.'
+			used += 1
+		}
+		digits: [5]u8
+		count := 0
+		value := part
+		for {
+			digits[count] = u8('0' + value % 10)
+			count += 1
+			value /= 10
+			if value == 0 do break
+		}
+		for count > 0 {
+			count -= 1
+			buffer[used] = digits[count]
+			used += 1
+		}
+	}
+	return string(buffer[:used])
+}
+// Special directory descriptor selecting current working directory for *at syscalls.
+AT_FDCWD                :: i32(-100)
+// Do not fail if the target already exists in renameat2.
+// The value of RENAME_NOREPLACE, which renameat2 takes since Linux 3.15; the name is from 6.12.
+AT_RENAME_NOREPLACE     :: i32(0x0001)
+// Request unique 64-bit mount ID in name_to_handle_at.
+// From Linux 6.12, commit 4356d575ef0f.
+AT_HANDLE_MNT_ID_UNIQUE :: i32(0x0001)
+// Atomically exchange source and target in renameat2.
+// The value of RENAME_EXCHANGE, which renameat2 takes since Linux 3.15; the name is from 6.12.
+AT_RENAME_EXCHANGE      :: i32(0x0002)
+// Request a connectable file handle in name_to_handle_at.
+// From Linux 6.13, commit c374196b2b9f.
+AT_HANDLE_CONNECTABLE   :: i32(0x0002)
+// Create a whiteout object at source in renameat2.
+// The value of RENAME_WHITEOUT, which renameat2 takes since Linux 3.15; the name is from 6.12.
+AT_RENAME_WHITEOUT      :: i32(0x0004)
+// Do not follow symbolic links in *at syscalls.
+AT_SYMLINK_NOFOLLOW     :: i32(0x0100)
+// Remove directory instead of unlinking file in unlinkat.
+AT_REMOVEDIR            :: i32(0x0200)
+// Check access using effective IDs in faccessat.
+// From Linux 5.8, commit c8ffd8bcdd28.
+AT_EACCESS              :: i32(0x0200)
+// Request a file ID rather than an openable handle in name_to_handle_at.
+// From Linux 6.5, commit 96b2b072ee62.
+AT_HANDLE_FID           :: i32(0x0200)
+// Follow symbolic links in linkat and similar *at syscalls.
+AT_SYMLINK_FOLLOW       :: i32(0x0400)
+// Suppress terminal automount traversal in *at syscalls.
+AT_NO_AUTOMOUNT         :: i32(0x0800)
+// Operate on the directory descriptor itself when path is empty.
+AT_EMPTY_PATH           :: i32(0x1000)
+// Synchronize attributes as stat does in `statx`.
+AT_STATX_SYNC_AS_STAT   :: i32(0x0000)
+// Force attribute synchronization with the server in `statx`.
+AT_STATX_FORCE_SYNC     :: i32(0x2000)
+// Avoid attribute synchronization with the server in `statx`.
+AT_STATX_DONT_SYNC      :: i32(0x4000)
+// Bitmask extracting the synchronization mode in `statx`.
+AT_STATX_SYNC_TYPE      :: i32(0x6000)
+// Apply operation recursively across a mount tree.
+// From Linux 5.2, commit a07b20004793.
+AT_RECURSIVE            :: i32(0x8000)
+// Check whether a file is executable under execveat without executing it.
+// From Linux 6.14, commit a5874fde3c08.
+AT_EXECVE_CHECK         :: i32(0x10000)
+
+// Negative Linux errno for interrupted system call.
+EINTR        :: i64(-4)
+// Negative Linux errno for resource temporarily unavailable.
+EAGAIN       :: i64(-11)
+// Negative Linux errno for file already exists.
+EEXIST       :: i64(-17)
+// Negative Linux errno for path is a directory.
+EISDIR       :: i64(-21)
+// Negative Linux errno for an executable that a process holds open for writing.
+ETEXT_BUSY   :: i64(-26)
+// Negative Linux errno for invalid argument.
+EINVAL       :: i64(-22)
+// Negative Linux errno for broken pipe.
+EPIPE        :: i64(-32)
+// Negative Linux errno for numerical result out of range.
+ERANGE       :: i64(-34)
+// Negative Linux errno for address already in use.
+EADDRINUSE   :: i64(-98)
+// Negative Linux errno for connection reset by peer.
+ECONNRESET   :: i64(-104)
+// Negative Linux errno for connection timed out.
+ETIMEDOUT    :: i64(-110)
+// Negative Linux errno for connection refused.
+ECONNREFUSED :: i64(-111)
+
+// Linux process identifier.
+Pid :: i32
+
+// Linux generic process/group/user identifier (`id_t`).
+Id :: u32
+
+// Linux inotify watch descriptor.
+Wd :: i32
+
+// Positive Linux x86-64 errno error numbers (0..133 plus POSIX aliases).
+Errno :: enum i32 {
+	NONE            = 0,
+	EPERM           = 1,
+	ENOENT          = 2,
+	ESRCH           = 3,
+	EINTR           = 4,
+	EIO             = 5,
+	ENXIO           = 6,
+	E2BIG           = 7,
+	ENOEXEC         = 8,
+	EBADF           = 9,
+	ECHILD          = 10,
+	EAGAIN          = 11,
+	EWOULDBLOCK     = EAGAIN,
+	ENOMEM          = 12,
+	EACCES          = 13,
+	EFAULT          = 14,
+	ENOTBLK         = 15,
+	EBUSY           = 16,
+	EEXIST          = 17,
+	EXDEV           = 18,
+	ENODEV          = 19,
+	ENOTDIR         = 20,
+	EISDIR          = 21,
+	EINVAL          = 22,
+	ENFILE          = 23,
+	EMFILE          = 24,
+	ENOTTY          = 25,
+	ETXTBSY         = 26,
+	EFBIG           = 27,
+	ENOSPC          = 28,
+	ESPIPE          = 29,
+	EROFS           = 30,
+	EMLINK          = 31,
+	EPIPE           = 32,
+	EDOM            = 33,
+	ERANGE          = 34,
+	EDEADLK         = 35,
+	EDEADLOCK       = EDEADLK,
+	ENAMETOOLONG    = 36,
+	ENOLCK          = 37,
+	ENOSYS          = 38,
+	ENOTEMPTY       = 39,
+	ELOOP           = 40,
+	ENOMSG          = 42,
+	EIDRM           = 43,
+	ECHRNG          = 44,
+	EL2NSYNC        = 45,
+	EL3HLT          = 46,
+	EL3RST          = 47,
+	ELNRNG          = 48,
+	EUNATCH         = 49,
+	ENOCSI          = 50,
+	EL2HLT          = 51,
+	EBADE           = 52,
+	EBADR           = 53,
+	EXFULL          = 54,
+	ENOANO          = 55,
+	EBADRQC         = 56,
+	EBADSLT         = 57,
+	EBFONT          = 59,
+	ENOSTR          = 60,
+	ENODATA         = 61,
+	ETIME           = 62,
+	ENOSR           = 63,
+	ENONET          = 64,
+	ENOPKG          = 65,
+	EREMOTE         = 66,
+	ENOLINK         = 67,
+	EADV            = 68,
+	ESRMNT          = 69,
+	ECOMM           = 70,
+	EPROTO          = 71,
+	EMULTIHOP       = 72,
+	EDOTDOT         = 73,
+	EBADMSG         = 74,
+	EOVERFLOW       = 75,
+	ENOTUNIQ        = 76,
+	EBADFD          = 77,
+	EREMCHG         = 78,
+	ELIBACC         = 79,
+	ELIBBAD         = 80,
+	ELIBSCN         = 81,
+	ELIBMAX         = 82,
+	ELIBEXEC        = 83,
+	EILSEQ          = 84,
+	ERESTART        = 85,
+	ESTRPIPE        = 86,
+	EUSERS          = 87,
+	ENOTSOCK        = 88,
+	EDESTADDRREQ    = 89,
+	EMSGSIZE        = 90,
+	EPROTOTYPE      = 91,
+	ENOPROTOOPT     = 92,
+	EPROTONOSUPPORT = 93,
+	ESOCKTNOSUPPORT = 94,
+	EOPNOTSUPP      = 95,
+	ENOTSUP         = EOPNOTSUPP,
+	EPFNOSUPPORT    = 96,
+	EAFNOSUPPORT    = 97,
+	EADDRINUSE      = 98,
+	EADDRNOTAVAIL   = 99,
+	ENETDOWN        = 100,
+	ENETUNREACH     = 101,
+	ENETRESET       = 102,
+	ECONNABORTED    = 103,
+	ECONNRESET      = 104,
+	ENOBUFS         = 105,
+	EISCONN         = 106,
+	ENOTCONN        = 107,
+	ESHUTDOWN       = 108,
+	ETOOMANYREFS    = 109,
+	ETIMEDOUT       = 110,
+	ECONNREFUSED    = 111,
+	EHOSTDOWN       = 112,
+	EHOSTUNREACH    = 113,
+	EALREADY        = 114,
+	EINPROGRESS     = 115,
+	ESTALE          = 116,
+	EUCLEAN         = 117,
+	ENOTNAM         = 118,
+	ENAVAIL         = 119,
+	EISNAM          = 120,
+	EREMOTEIO       = 121,
+	EDQUOT          = 122,
+	ENOMEDIUM       = 123,
+	EMEDIUMTYPE     = 124,
+	ECANCELED       = 125,
+	ENOKEY          = 126,
+	EKEYEXPIRED     = 127,
+	EKEYREVOKED     = 128,
+	EKEYREJECTED    = 129,
+	EOWNERDEAD      = 130,
+	ENOTRECOVERABLE = 131,
+	ERFKILL         = 132,
+	EHWPOISON       = 133,
+}
+#assert(size_of(Errno) == 4)
+
+// Duplicates a file descriptor to the lowest available descriptor at or above arg (`fcntl`).
+F_DUPFD               :: i32(0)
+// Reads file descriptor flags (`fcntl`).
+F_GETFD               :: i32(1)
+// Writes file descriptor flags (`fcntl`).
+F_SETFD               :: i32(2)
+// Reads open file status flags (`fcntl`).
+F_GETFL               :: i32(3)
+// Writes open file status flags (`fcntl`).
+F_SETFL               :: i32(4)
+// Queries a conflicting POSIX record lock (`fcntl`).
+F_GETLK               :: i32(5)
+// Acquires or releases a POSIX record lock without blocking (`fcntl`).
+F_SETLK               :: i32(6)
+// Acquires or releases a POSIX record lock, blocking if needed (`fcntl`).
+F_SETLKW              :: i32(7)
+// Sets the process or group receiving asynchronous I/O signals (`fcntl`).
+F_SETOWN              :: i32(8)
+// Gets the process or group receiving asynchronous I/O signals (`fcntl`).
+F_GETOWN              :: i32(9)
+// Sets the signal sent on asynchronous I/O readiness (`fcntl`).
+F_SETSIG              :: i32(10)
+// Gets the signal sent on asynchronous I/O readiness (`fcntl`).
+F_GETSIG              :: i32(11)
+// Sets the extended owner specification for asynchronous I/O signals (`fcntl`).
+F_SETOWN_EX           :: i32(15)
+// Gets the extended owner specification for asynchronous I/O signals (`fcntl`).
+F_GETOWN_EX           :: i32(16)
+// Gets user credentials of the process that set asynchronous I/O ownership (`fcntl`).
+F_GETOWNER_UIDS       :: i32(17)
+// Queries a conflicting open file description lock (`fcntl`).
+F_OFD_GETLK           :: i32(36)
+// Acquires or releases an open file description lock without blocking (`fcntl`).
+F_OFD_SETLK           :: i32(37)
+// Acquires or releases an open file description lock, blocking if needed (`fcntl`).
+F_OFD_SETLKW          :: i32(38)
+// Base number for Linux-specific `fcntl` commands.
+F_LINUX_SPECIFIC_BASE :: i32(1024)
+// Establishes or removes a file lease (`fcntl`).
+F_SETLEASE            :: i32(1024)
+// Queries the current file lease type (`fcntl`).
+F_GETLEASE            :: i32(1025)
+// Requests directory change notifications (`fcntl`).
+F_NOTIFY              :: i32(1026)
+// Checks whether two descriptors refer to the same open file (`fcntl`).
+// From Linux 6.10, commit c62b758bae6a.
+F_DUPFD_QUERY         :: i32(1027)
+// Queries whether a file was newly created by open (`fcntl`).
+// From Linux 6.12, commit 820a185896b7.
+F_CREATED_QUERY       :: i32(1028)
+// Cancels a pending lock request (`fcntl`).
+F_CANCELLK            :: i32(1029)
+
+// Distinct file control command type for `F_DUPFD_CLOEXEC` returning `(new_fd, Errno)`.
+Fcntl_Dupfd_Cmd :: distinct i32
+// Duplicates a file descriptor with close-on-exec set (`fcntl`).
+F_DUPFD_CLOEXEC :: Fcntl_Dupfd_Cmd(1030)
+
+// Changes the byte capacity of a pipe buffer (`fcntl`).
+F_SETPIPE_SZ       :: i32(1031)
+// Queries the byte capacity of a pipe buffer (`fcntl`).
+F_GETPIPE_SZ       :: i32(1032)
+// Adds file seals to a memfd descriptor (`fcntl`).
+F_ADD_SEALS        :: i32(1033)
+// Queries active file seals on a memfd descriptor (`fcntl`).
+F_GET_SEALS        :: i32(1034)
+// Queries inode write lifetime hint (`fcntl`).
+F_GET_RW_HINT      :: i32(1035)
+// Sets inode write lifetime hint (`fcntl`).
+F_SET_RW_HINT      :: i32(1036)
+// Queries open file description write lifetime hint (`fcntl`).
+F_GET_FILE_RW_HINT :: i32(1037)
+// Sets open file description write lifetime hint (`fcntl`).
+F_SET_FILE_RW_HINT :: i32(1038)
+
+// Close-on-exec descriptor flag for `F_GETFD` and `F_SETFD`.
+FD_CLOEXEC :: i32(1)
+
+// Shared read lock type for POSIX record locks and leases.
+F_RDLCK :: i32(0)
+// Exclusive write lock type for POSIX record locks and leases.
+F_WRLCK :: i32(1)
+// Unlock type for POSIX record locks and leases.
+F_UNLCK :: i32(2)
+// Legacy exclusive lock type for kernel fcntl.
+F_EXLCK :: i32(4)
+// Legacy shared lock type for kernel fcntl.
+F_SHLCK :: i32(8)
+
+// Thread ID owner type for `F_SETOWN_EX` and `F_GETOWN_EX`.
+F_OWNER_TID  :: i32(0)
+// Process ID owner type for `F_SETOWN_EX` and `F_GETOWN_EX`.
+F_OWNER_PID  :: i32(1)
+// Process group ID owner type for `F_SETOWN_EX` and `F_GETOWN_EX`.
+F_OWNER_PGRP :: i32(2)
+
+// Prevents adding further seals to the file (`F_ADD_SEALS`).
+F_SEAL_SEAL         :: i32(0x0001)
+// Prevents shrinking the file size (`F_ADD_SEALS`).
+F_SEAL_SHRINK       :: i32(0x0002)
+// Prevents growing the file size (`F_ADD_SEALS`).
+F_SEAL_GROW         :: i32(0x0004)
+// Prevents modifying file contents (`F_ADD_SEALS`).
+F_SEAL_WRITE        :: i32(0x0008)
+// Prevents future write mappings and writes (`F_ADD_SEALS`).
+// From Linux 5.1, commit ab3948f58ff8.
+F_SEAL_FUTURE_WRITE :: i32(0x0010)
+// Prevents modifying file execute permissions (`F_ADD_SEALS`).
+// From Linux 6.3, commit 6fd7353829ca.
+F_SEAL_EXEC         :: i32(0x0020)
+
+// Signal mask bits in Linux clone flags.
+CSIGNAL              :: u64(0x000000ff)
+// Creates the child in a new time namespace (Linux clone3).
+// From Linux 5.6, commit 769071ac9f20.
+CLONE_NEWTIME        :: u64(0x00000080)
+// Shares virtual memory space with the calling process (Linux clone).
+CLONE_VM             :: u64(0x00000100)
+// Shares filesystem metadata (root, cwd, umask) with the caller (Linux clone).
+CLONE_FS             :: u64(0x00000200)
+// Shares the file descriptor table with the caller (Linux clone).
+CLONE_FILES          :: u64(0x00000400)
+// Shares signal handlers with the caller (Linux clone).
+CLONE_SIGHAND        :: u64(0x00000800)
+// Returns a process file descriptor referring to the child (Linux clone).
+// From Linux 5.2, commit b3e583825266.
+CLONE_PIDFD          :: u64(0x00001000)
+// Continues tracing in the child if the caller is being traced (Linux clone).
+CLONE_PTRACE         :: u64(0x00002000)
+// Suspends the caller until the child exits or calls execve (Linux clone).
+CLONE_VFORK          :: u64(0x00004000)
+// Gives the child the same parent as the caller (Linux clone).
+CLONE_PARENT         :: u64(0x00008000)
+// Places the child in the same thread group as the caller (Linux clone).
+CLONE_THREAD         :: u64(0x00010000)
+// Creates the child in a new mount namespace (Linux clone).
+CLONE_NEWNS          :: u64(0x00020000)
+// Shares System V semaphore undo values with the caller (Linux clone).
+CLONE_SYSVSEM        :: u64(0x00040000)
+// Sets thread-local storage descriptor for the child (Linux clone).
+CLONE_SETTLS         :: u64(0x00080000)
+// Stores the child thread ID in parent memory (Linux clone).
+CLONE_PARENT_SETTID  :: u64(0x00100000)
+// Clears and wakes the child thread ID address on thread exit (Linux clone).
+CLONE_CHILD_CLEARTID :: u64(0x00200000)
+// Legacy unused detached thread flag (Linux clone).
+CLONE_DETACHED       :: u64(0x00400000)
+// Prevents a tracer from forcing tracing on the child (Linux clone).
+CLONE_UNTRACED       :: u64(0x00800000)
+// Stores the child thread ID in child memory (Linux clone).
+CLONE_CHILD_SETTID   :: u64(0x01000000)
+// Creates the child in a new cgroup namespace (Linux clone).
+CLONE_NEWCGROUP      :: u64(0x02000000)
+// Creates the child in a new UTS namespace (Linux clone).
+CLONE_NEWUTS         :: u64(0x04000000)
+// Creates the child in a new IPC namespace (Linux clone).
+CLONE_NEWIPC         :: u64(0x08000000)
+// Creates the child in a new user namespace (Linux clone).
+CLONE_NEWUSER        :: u64(0x10000000)
+// Creates the child in a new PID namespace (Linux clone).
+CLONE_NEWPID         :: u64(0x20000000)
+// Creates the child in a new network namespace (Linux clone).
+CLONE_NEWNET         :: u64(0x40000000)
+// Shares the I/O context with the caller (Linux clone).
+CLONE_IO             :: u64(0x80000000)
+// Resets all non-ignored signal handlers to default in the child (Linux clone3).
+// From Linux 5.5, commit b612e5df4587.
+CLONE_CLEAR_SIGHAND  :: u64(0x1_0000_0000)
+// Places the child into a specific cgroup descriptor (Linux clone3).
+// From Linux 5.7, commit ef2c41cf38a7.
+CLONE_INTO_CGROUP    :: u64(0x2_0000_0000)
+
+// Sleeps while the futex word equals the expected value (Linux futex).
+FUTEX_WAIT                    :: i32(0)
+// Wakes waiters blocked on a futex word (Linux futex).
+FUTEX_WAKE                    :: i32(1)
+// Removed legacy futex descriptor operation (Linux futex).
+FUTEX_FD                      :: i32(2)
+// Wakes waiters and requeues remaining waiters onto another futex (Linux futex).
+FUTEX_REQUEUE                 :: i32(3)
+// Requeues waiters if the futex word still matches the expected value (Linux futex).
+FUTEX_CMP_REQUEUE             :: i32(4)
+// Atomically updates a second futex word and conditionally wakes waiters (Linux futex).
+FUTEX_WAKE_OP                 :: i32(5)
+// Acquires a priority-inheritance futex (Linux futex).
+FUTEX_LOCK_PI                 :: i32(6)
+// Releases a priority-inheritance futex (Linux futex).
+FUTEX_UNLOCK_PI               :: i32(7)
+// Attempts to acquire a priority-inheritance futex without blocking (Linux futex).
+FUTEX_TRYLOCK_PI              :: i32(8)
+// Sleeps on a futex word matching a waiter bitset (Linux futex).
+FUTEX_WAIT_BITSET             :: i32(9)
+// Wakes waiters whose bitset overlaps the specified mask (Linux futex).
+FUTEX_WAKE_BITSET             :: i32(10)
+// Sleeps waiting to be requeued onto a priority-inheritance futex (Linux futex).
+FUTEX_WAIT_REQUEUE_PI         :: i32(11)
+// Requeues waiters from a non-PI futex onto a PI futex (Linux futex).
+FUTEX_CMP_REQUEUE_PI          :: i32(12)
+// Acquires a priority-inheritance futex using CLOCK_MONOTONIC by default (Linux futex).
+// From Linux 5.14, commit bf22a6976897.
+FUTEX_LOCK_PI2                :: i32(13)
+// Marks a futex operation as process-private (Linux futex).
+FUTEX_PRIVATE_FLAG            :: i32(128)
+// Selects `CLOCK_REALTIME` for absolute futex timeouts (Linux futex).
+FUTEX_CLOCK_REALTIME          :: i32(256)
+// Mask extracting the base futex command without modifier flags (Linux 7.3 UAPI).
+FUTEX_CMD_MASK                :: ~i32(128 | 256 | 512 | 1024)
+// Process-private variant of `FUTEX_WAIT`.
+FUTEX_WAIT_PRIVATE            :: i32(128)
+// Process-private variant of `FUTEX_WAKE`.
+FUTEX_WAKE_PRIVATE            :: i32(129)
+// Process-private variant of `FUTEX_REQUEUE`.
+FUTEX_REQUEUE_PRIVATE         :: i32(131)
+// Process-private variant of `FUTEX_CMP_REQUEUE`.
+FUTEX_CMP_REQUEUE_PRIVATE     :: i32(132)
+// Process-private variant of `FUTEX_WAKE_OP`.
+FUTEX_WAKE_OP_PRIVATE         :: i32(133)
+// Process-private variant of `FUTEX_LOCK_PI`.
+FUTEX_LOCK_PI_PRIVATE         :: i32(134)
+// Process-private variant of `FUTEX_UNLOCK_PI`.
+FUTEX_UNLOCK_PI_PRIVATE       :: i32(135)
+// Process-private variant of `FUTEX_TRYLOCK_PI`.
+FUTEX_TRYLOCK_PI_PRIVATE      :: i32(136)
+// Process-private variant of `FUTEX_WAIT_BITSET`.
+FUTEX_WAIT_BITSET_PRIVATE     :: i32(137)
+// Process-private variant of `FUTEX_WAKE_BITSET`.
+FUTEX_WAKE_BITSET_PRIVATE     :: i32(138)
+// Process-private variant of `FUTEX_WAIT_REQUEUE_PI`.
+FUTEX_WAIT_REQUEUE_PI_PRIVATE :: i32(139)
+// Process-private variant of `FUTEX_CMP_REQUEUE_PI`.
+FUTEX_CMP_REQUEUE_PI_PRIVATE  :: i32(140)
+// Process-private variant of `FUTEX_LOCK_PI2`.
+// From Linux 5.14, commit bf22a6976897.
+FUTEX_LOCK_PI2_PRIVATE        :: i32(141)
+// Bit indicating waiters are present on a PI or robust futex word.
+FUTEX_WAITERS                 :: u32(0x8000_0000)
+// Bit indicating the owner thread died while holding a robust futex.
+FUTEX_OWNER_DIED              :: u32(0x4000_0000)
+// Bitmask extracting the owner thread ID from a PI or robust futex word.
+FUTEX_TID_MASK                :: u32(0x3fff_ffff)
+// Bitset mask matching any waiter in `FUTEX_WAIT_BITSET` and `FUTEX_WAKE_BITSET`.
+FUTEX_BITSET_MATCH_ANY        :: u32(0xffff_ffff)
+// Maximum number of futex entries accepted by futex_waitv.
+// From Linux 5.16, commit bf69bad38cf6.
+FUTEX_WAITV_MAX               :: i32(128)
+// Sets the second futex word to oparg in `FUTEX_WAKE_OP`.
+FUTEX_OP_SET                  :: i32(0)
+// Adds oparg to the second futex word in `FUTEX_WAKE_OP`.
+FUTEX_OP_ADD                  :: i32(1)
+// Bitwise-ORs oparg into the second futex word in `FUTEX_WAKE_OP`.
+FUTEX_OP_OR                   :: i32(2)
+// Clears bits set in oparg from the second futex word in `FUTEX_WAKE_OP`.
+FUTEX_OP_ANDN                 :: i32(3)
+// Bitwise-XORs oparg into the second futex word in `FUTEX_WAKE_OP`.
+FUTEX_OP_XOR                  :: i32(4)
+// Uses 1 << oparg as the operand in `FUTEX_WAKE_OP`.
+FUTEX_OP_OPARG_SHIFT          :: i32(8)
+// Wakes waiters when oldval equals cmparg in `FUTEX_WAKE_OP`.
+FUTEX_OP_CMP_EQ               :: i32(0)
+// Wakes waiters when oldval does not equal cmparg in `FUTEX_WAKE_OP`.
+FUTEX_OP_CMP_NE               :: i32(1)
+// Wakes waiters when oldval is less than cmparg in `FUTEX_WAKE_OP`.
+FUTEX_OP_CMP_LT               :: i32(2)
+// Wakes waiters when oldval is less than or equal to cmparg in `FUTEX_WAKE_OP`.
+FUTEX_OP_CMP_LE               :: i32(3)
+// Wakes waiters when oldval is greater than cmparg in `FUTEX_WAKE_OP`.
+FUTEX_OP_CMP_GT               :: i32(4)
+// Wakes waiters when oldval is greater than or equal to cmparg in `FUTEX_WAKE_OP`.
+FUTEX_OP_CMP_GE               :: i32(5)
+
+// The 32-byte import identifier written into the `.Imports` table when a
+// module references `linux_slots`.
+IMPORT_HASH :: [32]u8{
+	'f', 'o', 'r', 'm', 'u', 'l', 'a', ':',
+	'l', 'i', 'n', 'u', 'x', ':', 'v', '1',
+	0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+	0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
+}
+
+// Total number of imported Linux syscall slots in `Slots` (1-based indices 1..24).
+EXPORT_COUNT :: 24
+
+// Standard input file descriptor.
+STDIN  :: i32(0)
+// Standard output file descriptor.
+STDOUT :: i32(1)
+// Standard error file descriptor.
+STDERR :: i32(2)
+
+// Access mode bitmask for open flags (Linux x86-64 ABI).
+O_ACCMODE   :: i32(0x3)
+// Opens a file for reading only.
+O_RDONLY    :: i32(0)
+// Opens a file for writing only.
+O_WRONLY    :: i32(1)
+// Opens a file for reading and writing.
+O_RDWR      :: i32(2)
+// Creates the file if it does not exist.
+O_CREAT     :: i32(0x40)
+// Fails if the file already exists when combined with `O_CREAT`.
+O_EXCL      :: i32(0x80)
+// Prevents a terminal path from becoming the controlling terminal.
+O_NOCTTY    :: i32(0x100)
+// Truncates an existing regular file to length zero.
+O_TRUNC     :: i32(0x200)
+// Appends all writes to the end of the file.
+O_APPEND    :: i32(0x400)
+// Opens the file in non-blocking mode.
+O_NONBLOCK  :: i32(0x800)
+// Legacy alias for `O_NONBLOCK`.
+O_NDELAY    :: i32(0x800)
+// Synchronizes written file data before write returns.
+O_DSYNC     :: i32(0x1000)
+// Enables signal-driven I/O notifications on the descriptor.
+O_ASYNC     :: i32(0x2000)
+#if target.ARCH == .arm64 {
+	// Fails if the path is not a directory.
+	O_DIRECTORY :: i32(0x4000)
+	// Fails if the final path component is a symbolic link.
+	O_NOFOLLOW  :: i32(0x8000)
+	// Minimizes cache effects for direct I/O.
+	O_DIRECT    :: i32(0x10000)
+	// Kernel UAPI large-file flag bit.
+	O_LARGEFILE :: i32(0x20000)
+	// Creates an unnamed temporary regular file in a directory.
+	O_TMPFILE   :: i32(0x404000)
+} else {
+	// Minimizes cache effects for direct I/O.
+	O_DIRECT    :: i32(0x4000)
+	// Kernel UAPI large-file flag bit (bit 15).
+	O_LARGEFILE :: i32(0x8000)
+	// Fails if the path is not a directory.
+	O_DIRECTORY :: i32(0x10000)
+	// Fails if the final path component is a symbolic link.
+	O_NOFOLLOW  :: i32(0x20000)
+	// Creates an unnamed temporary regular file in a directory.
+	O_TMPFILE   :: i32(0x410000)
+}
+// Does not update the file access time on read.
+O_NOATIME   :: i32(0x40000)
+// Sets the close-on-exec flag on the new descriptor.
+O_CLOEXEC   :: i32(0x80000)
+// Synchronizes written data and metadata before write returns.
+O_SYNC      :: i32(0x101000)
+// Alias for `O_SYNC`.
+O_FSYNC     :: i32(0x101000)
+// Synchronizes read operations to match `O_SYNC`.
+O_RSYNC     :: i32(0x101000)
+// Opens a path descriptor without read or write access.
+O_PATH      :: i32(0x200000)
+
+// Bitmask extracting the file type field from `File_Status.mode`.
+S_IFMT   :: u32(0o170000)
+// File type bits identifying a FIFO (named pipe).
+S_IFIFO  :: u32(0o010000)
+// File type bits identifying a character special device.
+S_IFCHR  :: u32(0o020000)
+// File type bits identifying a directory.
+S_IFDIR  :: u32(0o040000)
+// File type bits identifying a block special device.
+S_IFBLK  :: u32(0o060000)
+// File type bits identifying a regular file.
+S_IFREG  :: u32(0o100000)
+// File type bits identifying a symbolic link.
+S_IFLNK  :: u32(0o120000)
+// File type bits identifying a socket.
+S_IFSOCK :: u32(0o140000)
+
+// Directory entry type code when filesystem type is unknown.
+DT_UNKNOWN :: u8(0)
+// Directory entry type code for a FIFO (named pipe).
+DT_FIFO    :: u8(1)
+// Directory entry type code for a character device.
+DT_CHR     :: u8(2)
+// Directory entry type code for a directory.
+DT_DIR     :: u8(4)
+// Directory entry type code for a block device.
+DT_BLK     :: u8(6)
+// Directory entry type code for a regular file.
+DT_REG     :: u8(8)
+// Directory entry type code for a symbolic link.
+DT_LNK     :: u8(10)
+// Directory entry type code for a Unix domain socket.
+DT_SOCK    :: u8(12)
+// Directory entry type code for a union filesystem whiteout.
+DT_WHT     :: u8(14)
+
+// Seeks relative to the start of the file.
+SEEK_SET  :: i32(0)
+// Seeks relative to the current file offset.
+SEEK_CUR  :: i32(1)
+// Seeks relative to the end of the file.
+SEEK_END  :: i32(2)
+// Seeks to the next data region at or after offset.
+SEEK_DATA :: i32(3)
+// Seeks to the next hole region at or after offset.
+SEEK_HOLE :: i32(4)
+
+// Typed seek origin for `lseek` (Linux x86-64 ABI).
+Seek_Whence :: enum i32 {
+	SET  = 0,
+	CUR  = 1,
+	END  = 2,
+	DATA = 3,
+	HOLE = 4,
+}
+#assert(size_of(Seek_Whence) == 4)
+
+// Tests file existence in `access`.
+F_OK :: i32(0)
+// Tests execute permission in `access`.
+X_OK :: i32(1)
+// Tests write permission in `access`.
+W_OK :: i32(2)
+// Tests read permission in `access`.
+R_OK :: i32(4)
+
+// Disallows all memory access in mmap and mprotect.
+PROT_NONE      :: i32(0x0)
+// Allows reading mapped memory pages.
+PROT_READ      :: i32(0x1)
+// Allows writing mapped memory pages.
+PROT_WRITE     :: i32(0x2)
+// Allows executing instructions in mapped memory pages.
+PROT_EXEC      :: i32(0x4)
+// Marks pages as usable for atomic operations (Linux UAPI).
+PROT_SEM       :: i32(0x8)
+// Extends mprotect change downward across a stack mapping.
+PROT_GROWSDOWN :: i32(0x0100_0000)
+// Extends mprotect change upward across a grow-up mapping.
+PROT_GROWSUP   :: i32(0x0200_0000)
+
+// Memory protection bit positions for mmap (Linux x86-64 ABI).
+Prot_Flag :: enum i32 {
+	READ      = 0,
+	WRITE     = 1,
+	EXEC      = 2,
+	SEM       = 3,
+	GROWSDOWN = 24,
+	GROWSUP   = 25,
+}
+
+// Bit set of memory protection flags passed to mmap.
+Prot_Flags :: bit_set[Prot_Flag; i32]
+#assert(size_of(Prot_Flags) == 4)
+
+// Compatibility zero flag selecting file-backed mmap mappings.
+MAP_FILE            :: i32(0x00)
+// Shares mapping updates with other processes and the backing file.
+MAP_SHARED          :: i32(0x01)
+// Creates a private copy-on-write mapping.
+MAP_PRIVATE         :: i32(0x02)
+// Shares mapping updates while rejecting unknown mmap flags.
+MAP_SHARED_VALIDATE :: i32(0x03)
+// Allows the kernel to zero anonymous pages under memory pressure.
+MAP_DROPPABLE       :: i32(0x08)
+// Bitmask selecting the mapping visibility type field.
+MAP_TYPE            :: i32(0x0f)
+// Maps at the exact requested address, replacing existing mappings.
+MAP_FIXED           :: i32(0x10)
+// Creates a zero-initialized anonymous mapping not backed by a file.
+MAP_ANONYMOUS       :: i32(0x20)
+// Alias for `MAP_ANONYMOUS`.
+MAP_ANON            :: i32(0x20)
+// Constrains the mapping to the lower 2 GiB of address space on x86-64.
+MAP_32BIT           :: i32(0x40)
+// Allows mapping above 4 GiB on x86-64.
+MAP_ABOVE4G         :: i32(0x80)
+// Expands the mapping downward like a thread stack.
+MAP_GROWSDOWN       :: i32(0x0100)
+// Legacy ignored flag previously denying writes to the mapped file.
+MAP_DENYWRITE       :: i32(0x0800)
+// Legacy ignored flag previously marking executable mappings.
+MAP_EXECUTABLE      :: i32(0x1000)
+// Locks mapped pages into RAM as with mlock.
+MAP_LOCKED          :: i32(0x2000)
+// Skips swap space reservation for the mapping.
+MAP_NORESERVE       :: i32(0x4000)
+// Prefaults page tables for the mapping.
+MAP_POPULATE        :: i32(0x8000)
+// Prevents read-ahead blocking when combined with `MAP_POPULATE`.
+MAP_NONBLOCK        :: i32(0x1_0000)
+// Hints that the mapping is used as a process or thread stack.
+MAP_STACK           :: i32(0x2_0000)
+// Allocates the mapping using huge pages.
+MAP_HUGETLB         :: i32(0x4_0000)
+// Requests synchronous page faults on DAX filesystems.
+MAP_SYNC            :: i32(0x8_0000)
+// Maps at the requested address without replacing existing mappings.
+MAP_FIXED_NOREPLACE :: i32(0x10_0000)
+// Skips clearing anonymous pages when kernel support is enabled.
+MAP_UNINITIALIZED   :: i32(0x400_0000)
+// Bit shift for encoding huge page size in mmap flags.
+MAP_HUGE_SHIFT      :: i32(26)
+// Bitmask for encoded huge page size in mmap flags.
+MAP_HUGE_MASK       :: i32(0x3f)
+// Encodes 16 KiB huge page size for `MAP_HUGETLB`.
+MAP_HUGE_16KB       :: u32(14) << 26
+// Encodes 64 KiB huge page size for `MAP_HUGETLB`.
+MAP_HUGE_64KB       :: u32(16) << 26
+// Encodes 512 KiB huge page size for `MAP_HUGETLB`.
+MAP_HUGE_512KB      :: u32(19) << 26
+// Encodes 1 MiB huge page size for `MAP_HUGETLB`.
+MAP_HUGE_1MB        :: u32(20) << 26
+// Encodes 2 MiB huge page size for `MAP_HUGETLB`.
+MAP_HUGE_2MB        :: u32(21) << 26
+// Encodes 8 MiB huge page size for `MAP_HUGETLB`.
+MAP_HUGE_8MB        :: u32(23) << 26
+// Encodes 16 MiB huge page size for `MAP_HUGETLB`.
+MAP_HUGE_16MB       :: u32(24) << 26
+// Encodes 32 MiB huge page size for `MAP_HUGETLB`.
+MAP_HUGE_32MB       :: u32(25) << 26
+// Encodes 256 MiB huge page size for `MAP_HUGETLB`.
+MAP_HUGE_256MB      :: u32(28) << 26
+// Encodes 512 MiB huge page size for `MAP_HUGETLB`.
+MAP_HUGE_512MB      :: u32(29) << 26
+// Encodes 1 GiB huge page size for `MAP_HUGETLB`.
+MAP_HUGE_1GB        :: u32(30) << 26
+// Encodes 2 GiB huge page size for `MAP_HUGETLB`.
+MAP_HUGE_2GB        :: u32(31) << 26
+// Encodes 16 GiB huge page size for `MAP_HUGETLB`.
+MAP_HUGE_16GB       :: u32(34) << 26
+
+// Memory mapping flag bit positions for mmap (Linux x86-64 ABI).
+Map_Flag :: enum i32 {
+	SHARED          = 0,
+	PRIVATE         = 1,
+	DROPPABLE       = 3, // From Linux 6.11, commit 9651fcedf7b9
+	FIXED           = 4,
+	ANONYMOUS       = 5,
+	ANON            = ANONYMOUS,
+	MAP_32BIT       = 6,
+	ABOVE4G         = 7, // From Linux 6.6, commit 29f890d1050f
+	GROWSDOWN       = 8,
+	DENYWRITE       = 11,
+	EXECUTABLE      = 12,
+	LOCKED          = 13,
+	NORESERVE       = 14,
+	POPULATE        = 15,
+	NONBLOCK        = 16,
+	STACK           = 17,
+	HUGETLB         = 18,
+	SYNC            = 19,
+	FIXED_NOREPLACE = 20,
+	UNINITIALIZED   = 26, // From Linux 5.3, commit 0bf5f9492389
+}
+
+// Bit set of memory mapping flags passed to mmap.
+Map_Flags :: bit_set[Map_Flag; i32]
+#assert(size_of(Map_Flags) == 4)
+
+// Advises default kernel paging behavior for madvise.
+MADV_NORMAL          :: i32(0)
+// Advises random page access order for madvise.
+MADV_RANDOM          :: i32(1)
+// Advises sequential page access order for madvise.
+MADV_SEQUENTIAL      :: i32(2)
+// Advises eager page-in of the range for madvise.
+MADV_WILLNEED        :: i32(3)
+// Discards anonymous pages or page cache references for madvise.
+MADV_DONTNEED        :: i32(4)
+// Marks anonymous pages as lazily freeable under memory pressure.
+MADV_FREE            :: i32(8)
+// Frees the backing storage of a shared or tmpfs range.
+MADV_REMOVE          :: i32(9)
+// Excludes the range from child processes across fork.
+MADV_DONTFORK        :: i32(10)
+// Restores inheritance of the range across fork.
+MADV_DOFORK          :: i32(11)
+// Enables Kernel Samepage Merging for the range.
+MADV_MERGEABLE       :: i32(12)
+// Disables Kernel Samepage Merging for the range.
+MADV_UNMERGEABLE     :: i32(13)
+// Enables Transparent Huge Pages for the range.
+MADV_HUGEPAGE        :: i32(14)
+// Disables Transparent Huge Pages for the range.
+MADV_NOHUGEPAGE      :: i32(15)
+// Excludes the range from core dumps.
+MADV_DONTDUMP        :: i32(16)
+// Re-includes the range in core dumps.
+MADV_DODUMP          :: i32(17)
+// Zeroes the range in child processes across fork.
+MADV_WIPEONFORK      :: i32(18)
+// Restores copy-on-write inheritance across fork.
+MADV_KEEPONFORK      :: i32(19)
+// Deactivates pages in the range as reclamation candidates.
+MADV_COLD            :: i32(20)
+// Reclaims pages in the range immediately.
+MADV_PAGEOUT         :: i32(21)
+// Prefaults readable pages in the range.
+MADV_POPULATE_READ   :: i32(22)
+// Prefaults writable pages in the range.
+MADV_POPULATE_WRITE  :: i32(23)
+// Applies `MADV_DONTNEED` even to mlocked pages.
+MADV_DONTNEED_LOCKED :: i32(24)
+// Synchronously collapses eligible pages into Transparent Huge Pages.
+MADV_COLLAPSE        :: i32(25)
+// Poisons pages for hardware memory error testing.
+MADV_HWPOISON        :: i32(100)
+// Soft-offlines pages for hardware memory error recovery testing.
+MADV_SOFT_OFFLINE    :: i32(101)
+// Installs lightweight guard markers that fault on access.
+MADV_GUARD_INSTALL   :: i32(102)
+// Removes lightweight guard markers from the range.
+MADV_GUARD_REMOVE    :: i32(103)
+
+// Typed memory advice values for Linux madvise (Linux x86-64 ABI).
+Madvise_Advice :: enum i32 {
+	NORMAL          = 0,
+	RANDOM          = 1,
+	SEQUENTIAL      = 2,
+	WILLNEED        = 3,
+	DONTNEED        = 4,
+	FREE            = 8,
+	REMOVE          = 9,
+	DONTFORK        = 10,
+	DOFORK          = 11,
+	MERGEABLE       = 12,
+	UNMERGEABLE     = 13,
+	HUGEPAGE        = 14,
+	NOHUGEPAGE      = 15,
+	DONTDUMP        = 16,
+	DODUMP          = 17,
+	WIPEONFORK      = 18,
+	KEEPONFORK      = 19,
+	COLD            = 20, // From Linux 5.4, commit 9c276cc65a58
+	PAGEOUT         = 21, // From Linux 5.4, commit 1a4e58cce84e
+	POPULATE_READ   = 22, // From Linux 5.14, commit 4ca9b3859dac
+	POPULATE_WRITE  = 23, // From Linux 5.14, commit 4ca9b3859dac
+	DONTNEED_LOCKED = 24, // From Linux 5.18, commit 9457056ac426
+	COLLAPSE        = 25, // From Linux 6.1, commit 7d8faaf15545
+	HWPOISON        = 100,
+	SOFT_OFFLINE    = 101,
+	GUARD_INSTALL   = 102, // From Linux 6.13, commit 662df3e5c376
+	GUARD_REMOVE    = 103, // From Linux 6.13, commit 662df3e5c376
+}
+#assert(size_of(Madvise_Advice) == 4)
+
+// System-wide wall-clock time identifier for `clock_gettime`.
+CLOCK_REALTIME           :: i32(0)
+// Monotonic clock identifier excluding suspend time for `clock_gettime`.
+CLOCK_MONOTONIC          :: i32(1)
+// Per-process CPU-time clock identifier for `clock_gettime`.
+CLOCK_PROCESS_CPUTIME_ID :: i32(2)
+// Per-thread CPU-time clock identifier for `clock_gettime`.
+CLOCK_THREAD_CPUTIME_ID  :: i32(3)
+// Hardware-based unadjusted monotonic clock identifier for `clock_gettime`.
+CLOCK_MONOTONIC_RAW      :: i32(4)
+// Faster coarse-grained wall-clock identifier for `clock_gettime`.
+CLOCK_REALTIME_COARSE    :: i32(5)
+// Faster coarse-grained monotonic clock identifier for `clock_gettime`.
+CLOCK_MONOTONIC_COARSE   :: i32(6)
+// Monotonic clock identifier including suspend time for `clock_gettime`.
+CLOCK_BOOTTIME           :: i32(7)
+// Wake-capable wall-clock alarm identifier for `clock_gettime`.
+CLOCK_REALTIME_ALARM     :: i32(8)
+// Wake-capable boottime alarm identifier for `clock_gettime`.
+CLOCK_BOOTTIME_ALARM     :: i32(9)
+// International Atomic Time clock identifier for `clock_gettime`.
+CLOCK_TAI                :: i32(11)
+
+// Clock identifiers for `clock_gettime` (Linux x86-64 ABI).
+Clock_Id :: enum i32 {
+	REALTIME           = 0,
+	MONOTONIC          = 1,
+	PROCESS_CPUTIME_ID = 2,
+	THREAD_CPUTIME_ID  = 3,
+	MONOTONIC_RAW      = 4,
+	REALTIME_COARSE    = 5,
+	MONOTONIC_COARSE   = 6,
+	BOOTTIME           = 7,
+	REALTIME_ALARM     = 8,
+	BOOTTIME_ALARM     = 9,
+	TAI                = 11,
+}
+#assert(size_of(Clock_Id) == 4)
+
+// Seconds and nanoseconds timestamp matching Linux struct timespec (16 bytes).
+Time_Spec :: struct {
+	time_sec:  uint,
+	time_nsec: uint,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Time_Spec) == 16)
+	#assert(offset_of(Time_Spec, time_sec) == 0)
+	#assert(offset_of(Time_Spec, time_nsec) == 8)
+}
+
+// Seconds and microseconds timestamp matching Linux struct timeval (16 bytes).
+Timeval :: struct {
+	seconds:      i64,
+	microseconds: i64,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Timeval) == 16)
+	#assert(offset_of(Timeval, seconds) == 0)
+	#assert(offset_of(Timeval, microseconds) == 8)
+}
+
+// Unspecified socket address family.
+AF_UNSPEC     :: i32(0)
+// Unix domain socket address family.
+AF_UNIX       :: i32(1)
+// Local alias for `AF_UNIX`.
+AF_LOCAL      :: i32(1)
+// File alias for `AF_UNIX`.
+AF_FILE       :: i32(1)
+// IPv4 Internet protocols address family.
+AF_INET       :: i32(2)
+// Amateur Radio AX.25 address family.
+AF_AX25       :: i32(3)
+// Novell IPX address family.
+AF_IPX        :: i32(4)
+// AppleTalk DDP address family.
+AF_APPLETALK  :: i32(5)
+// Amateur Radio NET/ROM address family.
+AF_NETROM     :: i32(6)
+// Multiprotocol bridge address family.
+AF_BRIDGE     :: i32(7)
+// ATM PVCs address family.
+AF_ATMPVC     :: i32(8)
+// ITU-T X.25 address family.
+AF_X25        :: i32(9)
+// IPv6 Internet protocols address family.
+AF_INET6      :: i32(10)
+// Amateur Radio X.25 PLP address family.
+AF_ROSE       :: i32(11)
+// DECnet address family.
+AF_DECnet     :: i32(12)
+// Uppercase alias for `AF_DECnet`.
+AF_DECNET     :: i32(12)
+// 802.2LLC NetBEUI address family.
+AF_NETBEUI    :: i32(13)
+// Security callback pseudo address family.
+AF_SECURITY   :: i32(14)
+// Key management protocol address family.
+AF_KEY        :: i32(15)
+// Kernel user interface Netlink address family.
+AF_NETLINK    :: i32(16)
+// Routing alias for `AF_NETLINK`.
+AF_ROUTE      :: i32(16)
+// Low-level packet interface address family.
+AF_PACKET     :: i32(17)
+// Ash address family.
+AF_ASH        :: i32(18)
+// Acorn Econet address family.
+AF_ECONET     :: i32(19)
+// ATM SVCs address family.
+AF_ATMSVC     :: i32(20)
+// Reliable Datagram Sockets address family.
+AF_RDS        :: i32(21)
+// Linux SNA address family.
+AF_SNA        :: i32(22)
+// IRDA sockets address family.
+AF_IRDA       :: i32(23)
+// PPPoX sockets address family.
+AF_PPPOX      :: i32(24)
+// Wanpipe API sockets address family.
+AF_WANPIPE    :: i32(25)
+// Linux LLC address family.
+AF_LLC        :: i32(26)
+// Native InfiniBand address family.
+AF_IB         :: i32(27)
+// MPLS address family.
+AF_MPLS       :: i32(28)
+// Controller Area Network address family.
+AF_CAN        :: i32(29)
+// TIPC sockets address family.
+AF_TIPC       :: i32(30)
+// Bluetooth sockets address family.
+AF_BLUETOOTH  :: i32(31)
+// IUCV sockets address family.
+AF_IUCV       :: i32(32)
+// RxRPC sockets address family.
+AF_RXRPC      :: i32(33)
+// mISDN sockets address family.
+AF_ISDN       :: i32(34)
+// Phonet sockets address family.
+AF_PHONET     :: i32(35)
+// IEEE 802.15.4 sockets address family.
+AF_IEEE802154 :: i32(36)
+// CAIF sockets address family.
+AF_CAIF       :: i32(37)
+// Kernel crypto API algorithm sockets address family.
+AF_ALG        :: i32(38)
+// NFC sockets address family.
+AF_NFC        :: i32(39)
+// Virtual machine sockets address family.
+AF_VSOCK      :: i32(40)
+// Kernel Connection Multiplexor address family.
+AF_KCM        :: i32(41)
+// Qualcomm IPC Router address family.
+AF_QIPCRTR    :: i32(42)
+// Shared Memory Communications address family.
+AF_SMC        :: i32(43)
+// XDP sockets address family.
+AF_XDP        :: i32(44)
+// Management Component Transport Protocol address family.
+// From Linux 5.15, commit bc49d8169aa7.
+AF_MCTP       :: i32(45)
+// Upper bound sentinel for Linux address family numbers.
+AF_MAX        :: i32(46)
+
+// Sequenced, reliable, two-way, connection-based byte stream socket type.
+SOCK_STREAM    :: i32(1)
+// Connectionless, unreliable datagram socket type.
+SOCK_DGRAM     :: i32(2)
+// Raw network protocol socket type.
+SOCK_RAW       :: i32(3)
+// Reliably-delivered message socket type.
+SOCK_RDM       :: i32(4)
+// Sequenced, reliable, connection-based datagram socket type.
+SOCK_SEQPACKET :: i32(5)
+// Datagram Congestion Control Protocol socket type.
+SOCK_DCCP      :: i32(6)
+// Obsolete device-level packet capture socket type.
+SOCK_PACKET    :: i32(10)
+// Sets non-blocking mode on a newly created socket descriptor.
+SOCK_NONBLOCK  :: i32(0x800)
+// Sets close-on-exec on a newly created socket descriptor.
+SOCK_CLOEXEC   :: i32(0x80000)
+
+// IPv4 socket option level.
+SOL_IP        :: i32(0)
+// Generic socket option level.
+SOL_SOCKET    :: i32(1)
+// TCP socket option level.
+SOL_TCP       :: i32(6)
+// IPv6 socket option level.
+SOL_IPV6      :: i32(41)
+// ICMPv6 socket option level.
+SOL_ICMPV6    :: i32(58)
+// Raw socket option level.
+SOL_RAW       :: i32(255)
+// DECnet socket option level.
+SOL_DECNET    :: i32(261)
+// X.25 socket option level.
+SOL_X25       :: i32(262)
+// Packet socket option level.
+SOL_PACKET    :: i32(263)
+// ATM socket option level.
+SOL_ATM       :: i32(264)
+// ATM AAL socket option level.
+SOL_AAL       :: i32(265)
+// IrDA socket option level.
+SOL_IRDA      :: i32(266)
+// NetBEUI socket option level.
+SOL_NETBEUI   :: i32(267)
+// LLC socket option level.
+SOL_LLC       :: i32(268)
+// DCCP socket option level.
+SOL_DCCP      :: i32(269)
+// Netlink socket option level.
+SOL_NETLINK   :: i32(270)
+// TIPC socket option level.
+SOL_TIPC      :: i32(271)
+// RxRPC socket option level.
+SOL_RXRPC     :: i32(272)
+// PPPoL2TP socket option level.
+SOL_PPPOL2TP  :: i32(273)
+// Bluetooth socket option level.
+SOL_BLUETOOTH :: i32(274)
+// Phonet pipe socket option level.
+SOL_PNPIPE    :: i32(275)
+// RDS socket option level.
+SOL_RDS       :: i32(276)
+// IUCV socket option level.
+SOL_IUCV      :: i32(277)
+// CAIF socket option level.
+SOL_CAIF      :: i32(278)
+// Kernel crypto API algorithm socket option level.
+SOL_ALG       :: i32(279)
+// NFC socket option level.
+SOL_NFC       :: i32(280)
+// KCM socket option level.
+SOL_KCM       :: i32(281)
+// Kernel TLS socket option level.
+SOL_TLS       :: i32(282)
+// XDP socket option level.
+SOL_XDP       :: i32(283)
+// Multipath TCP socket option level.
+// From Linux 5.16, commit 55c42fa7fa33.
+SOL_MPTCP     :: i32(284)
+// MCTP socket option level.
+// From Linux 5.16, commit 99ce45d5e7db.
+SOL_MCTP      :: i32(285)
+// SMC socket option level.
+// From Linux 5.18, commit a6a6fe27bab4.
+SOL_SMC       :: i32(286)
+// VSOCK socket option level.
+// From Linux 6.7, commit 49dbe25adac4.
+SOL_VSOCK     :: i32(287)
+
+// Typed Linux socket option levels for setsockopt and getsockopt (Linux x86-64 ABI).
+Sock_Level :: enum i32 {
+	IP        = 0,
+	SOCKET    = 1,
+	TCP       = 6,
+	IPV6      = 41,
+	ICMPV6    = 58,
+	RAW       = 255,
+	DECNET    = 261,
+	X25       = 262,
+	PACKET    = 263,
+	ATM       = 264,
+	AAL       = 265,
+	IRDA      = 266,
+	NETBEUI   = 267,
+	LLC       = 268,
+	DCCP      = 269,
+	NETLINK   = 270,
+	TIPC      = 271,
+	RXRPC     = 272,
+	PPPOL2TP  = 273,
+	BLUETOOTH = 274,
+	PNPIPE    = 275,
+	RDS       = 276,
+	IUCV      = 277,
+	CAIF      = 278,
+	ALG       = 279,
+	NFC       = 280,
+	KCM       = 281,
+	TLS       = 282,
+	XDP       = 283,
+	MPTCP     = 284, // From Linux 5.16, commit 55c42fa7fa33
+	MCTP      = 285, // From Linux 5.16, commit 99ce45d5e7db
+	SMC       = 286, // From Linux 5.18, commit a6a6fe27bab4
+	VSOCK     = 287, // From Linux 6.7, commit 49dbe25adac4
+}
+#assert(size_of(Sock_Level) == 4)
+
+// Enables socket debugging (`SOL_SOCKET`).
+SO_DEBUG                         :: i32(1)
+// Allows reuse of local addresses on bind (`SOL_SOCKET`).
+SO_REUSEADDR                     :: i32(2)
+// Queries the socket communication type (`SOL_SOCKET`).
+SO_TYPE                          :: i32(3)
+// Queries and clears pending socket error (`SOL_SOCKET`).
+SO_ERROR                         :: i32(4)
+// Bypasses normal routing tables (`SOL_SOCKET`).
+SO_DONTROUTE                     :: i32(5)
+// Enables sending broadcast datagrams (`SOL_SOCKET`).
+SO_BROADCAST                     :: i32(6)
+// Sets or queries maximum send buffer size (`SOL_SOCKET`).
+SO_SNDBUF                        :: i32(7)
+// Sets or queries maximum receive buffer size (`SOL_SOCKET`).
+SO_RCVBUF                        :: i32(8)
+// Enables periodic keep-alive probes (`SOL_SOCKET`).
+SO_KEEPALIVE                     :: i32(9)
+// Places out-of-band data inline in the receive stream (`SOL_SOCKET`).
+SO_OOBINLINE                     :: i32(10)
+// Disables UDP checksum verification (`SOL_SOCKET`).
+SO_NO_CHECK                      :: i32(11)
+// Sets protocol-defined packet queueing priority (`SOL_SOCKET`).
+SO_PRIORITY                      :: i32(12)
+// Configures close lingering behavior (`SOL_SOCKET`).
+SO_LINGER                        :: i32(13)
+// Obsolete BSD bug-to-bug compatibility option (`SOL_SOCKET`).
+SO_BSDCOMPAT                     :: i32(14)
+// Allows multiple sockets to bind the same address and port (`SOL_SOCKET`).
+SO_REUSEPORT                     :: i32(15)
+// Enables receiving SCM_CREDENTIALS control messages (`SOL_SOCKET`).
+SO_PASSCRED                      :: i32(16)
+// Queries credentials of the peer connected to a Unix socket (`SOL_SOCKET`).
+SO_PEERCRED                      :: i32(17)
+// Sets minimum bytes to process on receive (`SOL_SOCKET`).
+SO_RCVLOWAT                      :: i32(18)
+// Sets minimum bytes to process on send (`SOL_SOCKET`).
+SO_SNDLOWAT                      :: i32(19)
+// Sets or queries receive timeout (`SOL_SOCKET`).
+SO_RCVTIMEO                      :: i32(20)
+// Legacy 32/64-bit timeval alias for `SO_RCVTIMEO`.
+// Linux takes it as SO_RCVTIMEO before 4.18; the name is from 5.1.
+SO_RCVTIMEO_OLD                  :: i32(20)
+// Sets or queries send timeout (`SOL_SOCKET`).
+SO_SNDTIMEO                      :: i32(21)
+// Legacy 32/64-bit timeval alias for `SO_SNDTIMEO`.
+// Linux takes it as SO_SNDTIMEO before 4.18; the name is from 5.1.
+SO_SNDTIMEO_OLD                  :: i32(21)
+// Security authentication socket option (`SOL_SOCKET`).
+SO_SECURITY_AUTHENTICATION       :: i32(22)
+// Security transport encryption socket option (`SOL_SOCKET`).
+SO_SECURITY_ENCRYPTION_TRANSPORT :: i32(23)
+// Security network encryption socket option (`SOL_SOCKET`).
+SO_SECURITY_ENCRYPTION_NETWORK   :: i32(24)
+// Binds a socket to a named network device (`SOL_SOCKET`).
+SO_BINDTODEVICE                  :: i32(25)
+// Attaches a classic BPF filter to the socket (`SOL_SOCKET`).
+SO_ATTACH_FILTER                 :: i32(26)
+// Alias for `SO_ATTACH_FILTER` used to retrieve the attached filter.
+SO_GET_FILTER                    :: i32(26)
+// Detaches a classic or extended BPF filter from the socket (`SOL_SOCKET`).
+SO_DETACH_FILTER                 :: i32(27)
+// Alias for `SO_DETACH_FILTER`.
+SO_DETACH_BPF                    :: i32(27)
+// Queries peer name socket option (`SOL_SOCKET`).
+SO_PEERNAME                      :: i32(28)
+// Enables legacy receive timestamp control messages (`SOL_SOCKET`).
+// Linux takes it as SO_TIMESTAMP before 4.18; the name is from 5.1.
+SO_TIMESTAMP_OLD                 :: i32(29)
+// Alias for `SO_TIMESTAMP_OLD`.
+SO_TIMESTAMP                     :: i32(29)
+// Queries whether the socket is in listening state (`SOL_SOCKET`).
+SO_ACCEPTCONN                    :: i32(30)
+// Queries peer security context (`SOL_SOCKET`).
+SO_PEERSEC                       :: i32(31)
+// Sets send buffer size bypassing rmem/wmem limits (`SOL_SOCKET`).
+SO_SNDBUFFORCE                   :: i32(32)
+// Sets receive buffer size bypassing rmem/wmem limits (`SOL_SOCKET`).
+SO_RCVBUFFORCE                   :: i32(33)
+// Enables receiving security context control messages (`SOL_SOCKET`).
+SO_PASSSEC                       :: i32(34)
+// Enables legacy nanosecond receive timestamp control messages (`SOL_SOCKET`).
+// Linux takes it as SO_TIMESTAMPNS before 4.18; the name is from 5.1.
+SO_TIMESTAMPNS_OLD               :: i32(35)
+// Alias for `SO_TIMESTAMPNS_OLD`.
+SO_TIMESTAMPNS                   :: i32(35)
+// Sets the netfilter packet mark on sent packets (`SOL_SOCKET`).
+SO_MARK                          :: i32(36)
+// Configures legacy hardware/software packet timestamping (`SOL_SOCKET`).
+// Linux takes it as SO_TIMESTAMPING before 4.18; the name is from 5.1.
+SO_TIMESTAMPING_OLD              :: i32(37)
+// Alias for `SO_TIMESTAMPING_OLD`.
+SO_TIMESTAMPING                  :: i32(37)
+// Queries the socket protocol number (`SOL_SOCKET`).
+SO_PROTOCOL                      :: i32(38)
+// Queries the socket address domain (`SOL_SOCKET`).
+SO_DOMAIN                        :: i32(39)
+// Enables reporting dropped packet counts via control messages (`SOL_SOCKET`).
+SO_RXQ_OVFL                      :: i32(40)
+// Enables Wi-Fi TX status notifications (`SOL_SOCKET`).
+SO_WIFI_STATUS                   :: i32(41)
+// Sets peek offset for Unix sockets (`SOL_SOCKET`).
+SO_PEEK_OFF                      :: i32(42)
+// Disables Ethernet frame check sequence generation (`SOL_SOCKET`).
+SO_NOFCS                         :: i32(43)
+// Locks the attached socket filter against changes (`SOL_SOCKET`).
+SO_LOCK_FILTER                   :: i32(44)
+// Controls poll notification for socket error queue events (`SOL_SOCKET`).
+SO_SELECT_ERR_QUEUE              :: i32(45)
+// Sets busy-poll timeout in microseconds (`SOL_SOCKET`).
+SO_BUSY_POLL                     :: i32(46)
+// Sets maximum packet pacing rate in bytes per second (`SOL_SOCKET`).
+SO_MAX_PACING_RATE               :: i32(47)
+// Queries supported classic BPF extensions (`SOL_SOCKET`).
+SO_BPF_EXTENSIONS                :: i32(48)
+// Queries or sets the CPU processing incoming packets (`SOL_SOCKET`).
+SO_INCOMING_CPU                  :: i32(49)
+// Attaches an extended BPF program to the socket (`SOL_SOCKET`).
+SO_ATTACH_BPF                    :: i32(50)
+// Attaches a classic BPF program to a reuseport group (`SOL_SOCKET`).
+SO_ATTACH_REUSEPORT_CBPF         :: i32(51)
+// Attaches an extended BPF program to a reuseport group (`SOL_SOCKET`).
+SO_ATTACH_REUSEPORT_EBPF         :: i32(52)
+// Hints negative routing cache feedback on connection failure (`SOL_SOCKET`).
+SO_CNX_ADVICE                    :: i32(53)
+// Queries socket memory accounting counters (`SOL_SOCKET`).
+SO_MEMINFO                       :: i32(55)
+// Queries NAPI ID of the queue receiving packets (`SOL_SOCKET`).
+SO_INCOMING_NAPI_ID              :: i32(56)
+// Queries unique 64-bit kernel socket identifier (`SOL_SOCKET`).
+SO_COOKIE                        :: i32(57)
+// Queries supplementary group IDs of the Unix socket peer (`SOL_SOCKET`).
+SO_PEERGROUPS                    :: i32(59)
+// Enables MSG_ZEROCOPY transmission (`SOL_SOCKET`).
+SO_ZEROCOPY                      :: i32(60)
+// Configures scheduled packet transmission time (`SOL_SOCKET`).
+// From Linux 4.19, commit 80b14dee2bea.
+SO_TXTIME                        :: i32(61)
+// Binds a socket to a network interface index (`SOL_SOCKET`).
+// From Linux 5.1, commit f5dd3d0c9638.
+SO_BINDTOIFINDEX                 :: i32(62)
+// Enables 64-bit timeval receive timestamp control messages (`SOL_SOCKET`).
+// From Linux 5.1, commit 887feae36aee.
+SO_TIMESTAMP_NEW                 :: i32(63)
+// Enables 64-bit timespec receive timestamp control messages (`SOL_SOCKET`).
+// From Linux 5.1, commit 887feae36aee.
+SO_TIMESTAMPNS_NEW               :: i32(64)
+// Configures 64-bit timestamping control messages (`SOL_SOCKET`).
+// From Linux 5.1, commit 9718475e6908.
+SO_TIMESTAMPING_NEW              :: i32(65)
+// Sets or queries 64-bit timeval receive timeout (`SOL_SOCKET`).
+// From Linux 5.1, commit a9beb86ae6e5.
+SO_RCVTIMEO_NEW                  :: i32(66)
+// Sets or queries 64-bit timeval send timeout (`SOL_SOCKET`).
+// From Linux 5.1, commit a9beb86ae6e5.
+SO_SNDTIMEO_NEW                  :: i32(67)
+// Detaches the BPF program from a reuseport group (`SOL_SOCKET`).
+// From Linux 5.3, commit 99f3a064bc2e.
+SO_DETACH_REUSEPORT_BPF          :: i32(68)
+// Prefers busy polling over interrupt-driven wakeup (`SOL_SOCKET`).
+// From Linux 5.11, commit 7fd3253a7de6.
+SO_PREFER_BUSY_POLL              :: i32(69)
+// Sets per-call packet budget for busy polling (`SOL_SOCKET`).
+// From Linux 5.11, commit 7c951cafc0cb.
+SO_BUSY_POLL_BUDGET              :: i32(70)
+// Queries network namespace cookie of the socket (`SOL_SOCKET`).
+// From Linux 5.14, commit e8b9eab99232.
+SO_NETNS_COOKIE                  :: i32(71)
+// Locks socket send and receive buffer sizes (`SOL_SOCKET`).
+// From Linux 5.15, commit 04190bf8944d.
+SO_BUF_LOCK                      :: i32(72)
+// Reserves kernel memory for the socket (`SOL_SOCKET`).
+// From Linux 5.16, commit 2bb2f5fb21b0.
+SO_RESERVE_MEM                   :: i32(73)
+// Controls automatic flow hash rethinking on retransmit (`SOL_SOCKET`).
+// From Linux 5.18, commit 26859240e4ee.
+SO_TXREHASH                      :: i32(74)
+// Enables receiving netfilter packet mark control messages (`SOL_SOCKET`).
+// From Linux 5.19, commit 6fd1d51cfa25.
+SO_RCVMARK                       :: i32(75)
+// Enables receiving peer pidfd control messages (`SOL_SOCKET`).
+// From Linux 6.5, commit 5e2ff6704a27.
+SO_PASSPIDFD                     :: i32(76)
+// Queries a pidfd referring to the connected Unix socket peer (`SOL_SOCKET`).
+// From Linux 6.5, commit 7b26952a91cf.
+SO_PEERPIDFD                     :: i32(77)
+// Configures linear device memory receive (`SOL_SOCKET`).
+// From Linux 6.12, commit 8f0b3cc9a4c1.
+SO_DEVMEM_LINEAR                 :: i32(78)
+// Configures dmabuf device memory receive (`SOL_SOCKET`).
+// From Linux 6.12, commit 8f0b3cc9a4c1.
+SO_DEVMEM_DMABUF                 :: i32(79)
+// Releases received device memory tokens (`SOL_SOCKET`).
+// From Linux 6.12, commit 678f6e28b5f6.
+SO_DEVMEM_DONTNEED               :: i32(80)
+// Enables receiving packet priority control messages (`SOL_SOCKET`).
+// From Linux 6.14, commit e45469e594b2.
+SO_RCVPRIORITY                   :: i32(82)
+// Controls receiving file descriptors via SCM_RIGHTS (`SOL_SOCKET`).
+// From Linux 6.16, commit 77cbe1a6d873.
+SO_PASSRIGHTS                    :: i32(83)
+// Enables reporting unread receive queue bytes via control messages (`SOL_SOCKET`).
+// From Linux 6.17, commit df30285b3670.
+SO_INQ                           :: i32(84)
+
+// Socket option identifiers for setsockopt and getsockopt (Linux x86-64 ABI).
+Sock_Option :: enum i32 {
+	DEBUG                         = 1,
+	REUSEADDR                     = 2,
+	TYPE                          = 3,
+	ERROR                         = 4,
+	DONTROUTE                     = 5,
+	BROADCAST                     = 6,
+	SNDBUF                        = 7,
+	RCVBUF                        = 8,
+	KEEPALIVE                     = 9,
+	OOBINLINE                     = 10,
+	NO_CHECK                      = 11,
+	PRIORITY                      = 12,
+	LINGER                        = 13,
+	BSDCOMPAT                     = 14,
+	REUSEPORT                     = 15,
+	PASSCRED                      = 16,
+	PEERCRED                      = 17,
+	RCVLOWAT                      = 18,
+	SNDLOWAT                      = 19,
+	RCVTIMEO                      = 20,
+	RCVTIMEO_OLD                  = RCVTIMEO, // Linux takes it as SO_RCVTIMEO before 4.18; the name is from 5.1
+	SNDTIMEO                      = 21,
+	SNDTIMEO_OLD                  = SNDTIMEO, // Linux takes it as SO_SNDTIMEO before 4.18; the name is from 5.1
+	SECURITY_AUTHENTICATION       = 22,
+	SECURITY_ENCRYPTION_TRANSPORT = 23,
+	SECURITY_ENCRYPTION_NETWORK   = 24,
+	BINDTODEVICE                  = 25,
+	ATTACH_FILTER                 = 26,
+	GET_FILTER                    = ATTACH_FILTER,
+	DETACH_FILTER                 = 27,
+	DETACH_BPF                    = DETACH_FILTER,
+	PEERNAME                      = 28,
+	TIMESTAMP_OLD                 = 29, // Linux takes it as SO_TIMESTAMP before 4.18; the name is from 5.1
+	TIMESTAMP                     = TIMESTAMP_OLD,
+	ACCEPTCONN                    = 30,
+	PEERSEC                       = 31,
+	SNDBUFFORCE                   = 32,
+	RCVBUFFORCE                   = 33,
+	PASSSEC                       = 34,
+	TIMESTAMPNS_OLD               = 35, // Linux takes it as SO_TIMESTAMPNS before 4.18; the name is from 5.1
+	TIMESTAMPNS                   = TIMESTAMPNS_OLD,
+	MARK                          = 36,
+	TIMESTAMPING_OLD              = 37, // Linux takes it as SO_TIMESTAMPING before 4.18; the name is from 5.1
+	TIMESTAMPING                  = TIMESTAMPING_OLD,
+	PROTOCOL                      = 38,
+	DOMAIN                        = 39,
+	RXQ_OVFL                      = 40,
+	WIFI_STATUS                   = 41,
+	PEEK_OFF                      = 42,
+	NOFCS                         = 43,
+	LOCK_FILTER                   = 44,
+	SELECT_ERR_QUEUE              = 45,
+	BUSY_POLL                     = 46,
+	MAX_PACING_RATE               = 47,
+	BPF_EXTENSIONS                = 48,
+	INCOMING_CPU                  = 49,
+	ATTACH_BPF                    = 50,
+	ATTACH_REUSEPORT_CBPF         = 51,
+	ATTACH_REUSEPORT_EBPF         = 52,
+	CNX_ADVICE                    = 53,
+	MEMINFO                       = 55,
+	INCOMING_NAPI_ID              = 56,
+	COOKIE                        = 57,
+	PEERGROUPS                    = 59,
+	ZEROCOPY                      = 60,
+	TXTIME                        = 61, // From Linux 4.19, commit 80b14dee2bea
+	BINDTOIFINDEX                 = 62, // From Linux 5.1, commit f5dd3d0c9638
+	TIMESTAMP_NEW                 = 63, // From Linux 5.1, commit 887feae36aee
+	TIMESTAMPNS_NEW               = 64, // From Linux 5.1, commit 887feae36aee
+	TIMESTAMPING_NEW              = 65, // From Linux 5.1, commit 9718475e6908
+	RCVTIMEO_NEW                  = 66, // From Linux 5.1, commit a9beb86ae6e5
+	SNDTIMEO_NEW                  = 67, // From Linux 5.1, commit a9beb86ae6e5
+	DETACH_REUSEPORT_BPF          = 68, // From Linux 5.3, commit 99f3a064bc2e
+	PREFER_BUSY_POLL              = 69, // From Linux 5.11, commit 7fd3253a7de6
+	BUSY_POLL_BUDGET              = 70, // From Linux 5.11, commit 7c951cafc0cb
+	NETNS_COOKIE                  = 71, // From Linux 5.14, commit e8b9eab99232
+	BUF_LOCK                      = 72, // From Linux 5.15, commit 04190bf8944d
+	RESERVE_MEM                   = 73, // From Linux 5.16, commit 2bb2f5fb21b0
+	TXREHASH                      = 74, // From Linux 5.18, commit 26859240e4ee
+	RCVMARK                       = 75, // From Linux 5.19, commit 6fd1d51cfa25
+	PASSPIDFD                     = 76, // From Linux 6.5, commit 5e2ff6704a27
+	PEERPIDFD                     = 77, // From Linux 6.5, commit 7b26952a91cf
+	DEVMEM_LINEAR                 = 78, // From Linux 6.12, commit 8f0b3cc9a4c1
+	DEVMEM_DMABUF                 = 79, // From Linux 6.12, commit 8f0b3cc9a4c1
+	DEVMEM_DONTNEED               = 80, // From Linux 6.12, commit 678f6e28b5f6
+	RCVPRIORITY                   = 82, // From Linux 6.14, commit e45469e594b2
+	PASSRIGHTS                    = 83, // From Linux 6.16, commit 77cbe1a6d873
+	INQ                           = 84, // From Linux 6.17, commit df30285b3670
+}
+#assert(size_of(Sock_Option) == 4)
+
+// Dummy protocol for IP.
+IPPROTO_IP       :: i32(0)
+// IPv6 hop-by-hop options protocol number.
+IPPROTO_HOPOPTS  :: i32(0)
+// Internet Control Message Protocol number.
+IPPROTO_ICMP     :: i32(1)
+// Internet Group Management Protocol number.
+IPPROTO_IGMP     :: i32(2)
+// IPIP tunnels protocol number.
+IPPROTO_IPIP     :: i32(4)
+// Transmission Control Protocol number.
+IPPROTO_TCP      :: i32(6)
+// Exterior Gateway Protocol number.
+IPPROTO_EGP      :: i32(8)
+// PUP protocol number.
+IPPROTO_PUP      :: i32(12)
+// User Datagram Protocol number.
+IPPROTO_UDP      :: i32(17)
+// XNS IDP protocol number.
+IPPROTO_IDP      :: i32(22)
+// SO Transport Protocol Class 4 number.
+IPPROTO_TP       :: i32(29)
+// Datagram Congestion Control Protocol number.
+IPPROTO_DCCP     :: i32(33)
+// IPv6 header protocol number.
+IPPROTO_IPV6     :: i32(41)
+// IPv6 routing header protocol number.
+IPPROTO_ROUTING  :: i32(43)
+// IPv6 fragmentation header protocol number.
+IPPROTO_FRAGMENT :: i32(44)
+// Reservation Protocol number.
+IPPROTO_RSVP     :: i32(46)
+// Generic Routing Encapsulation protocol number.
+IPPROTO_GRE      :: i32(47)
+// Encapsulating Security Payload protocol number.
+IPPROTO_ESP      :: i32(50)
+// Authentication Header protocol number.
+IPPROTO_AH       :: i32(51)
+// ICMPv6 protocol number.
+IPPROTO_ICMPV6   :: i32(58)
+// IPv6 no next header protocol number.
+IPPROTO_NONE     :: i32(59)
+// IPv6 destination options protocol number.
+IPPROTO_DSTOPTS  :: i32(60)
+// Multicast Transport Protocol number.
+IPPROTO_MTP      :: i32(92)
+// IP option pseudo header for BEET protocol number.
+IPPROTO_BEETPH   :: i32(94)
+// Encapsulation Header protocol number.
+IPPROTO_ENCAP    :: i32(98)
+// Protocol Independent Multicast number.
+IPPROTO_PIM      :: i32(103)
+// Compression Header Protocol number.
+IPPROTO_COMP     :: i32(108)
+// Layer 2 Tunneling Protocol number.
+// Linux takes it as IPPROTO_L2TP of linux/l2tp.h before 4.18; in.h names it from 6.1.
+IPPROTO_L2TP     :: i32(115)
+// Stream Control Transmission Protocol number.
+IPPROTO_SCTP     :: i32(132)
+// IPv6 mobility header protocol number.
+IPPROTO_MH       :: i32(135)
+// UDP-Lite protocol number.
+IPPROTO_UDPLITE  :: i32(136)
+// MPLS in IP protocol number.
+IPPROTO_MPLS     :: i32(137)
+// Ethernet-within-IPv6 encapsulation protocol number.
+// From Linux 5.6, commit 267762538705.
+IPPROTO_ETHERNET :: i32(143)
+// Raw IP packets protocol number.
+IPPROTO_RAW      :: i32(255)
+// Shared Memory Communications protocol number.
+// From Linux 6.11, commit d25a92ccae6b.
+IPPROTO_SMC      :: i32(256)
+// Multipath TCP protocol number.
+// From Linux 5.6, commit faf391c3826c.
+IPPROTO_MPTCP    :: i32(262)
+// Upper bound sentinel for Linux IP protocol numbers.
+IPPROTO_MAX      :: i32(263)
+
+// Disables Nagle's algorithm (`IPPROTO_TCP`).
+TCP_NODELAY              :: i32(1)
+// Sets maximum segment size (`IPPROTO_TCP`).
+TCP_MAXSEG               :: i32(2)
+// Delays sending partial frames (`IPPROTO_TCP`).
+TCP_CORK                 :: i32(3)
+// Sets idle time before keep-alive probes start (`IPPROTO_TCP`).
+TCP_KEEPIDLE             :: i32(4)
+// Sets interval between keep-alive probes (`IPPROTO_TCP`).
+TCP_KEEPINTVL            :: i32(5)
+// Sets maximum keep-alive probes before dropping (`IPPROTO_TCP`).
+TCP_KEEPCNT              :: i32(6)
+// Sets number of SYN retransmits (`IPPROTO_TCP`).
+TCP_SYNCNT               :: i32(7)
+// Sets lifetime of orphaned FIN-WAIT-2 sockets (`IPPROTO_TCP`).
+TCP_LINGER2              :: i32(8)
+// Wakes listener only when incoming data arrives (`IPPROTO_TCP`).
+TCP_DEFER_ACCEPT         :: i32(9)
+// Bounds advertised TCP receive window (`IPPROTO_TCP`).
+TCP_WINDOW_CLAMP         :: i32(10)
+// Queries TCP connection statistics (`IPPROTO_TCP`).
+TCP_INFO                 :: i32(11)
+// Enables or disables quickack mode (`IPPROTO_TCP`).
+TCP_QUICKACK             :: i32(12)
+// Selects the TCP congestion control algorithm (`IPPROTO_TCP`).
+TCP_CONGESTION           :: i32(13)
+// Configures TCP MD5 signature keys (`IPPROTO_TCP`).
+TCP_MD5SIG               :: i32(14)
+// Legacy TCP cookie transactions option (`IPPROTO_TCP`).
+TCP_COOKIE_TRANSACTIONS  :: i32(15)
+// Enables linear timeouts for thin streams (`IPPROTO_TCP`).
+TCP_THIN_LINEAR_TIMEOUTS :: i32(16)
+// Enables fast retransmit after one duplicate ACK for thin streams (`IPPROTO_TCP`).
+TCP_THIN_DUPACK          :: i32(17)
+// Sets maximum duration unacknowledged data may remain queued (`IPPROTO_TCP`).
+TCP_USER_TIMEOUT         :: i32(18)
+// Enables TCP socket repair mode (`IPPROTO_TCP`).
+TCP_REPAIR               :: i32(19)
+// Selects active queue during TCP repair (`IPPROTO_TCP`).
+TCP_REPAIR_QUEUE         :: i32(20)
+// Sets or queries sequence number of the selected repair queue (`IPPROTO_TCP`).
+TCP_QUEUE_SEQ            :: i32(21)
+// Configures negotiated options during TCP repair (`IPPROTO_TCP`).
+TCP_REPAIR_OPTIONS       :: i32(22)
+// Enables TCP Fast Open on listening sockets (`IPPROTO_TCP`).
+TCP_FASTOPEN             :: i32(23)
+// Sets or queries TCP timestamp counter during repair (`IPPROTO_TCP`).
+TCP_TIMESTAMP            :: i32(24)
+// Limits unsent data queued in the write buffer (`IPPROTO_TCP`).
+TCP_NOTSENT_LOWAT        :: i32(25)
+// Queries congestion control algorithm diagnostics (`IPPROTO_TCP`).
+TCP_CC_INFO              :: i32(26)
+// Saves incoming SYN headers on listening sockets (`IPPROTO_TCP`).
+TCP_SAVE_SYN             :: i32(27)
+// Retrieves saved SYN header from an accepted socket (`IPPROTO_TCP`).
+TCP_SAVED_SYN            :: i32(28)
+// Sets or queries TCP window parameters during repair (`IPPROTO_TCP`).
+TCP_REPAIR_WINDOW        :: i32(29)
+// Enables TCP Fast Open on connecting sockets (`IPPROTO_TCP`).
+TCP_FASTOPEN_CONNECT     :: i32(30)
+// Attaches an Upper Layer Protocol such as TLS (`IPPROTO_TCP`).
+TCP_ULP                  :: i32(31)
+// Configures extended TCP MD5 signature keys with prefix or ifindex (`IPPROTO_TCP`).
+TCP_MD5SIG_EXT           :: i32(32)
+// Sets TCP Fast Open secret key (`IPPROTO_TCP`).
+TCP_FASTOPEN_KEY         :: i32(33)
+// Enables cookie-less TCP Fast Open (`IPPROTO_TCP`).
+TCP_FASTOPEN_NO_COOKIE   :: i32(34)
+// Performs zero-copy TCP receive mapping (`IPPROTO_TCP`).
+TCP_ZEROCOPY_RECEIVE     :: i32(35)
+// Enables receiving unread queue length via control messages (`IPPROTO_TCP`).
+TCP_INQ                  :: i32(36)
+// Control message type alias for `TCP_INQ`.
+TCP_CM_INQ               :: i32(36)
+// Sets artificial transmit delay in microseconds (`IPPROTO_TCP`).
+// From Linux 5.3, commit a842fe1425cb.
+TCP_TX_DELAY             :: i32(37)
+// Adds a TCP-AO authentication key (`IPPROTO_TCP`).
+// From Linux 6.7, commit 4954f17ddefc.
+TCP_AO_ADD_KEY           :: i32(38)
+// Deletes a TCP-AO authentication key (`IPPROTO_TCP`).
+// From Linux 6.7, commit 4954f17ddefc.
+TCP_AO_DEL_KEY           :: i32(39)
+// Configures or queries TCP-AO socket settings (`IPPROTO_TCP`).
+// From Linux 6.7, commit 4954f17ddefc.
+TCP_AO_INFO              :: i32(40)
+// Queries configured TCP-AO authentication keys (`IPPROTO_TCP`).
+// From Linux 6.7, commit ef84703a911f.
+TCP_AO_GET_KEYS          :: i32(41)
+// Saves or restores TCP-AO state during repair (`IPPROTO_TCP`).
+// From Linux 6.7, commit faadfaba5e01.
+TCP_AO_REPAIR            :: i32(42)
+// Queries whether a socket is using Multipath TCP (`IPPROTO_TCP`).
+// From Linux 6.10, commit c084ebd77a00.
+TCP_IS_MPTCP             :: i32(43)
+// Sets maximum retransmission timeout in milliseconds (`IPPROTO_TCP`).
+// From Linux 6.15, commit 54a378f43425.
+TCP_RTO_MAX_MS           :: i32(44)
+// Sets minimum retransmission timeout in microseconds (`IPPROTO_TCP`).
+// From Linux 6.15, commit f38805c5d26f.
+TCP_RTO_MIN_US           :: i32(45)
+// Sets maximum delayed ACK timer in microseconds (`IPPROTO_TCP`).
+// From Linux 6.15, commit 9552f90835ef.
+TCP_DELACK_MAX_US        :: i32(46)
+
+// Typed TCP socket options for setsockopt and getsockopt at `SOL_TCP` (Linux x86-64 ABI).
+Tcp_Option :: enum i32 {
+	NODELAY              = 1,
+	MAXSEG               = 2,
+	CORK                 = 3,
+	KEEPIDLE             = 4,
+	KEEPINTVL            = 5,
+	KEEPCNT              = 6,
+	SYNCNT               = 7,
+	LINGER2              = 8,
+	DEFER_ACCEPT         = 9,
+	WINDOW_CLAMP         = 10,
+	INFO                 = 11,
+	QUICKACK             = 12,
+	CONGESTION           = 13,
+	MD5SIG               = 14,
+	COOKIE_TRANSACTIONS  = 15,
+	THIN_LINEAR_TIMEOUTS = 16,
+	THIN_DUPACK          = 17,
+	USER_TIMEOUT         = 18,
+	REPAIR               = 19,
+	REPAIR_QUEUE         = 20,
+	QUEUE_SEQ            = 21,
+	REPAIR_OPTIONS       = 22,
+	FASTOPEN             = 23,
+	TIMESTAMP            = 24,
+	NOTSENT_LOWAT        = 25,
+	CC_INFO              = 26,
+	SAVE_SYN             = 27,
+	SAVED_SYN            = 28,
+	REPAIR_WINDOW        = 29,
+	FASTOPEN_CONNECT     = 30,
+	ULP                  = 31,
+	MD5SIG_EXT           = 32,
+	FASTOPEN_KEY         = 33,
+	FASTOPEN_NO_COOKIE   = 34,
+	ZEROCOPY_RECEIVE     = 35,
+	INQ                  = 36,
+	CM_INQ               = INQ,
+	TX_DELAY             = 37, // From Linux 5.3, commit a842fe1425cb
+	AO_ADD_KEY           = 38, // From Linux 6.7, commit 4954f17ddefc
+	AO_DEL_KEY           = 39, // From Linux 6.7, commit 4954f17ddefc
+	AO_INFO              = 40, // From Linux 6.7, commit 4954f17ddefc
+	AO_GET_KEYS          = 41, // From Linux 6.7, commit ef84703a911f
+	AO_REPAIR            = 42, // From Linux 6.7, commit faadfaba5e01
+	IS_MPTCP             = 43, // From Linux 6.10, commit c084ebd77a00
+	RTO_MAX_MS           = 44, // From Linux 6.15, commit 54a378f43425
+	RTO_MIN_US           = 45, // From Linux 6.15, commit f38805c5d26f
+	DELACK_MAX_US        = 46, // From Linux 6.15, commit 9552f90835ef
+}
+#assert(size_of(Tcp_Option) == 4)
+
+// Disables further receptions on a socket (`socket_shutdown`).
+SHUT_RD   :: i32(0)
+// Disables further transmissions on a socket (`socket_shutdown`).
+SHUT_WR   :: i32(1)
+// Disables both receptions and transmissions on a socket (`socket_shutdown`).
+SHUT_RDWR :: i32(2)
+
+// Processes out-of-band data in socket send and receive calls.
+MSG_OOB          :: i32(0x1)
+// Peeks at incoming message without removing it from the queue.
+MSG_PEEK         :: i32(0x2)
+// Sends directly without using a gateway.
+MSG_DONTROUTE    :: i32(0x4)
+// Legacy alias for `MSG_DONTROUTE`.
+MSG_TRYHARD      :: i32(0x4)
+// Indicates ancillary control data was truncated on receive.
+MSG_CTRUNC       :: i32(0x8)
+// Internal proxy flag in socket message flags.
+MSG_PROXY        :: i32(0x10)
+// Indicates datagram was truncated or requests full packet length.
+MSG_TRUNC        :: i32(0x20)
+// Enables non-blocking operation for a single socket I/O call.
+MSG_DONTWAIT     :: i32(0x40)
+// Terminates a record on sequential-packet sockets.
+MSG_EOR          :: i32(0x80)
+// Blocks until the full requested byte count is received.
+MSG_WAITALL      :: i32(0x100)
+// Internal FIN flag in socket message flags.
+MSG_FIN          :: i32(0x200)
+// Internal SYN flag in socket message flags.
+MSG_SYN          :: i32(0x400)
+// Confirms forward progress to the link-layer neighbor cache.
+MSG_CONFIRM      :: i32(0x800)
+// Internal RST flag in socket message flags.
+MSG_RST          :: i32(0x1000)
+// Receives queued errors from the socket error queue.
+MSG_ERRQUEUE     :: i32(0x2000)
+// Suppresses SIGPIPE when writing to a disconnected stream socket.
+MSG_NOSIGNAL     :: i32(0x4000)
+// Hints that more data follows in subsequent send calls.
+MSG_MORE         :: i32(0x8000)
+// Enables non-blocking mode after receiving one packet in recvmmsg.
+MSG_WAITFORONE   :: i32(0x10000)
+// Hints that more messages follow in sendmmsg.
+MSG_BATCH        :: i32(0x40000)
+// Receives payload into device memory tokens.
+// From Linux 6.12, commit 8f0b3cc9a4c1.
+MSG_SOCK_DEVMEM  :: i32(0x2000000)
+// Sends user buffers without copying when `SO_ZEROCOPY` is enabled.
+MSG_ZEROCOPY     :: i32(0x4000000)
+// Sends data in the TCP SYN packet using Fast Open.
+MSG_FASTOPEN     :: i32(0x20000000)
+// Sets close-on-exec on descriptors received via SCM_RIGHTS.
+MSG_CMSG_CLOEXEC :: i32(0x40000000)
+
+// Data other than high-priority data may be read without blocking.
+POLLIN     :: i16(0x0001)
+// High-priority or exceptional data is ready to read.
+POLLPRI    :: i16(0x0002)
+// Normal data may be written without blocking.
+POLLOUT    :: i16(0x0004)
+// An error condition occurred on the descriptor.
+POLLERR    :: i16(0x0008)
+// The peer closed its end of the channel.
+POLLHUP    :: i16(0x0010)
+// The descriptor is not open.
+POLLNVAL   :: i16(0x0020)
+// Normal data may be read without blocking.
+POLLRDNORM :: i16(0x0040)
+// Priority band data may be read without blocking.
+POLLRDBAND :: i16(0x0080)
+// Normal data may be written without blocking.
+POLLWRNORM :: i16(0x0100)
+// Priority band data may be written without blocking.
+POLLWRBAND :: i16(0x0200)
+// Unused Linux poll event bit matching POLLMSG.
+POLLMSG    :: i16(0x0400)
+// Internal Linux poll event bit matching POLLREMOVE.
+POLLREMOVE :: i16(0x1000)
+// Stream socket peer closed connection or shut down writing half.
+POLLRDHUP  :: i16(0x2000)
+
+// Poll readiness flags matching Linux x86-64 pollfd bit positions.
+Fd_Poll_Event :: enum i16 {
+	In     = 0,
+	IN     = In,
+	Pri    = 1,
+	PRI    = Pri,
+	Out    = 2,
+	OUT    = Out,
+	Err    = 3,
+	ERR    = Err,
+	Hup    = 4,
+	HUP    = Hup,
+	Nval   = 5,
+	NVAL   = Nval,
+	Rdnorm = 6,
+	RDNORM = Rdnorm,
+	Rdband = 7,
+	RDBAND = Rdband,
+	Wrnorm = 8,
+	WRNORM = Wrnorm,
+	Wrband = 9,
+	WRBAND = Wrband,
+	Msg    = 10,
+	MSG    = Msg,
+	Remove = 12,
+	REMOVE = Remove,
+	Rdhup  = 13,
+	RDHUP  = Rdhup,
+}
+
+// Bit set of Linux poll readiness events matching `Poll_Descriptor` masks.
+Fd_Poll_Events :: bit_set[Fd_Poll_Event; i16]
+#assert(size_of(Fd_Poll_Events) == 2)
+
+// Descriptor and typed event bit sets matching Linux struct pollfd.
+Poll_Fd :: struct {
+	fd:      i32,
+	events:  Fd_Poll_Events,
+	revents: Fd_Poll_Events,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Poll_Fd) == 8)
+	#assert(offset_of(Poll_Fd, fd) == 0)
+	#assert(offset_of(Poll_Fd, events) == 4)
+	#assert(offset_of(Poll_Fd, revents) == 6)
+}
+
+// Linux socket address family values (Linux x86-64 ABI).
+Address_Family :: enum u16 {
+	UNSPEC     = 0,
+	UNIX       = 1,
+	LOCAL      = UNIX,
+	FILE       = UNIX,
+	INET       = 2,
+	AX25       = 3,
+	IPX        = 4,
+	APPLETALK  = 5,
+	NETROM     = 6,
+	BRIDGE     = 7,
+	ATMPVC     = 8,
+	X25        = 9,
+	INET6      = 10,
+	ROSE       = 11,
+	DECnet     = 12,
+	DECNET     = DECnet,
+	NETBEUI    = 13,
+	SECURITY   = 14,
+	KEY        = 15,
+	NETLINK    = 16,
+	ROUTE      = NETLINK,
+	PACKET     = 17,
+	ASH        = 18,
+	ECONET     = 19,
+	ATMSVC     = 20,
+	RDS        = 21,
+	SNA        = 22,
+	IRDA       = 23,
+	PPPOX      = 24,
+	WANPIPE    = 25,
+	LLC        = 26,
+	IB         = 27,
+	MPLS       = 28,
+	CAN        = 29,
+	TIPC       = 30,
+	BLUETOOTH  = 31,
+	IUCV       = 32,
+	RXRPC      = 33,
+	ISDN       = 34,
+	PHONET     = 35,
+	IEEE802154 = 36,
+	CAIF       = 37,
+	ALG        = 38,
+	NFC        = 39,
+	VSOCK      = 40,
+	KCM        = 41,
+	QIPCRTR    = 42,
+	SMC        = 43,
+	XDP        = 44,
+	MCTP       = 45, // From Linux 5.15, commit bc49d8169aa7
+	MAX        = 46,
+}
+#assert(size_of(Address_Family) == 2)
+
+// Linux socket communication semantics (Linux x86-64 ABI).
+Socket_Type :: enum i32 {
+	STREAM    = 1,
+	DGRAM     = 2,
+	RAW       = 3,
+	RDM       = 4,
+	SEQPACKET = 5,
+	DCCP      = 6,
+	PACKET    = 10,
+}
+
+// Optional descriptor behavior flags ORed into `socket` and `accept` (Linux x86-64 ABI).
+Socket_Flag :: enum i32 {
+	NONBLOCK = 11,
+	CLOEXEC  = 19,
+}
+
+// Bit set of Linux socket creation flags (`SOCK_NONBLOCK`, `SOCK_CLOEXEC`).
+Socket_Flags :: bit_set[Socket_Flag; i32]
+#assert(size_of(Socket_Flags) == 4)
+
+// Linux IP and socket protocol numbers (Linux x86-64 ABI).
+Protocol :: enum i32 {
+	DEFAULT  = 0,
+	HOPOPT   = DEFAULT,
+	HOPOPTS  = DEFAULT,
+	IP       = DEFAULT,
+	ICMP     = 1,
+	IGMP     = 2,
+	IPIP     = 4,
+	TCP      = 6,
+	EGP      = 8,
+	PUP      = 12,
+	UDP      = 17,
+	IDP      = 22,
+	TP       = 29,
+	DCCP     = 33,
+	IPV6     = 41,
+	ROUTING  = 43,
+	FRAGMENT = 44,
+	RSVP     = 46,
+	GRE      = 47,
+	ESP      = 50,
+	AH       = 51,
+	ICMPV6   = 58,
+	NONE     = 59,
+	DSTOPTS  = 60,
+	MTP      = 92,
+	BEETPH   = 94,
+	ENCAP    = 98,
+	PIM      = 103,
+	COMP     = 108,
+	L2TP     = 115, // Linux takes it as IPPROTO_L2TP of linux/l2tp.h before 4.18; in.h names it from 6.1
+	SCTP     = 132,
+	MH       = 135,
+	UDPLITE  = 136,
+	MPLS     = 137,
+	ETHERNET = 143, // From Linux 5.6, commit 267762538705
+	RAW      = 255,
+	SMC      = 256, // From Linux 6.11, commit d25a92ccae6b
+	MPTCP    = 262, // From Linux 5.6, commit faf391c3826c
+	MAX      = 263,
+}
+#assert(size_of(Protocol) == 4)
+
+// Bit positions for Linux `send` and `recv` message flags (Linux x86-64 ABI).
+Socket_Msg :: enum i32 {
+	OOB          = 0,
+	PEEK         = 1,
+	DONTROUTE    = 2,
+	TRYHARD      = DONTROUTE,
+	CTRUNC       = 3,
+	PROXY        = 4,
+	TRUNC        = 5,
+	DONTWAIT     = 6,
+	EOR          = 7,
+	WAITALL      = 8,
+	FIN          = 9,
+	SYN          = 10,
+	CONFIRM      = 11,
+	RST          = 12,
+	ERRQUEUE     = 13,
+	NOSIGNAL     = 14,
+	MORE         = 15,
+	WAITFORONE   = 16,
+	BATCH        = 18,
+	SOCK_DEVMEM  = 25, // From Linux 6.12, commit 8f0b3cc9a4c1
+	ZEROCOPY     = 26,
+	FASTOPEN     = 29,
+	CMSG_CLOEXEC = 30,
+}
+
+// Bit set of Linux socket message flags passed to `send` and `recv`.
+Socket_Msg_Flags :: bit_set[Socket_Msg; i32]
+#assert(size_of(Socket_Msg_Flags) == 4)
+
+// Bit positions for Linux `open` and `openat` access and creation flags.
+#if target.ARCH == .arm64 {
+	Open_Flag :: enum i32 {
+		WRONLY      = 0,
+		RDWR        = 1,
+		CREAT       = 6,
+		EXCL        = 7,
+		NOCTTY      = 8,
+		TRUNC       = 9,
+		APPEND      = 10,
+		NONBLOCK    = 11,
+		NDELAY      = NONBLOCK,
+		DSYNC       = 12,
+		ASYNC       = 13,
+		DIRECTORY   = 14,
+		NOFOLLOW    = 15,
+		DIRECT      = 16,
+		LARGEFILE   = 17,
+		NOATIME     = 18,
+		CLOEXEC     = 19,
+		SYNC_BIT    = 20, // kernel __O_SYNC bit; use OPEN_FLAGS_SYNC for POSIX O_SYNC
+		PATH        = 21,
+		TMPFILE_BIT = 22, // kernel __O_TMPFILE bit; use OPEN_FLAGS_TMPFILE for O_TMPFILE
+	}
+} else {
+	Open_Flag :: enum i32 {
+		WRONLY      = 0,
+		RDWR        = 1,
+		CREAT       = 6,
+		EXCL        = 7,
+		NOCTTY      = 8,
+		TRUNC       = 9,
+		APPEND      = 10,
+		NONBLOCK    = 11,
+		NDELAY      = NONBLOCK,
+		DSYNC       = 12,
+		ASYNC       = 13,
+		DIRECT      = 14,
+		LARGEFILE   = 15,
+		DIRECTORY   = 16,
+		NOFOLLOW    = 17,
+		NOATIME     = 18,
+		CLOEXEC     = 19,
+		SYNC_BIT    = 20, // kernel __O_SYNC bit; use OPEN_FLAGS_SYNC for POSIX O_SYNC
+		PATH        = 21,
+		TMPFILE_BIT = 22, // kernel __O_TMPFILE bit; use OPEN_FLAGS_TMPFILE for O_TMPFILE
+	}
+}
+
+// Bit set of Linux `open` flags.
+Open_Flags :: bit_set[Open_Flag; i32]
+#assert(size_of(Open_Flags) == 4)
+
+// Multi-bit Linux `open` flag combination matching `O_SYNC`.
+OPEN_FLAGS_SYNC    :: Open_Flags{.SYNC_BIT, .DSYNC}
+// Multi-bit Linux `open` flag combination matching `O_TMPFILE`.
+OPEN_FLAGS_TMPFILE :: Open_Flags{.TMPFILE_BIT, .DIRECTORY}
+
+// Bit positions for Linux advisory file lock operations (LOCK_*, Linux x86-64 ABI).
+Flock_Op_Flag :: enum i32 {
+	SH    = 0,
+	EX    = 1,
+	NB    = 2,
+	UN    = 3,
+	MAND  = 5,
+	READ  = 6,
+	WRITE = 7,
+}
+
+// Bit set of Linux `flock` operation flags.
+Flock_Op :: bit_set[Flock_Op_Flag; i32]
+#assert(size_of(Flock_Op) == 4)
+
+// Multi-bit Linux `flock` combination matching LOCK_RW (LOCK_READ | LOCK_WRITE).
+FLOCK_OP_RW :: Flock_Op{.READ, .WRITE}
+
+// File permission and special mode bit positions matching Linux x86-64 st_mode.
+Mode_Bit :: enum u32 {
+	IXOTH = 0,
+	IWOTH = 1,
+	IROTH = 2,
+	IXGRP = 3,
+	IWGRP = 4,
+	IRGRP = 5,
+	IXUSR = 6,
+	IWUSR = 7,
+	IRUSR = 8,
+	ISVTX = 9,
+	ISGID = 10,
+	ISUID = 11,
+}
+
+// Bit set of Linux file permission and special mode flags (4 bytes, ABI-compatible with st_mode).
+Mode :: bit_set[Mode_Bit; u32]
+#assert(size_of(Mode) == 4)
+
+// Reports whether mode identifies a FIFO (named pipe).
+S_ISFIFO :: proc "contextless" (mode: Mode) -> bool {
+	return (transmute(u32)mode & S_IFMT) == S_IFIFO
+}
+
+// Reports whether mode identifies a character special device.
+S_ISCHR :: proc "contextless" (mode: Mode) -> bool {
+	return (transmute(u32)mode & S_IFMT) == S_IFCHR
+}
+
+// Reports whether mode identifies a directory.
+S_ISDIR :: proc "contextless" (mode: Mode) -> bool {
+	return (transmute(u32)mode & S_IFMT) == S_IFDIR
+}
+
+// Reports whether mode identifies a block special device.
+S_ISBLK :: proc "contextless" (mode: Mode) -> bool {
+	return (transmute(u32)mode & S_IFMT) == S_IFBLK
+}
+
+// Reports whether mode identifies a regular file.
+S_ISREG :: proc "contextless" (mode: Mode) -> bool {
+	return (transmute(u32)mode & S_IFMT) == S_IFREG
+}
+
+// Reports whether mode identifies a symbolic link.
+S_ISLNK :: proc "contextless" (mode: Mode) -> bool {
+	return (transmute(u32)mode & S_IFMT) == S_IFLNK
+}
+
+// Reports whether mode identifies a socket.
+S_ISSOCK :: proc "contextless" (mode: Mode) -> bool {
+	return (transmute(u32)mode & S_IFMT) == S_IFSOCK
+}
+
+// Flags for `*at` family syscalls such as `statx`.
+At_Flag :: enum i32 {
+	HANDLE_MNT_ID_UNIQUE = 0, // From Linux 6.12, commit 4356d575ef0f
+	RENAME_NOREPLACE     = HANDLE_MNT_ID_UNIQUE, // renameat2 takes it since Linux 3.15; the name is from 6.12
+	HANDLE_CONNECTABLE   = 1, // From Linux 6.13, commit c374196b2b9f
+	RENAME_EXCHANGE      = HANDLE_CONNECTABLE, // renameat2 takes it since Linux 3.15; the name is from 6.12
+	RENAME_WHITEOUT      = 2, // renameat2 takes it since Linux 3.15; the name is from 6.12
+	SYMLINK_NOFOLLOW     = 8,
+	REMOVEDIR            = 9,
+	EACCESS              = REMOVEDIR, // From Linux 5.8, commit c8ffd8bcdd28
+	HANDLE_FID           = REMOVEDIR, // From Linux 6.5, commit 96b2b072ee62
+	SYMLINK_FOLLOW       = 10,
+	NO_AUTOMOUNT         = 11,
+	EMPTY_PATH           = 12,
+	STATX_FORCE_SYNC     = 13,
+	STATX_DONT_SYNC      = 14,
+	RECURSIVE            = 15, // From Linux 5.2, commit a07b20004793
+	EXECVE_CHECK         = 16, // From Linux 6.14, commit a5874fde3c08
+}
+
+// Bit set of `*at` syscall flags.
+At_Flags :: bit_set[At_Flag; i32]
+#assert(size_of(At_Flags) == 4)
+
+// Field mask flags for Linux `statx` (Linux x86-64 ABI).
+Statx_Mask_Flag :: enum u32 {
+	TYPE           = 0,
+	MODE           = 1,
+	NLINK          = 2,
+	UID            = 3,
+	GID            = 4,
+	ATIME          = 5,
+	MTIME          = 6,
+	CTIME          = 7,
+	INO            = 8,
+	SIZE           = 9,
+	BLOCKS         = 10,
+	BTIME          = 11,
+	MNT_ID         = 12, // From Linux 5.8, commit fa2fcf4f1df1
+	DIOALIGN       = 13, // From Linux 6.1, commit 825cf206ed51
+	MNT_ID_UNIQUE  = 14, // From Linux 6.8, commit 98d2b4308197
+	SUBVOL         = 15, // From Linux 6.10, commit 2a82bb02941f
+	WRITE_ATOMIC   = 16, // From Linux 6.11, commit 0f9ca80fa4f9
+	DIO_READ_ALIGN = 17, // From Linux 6.14, commit 7ed6cbe0f8ca
+	RESERVED       = 31,
+}
+
+// Bit set of requested or returned fields for Linux `statx`.
+Statx_Mask :: bit_set[Statx_Mask_Flag; u32]
+#assert(size_of(Statx_Mask) == 4)
+
+// Multi-bit Linux `statx` field mask preset matching STATX_BASIC_STATS.
+STATX_MASK_BASIC_STATS :: Statx_Mask{.TYPE, .MODE, .NLINK, .UID, .GID, .ATIME, .MTIME, .CTIME, .INO, .SIZE, .BLOCKS}
+// Multi-bit Linux `statx` field mask preset matching STATX_ALL.
+STATX_MASK_ALL         :: Statx_Mask{.TYPE, .MODE, .NLINK, .UID, .GID, .ATIME, .MTIME, .CTIME, .INO, .SIZE, .BLOCKS, .BTIME}
+
+// Seconds and nanoseconds timestamp embedded in Linux `Statx` (16 bytes).
+Statx_Timestamp :: struct {
+	tv_sec:    i64,
+	tv_nsec:   u32,
+	_reserved: i32,
+}
+#assert(size_of(Statx_Timestamp) == 16)
+
+// Extended file metadata matching Linux x86-64 `struct statx` (256 bytes).
+Statx :: struct {
+	mask:             Statx_Mask,
+	blksize:          u32,
+	attributes:       u64,
+	nlink:            u32,
+	uid:              u32,
+	gid:              u32,
+	mode:             u16,
+	_spare0:          [1]u16,
+	ino:              u64,
+	size:             u64,
+	blocks:           u64,
+	attributes_mask:  u64,
+	atime:            Statx_Timestamp,
+	btime:            Statx_Timestamp,
+	ctime:            Statx_Timestamp,
+	mtime:            Statx_Timestamp,
+	rdev_major:       u32,
+	rdev_minor:       u32,
+	dev_major:        u32,
+	dev_minor:        u32,
+	mnt_id:           u64,
+	dio_mem_align:    u32,
+	dio_offset_align: u32,
+	_spare3:          [12]u64,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Statx) == 256)
+	#assert(offset_of(Statx, ino) == 32)
+	#assert(offset_of(Statx, size) == 40)
+	#assert(offset_of(Statx, mtime) == 112)
+	#assert(offset_of(Statx, dev_major) == 136)
+	#assert(offset_of(Statx, dev_minor) == 140)
+}
+
+// File metadata layout matching Linux `struct stat` (144 bytes on amd64, 128 bytes on arm64) with typed `Mode`.
+#if target.ARCH == .arm64 {
+	Stat :: struct {
+		device:  u64,
+		ino:     u64,
+		mode:    Mode,
+		nlink:   u32,
+		uid:     u32,
+		gid:     u32,
+		rdev:    u64,
+		_pad1:   u64,
+		size:    i64,
+		blksize: i32,
+		_pad2:   i32,
+		blocks:  i64,
+		atime:   Time_Specification,
+		mtime:   Time_Specification,
+		ctime:   Time_Specification,
+		_unused: [2]u32,
+	}
+	#if size_of(rawptr) == 8 {
+		#assert(size_of(Stat) == 128)
+		#assert(offset_of(Stat, mode) == 16)
+		#assert(offset_of(Stat, nlink) == 20)
+		#assert(offset_of(Stat, uid) == 24)
+		#assert(offset_of(Stat, gid) == 28)
+		#assert(offset_of(Stat, rdev) == 32)
+		#assert(offset_of(Stat, size) == 48)
+		#assert(offset_of(Stat, blksize) == 56)
+		#assert(offset_of(Stat, blocks) == 64)
+		#assert(offset_of(Stat, atime) == 72)
+		#assert(offset_of(Stat, mtime) == 88)
+		#assert(offset_of(Stat, ctime) == 104)
+	}
+} else {
+	Stat :: struct {
+		device:  u64,
+		ino:     u64,
+		nlink:   u64,
+		mode:    Mode,
+		uid:     u32,
+		gid:     u32,
+		_pad0:   u32,
+		rdev:    u64,
+		size:    i64,
+		blksize: i64,
+		blocks:  i64,
+		atime:   Time_Specification,
+		mtime:   Time_Specification,
+		ctime:   Time_Specification,
+		_unused: [3]i64,
+	}
+	#if size_of(rawptr) == 8 {
+		#assert(size_of(Stat) == 144)
+		#assert(offset_of(Stat, nlink) == 16)
+		#assert(offset_of(Stat, mode) == 24)
+		#assert(offset_of(Stat, uid) == 28)
+		#assert(offset_of(Stat, gid) == 32)
+		#assert(offset_of(Stat, rdev) == 40)
+		#assert(offset_of(Stat, size) == 48)
+		#assert(offset_of(Stat, blksize) == 56)
+		#assert(offset_of(Stat, blocks) == 64)
+		#assert(offset_of(Stat, atime) == 72)
+		#assert(offset_of(Stat, mtime) == 88)
+		#assert(offset_of(Stat, ctime) == 104)
+	}
+}
+
+// Inotify event bit positions matching Linux `<sys/inotify.h>`.
+Inotify_Event_Flag :: enum u32 {
+	ACCESS        = 0,
+	MODIFY        = 1,
+	ATTRIB        = 2,
+	CLOSE_WRITE   = 3,
+	CLOSE_NOWRITE = 4,
+	OPEN          = 5,
+	MOVED_FROM    = 6,
+	MOVED_TO      = 7,
+	CREATE        = 8,
+	DELETE        = 9,
+	DELETE_SELF   = 10,
+	MOVE_SELF     = 11,
+	UNMOUNT       = 13,
+	Q_OVERFLOW    = 14,
+	IGNORED       = 15,
+	ONLYDIR       = 24,
+	DONT_FOLLOW   = 25,
+	EXCL_UNLINK   = 26,
+	MASK_CREATE   = 28, // From Linux 4.19, commit 4d97f7d53da7
+	MASK_ADD      = 29,
+	ISDIR         = 30,
+	ONESHOT       = 31,
+}
+
+// Bit set of Linux inotify watch and event flags.
+Inotify_Event_Mask :: bit_set[Inotify_Event_Flag; u32]
+#assert(size_of(Inotify_Event_Mask) == 4)
+
+// Initialization flag bit positions for `inotify_init1` (Linux x86-64 ABI).
+Inotify_Init_Flag :: enum u32 {
+	NONBLOCK = 11,
+	CLOEXEC  = 19,
+}
+
+// Bit set of initialization flags passed to `inotify_init1`.
+Inotify_Init_Flags :: bit_set[Inotify_Init_Flag; u32]
+#assert(size_of(Inotify_Init_Flags) == 4)
+
+// Fixed-size header of a Linux `struct inotify_event` record (16 bytes).
+Inotify_Event :: struct {
+	wd:     Wd,
+	mask:   Inotify_Event_Mask,
+	cookie: u32,
+	len:    u32,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Inotify_Event) == 16)
+	#assert(offset_of(Inotify_Event, wd) == 0)
+	#assert(offset_of(Inotify_Event, mask) == 4)
+	#assert(offset_of(Inotify_Event, cookie) == 8)
+	#assert(offset_of(Inotify_Event, len) == 12)
+}
+
+// Flag bit positions for Linux `eventfd` (`eventfd2`, Linux x86-64 ABI).
+Eventfd_Flag :: enum u32 {
+	SEMAPHORE = 0,
+	NONBLOCK  = 11,
+	CLOEXEC   = 19,
+}
+
+// Bit set of creation flags passed to `eventfd`.
+Eventfd_Flags :: bit_set[Eventfd_Flag; u32]
+#assert(size_of(Eventfd_Flags) == 4)
+
+// Flag bit positions for Linux `pidfd_open` (Linux x86-64 ABI).
+Pidfd_Open_Flag :: enum u32 {
+	THREAD   = 7,  // PIDFD_THREAD (O_EXCL = 0x80); from Linux 6.9, commit 64bef697d33b
+	NONBLOCK = 11, // PIDFD_NONBLOCK (O_NONBLOCK = 0x800); from Linux 5.10, commit 6da73d15258a
+}
+
+// Bit set of creation flags passed to `pidfd_open`.
+Pidfd_Open_Flags :: bit_set[Pidfd_Open_Flag; u32]
+#assert(size_of(Pidfd_Open_Flags) == 4)
+
+// Standard Linux x86-64 signal numbers (`0..31` plus POSIX aliases).
+Signal :: enum i32 {
+	NONE      = 0,
+	SIGHUP    = 1,
+	SIGINT    = 2,
+	SIGQUIT   = 3,
+	SIGILL    = 4,
+	SIGTRAP   = 5,
+	SIGABRT   = 6,
+	SIGIOT    = SIGABRT,
+	SIGBUS    = 7,
+	SIGFPE    = 8,
+	SIGKILL   = 9,
+	SIGUSR1   = 10,
+	SIGSEGV   = 11,
+	SIGUSR2   = 12,
+	SIGPIPE   = 13,
+	SIGALRM   = 14,
+	SIGTERM   = 15,
+	SIGSTKFLT = 16,
+	SIGCHLD   = 17,
+	SIGCLD    = SIGCHLD,
+	SIGCONT   = 18,
+	SIGSTOP   = 19,
+	SIGTSTP   = 20,
+	SIGTTIN   = 21,
+	SIGTTOU   = 22,
+	SIGURG    = 23,
+	SIGXCPU   = 24,
+	SIGXFSZ   = 25,
+	SIGVTALRM = 26,
+	SIGPROF   = 27,
+	SIGWINCH  = 28,
+	SIGIO     = 29,
+	SIGPOLL   = SIGIO,
+	SIGPWR    = 30,
+	SIGSYS    = 31,
+}
+#assert(size_of(Signal) == 4)
+
+// Special signal handler dispositions (default or ignore) matching Linux x86-64 ABI.
+Sig_Action_Special :: enum uintptr {
+	Default = 0,
+	SIG_DFL = Default,
+	Ignore  = 1,
+	SIG_IGN = Ignore,
+}
+#assert(size_of(Sig_Action_Special) == size_of(uintptr))
+
+// Linux x86-64 kernel 64-bit signal mask (`sigset_t` for `rt_sigaction`/`rt_sigprocmask`).
+Sig_Set :: distinct u64
+#assert(size_of(Sig_Set) == 8)
+
+// Linux x86-64 kernel `struct sigaction` passed to `rt_sigaction` (32 bytes).
+Sig_Action :: struct {
+	using _: struct #raw_union {
+		handler: rawptr,
+		special: Sig_Action_Special,
+	},
+	flags:    u64,
+	restorer: rawptr,
+	mask:     Sig_Set,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Sig_Action) == 32)
+	#assert(offset_of(Sig_Action, flags) == 8)
+	#assert(offset_of(Sig_Action, restorer) == 16)
+	#assert(offset_of(Sig_Action, mask) == 24)
+}
+
+// Signal mask operation selector for `rt_sigprocmask` (Linux x86-64 ABI).
+Sig_Mask_Op :: enum i32 {
+	SIG_BLOCK   = 0,
+	SIG_UNBLOCK = 1,
+	SIG_SETMASK = 2,
+}
+#assert(size_of(Sig_Mask_Op) == 4)
+
+// Linux x86-64 `rt_sigaction` flags.
+SA_SIGINFO  :: u64(0x00000004)
+SA_RESTORER :: u64(0x04000000)
+SA_ONSTACK  :: u64(0x08000000)
+SA_NODEFER  :: u64(0x40000000)
+
+// Linux x86-64 alternate signal stack descriptor (`stack_t`, 24 bytes).
+Sig_Alt_Stack :: struct {
+	stack_pointer: rawptr,
+	flags:         i32,
+	_pad:          i32,
+	size:          uintptr,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Sig_Alt_Stack) == 24)
+	#assert(offset_of(Sig_Alt_Stack, stack_pointer) == 0)
+	#assert(offset_of(Sig_Alt_Stack, flags) == 8)
+	#assert(offset_of(Sig_Alt_Stack, size) == 16)
+}
+SS_ONSTACK :: i32(1)
+SS_DISABLE :: i32(2)
+
+// Process control options for `prctl`.
+PR_SET_PDEATHSIG :: i32(1)
+PR_SET_NAME      :: i32(15)
+
+// Linux epoll constants and architecture-specific event record (12 bytes packed on amd64, 16 bytes aligned on arm64).
+EPOLL_CLOEXEC :: i32(0o2000000)
+EPOLL_CTL_ADD :: i32(1)
+EPOLL_CTL_DEL :: i32(2)
+EPOLL_CTL_MOD :: i32(3)
+EPOLLIN       :: u32(0x0001)
+EPOLLOUT      :: u32(0x0004)
+EPOLLERR      :: u32(0x0008)
+EPOLLHUP      :: u32(0x0010)
+EPOLLRDHUP    :: u32(0x2000)
+EPOLLONESHOT  :: u32(1 << 30)
+EPOLLET       :: u32(1 << 31)
+
+#if target.ARCH == .arm64 {
+	Epoll_Event :: struct {
+		events: u32,
+		data:   u64,
+	}
+	#if size_of(rawptr) == 8 {
+		#assert(size_of(Epoll_Event) == 16)
+		#assert(offset_of(Epoll_Event, events) == 0)
+		#assert(offset_of(Epoll_Event, data) == 8)
+	}
+} else {
+	Epoll_Event :: struct #packed {
+		events: u32,
+		data:   u64,
+	}
+	#if size_of(rawptr) == 8 {
+		#assert(size_of(Epoll_Event) == 12)
+		#assert(offset_of(Epoll_Event, events) == 0)
+		#assert(offset_of(Epoll_Event, data) == 4)
+	}
+}
+
+// Linux x86-64 `eventfd2` flags.
+EFD_NONBLOCK :: i32(0o4000)
+EFD_CLOEXEC  :: i32(0o2000000)
+
+// Target identifier kind for `waitid` (P_*, Linux x86-64 ABI).
+Id_Type :: enum i32 {
+	ALL   = 0,
+	PID   = 1,
+	PGID  = 2,
+	PIDFD = 3, // From Linux 5.4, commit 3695eae5fee0
+}
+#assert(size_of(Id_Type) == 4)
+
+// Return immediately from `wait4` / `process_wait` when no child has exited.
+WNOHANG :: i32(1)
+
+// Wait option bit positions for `waitid` (W*, Linux ABI).
+Wait_Option :: enum i32 {
+	WNOHANG    = 0,
+	WSTOPPED   = 1,
+	WUNTRACED  = WSTOPPED,
+	WEXITED    = 2,
+	WCONTINUED = 3,
+	WNOWAIT    = 24,
+	WNOTHREAD  = 29,
+	WALL       = 30,
+	WCLONE     = 31,
+}
+
+// Bit set of wait option flags passed to `waitid`.
+Wait_Options :: bit_set[Wait_Option; i32]
+#assert(size_of(Wait_Options) == 4)
+
+// SIGCHLD status codes stored in `Sig_Info.code` (CLD_*, Linux x86-64 ABI).
+Sig_Child_Code :: enum i32 {
+	EXITED    = 1,
+	KILLED    = 2,
+	DUMPED    = 3,
+	TRAPPED   = 4,
+	STOPPED   = 5,
+	CONTINUED = 6,
+}
+#assert(size_of(Sig_Child_Code) == 4)
+
+// Signal metadata layout matching Linux x86-64 `siginfo_t` for `waitid` (128 bytes).
+Sig_Info :: struct {
+	signo:     i32,
+	errno:     i32,
+	code:      i32,
+	_pad0:     i32,
+	pid:       Pid,
+	uid:       u32,
+	status:    i32,
+	_pad1:     i32,
+	utime:     i64,
+	stime:     i64,
+	_reserved: [10]u64,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Sig_Info) == 128)
+	#assert(offset_of(Sig_Info, signo) == 0)
+	#assert(offset_of(Sig_Info, errno) == 4)
+	#assert(offset_of(Sig_Info, code) == 8)
+	#assert(offset_of(Sig_Info, pid) == 16)
+	#assert(offset_of(Sig_Info, uid) == 20)
+	#assert(offset_of(Sig_Info, status) == 24)
+}
+
+// Resource limit selector for `setrlimit` (RLIMIT_*, Linux x86-64 ABI).
+RLimit_Resource :: enum i32 {
+	CPU        = 0,
+	FSIZE      = 1,
+	DATA       = 2,
+	STACK      = 3,
+	CORE       = 4,
+	RSS        = 5,
+	NPROC      = 6,
+	NOFILE     = 7,
+	OFILE      = NOFILE,
+	MEMLOCK    = 8,
+	AS         = 9,
+	LOCKS      = 10,
+	SIGPENDING = 11,
+	MSGQUEUE   = 12,
+	NICE       = 13,
+	RTPRIO     = 14,
+	RTTIME     = 15,
+	NLIMITS    = 16,
+}
+#assert(size_of(RLimit_Resource) == 4)
+
+// Soft and hard process resource limits matching Linux `struct rlimit` (16 bytes).
+RLimit :: struct {
+	cur: u64,
+	max: u64,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(RLimit) == 16)
+	#assert(offset_of(RLimit, cur) == 0)
+	#assert(offset_of(RLimit, max) == 8)
+}
+
+// Target scope for `setpriority` (PRIO_*, Linux x86-64 ABI).
+Priority_Which :: enum i32 {
+	PROCESS = 0,
+	PGRP    = 1,
+	USER    = 2,
+}
+#assert(size_of(Priority_Which) == 4)
+
+// Creation flag bit positions for `memfd_create` (MFD_*, Linux x86-64 ABI).
+Memfd_Create_Flag :: enum u32 {
+	CLOEXEC       = 0,
+	ALLOW_SEALING = 1,
+	HUGETLB       = 2,
+	NOEXEC_SEAL   = 3, // From Linux 6.3, commit 105ff5339f49
+	EXEC          = 4, // From Linux 6.3, commit 105ff5339f49
+}
+
+// Bit set of flags passed to `memfd_create`.
+Memfd_Create_Flags :: bit_set[Memfd_Create_Flag; u32]
+#assert(size_of(Memfd_Create_Flags) == 4)
+
+// Option flag bit positions for `renameat2` (RENAME_*, Linux x86-64 ABI).
+Rename_Flag :: enum u32 {
+	NOREPLACE = 0,
+	EXCHANGE  = 1,
+	WHITEOUT  = 2,
+}
+
+// Bit set of flags passed to `renameat2`.
+Rename_Flags :: bit_set[Rename_Flag; u32]
+#assert(size_of(Rename_Flags) == 4)
+
+// Option flag bit positions for `close_range` (CLOSE_RANGE_*, Linux x86-64 ABI).
+Close_Range_Flag :: enum u32 {
+	UNSHARE = 1, // From Linux 5.9, commit 60997c3d45d9
+	CLOEXEC = 2, // From Linux 5.11, commit 582f1fb6b721
+}
+
+// Bit set of flags passed to `close_range`.
+Close_Range_Flags :: bit_set[Close_Range_Flag; u32]
+#assert(size_of(Close_Range_Flags) == 4)
+
+// Linux kernel `struct linux_dirent64` header with trailing NUL-terminated entry name bytes.
+Dirent :: struct {
+	ino:    u64,
+	off:    i64,
+	reclen: u16,
+	type:   u8,
+	name:   [1]u8,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Dirent) == 24)
+	#assert(offset_of(Dirent, ino) == 0)
+	#assert(offset_of(Dirent, off) == 8)
+	#assert(offset_of(Dirent, reclen) == 16)
+	#assert(offset_of(Dirent, type) == 18)
+	#assert(offset_of(Dirent, name) == 19)
+}
+
+// Terminal ioctl request numbers (Linux asm-generic ioctls.h).
+TCGETS     :: u64(0x5401)
+TCSETS     :: u64(0x5402)
+TIOCGWINSZ :: u64(0x5413)
+
+// Terminal control character count and raw-mode termios flags (Linux asm-generic termbits.h).
+NCCS   :: 19
+ICRNL  :: u32(0x100)
+IXON   :: u32(0x400)
+ISIG   :: u32(0x1)
+ICANON :: u32(0x2)
+ECHO   :: u32(0x8)
+IEXTEN :: u32(0x8000)
+VTIME  :: 5
+VMIN   :: 6
+
+// Terminal window dimensions matching Linux `struct winsize` (8 bytes).
+Window_Size :: struct {
+	rows:     u16,
+	columns:  u16,
+	x_pixels: u16,
+	y_pixels: u16,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Window_Size) == 8)
+	#assert(offset_of(Window_Size, rows) == 0)
+	#assert(offset_of(Window_Size, columns) == 2)
+	#assert(offset_of(Window_Size, x_pixels) == 4)
+	#assert(offset_of(Window_Size, y_pixels) == 6)
+}
+
+// Kernel terminal attributes matching Linux `struct termios` (36 bytes).
+Terminal_Modes :: struct {
+	input:      u32,
+	output:     u32,
+	control:    u32,
+	local:      u32,
+	line:       u8,
+	characters: [NCCS]u8,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Terminal_Modes) == 36)
+	#assert(offset_of(Terminal_Modes, input) == 0)
+	#assert(offset_of(Terminal_Modes, output) == 4)
+	#assert(offset_of(Terminal_Modes, control) == 8)
+	#assert(offset_of(Terminal_Modes, local) == 12)
+	#assert(offset_of(Terminal_Modes, line) == 16)
+	#assert(offset_of(Terminal_Modes, characters) == 17)
+}
+
+// Seconds and nanoseconds pair matching Linux struct timespec for
+// `monotonic_nanoseconds` and `sleep_nanoseconds`.
+Time_Specification :: struct {
+	seconds:     i64,
+	nanoseconds: i64,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Time_Specification) == 16)
+	#assert(offset_of(Time_Specification, seconds) == 0)
+	#assert(offset_of(Time_Specification, nanoseconds) == 8)
+}
+
+// Descriptor and event masks matching Linux struct pollfd for `poll_wait`.
+Poll_Descriptor :: struct {
+	descriptor:      i32,
+	events:          i16,
+	returned_events: i16,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Poll_Descriptor) == 8)
+	#assert(offset_of(Poll_Descriptor, descriptor) == 0)
+	#assert(offset_of(Poll_Descriptor, events) == 4)
+	#assert(offset_of(Poll_Descriptor, returned_events) == 6)
+}
+
+// Unix domain socket address matching Linux struct sockaddr_un.
+Sock_Addr_Un :: struct {
+	sun_family: Address_Family,
+	sun_path:   [108]u8,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Sock_Addr_Un) == 110)
+	#assert(offset_of(Sock_Addr_Un, sun_family) == 0)
+	#assert(offset_of(Sock_Addr_Un, sun_path) == 2)
+}
+
+// Linux `struct stat` layout returned by `file_status` (`newfstatat`), 144 bytes on amd64 and 128 bytes on arm64.
+#if target.ARCH == .arm64 {
+	File_Status :: struct {
+		device:                   u64,
+		inode:                    u64,
+		mode:                     u32,
+		link_count:               u32,
+		user_id:                  u32,
+		group_id:                 u32,
+		device_number:            u64,
+		padding_one:              u64,
+		size:                     i64,
+		block_size:               i32,
+		padding_two:              i32,
+		block_count:              i64,
+		access_seconds:           i64,
+		access_nanoseconds:       i64,
+		modification_seconds:     i64,
+		modification_nanoseconds: i64,
+		change_seconds:           i64,
+		change_nanoseconds:       i64,
+		unused:                   [2]u32,
+	}
+	#if size_of(rawptr) == 8 {
+		#assert(size_of(File_Status) == 128)
+		#assert(offset_of(File_Status, mode) == 16)
+		#assert(offset_of(File_Status, link_count) == 20)
+		#assert(offset_of(File_Status, user_id) == 24)
+		#assert(offset_of(File_Status, group_id) == 28)
+		#assert(offset_of(File_Status, device_number) == 32)
+		#assert(offset_of(File_Status, size) == 48)
+		#assert(offset_of(File_Status, block_size) == 56)
+		#assert(offset_of(File_Status, block_count) == 64)
+		#assert(offset_of(File_Status, access_seconds) == 72)
+		#assert(offset_of(File_Status, modification_seconds) == 88)
+		#assert(offset_of(File_Status, change_seconds) == 104)
+	}
+} else {
+	File_Status :: struct {
+		device:                   u64,
+		inode:                    u64,
+		link_count:               u64,
+		mode:                     u32,
+		user_id:                  u32,
+		group_id:                 u32,
+		padding_zero:             u32,
+		device_number:            u64,
+		size:                     i64,
+		block_size:               i64,
+		block_count:              i64,
+		access_seconds:           i64,
+		access_nanoseconds:       i64,
+		modification_seconds:     i64,
+		modification_nanoseconds: i64,
+		change_seconds:           i64,
+		change_nanoseconds:       i64,
+		unused:                   [3]i64,
+	}
+	#if size_of(rawptr) == 8 {
+		#assert(size_of(File_Status) == 144)
+		#assert(offset_of(File_Status, link_count) == 16)
+		#assert(offset_of(File_Status, mode) == 24)
+		#assert(offset_of(File_Status, user_id) == 28)
+		#assert(offset_of(File_Status, group_id) == 32)
+		#assert(offset_of(File_Status, device_number) == 40)
+		#assert(offset_of(File_Status, size) == 48)
+		#assert(offset_of(File_Status, block_size) == 56)
+		#assert(offset_of(File_Status, block_count) == 64)
+		#assert(offset_of(File_Status, access_seconds) == 72)
+		#assert(offset_of(File_Status, modification_seconds) == 88)
+		#assert(offset_of(File_Status, change_seconds) == 104)
+	}
+}
+
+// Table of imported C-ABI Linux syscall shims bound at startup by elf_wrapper.
+// Field names follow canonical Linux syscall names; field order matches
+// 1-based Import_Slot.export_index values 1..24.
+Slots :: struct {
+	open:          proc "c" (path: [^]u8, flags: i32, mode: u32) -> i64,
+	close:         proc "c" (descriptor: i32) -> i64,
+	read:          proc "c" (descriptor: i32, buffer: rawptr, count: u64) -> i64,
+	write:         proc "c" (descriptor: i32, buffer: rawptr, count: u64) -> i64,
+	lseek:         proc "c" (descriptor: i32, offset: i64, whence: i32) -> i64,
+	unlink:        proc "c" (path: [^]u8) -> i64,
+	mkdir:         proc "c" (path: [^]u8, mode: u32) -> i64,
+	ftruncate:     proc "c" (descriptor: i32, length: i64) -> i64,
+	mmap:          proc "c" (address: rawptr, length: u64, protection: i32, flags: i32, descriptor: i32, offset: i64) -> i64,
+	munmap:        proc "c" (address: rawptr, length: u64) -> i64,
+	mprotect:      proc "c" (address: rawptr, length: u64, protection: i32) -> i64,
+	clock_gettime: proc "c" (clock_identifier: i32, timestamp: ^Time_Specification) -> i64,
+	nanosleep:     proc "c" (requested: ^Time_Specification, remaining: ^Time_Specification) -> i64,
+	pipe2:         proc "c" (descriptors: [^]i32, flags: i32) -> i64,
+	socket:        proc "c" (domain: i32, socket_type: i32, protocol: i32) -> i64,
+	connect:       proc "c" (descriptor: i32, address: rawptr, address_length: u32) -> i64,
+	bind:          proc "c" (descriptor: i32, address: rawptr, address_length: u32) -> i64,
+	listen:        proc "c" (descriptor: i32, backlog: i32) -> i64,
+	accept4:       proc "c" (descriptor: i32, address: rawptr, address_length: ^u32, flags: i32) -> i64,
+	poll:          proc "c" (descriptors: [^]Poll_Descriptor, descriptor_count: u64, timeout_milliseconds: i32) -> i64,
+	ioctl:         proc "c" (descriptor: i32, request: u64, argument: u64) -> i64,
+	fcntl:         proc "c" (descriptor: i32, command: i32, argument: u64) -> i64,
+	exit:          proc "c" (exit_code: i32),
+	getpid:        proc "c" () -> i64,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Slots) == EXPORT_COUNT * 8)
+}
+
+// Global import slot table discovered by module_image.write and filled by
+// elf_wrapper before entry runs.
+linux_slots: Slots
+
+// Opens a NUL-terminated file path relative to the current directory.
+// Returns a non-negative file descriptor, or a negative Linux errno on failure.
+file_open :: proc "contextless" (path: [^]u8, flags: i32, mode: u32) -> i64 {
+	if linux_slots.open != nil do return linux_slots.open(path, flags, mode)
+	return i64(intrinsics.syscall(SYS_OPENAT, uintptr(i64(AT_FDCWD)), uintptr(path), uintptr(u32(flags)), uintptr(mode)))
+}
+
+// Closes an open file, pipe, or socket descriptor.
+file_close :: proc "contextless" (descriptor: i32) -> i64 {
+	if linux_slots.close != nil do return linux_slots.close(descriptor)
+	return i64(intrinsics.syscall(SYS_CLOSE, uintptr(i64(descriptor))))
+}
+
+// Reads up to `len(buffer)` bytes from `descriptor` into `buffer`.
+read_bytes :: proc "contextless" (descriptor: i32, buffer: []u8) -> i64 {
+	if len(buffer) == 0 do return 0
+	if linux_slots.read != nil do return linux_slots.read(descriptor, raw_data(buffer), u64(len(buffer)))
+	return i64(intrinsics.syscall(SYS_READ, uintptr(i64(descriptor)), uintptr(raw_data(buffer)), uintptr(len(buffer))))
+}
+
+// Writes `data` to `descriptor`. Returns bytes written or a negative Linux errno.
+write_bytes :: proc "contextless" (descriptor: i32, data: []u8) -> i64 {
+	if len(data) == 0 do return 0
+	if linux_slots.write != nil do return linux_slots.write(descriptor, raw_data(data), u64(len(data)))
+	return i64(intrinsics.syscall(SYS_WRITE, uintptr(i64(descriptor)), uintptr(raw_data(data)), uintptr(len(data))))
+}
+
+// Writes `text` to standard output.
+write_standard_output :: proc(text: string) -> i64 {
+	return write_bytes(STDOUT, transmute([]u8)text)
+}
+
+// Seeks `descriptor` to `offset` relative to `whence`.
+file_seek :: proc "contextless" (descriptor: i32, offset: i64, whence: i32) -> i64 {
+	if linux_slots.lseek != nil do return linux_slots.lseek(descriptor, offset, whence)
+	return i64(intrinsics.syscall(SYS_LSEEK, uintptr(i64(descriptor)), uintptr(offset), uintptr(i64(whence))))
+}
+
+// Returns the byte length of seekable `descriptor`, restoring its offset.
+file_size :: proc(descriptor: i32) -> i64 {
+	current_offset := file_seek(descriptor, 0, SEEK_CUR)
+	if current_offset < 0 do return current_offset
+	end_offset := file_seek(descriptor, 0, SEEK_END)
+	_ = file_seek(descriptor, current_offset, SEEK_SET)
+	return end_offset
+}
+
+// Truncates or extends `descriptor` to `length` bytes.
+file_truncate :: proc "contextless" (descriptor: i32, length: i64) -> i64 {
+	if linux_slots.ftruncate != nil do return linux_slots.ftruncate(descriptor, length)
+	return i64(intrinsics.syscall(SYS_FTRUNCATE, uintptr(i64(descriptor)), uintptr(length)))
+}
+
+// Flushes buffered file data and metadata for descriptor to storage.
+file_sync :: proc "contextless" (descriptor: i32) -> i64 {
+	return i64(intrinsics.syscall(SYS_FSYNC, uintptr(i64(descriptor))))
+}
+
+// Unlinks a NUL-terminated file path via `unlinkat`.
+file_unlink :: proc "contextless" (path: [^]u8) -> i64 {
+	if linux_slots.unlink != nil do return linux_slots.unlink(path)
+	return i64(intrinsics.syscall(SYS_UNLINKAT, uintptr(i64(AT_FDCWD)), uintptr(path), 0))
+}
+
+// Atomically renames or replaces NUL-terminated `old_path` with `new_path` via `renameat2`.
+file_rename :: proc "contextless" (old_path: [^]u8, new_path: [^]u8) -> i64 {
+	return i64(intrinsics.syscall(SYS_RENAMEAT2, uintptr(i64(AT_FDCWD)), uintptr(old_path), uintptr(i64(AT_FDCWD)), uintptr(new_path), 0))
+}
+
+// Sets permission bits `mode` on a NUL-terminated file path via `fchmodat`.
+file_mode_set :: proc "contextless" (path: [^]u8, mode: u32) -> i64 {
+	return i64(intrinsics.syscall(SYS_FCHMODAT, uintptr(i64(AT_FDCWD)), uintptr(path), uintptr(mode)))
+}
+
+// Sets permission bits `mode` on open descriptor `fd` via `fchmod`, returning a Linux `Errno`.
+fchmod :: proc "contextless" (fd: i32, mode: Mode) -> Errno {
+	status := i64(intrinsics.syscall(SYS_FCHMOD, uintptr(i64(fd)), uintptr(transmute(u32)mode)))
+	return errno_from_syscall(status)
+}
+
+// Creates a directory at a NUL-terminated path with permissions `mode` via `mkdirat`.
+directory_create :: proc "contextless" (path: [^]u8, mode: u32) -> i64 {
+	if linux_slots.mkdir != nil do return linux_slots.mkdir(path, mode)
+	return i64(intrinsics.syscall(SYS_MKDIRAT, uintptr(i64(AT_FDCWD)), uintptr(path), uintptr(mode)))
+}
+
+// Removes an empty directory at a NUL-terminated path via `unlinkat(..., AT_REMOVEDIR)`.
+directory_remove :: proc "contextless" (path: [^]u8) -> i64 {
+	return i64(intrinsics.syscall(SYS_UNLINKAT, uintptr(i64(AT_FDCWD)), uintptr(path), uintptr(u32(AT_REMOVEDIR))))
+}
+
+// Creates a symbolic link at NUL-terminated link_path pointing to target via `symlinkat`.
+file_symlink :: proc "contextless" (target: [^]u8, link_path: [^]u8) -> i64 {
+	return i64(intrinsics.syscall(SYS_SYMLINKAT, uintptr(target), uintptr(i64(AT_FDCWD)), uintptr(link_path)))
+}
+
+// Reads the target of the symbolic link at NUL-terminated path into buffer via `readlinkat`.
+// Returns the byte count written (not NUL-terminated) or a negative Linux errno.
+file_readlink :: proc "contextless" (path: [^]u8, buffer: []u8) -> i64 {
+	if len(buffer) == 0 do return EINVAL
+	return i64(intrinsics.syscall(SYS_READLINKAT, uintptr(i64(AT_FDCWD)), uintptr(path), uintptr(raw_data(buffer)), uintptr(len(buffer))))
+}
+
+// Writes the NUL-terminated current working directory path into buffer via getcwd.
+// Returns the byte count written (including the NUL byte) or a negative Linux errno.
+working_directory_get :: proc(buffer: []u8) -> i64 {
+	if len(buffer) == 0 do return ERANGE
+	return i64(intrinsics.syscall(SYS_GETCWD, uintptr(raw_data(buffer)), uintptr(len(buffer))))
+}
+
+// Changes the current working directory of the calling process to a NUL-terminated path.
+working_directory_set :: proc(path: [^]u8) -> i64 {
+	return i64(intrinsics.syscall(SYS_CHDIR, uintptr(path)))
+}
+
+// Queries the CPU affinity bitmask for process_id (0 for the calling thread) into mask.
+// Returns the number of mask bytes written on success, or a negative Linux errno.
+scheduler_affinity_get :: proc(process_id: i32, mask: []u8) -> i64 {
+	if len(mask) == 0 do return EINVAL
+	return i64(intrinsics.syscall(SYS_SCHED_GETAFFINITY, uintptr(i64(process_id)), uintptr(len(mask)), uintptr(raw_data(mask))))
+}
+
+// Queries the CPU affinity mask of process `pid` (0 for calling thread) into `mask` of `cpusetsize` bytes.
+// Returns the number of mask bytes written and a Linux `Errno`.
+sched_getaffinity :: proc "contextless" (pid: Pid, cpusetsize: uint, mask: rawptr) -> (bytes_written: int, err: Errno) {
+	if mask == nil || cpusetsize == 0 do return 0, .EINVAL
+	status := i64(intrinsics.syscall(SYS_SCHED_GETAFFINITY, uintptr(i64(pid)), uintptr(cpusetsize), uintptr(mask)))
+	err = errno_from_syscall(status)
+	if err != .NONE do return 0, err
+	return int(status), .NONE
+}
+
+// Sets the CPU affinity mask of process `pid` (0 for calling thread) from `mask` of `cpusetsize` bytes.
+// Returns 0 and a Linux `Errno`.
+sched_setaffinity :: proc "contextless" (pid: Pid, cpusetsize: uint, mask: rawptr) -> (result: int, err: Errno) {
+	if mask == nil || cpusetsize == 0 do return 0, .EINVAL
+	status := i64(intrinsics.syscall(SYS_SCHED_SETAFFINITY, uintptr(i64(pid)), uintptr(cpusetsize), uintptr(mask)))
+	err = errno_from_syscall(status)
+	if err != .NONE do return 0, err
+	return int(status), .NONE
+}
+
+// Sends signal `sig` to process `pid`, returning a Linux `Errno`.
+kill :: proc "contextless" (pid: Pid, sig: Signal) -> Errno {
+	status := i64(intrinsics.syscall(SYS_KILL, uintptr(i64(pid)), uintptr(i64(i32(sig)))))
+	return errno_from_syscall(status)
+}
+
+// Queries metadata for a NUL-terminated path via `newfstatat(AT_FDCWD, path, status, 0)`.
+file_status :: proc(path: [^]u8, status: ^File_Status) -> i64 {
+	return i64(intrinsics.syscall(SYS_NEWFSTATAT, uintptr(i64(AT_FDCWD)), uintptr(path), uintptr(status), 0))
+}
+
+// Queries metadata for a NUL-terminated path without following a final symbolic link.
+file_status_no_follow :: proc(path: [^]u8, status: ^File_Status) -> i64 {
+	return i64(intrinsics.syscall(SYS_NEWFSTATAT, uintptr(i64(AT_FDCWD)), uintptr(path), uintptr(status), uintptr(u32(AT_SYMLINK_NOFOLLOW))))
+}
+
+// Queries metadata for an open file descriptor via `fstat`.
+file_status_fd :: proc "contextless" (descriptor: i32, status: ^File_Status) -> i64 {
+	return i64(intrinsics.syscall(SYS_FSTAT, uintptr(i64(descriptor)), uintptr(status)))
+}
+
+// Reads raw `linux_dirent64` records from an open directory `descriptor` into `buffer`.
+directory_read_entries :: proc(descriptor: i32, buffer: []u8) -> i64 {
+	if len(buffer) == 0 do return 0
+	return i64(intrinsics.syscall(SYS_GETDENTS64, uintptr(i64(descriptor)), uintptr(raw_data(buffer)), uintptr(len(buffer))))
+}
+
+// Reads raw Linux dirent64 records from open directory descriptor fd into buf via getdents64.
+getdents64 :: proc(fd: i32, buf: []u8) -> i64 {
+	return directory_read_entries(fd, buf)
+}
+
+// Reads `linux_dirent64` directory entries from open directory fd into buf (`SYS_GETDENTS64`).
+getdents :: proc "contextless" (fd: i32, buf: []u8) -> (bytes_read: int, err: Errno) {
+	if len(buf) == 0 do return 0, .NONE
+	status := i64(intrinsics.syscall(SYS_GETDENTS64, uintptr(i64(fd)), uintptr(raw_data(buf)), uintptr(len(buf))))
+	err = errno_from_syscall(status)
+	if err != .NONE do return 0, err
+	return int(status), .NONE
+}
+
+// Iterates `Dirent` records inside a buffer populated by `getdents`, advancing `offset^`.
+dirent_iterate_buf :: proc "contextless" (buf: []u8, offset: ^int) -> (entry: ^Dirent, ok: bool) {
+	if offset == nil || offset^ < 0 || offset^ + 19 > len(buf) do return nil, false
+	pos := offset^
+	reclen := int(buf[pos + 16]) | (int(buf[pos + 17]) << 8)
+	if reclen < 20 || pos + reclen > len(buf) do return nil, false
+	offset^ = pos + reclen
+	return (^Dirent)(uintptr(raw_data(buf)) + uintptr(pos)), true
+}
+
+// Returns the NUL-terminated entry name of dirent as a string slice into its backing buffer.
+dirent_name :: proc "contextless" (dirent: ^Dirent) -> string {
+	if dirent == nil || dirent.reclen <= 19 do return ""
+	max_len := int(dirent.reclen) - 19
+	raw := ([^]u8)(uintptr(dirent) + 19)
+	name_len := 0
+	for name_len < max_len && raw[name_len] != 0 {
+		name_len += 1
+	}
+	return transmute(string)(raw[:name_len])
+}
+
+// Maps memory via Linux `mmap`, returning the mapped address or a negative errno in `-4095..-1`.
+memory_map_raw :: proc "contextless" (
+	address:    rawptr,
+	length:     uint,
+	protection: i32,
+	flags:      i32,
+	descriptor: i32,
+	offset:     i64,
+) -> i64 {
+	if linux_slots.mmap != nil {
+		return linux_slots.mmap(address, u64(length), protection, flags, descriptor, offset)
+	}
+	return i64(intrinsics.syscall(
+		SYS_MMAP,
+		uintptr(address),
+		uintptr(length),
+		uintptr(u32(protection)),
+		uintptr(u32(flags)),
+		uintptr(i64(descriptor)),
+		uintptr(offset),
+	))
+}
+
+// Unmaps a region via Linux `munmap`, returning 0 or a negative errno.
+memory_unmap_raw :: proc "contextless" (address: rawptr, length: uint) -> i64 {
+	if length == 0 do return 0
+	if linux_slots.munmap != nil do return linux_slots.munmap(address, u64(length))
+	return i64(intrinsics.syscall(SYS_MUNMAP, uintptr(address), uintptr(length)))
+}
+
+// Changes memory protection flags via Linux `mprotect`, returning 0 or a negative errno.
+memory_protect_raw :: proc "contextless" (address: rawptr, length: uint, protection: i32) -> i64 {
+	if length == 0 do return 0
+	if linux_slots.mprotect != nil do return linux_slots.mprotect(address, u64(length), protection)
+	return i64(intrinsics.syscall(SYS_MPROTECT, uintptr(address), uintptr(length), uintptr(u32(protection))))
+}
+
+// Advises the kernel about paging behavior on a memory range via Linux `madvise`, returning 0 or a negative errno.
+madvise :: proc "contextless" (address: rawptr, length: uint, advice: i32) -> i64 {
+	if length == 0 do return 0
+	return i64(intrinsics.syscall(SYS_MADVISE, uintptr(address), uintptr(length), uintptr(u32(advice))))
+}
+
+// Fills `buffer` with random bytes from the Linux kernel (`SYS_GETRANDOM`), returning bytes written or negative errno.
+getrandom :: proc "contextless" (buffer: []u8, flags: u32 = 0) -> i64 {
+	if len(buffer) == 0 do return 0
+	return i64(intrinsics.syscall(SYS_GETRANDOM, uintptr(raw_data(buffer)), uintptr(len(buffer)), uintptr(flags)))
+}
+
+// Allocates `size` bytes of zero-initialized private anonymous memory via mmap.
+// `extra_flags` adds to `MAP_PRIVATE | MAP_ANONYMOUS`: `MAP_NORESERVE` maps a large stack whose pages come as it uses them.
+memory_allocate :: proc(size: int, extra_flags: i32 = 0) -> (memory: []u8, ok: bool) {
+	if size <= 0 do return nil, false
+	mapped := memory_map_raw(nil, uint(size), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | extra_flags, -1, 0)
+	if mapped < 0 && mapped >= -4095 do return nil, false
+	return ([^]u8)(uintptr(mapped))[:size], true
+}
+
+// Releases memory previously returned by `memory_allocate`.
+memory_free :: proc(memory: []u8) -> bool {
+	if len(memory) == 0 do return true
+	return memory_unmap_raw(raw_data(memory), uint(len(memory))) == 0
+}
+
+// Changes memory protection flags on a page-aligned region.
+memory_protect :: proc(memory: []u8, protection: i32) -> bool {
+	if len(memory) == 0 do return true
+	return memory_protect_raw(raw_data(memory), uint(len(memory)), protection) == 0
+}
+
+// Returns monotonic clock time in nanoseconds, or -1 on error.
+monotonic_nanoseconds :: proc() -> i64 {
+	timestamp: Time_Specification
+	status: i64
+	if linux_slots.clock_gettime != nil {
+		status = linux_slots.clock_gettime(CLOCK_MONOTONIC, &timestamp)
+	} else {
+		status = i64(intrinsics.syscall(SYS_CLOCK_GETTIME, uintptr(u32(CLOCK_MONOTONIC)), uintptr(&timestamp)))
+	}
+	if status != 0 do return -1
+	return timestamp.seconds * 1_000_000_000 + timestamp.nanoseconds
+}
+
+// Sleeps for `nanoseconds` nanoseconds.
+sleep_nanoseconds :: proc(nanoseconds: i64) -> bool {
+	if nanoseconds <= 0 do return true
+	requested := Time_Specification{seconds = nanoseconds / 1_000_000_000, nanoseconds = nanoseconds % 1_000_000_000}
+	remaining: Time_Specification
+	if linux_slots.nanosleep != nil do return linux_slots.nanosleep(&requested, &remaining) == 0
+	return i64(intrinsics.syscall(SYS_NANOSLEEP, uintptr(&requested), uintptr(&remaining))) == 0
+}
+
+// Creates a pipe with optional flags (such as `O_CLOEXEC` or `O_NONBLOCK`).
+pipe_open :: proc(flags: i32) -> (read_descriptor: i32, write_descriptor: i32, ok: bool) {
+	descriptors: [2]i32
+	status: i64
+	if linux_slots.pipe2 != nil {
+		status = linux_slots.pipe2(&descriptors[0], flags)
+	} else {
+		status = i64(intrinsics.syscall(SYS_PIPE2, uintptr(&descriptors[0]), uintptr(u32(flags))))
+	}
+	if status != 0 do return -1, -1, false
+	return descriptors[0], descriptors[1], true
+}
+
+// Creates a socket descriptor.
+socket_open :: proc "contextless" (domain: i32, socket_type: i32, protocol: i32) -> i64 {
+	if linux_slots.socket != nil do return linux_slots.socket(domain, socket_type, protocol)
+	return i64(intrinsics.syscall(SYS_SOCKET, uintptr(i64(domain)), uintptr(i64(socket_type)), uintptr(i64(protocol))))
+}
+
+// Connects a socket descriptor to `address`.
+socket_connect :: proc "contextless" (descriptor: i32, address: rawptr, address_length: u32) -> i64 {
+	if linux_slots.connect != nil do return linux_slots.connect(descriptor, address, address_length)
+	return i64(intrinsics.syscall(SYS_CONNECT, uintptr(i64(descriptor)), uintptr(address), uintptr(address_length)))
+}
+
+// Binds a socket descriptor to `address`.
+socket_bind :: proc "contextless" (descriptor: i32, address: rawptr, address_length: u32) -> i64 {
+	if linux_slots.bind != nil do return linux_slots.bind(descriptor, address, address_length)
+	return i64(intrinsics.syscall(SYS_BIND, uintptr(i64(descriptor)), uintptr(address), uintptr(address_length)))
+}
+
+// Marks a socket descriptor as listening with `backlog`.
+socket_listen :: proc "contextless" (descriptor: i32, backlog: i32) -> i64 {
+	if linux_slots.listen != nil do return linux_slots.listen(descriptor, backlog)
+	return i64(intrinsics.syscall(SYS_LISTEN, uintptr(i64(descriptor)), uintptr(i64(backlog))))
+}
+
+// Accepts a pending connection on a listening socket descriptor.
+socket_accept :: proc "contextless" (descriptor: i32, address: rawptr, address_length: ^u32, flags: i32) -> i64 {
+	if linux_slots.accept4 != nil do return linux_slots.accept4(descriptor, address, address_length, flags)
+	return i64(intrinsics.syscall(SYS_ACCEPT4, uintptr(i64(descriptor)), uintptr(address), uintptr(address_length), uintptr(u32(flags))))
+}
+
+// Sends `data` through `descriptor` with optional `flags` and destination `address`.
+socket_send_to :: proc "contextless" (descriptor: i32, data: []u8, flags: i32, address: rawptr, address_length: u32) -> i64 {
+	buffer_ptr := raw_data(data) if len(data) > 0 else nil
+	return i64(intrinsics.syscall(
+		SYS_SENDTO,
+		uintptr(i64(descriptor)),
+		uintptr(buffer_ptr),
+		uintptr(len(data)),
+		uintptr(u32(flags)),
+		uintptr(address),
+		uintptr(address_length),
+	))
+}
+
+// Receives bytes from `descriptor` into `buffer`, optionally recording peer `address`.
+socket_receive_from :: proc "contextless" (descriptor: i32, buffer: []u8, flags: i32, address: rawptr, address_length: ^u32) -> i64 {
+	buffer_ptr := raw_data(buffer) if len(buffer) > 0 else nil
+	return i64(intrinsics.syscall(
+		SYS_RECVFROM,
+		uintptr(i64(descriptor)),
+		uintptr(buffer_ptr),
+		uintptr(len(buffer)),
+		uintptr(u32(flags)),
+		uintptr(address),
+		uintptr(address_length),
+	))
+}
+
+// Shuts down part or all of a full-duplex socket connection (`SHUT_RD`, `SHUT_WR`, or `SHUT_RDWR`).
+socket_shutdown :: proc "contextless" (descriptor: i32, how: i32) -> i64 {
+	return i64(intrinsics.syscall(SYS_SHUTDOWN, uintptr(i64(descriptor)), uintptr(i64(how))))
+}
+
+// Queries the local bound socket address of `descriptor`.
+socket_local_name :: proc "contextless" (descriptor: i32, address: rawptr, address_length: ^u32) -> i64 {
+	return i64(intrinsics.syscall(SYS_GETSOCKNAME, uintptr(i64(descriptor)), uintptr(address), uintptr(address_length)))
+}
+
+// Sets socket option `option_name` at `level` on `descriptor`.
+socket_set_option :: proc "contextless" (descriptor: i32, level: i32, option_name: i32, option_value: rawptr, option_length: u32) -> i64 {
+	return i64(intrinsics.syscall(
+		SYS_SETSOCKOPT,
+		uintptr(i64(descriptor)),
+		uintptr(i64(level)),
+		uintptr(i64(option_name)),
+		uintptr(option_value),
+		uintptr(option_length),
+	))
+}
+
+// Queries socket option `option_name` at `level` on `descriptor`.
+socket_get_option :: proc "contextless" (descriptor: i32, level: i32, option_name: i32, option_value: rawptr, option_length: ^u32) -> i64 {
+	return i64(intrinsics.syscall(
+		SYS_GETSOCKOPT,
+		uintptr(i64(descriptor)),
+		uintptr(i64(level)),
+		uintptr(i64(option_name)),
+		uintptr(option_value),
+		uintptr(option_length),
+	))
+}
+
+// Sends a scatter-gather message with optional ancillary data on `descriptor` (`SYS_SENDMSG`).
+socket_send_message :: proc "contextless" (descriptor: i32, message: rawptr, flags: i32) -> i64 {
+	return i64(intrinsics.syscall(SYS_SENDMSG, uintptr(i64(descriptor)), uintptr(message), uintptr(u32(flags))))
+}
+
+// Waits for readiness events on `descriptors` for up to `timeout_milliseconds` milliseconds via `ppoll`.
+poll_wait :: proc "contextless" (descriptors: []Poll_Descriptor, timeout_milliseconds: i32) -> i64 {
+	if len(descriptors) == 0 do return 0
+	if linux_slots.poll != nil do return linux_slots.poll(raw_data(descriptors), u64(len(descriptors)), timeout_milliseconds)
+	timeout_ptr: uintptr = 0
+	timeout_spec: Time_Specification
+	if timeout_milliseconds >= 0 {
+		timeout_spec = Time_Specification{
+			seconds     = i64(timeout_milliseconds) / 1000,
+			nanoseconds = (i64(timeout_milliseconds) % 1000) * 1_000_000,
+		}
+		timeout_ptr = uintptr(&timeout_spec)
+	}
+	return i64(intrinsics.syscall(SYS_PPOLL, uintptr(raw_data(descriptors)), uintptr(len(descriptors)), timeout_ptr, 0, uintptr(size_of(Sig_Set))))
+}
+
+// Executes a device-specific ioctl request on `descriptor`.
+descriptor_ioctl :: proc "contextless" (descriptor: i32, request: u64, argument: u64) -> i64 {
+	if linux_slots.ioctl != nil do return linux_slots.ioctl(descriptor, request, argument)
+	return i64(intrinsics.syscall(SYS_IOCTL, uintptr(i64(descriptor)), uintptr(request), uintptr(argument)))
+}
+
+// Executes a raw Linux `ioctl` syscall on fd, returning the raw kernel result (negative errno on failure).
+ioctl :: proc "contextless" (fd: i32, request: u32, arg: uintptr) -> uintptr {
+	if linux_slots.ioctl != nil do return uintptr(linux_slots.ioctl(fd, u64(request), u64(arg)))
+	return intrinsics.syscall(SYS_IOCTL, uintptr(i64(fd)), uintptr(request), arg)
+}
+
+// Executes a file control fcntl command on `descriptor`.
+descriptor_fcntl :: proc "contextless" (descriptor: i32, command: i32, argument: u64) -> i64 {
+	if linux_slots.fcntl != nil do return linux_slots.fcntl(descriptor, command, argument)
+	return i64(intrinsics.syscall(SYS_FCNTL, uintptr(i64(descriptor)), uintptr(i64(command)), uintptr(argument)))
+}
+
+// Queries file status flags on `fd` (for example `F_GETFL`), returning `Open_Flags` and `Errno`.
+fcntl_getfl :: proc "contextless" (fd: i32, cmd: i32) -> (flags: Open_Flags, err: Errno) {
+	status: i64
+	if linux_slots.fcntl != nil {
+		status = linux_slots.fcntl(fd, cmd, 0)
+	} else {
+		status = i64(intrinsics.syscall(SYS_FCNTL, uintptr(i64(fd)), uintptr(i64(cmd)), 0))
+	}
+	err = errno_from_syscall(status)
+	if err != .NONE do return {}, err
+	return transmute(Open_Flags)i32(status), .NONE
+}
+
+// Sets file status flags on `fd` (for example `F_SETFL`), returning a Linux `Errno`.
+fcntl_setfl :: proc "contextless" (fd: i32, cmd: i32, flags: Open_Flags) -> Errno {
+	raw_flags := u64(u32(transmute(i32)flags))
+	status: i64
+	if linux_slots.fcntl != nil {
+		status = linux_slots.fcntl(fd, cmd, raw_flags)
+	} else {
+		status = i64(intrinsics.syscall(SYS_FCNTL, uintptr(i64(fd)), uintptr(i64(cmd)), uintptr(raw_flags)))
+	}
+	return errno_from_syscall(status)
+}
+
+// Sets an integer file control argument on `fd` (for example `F_SETFD`), returning a Linux `Errno`.
+fcntl_set_int :: proc "contextless" (fd: i32, cmd: i32, arg: i32) -> Errno {
+	status: i64
+	if linux_slots.fcntl != nil {
+		status = linux_slots.fcntl(fd, cmd, u64(i64(arg)))
+	} else {
+		status = i64(intrinsics.syscall(SYS_FCNTL, uintptr(i64(fd)), uintptr(i64(cmd)), uintptr(i64(arg))))
+	}
+	return errno_from_syscall(status)
+}
+
+// Duplicates `fd` to the lowest available descriptor >= `min_fd` (for example `F_DUPFD_CLOEXEC`).
+fcntl_dupfd :: proc "contextless" (fd: i32, cmd: Fcntl_Dupfd_Cmd, min_fd: i32) -> (new_fd: i32, err: Errno) {
+	status: i64
+	if linux_slots.fcntl != nil {
+		status = linux_slots.fcntl(fd, i32(cmd), u64(i64(min_fd)))
+	} else {
+		status = i64(intrinsics.syscall(SYS_FCNTL, uintptr(i64(fd)), uintptr(i64(i32(cmd))), uintptr(i64(min_fd))))
+	}
+	err = errno_from_syscall(status)
+	if err != .NONE do return -1, err
+	return i32(status), .NONE
+}
+
+// Overloaded typed Linux `fcntl` supporting `F_GETFL`, `F_SETFL`, `F_SETFD`, and `F_DUPFD_CLOEXEC`.
+fcntl :: proc{fcntl_getfl, fcntl_setfl, fcntl_set_int, fcntl_dupfd}
+
+// Duplicates `old_descriptor` onto `new_descriptor` via `dup3` (handling equal descriptors via `fcntl(F_GETFD)`).
+descriptor_duplicate :: proc "contextless" (old_descriptor: i32, new_descriptor: i32) -> i64 {
+	if old_descriptor == new_descriptor {
+		check := i64(intrinsics.syscall(SYS_FCNTL, uintptr(i64(old_descriptor)), uintptr(i64(F_GETFD)), 0))
+		if check < 0 do return check
+		return i64(new_descriptor)
+	}
+	return i64(intrinsics.syscall(SYS_DUP3, uintptr(i64(old_descriptor)), uintptr(i64(new_descriptor)), 0))
+}
+
+// Blocks while `address^ == expected` using Linux `futex(FUTEX_WAIT)`.
+futex_wait :: proc "contextless" (address: ^u32, expected: u32) -> i64 {
+	return i64(intrinsics.syscall(SYS_FUTEX, uintptr(address), uintptr(u32(FUTEX_WAIT)), uintptr(expected), 0, 0, 0))
+}
+
+// Blocks while `address^ == expected` up to relative timeout using Linux `futex(FUTEX_WAIT)`.
+futex_wait_timeout :: proc "contextless" (address: ^u32, expected: u32, timeout: ^Time_Specification) -> i64 {
+	return i64(intrinsics.syscall(SYS_FUTEX, uintptr(address), uintptr(u32(FUTEX_WAIT)), uintptr(expected), uintptr(timeout), 0, 0))
+}
+
+// Blocks while `address^ == expected` using process-private Linux `futex(FUTEX_WAIT_PRIVATE)`.
+futex_wait_private :: proc "contextless" (address: ^u32, expected: u32) -> i64 {
+	return i64(intrinsics.syscall(SYS_FUTEX, uintptr(address), uintptr(u32(FUTEX_WAIT_PRIVATE)), uintptr(expected), 0, 0, 0))
+}
+
+// Blocks while `address^ == expected` up to relative timeout using Linux `futex(FUTEX_WAIT_PRIVATE)`.
+futex_wait_private_timeout :: proc "contextless" (address: ^u32, expected: u32, timeout: ^Time_Specification) -> i64 {
+	return i64(intrinsics.syscall(SYS_FUTEX, uintptr(address), uintptr(u32(FUTEX_WAIT_PRIVATE)), uintptr(expected), uintptr(timeout), 0, 0))
+}
+
+// Wakes up to `count` waiters blocked on `address` using Linux `futex(FUTEX_WAKE)`.
+futex_wake :: proc "contextless" (address: ^u32, count: u32) -> i64 {
+	return i64(intrinsics.syscall(SYS_FUTEX, uintptr(address), uintptr(u32(FUTEX_WAKE)), uintptr(count), 0, 0, 0))
+}
+
+// Wakes up to `count` process-private waiters blocked on `address` using Linux `futex(FUTEX_WAKE_PRIVATE)`.
+futex_wake_private :: proc "contextless" (address: ^u32, count: u32) -> i64 {
+	return i64(intrinsics.syscall(SYS_FUTEX, uintptr(address), uintptr(u32(FUTEX_WAKE_PRIVATE)), uintptr(count), 0, 0, 0))
+}
+
+// Terminates only the calling thread with `exit_code` via `SYS_EXIT`.
+thread_exit :: proc(exit_code: i32) {
+	_ = intrinsics.syscall(SYS_EXIT, uintptr(i64(exit_code)))
+}
+
+// Returns the current Linux process identifier.
+process_identifier :: proc() -> i64 {
+	if linux_slots.getpid != nil do return linux_slots.getpid()
+	return i64(intrinsics.syscall(SYS_GETPID))
+}
+
+// Returns the current Linux process identifier as a `Pid`.
+getpid :: proc "contextless" () -> Pid {
+	if linux_slots.getpid != nil do return Pid(linux_slots.getpid())
+	return Pid(intrinsics.syscall(SYS_GETPID))
+}
+
+// Returns the real user identifier of the calling process.
+getuid :: proc "contextless" () -> u32 {
+	return u32(intrinsics.syscall(SYS_GETUID))
+}
+
+// Forks the current process via `clone(SIGCHLD, 0, 0, 0, 0)`, returning 0 in the child, the child PID in the
+// parent, or a negative Linux errno on failure.
+process_fork :: proc "contextless" () -> i64 {
+	return i64(intrinsics.syscall(SYS_CLONE, uintptr(i64(i32(Signal.SIGCHLD))), 0, 0, 0, 0))
+}
+
+// Replaces the current process image with the executable at `path`.
+process_execute :: proc(path: [^]u8, arguments: [^][^]u8, environment: [^][^]u8) -> i64 {
+	return i64(intrinsics.syscall(SYS_EXECVE, uintptr(path), uintptr(arguments), uintptr(environment)))
+}
+
+// Waits for child process `process_id` to change state, storing its wait status.
+process_wait :: proc "contextless" (process_id: i32, status: ^i32, options: i32) -> i64 {
+	return i64(intrinsics.syscall(SYS_WAIT4, uintptr(i64(process_id)), uintptr(status), uintptr(i64(options)), 0))
+}
+
+// Terminates the current process with exit status `exit_code`.
+process_exit :: proc(exit_code: i32) {
+	if linux_slots.exit != nil {
+		linux_slots.exit(exit_code)
+		return
+	}
+	_ = intrinsics.syscall(SYS_EXIT_GROUP, uintptr(i64(exit_code)))
+}
+
+@(private)
+errno_from_syscall :: proc "contextless" (raw: i64) -> Errno {
+	if raw < 0 && raw >= -4095 do return Errno(-raw)
+	return .NONE
+}
+
+// Encodes major and minor Linux device numbers into a single 64-bit device identifier.
+makedev :: proc "contextless" (major: u32, minor: u32) -> u64 {
+	maj := u64(major)
+	min := u64(minor)
+	return ((maj & 0xFFFFF000) << 32) | ((maj & 0x00000FFF) << 8) | ((min & 0xFFFFFF00) << 12) | (min & 0x000000FF)
+}
+
+// Sets the calling process file mode creation mask to `mask` via `SYS_UMASK` and returns the previous mask.
+umask :: proc "contextless" (mask: Mode) -> Mode {
+	previous := intrinsics.syscall(SYS_UMASK, uintptr(transmute(u32)mask))
+	return transmute(Mode)(u32(previous))
+}
+
+// Creates a directory at name with permissions mode via `mkdirat`, returning a Linux `Errno`.
+mkdir :: proc "contextless" (name: cstring, mode: Mode) -> Errno {
+	if name == nil do return .EINVAL
+	raw_mode := transmute(u32)mode
+	status: i64
+	if linux_slots.mkdir != nil {
+		status = linux_slots.mkdir(([^]u8)(name), raw_mode)
+	} else {
+		status = i64(intrinsics.syscall(SYS_MKDIRAT, uintptr(i64(AT_FDCWD)), uintptr(name), uintptr(raw_mode)))
+	}
+	return errno_from_syscall(status)
+}
+
+// Queries metadata for name without following a final symbolic link into statbuf.
+lstat :: proc "contextless" (name: cstring, statbuf: ^Stat) -> Errno {
+	if name == nil || statbuf == nil do return .EINVAL
+	status := i64(intrinsics.syscall(
+		SYS_NEWFSTATAT,
+		uintptr(i64(AT_FDCWD)),
+		uintptr(name),
+		uintptr(statbuf),
+		uintptr(u32(AT_SYMLINK_NOFOLLOW)),
+	))
+	return errno_from_syscall(status)
+}
+
+// Queries metadata for name (following symbolic links) into statbuf.
+stat :: proc "contextless" (name: cstring, statbuf: ^Stat) -> Errno {
+	if name == nil || statbuf == nil do return .EINVAL
+	status := i64(intrinsics.syscall(
+		SYS_NEWFSTATAT,
+		uintptr(i64(AT_FDCWD)),
+		uintptr(name),
+		uintptr(statbuf),
+		0,
+	))
+	return errno_from_syscall(status)
+}
+
+// Checks the calling process's access permissions for path according to mode (`SYS_FACCESSAT`).
+access :: proc "contextless" (path: cstring, mode: i32) -> Errno {
+	if path == nil do return .EINVAL
+	status := i64(intrinsics.syscall(SYS_FACCESSAT, uintptr(i64(AT_FDCWD)), uintptr(path), uintptr(u32(mode))))
+	return errno_from_syscall(status)
+}
+
+// Queries extended file metadata via Linux `statx` into statxbuf.
+statx :: proc "contextless" (dirfd: i32, pathname: cstring, flags: At_Flags, mask: Statx_Mask, statxbuf: ^Statx) -> Errno {
+	if pathname == nil || statxbuf == nil do return .EINVAL
+	status := i64(intrinsics.syscall(
+		SYS_STATX,
+		uintptr(i64(dirfd)),
+		uintptr(pathname),
+		uintptr(u32(transmute(i32)flags)),
+		uintptr(transmute(u32)mask),
+		uintptr(statxbuf),
+	))
+	return errno_from_syscall(status)
+}
+
+// Initializes a Linux inotify instance with flags, returning its descriptor and `Errno`.
+inotify_init1 :: proc "contextless" (flags: Inotify_Init_Flags) -> (fd: i32, err: Errno) {
+	status := i64(intrinsics.syscall(SYS_INOTIFY_INIT1, uintptr(transmute(u32)flags)))
+	err = errno_from_syscall(status)
+	if err != .NONE do return -1, err
+	return i32(status), .NONE
+}
+
+// Adds or updates an inotify watch on pathname for mask events, returning its watch descriptor and `Errno`.
+inotify_add_watch :: proc "contextless" (fd: i32, pathname: cstring, mask: Inotify_Event_Mask) -> (wd: Wd, err: Errno) {
+	if pathname == nil do return -1, .EINVAL
+	status := i64(intrinsics.syscall(SYS_INOTIFY_ADD_WATCH, uintptr(i64(fd)), uintptr(pathname), uintptr(transmute(u32)mask)))
+	err = errno_from_syscall(status)
+	if err != .NONE do return -1, err
+	return Wd(status), .NONE
+}
+
+// Removes watch descriptor wd from inotify instance fd.
+inotify_rm_watch :: proc "contextless" (fd: i32, wd: Wd) -> Errno {
+	status := i64(intrinsics.syscall(SYS_INOTIFY_RM_WATCH, uintptr(i64(fd)), uintptr(i64(wd))))
+	return errno_from_syscall(status)
+}
+
+// Creates a Linux eventfd object initialized to initval with flags (`eventfd2`).
+eventfd :: proc "contextless" (initval: u32, flags: Eventfd_Flags) -> (fd: i32, err: Errno) {
+	status := i64(intrinsics.syscall(SYS_EVENTFD2, uintptr(initval), uintptr(transmute(u32)flags)))
+	err = errno_from_syscall(status)
+	if err != .NONE do return -1, err
+	return i32(status), .NONE
+}
+
+// Opens a process file descriptor referring to process `pid` via `pidfd_open`, which Linux has from 5.3: an older
+// kernel answers ENOSYS, and no other call gives a pidfd, so this binding has no fallback.
+pidfd_open :: proc "contextless" (pid: Pid, flags: Pidfd_Open_Flags = {}) -> (fd: i32, err: Errno) {
+	status := i64(intrinsics.syscall(SYS_PIDFD_OPEN, uintptr(i64(pid)), uintptr(transmute(u32)flags)))
+	err = errno_from_syscall(status)
+	if err != .NONE do return -1, err
+	return i32(status), .NONE
+}
+
+// Closes file descriptor fd, returning a Linux `Errno`.
+close :: proc "contextless" (fd: i32) -> Errno {
+	return errno_from_syscall(file_close(fd))
+}
+
+// Reads up to len(buffer) bytes from fd into buffer, returning bytes read and `Errno`.
+read :: proc "contextless" (fd: i32, buffer: []u8) -> (count: int, err: Errno) {
+	if len(buffer) == 0 do return 0, .NONE
+	status: i64
+	if linux_slots.read != nil {
+		status = linux_slots.read(fd, raw_data(buffer), u64(len(buffer)))
+	} else {
+		status = i64(intrinsics.syscall(SYS_READ, uintptr(i64(fd)), uintptr(raw_data(buffer)), uintptr(len(buffer))))
+	}
+	err = errno_from_syscall(status)
+	if err != .NONE do return 0, err
+	return int(status), .NONE
+}
+
+// Writes data to fd, returning bytes written and `Errno`.
+write :: proc "contextless" (fd: i32, data: []u8) -> (count: int, err: Errno) {
+	if len(data) == 0 do return 0, .NONE
+	status: i64
+	if linux_slots.write != nil {
+		status = linux_slots.write(fd, raw_data(data), u64(len(data)))
+	} else {
+		status = i64(intrinsics.syscall(SYS_WRITE, uintptr(i64(fd)), uintptr(raw_data(data)), uintptr(len(data))))
+	}
+	err = errno_from_syscall(status)
+	if err != .NONE do return 0, err
+	return int(status), .NONE
+}
+
+// Waits for readiness events on fds for up to timeout_ms milliseconds via `ppoll`, returning ready count and `Errno`.
+poll :: proc "contextless" (fds: []Poll_Fd, timeout_ms: i32) -> (ready: int, err: Errno) {
+	if len(fds) == 0 do return 0, .NONE
+	status := poll_wait(([^]Poll_Descriptor)(raw_data(fds))[:len(fds)], timeout_ms)
+	err = errno_from_syscall(status)
+	if err != .NONE do return 0, err
+	return int(status), .NONE
+}
+
+// Reads up to len(buffer) bytes from descriptor starting at byte offset without modifying the file offset (`pread64`).
+read_bytes_at :: proc "contextless" (descriptor: i32, buffer: []u8, offset: i64) -> i64 {
+	if len(buffer) == 0 do return 0
+	return i64(intrinsics.syscall(
+		SYS_PREAD64,
+		uintptr(i64(descriptor)),
+		uintptr(raw_data(buffer)),
+		uintptr(len(buffer)),
+		uintptr(offset),
+	))
+}
+
+// Writes data to descriptor starting at byte offset without modifying the file offset (`pwrite64`).
+write_bytes_at :: proc "contextless" (descriptor: i32, data: []u8, offset: i64) -> i64 {
+	if len(data) == 0 do return 0
+	return i64(intrinsics.syscall(
+		SYS_PWRITE64,
+		uintptr(i64(descriptor)),
+		uintptr(raw_data(data)),
+		uintptr(len(data)),
+		uintptr(offset),
+	))
+}
+
+// Creates a pipe with typed flags, writing read and write descriptors into fds.
+pipe2 :: proc "contextless" (fds: ^[2]i32, flags: Open_Flags = {}) -> Errno {
+	if fds == nil do return .EINVAL
+	raw_flags := transmute(i32)flags
+	status: i64
+	if linux_slots.pipe2 != nil {
+		status = linux_slots.pipe2(&fds[0], raw_flags)
+	} else {
+		status = i64(intrinsics.syscall(SYS_PIPE2, uintptr(&fds[0]), uintptr(u32(raw_flags))))
+	}
+	return errno_from_syscall(status)
+}
+
+// Opens path with typed flags and permissions mode, returning its file descriptor and `Errno`.
+open :: proc "contextless" (path: cstring, flags: Open_Flags, mode: Mode = {}) -> (fd: i32, err: Errno) {
+	if path == nil do return -1, .EINVAL
+	raw_flags := transmute(i32)flags
+	raw_mode := transmute(u32)mode
+	status: i64
+	if linux_slots.open != nil {
+		status = linux_slots.open(([^]u8)(path), raw_flags, raw_mode)
+	} else {
+		status = i64(intrinsics.syscall(SYS_OPENAT, uintptr(i64(AT_FDCWD)), uintptr(path), uintptr(u32(raw_flags)), uintptr(raw_mode)))
+	}
+	err = errno_from_syscall(status)
+	if err != .NONE do return -1, err
+	return i32(status), .NONE
+}
+
+// Opens path relative to directory descriptor dirfd with typed flags and optional permissions mode (`SYS_OPENAT`).
+openat :: proc "contextless" (dirfd: i32, path: cstring, flags: Open_Flags, mode: Mode = {}) -> (fd: i32, err: Errno) {
+	if path == nil do return -1, .EINVAL
+	raw_flags := transmute(i32)flags
+	raw_mode := transmute(u32)mode
+	status := i64(intrinsics.syscall(SYS_OPENAT, uintptr(i64(dirfd)), uintptr(path), uintptr(u32(raw_flags)), uintptr(raw_mode)))
+	err = errno_from_syscall(status)
+	if err != .NONE do return -1, err
+	return i32(status), .NONE
+}
+
+// Repositions the file offset of open descriptor fd relative to whence (`SYS_LSEEK`).
+lseek :: proc "contextless" (fd: i32, offset: i64, whence: Seek_Whence) -> (new_offset: i64, err: Errno) {
+	status: i64
+	if linux_slots.lseek != nil {
+		status = linux_slots.lseek(fd, offset, i32(whence))
+	} else {
+		status = i64(intrinsics.syscall(SYS_LSEEK, uintptr(i64(fd)), uintptr(offset), uintptr(i64(i32(whence)))))
+	}
+	err = errno_from_syscall(status)
+	if err != .NONE do return -1, err
+	return status, .NONE
+}
+
+// Creates an anonymous in-memory file descriptor named name with flags (`SYS_MEMFD_CREATE`).
+memfd_create :: proc "contextless" (name: cstring, flags: Memfd_Create_Flags = {}) -> (fd: i32, err: Errno) {
+	if name == nil do return -1, .EINVAL
+	status := i64(intrinsics.syscall(SYS_MEMFD_CREATE, uintptr(name), uintptr(transmute(u32)flags)))
+	err = errno_from_syscall(status)
+	if err != .NONE do return -1, err
+	return i32(status), .NONE
+}
+
+// Renames oldpath relative to olddirfd to newpath relative to newdirfd with flags (`SYS_RENAMEAT2`).
+renameat2 :: proc "contextless" (olddirfd: i32, oldpath: cstring, newdirfd: i32, newpath: cstring, flags: Rename_Flags = {}) -> Errno {
+	if oldpath == nil || newpath == nil do return .EINVAL
+	status := i64(intrinsics.syscall(
+		SYS_RENAMEAT2,
+		uintptr(i64(olddirfd)),
+		uintptr(oldpath),
+		uintptr(i64(newdirfd)),
+		uintptr(newpath),
+		uintptr(transmute(u32)flags),
+	))
+	return errno_from_syscall(status)
+}
+
+// Reads the target of symbolic link path into buf, returning bytes written and `Errno` (`SYS_READLINKAT`).
+readlink :: proc "contextless" (path: cstring, buf: []u8) -> (count: int, err: Errno) {
+	if path == nil || len(buf) == 0 do return 0, .EINVAL
+	status := i64(intrinsics.syscall(SYS_READLINKAT, uintptr(i64(AT_FDCWD)), uintptr(path), uintptr(raw_data(buf)), uintptr(len(buf))))
+	err = errno_from_syscall(status)
+	if err != .NONE do return 0, err
+	return int(status), .NONE
+}
+
+// Suspends the calling thread for the relative interval req, optionally storing remaining time in rem (`SYS_NANOSLEEP`).
+nanosleep :: proc "contextless" (req: ^Time_Spec, rem: ^Time_Spec) -> Errno {
+	if req == nil do return .EINVAL
+	status: i64
+	if linux_slots.nanosleep != nil {
+		status = linux_slots.nanosleep((^Time_Specification)(req), (^Time_Specification)(rem))
+	} else {
+		status = i64(intrinsics.syscall(SYS_NANOSLEEP, uintptr(req), uintptr(rem)))
+	}
+	return errno_from_syscall(status)
+}
+
+// Sends signal sig to thread tid inside thread group tgid (`SYS_TGKILL`).
+tgkill :: proc "contextless" (tgid: Pid, tid: Pid, sig: Signal) -> Errno {
+	status := i64(intrinsics.syscall(SYS_TGKILL, uintptr(i64(tgid)), uintptr(i64(tid)), uintptr(i64(i32(sig)))))
+	return errno_from_syscall(status)
+}
+
+// Sets the scheduling priority (nice value) of process, group, or user who (`SYS_SETPRIORITY`).
+setpriority :: proc "contextless" (which: Priority_Which, who: i32, prio: i32) -> Errno {
+	status := i64(intrinsics.syscall(SYS_SETPRIORITY, uintptr(i64(i32(which))), uintptr(u32(who)), uintptr(i64(prio))))
+	return errno_from_syscall(status)
+}
+
+// Creates a child process by duplicating the calling process (`SYS_CLONE` with `SIGCHLD`).
+fork :: proc "contextless" () -> (pid: Pid, err: Errno) {
+	status := process_fork()
+	err = errno_from_syscall(status)
+	if err != .NONE do return -1, err
+	return Pid(status), .NONE
+}
+
+// Duplicates descriptor oldfd onto newfd (`SYS_DUP3`, handling equal descriptors via `fcntl(F_GETFD)`).
+dup2 :: proc "contextless" (oldfd: i32, newfd: i32) -> (fd: i32, err: Errno) {
+	status := descriptor_duplicate(oldfd, newfd)
+	err = errno_from_syscall(status)
+	if err != .NONE do return -1, err
+	return i32(status), .NONE
+}
+
+// Changes the calling process's current working directory to path (`SYS_CHDIR`).
+chdir :: proc "contextless" (path: cstring) -> Errno {
+	if path == nil do return .EINVAL
+	status := i64(intrinsics.syscall(SYS_CHDIR, uintptr(path)))
+	return errno_from_syscall(status)
+}
+
+// Replaces the current process image with executable path, arguments argv, and environment envp (`SYS_EXECVE`).
+execve :: proc "contextless" (path: cstring, argv: [^]cstring, envp: [^]cstring) -> Errno {
+	if path == nil do return .EINVAL
+	status := i64(intrinsics.syscall(SYS_EXECVE, uintptr(path), uintptr(argv), uintptr(envp)))
+	return errno_from_syscall(status)
+}
+
+// Terminates all threads in the calling process with exit status code (`SYS_EXIT_GROUP`).
+exit_group :: proc "contextless" (code: i32) -> ! {
+	_ = intrinsics.syscall(SYS_EXIT_GROUP, uintptr(i64(code)))
+	for {}
+}
+
+// Returns the parent process identifier of the calling process (`SYS_GETPPID`).
+getppid :: proc "contextless" () -> Pid {
+	return Pid(intrinsics.syscall(SYS_GETPPID))
+}
+
+// Creates a new session and process group for the calling process (`SYS_SETSID`).
+setsid :: proc "contextless" () -> (sid: Pid, err: Errno) {
+	status := i64(intrinsics.syscall(SYS_SETSID))
+	err = errno_from_syscall(status)
+	if err != .NONE do return -1, err
+	return Pid(status), .NONE
+}
+
+// Performs process control operation option on the calling thread (`SYS_PRCTL`).
+prctl :: proc "contextless" (option: i32, arg2: uint, arg3: uint, arg4: uint, arg5: uint) -> Errno {
+	status := i64(intrinsics.syscall(
+		SYS_PRCTL,
+		uintptr(i64(option)),
+		uintptr(arg2),
+		uintptr(arg3),
+		uintptr(arg4),
+		uintptr(arg5),
+	))
+	return errno_from_syscall(status)
+}
+
+// Closes or marks close-on-exec all file descriptors in the inclusive range [first, last] (`SYS_CLOSE_RANGE`, from
+// Linux 5.9). Under 5.9 it closes or marks each descriptor of the range that `/proc/self/fd` lists
+// (`close_range_listed`); a program built for 5.9 or later (`--os-minimum`) holds no such code.
+close_range :: proc "contextless" (first: i32, last: i32, flags: Close_Range_Flags = {}) -> Errno {
+	#if target.OS_MINIMUM >= KERNEL_5_9 {
+		return close_range_system(first, last, flags)
+	} else {
+		err := close_range_system(first, last, flags)
+		if err == .ENOSYS do return close_range_listed(first, last, flags)
+		// 5.9 and 5.10 refuse CLOSE_RANGE_CLOEXEC, from 5.11, with EINVAL.
+		if err == .EINVAL && .CLOEXEC in flags && u32(first) <= u32(last) do return close_range_listed(first, last, flags)
+		return err
+	}
+}
+
+@(private = "file")
+close_range_system :: proc "contextless" (first: i32, last: i32, flags: Close_Range_Flags) -> Errno {
+	status := i64(intrinsics.syscall(
+		SYS_CLOSE_RANGE,
+		uintptr(u32(first)),
+		uintptr(u32(last)),
+		uintptr(transmute(u32)flags),
+	))
+	return errno_from_syscall(status)
+}
+
+// Closes, or with `.CLOEXEC` marks close-on-exec, each descriptor in the inclusive range [first, last] that
+// `/proc/self/fd` lists, as `close_range` does from Linux 5.9: its fallback, which a program can call on its own. With
+// `.UNSHARE` it first gives the calling thread its own table of descriptors (`unshare(CLONE_FILES)`), as `close_range`
+// does. `.EINVAL` when first is above last, as `close_range`; the error of the system when it cannot read the list.
+close_range_listed :: proc "contextless" (first: i32, last: i32, flags: Close_Range_Flags = {}) -> Errno {
+	if u32(first) > u32(last) do return .EINVAL
+	if .UNSHARE in flags {
+		if err := errno_from_syscall(i64(intrinsics.syscall(SYS_UNSHARE, uintptr(CLONE_FILES)))); err != .NONE do return err
+	}
+	path := "/proc/self/fd\x00"
+	directory := i64(intrinsics.syscall(SYS_OPENAT, uintptr(i64(AT_FDCWD)), uintptr(raw_data(path)), uintptr(u32(O_RDONLY | O_DIRECTORY | O_CLOEXEC)), 0))
+	if directory < 0 do return errno_from_syscall(directory)
+	defer _ = close(i32(directory))
+	// A descriptor that the walk closes leaves the list behind the place of the walk, so the walk reads each one once.
+	entries: [4096]u8
+	for {
+		count, err := getdents(i32(directory), entries[:])
+		if err == .EINTR do continue
+		if err != .NONE do return err
+		if count == 0 do return .NONE
+		offset := 0
+		for offset + 19 <= count {
+			record_length := int(entries[offset + 16]) | int(entries[offset + 17]) << 8
+			if record_length <= 0 || offset + record_length > count do break
+			descriptor := u32(0)
+			digits := 0
+			for at := offset + 19; at < offset + record_length && entries[at] != 0; at += 1 {
+				character := entries[at]
+				if character < '0' || character > '9' {
+					digits = 0
+					break
+				}
+				descriptor = descriptor * 10 + u32(character - '0')
+				digits += 1
+			}
+			offset += record_length
+			if digits == 0 || i64(descriptor) == directory || descriptor < u32(first) || descriptor > u32(last) do continue
+			if .CLOEXEC in flags {
+				_ = intrinsics.syscall(SYS_FCNTL, uintptr(descriptor), uintptr(u32(F_SETFD)), uintptr(u32(FD_CLOEXEC)))
+			} else {
+				_ = close(i32(descriptor))
+			}
+		}
+	}
+}
+// Sets soft and hard limits for process resource (`SYS_SETRLIMIT`).
+setrlimit :: proc "contextless" (resource: RLimit_Resource, rlim: ^RLimit) -> Errno {
+	if rlim == nil do return .EINVAL
+	status := i64(intrinsics.syscall(SYS_SETRLIMIT, uintptr(i64(i32(resource))), uintptr(rlim)))
+	return errno_from_syscall(status)
+}
+
+// Installs or queries the kernel signal disposition for sig (`SYS_RT_SIGACTION`).
+rt_sigaction :: proc "contextless" (sig: Signal, act: ^Sig_Action, oldact: ^Sig_Action) -> Errno {
+	status := i64(intrinsics.syscall(
+		SYS_RT_SIGACTION,
+		uintptr(i64(i32(sig))),
+		uintptr(act),
+		uintptr(oldact),
+		uintptr(size_of(Sig_Set)),
+	))
+	return errno_from_syscall(status)
+}
+
+// Examines or updates the calling thread's blocked signal mask (`SYS_RT_SIGPROCMASK`).
+rt_sigprocmask :: proc "contextless" (how: Sig_Mask_Op, set: ^Sig_Set, oldset: ^Sig_Set) -> Errno {
+	status := i64(intrinsics.syscall(
+		SYS_RT_SIGPROCMASK,
+		uintptr(i64(i32(how))),
+		uintptr(set),
+		uintptr(oldset),
+		uintptr(size_of(Sig_Set)),
+	))
+	return errno_from_syscall(status)
+}
+
+// Configures or queries the calling thread's alternate signal stack (`SYS_SIGALTSTACK`).
+sigaltstack :: proc "contextless" (next_stack: ^Sig_Alt_Stack, previous_stack: ^Sig_Alt_Stack) -> Errno {
+	status := i64(intrinsics.syscall(SYS_SIGALTSTACK, uintptr(next_stack), uintptr(previous_stack)))
+	return errno_from_syscall(status)
+}
+
+// Creates a Linux epoll instance (`SYS_EPOLL_CREATE1`), returning descriptor or negative errno.
+epoll_create1 :: proc "contextless" (flags: i32) -> i64 {
+	return i64(intrinsics.syscall(SYS_EPOLL_CREATE1, uintptr(i64(flags))))
+}
+
+// Adds, modifies, or removes a descriptor in an epoll instance (`SYS_EPOLL_CTL`).
+epoll_ctl :: proc "contextless" (epoll_descriptor: i32, operation: i32, target_descriptor: i32, event: ^Epoll_Event) -> Errno {
+	status := i64(intrinsics.syscall(
+		SYS_EPOLL_CTL,
+		uintptr(i64(epoll_descriptor)),
+		uintptr(i64(operation)),
+		uintptr(i64(target_descriptor)),
+		uintptr(event),
+	))
+	return errno_from_syscall(status)
+}
+
+// Waits for readiness events on an epoll instance (`SYS_EPOLL_PWAIT`), returning event count or negative errno.
+epoll_wait :: proc "contextless" (epoll_descriptor: i32, events: []Epoll_Event, timeout_milliseconds: i32) -> i64 {
+	if len(events) == 0 do return 0
+	return i64(intrinsics.syscall(
+		SYS_EPOLL_PWAIT,
+		uintptr(i64(epoll_descriptor)),
+		uintptr(raw_data(events)),
+		uintptr(len(events)),
+		uintptr(i64(timeout_milliseconds)),
+		0,
+		uintptr(size_of(Sig_Set)),
+	))
+}
+
+// Creates a Linux eventfd counter descriptor (`SYS_EVENTFD2`), returning descriptor or negative errno.
+eventfd2 :: proc "contextless" (initial_value: u32, flags: i32) -> i64 {
+	return i64(intrinsics.syscall(SYS_EVENTFD2, uintptr(initial_value), uintptr(i64(flags))))
+}
+
+// Waits for a child process state change matching idtype and id, populating infop (`SYS_WAITID`).
+waitid :: proc "contextless" (idtype: Id_Type, id: Id, infop: ^Sig_Info, options: Wait_Options, rusage: rawptr = nil) -> Errno {
+	status := i64(intrinsics.syscall(
+		SYS_WAITID,
+		uintptr(i64(i32(idtype))),
+		uintptr(id),
+		uintptr(infop),
+		uintptr(u32(transmute(i32)options)),
+		uintptr(rusage),
+	))
+	return errno_from_syscall(status)
+}
+
+// Applies or removes an advisory lock on open file descriptor fd.
+flock :: proc "contextless" (fd: i32, op: Flock_Op) -> Errno {
+	status := i64(intrinsics.syscall(SYS_FLOCK, uintptr(i64(fd)), uintptr(u32(transmute(i32)op))))
+	return errno_from_syscall(status)
+}
+
+// Removes directory entry path via `unlinkat`, returning a Linux `Errno`.
+unlink :: proc "contextless" (path: cstring) -> Errno {
+	if path == nil do return .EINVAL
+	status := file_unlink(([^]u8)(path))
+	return errno_from_syscall(status)
+}
+
+// Returns the effective user identifier of the calling process (`geteuid`).
+geteuid :: proc "contextless" () -> u32 {
+	return u32(intrinsics.syscall(SYS_GETEUID))
+}
+
+// Returns the Linux thread identifier of the calling thread (`gettid`).
+thread_identifier :: proc "contextless" () -> i64 {
+	return i64(intrinsics.syscall(SYS_GETTID))
+}
+
+// Returns the Linux thread identifier of the calling thread as a `Pid` (`gettid`).
+gettid :: proc "contextless" () -> Pid {
+	return Pid(thread_identifier())
+}
+
+// Yields the processor from the calling thread (`sched_yield`).
+thread_yield :: proc "contextless" () {
+	_ = intrinsics.syscall(SYS_SCHED_YIELD)
+}
+
+// Queries the current time of clock, returning a `Time_Spec` and `Errno`.
+clock_gettime :: proc "contextless" (clock: Clock_Id) -> (ts: Time_Spec, err: Errno) {
+	status: i64
+	if linux_slots.clock_gettime != nil {
+		status = linux_slots.clock_gettime(i32(clock), (^Time_Specification)(&ts))
+	} else {
+		status = i64(intrinsics.syscall(SYS_CLOCK_GETTIME, uintptr(u32(i32(clock))), uintptr(&ts)))
+	}
+	err = errno_from_syscall(status)
+	if err != .NONE do return {}, err
+	return ts, .NONE
+}
+
+// Creates a typed Linux socket descriptor with domain, sock_type, flags, and protocol.
+socket :: proc "contextless" (domain: Address_Family, sock_type: Socket_Type, flags: Socket_Flags, protocol: Protocol) -> (fd: i32, err: Errno) {
+	combined_type := i32(sock_type) | transmute(i32)flags
+	status := socket_open(i32(domain), combined_type, i32(protocol))
+	err = errno_from_syscall(status)
+	if err != .NONE do return -1, err
+	return i32(status), .NONE
+}
+
+// Connects socket descriptor fd to typed socket address addr.
+connect :: proc "contextless" (fd: i32, addr: ^$T) -> Errno {
+	if addr == nil do return .EINVAL
+	return errno_from_syscall(socket_connect(fd, rawptr(addr), u32(size_of(T))))
+}
+
+// Binds socket descriptor fd to typed socket address addr.
+bind :: proc "contextless" (fd: i32, addr: ^$T) -> Errno {
+	if addr == nil do return .EINVAL
+	return errno_from_syscall(socket_bind(fd, rawptr(addr), u32(size_of(T))))
+}
+
+// Marks socket descriptor fd as passive listening with connection queue backlog.
+listen :: proc "contextless" (fd: i32, backlog: i32) -> Errno {
+	return errno_from_syscall(socket_listen(fd, backlog))
+}
+
+// Accepts a pending connection on listening socket fd into optional addr with flags (`accept4`).
+accept :: proc "contextless" (fd: i32, addr: ^$T, flags: Socket_Flags = {}) -> (client_fd: i32, err: Errno) {
+	status: i64
+	if addr == nil {
+		status = socket_accept(fd, nil, nil, transmute(i32)flags)
+	} else {
+		addr_len := u32(size_of(T))
+		status = socket_accept(fd, rawptr(addr), &addr_len, transmute(i32)flags)
+	}
+	err = errno_from_syscall(status)
+	if err != .NONE do return -1, err
+	return i32(status), .NONE
+}
+
+// Sends data over connected socket fd with message flags, returning bytes sent and `Errno`.
+send :: proc "contextless" (fd: i32, data: []u8, flags: Socket_Msg_Flags = {}) -> (sent: int, err: Errno) {
+	status := socket_send_to(fd, data, transmute(i32)flags, nil, 0)
+	err = errno_from_syscall(status)
+	if err != .NONE do return 0, err
+	return int(status), .NONE
+}
+
+// Receives bytes from connected socket fd into buffer with message flags, returning bytes read and `Errno`.
+recv :: proc "contextless" (fd: i32, buffer: []u8, flags: Socket_Msg_Flags = {}) -> (received: int, err: Errno) {
+	status := socket_receive_from(fd, buffer, transmute(i32)flags, nil, nil)
+	err = errno_from_syscall(status)
+	if err != .NONE do return 0, err
+	return int(status), .NONE
+}
+
+// Invokes a raw Linux x86-64 system call with 0 arguments, returning the signed kernel result.
+syscall0 :: proc "contextless" (number: $N) -> int {
+	return int(intrinsics.syscall(uintptr(number)))
+}
+
+// Invokes a raw Linux x86-64 system call with 1 argument, returning the signed kernel result.
+syscall1 :: proc "contextless" (number: $N, arg1: $A1) -> int {
+	return int(intrinsics.syscall(uintptr(number), uintptr(arg1)))
+}
+
+// Invokes a raw Linux x86-64 system call with 2 arguments, returning the signed kernel result.
+syscall2 :: proc "contextless" (number: $N, arg1: $A1, arg2: $A2) -> int {
+	return int(intrinsics.syscall(uintptr(number), uintptr(arg1), uintptr(arg2)))
+}
+
+// Invokes a raw Linux x86-64 system call with 3 arguments, returning the signed kernel result.
+syscall3 :: proc "contextless" (number: $N, arg1: $A1, arg2: $A2, arg3: $A3) -> int {
+	return int(intrinsics.syscall(uintptr(number), uintptr(arg1), uintptr(arg2), uintptr(arg3)))
+}
+
+// Invokes a raw Linux x86-64 system call with 4 arguments, returning the signed kernel result.
+syscall4 :: proc "contextless" (number: $N, arg1: $A1, arg2: $A2, arg3: $A3, arg4: $A4) -> int {
+	return int(intrinsics.syscall(uintptr(number), uintptr(arg1), uintptr(arg2), uintptr(arg3), uintptr(arg4)))
+}
+
+// Invokes a raw Linux x86-64 system call with 5 arguments, returning the signed kernel result.
+syscall5 :: proc "contextless" (number: $N, arg1: $A1, arg2: $A2, arg3: $A3, arg4: $A4, arg5: $A5) -> int {
+	return int(intrinsics.syscall(uintptr(number), uintptr(arg1), uintptr(arg2), uintptr(arg3), uintptr(arg4), uintptr(arg5)))
+}
+
+// Invokes a raw Linux x86-64 system call with 6 arguments, returning the signed kernel result.
+syscall6 :: proc "contextless" (number: $N, arg1: $A1, arg2: $A2, arg3: $A3, arg4: $A4, arg5: $A5, arg6: $A6) -> int {
+	return int(intrinsics.syscall(uintptr(number), uintptr(arg1), uintptr(arg2), uintptr(arg3), uintptr(arg4), uintptr(arg5), uintptr(arg6)))
+}
+
+// Invokes a raw Linux x86-64 system call with 0..6 integer or pointer arguments, returning the signed kernel result.
+syscall :: proc{syscall0, syscall1, syscall2, syscall3, syscall4, syscall5, syscall6}

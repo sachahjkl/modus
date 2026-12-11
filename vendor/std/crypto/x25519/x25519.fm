@@ -1,0 +1,104 @@
+#module x25519
+
+#import "std:crypto"
+
+// Freestanding RFC 7748 X25519 elliptic-curve Diffie-Hellman key exchange
+// using a constant-time Montgomery ladder over GF(2^255 - 19). Zero heap
+// allocation, zero OS imports, and `#secure` secret scrubbing.
+//
+// ```formula
+// #module example
+//
+// #import "std:crypto"
+// #import "std:crypto/x25519"
+//
+// main :: proc() -> int {
+// 	alice_priv := x25519.Key{0x77, 0x07, 0x6d, 0x0a, 0x73, 0x18, 0xa5, 0x7d, 0x3c, 0x16, 0xc1, 0x72, 0x51, 0xb2, 0x66, 0x45, 0xdf, 0x4c, 0x2f, 0x87, 0xeb, 0xc0, 0x99, 0x2a, 0xb1, 0x77, 0xfb, 0xa5, 0x1d, 0xb9, 0x2c, 0x2a}
+// 	bob_priv := x25519.Key{0x5d, 0xab, 0x08, 0x7e, 0x62, 0x4a, 0x8a, 0x4b, 0x79, 0xe1, 0x7f, 0x8b, 0x83, 0x80, 0x0e, 0xe6, 0x6f, 0x3b, 0xb1, 0x29, 0x26, 0x18, 0xb6, 0xfd, 0x1c, 0x2f, 0x8b, 0x27, 0xff, 0x88, 0xe0, 0xeb}
+// 	alice_pub := x25519.public_key(alice_priv)
+// 	bob_pub := x25519.public_key(bob_priv)
+// 	s1, ok1 := x25519.scalar_mult(alice_priv, bob_pub)
+// 	s2, ok2 := x25519.scalar_mult(bob_priv, alice_pub)
+// 	assert(ok1 && ok2 && crypto.constant_time_equal(s1[:], s2[:]))
+// 	return 0
+// }
+// ```
+
+// Key size in bytes for X25519 scalars and public keys.
+KEY_SIZE :: 32
+
+// 32-byte X25519 scalar, public key, or shared secret.
+Key :: [32]u8
+
+// Standard RFC 7748 X25519 basepoint (u = 9).
+BASEPOINT :: Key{9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+
+@(private)
+Fe25519 :: crypto.Fe25519
+
+
+// Performs RFC 7748 X25519 Diffie-Hellman scalar multiplication using a
+// constant-time Montgomery ladder over GF(2^255 - 19). Returns `ok = false`
+// when the resulting shared secret is the all-zero small-order point.
+@(require_results)
+scalar_mult :: proc "contextless" (scalar: Key, peer_public: Key) -> (shared_secret: Key, ok: bool) {
+	clamped := scalar
+	defer {
+		#secure clamped = {}
+	}
+	clamped[0] &= 248
+	clamped[31] &= 127
+	clamped[31] |= 64
+
+	x_1 := crypto.fe25519_from_bytes(peer_public)
+	x_2 := crypto.fe25519_one()
+	z_2 := crypto.fe25519_zero()
+	x_3 := x_1
+	z_3 := crypto.fe25519_one()
+	defer {
+		#secure x_1 = {}
+		#secure x_2 = {}
+		#secure z_2 = {}
+		#secure x_3 = {}
+		#secure z_3 = {}
+	}
+
+	swap: u64 = 0
+	for bit_index := 254; bit_index >= 0; bit_index -= 1 {
+		bit := u64((clamped[bit_index >> 3] >> u8(bit_index & 7)) & 1)
+		swap ~= bit
+		crypto.fe25519_cswap(&x_2, &x_3, swap)
+		crypto.fe25519_cswap(&z_2, &z_3, swap)
+		swap = bit
+
+		a := crypto.fe25519_add(x_2, z_2)
+		aa := crypto.fe25519_sq(a)
+		b := crypto.fe25519_sub(x_2, z_2)
+		bb := crypto.fe25519_sq(b)
+		e := crypto.fe25519_sub(aa, bb)
+		c := crypto.fe25519_add(x_3, z_3)
+		d := crypto.fe25519_sub(x_3, z_3)
+		da := crypto.fe25519_mul(d, a)
+		cb := crypto.fe25519_mul(c, b)
+		x_3 = crypto.fe25519_sq(crypto.fe25519_add(da, cb))
+		z_3 = crypto.fe25519_mul(x_1, crypto.fe25519_sq(crypto.fe25519_sub(da, cb)))
+		x_2 = crypto.fe25519_mul(aa, bb)
+		z_2 = crypto.fe25519_mul(e, crypto.fe25519_add(aa, crypto.fe25519_mul_small(e, 121665)))
+	}
+
+	crypto.fe25519_cswap(&x_2, &x_3, swap)
+	crypto.fe25519_cswap(&z_2, &z_3, swap)
+
+	result := crypto.fe25519_to_bytes(crypto.fe25519_mul(x_2, crypto.fe25519_invert(z_2)))
+	non_zero: u8 = 0
+	for index in 0 ..< 32 {
+		non_zero |= result[index]
+	}
+	return result, non_zero != 0
+}
+
+// Derives the 32-byte RFC 7748 X25519 public key corresponding to `private_key`.
+public_key :: proc "contextless" (private_key: Key) -> Key {
+	derived, _ := scalar_mult(private_key, BASEPOINT)
+	return derived
+}

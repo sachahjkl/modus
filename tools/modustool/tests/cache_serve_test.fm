@@ -32,7 +32,10 @@ net :: #import "std:net/address"
 #import "std:temporal"
 #import "std:testing"
 
-// run: run_cache_serve_tests() == 0
+@(test)
+run_cache_serve_suite :: proc(t: ^testing.T) {
+	testing.expect_value(t, run_cache_serve_tests(), 0)
+}
 
 @(private = "file")
 test_make_keypair :: proc(seed_byte: u8) -> (priv: ed25519.Private_Key, pub: [object_cache.PUBLIC_KEY_SIZE]u8) {

@@ -1,0 +1,1774 @@
+#module windows
+
+// Win32 user32.dll, gdi32.dll, dwmapi.dll, shcore.dll, and winmm.dll windowing,
+// input, display, DPI, GDI/DIB, and clipboard bindings for Windows GUI applications.
+// Raw DLL imports, structures, and Win32 constants keep their canonical Windows names;
+// Formula wrappers use complete English words.
+
+// Window style for an overlapped window with a title bar and border.
+WS_OVERLAPPED       :: u32(0x00000000)
+// Window style for a pop-up window.
+WS_POPUP            :: u32(0x80000000)
+// Window style for a child window inside a parent client area.
+WS_CHILD            :: u32(0x40000000)
+// Window style creating the window initially minimized.
+WS_MINIMIZE         :: u32(0x20000000)
+// Window style creating the window initially visible.
+WS_VISIBLE          :: u32(0x10000000)
+// Window style creating the window initially disabled for user input.
+WS_DISABLED         :: u32(0x08000000)
+// Window style clipping overlapping sibling child windows during painting.
+WS_CLIPSIBLINGS     :: u32(0x04000000)
+// Window style excluding child window areas when painting the parent window.
+WS_CLIPCHILDREN     :: u32(0x02000000)
+// Window style creating the window initially maximized.
+WS_MAXIMIZE         :: u32(0x01000000)
+// Window style adding a title bar and border to the window.
+WS_CAPTION          :: u32(0x00C00000)
+// Window style adding a thin-line border around the window.
+WS_BORDER           :: u32(0x00800000)
+// Window style adding a double dialog-box border.
+WS_DLGFRAME         :: u32(0x00400000)
+// Window style adding a vertical scroll bar.
+WS_VSCROLL          :: u32(0x00200000)
+// Window style adding a horizontal scroll bar.
+WS_HSCROLL          :: u32(0x00100000)
+// Window style adding a system menu on the title bar.
+WS_SYSMENU          :: u32(0x00080000)
+// Window style adding a resizable sizing border.
+WS_THICKFRAME       :: u32(0x00040000)
+// Window style adding a minimize button to the title bar.
+WS_MINIMIZEBOX      :: u32(0x00020000)
+// Window style adding a maximize button to the title bar.
+WS_MAXIMIZEBOX      :: u32(0x00010000)
+// Standard overlapped window style with caption, system menu, sizing border, and min/max buttons.
+WS_OVERLAPPEDWINDOW :: u32(0x00CF0000)
+
+// Extended window style placing the window above all non-topmost windows.
+WS_EX_TOPMOST             :: u32(0x00000008)
+// Extended window style accepting drag-and-drop file messages.
+WS_EX_ACCEPTFILES         :: u32(0x00000010)
+// Extended window style making the window transparent to mouse hit-testing.
+WS_EX_TRANSPARENT         :: u32(0x00000020)
+// Extended window style for a floating toolbar window omitted from the taskbar.
+WS_EX_TOOLWINDOW          :: u32(0x00000080)
+// Extended window style forcing a top-level window onto the taskbar when visible.
+WS_EX_APPWINDOW           :: u32(0x00040000)
+// Extended window style enabling per-pixel alpha or opacity compositing.
+WS_EX_LAYERED             :: u32(0x00080000)
+// Extended window style omitting the GDI redirection surface for DirectComposition windows.
+WS_EX_NOREDIRECTIONBITMAP :: u32(0x00200000)
+// Extended window style preventing the window from becoming foreground when clicked.
+WS_EX_NOACTIVATE          :: u32(0x08000000)
+
+// Window class style redrawing the entire window when its height changes.
+CS_VREDRAW    :: u32(0x0001)
+// Window class style redrawing the entire window when its width changes.
+CS_HREDRAW    :: u32(0x0002)
+// Window class style enabling double-click mouse messages for windows of the class.
+CS_DBLCLKS    :: u32(0x0008)
+// Window class style allocating a unique private device context per window.
+CS_OWNDC      :: u32(0x0020)
+// Sentinel coordinate or dimension telling CreateWindowExW to pick default placement.
+CW_USEDEFAULT :: i32(-2147483648)
+
+// Broadcast target handle sending a message to all top-level windows.
+HWND_BROADCAST :: HWND(uintptr(0xFFFF))
+// Parent handle creating a message-only window in CreateWindowExW.
+HWND_MESSAGE   :: HWND(~uintptr(2)) // -3
+// SetWindowPos z-order handle placing the window at the top of the z-order.
+HWND_TOP       :: HWND(uintptr(0))
+// SetWindowPos z-order handle placing the window at the bottom of the z-order.
+HWND_BOTTOM    :: HWND(uintptr(1))
+// SetWindowPos z-order handle placing the window above all non-topmost windows.
+HWND_TOPMOST   :: HWND(~uintptr(0)) // -1
+// SetWindowPos z-order handle placing the window behind topmost windows.
+HWND_NOTOPMOST :: HWND(~uintptr(1)) // -2
+
+// ShowWindow command hiding the window and activating another window.
+SW_HIDE            :: i32(0)
+// ShowWindow command activating and displaying the window in its normal size and position.
+SW_SHOWNORMAL      :: i32(1)
+// ShowWindow command activating the window and displaying it minimized.
+SW_SHOWMINIMIZED   :: i32(2)
+// ShowWindow command activating the window and displaying it maximized.
+SW_SHOWMAXIMIZED   :: i32(3)
+// ShowWindow command maximizing the specified window.
+SW_MAXIMIZE        :: i32(3)
+// ShowWindow command displaying the window in its most recent size without activating it.
+SW_SHOWNOACTIVATE  :: i32(4)
+// ShowWindow command activating and displaying the window at its current size and position.
+SW_SHOW            :: i32(5)
+// ShowWindow command minimizing the window and activating the next top-level window.
+SW_MINIMIZE        :: i32(6)
+// ShowWindow command displaying the window minimized without activating it.
+SW_SHOWMINNOACTIVE :: i32(7)
+// ShowWindow command displaying the window in its current state without activating it.
+SW_SHOWNA          :: i32(8)
+// ShowWindow command activating and restoring a minimized or maximized window.
+SW_RESTORE         :: i32(9)
+// ShowWindow command using the startup show state specified when the process was launched.
+SW_SHOWDEFAULT     :: i32(10)
+
+// SetWindowPos flag retaining the current window width and height.
+SWP_NOSIZE         :: u32(0x0001)
+// SetWindowPos flag retaining the current window x and y position.
+SWP_NOMOVE         :: u32(0x0002)
+// SetWindowPos flag retaining the current z-order.
+SWP_NOZORDER       :: u32(0x0004)
+// SetWindowPos flag suppressing automatic redrawing of changed areas.
+SWP_NOREDRAW       :: u32(0x0008)
+// SetWindowPos flag preventing window activation.
+SWP_NOACTIVATE     :: u32(0x0010)
+// SetWindowPos flag applying newly set frame styles and sending WM_NCCALCSIZE.
+SWP_FRAMECHANGED   :: u32(0x0020)
+// SetWindowPos flag making the window visible.
+SWP_SHOWWINDOW     :: u32(0x0040)
+// SetWindowPos flag hiding the window.
+SWP_HIDEWINDOW     :: u32(0x0080)
+// SetWindowPos flag keeping the owner window z-order unchanged.
+SWP_NOOWNERZORDER  :: u32(0x0200)
+// SetWindowPos flag suppressing the WM_WINDOWPOSCHANGING message.
+SWP_NOSENDCHANGING :: u32(0x0400)
+
+// GetWindowLongW / SetWindowLongW index for standard window style flags.
+GWL_STYLE     :: i32(-16)
+// GetWindowLongW / SetWindowLongW index for extended window style flags.
+GWL_EXSTYLE   :: i32(-20)
+// GetWindowLongPtrW / SetWindowLongPtrW index for application-defined user data pointer.
+GWLP_USERDATA :: i32(-21)
+
+// GetWindow relationship retrieving the highest z-order sibling window.
+GW_HWNDFIRST :: u32(0)
+// GetWindow relationship retrieving the lowest z-order sibling window.
+GW_HWNDLAST  :: u32(1)
+// GetWindow relationship retrieving the next window below in z-order.
+GW_HWNDNEXT  :: u32(2)
+// GetWindow relationship retrieving the previous window above in z-order.
+GW_HWNDPREV  :: u32(3)
+// GetWindow relationship retrieving the owner window.
+GW_OWNER     :: u32(4)
+// GetWindow relationship retrieving the top z-order child window.
+GW_CHILD     :: u32(5)
+
+// PeekMessageW flag leaving the retrieved message in the queue.
+PM_NOREMOVE    :: u32(0x0000)
+// PeekMessageW flag removing the retrieved message from the queue.
+PM_REMOVE      :: u32(0x0001)
+// Queue status mask for keyboard input messages.
+QS_KEY         :: u32(0x0001)
+// Queue status mask for mouse movement messages.
+QS_MOUSEMOVE   :: u32(0x0002)
+// Queue status mask for mouse button press and release messages.
+QS_MOUSEBUTTON :: u32(0x0004)
+// Queue status mask for posted messages in the thread queue.
+QS_POSTMESSAGE :: u32(0x0008)
+// Queue status mask for WM_TIMER messages.
+QS_TIMER       :: u32(0x0010)
+// Queue status mask for WM_PAINT messages.
+QS_PAINT       :: u32(0x0020)
+// Queue status mask for messages sent by another thread or application.
+QS_SENDMESSAGE :: u32(0x0040)
+// Queue status mask for WM_HOTKEY messages.
+QS_HOTKEY      :: u32(0x0080)
+// Queue status mask combining mouse movement and mouse button messages.
+QS_MOUSE       :: u32(0x0006)
+// Queue status mask for raw input device messages.
+QS_RAWINPUT    :: u32(0x0400)
+// Queue status mask for WM_TOUCH messages.
+QS_TOUCH       :: u32(0x0800)
+// Queue status mask for WM_POINTER messages.
+QS_POINTER     :: u32(0x1000)
+// Queue status mask combining keyboard, mouse, raw input, touch, and pointer messages.
+QS_INPUT       :: u32(0x1C07)
+// Queue status mask matching any queued message or input event.
+QS_ALLINPUT    :: u32(0x1CFF)
+
+// TrackMouseEvent flag requesting hover notifications.
+TME_HOVER     :: u32(0x00000001)
+// TrackMouseEvent flag requesting WM_MOUSELEAVE when the cursor exits the client area.
+TME_LEAVE     :: u32(0x00000002)
+// TrackMouseEvent flag tracking hover and leave events in the nonclient area.
+TME_NONCLIENT :: u32(0x00000010)
+// TrackMouseEvent flag canceling an existing tracking request.
+TME_CANCEL    :: u32(0x80000000)
+
+// WM_ACTIVATE state indicating the window is being deactivated.
+WA_INACTIVE    :: u16(0)
+// WM_ACTIVATE state indicating the window was activated by keyboard or API.
+WA_ACTIVE      :: u16(1)
+// WM_ACTIVATE state indicating the window was activated by a mouse click.
+WA_CLICKACTIVE :: u16(2)
+
+// WM_SYSCOMMAND code entering interactive window sizing mode.
+SC_SIZE     :: 0xF000
+// WM_SYSCOMMAND code entering interactive window moving mode.
+SC_MOVE     :: 0xF010
+// WM_SYSCOMMAND code minimizing the window.
+SC_MINIMIZE :: 0xF020
+// WM_SYSCOMMAND code maximizing the window.
+SC_MAXIMIZE :: 0xF030
+// WM_SYSCOMMAND code closing the window.
+SC_CLOSE    :: 0xF060
+// WM_SYSCOMMAND code activating the window menu via keystroke.
+SC_KEYMENU  :: 0xF100
+// WM_SYSCOMMAND code restoring the window to normal size and position.
+SC_RESTORE  :: 0xF120
+
+// MessageBoxW flag showing a single OK button.
+MB_OK              :: u32(0x00000000)
+// MessageBoxW flag showing OK and Cancel buttons.
+MB_OKCANCEL        :: u32(0x00000001)
+// MessageBoxW flag showing Yes and No buttons.
+MB_YESNO           :: u32(0x00000004)
+// MessageBoxW flag displaying a stop-sign error icon.
+MB_ICONERROR       :: u32(0x00000010)
+// MessageBoxW flag displaying an exclamation warning icon.
+MB_ICONWARNING     :: u32(0x00000030)
+// MessageBoxW flag displaying an information icon.
+MB_ICONINFORMATION :: u32(0x00000040)
+
+// GetSystemMetrics index for the primary display width in pixels.
+SM_CXSCREEN      :: i32(0)
+// GetSystemMetrics index for the primary display height in pixels.
+SM_CYSCREEN      :: i32(1)
+// GetSystemMetrics index for the default large icon width in pixels.
+SM_CXICON        :: i32(11)
+// GetSystemMetrics index for the default large icon height in pixels.
+SM_CYICON        :: i32(12)
+// GetSystemMetrics index for the nominal cursor width in pixels.
+SM_CXCURSOR      :: i32(13)
+// GetSystemMetrics index for the nominal cursor height in pixels.
+SM_CYCURSOR      :: i32(14)
+// GetSystemMetrics index for the horizontal sizing border thickness in pixels.
+SM_CXFRAME       :: i32(32)
+// GetSystemMetrics index for the vertical sizing border thickness in pixels.
+SM_CYFRAME       :: i32(33)
+// GetSystemMetrics index for the recommended small icon width in pixels.
+SM_CXSMICON      :: i32(49)
+// GetSystemMetrics index for the recommended small icon height in pixels.
+SM_CYSMICON      :: i32(50)
+// GetSystemMetrics index for the horizontal mouse movement threshold to begin a drag.
+SM_CXDRAG        :: i32(68)
+// GetSystemMetrics index for the vertical mouse movement threshold to begin a drag.
+SM_CYDRAG        :: i32(69)
+// GetSystemMetrics index for the border padding around captioned windows in pixels.
+SM_CXPADDEDBORDER :: i32(92)
+
+// SystemParametersInfoW action reloading the system cursor set.
+SPI_SETCURSORS          :: u32(0x0057)
+// SystemParametersInfoW action querying the number of lines to scroll per vertical wheel notch.
+SPI_GETWHEELSCROLLLINES :: u32(0x0068)
+// SystemParametersInfoW action querying the number of characters to scroll per horizontal wheel notch.
+SPI_GETWHEELSCROLLCHARS :: u32(0x006C)
+
+// LoadImageW image type for a GDI bitmap resource.
+IMAGE_BITMAP    :: u32(0)
+// LoadImageW image type for an icon resource.
+IMAGE_ICON      :: u32(1)
+// LoadImageW image type for a cursor resource.
+IMAGE_CURSOR    :: u32(2)
+// LoadImageW flag using the default color depth.
+LR_DEFAULTCOLOR :: u32(0x0000)
+// LoadImageW flag loading the image from a file path rather than a module resource.
+LR_LOADFROMFILE :: u32(0x0010)
+// LoadImageW flag using the system metric width and height when zero dimensions are given.
+LR_DEFAULTSIZE  :: u32(0x0040)
+// LoadImageW flag sharing the loaded image handle across subsequent calls.
+LR_SHARED       :: u32(0x8000)
+
+// Menu flag identifying an item by its command identifier.
+MF_BYCOMMAND   :: u32(0x00000000)
+// Menu flag enabling a menu item for selection.
+MF_ENABLED     :: u32(0x00000000)
+// Menu flag specifying that a menu item displays a text string.
+MF_STRING      :: u32(0x00000000)
+// Menu flag disabling and dimming a menu item.
+MF_GRAYED      :: u32(0x00000001)
+// Menu flag disabling a menu item without dimming it.
+MF_DISABLED    :: u32(0x00000002)
+// Menu flag placing a check mark next to a menu item.
+MF_CHECKED     :: u32(0x00000008)
+// Menu flag indicating the item opens a drop-down submenu.
+MF_POPUP       :: u32(0x00000010)
+// Menu flag drawing a horizontal dividing line between items.
+MF_SEPARATOR   :: u32(0x00000800)
+// MENUITEMINFOW state disabling and graying a menu item.
+MFS_GRAYED     :: u32(0x00000003)
+// MENUITEMINFOW state marking a menu item as checked.
+MFS_CHECKED    :: u32(0x00000008)
+// MENUITEMINFOW state highlighting a menu item as the bold default command.
+MFS_DEFAULT    :: u32(0x00001000)
+// MENUITEMINFOW mask retrieving or setting the fState member.
+MIIM_STATE     :: u32(0x00000001)
+// MENUITEMINFOW mask retrieving or setting the wID member.
+MIIM_ID        :: u32(0x00000002)
+// MENUITEMINFOW mask retrieving or setting the hSubMenu member.
+MIIM_SUBMENU   :: u32(0x00000004)
+// MENUITEMINFOW mask retrieving or setting the dwTypeData label string.
+MIIM_STRING    :: u32(0x00000040)
+// MENUITEMINFOW mask retrieving or setting the fType member.
+MIIM_FTYPE     :: u32(0x00000100)
+// TrackPopupMenu flag aligning the left side of the menu with the x coordinate.
+TPM_LEFTALIGN   :: u32(0x0000)
+// TrackPopupMenu flag aligning the top edge of the menu with the y coordinate.
+TPM_TOPALIGN    :: u32(0x0000)
+// TrackPopupMenu flag allowing menu selection with both left and right mouse buttons.
+TPM_RIGHTBUTTON :: u32(0x0002)
+// TrackPopupMenu flag returning the chosen menu item identifier instead of posting WM_COMMAND.
+TPM_RETURNCMD   :: u32(0x0100)
+
+// Monitor fallback behavior for MonitorFromPoint, MonitorFromRect, and MonitorFromWindow.
+Monitor_From_Flags :: enum DWORD {
+	MONITOR_DEFAULTTONULL    = 0x00000000,
+	MONITOR_DEFAULTTOPRIMARY = 0x00000001,
+	MONITOR_DEFAULTTONEAREST = 0x00000002,
+}
+// Monitor fallback constant returning null when no display intersects the target.
+MONITOR_DEFAULTTONULL    :: Monitor_From_Flags.MONITOR_DEFAULTTONULL
+// Monitor fallback constant returning the primary display when no display intersects the target.
+MONITOR_DEFAULTTOPRIMARY :: Monitor_From_Flags.MONITOR_DEFAULTTOPRIMARY
+// Monitor fallback constant returning the nearest display when no display intersects the target.
+MONITOR_DEFAULTTONEAREST :: Monitor_From_Flags.MONITOR_DEFAULTTONEAREST
+// MONITORINFO flag indicating the monitor is the primary display.
+MONITORINFOF_PRIMARY     :: u32(0x00000001)
+// EnumDisplaySettingsW mode index querying the active display configuration.
+ENUM_CURRENT_SETTINGS    :: u32(0xFFFFFFFF)
+
+// DPI awareness context sentinel for DPI-unaware legacy scaling.
+DPI_AWARENESS_CONTEXT_UNAWARE              :: DPI_AWARENESS_CONTEXT(~uintptr(0)) // -1
+// DPI awareness context sentinel for system-wide single-DPI awareness.
+DPI_AWARENESS_CONTEXT_SYSTEM_AWARE         :: DPI_AWARENESS_CONTEXT(~uintptr(1)) // -2
+// DPI awareness context sentinel for per-monitor DPI awareness (version 1).
+DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE    :: DPI_AWARENESS_CONTEXT(~uintptr(2)) // -3
+// DPI awareness context sentinel for per-monitor DPI awareness (version 2).
+DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 :: DPI_AWARENESS_CONTEXT(~uintptr(3)) // -4
+// DPI awareness context sentinel for DPI-unaware mode with GDI text scaling.
+DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED    :: DPI_AWARENESS_CONTEXT(~uintptr(4)) // -5
+
+// DPI metric selector passed to GetDpiForMonitor.
+MONITOR_DPI_TYPE :: enum i32 {
+	MDT_EFFECTIVE_DPI = 0,
+	MDT_ANGULAR_DPI   = 1,
+	MDT_RAW_DPI       = 2,
+	MDT_DEFAULT       = 0,
+}
+
+// Desktop Window Manager attribute identifiers for DwmGetWindowAttribute and DwmSetWindowAttribute.
+DWMWINDOWATTRIBUTE :: enum u32 {
+	DWMWA_NCRENDERING_ENABLED            = 1,
+	DWMWA_NCRENDERING_POLICY             = 2,
+	DWMWA_TRANSITIONS_FORCEDISABLED      = 3,
+	DWMWA_ALLOW_NCPAINT                  = 4,
+	DWMWA_CAPTION_BUTTON_BOUNDS          = 5,
+	DWMWA_NONCLIENT_RTL_LAYOUT           = 6,
+	DWMWA_FORCE_ICONIC_REPRESENTATION    = 7,
+	DWMWA_FLIP3D_POLICY                  = 8,
+	DWMWA_EXTENDED_FRAME_BOUNDS          = 9,
+	DWMWA_HAS_ICONIC_BITMAP              = 10,
+	DWMWA_DISALLOW_PEEK                  = 11,
+	DWMWA_EXCLUDED_FROM_PEEK             = 12,
+	DWMWA_CLOAK                          = 13,
+	DWMWA_CLOAKED                        = 14,
+	DWMWA_FREEZE_REPRESENTATION          = 15,
+	DWMWA_PASSIVE_UPDATE_MODE            = 16,
+	DWMWA_USE_HOSTBACKDROPBRUSH          = 17,
+	DWMWA_USE_IMMERSIVE_DARK_MODE        = 20,
+	DWMWA_WINDOW_CORNER_PREFERENCE       = 33,
+	DWMWA_BORDER_COLOR                   = 34,
+	DWMWA_CAPTION_COLOR                  = 35,
+	DWMWA_TEXT_COLOR                     = 36,
+	DWMWA_VISIBLE_FRAME_BORDER_THICKNESS = 37,
+	DWMWA_SYSTEMBACKDROP_TYPE            = 38,
+	DWMWA_LAST                           = 39,
+}
+
+// Standard arrow cursor resource identifier for LoadCursorA and LoadCursorW.
+IDC_ARROW:       cstring
+// Standard I-beam text selection cursor resource identifier.
+IDC_IBEAM:       cstring
+// Standard hourglass or spinning wait cursor resource identifier.
+IDC_WAIT:        cstring
+// Standard crosshair cursor resource identifier.
+IDC_CROSS:       cstring
+// Standard vertical up-arrow cursor resource identifier.
+IDC_UPARROW:     cstring
+// Standard northwest-southeast diagonal resize cursor resource identifier.
+IDC_SIZENWSE:    cstring
+// Standard northeast-southwest diagonal resize cursor resource identifier.
+IDC_SIZENESW:    cstring
+// Standard horizontal west-east resize cursor resource identifier.
+IDC_SIZEWE:      cstring
+// Standard vertical north-south resize cursor resource identifier.
+IDC_SIZENS:      cstring
+// Standard four-pointed move cursor resource identifier.
+IDC_SIZEALL:     cstring
+// Standard slashed-circle forbidden cursor resource identifier.
+IDC_NO:          cstring
+// Standard pointing hand link cursor resource identifier.
+IDC_HAND:        cstring
+// Standard arrow with small wait indicator cursor resource identifier.
+IDC_APPSTARTING: cstring
+// Standard arrow with question mark help cursor resource identifier.
+IDC_HELP:        cstring
+
+@(init, private = "file")
+init_cursor_ids :: proc() {
+	IDC_ARROW       = cstring(rawptr(uintptr(32512)))
+	IDC_IBEAM       = cstring(rawptr(uintptr(32513)))
+	IDC_WAIT        = cstring(rawptr(uintptr(32514)))
+	IDC_CROSS       = cstring(rawptr(uintptr(32515)))
+	IDC_UPARROW     = cstring(rawptr(uintptr(32516)))
+	IDC_SIZENWSE    = cstring(rawptr(uintptr(32642)))
+	IDC_SIZENESW    = cstring(rawptr(uintptr(32643)))
+	IDC_SIZEWE      = cstring(rawptr(uintptr(32644)))
+	IDC_SIZENS      = cstring(rawptr(uintptr(32645)))
+	IDC_SIZEALL     = cstring(rawptr(uintptr(32646)))
+	IDC_NO          = cstring(rawptr(uintptr(32648)))
+	IDC_HAND        = cstring(rawptr(uintptr(32649)))
+	IDC_APPSTARTING = cstring(rawptr(uintptr(32650)))
+	IDC_HELP        = cstring(rawptr(uintptr(32651)))
+}
+
+// Win32 null window message performing no operation.
+WM_NULL                  :: u32(0x0000)
+// Window message sent when an application requests window creation.
+WM_CREATE                :: u32(0x0001)
+// Window message sent when a window is being destroyed.
+WM_DESTROY               :: u32(0x0002)
+// Window message sent after a window has been moved.
+WM_MOVE                  :: u32(0x0003)
+// Window message sent after a window's client size has changed.
+WM_SIZE                  :: u32(0x0005)
+// Window message sent when a window is activated or deactivated.
+WM_ACTIVATE              :: u32(0x0006)
+// Window message sent after a window gains keyboard focus.
+WM_SETFOCUS              :: u32(0x0007)
+// Window message sent immediately before a window loses keyboard focus.
+WM_KILLFOCUS             :: u32(0x0008)
+// Window message requesting the window to repaint its invalid client region.
+WM_PAINT                 :: u32(0x000F)
+// Window message sent as a signal that a window or application should close.
+WM_CLOSE                 :: u32(0x0010)
+// Window message sent when the user chooses to end the Windows session.
+WM_QUERYENDSESSION       :: u32(0x0011)
+// Thread message indicating a request to terminate the message loop.
+WM_QUIT                  :: u32(0x0012)
+// Window message sent when the window background must be erased.
+WM_ERASEBKGND            :: u32(0x0014)
+// Window message notifying the application whether the Windows session is ending.
+WM_ENDSESSION            :: u32(0x0016)
+// Window message sent when a window is about to be hidden or shown.
+WM_SHOWWINDOW            :: u32(0x0018)
+// Window message broadcast when a system-wide parameter or theme setting changes.
+WM_SETTINGCHANGE         :: u32(0x001A)
+// Window message sent when the mouse moves over a window to choose the cursor shape.
+WM_SETCURSOR             :: u32(0x0020)
+// Window message sent when the user clicks an inactive window.
+WM_MOUSEACTIVATE         :: u32(0x0021)
+// Window message querying minimum and maximum tracking sizes for a window.
+WM_GETMINMAXINFO         :: u32(0x0024)
+// Window message sent by accessibility clients to query UI Automation or MSAA objects.
+WM_GETOBJECT             :: u32(0x003D)
+// Window message transferring a COPYDATASTRUCT payload between processes.
+WM_COPYDATA              :: u32(0x004A)
+// Window message notifying that the user requested a context menu.
+WM_CONTEXTMENU           :: u32(0x007B)
+// Window message sent to all windows when display resolution or configuration changes.
+WM_DISPLAYCHANGE         :: u32(0x007E)
+// Window message sent before WM_CREATE when a window is first created.
+WM_NCCREATE              :: u32(0x0081)
+// Window message sent to calculate the size and position of a window's client area.
+WM_NCCALCSIZE            :: u32(0x0083)
+// Window message sent to determine which part of a window corresponds to a screen point.
+WM_NCHITTEST             :: u32(0x0084)
+// Window message sent when a window's nonclient title bar needs active or inactive state.
+WM_NCACTIVATE            :: u32(0x0086)
+// Window message posted when the cursor moves within the nonclient area.
+WM_NCMOUSEMOVE           :: u32(0x00A0)
+// Window message posted when the left mouse button is pressed in the nonclient area.
+WM_NCLBUTTONDOWN         :: u32(0x00A1)
+// Window message posted when the left mouse button is released in the nonclient area.
+WM_NCLBUTTONUP           :: u32(0x00A2)
+// Window message posted when the left mouse button is double-clicked in the nonclient area.
+WM_NCLBUTTONDBLCLK       :: u32(0x00A3)
+// Window message posted when the right mouse button is pressed in the nonclient area.
+WM_NCRBUTTONDOWN         :: u32(0x00A4)
+// Window message posted when the right mouse button is released in the nonclient area.
+WM_NCRBUTTONUP           :: u32(0x00A5)
+// Window message posted when the right mouse button is double-clicked in the nonclient area.
+WM_NCRBUTTONDBLCLK       :: u32(0x00A6)
+// Window message posted when the middle mouse button is pressed in the nonclient area.
+WM_NCMBUTTONDOWN         :: u32(0x00A7)
+// First message identifier in the Win32 keyboard message filter range.
+WM_KEYFIRST              :: u32(0x0100)
+// Window message posted when a nonsystem key is pressed.
+WM_KEYDOWN               :: u32(0x0100)
+// Window message posted when a nonsystem key is released.
+WM_KEYUP                 :: u32(0x0101)
+// Window message posted with a translated UTF-16 character from TranslateMessage.
+WM_CHAR                  :: u32(0x0102)
+// Window message posted when F10 or an Alt-modified system key is pressed.
+WM_SYSKEYDOWN            :: u32(0x0104)
+// Window message posted when a system key is released.
+WM_SYSKEYUP              :: u32(0x0105)
+// Window message posted with a translated Alt-modified character.
+WM_SYSCHAR               :: u32(0x0106)
+// Last message identifier in the Win32 keyboard message filter range.
+WM_KEYLAST               :: u32(0x0109)
+// Window message sent when a user selects a system window menu command.
+WM_SYSCOMMAND            :: u32(0x0112)
+// Window message posted to the thread queue when a SetTimer interval expires.
+WM_TIMER                 :: u32(0x0113)
+// Window message sent just before a drop-down or popup submenu becomes active.
+WM_INITMENUPOPUP         :: u32(0x0117)
+// First message identifier in the Win32 mouse message filter range.
+WM_MOUSEFIRST            :: u32(0x0200)
+// Window message posted when the cursor moves within the client area.
+WM_MOUSEMOVE             :: u32(0x0200)
+// Window message posted when the left mouse button is pressed in the client area.
+WM_LBUTTONDOWN           :: u32(0x0201)
+// Window message posted when the left mouse button is released in the client area.
+WM_LBUTTONUP             :: u32(0x0202)
+// Window message posted when the left mouse button is double-clicked in the client area.
+WM_LBUTTONDBLCLK         :: u32(0x0203)
+// Window message posted when the right mouse button is pressed in the client area.
+WM_RBUTTONDOWN           :: u32(0x0204)
+// Window message posted when the right mouse button is released in the client area.
+WM_RBUTTONUP             :: u32(0x0205)
+// Window message posted when the right mouse button is double-clicked in the client area.
+WM_RBUTTONDBLCLK         :: u32(0x0206)
+// Window message posted when the middle mouse button is pressed in the client area.
+WM_MBUTTONDOWN           :: u32(0x0207)
+// Window message posted when the middle mouse button is released in the client area.
+WM_MBUTTONUP             :: u32(0x0208)
+// Window message posted when the middle mouse button is double-clicked in the client area.
+WM_MBUTTONDBLCLK         :: u32(0x0209)
+// Window message sent when the vertical mouse wheel is rotated.
+WM_MOUSEWHEEL            :: u32(0x020A)
+// Window message posted when the first or second X mouse button is pressed.
+WM_XBUTTONDOWN           :: u32(0x020B)
+// Window message posted when the first or second X mouse button is released.
+WM_XBUTTONUP             :: u32(0x020C)
+// Window message posted when the first or second X mouse button is double-clicked.
+WM_XBUTTONDBLCLK         :: u32(0x020D)
+// Window message sent when the horizontal mouse wheel is tilted or scrolled.
+WM_MOUSEHWHEEL           :: u32(0x020E)
+// Window message notifying the owner that a modal menu loop has been entered.
+WM_ENTERMENULOOP         :: u32(0x0211)
+// Window message notifying the owner that a modal menu loop has exited.
+WM_EXITMENULOOP          :: u32(0x0212)
+// Window message sent to a window that is losing mouse capture.
+WM_CAPTURECHANGED        :: u32(0x0215)
+// Window message sent once when a window enters the moving or sizing modal loop.
+WM_ENTERSIZEMOVE         :: u32(0x0231)
+// Window message sent once when a window exits the moving or sizing modal loop.
+WM_EXITSIZEMOVE          :: u32(0x0232)
+// Window message posted when a pointer (pen, touch, or mouse) updates state.
+WM_POINTERUPDATE         :: u32(0x0245)
+// Window message posted when a pointer makes contact over the client area.
+WM_POINTERDOWN           :: u32(0x0246)
+// Window message posted when a pointer breaks contact over the client area.
+WM_POINTERUP             :: u32(0x0247)
+// Window message sent when a window loses capture of an input pointer.
+WM_POINTERCAPTURECHANGED :: u32(0x024C)
+// Window message posted when the cursor leaves the tracked nonclient area.
+WM_NCMOUSELEAVE          :: u32(0x02A2)
+// Window message posted when the cursor leaves the tracked client area.
+WM_MOUSELEAVE            :: u32(0x02A3)
+// Window message sent when the effective DPI for a window has changed.
+WM_DPICHANGED            :: u32(0x02E0)
+// Window message posted when the user presses a system-wide hot key registered with RegisterHotKey.
+WM_HOTKEY                :: u32(0x0312)
+// Window message sent when the clipboard contents have changed.
+WM_CLIPBOARDUPDATE       :: u32(0x031D)
+// Base identifier for private application-defined window messages.
+WM_APP                   :: u32(0x8000)
+
+// WM_SIZE state indicating the window was resized without being minimized or maximized.
+SIZE_RESTORED  :: uintptr(0)
+// WM_SIZE state indicating the window has been minimized.
+SIZE_MINIMIZED :: uintptr(1)
+// WM_SIZE state indicating the window has been maximized.
+SIZE_MAXIMIZED :: uintptr(2)
+// WM_SIZE state indicating another popup window was restored to its former size.
+SIZE_MAXSHOW   :: uintptr(3)
+// WM_SIZE state indicating another popup window was maximized.
+SIZE_MAXHIDE   :: uintptr(4)
+
+// Standard mouse wheel delta representing one physical detent notch.
+WHEEL_DELTA      :: i32(120)
+// Sentinel SPI_GETWHEELSCROLLLINES value requesting one full page per wheel notch.
+WHEEL_PAGESCROLL :: u32(0xFFFFFFFF)
+// MOUSEINPUT flag indicating mouseData contains vertical wheel movement.
+MOUSEEVENTF_WHEEL :: u32(0x0800)
+// Mouse message key-state mask indicating the left mouse button is down.
+MK_LBUTTON       :: uintptr(0x0001)
+// Mouse message key-state mask indicating the right mouse button is down.
+MK_RBUTTON       :: uintptr(0x0002)
+// Mouse message key-state mask indicating the Shift key is down.
+MK_SHIFT         :: uintptr(0x0004)
+// Mouse message key-state mask indicating the Ctrl key is down.
+MK_CONTROL       :: uintptr(0x0008)
+// Mouse message key-state mask indicating the middle mouse button is down.
+MK_MBUTTON       :: uintptr(0x0010)
+// Mouse message key-state mask indicating the first X mouse button is down.
+MK_XBUTTON1      :: uintptr(0x0020)
+// Mouse message key-state mask indicating the second X mouse button is down.
+MK_XBUTTON2      :: uintptr(0x0040)
+
+// WM_NCHITTEST code for the window client area.
+HTCLIENT      :: 1
+// WM_NCHITTEST code for the draggable title bar area.
+HTCAPTION     :: 2
+// WM_NCHITTEST code for the minimize title bar button.
+HTMINBUTTON   :: 8
+// WM_NCHITTEST code for the maximize title bar button.
+HTMAXBUTTON   :: 9
+// WM_NCHITTEST code for the left resizing border.
+HTLEFT        :: 10
+// WM_NCHITTEST code for the right resizing border.
+HTRIGHT       :: 11
+// WM_NCHITTEST code for the top resizing border.
+HTTOP         :: 12
+// WM_NCHITTEST code for the top-left resizing corner.
+HTTOPLEFT     :: 13
+// WM_NCHITTEST code for the top-right resizing corner.
+HTTOPRIGHT    :: 14
+// WM_NCHITTEST code for the bottom resizing border.
+HTBOTTOM      :: 15
+// WM_NCHITTEST code for the bottom-left resizing corner.
+HTBOTTOMLEFT  :: 16
+// WM_NCHITTEST code for the bottom-right resizing corner.
+HTBOTTOMRIGHT :: 17
+// WM_NCHITTEST code for the close title bar button.
+HTCLOSE       :: 20
+
+// Virtual key code for Backspace.
+VK_BACK       :: 0x08
+// Virtual key code for Tab.
+VK_TAB        :: 0x09
+// Virtual key code for Enter / Return.
+VK_RETURN     :: 0x0D
+// Virtual key code for either Shift key.
+VK_SHIFT      :: 0x10
+// Virtual key code for either Control key.
+VK_CONTROL    :: 0x11
+// Virtual key code for either Alt (Menu) key.
+VK_MENU       :: 0x12
+// Virtual key code for Pause.
+VK_PAUSE      :: 0x13
+// Virtual key code for Caps Lock.
+VK_CAPITAL    :: 0x14
+// Virtual key code for Escape.
+VK_ESCAPE     :: 0x1B
+// Virtual key code for Spacebar.
+VK_SPACE      :: 0x20
+// Virtual key code for Page Up.
+VK_PRIOR      :: 0x21
+// Virtual key code for Page Down.
+VK_NEXT       :: 0x22
+// Virtual key code for End.
+VK_END        :: 0x23
+// Virtual key code for Home.
+VK_HOME       :: 0x24
+// Virtual key code for Left Arrow.
+VK_LEFT       :: 0x25
+// Virtual key code for Up Arrow.
+VK_UP         :: 0x26
+// Virtual key code for Right Arrow.
+VK_RIGHT      :: 0x27
+// Virtual key code for Down Arrow.
+VK_DOWN       :: 0x28
+// Virtual key code for Print Screen.
+VK_SNAPSHOT   :: 0x2C
+// Virtual key code for Insert.
+VK_INSERT     :: 0x2D
+// Virtual key code for Delete.
+VK_DELETE     :: 0x2E
+// Virtual key code for Left Windows key.
+VK_LWIN       :: 0x5B
+// Virtual key code for Right Windows key.
+VK_RWIN       :: 0x5C
+// Virtual key code for Applications (context menu) key.
+VK_APPS       :: 0x5D
+// Virtual key code for Numeric Keypad 0.
+VK_NUMPAD0    :: 0x60
+// Virtual key code for Numeric Keypad 1.
+VK_NUMPAD1    :: 0x61
+// Virtual key code for Numeric Keypad 2.
+VK_NUMPAD2    :: 0x62
+// Virtual key code for Numeric Keypad 3.
+VK_NUMPAD3    :: 0x63
+// Virtual key code for Numeric Keypad 4.
+VK_NUMPAD4    :: 0x64
+// Virtual key code for Numeric Keypad 5.
+VK_NUMPAD5    :: 0x65
+// Virtual key code for Numeric Keypad 6.
+VK_NUMPAD6    :: 0x66
+// Virtual key code for Numeric Keypad 7.
+VK_NUMPAD7    :: 0x67
+// Virtual key code for Numeric Keypad 8.
+VK_NUMPAD8    :: 0x68
+// Virtual key code for Numeric Keypad 9.
+VK_NUMPAD9    :: 0x69
+// Virtual key code for Numeric Keypad Multiply.
+VK_MULTIPLY   :: 0x6A
+// Virtual key code for Numeric Keypad Add.
+VK_ADD        :: 0x6B
+// Virtual key code for Numeric Keypad Subtract.
+VK_SUBTRACT   :: 0x6D
+// Virtual key code for Numeric Keypad Decimal.
+VK_DECIMAL    :: 0x6E
+// Virtual key code for Numeric Keypad Divide.
+VK_DIVIDE     :: 0x6F
+// Virtual key code for function key F1.
+VK_F1         :: 0x70
+// Virtual key code for function key F2.
+VK_F2         :: 0x71
+// Virtual key code for function key F3.
+VK_F3         :: 0x72
+// Virtual key code for function key F4.
+VK_F4         :: 0x73
+// Virtual key code for function key F5.
+VK_F5         :: 0x74
+// Virtual key code for function key F6.
+VK_F6         :: 0x75
+// Virtual key code for function key F7.
+VK_F7         :: 0x76
+// Virtual key code for function key F8.
+VK_F8         :: 0x77
+// Virtual key code for function key F9.
+VK_F9         :: 0x78
+// Virtual key code for function key F10.
+VK_F10        :: 0x79
+// Virtual key code for function key F11.
+VK_F11        :: 0x7A
+// Virtual key code for function key F12.
+VK_F12        :: 0x7B
+// Virtual key code for Num Lock.
+VK_NUMLOCK    :: 0x90
+// Virtual key code for Scroll Lock.
+VK_SCROLL     :: 0x91
+// Virtual key code for Left Shift.
+VK_LSHIFT     :: 0xA0
+// Virtual key code for Right Shift.
+VK_RSHIFT     :: 0xA1
+// Virtual key code for Left Control.
+VK_LCONTROL   :: 0xA2
+// Virtual key code for Right Control.
+VK_RCONTROL   :: 0xA3
+// Virtual key code for Left Alt (Menu).
+VK_LMENU      :: 0xA4
+// Virtual key code for Right Alt (Menu).
+VK_RMENU      :: 0xA5
+// Virtual key code for US keyboard semicolon / colon key.
+VK_OEM_1      :: 0xBA
+// Virtual key code for equals / plus key.
+VK_OEM_PLUS   :: 0xBB
+// Virtual key code for comma / less-than key.
+VK_OEM_COMMA  :: 0xBC
+// Virtual key code for minus / underscore key.
+VK_OEM_MINUS  :: 0xBD
+// Virtual key code for period / greater-than key.
+VK_OEM_PERIOD :: 0xBE
+// Virtual key code for US keyboard slash / question mark key.
+VK_OEM_2      :: 0xBF
+// Virtual key code for US keyboard grave / tilde key.
+VK_OEM_3      :: 0xC0
+// Virtual key code for US keyboard left bracket key.
+VK_OEM_4      :: 0xDB
+// Virtual key code for US keyboard backslash / pipe key.
+VK_OEM_5      :: 0xDC
+// Virtual key code for US keyboard right bracket key.
+VK_OEM_6      :: 0xDD
+// Virtual key code for US keyboard apostrophe / quote key.
+VK_OEM_7      :: 0xDE
+
+// GDI bitmap compression mode for uncompressed RGB pixels.
+BI_RGB         :: u32(0)
+// GDI bitmap compression mode using explicit RGB color channel bitmasks.
+BI_BITFIELDS   :: u32(3)
+// GDI DIB color table format containing literal RGB values.
+DIB_RGB_COLORS :: u32(0)
+// GDI raster operation copying source pixels directly to the destination rectangle.
+SRCCOPY        :: u32(0x00CC0020)
+// GDI BitBlt flag including layered windows in screen captures.
+CAPTUREBLT     :: u32(0x40000000)
+// GDI stretch blitting mode using average color halftone filtering.
+HALFTONE       :: i32(4)
+// BLENDFUNCTION BlendOp value compositing source over destination.
+AC_SRC_OVER    :: u8(0x00)
+// BLENDFUNCTION AlphaFormat flag using per-pixel premultiplied source alpha.
+AC_SRC_ALPHA   :: u8(0x01)
+
+// Standard clipboard format for ANSI text.
+CF_TEXT        :: u32(1)
+// Standard clipboard format for a GDI HBITMAP handle.
+CF_BITMAP      :: u32(2)
+// Standard clipboard format for a packed BITMAPINFO device-independent bitmap.
+CF_DIB         :: u32(8)
+// Standard clipboard format for UTF-16 Unicode text.
+CF_UNICODETEXT :: u32(13)
+// Standard clipboard format for a list of dropped file paths (HDROP).
+CF_HDROP       :: u32(15)
+// Standard clipboard format for a BITMAPV5HEADER device-independent bitmap.
+CF_DIBV5       :: u32(17)
+
+// Formula-typed Win64 window procedure callback signature.
+Window_Procedure  :: #type proc "win64" (window: Handle, message: u32, word_parameter: uintptr, long_parameter: int) -> int
+// Canonical Win32 window procedure callback signature.
+WNDPROC           :: #type proc "win64" (hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT
+// Callback signature invoked per window by EnumWindows.
+WNDENUMPROC       :: #type proc "win64" (hwnd: HWND, lparam: LPARAM) -> BOOL
+// Callback signature invoked per display monitor by EnumDisplayMonitors.
+MONITORENUMPROC   :: #type proc "win64" (hmonitor: HMONITOR, hdc: HDC, lprect: LPRECT, lparam: LPARAM) -> BOOL
+// Callback signature invoked for accessibility and window state events by SetWinEventHook.
+WINEVENTPROC      :: #type proc "win64" (hook: HWINEVENTHOOK, event: DWORD, hwnd: HWND, id_object: LONG, id_child: LONG, event_thread: DWORD, event_time: DWORD)
+// Callback signature invoked when a SetTimer timer expires.
+TIMERPROC         :: #type proc "win64" (hwnd: HWND, msg: UINT, id_event: UINT_PTR, time: DWORD)
+
+// Win64 POINT structure (8 bytes).
+Point :: struct {
+	x: i32,
+	y: i32,
+}
+#assert(size_of(Point) == 8)
+
+// Win64 RECT structure (16 bytes) used by `WM_DPICHANGED` and client bounds.
+Rect :: struct {
+	left:   i32,
+	top:    i32,
+	right:  i32,
+	bottom: i32,
+}
+#assert(size_of(Rect) == 16)
+
+// Win64 MINMAXINFO structure (40 bytes) passed via long_parameter of `WM_GETMINMAXINFO`.
+Min_Max_Info :: struct {
+	reserved:       Point,
+	max_size:       Point,
+	max_position:   Point,
+	min_track_size: Point,
+	max_track_size: Point,
+}
+#assert(size_of(Min_Max_Info) == 40)
+
+// Canonical Win32 MINMAXINFO structure passed via lParam of WM_GETMINMAXINFO (40 bytes).
+MINMAXINFO :: struct {
+	ptReserved:     POINT,
+	ptMaxSize:      POINT,
+	ptMaxPosition:  POINT,
+	ptMinTrackSize: POINT,
+	ptMaxTrackSize: POINT,
+}
+#assert(size_of(MINMAXINFO) == 40)
+
+// Win64 WNDCLASSEXW structure (80 bytes).
+Window_Class_Ex_W :: struct {
+	size:             u32,
+	style:            u32,
+	window_procedure: Window_Procedure,
+	class_extra:      i32,
+	window_extra:     i32,
+	instance:         Handle,
+	icon:             Handle,
+	cursor:           Handle,
+	background:       Handle,
+	menu_name:        [^]u16,
+	class_name:       [^]u16,
+	small_icon:       Handle,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Window_Class_Ex_W) == 80)
+}
+
+// Canonical Win32 window class attributes passed to RegisterClassExW (80 bytes).
+WNDCLASSEXW :: struct {
+	cbSize:        UINT,
+	style:         UINT,
+	lpfnWndProc:   WNDPROC,
+	cbClsExtra:    INT,
+	cbWndExtra:    INT,
+	hInstance:     HINSTANCE,
+	hIcon:         HICON,
+	hCursor:       HCURSOR,
+	hbrBackground: HBRUSH,
+	lpszMenuName:  LPCWSTR,
+	lpszClassName: LPCWSTR,
+	hIconSm:       HICON,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(WNDCLASSEXW) == 80)
+	#assert(offset_of(WNDCLASSEXW, lpfnWndProc) == 8)
+	#assert(offset_of(WNDCLASSEXW, hInstance) == 24)
+	#assert(offset_of(WNDCLASSEXW, lpszClassName) == 64)
+	#assert(offset_of(WNDCLASSEXW, hIconSm) == 72)
+}
+
+// Win64 MSG structure (48 bytes).
+Window_Message :: struct {
+	window:         Handle,
+	message:        u32,
+	padding_before: u32,
+	word_parameter: uintptr,
+	long_parameter: int,
+	time:           u32,
+	point:          Point,
+	padding_after:  u32,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Window_Message) == 48)
+}
+
+// Canonical Win32 message structure returned by GetMessageW and PeekMessageW (48 bytes).
+MSG :: struct {
+	hwnd:    HWND,
+	message: UINT,
+	wParam:  WPARAM,
+	lParam:  LPARAM,
+	time:    DWORD,
+	pt:      POINT,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(MSG) == 48)
+	#assert(offset_of(MSG, message) == 8)
+	#assert(offset_of(MSG, wParam) == 16)
+	#assert(offset_of(MSG, lParam) == 24)
+	#assert(offset_of(MSG, time) == 32)
+	#assert(offset_of(MSG, pt) == 36)
+}
+
+// Win64 CREATESTRUCTW structure (80 bytes).
+CREATESTRUCTW :: struct {
+	lpCreateParams: LPVOID,
+	hInstance:      HINSTANCE,
+	hMenu:          HMENU,
+	hwndParent:     HWND,
+	cy:             INT,
+	cx:             INT,
+	y:              INT,
+	x:              INT,
+	style:          LONG,
+	lpszName:       LPCWSTR,
+	lpszClass:      LPCWSTR,
+	dwExStyle:      DWORD,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(CREATESTRUCTW) == 80)
+}
+
+// Win64 PAINTSTRUCT structure (72 bytes).
+PAINTSTRUCT :: struct {
+	hdc:         HDC,
+	fErase:      BOOL,
+	rcPaint:     RECT,
+	fRestore:    BOOL,
+	fIncUpdate:  BOOL,
+	rgbReserved: [32]BYTE,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(PAINTSTRUCT) == 72)
+	#assert(offset_of(PAINTSTRUCT, fErase) == 8)
+	#assert(offset_of(PAINTSTRUCT, rcPaint) == 12)
+	#assert(offset_of(PAINTSTRUCT, fRestore) == 28)
+	#assert(offset_of(PAINTSTRUCT, fIncUpdate) == 32)
+	#assert(offset_of(PAINTSTRUCT, rgbReserved) == 36)
+}
+
+// Win64 WINDOWPLACEMENT structure (44 bytes).
+WINDOWPLACEMENT :: struct {
+	length:           UINT,
+	flags:            UINT,
+	showCmd:          UINT,
+	ptMinPosition:    POINT,
+	ptMaxPosition:    POINT,
+	rcNormalPosition: RECT,
+}
+#assert(size_of(WINDOWPLACEMENT) == 44)
+
+// Win32 display monitor bounds and work area structure populated by GetMonitorInfoW (40 bytes).
+MONITORINFO :: struct {
+	cbSize:    DWORD,
+	rcMonitor: RECT,
+	rcWork:    RECT,
+	dwFlags:   DWORD,
+}
+#assert(size_of(MONITORINFO) == 40)
+
+// Maximum character count of a display device name in MONITORINFOEXW and DEVMODEW.
+CCHDEVICENAME :: 32
+// Maximum character count of a printer form name in DEVMODEW.
+CCHFORMNAME   :: 32
+
+// Extended display monitor structure including the UTF-16 device name (104 bytes).
+MONITORINFOEXW :: struct {
+	using _:  MONITORINFO,
+	szDevice: [CCHDEVICENAME]WCHAR,
+}
+#assert(size_of(MONITORINFOEXW) == 104)
+
+// Win64 TRACKMOUSEEVENT structure (24 bytes).
+TRACKMOUSEEVENT :: struct {
+	cbSize:      DWORD,
+	dwFlags:     DWORD,
+	hwndTrack:   HWND,
+	dwHoverTime: DWORD,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(TRACKMOUSEEVENT) == 24)
+}
+
+// Win64 COPYDATASTRUCT structure (24 bytes).
+COPYDATASTRUCT :: struct {
+	dwData: ULONG_PTR,
+	cbData: DWORD,
+	lpData: PVOID,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(COPYDATASTRUCT) == 24)
+}
+
+// Win32 window size, position, and z-order structure passed to WM_WINDOWPOSCHANGED (40 bytes).
+WINDOWPOS :: struct {
+	hwnd:            HWND,
+	hwndInsertAfter: HWND,
+	x:               INT,
+	y:               INT,
+	cx:              INT,
+	cy:              INT,
+	flags:           UINT,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(WINDOWPOS) == 40)
+}
+
+// Win32 client area calculation parameters passed via lParam of WM_NCCALCSIZE (56 bytes).
+NCCALCSIZE_PARAMS :: struct {
+	rgrc:  [3]RECT,
+	lppos: ^WINDOWPOS,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(NCCALCSIZE_PARAMS) == 56)
+}
+
+// Win64 MENUITEMINFOW structure (80 bytes).
+MENUITEMINFOW :: struct {
+	cbSize:        UINT,
+	fMask:         UINT,
+	fType:         UINT,
+	fState:        UINT,
+	wID:           UINT,
+	hSubMenu:      HMENU,
+	hbmpChecked:   HBITMAP,
+	hbmpUnchecked: HBITMAP,
+	dwItemData:    ULONG_PTR,
+	dwTypeData:    LPWSTR,
+	cch:           UINT,
+	hbmpItem:      HBITMAP,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(MENUITEMINFOW) == 80)
+}
+
+// Win32 global cursor visibility, handle, and screen position populated by GetCursorInfo (24 bytes).
+CURSORINFO :: struct {
+	cbSize:      DWORD,
+	flags:       DWORD,
+	hCursor:     HCURSOR,
+	ptScreenPos: POINT,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(CURSORINFO) == 24)
+}
+
+// Win32 icon or cursor hotspot and bitmap masks passed to CreateIconIndirect (32 bytes).
+ICONINFO :: struct {
+	fIcon:    BOOL,
+	xHotspot: DWORD,
+	yHotspot: DWORD,
+	hbmMask:  HBITMAP,
+	hbmColor: HBITMAP,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(ICONINFO) == 32)
+}
+
+// Input event discriminator for the SendInput INPUT structure.
+INPUT_TYPE :: enum DWORD {
+	MOUSE    = 0,
+	KEYBOARD = 1,
+	HARDWARE = 2,
+}
+
+// Simulated mouse movement, button, or wheel event payload for SendInput (32 bytes).
+MOUSEINPUT :: struct {
+	dx:          LONG,
+	dy:          LONG,
+	mouseData:   DWORD,
+	dwFlags:     DWORD,
+	time:        DWORD,
+	dwExtraInfo: ULONG_PTR,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(MOUSEINPUT) == 32)
+}
+
+// Simulated keyboard key press or scan code event payload for SendInput (24 bytes).
+KEYBDINPUT :: struct {
+	wVk:         WORD,
+	wScan:       WORD,
+	dwFlags:     DWORD,
+	time:        DWORD,
+	dwExtraInfo: ULONG_PTR,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(KEYBDINPUT) == 24)
+}
+
+// Simulated non-mouse, non-keyboard hardware message payload for SendInput (8 bytes).
+HARDWAREINPUT :: struct {
+	uMsg:    DWORD,
+	wParamL: WORD,
+	wParamH: WORD,
+}
+#assert(size_of(HARDWAREINPUT) == 8)
+
+// Tagged union of mouse, keyboard, or hardware input passed to SendInput (40 bytes).
+INPUT :: struct {
+	type: INPUT_TYPE,
+	using _u: struct #raw_union {
+		mi: MOUSEINPUT,
+		ki: KEYBDINPUT,
+		hi: HARDWAREINPUT,
+	},
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(INPUT) == 40)
+	#assert(offset_of(INPUT, mi) == 8)
+	#assert(offset_of(INPUT, ki) == 8)
+	#assert(offset_of(INPUT, hi) == 8)
+}
+
+// Input device category reported in POINTER_INFO for WM_POINTER messages.
+POINTER_INPUT_TYPE :: enum DWORD {
+	PT_POINTER  = 1,
+	PT_TOUCH    = 2,
+	PT_PEN      = 3,
+	PT_MOUSE    = 4,
+	PT_TOUCHPAD = 5,
+}
+
+// Individual flag bits for POINTER_FLAGS in WM_POINTER events.
+POINTER_FLAG_BIT :: enum u32 {
+	new             = 0,
+	in_range        = 1,
+	in_contact      = 2,
+	first_button    = 4,
+	second_button   = 5,
+	third_button    = 6,
+	fourth_button   = 7,
+	fifth_button    = 8,
+	primary         = 13,
+	confidence      = 14,
+	canceled        = 15,
+	down            = 16,
+	update          = 17,
+	up              = 18,
+	wheel           = 19,
+	hwheel          = 20,
+	capture_changed = 21,
+	has_transform   = 22,
+}
+// Bit set of pointer state flags in POINTER_INFO.
+POINTER_FLAGS :: bit_set[POINTER_FLAG_BIT; u32]
+
+// Pointer button transition kind reported in POINTER_INFO.ButtonChangeType.
+POINTER_BUTTON_CHANGE_TYPE :: enum i32 {
+	NONE               = 0,
+	FIRSTBUTTON_DOWN   = 1,
+	FIRSTBUTTON_UP     = 2,
+	SECONDBUTTON_DOWN  = 3,
+	SECONDBUTTON_UP    = 4,
+	THIRDBUTTON_DOWN   = 5,
+	THIRDBUTTON_UP     = 6,
+	FOURTHBUTTON_DOWN  = 7,
+	FOURTHBUTTON_UP    = 8,
+	FIFTHBUTTON_DOWN   = 9,
+	FIFTHBUTTON_UP     = 10,
+}
+
+// Individual flag bits for pen barrel, inverted, and eraser states.
+PEN_FLAG_BIT :: enum u32 {
+	barrel   = 0,
+	inverted = 1,
+	eraser   = 2,
+}
+// Bit set of pen state flags in POINTER_PEN_INFO.
+PEN_FLAGS :: bit_set[PEN_FLAG_BIT; u32]
+
+// Individual validity mask bits for optional POINTER_PEN_INFO fields.
+PEN_MASK_BIT :: enum u32 {
+	pressure = 0,
+	rotation = 1,
+	tiltX    = 2,
+	tiltY    = 3,
+}
+// Bit set indicating which optional pen telemetry fields in POINTER_PEN_INFO are valid.
+PEN_MASK :: bit_set[PEN_MASK_BIT; u32]
+
+// Common pointer location, timing, and state structure for WM_POINTER messages (96 bytes).
+POINTER_INFO :: struct {
+	pointerType:           POINTER_INPUT_TYPE,
+	pointerId:             UINT32,
+	frameId:               UINT32,
+	pointerFlags:          POINTER_FLAGS,
+	sourceDevice:          HANDLE,
+	hwndTarget:            HWND,
+	ptPixelLocation:       POINT,
+	ptHimetricLocation:    POINT,
+	ptPixelLocationRaw:    POINT,
+	ptHimetricLocationRaw: POINT,
+	dwTime:                DWORD,
+	historyCount:          UINT32,
+	InputData:             INT32,
+	dwKeyStates:           DWORD,
+	PerformanceCount:      UINT64,
+	ButtonChangeType:      POINTER_BUTTON_CHANGE_TYPE,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(POINTER_INFO) == 96)
+	#assert(offset_of(POINTER_INFO, sourceDevice) == 16)
+	#assert(offset_of(POINTER_INFO, hwndTarget) == 24)
+	#assert(offset_of(POINTER_INFO, ptPixelLocation) == 32)
+	#assert(offset_of(POINTER_INFO, dwTime) == 64)
+	#assert(offset_of(POINTER_INFO, PerformanceCount) == 80)
+	#assert(offset_of(POINTER_INFO, ButtonChangeType) == 88)
+}
+
+// Pen-specific pressure, rotation, and tilt data populated by GetPointerPenInfo (120 bytes).
+POINTER_PEN_INFO :: struct {
+	pointerInfo: POINTER_INFO,
+	penFlags:    PEN_FLAGS,
+	penMask:     PEN_MASK,
+	pressure:    UINT32,
+	rotation:    UINT32,
+	tiltX:       INT32,
+	tiltY:       INT32,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(POINTER_PEN_INFO) == 120)
+}
+
+// Win64 DEVMODEW structure (220 bytes).
+DEVMODEW :: struct {
+	dmDeviceName:    [CCHDEVICENAME]WCHAR,
+	dmSpecVersion:   WORD,
+	dmDriverVersion: WORD,
+	dmSize:          WORD,
+	dmDriverExtra:   WORD,
+	dmFields:        DWORD,
+	using _u: struct #raw_union {
+		using _printer: struct {
+			dmOrientation:   SHORT,
+			dmPaperSize:     SHORT,
+			dmPaperLength:   SHORT,
+			dmPaperWidth:    SHORT,
+			dmScale:         SHORT,
+			dmCopies:        SHORT,
+			dmDefaultSource: SHORT,
+			dmPrintQuality:  SHORT,
+		},
+		using _display: struct {
+			dmPosition:           POINT,
+			dmDisplayOrientation: DWORD,
+			dmDisplayFixedOutput: DWORD,
+		},
+	},
+	dmColor:              SHORT,
+	dmDuplex:             SHORT,
+	dmYResolution:        SHORT,
+	dmTTOption:           SHORT,
+	dmCollate:            SHORT,
+	dmFormName:           [CCHFORMNAME]WCHAR,
+	dmLogPixels:          WORD,
+	dmBitsPerPel:         DWORD,
+	dmPelsWidth:          DWORD,
+	dmPelsHeight:         DWORD,
+	dmDisplayFlags:       DWORD,
+	dmDisplayFrequency:   DWORD,
+	dmICMMethod:          DWORD,
+	dmICMIntent:          DWORD,
+	dmMediaType:          DWORD,
+	dmDitherType:         DWORD,
+	dmReserved1:          DWORD,
+	dmReserved2:          DWORD,
+	dmPanningWidth:       DWORD,
+	dmPanningHeight:      DWORD,
+}
+#assert(size_of(DEVMODEW) == 220)
+#assert(offset_of(DEVMODEW, dmFields) == 72)
+#assert(offset_of(DEVMODEW, dmFormName) == 102)
+#assert(offset_of(DEVMODEW, dmBitsPerPel) == 168)
+#assert(offset_of(DEVMODEW, dmPelsWidth) == 172)
+#assert(offset_of(DEVMODEW, dmDisplayFrequency) == 184)
+
+// GDI logical bitmap dimensions, bit depth, and pixel buffer pointer (32 bytes).
+BITMAP :: struct {
+	bmType:       LONG,
+	bmWidth:      LONG,
+	bmHeight:     LONG,
+	bmWidthBytes: LONG,
+	bmPlanes:     WORD,
+	bmBitsPixel:  WORD,
+	bmBits:       LPVOID,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(BITMAP) == 32)
+}
+
+// Formula-named BITMAPINFOHEADER structure (40 bytes) for 32-bit top-down DIBs.
+Bitmap_Info_Header :: struct {
+	size:             u32,
+	width:            i32,
+	height:           i32,
+	planes:           u16,
+	bit_count:        u16,
+	compression:      u32,
+	image_size:       u32,
+	x_pixels_per_m:   i32,
+	y_pixels_per_m:   i32,
+	colors_used:      u32,
+	colors_important: u32,
+}
+#assert(size_of(Bitmap_Info_Header) == 40)
+
+// Canonical Win32 DIB header describing dimensions, bit depth, and compression (40 bytes).
+BITMAPINFOHEADER :: struct {
+	biSize:          DWORD,
+	biWidth:         LONG,
+	biHeight:        LONG,
+	biPlanes:        WORD,
+	biBitCount:      WORD,
+	biCompression:   DWORD,
+	biSizeImage:     DWORD,
+	biXPelsPerMeter: LONG,
+	biYPelsPerMeter: LONG,
+	biClrUsed:       DWORD,
+	biClrImportant:  DWORD,
+}
+#assert(size_of(BITMAPINFOHEADER) == 40)
+
+// GDI 32-bit BGRA color table entry used in BITMAPINFO (4 bytes).
+RGBQUAD :: struct {
+	rgbBlue:     BYTE,
+	rgbGreen:    BYTE,
+	rgbRed:      BYTE,
+	rgbReserved: BYTE,
+}
+#assert(size_of(RGBQUAD) == 4)
+
+// GDI device-independent bitmap descriptor combining BITMAPINFOHEADER and color table (44 bytes).
+BITMAPINFO :: struct {
+	bmiHeader: BITMAPINFOHEADER,
+	bmiColors: [1]RGBQUAD,
+}
+#assert(size_of(BITMAPINFO) == 44)
+
+// Fixed-point CIE XYZ color space coordinates used in BITMAPV5HEADER (12 bytes).
+CIEXYZ :: struct {
+	ciexyzX: LONG,
+	ciexyzY: LONG,
+	ciexyzZ: LONG,
+}
+#assert(size_of(CIEXYZ) == 12)
+
+// Red, green, and blue CIE XYZ endpoints used in BITMAPV5HEADER (36 bytes).
+CIEXYZTRIPLE :: struct {
+	ciexyzRed:   CIEXYZ,
+	ciexyzGreen: CIEXYZ,
+	ciexyzBlue:  CIEXYZ,
+}
+#assert(size_of(CIEXYZTRIPLE) == 36)
+
+// Extended GDI DIB version 5 header with channel masks, alpha, and ICC profile fields (124 bytes).
+BITMAPV5HEADER :: struct {
+	bV5Size:          DWORD,
+	bV5Width:         LONG,
+	bV5Height:        LONG,
+	bV5Planes:        WORD,
+	bV5BitCount:      WORD,
+	bV5Compression:   DWORD,
+	bV5SizeImage:     DWORD,
+	bV5XPelsPerMeter: LONG,
+	bV5YPelsPerMeter: LONG,
+	bV5ClrUsed:       DWORD,
+	bV5ClrImportant:  DWORD,
+	bV5RedMask:       DWORD,
+	bV5GreenMask:     DWORD,
+	bV5BlueMask:      DWORD,
+	bV5AlphaMask:     DWORD,
+	bV5CSType:        DWORD,
+	bV5Endpoints:     CIEXYZTRIPLE,
+	bV5GammaRed:      DWORD,
+	bV5GammaGreen:    DWORD,
+	bV5GammaBlue:     DWORD,
+	bV5Intent:        DWORD,
+	bV5ProfileData:   DWORD,
+	bV5ProfileSize:   DWORD,
+	bV5Reserved:      DWORD,
+}
+#assert(size_of(BITMAPV5HEADER) == 124)
+
+// GDI alpha blending parameters for AlphaBlend and UpdateLayeredWindow (4 bytes).
+BLENDFUNCTION :: struct {
+	BlendOp:             BYTE,
+	BlendFlags:          BYTE,
+	SourceConstantAlpha: BYTE,
+	AlphaFormat:         BYTE,
+}
+#assert(size_of(BLENDFUNCTION) == 4)
+
+// Desktop Window Manager frame inset margins passed to DwmExtendFrameIntoClientArea (16 bytes).
+MARGINS :: struct {
+	cxLeftWidth:    INT,
+	cxRightWidth:   INT,
+	cyTopHeight:    INT,
+	cyBottomHeight: INT,
+}
+#assert(size_of(MARGINS) == 16)
+
+// The DLLs of the procedures below: the writer of `formula build` imports each procedure from the DLL that its block
+// names, and checks it against the exports of that DLL (src/md/infrastructure/outputs.md, the section of Windows).
+user32 :: #foreign "system:User32.lib"
+gdi32  :: #foreign "system:Gdi32.lib"
+dwmapi :: #foreign "system:Dwmapi.lib"
+shcore :: #foreign "system:Shcore.lib"
+winmm  :: #foreign "system:Winmm.lib"
+
+#foreign user32 {
+	// Registers a window class with user32.dll for subsequent CreateWindowExW calls.
+	RegisterClassExW              :: proc "win64" (window_class: ^WNDCLASSEXW) -> ATOM ---
+	// Creates an overlapped, pop-up, or child window with extended styles (user32.dll).
+	CreateWindowExW               :: proc "win64" (extended_style: DWORD, class_name: LPCWSTR, window_name: LPCWSTR, style: DWORD, x: INT, y: INT, width: INT, height: INT, parent: HWND, menu: HMENU, instance: HINSTANCE, parameter: LPVOID) -> HWND ---
+	// Destroys a window and sends WM_DESTROY and WM_NCDESTROY messages (user32.dll).
+	DestroyWindow                 :: proc "win64" (window: HWND) -> BOOL ---
+	// Sets a window's visibility and minimized, maximized, or restored state (user32.dll).
+	ShowWindow                    :: proc "win64" (window: HWND, show_command: INT) -> BOOL ---
+	// Forces an immediate WM_PAINT message if the window's update region is nonempty (user32.dll).
+	UpdateWindow                  :: proc "win64" (window: HWND) -> BOOL ---
+	// Reports whether a window handle identifies an existing window (user32.dll).
+	IsWindow                      :: proc "win64" (window: HWND) -> BOOL ---
+	// Reports whether a window and its ancestors have the visible style bit set (user32.dll).
+	IsWindowVisible               :: proc "win64" (window: HWND) -> BOOL ---
+	// Reports whether a window is currently minimized (user32.dll).
+	IsIconic                      :: proc "win64" (window: HWND) -> BOOL ---
+	// Reports whether a window is currently maximized (user32.dll).
+	IsZoomed                      :: proc "win64" (window: HWND) -> BOOL ---
+	// Blocks until a message is available in the thread queue and removes it (user32.dll).
+	GetMessageW                   :: proc "win64" (message: ^MSG, window: HWND, filter_minimum: UINT, filter_maximum: UINT) -> INT ---
+	// Checks the thread message queue without blocking and optionally removes a message (user32.dll).
+	PeekMessageW                  :: proc "win64" (message: ^MSG, window: HWND, filter_minimum: UINT, filter_maximum: UINT, remove_flags: UINT) -> BOOL ---
+	// Translates virtual-key messages into UTF-16 WM_CHAR character messages (user32.dll).
+	TranslateMessage              :: proc "win64" (message: ^MSG) -> BOOL ---
+	// Dispatches a retrieved message to its target window procedure (user32.dll).
+	DispatchMessageW              :: proc "win64" (message: ^MSG) -> LRESULT ---
+	// Runs default Win32 message processing for unhandled window messages (user32.dll).
+	DefWindowProcW                :: proc "win64" (window: HWND, message: UINT, word_parameter: WPARAM, long_parameter: LPARAM) -> LRESULT ---
+	// Sends a message synchronously to a window procedure and waits for its return value (user32.dll).
+	SendMessageW                  :: proc "win64" (window: HWND, message: UINT, word_parameter: WPARAM, long_parameter: LPARAM) -> LRESULT ---
+	// Posts a message asynchronously to the message queue of a window's thread (user32.dll).
+	PostMessageW                  :: proc "win64" (window: HWND, message: UINT, word_parameter: WPARAM, long_parameter: LPARAM) -> BOOL ---
+	// Posts a WM_QUIT message with an exit code to terminate the calling thread's message loop (user32.dll).
+	PostQuitMessage               :: proc "win64" (exit_code: INT) ---
+	// Yields execution until a new message arrives in the calling thread's queue (user32.dll).
+	WaitMessage                   :: proc "win64" () -> BOOL ---
+	// Waits until kernel handles are signaled, matching messages arrive, or timeout elapses (user32.dll).
+	MsgWaitForMultipleObjects     :: proc "win64" (count: DWORD, handles: [^]HANDLE, wait_all: BOOL, milliseconds: DWORD, wake_mask: DWORD) -> DWORD ---
+	// Retrieves the types of messages currently present in the calling thread's queue (user32.dll).
+	GetQueueStatus                :: proc "win64" (flags: UINT) -> DWORD ---
+	// Retrieves extra driver or input-origin metadata for the current thread message (user32.dll).
+	GetMessageExtraInfo           :: proc "win64" () -> LPARAM ---
+	// Defines a system-wide unique window message identifier from a UTF-16 name (user32.dll).
+	RegisterWindowMessageW        :: proc "win64" (name: LPCWSTR) -> UINT ---
+	// Creates or replaces a window or thread timer that fires after elapse milliseconds (user32.dll).
+	SetTimer                      :: proc "win64" (window: HWND, id_event: UINT_PTR, elapse: UINT, timer_func: TIMERPROC) -> UINT_PTR ---
+	// Destroys a timer previously created with SetTimer (user32.dll).
+	KillTimer                     :: proc "win64" (window: HWND, id_event: UINT_PTR) -> BOOL ---
+	// Prepares a window for painting and populates PAINTSTRUCT with its clipping DC (user32.dll).
+	BeginPaint                    :: proc "win64" (window: HWND, paint: ^PAINTSTRUCT) -> HDC ---
+	// Completes painting started by BeginPaint and validates the update region (user32.dll).
+	EndPaint                      :: proc "win64" (window: HWND, paint: ^PAINTSTRUCT) -> BOOL ---
+	// Marks a client rectangle or the entire client area as needing repainting (user32.dll).
+	InvalidateRect                :: proc "win64" (window: HWND, rect: ^RECT, erase: BOOL) -> BOOL ---
+	// Retrieves a display device context handle for a window client area or the screen (user32.dll).
+	GetDC                         :: proc "win64" (window: HWND) -> HDC ---
+	// Releases a device context previously acquired with GetDC (user32.dll).
+	ReleaseDC                     :: proc "win64" (window: HWND, device_context: HDC) -> INT ---
+	// Retrieves a handle to the desktop window covering the primary screen (user32.dll).
+	GetDesktopWindow              :: proc "win64" () -> HWND ---
+	// Retrieves a handle to the currently active foreground window (user32.dll).
+	GetForegroundWindow           :: proc "win64" () -> HWND ---
+	// Activates and brings the specified window to the foreground (user32.dll).
+	SetForegroundWindow           :: proc "win64" (window: HWND) -> BOOL ---
+	// Brings a window to the top of the z-order without forcing activation (user32.dll).
+	BringWindowToTop              :: proc "win64" (window: HWND) -> BOOL ---
+	// Retrieves the handle of the window that currently has keyboard focus (user32.dll).
+	GetFocus                      :: proc "win64" () -> HWND ---
+	// Assigns keyboard focus to the specified window and returns the previous focus window (user32.dll).
+	SetFocus                      :: proc "win64" (window: HWND) -> HWND ---
+	// Retrieves the handle of the window that currently holds mouse capture (user32.dll).
+	GetCapture                    :: proc "win64" () -> HWND ---
+	// Captures mouse input to the specified window for the current thread (user32.dll).
+	SetCapture                    :: proc "win64" (window: HWND) -> HWND ---
+	// Releases mouse capture from a window in the current thread (user32.dll).
+	ReleaseCapture                :: proc "win64" () -> BOOL ---
+	// Retrieves the bounding rectangle of a window in screen coordinates (user32.dll).
+	GetWindowRect                 :: proc "win64" (window: HWND, rect: ^RECT) -> BOOL ---
+	// Retrieves the client area dimensions of a window with left and top set to zero (user32.dll).
+	GetClientRect                 :: proc "win64" (window: HWND, rect: ^RECT) -> BOOL ---
+	// Converts client-area coordinates of a point to screen coordinates (user32.dll).
+	ClientToScreen                :: proc "win64" (window: HWND, point: ^POINT) -> BOOL ---
+	// Converts screen coordinates of a point to window client-area coordinates (user32.dll).
+	ScreenToClient                :: proc "win64" (window: HWND, point: ^POINT) -> BOOL ---
+	// Retrieves the handle to the window containing the specified screen point (user32.dll).
+	WindowFromPoint               :: proc "win64" (point: POINT) -> HWND ---
+	// Changes the size, position, visibility, and z-order of a window (user32.dll).
+	SetWindowPos                  :: proc "win64" (window: HWND, insert_after: HWND, x: INT, y: INT, cx: INT, cy: INT, flags: UINT) -> BOOL ---
+	// Retrieves the show state and restored, minimized, and maximized positions of a window (user32.dll).
+	GetWindowPlacement            :: proc "win64" (window: HWND, placement: ^WINDOWPLACEMENT) -> BOOL ---
+	// Sets the show state and restored, minimized, and maximized positions of a window (user32.dll).
+	SetWindowPlacement            :: proc "win64" (window: HWND, placement: ^WINDOWPLACEMENT) -> BOOL ---
+	// Retrieves a 32-bit attribute such as style or extended style from a window (user32.dll).
+	GetWindowLongW                :: proc "win64" (window: HWND, index: INT) -> LONG ---
+	// Modifies a 32-bit attribute such as style or extended style on a window (user32.dll).
+	SetWindowLongW                :: proc "win64" (window: HWND, index: INT, new_long: LONG) -> LONG ---
+	// Retrieves a pointer-sized attribute such as GWLP_USERDATA from a window (user32.dll).
+	GetWindowLongPtrW             :: proc "win64" (window: HWND, index: INT) -> LONG_PTR ---
+	// Modifies a pointer-sized attribute such as GWLP_USERDATA on a window (user32.dll).
+	SetWindowLongPtrW             :: proc "win64" (window: HWND, index: INT, new_long: LONG_PTR) -> LONG_PTR ---
+	// Sets the UTF-16 title bar text of a window (user32.dll).
+	SetWindowTextW                :: proc "win64" (window: HWND, text: LPCWSTR) -> BOOL ---
+	// Retrieves the registered UTF-16 class name of a window (user32.dll).
+	GetClassNameW                 :: proc "win64" (window: HWND, class_name: LPWSTR, max_count: INT) -> INT ---
+	// Retrieves a handle to a window with a specified z-order or ownership relationship (user32.dll).
+	GetWindow                     :: proc "win64" (window: HWND, cmd: UINT) -> HWND ---
+	// Retrieves the thread identifier and optional process identifier that created a window (user32.dll).
+	GetWindowThreadProcessId      :: proc "win64" (window: HWND, process_id: ^DWORD) -> DWORD ---
+	// Finds a top-level window matching an optional class name and window title (user32.dll).
+	FindWindowW                   :: proc "win64" (class_name: LPCWSTR, window_name: LPCWSTR) -> HWND ---
+	// Finds a child or top-level window matching optional parent, sibling, class, and title (user32.dll).
+	FindWindowExW                 :: proc "win64" (parent: HWND, child_after: HWND, class_name: LPCWSTR, window_name: LPCWSTR) -> HWND ---
+	// Enumerates all top-level windows on the screen by invoking a callback (user32.dll).
+	EnumWindows                   :: proc "win64" (enum_func: WNDENUMPROC, lparam: LPARAM) -> BOOL ---
+	// Enumerates display monitors intersecting a clipping rectangle via a callback (user32.dll).
+	EnumDisplayMonitors           :: proc "win64" (hdc: HDC, clip: ^RECT, enum_func: MONITORENUMPROC, data: LPARAM) -> BOOL ---
+	// Retrieves display resolution, bit depth, and refresh rate settings for a monitor (user32.dll).
+	EnumDisplaySettingsW          :: proc "win64" (device_name: LPCWSTR, mode_num: DWORD, dev_mode: ^DEVMODEW) -> BOOL ---
+	// Retrieves the handle to the display monitor containing a screen point (user32.dll).
+	MonitorFromPoint              :: proc "win64" (pt: POINT, flags: Monitor_From_Flags) -> HMONITOR ---
+	// Retrieves the handle to the display monitor with the largest intersection with a rectangle (user32.dll).
+	MonitorFromRect               :: proc "win64" (rect: ^RECT, flags: Monitor_From_Flags) -> HMONITOR ---
+	// Retrieves the handle to the display monitor containing the largest portion of a window (user32.dll).
+	MonitorFromWindow             :: proc "win64" (window: HWND, flags: Monitor_From_Flags) -> HMONITOR ---
+	// Retrieves monitor bounds, work area, and flags into a MONITORINFO structure (user32.dll).
+	GetMonitorInfoW               :: proc "win64" (monitor: HMONITOR, info: ^MONITORINFO) -> BOOL ---
+	// Returns the dots-per-inch scaling value currently active for a window (user32.dll).
+	GetDpiForWindow               :: proc "win64" (window: HWND) -> UINT ---
+	// Retrieves a system display dimension or configuration metric value (user32.dll).
+	GetSystemMetrics              :: proc "win64" (index: INT) -> INT ---
+	// Retrieves a system display metric scaled for an explicit DPI value (user32.dll).
+	GetSystemMetricsForDpi        :: proc "win64" (index: INT, dpi: UINT) -> INT ---
+	// Computes the required outer window rectangle for a desired client size at a given DPI (user32.dll).
+	AdjustWindowRectExForDpi      :: proc "win64" (rect: ^RECT, style: DWORD, menu: BOOL, ex_style: DWORD, dpi: UINT) -> BOOL ---
+	// Sets the default DPI awareness context for the entire process (user32.dll).
+	SetProcessDpiAwarenessContext :: proc "win64" (value: DPI_AWARENESS_CONTEXT) -> BOOL ---
+	// Sets the DPI awareness context for the current thread and returns the previous context (user32.dll).
+	SetThreadDpiAwarenessContext  :: proc "win64" (value: DPI_AWARENESS_CONTEXT) -> DPI_AWARENESS_CONTEXT ---
+	// Queries or sets system-wide user interface and input parameters (user32.dll).
+	SystemParametersInfoW         :: proc "win64" (action: UINT, param: UINT, vparam: PVOID, win_ini: UINT) -> BOOL ---
+	// Displays a modal dialog box with text, caption, buttons, and an optional icon (user32.dll).
+	MessageBoxW                   :: proc "win64" (window: HWND, text: LPCWSTR, caption: LPCWSTR, type: UINT) -> INT ---
+	// Retrieves the current mouse cursor position in screen coordinates (user32.dll).
+	GetCursorPos                  :: proc "win64" (point: ^POINT) -> BOOL ---
+	// Retrieves global cursor visibility, active handle, and screen position (user32.dll).
+	GetCursorInfo                 :: proc "win64" (info: ^CURSORINFO) -> BOOL ---
+	// Sets the active mouse cursor shape and returns the previous cursor handle (user32.dll).
+	SetCursor                     :: proc "win64" (cursor: HCURSOR) -> HCURSOR ---
+	// Loads a standard or ANSI-named cursor resource from a module or system defaults (user32.dll).
+	LoadCursorA                   :: proc "win64" (instance: HINSTANCE, cursor_name: LPCSTR) -> HCURSOR ---
+	// Loads a standard or UTF-16-named cursor resource from a module or system defaults (user32.dll).
+	LoadCursorW                   :: proc "win64" (instance: HINSTANCE, cursor_name: LPCWSTR) -> HCURSOR ---
+	// Destroys a non-shared cursor created by the application and frees its resources (user32.dll).
+	DestroyCursor                 :: proc "win64" (cursor: HCURSOR) -> BOOL ---
+	// Loads an icon resource from an executable module or system defaults (user32.dll).
+	LoadIconW                     :: proc "win64" (instance: HINSTANCE, icon_name: LPCWSTR) -> HICON ---
+	// Loads a bitmap, icon, or cursor from a module resource or disk file (user32.dll).
+	LoadImageW                    :: proc "win64" (instance: HINSTANCE, name: LPCWSTR, type: UINT, cx: INT, cy: INT, load: UINT) -> HANDLE ---
+	// Creates an icon or cursor handle from an ICONINFO hotspot and bitmap mask pair (user32.dll).
+	CreateIconIndirect            :: proc "win64" (icon_info: ^ICONINFO) -> HICON ---
+	// Creates an icon or cursor handle from raw icon resource bytes in memory (user32.dll).
+	CreateIconFromResourceEx      :: proc "win64" (presbits: ^BYTE, res_size: DWORD, is_icon: BOOL, version: DWORD, cx_desired: INT, cy_desired: INT, flags: UINT) -> HICON ---
+	// Destroys an icon created by the application and frees its resources (user32.dll).
+	DestroyIcon                   :: proc "win64" (icon: HICON) -> BOOL ---
+	// Retrieves the pressed and toggled state of a virtual key at the last queued message (user32.dll).
+	GetKeyState                   :: proc "win64" (virt_key: INT) -> SHORT ---
+	// Synthesizes mouse, keyboard, or hardware input events into the input stream (user32.dll).
+	SendInput                     :: proc "win64" (inputs: UINT, input: ^INPUT, size: INT) -> UINT ---
+	// Requests WM_MOUSELEAVE or WM_MOUSEHOVER notifications for a window (user32.dll).
+	TrackMouseEvent               :: proc "win64" (event_track: ^TRACKMOUSEEVENT) -> BOOL ---
+	// Retrieves pen pressure, tilt, rotation, and pointer telemetry for a WM_POINTER id (user32.dll).
+	GetPointerPenInfo             :: proc "win64" (pointer_id: UINT32, pen_info: ^POINTER_PEN_INFO) -> BOOL ---
+	// Registers a system-wide hot key combination delivering WM_HOTKEY to a window (user32.dll).
+	RegisterHotKey                :: proc "win64" (window: HWND, id: INT, modifiers: UINT, vk: UINT) -> BOOL ---
+	// Unregisters a hot key previously registered with RegisterHotKey (user32.dll).
+	UnregisterHotKey              :: proc "win64" (window: HWND, id: INT) -> BOOL ---
+	// Installs an event hook callback for window focus, move, or accessibility events (user32.dll).
+	SetWinEventHook               :: proc "win64" (event_min: DWORD, event_max: DWORD, dll: HMODULE, callback: WINEVENTPROC, id_process: DWORD, id_thread: DWORD, flags: DWORD) -> HWINEVENTHOOK ---
+	// Removes an event hook installed with SetWinEventHook (user32.dll).
+	UnhookWinEvent                :: proc "win64" (hook: HWINEVENTHOOK) -> BOOL ---
+	// Creates an empty drop-down or shortcut popup menu (user32.dll).
+	CreatePopupMenu               :: proc "win64" () -> HMENU ---
+	// Destroys a menu handle and frees all memory associated with it (user32.dll).
+	DestroyMenu                   :: proc "win64" (menu: HMENU) -> BOOL ---
+	// Appends a text item, submenu, or separator to the end of a menu (user32.dll).
+	AppendMenuW                   :: proc "win64" (menu: HMENU, flags: UINT, id_new_item: UINT_PTR, new_item: LPCWSTR) -> BOOL ---
+	// Enables, disables, or grays a menu item (user32.dll).
+	EnableMenuItem                :: proc "win64" (menu: HMENU, id_enable_item: UINT, enable: UINT) -> BOOL ---
+	// Retrieves a handle to the window's system menu for inspection or modification (user32.dll).
+	GetSystemMenu                 :: proc "win64" (window: HWND, revert: BOOL) -> HMENU ---
+	// Retrieves properties and state of a menu item into a MENUITEMINFOW structure (user32.dll).
+	GetMenuItemInfoW              :: proc "win64" (menu: HMENU, item: UINT, by_position: BOOL, info: ^MENUITEMINFOW) -> BOOL ---
+	// Sets the bold default menu item for a menu (user32.dll).
+	SetMenuDefaultItem            :: proc "win64" (menu: HMENU, item: UINT, by_position: UINT) -> BOOL ---
+	// Displays a popup shortcut menu at screen coordinates and tracks user selection (user32.dll).
+	TrackPopupMenu                :: proc "win64" (menu: HMENU, flags: UINT, x: INT, y: INT, reserved: INT, window: HWND, rect: ^RECT) -> INT ---
+	// Opens the system clipboard for reading or writing and locks out other processes (user32.dll).
+	OpenClipboard                 :: proc "win64" (owner_window: HWND) -> BOOL ---
+	// Empties the clipboard and assigns clipboard ownership to the opening window (user32.dll).
+	EmptyClipboard                :: proc "win64" () -> BOOL ---
+	// Places a global memory or bitmap handle onto the clipboard in a specified format (user32.dll).
+	SetClipboardData              :: proc "win64" (format: UINT, memory_handle: HANDLE) -> HANDLE ---
+	// Retrieves a clipboard data handle for the specified format while the clipboard is open (user32.dll).
+	GetClipboardData              :: proc "win64" (format: UINT) -> HANDLE ---
+	// Closes the system clipboard opened with OpenClipboard (user32.dll).
+	CloseClipboard                :: proc "win64" () -> BOOL ---
+	// Reports whether the clipboard currently contains data in the specified format (user32.dll).
+	IsClipboardFormatAvailable    :: proc "win64" (format: UINT) -> BOOL ---
+	// Enumerates available clipboard data formats starting after the given format id (user32.dll).
+	EnumClipboardFormats          :: proc "win64" (format: UINT) -> UINT ---
+	// Retrieves the registered UTF-16 name of a custom clipboard format identifier (user32.dll).
+	GetClipboardFormatNameW       :: proc "win64" (format: UINT, name: LPWSTR, max_count: INT) -> INT ---
+	// Registers a named custom clipboard format and returns its numeric identifier (user32.dll).
+	RegisterClipboardFormatW      :: proc "win64" (name: LPCWSTR) -> UINT ---
+	// Returns a monotonically increasing sequence number incremented on each clipboard change (user32.dll).
+	GetClipboardSequenceNumber    :: proc "win64" () -> DWORD ---
+	// Registers a window to receive WM_CLIPBOARDUPDATE messages when clipboard contents change (user32.dll).
+	AddClipboardFormatListener    :: proc "win64" (window: HWND) -> BOOL ---
+	// Unregisters a window from receiving WM_CLIPBOARDUPDATE notifications (user32.dll).
+	RemoveClipboardFormatListener :: proc "win64" (window: HWND) -> BOOL ---
+}
+
+#foreign gdi32 {
+	// Creates a memory device context compatible with the specified display DC (gdi32.dll).
+	CreateCompatibleDC :: proc "win64" (hdc: HDC) -> HDC ---
+	// Deletes a memory device context created with CreateCompatibleDC (gdi32.dll).
+	DeleteDC           :: proc "win64" (hdc: HDC) -> BOOL ---
+	// Selects a bitmap, brush, font, pen, or region into a device context (gdi32.dll).
+	SelectObject       :: proc "win64" (hdc: HDC, h: HGDIOBJ) -> HGDIOBJ ---
+	// Deletes a logical GDI pen, brush, font, bitmap, region, or palette (gdi32.dll).
+	DeleteObject       :: proc "win64" (ho: HGDIOBJ) -> BOOL ---
+	// Retrieves metadata such as BITMAP dimensions for a GDI graphics object (gdi32.dll).
+	GetObjectW         :: proc "win64" (h: HANDLE, c: INT, pv: LPVOID) -> INT ---
+	// Retrieves device-specific capability metrics such as DPI or resolution for a DC (gdi32.dll).
+	GetDeviceCaps      :: proc "win64" (hdc: HDC, index: INT) -> INT ---
+	// Creates a GDI bitmap with specified width, height, plane count, bit depth, and pixels (gdi32.dll).
+	CreateBitmap       :: proc "win64" (width: INT, height: INT, planes: UINT, bit_count: UINT, bits: LPCVOID) -> HBITMAP ---
+	// Creates a device-independent bitmap with direct CPU pointer access to its pixel buffer (gdi32.dll).
+	CreateDIBSection   :: proc "win64" (hdc: HDC, bmi: ^BITMAPINFO, usage: UINT, bits: ^PVOID, section: HANDLE, offset: DWORD) -> HBITMAP ---
+	// Copies scanlines from a GDI bitmap into a caller-supplied DIB pixel buffer (gdi32.dll).
+	GetDIBits          :: proc "win64" (hdc: HDC, hbm: HBITMAP, start: UINT, lines: UINT, bits: LPVOID, bmi: ^BITMAPINFO, usage: UINT) -> INT ---
+	// Performs a bit-block transfer of pixel colors from a source DC to a destination DC (gdi32.dll).
+	BitBlt             :: proc "win64" (hdc: HDC, x: INT, y: INT, cx: INT, cy: INT, hdc_src: HDC, x1: INT, y1: INT, rop: DWORD) -> BOOL ---
+	// Copies and optionally scales a DIB pixel rectangle directly onto a destination DC (gdi32.dll).
+	StretchDIBits      :: proc "win64" (device_context: HDC, dest_x: INT, dest_y: INT, dest_width: INT, dest_height: INT, src_x: INT, src_y: INT, src_width: INT, src_height: INT, bits: LPCVOID, bitmap_info: ^BITMAPINFO, usage: UINT, raster_operation: DWORD) -> INT ---
+}
+
+#foreign dwmapi {
+	// Blocks until the Desktop Window Manager completes its next composition frame (dwmapi.dll).
+	DwmFlush                     :: proc "win64" () -> HRESULT ---
+	// Extends the DWM glass or drop-shadow window frame into the client area (dwmapi.dll).
+	DwmExtendFrameIntoClientArea :: proc "win64" (window: HWND, marquee_inset: ^MARGINS) -> HRESULT ---
+	// Queries a Desktop Window Manager attribute such as extended frame bounds (dwmapi.dll).
+	DwmGetWindowAttribute        :: proc "win64" (window: HWND, attribute: DWORD, value: PVOID, size: DWORD) -> HRESULT ---
+	// Sets a Desktop Window Manager attribute such as dark mode or rounded corners (dwmapi.dll).
+	DwmSetWindowAttribute        :: proc "win64" (window: HWND, attribute: DWORD, value: LPCVOID, size: DWORD) -> HRESULT ---
+}
+
+#foreign shcore {
+	// Queries horizontal and vertical DPI scaling values for a display monitor (shcore.dll).
+	GetDpiForMonitor :: proc "win64" (monitor: HMONITOR, dpi_type: MONITOR_DPI_TYPE, dpi_x: ^UINT, dpi_y: ^UINT) -> HRESULT ---
+}
+
+#foreign winmm {
+	// Requests a minimum Windows multimedia timer resolution in milliseconds (winmm.dll).
+	timeBeginPeriod :: proc "win64" (period: UINT) -> UINT ---
+	// Releases a multimedia timer resolution request previously made with timeBeginPeriod (winmm.dll).
+	timeEndPeriod   :: proc "win64" (period: UINT) -> UINT ---
+}
+
+// Presents a top-down 0x00RRGGBB pixel buffer onto `device_context`.
+framebuffer_present :: proc(device_context: Handle, pixels: []u32, width: int, height: int) -> bool {
+	if device_context == nil || width <= 0 || height <= 0 || len(pixels) < width * height do return false
+	info := BITMAPINFO{
+		bmiHeader = BITMAPINFOHEADER{
+			biSize        = u32(size_of(BITMAPINFOHEADER)),
+			biWidth       = i32(width),
+			biHeight      = -i32(height), // negative height selects top-down scanline order
+			biPlanes      = 1,
+			biBitCount    = 32,
+			biCompression = BI_RGB,
+		},
+	}
+	lines := StretchDIBits(
+		HDC(device_context),
+		0, 0, i32(width), i32(height),
+		0, 0, i32(width), i32(height),
+		raw_data(pixels),
+		&info,
+		DIB_RGB_COLORS,
+		SRCCOPY,
+	)
+	return lines > 0
+}
+
+// Opens the Win32 clipboard for examination and prevents other applications from
+// modifying its contents until `clipboard_close` is called.
+clipboard_open :: proc(owner_window: Handle = nil) -> bool {
+	return bool(OpenClipboard(HWND(owner_window)))
+}
+
+// Empties the clipboard and assigns clipboard ownership to the window that
+// currently has the clipboard open.
+clipboard_empty :: proc() -> bool {
+	return bool(EmptyClipboard())
+}
+
+// Places `memory_handle` (allocated with `GMEM_MOVEABLE`) onto the clipboard in
+// the specified `format` (such as `CF_UNICODETEXT` or `CF_TEXT`).
+clipboard_set_data :: proc(format: u32, memory_handle: Handle) -> (handle: Handle, ok: bool) {
+	result := SetClipboardData(format, memory_handle)
+	return result, result != nil
+}
+
+// Retrieves a handle to clipboard data in the specified `format` (such as
+// `CF_UNICODETEXT` or `CF_TEXT`) while the clipboard is open.
+clipboard_get_data :: proc(format: u32) -> (handle: Handle, ok: bool) {
+	result := GetClipboardData(format)
+	return result, result != nil
+}
+
+// Closes the Win32 clipboard opened with `clipboard_open`.
+clipboard_close :: proc() -> bool {
+	return bool(CloseClipboard())
+}

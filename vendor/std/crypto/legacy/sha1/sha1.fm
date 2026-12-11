@@ -1,0 +1,200 @@
+#module sha1
+
+byte_codec :: #import "std:bytes"
+#import "std:collections"
+
+// Legacy RFC 3174 SHA-1 cryptographic digest quarantined under
+// `std:crypto/legacy/sha1` for protocol interoperability (such as RFC 6455
+// WebSocket handshakes and Git object hashes). Do not use for new security
+// designs; use `std:crypto/sha256` or `std:hash/blake3` instead.
+// Zero OS imports and zero heap allocation; state is scrubbed with `#secure`.
+
+// Output digest size in bytes for SHA-1.
+DIGEST_SIZE :: 20
+
+// Internal compression block size in bytes for SHA-1.
+BLOCK_SIZE :: 64
+
+// 160-bit (20-byte) SHA-1 digest.
+Digest :: [20]u8
+
+@(private)
+INITIAL_HASH :: [5]u32{
+	0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0,
+}
+
+// Streaming SHA-1 hasher state.
+State :: struct {
+	hash:          [5]u32,
+	total_bytes:   u64,
+	buffer: collections.Small_String(BLOCK_SIZE),
+}
+
+// Alias for streaming `State` used by pointer-initialized SHA-1 callers.
+Context :: State
+
+@(private)
+rotate_left_32 :: proc "contextless" (value: u32, shift: u32) -> u32 {
+	return (value << shift) | (value >> (32 - shift))
+}
+
+@(private)
+compress :: proc "contextless" (state: ^State, block: []u8) {
+	schedule: [80]u32
+	defer {
+		#secure schedule = {}
+	}
+	for index in 0 ..< 16 {
+		schedule[index] = byte_codec.unchecked_get_u32_be(block[index * 4:])
+	}
+	for index in 16 ..< 80 {
+		word := schedule[index - 3] ~ schedule[index - 8] ~ schedule[index - 14] ~ schedule[index - 16]
+		schedule[index] = rotate_left_32(word, 1)
+	}
+
+	a := state.hash[0]
+	b := state.hash[1]
+	c := state.hash[2]
+	d := state.hash[3]
+	e := state.hash[4]
+
+	for index in 0 ..< 80 {
+		f: u32
+		constant: u32
+		if index < 20 {
+			f = (b & c) | ((~b) & d)
+			constant = 0x5A827999
+		} else if index < 40 {
+			f = b ~ c ~ d
+			constant = 0x6ED9EBA1
+		} else if index < 60 {
+			f = (b & c) | (b & d) | (c & d)
+			constant = 0x8F1BBCDC
+		} else {
+			f = b ~ c ~ d
+			constant = 0xCA62C1D6
+		}
+		temp := rotate_left_32(a, 5) + f + e + constant + schedule[index]
+		e = d
+		d = c
+		c = rotate_left_32(b, 30)
+		b = a
+		a = temp
+	}
+
+	state.hash[0] += a
+	state.hash[1] += b
+	state.hash[2] += c
+	state.hash[3] += d
+	state.hash[4] += e
+}
+
+// Initializes and returns a streaming `State` with RFC 3174 initial hash values.
+init_value :: proc "contextless" () -> State {
+	return State{hash = INITIAL_HASH}
+}
+
+// Initializes a caller-owned `Context` in place with RFC 3174 initial hash values.
+init_context :: proc "contextless" (context_state: ^Context) {
+	if context_state == nil do return
+	context_state^ = State{hash = INITIAL_HASH}
+}
+
+// Initializes a SHA-1 streaming state either by value or through a `^Context` pointer.
+init :: proc{init_value, init_context}
+
+// Feeds data into a streaming `State`.
+update :: proc "contextless" (state: ^State, data: []u8) {
+	if state == nil || len(data) == 0 do return
+	state.total_bytes += u64(len(data))
+	cursor := 0
+
+	if state.buffer.length > 0 {
+		needed := BLOCK_SIZE - state.buffer.length
+		take := len(data)
+		if needed < take do take = needed
+		for index in 0 ..< take {
+			state.buffer.data[state.buffer.length + index] = data[index]
+		}
+		state.buffer.length += take
+		cursor += take
+		if state.buffer.length == BLOCK_SIZE {
+			compress(state, state.buffer.data[:])
+			state.buffer.length = 0
+		}
+	}
+
+	for cursor + BLOCK_SIZE <= len(data) {
+		compress(state, data[cursor : cursor + BLOCK_SIZE])
+		cursor += BLOCK_SIZE
+	}
+
+	remaining := len(data) - cursor
+	if remaining > 0 {
+		for index in 0 ..< remaining {
+			state.buffer.data[index] = data[cursor + index]
+		}
+		state.buffer.length = remaining
+	}
+}
+
+// Finalizes a streaming `State`, returns its 20-byte digest, and wipes state with `#secure`.
+final_digest :: proc "contextless" (state: ^State) -> Digest {
+	if state == nil do return Digest{}
+	defer {
+		#secure state^ = {}
+	}
+
+	total_bits := state.total_bytes << 3
+	padding_index := state.buffer.length
+	state.buffer.data[padding_index] = 0x80
+	padding_index += 1
+
+	if padding_index > 56 {
+		for index in padding_index ..< BLOCK_SIZE {
+			state.buffer.data[index] = 0
+		}
+		compress(state, state.buffer.data[:])
+		padding_index = 0
+	}
+
+	for index in padding_index ..< 56 {
+		state.buffer.data[index] = 0
+	}
+	byte_codec.unchecked_put_u64_be(state.buffer.data[56:], total_bits)
+	compress(state, state.buffer.data[:])
+
+	digest: Digest
+	for index in 0 ..< 5 {
+		byte_codec.unchecked_put_u32_be(digest[index * 4:], state.hash[index])
+	}
+	return digest
+}
+
+// Finalizes a streaming `Context` into out (first 20 bytes) and wipes state with `#secure`.
+final_slice :: proc "contextless" (context_state: ^Context, out: []u8) {
+	digest := final_digest(context_state)
+	limit := DIGEST_SIZE
+	if len(out) < limit do limit = len(out)
+	for index in 0 ..< limit {
+		out[index] = digest[index]
+	}
+}
+
+// Finalizes a streaming SHA-1 state, returning a `Digest` or writing into a byte slice.
+final :: proc{final_digest, final_slice}
+
+// Computes the 20-byte SHA-1 digest of data and wipes all intermediate state.
+hash_bytes :: proc "contextless" (data: []u8) -> Digest {
+	state := init_value()
+	update(&state, data)
+	return final_digest(&state)
+}
+
+// Computes the 20-byte SHA-1 digest of text and wipes all intermediate state.
+hash_string :: proc "contextless" (text: string) -> Digest {
+	return hash_bytes(transmute([]u8)text)
+}
+
+// Computes the 20-byte SHA-1 digest of a `[]u8` or `string` and wipes all intermediate state.
+hash :: proc{hash_bytes, hash_string}

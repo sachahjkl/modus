@@ -1,0 +1,15 @@
+#+build !linux !windows
+#module failure
+
+#import "base:target"
+#import "std:sys/modus"
+
+// Writes `text` directly to the Modus kernel log on Modus targets; no-op on bare freestanding.
+@(private)
+write_standard_error :: proc "contextless" (text: []u8) #no_bounds_check {
+	#if target.OS == .Modus {
+		_ = modus.log_write(text, .Error)
+	} else {
+		_ = text
+	}
+}

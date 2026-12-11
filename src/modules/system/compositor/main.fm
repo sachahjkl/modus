@@ -1335,7 +1335,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 							if slot := layer_find_by_client(index); slot >= 0 {
 								s := &layer_surfaces[slot]
 								if s.entry.mapped && s.rect.width > 0 && s.rect.height > 0 {
-									if damage_add(int(s.rect.x), int(s.rect.y), int(s.rect.width), int(s.rect.height)) {
+									area := screen_rectangle_of(int(s.rect.x), int(s.rect.y), int(s.rect.width), int(s.rect.height))
+									if damage_rectangle_add(area.left, area.top, area.right - area.left, area.bottom - area.top) {
 										client.present_waits = true
 									}
 								}

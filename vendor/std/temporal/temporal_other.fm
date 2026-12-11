@@ -1,0 +1,29 @@
+#+build !linux !windows
+#module temporal
+
+#import "base:target"
+#import "std:sys/modus"
+
+// Returns monotonic nanoseconds from the Modus read-only time page (zero syscalls),
+// or 0 on bare freestanding targets.
+instant_now :: proc() -> Instant {
+	#if target.OS == .Modus {
+		ns := modus.monotonic_nanoseconds()
+		if ns > 0 do return Instant(ns)
+		return Instant(0)
+	} else {
+		return Instant(0)
+	}
+}
+
+// Returns monotonic nanoseconds from the Modus read-only time page and cycle
+// counter (zero syscalls), or 0 on bare freestanding targets.
+monotonic_now :: proc() -> Monotonic_Instant {
+	#if target.OS == .Modus {
+		ns := modus.monotonic_nanoseconds()
+		if ns > 0 do return Monotonic_Instant(ns)
+		return Monotonic_Instant(0)
+	} else {
+		return Monotonic_Instant(0)
+	}
+}

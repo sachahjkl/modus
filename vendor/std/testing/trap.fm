@@ -1,0 +1,197 @@
+#module testing
+
+// `expect_trap`: the body of the expectation runs in a child process, the test executable started again, because a trap
+// ends its process. The child runs the same test up to the same call of `expect_trap`, installs the handler of the
+// context, which reports the message and the place on the standard output and ends the child, then runs the body. The
+// parent reads the report and compares it with the expectation, so a trap works on each system where `std:os` starts
+// a process, and a body that traps with no call of the handler fails.
+
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+
+// The exit codes of a child process: it reported a trap, its body returned, or it never reached its call.
+TRAP_EXIT_TRAPPED :: 0
+TRAP_EXIT_NO_TRAP :: 2
+TRAP_EXIT_NO_TEST :: 3
+
+// The marker that starts the report of a child on its standard output. The last marker counts: the body may write
+// text before it.
+@(private)
+TRAP_REPORT_MARKER :: "\nformula-trap"
+
+// What a child process of `expect_trap` reported.
+Trap_Outcome :: enum u8 {
+	No_Report, // the child ended with no report: a trap with no call of the handler, or a crash
+	Trapped,   // the handler got `message` from `place`
+	No_Trap,   // the body returned
+	Missing,   // the child did not reach the call: the test does not exist, or it ended before the call
+}
+
+// The report of one child process. The strings point into its output.
+Trap_Report :: struct {
+	outcome: Trap_Outcome,
+	message: string,
+	place:   Source_Place,
+}
+
+// Runs `body` in a child process and expects it to trap: the handler of the context must get `message`, from `place`.
+// A field of `place` that is zero is not compared, so `{procedure = "divide", line = 11}` checks the procedure and the
+// line of the check, and a zero `place` checks the message only. A body that returns, or that ends its process with no
+// call of the handler, fails.
+expect_trap :: proc(state: ^T, body: proc[..](), message: string, place: Source_Place = {}, loc := #caller_location) -> bool {
+	if state == nil do return false
+	state.trap_calls += 1
+	if state.trap_target > 0 {
+		// A child process: each call before its own ran in a child of its own, and its own call ends the process.
+		if state.trap_calls == state.trap_target do trap_child_run(body)
+		return true
+	}
+	state.checks += 1
+	if len(state.name) == 0 {
+		failf(state, "expect_trap needs the name of its test: run it in a @(test) procedure", loc = loc)
+		return false
+	}
+	allocator := context.allocator
+	executable, path_error := os.executable_path(allocator, loc)
+	if path_error != .None {
+		failf(state, "expect_trap cannot find its executable: {}", path_error, loc = loc)
+		return false
+	}
+	defer memory.free(executable, allocator, loc)
+	filter_buffer: [320]u8
+	filter_entry, filter_error := format.to_buffer(filter_buffer[:], "{}={}", TEST_FILTER_VARIABLE, state.name)
+	trap_buffer: [64]u8
+	trap_entry, _ := format.to_buffer(trap_buffer[:], "{}={}", TEST_TRAP_VARIABLE, state.trap_calls)
+	if filter_error != .None {
+		failf(state, "expect_trap: the name of the test is too long", loc = loc)
+		return false
+	}
+	command := [1]string{executable}
+	environment := [2]string{filter_entry, trap_entry}
+	output, run_error := os.process_run(os.Process_Desc{command = command[:], env = environment[:]}, allocator, loc)
+	if run_error != .None {
+		failf(state, "expect_trap cannot start its child process: {}", run_error, loc = loc)
+		return false
+	}
+	defer os.process_output_destroy(output, allocator, loc)
+	report := trap_report_parse(transmute(string)output.stdout_bytes)
+	switch report.outcome {
+	case .No_Report:
+		// The standard error of the child says what ended it.
+		_ = os.write_standard_error(transmute(string)output.stderr_bytes)
+		failf(state, "the body ended its process with no call of the handler (exit code {})", output.exit_code, loc = loc)
+		return false
+	case .No_Trap:
+		failf(state, "the body does not trap, expected \"{}\"", message, loc = loc)
+		return false
+	case .Missing:
+		failf(state, "the child process did not reach this expect_trap", loc = loc)
+		return false
+	case .Trapped:
+	}
+	got := report.place
+	same := report.message == message
+	if len(place.procedure) > 0 && got.procedure != place.procedure do same = false
+	if place.line != 0 && got.line != place.line do same = false
+	if len(place.file) > 0 && got.file != place.file do same = false
+	if place.column != 0 && got.column != place.column do same = false
+	if !same {
+		failf(state, "expected the trap \"{}\" at {}:{}, got \"{}\" at {}:{} ({})", message, place.procedure, place.line, report.message, got.procedure, got.line, got.file, loc = loc)
+	}
+	return same
+}
+
+// The place of a check `lines` lines below the declaration that `declaration` gives, in the same procedure:
+// `place_below(#location(divide), 1)` is the first line of the body of `divide`. A line added elsewhere in the file
+// moves the declaration and the check together, so the expectation holds. The column is not compared.
+place_below :: proc "contextless" (declaration: Source_Place, lines: int) -> Source_Place {
+	return Source_Place{file = declaration.file, line = declaration.line + i32(lines), procedure = declaration.procedure}
+}
+
+// Reads the report of a child process from its standard output.
+trap_report_parse :: proc(output: string) -> Trap_Report {
+	at := strings.last_index(output, TRAP_REPORT_MARKER)
+	if at < 0 do return {}
+	rest := output[at + len(TRAP_REPORT_MARKER):]
+	if strings.has_prefix(rest, "-none\n") do return Trap_Report{outcome = .No_Trap}
+	if strings.has_prefix(rest, "-missing\n") do return Trap_Report{outcome = .Missing}
+	if !strings.has_prefix(rest, " ") do return {}
+	// ` <message bytes> <file bytes> <procedure bytes> <line> <column>\n`, then the three strings.
+	numbers: [5]int
+	position := 1
+	for index in 0 ..< len(numbers) {
+		value := 0
+		digits := 0
+		for position < len(rest) && rest[position] >= '0' && rest[position] <= '9' {
+			value = value * 10 + int(rest[position] - '0')
+			digits += 1
+			position += 1
+		}
+		if digits == 0 || position >= len(rest) do return {}
+		expected_separator := u8('\n') if index == len(numbers) - 1 else u8(' ')
+		if rest[position] != expected_separator do return {}
+		position += 1
+		numbers[index] = value
+	}
+	if numbers[0] + numbers[1] + numbers[2] > len(rest) - position do return {}
+	report := Trap_Report{outcome = .Trapped}
+	report.message = rest[position : position + numbers[0]]
+	position += numbers[0]
+	report.place.file = rest[position : position + numbers[1]]
+	position += numbers[1]
+	report.place.procedure = rest[position : position + numbers[2]]
+	report.place.line = i32(numbers[3])
+	report.place.column = i32(numbers[4])
+	return report
+}
+
+// The entry of a child process: it runs the test that `filter` names up to its call number `trap_text` of
+// `expect_trap`, which ends the process.
+@(private)
+trap_child_main :: proc(tests: []Test_Case, filter: string, trap_text: string) {
+	target := 0
+	for index in 0 ..< len(trap_text) {
+		digit := trap_text[index]
+		if digit < '0' || digit > '9' do break
+		target = target * 10 + int(digit - '0')
+	}
+	for index in 0 ..< len(tests) {
+		if tests[index].name != filter || target == 0 do continue
+		current_state = {}
+		current_state.name = tests[index].name
+		current_state.trap_target = target
+		tests[index].run(&current_state)
+		break
+	}
+	_ = os.write_standard_output(TRAP_REPORT_MARKER + "-missing\n")
+	os.exit(TRAP_EXIT_NO_TEST)
+}
+
+// Runs the body of the expectation of a child process with the handler that reports the trap.
+@(private)
+trap_child_run :: proc(body: proc[..]()) {
+	inner := context
+	inner.assertion_failed = trap_report_write
+	push_context inner {
+		body()
+	}
+	_ = os.write_standard_output(TRAP_REPORT_MARKER + "-none\n")
+	os.exit(TRAP_EXIT_NO_TRAP)
+}
+
+// The handler of the context in a child process: it reports the message and the place, then ends the process, so the
+// trap never runs.
+@(private)
+trap_report_write :: proc "contextless" (message: string, place: Source_Place) {
+	push_context() {
+		buffer: [128]u8
+		header, _ := format.to_buffer(buffer[:], TRAP_REPORT_MARKER + " {} {} {} {} {}\n", len(message), len(place.file), len(place.procedure), place.line, place.column)
+		_ = os.write_standard_output(header)
+		_ = os.write_standard_output(message)
+		_ = os.write_standard_output(place.file)
+		_ = os.write_standard_output(place.procedure)
+		os.exit(TRAP_EXIT_TRAPPED)
+	}
+}

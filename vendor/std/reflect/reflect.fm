@@ -1,0 +1,412 @@
+#module reflect
+
+#import "base:intrinsics"
+
+// Freestanding pure-data reflection descriptors and registry with zero OS
+// imports, zero heap allocation, and zero compiler RTTI. Programs and `#run`
+// generators populate `Type_Info` descriptors and register them via
+// `register_type_info`; primitive scalar, string, and pointer types resolve
+// automatically through `type_info_of`.
+//
+// ```formula
+// #module example
+//
+// #import "std:reflect"
+//
+// Point :: struct {
+// 	x: f32,
+// 	y: f32,
+// }
+//
+// main :: proc() -> int {
+// 	f32_info := reflect.type_info_of(typeid_of(f32))
+// 	assert(f32_info != nil && f32_info.size == 4)
+// 	val, ok := reflect.struct_tag_lookup(reflect.Struct_Tag(`debug:"0..360,ro" doc:"angle"`), "debug")
+// 	assert(ok && val == "0..360,ro")
+// 	return 0
+// }
+// ```
+
+// Maximum number of user-registered `Type_Info` entries stored in the static registry.
+TYPE_INFO_TABLE_CAPACITY :: 1024
+
+// Descriptor payload for signed and unsigned integer types.
+Type_Info_Integer :: struct {
+	signed: bool,
+}
+
+// Descriptor payload for IEEE 754 floating-point types.
+Type_Info_Float :: struct {}
+
+// Descriptor payload for boolean types.
+Type_Info_Boolean :: struct {}
+
+// Descriptor payload for UTF-8 `string` and NUL-terminated `cstring` types.
+Type_Info_String :: struct {
+	is_cstring: bool,
+}
+
+// Signed 64-bit integer value representing an enumeration member.
+Type_Info_Enum_Value :: i64
+
+// Descriptor payload for enumeration types.
+Type_Info_Enum :: struct {
+	base:   ^Type_Info,
+	names:  []string,
+	values: []Type_Info_Enum_Value,
+}
+
+// Descriptor payload for fixed-length array types.
+Type_Info_Array :: struct {
+	elem:      ^Type_Info,
+	elem_size: int,
+	count:     int,
+}
+
+// Descriptor payload for slice types.
+Type_Info_Slice :: struct {
+	elem:      ^Type_Info,
+	elem_size: int,
+}
+
+// Descriptor payload for dynamically resizable array types.
+Type_Info_Dynamic_Array :: struct {
+	elem:      ^Type_Info,
+	elem_size: int,
+}
+
+// Descriptor payload for pointer types (`elem == nil` for `rawptr`).
+Type_Info_Pointer :: struct {
+	elem: ^Type_Info,
+}
+
+// Descriptor payload for named or distinct wrapper types.
+Type_Info_Named :: struct {
+	name: string,
+	base: ^Type_Info,
+}
+
+// Descriptor payload for record (`struct`) types.
+Type_Info_Struct :: struct {
+	types:       []^Type_Info,
+	names:       []string,
+	offsets:     []uintptr,
+	tags:        []string,
+	field_count: i32,
+}
+
+// Descriptor payload for tagged union types.
+Type_Info_Union :: struct {
+	variants:   []^Type_Info,
+	tag_offset: uintptr,
+	tag_type:   ^Type_Info,
+}
+
+// Descriptor payload for `bit_set` types.
+Type_Info_Bit_Set :: struct {
+	elem:       ^Type_Info,
+	underlying: ^Type_Info,
+	lower:      i64,
+	upper:      i64,
+}
+
+// Tagged union of all type descriptor variants stored inside `Type_Info`.
+Type_Info_Variant :: union {
+	Type_Info_Named,
+	Type_Info_Integer,
+	Type_Info_Float,
+	Type_Info_Boolean,
+	Type_Info_String,
+	Type_Info_Enum,
+	Type_Info_Array,
+	Type_Info_Slice,
+	Type_Info_Dynamic_Array,
+	Type_Info_Struct,
+	Type_Info_Pointer,
+	Type_Info_Union,
+	Type_Info_Bit_Set,
+}
+
+// Complete pure-data runtime type descriptor returned by `type_info_of`.
+Type_Info :: struct {
+	size:    int,
+	align:   int,
+	id:      typeid,
+	variant: Type_Info_Variant,
+}
+
+// Raw struct field tag string parsed by `struct_tag_lookup`.
+Struct_Tag :: distinct string
+
+// Single field descriptor returned by `struct_field_at`.
+Struct_Field :: struct {
+	name:     string,
+	type:     ^Type_Info,
+	tag:      Struct_Tag,
+	offset:   uintptr,
+	is_using: bool,
+}
+
+// Compiler-populated read-only type descriptors emitted on demand when `type_info_of` is reachable.
+__compiler_type_infos: []^Type_Info
+
+@(private)
+registered_type_infos: [TYPE_INFO_TABLE_CAPACITY]^Type_Info
+
+@(private)
+registered_type_info_count: Atomic(int)
+
+@(private)
+registered_type_info_lock: Atomic(u32)
+
+@(private)
+primitive_bool_info := Type_Info{size = size_of(bool), align = align_of(bool), id = typeid_of(bool), variant = Type_Info_Boolean{}}
+@(private)
+primitive_b8_info := Type_Info{size = size_of(b8), align = align_of(b8), id = typeid_of(b8), variant = Type_Info_Boolean{}}
+@(private)
+primitive_b16_info := Type_Info{size = size_of(b16), align = align_of(b16), id = typeid_of(b16), variant = Type_Info_Boolean{}}
+@(private)
+primitive_b32_info := Type_Info{size = size_of(b32), align = align_of(b32), id = typeid_of(b32), variant = Type_Info_Boolean{}}
+@(private)
+primitive_b64_info := Type_Info{size = size_of(b64), align = align_of(b64), id = typeid_of(b64), variant = Type_Info_Boolean{}}
+
+@(private)
+primitive_i8_info := Type_Info{size = size_of(i8), align = align_of(i8), id = typeid_of(i8), variant = Type_Info_Integer{signed = true}}
+@(private)
+primitive_i16_info := Type_Info{size = size_of(i16), align = align_of(i16), id = typeid_of(i16), variant = Type_Info_Integer{signed = true}}
+@(private)
+primitive_i32_info := Type_Info{size = size_of(i32), align = align_of(i32), id = typeid_of(i32), variant = Type_Info_Integer{signed = true}}
+@(private)
+primitive_i64_info := Type_Info{size = size_of(i64), align = align_of(i64), id = typeid_of(i64), variant = Type_Info_Integer{signed = true}}
+@(private)
+primitive_i128_info := Type_Info{size = size_of(i128), align = align_of(i128), id = typeid_of(i128), variant = Type_Info_Integer{signed = true}}
+@(private)
+primitive_int_info := Type_Info{size = size_of(int), align = align_of(int), id = typeid_of(int), variant = Type_Info_Integer{signed = true}}
+
+@(private)
+primitive_u8_info := Type_Info{size = size_of(u8), align = align_of(u8), id = typeid_of(u8), variant = Type_Info_Integer{signed = false}}
+@(private)
+primitive_u16_info := Type_Info{size = size_of(u16), align = align_of(u16), id = typeid_of(u16), variant = Type_Info_Integer{signed = false}}
+@(private)
+primitive_u32_info := Type_Info{size = size_of(u32), align = align_of(u32), id = typeid_of(u32), variant = Type_Info_Integer{signed = false}}
+@(private)
+primitive_u64_info := Type_Info{size = size_of(u64), align = align_of(u64), id = typeid_of(u64), variant = Type_Info_Integer{signed = false}}
+@(private)
+primitive_u128_info := Type_Info{size = size_of(u128), align = align_of(u128), id = typeid_of(u128), variant = Type_Info_Integer{signed = false}}
+@(private)
+primitive_uint_info := Type_Info{size = size_of(uint), align = align_of(uint), id = typeid_of(uint), variant = Type_Info_Integer{signed = false}}
+@(private)
+primitive_uintptr_info := Type_Info{size = size_of(uintptr), align = align_of(uintptr), id = typeid_of(uintptr), variant = Type_Info_Integer{signed = false}}
+
+@(private)
+primitive_f32_info := Type_Info{size = size_of(f32), align = align_of(f32), id = typeid_of(f32), variant = Type_Info_Float{}}
+@(private)
+primitive_f64_info := Type_Info{size = size_of(f64), align = align_of(f64), id = typeid_of(f64), variant = Type_Info_Float{}}
+
+@(private)
+primitive_string_info := Type_Info{size = size_of(string), align = align_of(string), id = typeid_of(string), variant = Type_Info_String{is_cstring = false}}
+@(private)
+primitive_cstring_info := Type_Info{size = size_of(cstring), align = align_of(cstring), id = typeid_of(cstring), variant = Type_Info_String{is_cstring = true}}
+@(private)
+primitive_rune_info := Type_Info{size = size_of(rune), align = align_of(rune), id = typeid_of(rune), variant = Type_Info_Integer{signed = true}}
+@(private)
+primitive_rawptr_info := Type_Info{size = size_of(rawptr), align = align_of(rawptr), id = typeid_of(rawptr), variant = Type_Info_Pointer{elem = nil}}
+
+@(private)
+registry_lock :: proc "contextless" () {
+	for {
+		_, acquired := registered_type_info_lock.compare_exchange(0, 1, .Acquire, .Relaxed)
+		if acquired do return
+		for registered_type_info_lock.load(.Relaxed) != 0 {
+			intrinsics.cpu_relax()
+		}
+	}
+}
+
+@(private)
+registry_unlock :: proc "contextless" () {
+	registered_type_info_lock.store(0, .Release)
+}
+
+// Registers a caller-owned `Type_Info` descriptor in the static 1024-entry table.
+// Re-registering an existing `info.id` replaces its stored pointer in place.
+register_type_info :: proc "contextless" (info: ^Type_Info) {
+	if info == nil || info.id == nil do return
+	registry_lock()
+	defer registry_unlock()
+	count := registered_type_info_count.load(.Relaxed)
+	for index in 0 ..< count {
+		existing := registered_type_infos[index]
+		if existing != nil && existing.id == info.id {
+			registered_type_infos[index] = info
+			return
+		}
+	}
+	if count < TYPE_INFO_TABLE_CAPACITY {
+		registered_type_infos[count] = info
+		registered_type_info_count.store(count + 1, .Release)
+	}
+}
+
+// Resolves `id` to its `Type_Info` descriptor, checking built-in primitive types
+// first, then the static table populated by `register_type_info`, then compiler RTTI.
+type_info_of :: proc "contextless" (id: typeid) -> ^Type_Info {
+	if id == nil do return nil
+	if id == typeid_of(bool) do return &primitive_bool_info
+	if id == typeid_of(b8) do return &primitive_b8_info
+	if id == typeid_of(b16) do return &primitive_b16_info
+	if id == typeid_of(b32) do return &primitive_b32_info
+	if id == typeid_of(b64) do return &primitive_b64_info
+	if id == typeid_of(i8) do return &primitive_i8_info
+	if id == typeid_of(i16) do return &primitive_i16_info
+	if id == typeid_of(i32) do return &primitive_i32_info
+	if id == typeid_of(i64) do return &primitive_i64_info
+	if id == typeid_of(i128) do return &primitive_i128_info
+	if id == typeid_of(int) do return &primitive_int_info
+	if id == typeid_of(u8) do return &primitive_u8_info
+	if id == typeid_of(u16) do return &primitive_u16_info
+	if id == typeid_of(u32) do return &primitive_u32_info
+	if id == typeid_of(u64) do return &primitive_u64_info
+	if id == typeid_of(u128) do return &primitive_u128_info
+	if id == typeid_of(uint) do return &primitive_uint_info
+	if id == typeid_of(uintptr) do return &primitive_uintptr_info
+	if id == typeid_of(f32) do return &primitive_f32_info
+	if id == typeid_of(f64) do return &primitive_f64_info
+	if id == typeid_of(string) do return &primitive_string_info
+	if id == typeid_of(cstring) do return &primitive_cstring_info
+	if id == typeid_of(rune) do return &primitive_rune_info
+	if id == typeid_of(rawptr) do return &primitive_rawptr_info
+
+	count := registered_type_info_count.load(.Acquire)
+	for index in 0 ..< count {
+		entry := registered_type_infos[index]
+		if entry != nil && entry.id == id do return entry
+	}
+	// Compiler-emitted `__compiler_type_infos` is sorted in ascending `typeid` order.
+	target_id := transmute(u64)id
+	low := 0
+	high := len(__compiler_type_infos)
+	for low < high {
+		middle := low + (high - low) / 2
+		entry := __compiler_type_infos[middle]
+		entry_id := transmute(u64)entry.id if entry != nil else u64(0)
+		if entry_id < target_id {
+			low = middle + 1
+		} else if entry_id > target_id {
+			high = middle
+		} else {
+			return entry
+		}
+	}
+	return nil
+}
+
+// Unwraps any `Type_Info_Named` layers around `info` and returns the underlying base `Type_Info`.
+type_info_base :: proc "contextless" (info: ^Type_Info) -> ^Type_Info {
+	current := info
+	depth := 0
+	for current != nil && depth < 64 {
+		named, is_named := current.variant.(Type_Info_Named)
+		if !is_named || named.base == nil do break
+		current = named.base
+		depth += 1
+	}
+	return current
+}
+
+// Reports whether `info` (or its unwrapped named base) describes a struct type.
+is_struct :: proc "contextless" (info: ^Type_Info) -> bool {
+	base := type_info_base(info)
+	if base == nil do return false
+	_, ok := base.variant.(Type_Info_Struct)
+	return ok
+}
+
+// Looks up `key` inside a struct field `tag` (`key:"value" key2:"value2"`),
+// returning a slice into `tag` without allocating.
+struct_tag_lookup :: proc "contextless" (tag: Struct_Tag, key: string) -> (value: string, ok: bool) {
+	if len(key) == 0 do return "", false
+	raw := string(tag)
+	cursor := 0
+	for cursor < len(raw) {
+		for cursor < len(raw) && (raw[cursor] == ' ' || raw[cursor] == '\t' || raw[cursor] == '\n' || raw[cursor] == '\r') {
+			cursor += 1
+		}
+		if cursor >= len(raw) do break
+
+		key_start := cursor
+		for cursor < len(raw) && raw[cursor] > ' ' && raw[cursor] != ':' && raw[cursor] != '"' && raw[cursor] != 0x7F {
+			cursor += 1
+		}
+		if cursor == key_start || cursor >= len(raw) do break
+		if raw[cursor] != ':' {
+			// Skip bare flag tokens (such as `optional` or `state`) without a `:"..."` value.
+			for cursor < len(raw) && raw[cursor] > ' ' {
+				cursor += 1
+			}
+			continue
+		}
+		found_key := raw[key_start:cursor]
+		cursor += 1
+		if cursor >= len(raw) || raw[cursor] != '"' do break
+		cursor += 1
+		value_start := cursor
+		for cursor < len(raw) && raw[cursor] != '"' {
+			if raw[cursor] == '\\' && cursor + 1 < len(raw) {
+				cursor += 2
+			} else {
+				cursor += 1
+			}
+		}
+		if cursor >= len(raw) do break
+		value_end := cursor
+		cursor += 1
+		if found_key == key {
+			return raw[value_start:value_end], true
+		}
+	}
+	return "", false
+}
+
+// Returns the number of fields in the struct type identified by `id`, or 0 if not registered as a struct.
+struct_field_count :: proc "contextless" (id: typeid) -> int {
+	base := type_info_base(type_info_of(id))
+	if base == nil do return 0
+	info, ok := base.variant.(Type_Info_Struct)
+	if !ok || info.field_count < 0 do return 0
+	return int(info.field_count)
+}
+
+// Returns the field descriptor at `index` in the struct type identified by `id`,
+// or a zero `Struct_Field` if `id` is not a struct or `index` is out of range.
+struct_field_at :: proc "contextless" (id: typeid, index: int) -> Struct_Field {
+	if index < 0 do return {}
+	base := type_info_base(type_info_of(id))
+	if base == nil do return {}
+	info, ok := base.variant.(Type_Info_Struct)
+	if !ok || index >= int(info.field_count) do return {}
+	field: Struct_Field
+	if index < len(info.names) do field.name = info.names[index]
+	if index < len(info.types) do field.type = info.types[index]
+	if index < len(info.offsets) do field.offset = info.offsets[index]
+	if index < len(info.tags) do field.tag = Struct_Tag(info.tags[index])
+	return field
+}
+
+// Returns the member name slice for the enum type identified by `id`, or nil if not registered as an enum.
+enum_field_names :: proc "contextless" (id: typeid) -> []string {
+	base := type_info_base(type_info_of(id))
+	if base == nil do return nil
+	info, ok := base.variant.(Type_Info_Enum)
+	if !ok do return nil
+	return info.names
+}
+
+// Returns the member value slice for the enum type identified by `id`, or nil if not registered as an enum.
+enum_field_values :: proc "contextless" (id: typeid) -> []Type_Info_Enum_Value {
+	base := type_info_base(type_info_of(id))
+	if base == nil do return nil
+	info, ok := base.variant.(Type_Info_Enum)
+	if !ok do return nil
+	return info.values
+}

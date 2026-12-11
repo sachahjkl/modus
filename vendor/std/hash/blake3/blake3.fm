@@ -1,0 +1,571 @@
+#module blake3
+
+// Freestanding canonical BLAKE3 cryptographic hash supporting standard hashing,
+// 256-bit keyed MAC, domain-separated key derivation (`derive_key`), and
+// arbitrary-length XOF output (`final_xof`). Zero heap allocation, zero OS
+// imports, and `#secure` zeroing of intermediate key material.
+//
+// ```formula
+// #module example
+//
+// #import "std:hash/blake3"
+//
+// main :: proc() -> int {
+// 	digest := blake3.hash("")
+// 	hex := blake3.digest_hex(digest)
+// 	assert(string(hex[:]) == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262")
+// 	return 0
+// }
+// ```
+
+#import "base:intrinsics"
+
+// Output digest size in bytes for standard BLAKE3.
+DIGEST_SIZE :: 32
+
+// Key size in bytes for keyed BLAKE3.
+KEY_SIZE :: 32
+
+// Compression block size in bytes for BLAKE3.
+BLOCK_SIZE :: 64
+
+// Chunk size in bytes for BLAKE3 Merkle tree leaves.
+CHUNK_SIZE :: 1024
+
+// 256-bit (32-byte) BLAKE3 digest.
+Digest :: [32]u8
+
+// 256-bit (32-byte) BLAKE3 MAC key.
+Key :: [32]u8
+
+@(private)
+FLAG_CHUNK_START :: u32(1 << 0)
+
+@(private)
+FLAG_CHUNK_END :: u32(1 << 1)
+
+@(private)
+FLAG_PARENT :: u32(1 << 2)
+
+@(private)
+FLAG_ROOT :: u32(1 << 3)
+
+@(private)
+FLAG_KEYED_HASH :: u32(1 << 4)
+
+@(private)
+FLAG_DERIVE_KEY_CONTEXT :: u32(1 << 5)
+
+@(private)
+FLAG_DERIVE_KEY_MATERIAL :: u32(1 << 6)
+
+@(private)
+IV :: [8]u32{
+	0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
+	0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+}
+
+@(private)
+PERMUTATION :: [16]u8{2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8}
+
+// The word of the block that each round reads at each place: the words of round r are those of round r - 1 through
+// `PERMUTATION`. A round reads them in place, with no permuted copy of the block. A table, not `#run`: the compiler of
+// the seed, which builds this module, evaluates no `#run`.
+@(private)
+MESSAGE_SCHEDULE :: [7][16]u8{
+	{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
+	{2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8},
+	{3, 4, 10, 12, 13, 2, 7, 14, 6, 5, 9, 0, 11, 15, 8, 1},
+	{10, 7, 12, 9, 14, 3, 13, 15, 4, 0, 11, 2, 5, 8, 1, 6},
+	{12, 13, 9, 11, 15, 10, 14, 8, 7, 2, 5, 3, 0, 1, 6, 4},
+	{9, 14, 11, 5, 8, 12, 15, 1, 13, 3, 0, 10, 2, 6, 4, 7},
+	{11, 15, 5, 0, 1, 9, 8, 6, 14, 10, 2, 12, 3, 4, 7, 13},
+}
+
+// Streaming BLAKE3 hasher supporting standard hashing, keyed MAC, and key derivation.
+Hasher :: struct {
+	key_words:            [8]u32,
+	chunk_chaining_value: [8]u32,
+	chunk_counter:        u64,
+	block_buffer:         [BLOCK_SIZE]u8,
+	block_length:         int,
+	blocks_compressed:    u8,
+	mode_flags:           u32,
+	stack:                [54][8]u32,
+	stack_length:         int,
+}
+
+@(private)
+rotate_right_32 :: proc "contextless" (value: u32, shift: u32) -> u32 {
+	return (value >> shift) | (value << (32 - shift))
+}
+
+@(private)
+load_u32_le :: proc "contextless" (bytes: []u8, offset: int) -> u32 #no_bounds_check {
+	return intrinsics.unaligned_load((^u32)(&bytes[offset]))
+}
+
+@(private)
+store_u32_le :: proc "contextless" (bytes: []u8, offset: int, value: u32) #no_bounds_check {
+	intrinsics.unaligned_store((^u32)(&bytes[offset]), value)
+}
+
+@(private)
+compress :: proc "contextless" (
+	chaining_value: [8]u32,
+	block_words:    [16]u32,
+	counter:        u64,
+	block_length:   u32,
+	flags:          u32,
+) -> [16]u32 #no_bounds_check {
+	s0 := chaining_value[0]
+	s1 := chaining_value[1]
+	s2 := chaining_value[2]
+	s3 := chaining_value[3]
+	s4 := chaining_value[4]
+	s5 := chaining_value[5]
+	s6 := chaining_value[6]
+	s7 := chaining_value[7]
+	s8 := IV[0]
+	s9 := IV[1]
+	s10 := IV[2]
+	s11 := IV[3]
+	s12 := u32(counter)
+	s13 := u32(counter >> 32)
+	s14 := block_length
+	s15 := flags
+
+	// 7 unrolled rounds using compile-time constant message schedule indices so only the 16 state words occupy registers.
+	w := block_words
+	// Round 0: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+	s0 = s0 + s4 + w[0];  s12 = rotate_right_32(s12 ~ s0, 16); s8 = s8 + s12;  s4 = rotate_right_32(s4 ~ s8, 12)
+	s0 = s0 + s4 + w[1];  s12 = rotate_right_32(s12 ~ s0, 8);  s8 = s8 + s12;  s4 = rotate_right_32(s4 ~ s8, 7)
+	s1 = s1 + s5 + w[2];  s13 = rotate_right_32(s13 ~ s1, 16); s9 = s9 + s13;  s5 = rotate_right_32(s5 ~ s9, 12)
+	s1 = s1 + s5 + w[3];  s13 = rotate_right_32(s13 ~ s1, 8);  s9 = s9 + s13;  s5 = rotate_right_32(s5 ~ s9, 7)
+	s2 = s2 + s6 + w[4];  s14 = rotate_right_32(s14 ~ s2, 16); s10 = s10 + s14; s6 = rotate_right_32(s6 ~ s10, 12)
+	s2 = s2 + s6 + w[5];  s14 = rotate_right_32(s14 ~ s2, 8);  s10 = s10 + s14; s6 = rotate_right_32(s6 ~ s10, 7)
+	s3 = s3 + s7 + w[6];  s15 = rotate_right_32(s15 ~ s3, 16); s11 = s11 + s15; s7 = rotate_right_32(s7 ~ s11, 12)
+	s3 = s3 + s7 + w[7];  s15 = rotate_right_32(s15 ~ s3, 8);  s11 = s11 + s15; s7 = rotate_right_32(s7 ~ s11, 7)
+	s0 = s0 + s5 + w[8];  s15 = rotate_right_32(s15 ~ s0, 16); s10 = s10 + s15; s5 = rotate_right_32(s5 ~ s10, 12)
+	s0 = s0 + s5 + w[9];  s15 = rotate_right_32(s15 ~ s0, 8);  s10 = s10 + s15; s5 = rotate_right_32(s5 ~ s10, 7)
+	s1 = s1 + s6 + w[10]; s12 = rotate_right_32(s12 ~ s1, 16); s11 = s11 + s12; s6 = rotate_right_32(s6 ~ s11, 12)
+	s1 = s1 + s6 + w[11]; s12 = rotate_right_32(s12 ~ s1, 8);  s11 = s11 + s12; s6 = rotate_right_32(s6 ~ s11, 7)
+	s2 = s2 + s7 + w[12]; s13 = rotate_right_32(s13 ~ s2, 16); s8 = s8 + s13;  s7 = rotate_right_32(s7 ~ s8, 12)
+	s2 = s2 + s7 + w[13]; s13 = rotate_right_32(s13 ~ s2, 8);  s8 = s8 + s13;  s7 = rotate_right_32(s7 ~ s8, 7)
+	s3 = s3 + s4 + w[14]; s14 = rotate_right_32(s14 ~ s3, 16); s9 = s9 + s14;  s4 = rotate_right_32(s4 ~ s9, 12)
+	s3 = s3 + s4 + w[15]; s14 = rotate_right_32(s14 ~ s3, 8);  s9 = s9 + s14;  s4 = rotate_right_32(s4 ~ s9, 7)
+
+	// Round 1: [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]
+	s0 = s0 + s4 + w[2];  s12 = rotate_right_32(s12 ~ s0, 16); s8 = s8 + s12;  s4 = rotate_right_32(s4 ~ s8, 12)
+	s0 = s0 + s4 + w[6];  s12 = rotate_right_32(s12 ~ s0, 8);  s8 = s8 + s12;  s4 = rotate_right_32(s4 ~ s8, 7)
+	s1 = s1 + s5 + w[3];  s13 = rotate_right_32(s13 ~ s1, 16); s9 = s9 + s13;  s5 = rotate_right_32(s5 ~ s9, 12)
+	s1 = s1 + s5 + w[10]; s13 = rotate_right_32(s13 ~ s1, 8);  s9 = s9 + s13;  s5 = rotate_right_32(s5 ~ s9, 7)
+	s2 = s2 + s6 + w[7];  s14 = rotate_right_32(s14 ~ s2, 16); s10 = s10 + s14; s6 = rotate_right_32(s6 ~ s10, 12)
+	s2 = s2 + s6 + w[0];  s14 = rotate_right_32(s14 ~ s2, 8);  s10 = s10 + s14; s6 = rotate_right_32(s6 ~ s10, 7)
+	s3 = s3 + s7 + w[4];  s15 = rotate_right_32(s15 ~ s3, 16); s11 = s11 + s15; s7 = rotate_right_32(s7 ~ s11, 12)
+	s3 = s3 + s7 + w[13]; s15 = rotate_right_32(s15 ~ s3, 8);  s11 = s11 + s15; s7 = rotate_right_32(s7 ~ s11, 7)
+	s0 = s0 + s5 + w[1];  s15 = rotate_right_32(s15 ~ s0, 16); s10 = s10 + s15; s5 = rotate_right_32(s5 ~ s10, 12)
+	s0 = s0 + s5 + w[11]; s15 = rotate_right_32(s15 ~ s0, 8);  s10 = s10 + s15; s5 = rotate_right_32(s5 ~ s10, 7)
+	s1 = s1 + s6 + w[12]; s12 = rotate_right_32(s12 ~ s1, 16); s11 = s11 + s12; s6 = rotate_right_32(s6 ~ s11, 12)
+	s1 = s1 + s6 + w[5];  s12 = rotate_right_32(s12 ~ s1, 8);  s11 = s11 + s12; s6 = rotate_right_32(s6 ~ s11, 7)
+	s2 = s2 + s7 + w[9];  s13 = rotate_right_32(s13 ~ s2, 16); s8 = s8 + s13;  s7 = rotate_right_32(s7 ~ s8, 12)
+	s2 = s2 + s7 + w[14]; s13 = rotate_right_32(s13 ~ s2, 8);  s8 = s8 + s13;  s7 = rotate_right_32(s7 ~ s8, 7)
+	s3 = s3 + s4 + w[15]; s14 = rotate_right_32(s14 ~ s3, 16); s9 = s9 + s14;  s4 = rotate_right_32(s4 ~ s9, 12)
+	s3 = s3 + s4 + w[8];  s14 = rotate_right_32(s14 ~ s3, 8);  s9 = s9 + s14;  s4 = rotate_right_32(s4 ~ s9, 7)
+
+	// Round 2: [3, 4, 10, 12, 13, 2, 7, 14, 6, 5, 9, 0, 11, 15, 8, 1]
+	s0 = s0 + s4 + w[3];  s12 = rotate_right_32(s12 ~ s0, 16); s8 = s8 + s12;  s4 = rotate_right_32(s4 ~ s8, 12)
+	s0 = s0 + s4 + w[4];  s12 = rotate_right_32(s12 ~ s0, 8);  s8 = s8 + s12;  s4 = rotate_right_32(s4 ~ s8, 7)
+	s1 = s1 + s5 + w[10]; s13 = rotate_right_32(s13 ~ s1, 16); s9 = s9 + s13;  s5 = rotate_right_32(s5 ~ s9, 12)
+	s1 = s1 + s5 + w[12]; s13 = rotate_right_32(s13 ~ s1, 8);  s9 = s9 + s13;  s5 = rotate_right_32(s5 ~ s9, 7)
+	s2 = s2 + s6 + w[13]; s14 = rotate_right_32(s14 ~ s2, 16); s10 = s10 + s14; s6 = rotate_right_32(s6 ~ s10, 12)
+	s2 = s2 + s6 + w[2];  s14 = rotate_right_32(s14 ~ s2, 8);  s10 = s10 + s14; s6 = rotate_right_32(s6 ~ s10, 7)
+	s3 = s3 + s7 + w[7];  s15 = rotate_right_32(s15 ~ s3, 16); s11 = s11 + s15; s7 = rotate_right_32(s7 ~ s11, 12)
+	s3 = s3 + s7 + w[14]; s15 = rotate_right_32(s15 ~ s3, 8);  s11 = s11 + s15; s7 = rotate_right_32(s7 ~ s11, 7)
+	s0 = s0 + s5 + w[6];  s15 = rotate_right_32(s15 ~ s0, 16); s10 = s10 + s15; s5 = rotate_right_32(s5 ~ s10, 12)
+	s0 = s0 + s5 + w[5];  s15 = rotate_right_32(s15 ~ s0, 8);  s10 = s10 + s15; s5 = rotate_right_32(s5 ~ s10, 7)
+	s1 = s1 + s6 + w[9];  s12 = rotate_right_32(s12 ~ s1, 16); s11 = s11 + s12; s6 = rotate_right_32(s6 ~ s11, 12)
+	s1 = s1 + s6 + w[0];  s12 = rotate_right_32(s12 ~ s1, 8);  s11 = s11 + s12; s6 = rotate_right_32(s6 ~ s11, 7)
+	s2 = s2 + s7 + w[11]; s13 = rotate_right_32(s13 ~ s2, 16); s8 = s8 + s13;  s7 = rotate_right_32(s7 ~ s8, 12)
+	s2 = s2 + s7 + w[15]; s13 = rotate_right_32(s13 ~ s2, 8);  s8 = s8 + s13;  s7 = rotate_right_32(s7 ~ s8, 7)
+	s3 = s3 + s4 + w[8];  s14 = rotate_right_32(s14 ~ s3, 16); s9 = s9 + s14;  s4 = rotate_right_32(s4 ~ s9, 12)
+	s3 = s3 + s4 + w[1];  s14 = rotate_right_32(s14 ~ s3, 8);  s9 = s9 + s14;  s4 = rotate_right_32(s4 ~ s9, 7)
+
+	// Round 3: [10, 7, 12, 9, 14, 3, 13, 15, 4, 0, 11, 2, 5, 8, 1, 6]
+	s0 = s0 + s4 + w[10]; s12 = rotate_right_32(s12 ~ s0, 16); s8 = s8 + s12;  s4 = rotate_right_32(s4 ~ s8, 12)
+	s0 = s0 + s4 + w[7];  s12 = rotate_right_32(s12 ~ s0, 8);  s8 = s8 + s12;  s4 = rotate_right_32(s4 ~ s8, 7)
+	s1 = s1 + s5 + w[12]; s13 = rotate_right_32(s13 ~ s1, 16); s9 = s9 + s13;  s5 = rotate_right_32(s5 ~ s9, 12)
+	s1 = s1 + s5 + w[9];  s13 = rotate_right_32(s13 ~ s1, 8);  s9 = s9 + s13;  s5 = rotate_right_32(s5 ~ s9, 7)
+	s2 = s2 + s6 + w[14]; s14 = rotate_right_32(s14 ~ s2, 16); s10 = s10 + s14; s6 = rotate_right_32(s6 ~ s10, 12)
+	s2 = s2 + s6 + w[3];  s14 = rotate_right_32(s14 ~ s2, 8);  s10 = s10 + s14; s6 = rotate_right_32(s6 ~ s10, 7)
+	s3 = s3 + s7 + w[13]; s15 = rotate_right_32(s15 ~ s3, 16); s11 = s11 + s15; s7 = rotate_right_32(s7 ~ s11, 12)
+	s3 = s3 + s7 + w[15]; s15 = rotate_right_32(s15 ~ s3, 8);  s11 = s11 + s15; s7 = rotate_right_32(s7 ~ s11, 7)
+	s0 = s0 + s5 + w[4];  s15 = rotate_right_32(s15 ~ s0, 16); s10 = s10 + s15; s5 = rotate_right_32(s5 ~ s10, 12)
+	s0 = s0 + s5 + w[0];  s15 = rotate_right_32(s15 ~ s0, 8);  s10 = s10 + s15; s5 = rotate_right_32(s5 ~ s10, 7)
+	s1 = s1 + s6 + w[11]; s12 = rotate_right_32(s12 ~ s1, 16); s11 = s11 + s12; s6 = rotate_right_32(s6 ~ s11, 12)
+	s1 = s1 + s6 + w[2];  s12 = rotate_right_32(s12 ~ s1, 8);  s11 = s11 + s12; s6 = rotate_right_32(s6 ~ s11, 7)
+	s2 = s2 + s7 + w[5];  s13 = rotate_right_32(s13 ~ s2, 16); s8 = s8 + s13;  s7 = rotate_right_32(s7 ~ s8, 12)
+	s2 = s2 + s7 + w[8];  s13 = rotate_right_32(s13 ~ s2, 8);  s8 = s8 + s13;  s7 = rotate_right_32(s7 ~ s8, 7)
+	s3 = s3 + s4 + w[1];  s14 = rotate_right_32(s14 ~ s3, 16); s9 = s9 + s14;  s4 = rotate_right_32(s4 ~ s9, 12)
+	s3 = s3 + s4 + w[6];  s14 = rotate_right_32(s14 ~ s3, 8);  s9 = s9 + s14;  s4 = rotate_right_32(s4 ~ s9, 7)
+
+	// Round 4: [12, 13, 9, 11, 15, 10, 14, 8, 7, 2, 5, 3, 0, 1, 6, 4]
+	s0 = s0 + s4 + w[12]; s12 = rotate_right_32(s12 ~ s0, 16); s8 = s8 + s12;  s4 = rotate_right_32(s4 ~ s8, 12)
+	s0 = s0 + s4 + w[13]; s12 = rotate_right_32(s12 ~ s0, 8);  s8 = s8 + s12;  s4 = rotate_right_32(s4 ~ s8, 7)
+	s1 = s1 + s5 + w[9];  s13 = rotate_right_32(s13 ~ s1, 16); s9 = s9 + s13;  s5 = rotate_right_32(s5 ~ s9, 12)
+	s1 = s1 + s5 + w[11]; s13 = rotate_right_32(s13 ~ s1, 8);  s9 = s9 + s13;  s5 = rotate_right_32(s5 ~ s9, 7)
+	s2 = s2 + s6 + w[15]; s14 = rotate_right_32(s14 ~ s2, 16); s10 = s10 + s14; s6 = rotate_right_32(s6 ~ s10, 12)
+	s2 = s2 + s6 + w[10]; s14 = rotate_right_32(s14 ~ s2, 8);  s10 = s10 + s14; s6 = rotate_right_32(s6 ~ s10, 7)
+	s3 = s3 + s7 + w[14]; s15 = rotate_right_32(s15 ~ s3, 16); s11 = s11 + s15; s7 = rotate_right_32(s7 ~ s11, 12)
+	s3 = s3 + s7 + w[8];  s15 = rotate_right_32(s15 ~ s3, 8);  s11 = s11 + s15; s7 = rotate_right_32(s7 ~ s11, 7)
+	s0 = s0 + s5 + w[7];  s15 = rotate_right_32(s15 ~ s0, 16); s10 = s10 + s15; s5 = rotate_right_32(s5 ~ s10, 12)
+	s0 = s0 + s5 + w[2];  s15 = rotate_right_32(s15 ~ s0, 8);  s10 = s10 + s15; s5 = rotate_right_32(s5 ~ s10, 7)
+	s1 = s1 + s6 + w[5];  s12 = rotate_right_32(s12 ~ s1, 16); s11 = s11 + s12; s6 = rotate_right_32(s6 ~ s11, 12)
+	s1 = s1 + s6 + w[3];  s12 = rotate_right_32(s12 ~ s1, 8);  s11 = s11 + s12; s6 = rotate_right_32(s6 ~ s11, 7)
+	s2 = s2 + s7 + w[0];  s13 = rotate_right_32(s13 ~ s2, 16); s8 = s8 + s13;  s7 = rotate_right_32(s7 ~ s8, 12)
+	s2 = s2 + s7 + w[1];  s13 = rotate_right_32(s13 ~ s2, 8);  s8 = s8 + s13;  s7 = rotate_right_32(s7 ~ s8, 7)
+	s3 = s3 + s4 + w[6];  s14 = rotate_right_32(s14 ~ s3, 16); s9 = s9 + s14;  s4 = rotate_right_32(s4 ~ s9, 12)
+	s3 = s3 + s4 + w[4];  s14 = rotate_right_32(s14 ~ s3, 8);  s9 = s9 + s14;  s4 = rotate_right_32(s4 ~ s9, 7)
+
+	// Round 5: [9, 14, 11, 5, 8, 12, 15, 1, 13, 3, 0, 10, 2, 6, 4, 7]
+	s0 = s0 + s4 + w[9];  s12 = rotate_right_32(s12 ~ s0, 16); s8 = s8 + s12;  s4 = rotate_right_32(s4 ~ s8, 12)
+	s0 = s0 + s4 + w[14]; s12 = rotate_right_32(s12 ~ s0, 8);  s8 = s8 + s12;  s4 = rotate_right_32(s4 ~ s8, 7)
+	s1 = s1 + s5 + w[11]; s13 = rotate_right_32(s13 ~ s1, 16); s9 = s9 + s13;  s5 = rotate_right_32(s5 ~ s9, 12)
+	s1 = s1 + s5 + w[5];  s13 = rotate_right_32(s13 ~ s1, 8);  s9 = s9 + s13;  s5 = rotate_right_32(s5 ~ s9, 7)
+	s2 = s2 + s6 + w[8];  s14 = rotate_right_32(s14 ~ s2, 16); s10 = s10 + s14; s6 = rotate_right_32(s6 ~ s10, 12)
+	s2 = s2 + s6 + w[12]; s14 = rotate_right_32(s14 ~ s2, 8);  s10 = s10 + s14; s6 = rotate_right_32(s6 ~ s10, 7)
+	s3 = s3 + s7 + w[15]; s15 = rotate_right_32(s15 ~ s3, 16); s11 = s11 + s15; s7 = rotate_right_32(s7 ~ s11, 12)
+	s3 = s3 + s7 + w[1];  s15 = rotate_right_32(s15 ~ s3, 8);  s11 = s11 + s15; s7 = rotate_right_32(s7 ~ s11, 7)
+	s0 = s0 + s5 + w[13]; s15 = rotate_right_32(s15 ~ s0, 16); s10 = s10 + s15; s5 = rotate_right_32(s5 ~ s10, 12)
+	s0 = s0 + s5 + w[3];  s15 = rotate_right_32(s15 ~ s0, 8);  s10 = s10 + s15; s5 = rotate_right_32(s5 ~ s10, 7)
+	s1 = s1 + s6 + w[0];  s12 = rotate_right_32(s12 ~ s1, 16); s11 = s11 + s12; s6 = rotate_right_32(s6 ~ s11, 12)
+	s1 = s1 + s6 + w[10]; s12 = rotate_right_32(s12 ~ s1, 8);  s11 = s11 + s12; s6 = rotate_right_32(s6 ~ s11, 7)
+	s2 = s2 + s7 + w[2];  s13 = rotate_right_32(s13 ~ s2, 16); s8 = s8 + s13;  s7 = rotate_right_32(s7 ~ s8, 12)
+	s2 = s2 + s7 + w[6];  s13 = rotate_right_32(s13 ~ s2, 8);  s8 = s8 + s13;  s7 = rotate_right_32(s7 ~ s8, 7)
+	s3 = s3 + s4 + w[4];  s14 = rotate_right_32(s14 ~ s3, 16); s9 = s9 + s14;  s4 = rotate_right_32(s4 ~ s9, 12)
+	s3 = s3 + s4 + w[7];  s14 = rotate_right_32(s14 ~ s3, 8);  s9 = s9 + s14;  s4 = rotate_right_32(s4 ~ s9, 7)
+
+	// Round 6: [11, 15, 5, 0, 1, 9, 8, 6, 14, 10, 2, 12, 3, 4, 7, 13]
+	s0 = s0 + s4 + w[11]; s12 = rotate_right_32(s12 ~ s0, 16); s8 = s8 + s12;  s4 = rotate_right_32(s4 ~ s8, 12)
+	s0 = s0 + s4 + w[15]; s12 = rotate_right_32(s12 ~ s0, 8);  s8 = s8 + s12;  s4 = rotate_right_32(s4 ~ s8, 7)
+	s1 = s1 + s5 + w[5];  s13 = rotate_right_32(s13 ~ s1, 16); s9 = s9 + s13;  s5 = rotate_right_32(s5 ~ s9, 12)
+	s1 = s1 + s5 + w[0];  s13 = rotate_right_32(s13 ~ s1, 8);  s9 = s9 + s13;  s5 = rotate_right_32(s5 ~ s9, 7)
+	s2 = s2 + s6 + w[1];  s14 = rotate_right_32(s14 ~ s2, 16); s10 = s10 + s14; s6 = rotate_right_32(s6 ~ s10, 12)
+	s2 = s2 + s6 + w[9];  s14 = rotate_right_32(s14 ~ s2, 8);  s10 = s10 + s14; s6 = rotate_right_32(s6 ~ s10, 7)
+	s3 = s3 + s7 + w[8];  s15 = rotate_right_32(s15 ~ s3, 16); s11 = s11 + s15; s7 = rotate_right_32(s7 ~ s11, 12)
+	s3 = s3 + s7 + w[6];  s15 = rotate_right_32(s15 ~ s3, 8);  s11 = s11 + s15; s7 = rotate_right_32(s7 ~ s11, 7)
+	s0 = s0 + s5 + w[14]; s15 = rotate_right_32(s15 ~ s0, 16); s10 = s10 + s15; s5 = rotate_right_32(s5 ~ s10, 12)
+	s0 = s0 + s5 + w[10]; s15 = rotate_right_32(s15 ~ s0, 8);  s10 = s10 + s15; s5 = rotate_right_32(s5 ~ s10, 7)
+	s1 = s1 + s6 + w[2];  s12 = rotate_right_32(s12 ~ s1, 16); s11 = s11 + s12; s6 = rotate_right_32(s6 ~ s11, 12)
+	s1 = s1 + s6 + w[12]; s12 = rotate_right_32(s12 ~ s1, 8);  s11 = s11 + s12; s6 = rotate_right_32(s6 ~ s11, 7)
+	s2 = s2 + s7 + w[3];  s13 = rotate_right_32(s13 ~ s2, 16); s8 = s8 + s13;  s7 = rotate_right_32(s7 ~ s8, 12)
+	s2 = s2 + s7 + w[4];  s13 = rotate_right_32(s13 ~ s2, 8);  s8 = s8 + s13;  s7 = rotate_right_32(s7 ~ s8, 7)
+	s3 = s3 + s4 + w[7];  s14 = rotate_right_32(s14 ~ s3, 16); s9 = s9 + s14;  s4 = rotate_right_32(s4 ~ s9, 12)
+	s3 = s3 + s4 + w[13]; s14 = rotate_right_32(s14 ~ s3, 8);  s9 = s9 + s14;  s4 = rotate_right_32(s4 ~ s9, 7)
+
+	return [16]u32{
+		s0 ~ s8, s1 ~ s9, s2 ~ s10, s3 ~ s11,
+		s4 ~ s12, s5 ~ s13, s6 ~ s14, s7 ~ s15,
+		s8 ~ chaining_value[0], s9 ~ chaining_value[1], s10 ~ chaining_value[2], s11 ~ chaining_value[3],
+		s12 ~ chaining_value[4], s13 ~ chaining_value[5], s14 ~ chaining_value[6], s15 ~ chaining_value[7],
+	}
+}
+
+@(private)
+first_eight :: proc "contextless" (output: [16]u32) -> [8]u32 {
+	return [8]u32{
+		output[0], output[1], output[2], output[3],
+		output[4], output[5], output[6], output[7],
+	}
+}
+
+@(private)
+parent_words :: proc "contextless" (left: [8]u32, right: [8]u32) -> [16]u32 {
+	return [16]u32{
+		left[0], left[1], left[2], left[3], left[4], left[5], left[6], left[7],
+		right[0], right[1], right[2], right[3], right[4], right[5], right[6], right[7],
+	}
+}
+
+@(private)
+block_to_words :: proc "contextless" (block: []u8) -> [16]u32 {
+	padded: [BLOCK_SIZE]u8
+	defer {
+		#secure padded = {}
+	}
+	for index in 0 ..< len(block) {
+		padded[index] = block[index]
+	}
+	words: [16]u32
+	for index in 0 ..< 16 {
+		words[index] = load_u32_le(padded[:], index * 4)
+	}
+	return words
+}
+
+// The words of a block of `BLOCK_SIZE` bytes, read in place: a whole block needs no padded copy.
+@(private)
+full_block_to_words :: proc "contextless" (block: []u8) -> [16]u32 {
+	words: [16]u32
+	for index in 0 ..< 16 {
+		words[index] = load_u32_le(block, index * 4)
+	}
+	return words
+}
+
+@(private)
+key_to_words :: proc "contextless" (key: Key) -> [8]u32 {
+	words: [8]u32
+	for index in 0 ..< 8 {
+		words[index] = load_u32_le(key[:], index * 4)
+	}
+	return words
+}
+
+@(private)
+init_internal :: proc "contextless" (key_words: [8]u32, mode_flags: u32) -> Hasher {
+	return Hasher{
+		key_words            = key_words,
+		chunk_chaining_value = key_words,
+		mode_flags           = mode_flags,
+	}
+}
+
+// Initializes a streaming `Hasher` in standard hashing mode.
+init :: proc "contextless" () -> Hasher {
+	return init_internal(IV, 0)
+}
+
+// Initializes a streaming `Hasher` in 256-bit keyed hashing mode.
+init_keyed :: proc "contextless" (key: Key) -> Hasher {
+	key_words := key_to_words(key)
+	defer {
+		#secure key_words = {}
+	}
+	return init_internal(key_words, FLAG_KEYED_HASH)
+}
+
+// Initializes a streaming `Hasher` in key derivation mode using a domain-separation context string.
+init_derive_key :: proc "contextless" (context_string: string) -> Hasher {
+	context_hasher := init_internal(IV, FLAG_DERIVE_KEY_CONTEXT)
+	defer {
+		#secure context_hasher = {}
+	}
+	update(&context_hasher, transmute([]u8)context_string)
+	context_digest := final(&context_hasher)
+	defer {
+		#secure context_digest = {}
+	}
+	context_key_words := key_to_words(Key(context_digest))
+	defer {
+		#secure context_key_words = {}
+	}
+	return init_internal(context_key_words, FLAG_DERIVE_KEY_MATERIAL)
+}
+
+@(private)
+chunk_start_flag :: proc "contextless" (blocks_compressed: u8) -> u32 {
+	if blocks_compressed == 0 do return FLAG_CHUNK_START
+	return 0
+}
+
+@(private)
+push_chunk :: proc "contextless" (hasher: ^Hasher, chaining_value: [8]u32, total_chunks: u64) {
+	current := chaining_value
+	chunks := total_chunks
+	parent_flags := FLAG_PARENT | hasher.mode_flags
+	for (chunks & 1) == 0 && hasher.stack_length > 0 {
+		hasher.stack_length -= 1
+		left := hasher.stack[hasher.stack_length]
+		words := parent_words(left, current)
+		current = first_eight(compress(hasher.key_words, words, 0, BLOCK_SIZE, parent_flags))
+		chunks >>= 1
+	}
+	hasher.stack[hasher.stack_length] = current
+	hasher.stack_length += 1
+}
+
+// Feeds data into a streaming `Hasher`.
+update :: proc "contextless" (hasher: ^Hasher, data: []u8) {
+	if hasher == nil || len(data) == 0 do return
+	cursor := 0
+	for cursor < len(data) {
+		if int(hasher.blocks_compressed) * BLOCK_SIZE + hasher.block_length == CHUNK_SIZE {
+			words := block_to_words(hasher.block_buffer[:hasher.block_length])
+			flags := chunk_start_flag(hasher.blocks_compressed) | FLAG_CHUNK_END | hasher.mode_flags
+			chunk_cv := first_eight(compress(hasher.chunk_chaining_value, words, hasher.chunk_counter, u32(hasher.block_length), flags))
+			total_chunks := hasher.chunk_counter + 1
+			push_chunk(hasher, chunk_cv, total_chunks)
+			hasher.chunk_chaining_value = hasher.key_words
+			hasher.chunk_counter = total_chunks
+			hasher.block_length = 0
+			hasher.blocks_compressed = 0
+		}
+
+		if hasher.block_length == BLOCK_SIZE {
+			words := full_block_to_words(hasher.block_buffer[:])
+			flags := chunk_start_flag(hasher.blocks_compressed) | hasher.mode_flags
+			hasher.chunk_chaining_value = first_eight(compress(hasher.chunk_chaining_value, words, hasher.chunk_counter, BLOCK_SIZE, flags))
+			hasher.blocks_compressed += 1
+			hasher.block_length = 0
+		}
+
+		// A whole block of `data` with more bytes after it compresses from `data`, with no copy into the buffer: the last
+		// block of the input stays in the buffer, as `final` reads it. The last block of a chunk ends the chunk.
+		if hasher.block_length == 0 && len(data) - cursor > BLOCK_SIZE {
+			words := full_block_to_words(data[cursor:cursor + BLOCK_SIZE])
+			if int(hasher.blocks_compressed) < CHUNK_SIZE / BLOCK_SIZE - 1 {
+				flags := chunk_start_flag(hasher.blocks_compressed) | hasher.mode_flags
+				hasher.chunk_chaining_value = first_eight(compress(hasher.chunk_chaining_value, words, hasher.chunk_counter, BLOCK_SIZE, flags))
+				hasher.blocks_compressed += 1
+			} else {
+				flags := chunk_start_flag(hasher.blocks_compressed) | FLAG_CHUNK_END | hasher.mode_flags
+				chunk_cv := first_eight(compress(hasher.chunk_chaining_value, words, hasher.chunk_counter, BLOCK_SIZE, flags))
+				total_chunks := hasher.chunk_counter + 1
+				push_chunk(hasher, chunk_cv, total_chunks)
+				hasher.chunk_chaining_value = hasher.key_words
+				hasher.chunk_counter = total_chunks
+				hasher.blocks_compressed = 0
+			}
+			cursor += BLOCK_SIZE
+			continue
+		}
+
+		take := BLOCK_SIZE - hasher.block_length
+		remaining := len(data) - cursor
+		if remaining < take do take = remaining
+		for index in 0 ..< take {
+			hasher.block_buffer[hasher.block_length + index] = data[cursor + index]
+		}
+		hasher.block_length += take
+		cursor += take
+	}
+}
+
+// Finalizes a `Hasher` and writes an arbitrary-length XOF stream into output without mutating hasher.
+final_xof :: proc "contextless" (hasher: ^Hasher, output: []u8) {
+	if hasher == nil || len(output) == 0 do return
+	input_cv := hasher.chunk_chaining_value
+	block_words := block_to_words(hasher.block_buffer[:hasher.block_length])
+	counter := hasher.chunk_counter
+	block_len := u32(hasher.block_length)
+	flags := chunk_start_flag(hasher.blocks_compressed) | FLAG_CHUNK_END | hasher.mode_flags
+
+	remaining_parents := hasher.stack_length
+	for remaining_parents > 0 {
+		remaining_parents -= 1
+		right := first_eight(compress(input_cv, block_words, counter, block_len, flags))
+		left := hasher.stack[remaining_parents]
+		input_cv = hasher.key_words
+		block_words = parent_words(left, right)
+		counter = 0
+		block_len = BLOCK_SIZE
+		flags = FLAG_PARENT | hasher.mode_flags
+	}
+
+	output_block_counter: u64 = 0
+	written := 0
+	block_bytes: [64]u8
+	defer {
+		#secure block_bytes = {}
+		#secure block_words = {}
+		#secure input_cv = {}
+	}
+	for written < len(output) {
+		root := compress(input_cv, block_words, output_block_counter, block_len, flags | FLAG_ROOT)
+		for index in 0 ..< 16 {
+			store_u32_le(block_bytes[:], index * 4, root[index])
+		}
+		take := len(output) - written
+		if take > 64 do take = 64
+		for index in 0 ..< take {
+			output[written + index] = block_bytes[index]
+		}
+		written += take
+		output_block_counter += 1
+	}
+}
+
+// Finalizes a `Hasher` and returns its 32-byte digest without mutating hasher.
+final :: proc "contextless" (hasher: ^Hasher) -> Digest {
+	digest: Digest
+	final_xof(hasher, digest[:])
+	return digest
+}
+
+// Wipes a `Hasher` with `#secure` zeroing.
+wipe :: proc "contextless" (hasher: ^Hasher) {
+	if hasher == nil do return
+	#secure hasher^ = {}
+}
+
+// Computes the standard 32-byte BLAKE3 digest of data.
+hash_bytes :: proc "contextless" (data: []u8) -> Digest #no_bounds_check {
+	if len(data) <= CHUNK_SIZE {
+		cv := IV
+		cursor := 0
+		blocks_compressed := u8(0)
+		for len(data) - cursor > BLOCK_SIZE {
+			words := full_block_to_words(data[cursor : cursor + BLOCK_SIZE])
+			flags := chunk_start_flag(blocks_compressed)
+			cv = first_eight(compress(cv, words, 0, BLOCK_SIZE, flags))
+			blocks_compressed += 1
+			cursor += BLOCK_SIZE
+		}
+		tail := data[cursor:]
+		words := full_block_to_words(tail) if len(tail) == BLOCK_SIZE else block_to_words(tail)
+		flags := chunk_start_flag(blocks_compressed) | FLAG_CHUNK_END | FLAG_ROOT
+		root := compress(cv, words, 0, u32(len(tail)), flags)
+		digest: Digest
+		for index in 0 ..< 8 {
+			store_u32_le(digest[:], index * 4, root[index])
+		}
+		return digest
+	}
+	hasher := init()
+	defer {
+		#secure hasher = {}
+	}
+	update(&hasher, data)
+	return final(&hasher)
+}
+
+// Computes the standard 32-byte BLAKE3 digest of text.
+hash_string :: proc "contextless" (text: string) -> Digest {
+	return hash_bytes(transmute([]u8)text)
+}
+
+// Computes the standard 32-byte BLAKE3 digest of a `[]u8` or `string`.
+hash :: proc{hash_bytes, hash_string}
+
+// Computes the 32-byte keyed BLAKE3 MAC of data under key and wipes intermediate key state.
+keyed_hash :: proc "contextless" (key: Key, data: []u8) -> Digest {
+	hasher := init_keyed(key)
+	defer {
+		#secure hasher = {}
+	}
+	update(&hasher, data)
+	return final(&hasher)
+}
+
+// Derives a 32-byte subkey from domain-separation context_string and key_material using BLAKE3.
+derive_key :: proc "contextless" (context_string: string, key_material: []u8) -> Digest {
+	hasher := init_derive_key(context_string)
+	defer {
+		#secure hasher = {}
+	}
+	update(&hasher, key_material)
+	return final(&hasher)
+}
+
+// Encodes digest as 64 lowercase ASCII hexadecimal bytes.
+digest_hex :: proc "contextless" (digest: Digest) -> [64]u8 {
+	digits := [16]u8{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'}
+	output: [64]u8
+	for index in 0 ..< 32 {
+		value := digest[index]
+		output[index * 2] = digits[(value >> 4) & 0xF]
+		output[index * 2 + 1] = digits[value & 0xF]
+	}
+	return output
+}

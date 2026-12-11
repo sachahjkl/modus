@@ -1,0 +1,179 @@
+#module strconv
+
+#import "std:memory"
+
+@(private)
+encode_utf8_code_point :: proc "contextless" (code_point: u32) -> (encoded: [4]u8, width: int) {
+	if code_point <= 0x7F {
+		encoded[0] = u8(code_point)
+		return encoded, 1
+	}
+	if code_point <= 0x7FF {
+		encoded[0] = u8(0xC0 | (code_point >> 6))
+		encoded[1] = u8(0x80 | (code_point & 0x3F))
+		return encoded, 2
+	}
+	if code_point <= 0xFFFF {
+		encoded[0] = u8(0xE0 | (code_point >> 12))
+		encoded[1] = u8(0x80 | ((code_point >> 6) & 0x3F))
+		encoded[2] = u8(0x80 | (code_point & 0x3F))
+		return encoded, 3
+	}
+	encoded[0] = u8(0xF0 | (code_point >> 18))
+	encoded[1] = u8(0x80 | ((code_point >> 12) & 0x3F))
+	encoded[2] = u8(0x80 | ((code_point >> 6) & 0x3F))
+	encoded[3] = u8(0x80 | (code_point & 0x3F))
+	return encoded, 4
+}
+
+@(private)
+parse_hex_fixed :: proc "contextless" (bytes: []u8, offset: int, digits: int) -> (value: u32, ok: bool) {
+	if offset < 0 || digits <= 0 || offset + digits > len(bytes) do return 0, false
+	accumulator := u32(0)
+	for index in 0 ..< digits {
+		digit := digit_value(bytes[offset + index])
+		if digit < 0 || digit >= 16 do return 0, false
+		accumulator = (accumulator << 4) | u32(digit)
+	}
+	return accumulator, true
+}
+
+@(private)
+unquote_double_quoted :: proc "contextless" (inner: []u8, output: []u8, write_output: bool) -> (written: int, ok: bool) {
+	read_index := 0
+	write_index := 0
+	for read_index < len(inner) {
+		character := inner[read_index]
+		if character == '"' || character == '\n' do return 0, false
+		if character != '\\' {
+			if write_output {
+				if write_index >= len(output) do return 0, false
+				output[write_index] = character
+			}
+			write_index += 1
+			read_index += 1
+			continue
+		}
+		if read_index + 1 >= len(inner) do return 0, false
+		escape := inner[read_index + 1]
+		read_index += 2
+		switch escape {
+		case 'n':
+			if write_output do output[write_index] = '\n'
+			write_index += 1
+		case 'r':
+			if write_output do output[write_index] = '\r'
+			write_index += 1
+		case 't':
+			if write_output do output[write_index] = '\t'
+			write_index += 1
+		case '\\':
+			if write_output do output[write_index] = '\\'
+			write_index += 1
+		case '"':
+			if write_output do output[write_index] = '"'
+			write_index += 1
+		case '\'':
+			if write_output do output[write_index] = '\''
+			write_index += 1
+		case 'a':
+			if write_output do output[write_index] = 0x07
+			write_index += 1
+		case 'b':
+			if write_output do output[write_index] = 0x08
+			write_index += 1
+		case 'e':
+			if write_output do output[write_index] = 0x1B
+			write_index += 1
+		case 'f':
+			if write_output do output[write_index] = 0x0C
+			write_index += 1
+		case 'v':
+			if write_output do output[write_index] = 0x0B
+			write_index += 1
+		case '0':
+			if write_output do output[write_index] = 0x00
+			write_index += 1
+		case 'x':
+			byte_value, hex_ok := parse_hex_fixed(inner, read_index, 2)
+			if !hex_ok do return 0, false
+			read_index += 2
+			if write_output do output[write_index] = u8(byte_value)
+			write_index += 1
+		case 'u':
+			code_point, hex_ok := parse_hex_fixed(inner, read_index, 4)
+			if !hex_ok || (code_point >= 0xD800 && code_point <= 0xDFFF) do return 0, false
+			read_index += 4
+			encoded, width := encode_utf8_code_point(code_point)
+			if write_output {
+				if write_index + width > len(output) do return 0, false
+				for offset in 0 ..< width {
+					output[write_index + offset] = encoded[offset]
+				}
+			}
+			write_index += width
+		case 'U':
+			code_point, hex_ok := parse_hex_fixed(inner, read_index, 8)
+			if !hex_ok || code_point > 0x10FFFF || (code_point >= 0xD800 && code_point <= 0xDFFF) do return 0, false
+			read_index += 8
+			encoded, width := encode_utf8_code_point(code_point)
+			if write_output {
+				if write_index + width > len(output) do return 0, false
+				for offset in 0 ..< width {
+					output[write_index + offset] = encoded[offset]
+				}
+			}
+			write_index += width
+		case:
+			return 0, false
+		}
+	}
+	return write_index, true
+}
+
+// Unquotes a double-quoted (`"..."`) or raw backtick (`` `...` ``) string literal.
+// Returns a zero-allocation view into text when no escape expansion is required;
+// otherwise allocates the unescaped UTF-8 string using allocator (defaulting to `context.allocator`).
+unquote_string :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, allocated: bool, ok: bool) {
+	if len(text) < 2 do return "", false, false
+	bytes := transmute([]u8)text
+	quote := bytes[0]
+	if quote != '"' && quote != '`' do return "", false, false
+	if bytes[len(bytes) - 1] != quote do return "", false, false
+	inner := text[1 : len(text) - 1]
+	inner_bytes := transmute([]u8)inner
+
+	if quote == '`' {
+		for character in inner_bytes {
+			if character == '`' do return "", false, false
+		}
+		return inner, false, true
+	}
+
+	has_escape := false
+	for character in inner_bytes {
+		if character == '\\' {
+			has_escape = true
+			break
+		}
+		if character == '"' || character == '\n' do return "", false, false
+	}
+	if !has_escape do return inner, false, true
+
+	output_length, valid := unquote_double_quoted(inner_bytes, nil, false)
+	if !valid do return "", false, false
+	if output_length == 0 do return "", false, true
+
+	actual := allocator
+	if actual.procedure == nil do actual = context.allocator
+	if actual.procedure == nil do return "", false, false
+
+	buffer, alloc_err := memory.allocate_bytes_non_zeroed(output_length, 1, actual, location)
+	if alloc_err != .None do return "", false, false
+	written, write_ok := unquote_double_quoted(inner_bytes, buffer, true)
+	if !write_ok || written != output_length {
+		memory.free_slice(buffer, actual, location)
+		return "", false, false
+	}
+	return transmute(string)buffer, true, true
+}

@@ -1,0 +1,1146 @@
+#module ppmd
+
+// Pure-Formula PPMd order-N predictive partial matching codec (`compress`,
+// `decompress`, `pack_params`, `unpack_params`) with carryless range coding,
+// context tree and suffix links, binary context probability tables, secondary
+// escape estimation, exclusion masking, and standard 2-byte parameter packing
+// across `Restoration_Method` (Restart, Cut_Off, Freeze). Zero OS imports.
+//
+// ```formula
+// #module example
+//
+// #import "std:compress/ppmd"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	backing: [262144]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	payload := transmute([]u8)string("formula ppmd predictive matching repeats repeats!")
+// 	opts := ppmd.Options{max_contexts_override = 1024}
+// 	compressed, comp_err := ppmd.compress(payload, opts, alloc)
+// 	assert(comp_err == .None)
+// 	defer memory.free_slice(compressed, alloc)
+// 	restored, dec_err := ppmd.decompress(compressed, opts, allocator = alloc)
+// 	assert(dec_err == .None && memory.bytes_equal(restored, payload))
+// 	memory.free_slice(restored, alloc)
+// 	return 0
+// }
+// ```
+
+#import "std:compress"
+#import "std:memory"
+
+// Minimum valid PPMd model order (per PKZIP/7z parameter format).
+MIN_ORDER :: u8(2)
+
+// Maximum valid PPMd model order (per PKZIP/7z parameter format).
+MAX_ORDER :: u8(16)
+
+// Default PPMd model order.
+DEFAULT_ORDER :: u8(6)
+
+// Minimum valid PPMd memory allocation size in megabytes.
+MIN_MEMORY_MB :: u16(1)
+
+// Maximum valid PPMd memory allocation size in megabytes.
+MAX_MEMORY_MB :: u16(256)
+
+// Default PPMd memory size in megabytes.
+DEFAULT_MEMORY_MB :: u16(1)
+
+// Standardized PPMd memory restoration method when the context pool fills.
+Restoration_Method :: enum u8 {
+	Restart = 0, // reset the context model completely
+	Cut_Off = 1, // prune deep contexts and rescale frequencies
+	Freeze  = 2, // stop allocating new contexts and continue updating frequencies
+}
+
+// Configuration for PPMd compression and decompression.
+// Zero value selects order 6, 1 MiB memory limit, and `Restoration_Method.Restart`.
+Options :: struct {
+	order:                 u8,                 // model order 2..16 (0 defaults to 6)
+	memory_megabytes:      u16,                // memory budget 1..256 MiB (0 defaults to 1)
+	restoration:           Restoration_Method, // pool-full restoration behavior
+	max_contexts_override: int,                // optional deterministic context cap (0 uses memory_megabytes)
+}
+
+// ============================================================================
+// Standard 2-Byte Parameter Packing
+// ============================================================================
+
+// Packs PPMd `order` (2..16), `memory_megabytes` (1..256), and restoration method
+// into the standard 16-bit PKZIP/7z PPMd parameter header word.
+pack_params :: proc "contextless" (
+	order:            u8,
+	memory_megabytes: u16,
+	restoration:      Restoration_Method,
+) -> (packed: u16, ok: bool) {
+	if order < MIN_ORDER || order > MAX_ORDER do return 0, false
+	if memory_megabytes < MIN_MEMORY_MB || memory_megabytes > MAX_MEMORY_MB do return 0, false
+	if u8(restoration) > u8(Restoration_Method.Freeze) do return 0, false
+	word := u16(order - 1) | ((memory_megabytes - 1) << 4) | (u16(restoration) << 12)
+	return word, true
+}
+
+// Unpacks a 16-bit PKZIP/7z PPMd parameter header word into `order` (2..16),
+// `memory_megabytes` (1..256), and `Restoration_Method`.
+unpack_params :: proc "contextless" (
+	packed: u16,
+) -> (order: u8, memory_megabytes: u16, restoration: Restoration_Method, ok: bool) {
+	raw_order := u8((packed & 0x000F) + 1)
+	raw_mem := ((packed >> 4) & 0x00FF) + 1
+	raw_rest := u8((packed >> 12) & 0x000F)
+	if raw_order < MIN_ORDER || raw_order > MAX_ORDER do return 0, 0, .Restart, false
+	if raw_rest > u8(Restoration_Method.Freeze) do return 0, 0, .Restart, false
+	method := Restoration_Method.Restart
+	switch raw_rest {
+	case 0: method = .Restart
+	case 1: method = .Cut_Off
+	case 2: method = .Freeze
+	}
+	return raw_order, raw_mem, method, true
+}
+
+// ============================================================================
+// Carryless Subbotin Range Coder
+// ============================================================================
+
+@(private)
+PPMD_RC_TOP :: u32(1 << 24)
+@(private)
+PPMD_RC_BOT :: u32(1 << 15)
+@(private)
+PPMD_BIN_SCALE :: u32(1 << 14)
+@(private)
+PPMD_EOF_SYMBOL :: 256
+
+@(private)
+Ppmd_Range_Encoder :: struct {
+	output:   ^compress.Byte_Writer,
+	location: Source_Place,
+	low:      u32,
+	range:    u32,
+}
+
+@(private)
+ppmd_rc_encoder_init :: proc "contextless" (encoder: ^Ppmd_Range_Encoder, output: ^compress.Byte_Writer, location: Source_Place) {
+	encoder.output = output
+	encoder.location = location
+	encoder.low = 0
+	encoder.range = ~u32(0)
+}
+
+@(private)
+ppmd_rc_encode :: proc(encoder: ^Ppmd_Range_Encoder, cum_freq: u32, freq: u32, total: u32) {
+	encoder.range /= total
+	encoder.low += cum_freq * encoder.range
+	encoder.range *= freq
+	for {
+		if (encoder.low ~ (encoder.low + encoder.range)) >= PPMD_RC_TOP {
+			if encoder.range >= PPMD_RC_BOT do break
+			encoder.range = (u32(0) - encoder.low) & (PPMD_RC_BOT - 1)
+		}
+		_ = compress.writer_push_byte(encoder.output, u8(encoder.low >> 24), encoder.location)
+		encoder.range <<= 8
+		encoder.low <<= 8
+	}
+}
+
+@(private)
+ppmd_rc_encoder_flush :: proc(encoder: ^Ppmd_Range_Encoder) {
+	for _ in 0 ..< 4 {
+		_ = compress.writer_push_byte(encoder.output, u8(encoder.low >> 24), encoder.location)
+		encoder.low <<= 8
+	}
+}
+
+@(private)
+Ppmd_Range_Decoder :: struct {
+	source:    []u8,
+	position:  int,
+	low:       u32,
+	range:     u32,
+	code:      u32,
+	corrupted: bool,
+}
+
+@(private)
+ppmd_rc_decoder_init :: proc "contextless" (decoder: ^Ppmd_Range_Decoder, source: []u8) -> bool {
+	if len(source) < 4 do return false
+	decoder.source = source
+	decoder.position = 4
+	decoder.low = 0
+	decoder.range = ~u32(0)
+	decoder.code = (u32(source[0]) << 24) |
+		(u32(source[1]) << 16) |
+		(u32(source[2]) << 8) |
+		u32(source[3])
+	decoder.corrupted = false
+	return true
+}
+
+@(private)
+ppmd_rc_get_threshold :: proc "contextless" (decoder: ^Ppmd_Range_Decoder, total: u32) -> (threshold: u32, ok: bool) {
+	decoder.range /= total
+	if decoder.range == 0 {
+		decoder.corrupted = true
+		return 0, false
+	}
+	value := (decoder.code - decoder.low) / decoder.range
+	if value >= total {
+		decoder.corrupted = true
+		return 0, false
+	}
+	return value, true
+}
+
+@(private)
+ppmd_rc_decode :: proc "contextless" (decoder: ^Ppmd_Range_Decoder, cum_freq: u32, freq: u32) {
+	decoder.low += cum_freq * decoder.range
+	decoder.range *= freq
+	for {
+		if (decoder.low ~ (decoder.low + decoder.range)) >= PPMD_RC_TOP {
+			if decoder.range >= PPMD_RC_BOT do break
+			decoder.range = (u32(0) - decoder.low) & (PPMD_RC_BOT - 1)
+		}
+		next_byte := u8(0)
+		if decoder.position < len(decoder.source) {
+			next_byte = decoder.source[decoder.position]
+			decoder.position += 1
+		} else {
+			decoder.corrupted = true
+		}
+		decoder.code = (decoder.code << 8) | u32(next_byte)
+		decoder.range <<= 8
+		decoder.low <<= 8
+	}
+}
+
+// ============================================================================
+// PPMd Context Tree, Binary Contexts, and Secondary Escape Estimation (SEE)
+// ============================================================================
+
+@(private)
+Ppmd_Context :: struct {
+	suffix:      i32,
+	first_state: i32,
+	num_stats:   u16,
+	summ_freq:   u16,
+	depth:       u8,
+	flags:       u8,
+}
+
+@(private)
+Ppmd_State :: struct {
+	symbol:    u8,
+	freq:      u8,
+	successor: i32,
+	next:      i32,
+}
+
+@(private)
+Ppmd_See :: struct {
+	summ:  u16,
+	shift: u8,
+	count: u8,
+}
+
+@(private)
+Ppmd_Model :: struct {
+	allocator:        Allocator,
+	location:         Source_Place,
+	max_order:        u8,
+	restoration:      Restoration_Method,
+	max_contexts:     int,
+	max_states:       int,
+	contexts:         [^]Ppmd_Context,
+	context_count:    int,
+	context_capacity: int,
+	states:           [^]Ppmd_State,
+	state_count:      int,
+	state_capacity:   int,
+	active_context:   i32,
+	frozen:           bool,
+	char_mask:        [256]u32,
+	mask_generation:  u32,
+	bin_summ:         [25][64]u16,
+	see_table:        [25][16]Ppmd_See,
+}
+
+@(private)
+ppmd_resolve_options :: proc "contextless" (options: Options) -> (
+	order:        u8,
+	max_contexts: int,
+	max_states:   int,
+	restoration:  Restoration_Method,
+	ok:           bool,
+) {
+	resolved_order := options.order
+	if resolved_order == 0 do resolved_order = DEFAULT_ORDER
+	if resolved_order < MIN_ORDER || resolved_order > MAX_ORDER {
+		return 0, 0, 0, .Restart, false
+	}
+	mem_mb := options.memory_megabytes
+	if mem_mb == 0 do mem_mb = DEFAULT_MEMORY_MB
+	if mem_mb < MIN_MEMORY_MB || mem_mb > MAX_MEMORY_MB {
+		return 0, 0, 0, .Restart, false
+	}
+	if u8(options.restoration) > u8(Restoration_Method.Freeze) {
+		return 0, 0, 0, .Restart, false
+	}
+
+	ctx_cap := int(mem_mb) * 16384 // ~16k contexts per MiB (deterministic budget)
+	if options.max_contexts_override > 0 {
+		ctx_cap = options.max_contexts_override
+		if ctx_cap < 16 do ctx_cap = 16
+	}
+	state_cap := ctx_cap * 3
+	return resolved_order, ctx_cap, state_cap, options.restoration, true
+}
+
+@(private)
+ppmd_reset_tables :: proc "contextless" (model: ^Ppmd_Model) {
+	// Initialize binary probability estimates around 50%..80% biased by symbol frequency.
+	for freq_idx in 0 ..< 25 {
+		base := u16(4096 + freq_idx * 420)
+		if base > 15000 do base = 15000
+		for ctx_idx in 0 ..< 64 {
+			model.bin_summ[freq_idx][ctx_idx] = base
+		}
+	}
+	// Initialize SEE secondary escape estimation contexts.
+	for ns_idx in 0 ..< 25 {
+		init_val := u16(5 * ns_idx + 10)
+		for ctx_idx in 0 ..< 16 {
+			model.see_table[ns_idx][ctx_idx] = Ppmd_See{
+				summ  = init_val << 3,
+				shift = 3,
+				count = 4,
+			}
+		}
+	}
+}
+
+@(private)
+ppmd_model_reset_root :: proc "contextless" (model: ^Ppmd_Model) {
+	model.context_count = 1
+	model.state_count = 0
+	model.active_context = 0
+	model.frozen = false
+	model.contexts[0] = Ppmd_Context{
+		suffix      = -1,
+		first_state = -1,
+		num_stats   = 0,
+		summ_freq   = 0,
+		depth       = 0,
+		flags       = 0,
+	}
+	ppmd_reset_tables(model)
+}
+
+@(private)
+ppmd_model_init :: proc(
+	model:        ^Ppmd_Model,
+	max_order:    u8,
+	max_contexts: int,
+	max_states:   int,
+	restoration:  Restoration_Method,
+	allocator:    Allocator,
+	location:     Source_Place,
+) -> bool {
+	model^ = {}
+	model.allocator = allocator
+	model.location = location
+	model.max_order = max_order
+	model.restoration = restoration
+	model.max_contexts = max_contexts
+	model.max_states = max_states
+
+	init_contexts := 256
+	if init_contexts > max_contexts do init_contexts = max_contexts
+	init_states := 768
+	if init_states > max_states do init_states = max_states
+
+	ctx_slice, ctx_err := memory.make_slice(Ppmd_Context, init_contexts, allocator, location)
+	if ctx_err != .None do return false
+	state_slice, st_err := memory.make_slice(Ppmd_State, init_states, allocator, location)
+	if st_err != .None {
+		memory.free_slice(ctx_slice, allocator, location)
+		return false
+	}
+
+	model.contexts = raw_data(ctx_slice)
+	model.context_capacity = init_contexts
+	model.states = raw_data(state_slice)
+	model.state_capacity = init_states
+	ppmd_model_reset_root(model)
+	return true
+}
+
+@(private)
+ppmd_model_destroy :: proc(model: ^Ppmd_Model) {
+	if model == nil do return
+	if model.states != nil && model.state_capacity > 0 {
+		memory.free_slice(model.states[:model.state_capacity], model.allocator, model.location)
+	}
+	if model.contexts != nil && model.context_capacity > 0 {
+		memory.free_slice(model.contexts[:model.context_capacity], model.allocator, model.location)
+	}
+	model.states = nil
+	model.state_capacity = 0
+	model.contexts = nil
+	model.context_capacity = 0
+}
+
+@(private)
+ppmd_ensure_context_slot :: proc(model: ^Ppmd_Model) -> (index: i32, ok: bool, oom: bool) {
+	if model.context_count >= model.max_contexts do return -1, false, false
+	if model.context_count >= model.context_capacity {
+		new_cap := model.context_capacity * 2
+		if new_cap > model.max_contexts do new_cap = model.max_contexts
+		new_slice, alloc_err := memory.make_slice(Ppmd_Context, new_cap, model.allocator, model.location)
+		if alloc_err != .None do return -1, false, true
+		for i in 0 ..< model.context_count {
+			new_slice[i] = model.contexts[i]
+		}
+		if model.contexts != nil && model.context_capacity > 0 {
+			memory.free_slice(model.contexts[:model.context_capacity], model.allocator, model.location)
+		}
+		model.contexts = raw_data(new_slice)
+		model.context_capacity = new_cap
+	}
+	idx := i32(model.context_count)
+	model.context_count += 1
+	return idx, true, false
+}
+
+@(private)
+ppmd_ensure_state_slot :: proc(model: ^Ppmd_Model) -> (index: i32, ok: bool, oom: bool) {
+	if model.state_count >= model.max_states do return -1, false, false
+	if model.state_count >= model.state_capacity {
+		new_cap := model.state_capacity * 2
+		if new_cap > model.max_states do new_cap = model.max_states
+		new_slice, alloc_err := memory.make_slice(Ppmd_State, new_cap, model.allocator, model.location)
+		if alloc_err != .None do return -1, false, true
+		for i in 0 ..< model.state_count {
+			new_slice[i] = model.states[i]
+		}
+		if model.states != nil && model.state_capacity > 0 {
+			memory.free_slice(model.states[:model.state_capacity], model.allocator, model.location)
+		}
+		model.states = raw_data(new_slice)
+		model.state_capacity = new_cap
+	}
+	idx := i32(model.state_count)
+	model.state_count += 1
+	return idx, true, false
+}
+
+@(private)
+ppmd_see_get_mean :: proc "contextless" (see: ^Ppmd_See) -> u32 {
+	mean := u32(see.summ) >> u32(see.shift)
+	see.summ -= u16(mean)
+	if mean == 0 do return 1
+	return mean
+}
+
+@(private)
+ppmd_see_update :: proc "contextless" (see: ^Ppmd_See, escaped: bool, total_freq: u32, esc_freq: u32) {
+	if escaped {
+		see.summ += u16(esc_freq)
+		if see.summ > 16000 {
+			see.summ >>= 1
+			if see.shift < 7 do see.shift += 1
+		}
+	} else {
+		if total_freq > 0 && see.summ > 4 {
+			see.summ -= 1
+		}
+	}
+	if see.shift < 7 {
+		see.count -= 1
+		if see.count == 0 {
+			see.summ += see.summ
+			see.shift += 1
+			see.count = u8(3 << see.shift)
+		}
+	}
+}
+
+@(private)
+ppmd_bin_indices :: proc "contextless" (model: ^Ppmd_Model, ctx: ^Ppmd_Context, freq: u8) -> (row: int, col: int) {
+	f_idx := int(freq) - 1
+	if f_idx < 0 do f_idx = 0
+	if f_idx > 24 do f_idx = 24
+	suffix_stats := 0
+	if ctx.suffix >= 0 {
+		suffix_stats = int(model.contexts[ctx.suffix].num_stats)
+	}
+	ns_bucket := suffix_stats
+	if ns_bucket > 7 do ns_bucket = 7
+	depth_bucket := int(ctx.depth)
+	if depth_bucket > 7 do depth_bucket = 7
+	return f_idx, (depth_bucket << 3) | ns_bucket
+}
+
+@(private)
+ppmd_see_indices :: proc "contextless" (model: ^Ppmd_Model, ctx: ^Ppmd_Context, unmasked: int) -> (row: int, col: int) {
+	row_idx := unmasked - 2
+	if row_idx < 0 do row_idx = 0
+	if row_idx > 24 do row_idx = 24
+	col_idx := 0
+	if ctx.suffix >= 0 {
+		parent := &model.contexts[ctx.suffix]
+		if int(parent.num_stats) > int(ctx.num_stats) * 2 do col_idx |= 1
+	}
+	if int(ctx.summ_freq) < int(ctx.num_stats) * 4 do col_idx |= 2
+	if ctx.depth >= 2 do col_idx |= 4
+	if ctx.depth >= 4 do col_idx |= 8
+	return row_idx, col_idx
+}
+
+@(private)
+ppmd_next_mask_generation :: proc "contextless" (model: ^Ppmd_Model) {
+	model.mask_generation += 1
+	if model.mask_generation == 0 {
+		for i in 0 ..< 256 {
+			model.char_mask[i] = 0
+		}
+		model.mask_generation = 1
+	}
+}
+
+@(private)
+ppmd_rescale_context :: proc "contextless" (model: ^Ppmd_Model, ctx_idx: i32) {
+	ctx := &model.contexts[ctx_idx]
+	total: u16 = 0
+	st_idx := ctx.first_state
+	for st_idx >= 0 {
+		st := &model.states[st_idx]
+		st.freq = (st.freq + 1) >> 1
+		if st.freq == 0 do st.freq = 1
+		total += u16(st.freq)
+		st_idx = st.next
+	}
+	ctx.summ_freq = total
+}
+
+@(private)
+ppmd_cut_off_restore :: proc(model: ^Ppmd_Model) -> bool {
+	// Prune contexts deeper than cutoff_depth and compact live contexts and states deterministically.
+	cutoff_depth := model.max_order / 2
+	if cutoff_depth < 1 do cutoff_depth = 1
+
+	ctx_remap, cr_err := memory.make_slice(i32, model.context_count, model.allocator, model.location)
+	if cr_err != .None do return false
+	defer memory.free_slice(ctx_remap, model.allocator, model.location)
+
+	new_ctx_count := 0
+	for i in 0 ..< model.context_count {
+		if model.contexts[i].depth <= cutoff_depth {
+			ctx_remap[i] = i32(new_ctx_count)
+			new_ctx_count += 1
+		} else {
+			ctx_remap[i] = -1
+		}
+	}
+
+	// If pruning did not reclaim at least 25% of context slots, fall back to a clean model restart.
+	if new_ctx_count * 4 >= model.max_contexts * 3 {
+		ppmd_model_reset_root(model)
+		return true
+	}
+
+	// Compact surviving contexts in place (new index <= old index always holds).
+	for i in 0 ..< model.context_count {
+		mapped := ctx_remap[i]
+		if mapped < 0 do continue
+		ctx := model.contexts[i]
+		if ctx.suffix >= 0 {
+			ctx.suffix = ctx_remap[ctx.suffix]
+		}
+		model.contexts[mapped] = ctx
+	}
+	model.context_count = new_ctx_count
+
+	// Rebuild compact state pool for surviving contexts and halve frequencies.
+	new_states, ns_err := memory.make_slice(Ppmd_State, model.state_capacity, model.allocator, model.location)
+	if ns_err != .None do return false
+	defer memory.free_slice(new_states, model.allocator, model.location)
+	new_state_count := 0
+
+	for ci in 0 ..< model.context_count {
+		ctx := &model.contexts[ci]
+		head := i32(-1)
+		tail := i32(-1)
+		total: u16 = 0
+		count: u16 = 0
+
+		st_idx := ctx.first_state
+		for st_idx >= 0 {
+			old_st := model.states[st_idx]
+			st_idx = old_st.next
+			if new_state_count >= model.max_states do break
+
+			succ := old_st.successor
+			if succ >= 0 && int(succ) < len(ctx_remap) {
+				succ = ctx_remap[succ]
+			} else {
+				succ = -1
+			}
+			new_freq := (old_st.freq + 1) >> 1
+			if new_freq == 0 do new_freq = 1
+
+			slot := i32(new_state_count)
+			new_state_count += 1
+			new_states[slot] = Ppmd_State{
+				symbol    = old_st.symbol,
+				freq      = new_freq,
+				successor = succ,
+				next      = -1,
+			}
+			if head < 0 {
+				head = slot
+				tail = slot
+			} else {
+				new_states[tail].next = slot
+				tail = slot
+			}
+			total += u16(new_freq)
+			count += 1
+		}
+		ctx.first_state = head
+		ctx.num_stats = count
+		ctx.summ_freq = total
+	}
+
+	for i in 0 ..< new_state_count {
+		model.states[i] = new_states[i]
+	}
+	model.state_count = new_state_count
+
+	// Remap active_context to deepest surviving suffix.
+	active := model.active_context
+	for active >= 0 {
+		if int(active) < len(ctx_remap) && ctx_remap[active] >= 0 {
+			model.active_context = ctx_remap[active]
+			return true
+		}
+		// Walk down until root (index 0 always survives).
+		break
+	}
+	model.active_context = 0
+	return true
+}
+
+@(private)
+ppmd_handle_pool_full :: proc(model: ^Ppmd_Model) -> bool {
+	switch model.restoration {
+	case .Restart:
+		ppmd_model_reset_root(model)
+		return true
+	case .Cut_Off:
+		return ppmd_cut_off_restore(model)
+	case .Freeze:
+		model.frozen = true
+		return true
+	}
+	return true
+}
+
+@(private)
+ppmd_update_model :: proc(
+	model:       ^Ppmd_Model,
+	symbol:      u8,
+	found_ctx:   i32,
+	found_state: i32,
+) -> compress.Error {
+	// Boost matched symbol frequency and promote toward list head.
+	if found_ctx >= 0 && found_state >= 0 {
+		ctx := &model.contexts[found_ctx]
+		st := &model.states[found_state]
+		increment := u8(4)
+		if ctx.num_stats == 1 do increment = 2
+		st.freq += increment
+		ctx.summ_freq += u16(increment)
+
+		// Move found_state to front of context list when its frequency beats the head.
+		if ctx.first_state != found_state && st.freq >= model.states[ctx.first_state].freq {
+			prev := ctx.first_state
+			for prev >= 0 && model.states[prev].next != found_state {
+				prev = model.states[prev].next
+			}
+			if prev >= 0 {
+				model.states[prev].next = st.next
+				st.next = ctx.first_state
+				ctx.first_state = found_state
+			}
+		}
+
+		if st.freq > 124 || ctx.summ_freq > 16000 {
+			ppmd_rescale_context(model, found_ctx)
+		}
+	}
+
+	// Check pool capacity proactively before extending the suffix chain so restoration is atomic.
+	if !model.frozen {
+		headroom := int(model.max_order) + 2
+		if model.context_count + headroom > model.max_contexts ||
+			model.state_count + headroom > model.max_states {
+			if !ppmd_handle_pool_full(model) do return .Out_Of_Memory
+		}
+	}
+
+	// Collect current active suffix chain from deepest active context down to root (0).
+	chain: [MAX_ORDER + 2]i32
+	chain_len := 0
+	walk := model.active_context
+	for walk >= 0 && chain_len < len(chain) {
+		chain[chain_len] = walk
+		chain_len += 1
+		walk = model.contexts[walk].suffix
+	}
+	if chain_len == 0 {
+		chain[0] = 0
+		chain_len = 1
+	}
+
+	// Walk from root (depth 0) up to deepest context, inserting missing symbol states
+	// and maintaining exact suffix links for newly created child contexts.
+	prev_child := i32(0)
+	for index := chain_len - 1; index >= 0; index -= 1 {
+		ctx_idx := chain[index]
+		ctx := &model.contexts[ctx_idx]
+
+		// Search for symbol in ctx_idx.
+		st_idx := ctx.first_state
+		for st_idx >= 0 {
+			if model.states[st_idx].symbol == symbol do break
+			st_idx = model.states[st_idx].next
+		}
+
+		if st_idx < 0 {
+			if model.frozen {
+				// Frozen model stops adding unseen states; follow deepest available suffix.
+				continue
+			}
+			new_st, slot_ok, oom := ppmd_ensure_state_slot(model)
+			if oom do return .Out_Of_Memory
+			if !slot_ok {
+				if !ppmd_handle_pool_full(model) do return .Out_Of_Memory
+				return .None
+			}
+			// Re-fetch ctx pointer in case states/contexts grew.
+			ctx = &model.contexts[ctx_idx]
+			model.states[new_st] = Ppmd_State{
+				symbol    = symbol,
+				freq      = 1,
+				successor = -1,
+				next      = ctx.first_state,
+			}
+			ctx.first_state = new_st
+			ctx.num_stats += 1
+			ctx.summ_freq += 1
+			if ctx.summ_freq > 16000 {
+				ppmd_rescale_context(model, ctx_idx)
+			}
+			st_idx = new_st
+		}
+
+		if ctx.depth < model.max_order {
+			succ := model.states[st_idx].successor
+			if succ < 0 && !model.frozen {
+				new_ctx, ctx_ok, oom := ppmd_ensure_context_slot(model)
+				if oom do return .Out_Of_Memory
+				if !ctx_ok {
+					if !ppmd_handle_pool_full(model) do return .Out_Of_Memory
+					return .None
+				}
+				child_depth := model.contexts[ctx_idx].depth + 1
+				model.contexts[new_ctx] = Ppmd_Context{
+					suffix      = prev_child,
+					first_state = -1,
+					num_stats   = 0,
+					summ_freq   = 0,
+					depth       = child_depth,
+					flags       = 0,
+				}
+				model.states[st_idx].successor = new_ctx
+				succ = new_ctx
+			}
+			if succ >= 0 {
+				prev_child = succ
+			}
+		}
+	}
+
+	model.active_context = prev_child
+	return .None
+}
+
+// ============================================================================
+// Public PPMd Compression and Decompression APIs
+// ============================================================================
+
+@(private)
+ppmd_encode_symbol :: proc(
+	encoder: ^Ppmd_Range_Encoder,
+	model:   ^Ppmd_Model,
+	target:  int,
+) -> (found_ctx: i32, found_state: i32) {
+	ppmd_next_mask_generation(model)
+	gen := model.mask_generation
+	ctx_idx := model.active_context
+
+	for ctx_idx >= 0 {
+		ctx := &model.contexts[ctx_idx]
+		if ctx.num_stats == 0 {
+			ctx_idx = ctx.suffix
+			continue
+		}
+
+		if ctx.num_stats == 1 {
+			st := &model.states[ctx.first_state]
+			if model.char_mask[st.symbol] == gen {
+				ctx_idx = ctx.suffix
+				continue
+			}
+			row, col := ppmd_bin_indices(model, ctx, st.freq)
+			prob_ptr := &model.bin_summ[row][col]
+			prob := u32(prob_ptr^)
+			if int(st.symbol) == target {
+				ppmd_rc_encode(encoder, 0, prob, PPMD_BIN_SCALE)
+				mean := prob >> 7
+				updated := prob + 128 - mean
+				if updated > PPMD_BIN_SCALE - 128 do updated = PPMD_BIN_SCALE - 128
+				prob_ptr^ = u16(updated)
+				return ctx_idx, ctx.first_state
+			}
+			ppmd_rc_encode(encoder, prob, PPMD_BIN_SCALE - prob, PPMD_BIN_SCALE)
+			mean := prob >> 7
+			updated := prob - mean
+			if updated < 128 do updated = 128
+			prob_ptr^ = u16(updated)
+			model.char_mask[st.symbol] = gen
+			ctx_idx = ctx.suffix
+			continue
+		}
+
+		// Multi-symbol context with exclusion mask and SEE escape estimation.
+		unmasked_sum: u32 = 0
+		unmasked_count := 0
+		hit_state := i32(-1)
+		hit_cum: u32 = 0
+		hit_freq: u32 = 0
+
+		st_idx := ctx.first_state
+		for st_idx >= 0 {
+			st := &model.states[st_idx]
+			if model.char_mask[st.symbol] != gen {
+				if int(st.symbol) == target {
+					hit_state = st_idx
+					hit_cum = unmasked_sum
+					hit_freq = u32(st.freq)
+				}
+				unmasked_sum += u32(st.freq)
+				unmasked_count += 1
+			}
+			st_idx = st.next
+		}
+
+		if unmasked_count == 0 {
+			ctx_idx = ctx.suffix
+			continue
+		}
+
+		row, col := ppmd_see_indices(model, ctx, unmasked_count)
+		see := &model.see_table[row][col]
+		esc_freq := ppmd_see_get_mean(see)
+		total := unmasked_sum + esc_freq
+
+		if hit_state >= 0 {
+			ppmd_rc_encode(encoder, hit_cum, hit_freq, total)
+			ppmd_see_update(see, false, unmasked_sum, esc_freq)
+			return ctx_idx, hit_state
+		}
+
+		ppmd_rc_encode(encoder, unmasked_sum, esc_freq, total)
+		ppmd_see_update(see, true, unmasked_sum, esc_freq)
+
+		// Exclude all symbols from this context before stepping to suffix.
+		st_idx = ctx.first_state
+		for st_idx >= 0 {
+			model.char_mask[model.states[st_idx].symbol] = gen
+			st_idx = model.states[st_idx].next
+		}
+		ctx_idx = ctx.suffix
+	}
+
+	// Order -1 uniform fallback over unmasked bytes 0..255 plus EOF symbol (256).
+	unmasked_bytes: u32 = 0
+	target_rank: u32 = 0
+	for sym in 0 ..< 256 {
+		if model.char_mask[sym] != gen {
+			if sym == target {
+				target_rank = unmasked_bytes
+			}
+			unmasked_bytes += 1
+		}
+	}
+	total := unmasked_bytes + 1
+	if target == PPMD_EOF_SYMBOL {
+		ppmd_rc_encode(encoder, unmasked_bytes, 1, total)
+	} else {
+		ppmd_rc_encode(encoder, target_rank, 1, total)
+	}
+	return -1, -1
+}
+
+@(private)
+ppmd_decode_symbol :: proc "contextless" (
+	decoder: ^Ppmd_Range_Decoder,
+	model:   ^Ppmd_Model,
+) -> (symbol: int, found_ctx: i32, found_state: i32, ok: bool) {
+	ppmd_next_mask_generation(model)
+	gen := model.mask_generation
+	ctx_idx := model.active_context
+
+	for ctx_idx >= 0 {
+		ctx := &model.contexts[ctx_idx]
+		if ctx.num_stats == 0 {
+			ctx_idx = ctx.suffix
+			continue
+		}
+
+		if ctx.num_stats == 1 {
+			st := &model.states[ctx.first_state]
+			if model.char_mask[st.symbol] == gen {
+				ctx_idx = ctx.suffix
+				continue
+			}
+			row, col := ppmd_bin_indices(model, ctx, st.freq)
+			prob_ptr := &model.bin_summ[row][col]
+			prob := u32(prob_ptr^)
+			threshold, thresh_ok := ppmd_rc_get_threshold(decoder, PPMD_BIN_SCALE)
+			if !thresh_ok do return 0, -1, -1, false
+
+			if threshold < prob {
+				ppmd_rc_decode(decoder, 0, prob)
+				mean := prob >> 7
+				updated := prob + 128 - mean
+				if updated > PPMD_BIN_SCALE - 128 do updated = PPMD_BIN_SCALE - 128
+				prob_ptr^ = u16(updated)
+				return int(st.symbol), ctx_idx, ctx.first_state, !decoder.corrupted
+			}
+
+			ppmd_rc_decode(decoder, prob, PPMD_BIN_SCALE - prob)
+			mean := prob >> 7
+			updated := prob - mean
+			if updated < 128 do updated = 128
+			prob_ptr^ = u16(updated)
+			model.char_mask[st.symbol] = gen
+			ctx_idx = ctx.suffix
+			continue
+		}
+
+		// Multi-symbol context with exclusion mask and SEE escape estimation.
+		unmasked_sum: u32 = 0
+		unmasked_count := 0
+		st_idx := ctx.first_state
+		for st_idx >= 0 {
+			st := &model.states[st_idx]
+			if model.char_mask[st.symbol] != gen {
+				unmasked_sum += u32(st.freq)
+				unmasked_count += 1
+			}
+			st_idx = st.next
+		}
+
+		if unmasked_count == 0 {
+			ctx_idx = ctx.suffix
+			continue
+		}
+
+		row, col := ppmd_see_indices(model, ctx, unmasked_count)
+		see := &model.see_table[row][col]
+		esc_freq := ppmd_see_get_mean(see)
+		total := unmasked_sum + esc_freq
+
+		threshold, thresh_ok := ppmd_rc_get_threshold(decoder, total)
+		if !thresh_ok do return 0, -1, -1, false
+
+		if threshold < unmasked_sum {
+			cum: u32 = 0
+			st_idx = ctx.first_state
+			for st_idx >= 0 {
+				st := &model.states[st_idx]
+				if model.char_mask[st.symbol] != gen {
+					freq := u32(st.freq)
+					if threshold < cum + freq {
+						ppmd_rc_decode(decoder, cum, freq)
+						ppmd_see_update(see, false, unmasked_sum, esc_freq)
+						return int(st.symbol), ctx_idx, st_idx, !decoder.corrupted
+					}
+					cum += freq
+				}
+				st_idx = st.next
+			}
+			return 0, -1, -1, false
+		}
+
+		ppmd_rc_decode(decoder, unmasked_sum, esc_freq)
+		ppmd_see_update(see, true, unmasked_sum, esc_freq)
+		st_idx = ctx.first_state
+		for st_idx >= 0 {
+			model.char_mask[model.states[st_idx].symbol] = gen
+			st_idx = model.states[st_idx].next
+		}
+		ctx_idx = ctx.suffix
+	}
+
+	// Order -1 uniform fallback.
+	unmasked_bytes: u32 = 0
+	for sym in 0 ..< 256 {
+		if model.char_mask[sym] != gen {
+			unmasked_bytes += 1
+		}
+	}
+	total := unmasked_bytes + 1
+	threshold, thresh_ok := ppmd_rc_get_threshold(decoder, total)
+	if !thresh_ok do return 0, -1, -1, false
+	ppmd_rc_decode(decoder, threshold, 1)
+	if decoder.corrupted do return 0, -1, -1, false
+	if threshold == unmasked_bytes {
+		return PPMD_EOF_SYMBOL, -1, -1, true
+	}
+
+	seen: u32 = 0
+	for sym in 0 ..< 256 {
+		if model.char_mask[sym] != gen {
+			if seen == threshold {
+				return sym, -1, -1, true
+			}
+			seen += 1
+		}
+	}
+	return 0, -1, -1, false
+}
+
+// Compresses `source` using PPMd order-N predictive partial matching into newly
+// allocated bytes using `allocator`.
+compress :: proc(
+	source:    []u8,
+	options:   Options = {},
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (compressed: []u8, error: compress.Error) {
+	if allocator.procedure == nil do return nil, .Invalid_Argument
+	order, max_contexts, max_states, restoration, opts_ok := ppmd_resolve_options(options)
+	if !opts_ok do return nil, .Invalid_Argument
+
+	model, model_err := memory.new(Ppmd_Model, allocator, location)
+	if model_err != .None {
+		return nil, .Out_Of_Memory
+	}
+	model_freed := false
+	defer if !model_freed {
+		ppmd_model_destroy(model)
+		memory.free_ptr(model, allocator, location)
+	}
+	if !ppmd_model_init(model, order, max_contexts, max_states, restoration, allocator, location) {
+		return nil, .Out_Of_Memory
+	}
+
+	output_writer := compress.Byte_Writer{allocator = allocator}
+	defer compress.writer_destroy(&output_writer, location)
+	encoder: Ppmd_Range_Encoder
+	ppmd_rc_encoder_init(&encoder, &output_writer, location)
+
+	for value in source {
+		found_ctx, found_state := ppmd_encode_symbol(&encoder, model, int(value))
+		if output_writer.failed {
+			return nil, .Out_Of_Memory
+		}
+		update_err := ppmd_update_model(model, value, found_ctx, found_state)
+		if update_err != .None {
+			return nil, update_err
+		}
+	}
+
+	// Emit explicit EOF symbol and flush range coder.
+	_, _ = ppmd_encode_symbol(&encoder, model, PPMD_EOF_SYMBOL)
+	ppmd_rc_encoder_flush(&encoder)
+	if output_writer.failed {
+		return nil, .Out_Of_Memory
+	}
+
+	ppmd_model_destroy(model)
+	memory.free_ptr(model, allocator, location)
+	model_freed = true
+
+	out, fin_ok := compress.writer_finish(&output_writer, location)
+	if !fin_ok do return nil, .Out_Of_Memory
+	return out, .None
+}
+
+// Decompresses a PPMd stream produced with matching `Options` into newly
+// allocated bytes using `allocator`.
+decompress :: proc(
+	source:              []u8,
+	options:             Options = {},
+	maximum_output_size: int = 0,
+	allocator:           Allocator = context.allocator,
+	location := #caller_location,
+) -> (decompressed: []u8, error: compress.Error) {
+	if allocator.procedure == nil || maximum_output_size < 0 do return nil, .Invalid_Argument
+	order, max_contexts, max_states, restoration, opts_ok := ppmd_resolve_options(options)
+	if !opts_ok do return nil, .Invalid_Argument
+
+	decoder: Ppmd_Range_Decoder
+	if !ppmd_rc_decoder_init(&decoder, source) do return nil, .Truncated_Input
+
+	model, model_err := memory.new(Ppmd_Model, allocator, location)
+	if model_err != .None {
+		return nil, .Out_Of_Memory
+	}
+	model_freed := false
+	defer if !model_freed {
+		ppmd_model_destroy(model)
+		memory.free_ptr(model, allocator, location)
+	}
+	if !ppmd_model_init(model, order, max_contexts, max_states, restoration, allocator, location) {
+		return nil, .Out_Of_Memory
+	}
+
+	output_writer := compress.Byte_Writer{allocator = allocator}
+	defer compress.writer_destroy(&output_writer, location)
+	for {
+		symbol, found_ctx, found_state, dec_ok := ppmd_decode_symbol(&decoder, model)
+		if !dec_ok {
+			if decoder.corrupted do return nil, .Truncated_Input
+			return nil, .Invalid_Data
+		}
+		if symbol == PPMD_EOF_SYMBOL do break
+
+		if maximum_output_size > 0 && output_writer.length >= maximum_output_size {
+			return nil, .Output_Too_Small
+		}
+		if !compress.writer_push_byte(&output_writer, u8(symbol), location) {
+			return nil, .Out_Of_Memory
+		}
+
+		update_err := ppmd_update_model(model, u8(symbol), found_ctx, found_state)
+		if update_err != .None {
+			return nil, update_err
+		}
+	}
+
+	ppmd_model_destroy(model)
+	memory.free_ptr(model, allocator, location)
+	model_freed = true
+
+	out, fin_ok := compress.writer_finish(&output_writer, location)
+	if !fin_ok do return nil, .Out_Of_Memory
+	return out, .None
+}

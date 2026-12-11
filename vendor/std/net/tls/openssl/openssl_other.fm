@@ -1,0 +1,74 @@
+#+build !linux !windows
+#module openssl
+
+#import "std:net/socket"
+#import "std:net/tls"
+
+// Stub OpenSSL context on unsupported platforms.
+Context :: struct {
+	_placeholder: u8,
+}
+
+@(private)
+openssl_available :: proc() -> bool {
+	return false
+}
+
+@(private)
+openssl_context_init :: proc(
+	verify_peer: bool,
+	trust_store: ^tls.Trust_Store,
+	alpn:        string,
+) -> (ctx: Context, err: tls.Tls_Error) {
+	_ = verify_peer; _ = trust_store; _ = alpn
+	return {}, .Unsupported_Platform
+}
+
+@(private)
+openssl_context_destroy :: proc(ctx: ^Context) {
+	if ctx != nil do ctx^ = {}
+}
+
+@(private)
+openssl_connect_with_context :: proc(
+	ctx:             ^Context,
+	stream:          ^tls.Tls_Stream,
+	tcp:             socket.Tcp_Stream,
+	server_name:     string,
+	verify_hostname: bool,
+) -> tls.Tls_Error {
+	_ = ctx; _ = stream; _ = tcp; _ = server_name; _ = verify_hostname
+	return .Unsupported_Platform
+}
+
+@(private)
+openssl_connect_dispatch :: proc(
+	user_data:       rawptr,
+	stream:          ^tls.Tls_Stream,
+	tcp:             socket.Tcp_Stream,
+	server_name:     string,
+	alpn:            string,
+	verify_peer:     bool,
+	verify_hostname: bool,
+	trust_store:     ^tls.Trust_Store,
+) -> tls.Tls_Error {
+	_ = user_data; _ = stream; _ = tcp; _ = server_name; _ = alpn; _ = verify_peer; _ = verify_hostname; _ = trust_store
+	return .Unsupported_Platform
+}
+
+@(private)
+openssl_read :: proc "contextless" (state: rawptr, buffer: []u8) -> (bytes_read: int, err: tls.Tls_Error) {
+	_ = state; _ = buffer
+	return 0, .Unsupported_Platform
+}
+
+@(private)
+openssl_write :: proc "contextless" (state: rawptr, data: []u8) -> (bytes_written: int, err: tls.Tls_Error) {
+	_ = state; _ = data
+	return 0, .Unsupported_Platform
+}
+
+@(private)
+openssl_close :: proc "contextless" (state: rawptr) {
+	_ = state
+}

@@ -1,0 +1,1183 @@
+#module modus
+
+// The records and the numbers of the module format of modus, version 9, that the writer writes, from
+// `modus:contract/module` and `modus:contract/format_header`.
+
+
+// The description of one enum.
+//
+// Example: `settings.Keyboard_Layout` is the enum "Keyboard_Layout" of 4
+// unsigned bytes, with the members `united_states` = 0 and `french` = 1.
+Enum_Type :: struct {
+	name_offset:  u32, // In the string table: the name of the type in its source.
+	name_count:   u32, // The bytes of the name.
+	first_member: u32, // An index in the member table. The members of an enum follow each other.
+	member_count: u32, // From 1 to ENUM_MEMBER_CAPACITY.
+	size:         u8, // The bytes of a value: 1, 2, 4 or 8, the backing type of the source.
+	unsigned:     bool, // The backing type has no sign.
+	reserved:     [6]u8, // 0.
+}
+
+// One member of an enum: its name, as a line names it after a ".", and its
+// value, the word that a call carries.
+Member :: struct {
+	name_offset: u32, // In the string table.
+	name_count:  u32, // From 1 to ENUM_MEMBER_NAME_CAPACITY bytes: a lower case letter, then lower case letters, digits and "_".
+	value:       i64, // Fits the size and the sign of its enum. An unsigned value of 8 bytes is its bits.
+}
+
+ENUM_MEMBER_NAME_CAPACITY :: 31 // The bytes of the name of a member at most: a candidate of the palette holds it.
+
+// What enum_type and function_enums_check refuse.
+Enum_Problem :: enum u8 {
+	None             = 0, // The enums of the function keep each rule.
+	No_Enum          = 1, // The detail names no enum of the table Enums, or an enum result has bits of a getter.
+	Bad_Size         = 2, // The size is not 1, 2, 4 or 8, or a reserved byte is not 0.
+	Bad_Member_Count = 3, // No member, more than ENUM_MEMBER_CAPACITY, or members outside the table Members.
+	Bad_Member_Name  = 4, // A name that is empty, too long, not a name of Lex in lower case, outside the string table, or given twice.
+	Bad_Member_Value = 5, // A value that the size and the sign do not hold, a value given twice, or a value outside 0 to 63 in the enum of an Enum_Set.
+	No_Getter        = 6, // The getter names no export of the module.
+	Bad_Getter       = 7, // The getter takes a parameter, gives an error record, or gives no Enum.
+	Getter_Type      = 8, // The getter gives another enum than its parameter takes.
+}
+
+// enum_detail_of reads the detail of an Enum parameter: the index of its
+// enum in the table Enums, and the index of its getter in the table
+// Exports, 0 for none.
+enum_detail_of :: proc "contextless" (detail: u32) -> (enum_index: u32, getter: u32) {
+	return detail & 0xFFFF, detail >> 16
+}
+
+// enum_member_name_valid says if a name is a name of a member: a lower case
+// letter, then lower case letters, digits and "_", as Lex reads a name
+// after a ".".
+enum_member_name_valid :: proc "contextless" (name: string) -> bool {
+	if len(name) == 0 || len(name) > ENUM_MEMBER_NAME_CAPACITY || name[0] < 'a' || name[0] > 'z' {
+		return false
+	}
+	for index in 0 ..< len(name) {
+		character := name[index]
+		if !(character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// One row of the table Facts: one fact type that the module writes. The
+// rows are sorted by key, and no two rows have one key.
+//
+// Example: the fact type `storage.Bad_Block` is the key 18017458693634389201,
+// the record "Bad_Block", the template "storage: the block {block} has a
+// wrong check {check}, expected {expected}" and the package name "storage".
+Fact :: struct {
+	key:             u64, // The fact key: the typeid of the record type, SipHash-2-4 of "<package>::<type>". Never 0.
+	record:          u32, // The index of the description of the record type in the table Records, from 1.
+	template_offset: u32, // The fact template, in the string table.
+	template_count:  u32, // Its bytes: 1 to FACT_TEMPLATE_BYTES_MOST.
+	package_offset:  u32, // The name of the package that declares the record type, in the string table.
+	package_count:   u32, // Its bytes: at least 1.
+	reserved:        u32, // 0.
+}
+
+// Record 1 of the table Own_Hash: the place of HASH_SIZE bytes in the
+// writable data of the module where each loader writes the hash of the
+// module file. A file with no such record has no place: it writes no fact.
+Own_Hash_Place :: struct {
+	memory_offset: u64, // From the base of the module: HASH_SIZE bytes inside one segment with Write and no Execute.
+}
+
+// The magic and the version of a module file are the row Module_File of
+// format_header: the bytes "MODULE", two zero bytes, then the version. A
+// file of another version is refused. Version 8: an optional parameter of
+// any word type, as a Presence word then its value, and the table
+// Parameter_Settings. Version 9: the processes byte.
+//
+// file_format_header gives the first 12 bytes of a module file.
+file_format_header :: proc "contextless" () -> Format_Header {
+	return header_of(.Module_File)
+}
+
+PAGE_SIZE :: 4096 // The alignment of each segment in the file and in memory: one page of the processor.
+
+HASH_SIZE :: 32 // The bytes of a BLAKE3 hash: the name of a module.
+
+// The feature bits that this code understands. A file that sets another bit
+// in Header.must_understand is refused.
+UNDERSTOOD_FEATURES :: u64(0)
+
+// The processor whose instructions the segments hold. A loader refuses a
+// module of another machine (`Error.Unknown_Machine`).
+Machine :: enum u32 {
+	None   = 0, // No machine: refused.
+	X86_64 = 1, // The 64-bit x86 processor.
+}
+
+// The first 48 bytes of a module file. A loader reads it first and refuses
+// the file when one field is not one that it takes (`validate`).
+//
+// Example: the header of a module with an entry starts with the bytes "MODULE", the
+// version 9, the machine `Machine.X86_64`, and `entry_export` the index of its
+// export `main`.
+Header :: struct {
+	format:          Format_Header, // file_format_header: the magic and the version.
+	header_size:     u32, // The table directory starts at this offset.
+	must_understand: u64, // Feature bits: a reader refuses a file with a bit outside `UNDERSTOOD_FEATURES`.
+	machine:         Machine, // The processor of the code.
+	table_count:     u32, // The number of entries of the table directory.
+	memory_size:     u64, // The size of the address range of the loaded module.
+	entry_export:    u32, // An index in the export table. 0: the module has no entry.
+	category:        Module_Category, // What the module is to a reader: the manual groups its list by it; the start menu has it from the module descriptions of the tool.
+	processes:       Module_Processes, // How many processes of the module run on the machine at once: the root service refuses a second start of a module that runs once.
+	subjects:        Subjects, // What the module is about: the manual filters on these words.
+}
+
+// The module category: what a module is to a reader, one word for each
+// module (docs/glossary/communication.md, "Module category"). The tool
+// writes it from the table of the modules, and refuses a category that
+// disagrees with the module group, the folder of the source. The manual
+// groups the modules of the boot image by it; the start menu reads no
+// module file, and its lists come from the same table. No loader and no
+// root service decides anything by it. The values cross the border of the file:
+// they are fixed.
+Module_Category :: enum u8 {
+	None           = 0, // The file states no category: a kernel, or a file that a host test writes.
+	Application    = 1, // A program of the principal with a window, for the work of the principal: the group applications.
+	System_Tool    = 2, // A window that shows or sets the system for the principal: the console, the monitor, the log, the settings, the manual.
+	Developer_Tool = 3, // A window that shows how the system runs, for a developer: inspect, the debugger, the pages.
+	Service        = 4, // A process with no window of its own, that serves other processes: the root service, the devices, the storage, the compositor.
+	Library        = 5, // A module that other modules import or wire: the group libraries.
+	Demonstration  = 6, // A module that shows one property of the system to a principal: the group demonstrations.
+	Test           = 7, // A module that only a machine test starts or imports: the group tests.
+}
+
+// How many processes of a module run on the machine at once
+// (docs/glossary/running_code.md, "Module that runs once on the machine").
+// A module that holds one resource of the machine, as a device or a port,
+// runs once: the root service refuses a second start of it, from any asker,
+// while one runs (src/md/features/start_policy.md, "A module that runs once
+// on the machine"). The tool writes it from the field processes of the
+// module description. The values cross the border of the file: they are
+// fixed, and Any is 0, so a file that states nothing allows any count.
+Module_Processes :: enum u8 {
+	Any                = 0, // Each asker can start a process of the module, as a principal opens several consoles.
+	One_On_The_Machine = 1, // One process at most runs on the machine: a second start is refused with Exists.
+}
+
+// A subject: one word of what a module is about. The manual filters the
+// list of the modules on the words of the subjects as on the names. A closed
+// set, so that two modules about one thing carry one word. It is not the
+// module tag, the first bytes of the hash of a module file.
+Subject :: enum u8 {
+	Graphics  = 0, // Draws pictures, shapes or text.
+	Text      = 1, // Reads, writes or shows text.
+	Network   = 2, // Talks to another machine.
+	Storage   = 3, // Keeps data on a disk.
+	Security  = 4, // Rights, keys, grants, isolation.
+	Processes = 5, // Starts, stops, schedules or counts processes.
+	Memory    = 6, // Pages, memory objects, address spaces.
+	Time      = 7, // Clocks, dates, timers.
+	Sound     = 8, // Plays or records sound.
+	Input     = 9, // Keys, pointer, devices of input.
+	Faults    = 10, // Shows or contains a fault.
+	Kernel    = 11, // Shows a mechanism of the kernel.
+}
+
+Subjects :: bit_set[Subject; u16]
+
+// The bits of Subjects that name a member, one for each member from bit
+// 0: a reader refuses each other.
+SUBJECT_BITS :: u16(1 << len(Subject) - 1)
+
+// The number of a table is its index in the table directory.
+Table_Kind :: enum u32 {
+	None          = 0, // The entry 0 of the directory: no table.
+	Segments      = 1, // `Segment` records: the bytes to map.
+	Imports       = 2, // `Import` records: the modules that this one calls.
+	Import_Slots  = 3, // `Import_Slot` records: the places that receive the address of an imported export.
+	Exports       = 4, // `Export` records: the entry points that other modules call.
+	Rebases       = 5, // The rebase table: words, not records.
+	Functions     = 6, // `Function` records: the call form of each export.
+	Strings       = 7, // The string table: bytes.
+	Documentation = 8, // `Documentation` records: the help of the module and of each export.
+	Records       = 9, // `Record` records: the descriptions of the records that the exports take and give.
+	Fields        = 10, // `Field` records: the fields of those records.
+	Floor         = 11, // One `Floor` record, at index 1: what the process of the module needs to reach its first state of work.
+	Facts         = 12, // `Fact` records: the log facts that the module writes, sorted by fact key.
+	Own_Hash      = 13, // One `Own_Hash_Place` record, at index 1: where a loader writes the hash of the module.
+	Record_Outputs = 14, // `Record_Output` records: the record outputs that the module declares, sorted by name.
+	Record_Inputs  = 15, // `Record_Input` records: the record inputs that the module declares, sorted by name.
+	Enums          = 16, // `Enum_Type` records: the descriptions of the enums that the exports take and give.
+	Members        = 17, // `Member` records: the members of those enums.
+	Member_Texts   = 18, // `Member_Text` records: the display text of a member in a language, in the order of the enum, the member and the language.
+	Parameter_Settings = 19, // `Parameter_Setting` records: the range, the choices export and the instances export of a parameter, in the order of the export and of the parameter.
+}
+
+// The tables that this version of the format knows: len(Table_Kind), as a number for the seed compiler fm2, which
+// cannot evaluate it (tests/modus_writer.fm checks it).
+TABLE_COUNT :: 20
+
+// A table can gain fields at the end of its record: record_size says how
+// large a record is in this file. A reader ignores the bytes that it does not
+// know, and reads the bytes that the file does not have as zero.
+Table_Entry :: struct {
+	offset:      u64, // From the start of the file.
+	count:       u32, // The records of the table, record 0 included; bytes for the string table.
+	record_size: u32, // The bytes of one record in this file: at least the bytes that the reader needs, or the reader reads zeros. At least 1 when the table has records: `validate` refuses records of no byte.
+}
+
+// The access of a segment once loaded. A loader never maps a segment with
+// `Segment_Flag.Write` and `Segment_Flag.Execute`: the kernel refuses such a mapping.
+Segment_Flag :: enum u32 {
+	Read                 = 0, // The module reads the bytes.
+	Write                = 1, // The module writes the bytes: its data.
+	Execute              = 2, // The bytes are instructions.
+	Read_Only_After_Load = 3, // The loader writes it (rebases, import slots), then removes Write.
+}
+
+// The flags of one `Segment`.
+Segment_Flags :: bit_set[Segment_Flag;u32]
+
+// One run of bytes of the module that a loader maps, with one access.
+// memory_offset and memory_size are multiples of PAGE_SIZE. The bytes of
+// memory after file_size are zero.
+//
+// Example: the code of a module is a segment with `flags = {.Read,
+// .Execute}`, `memory_offset = 0`; its data a segment with `{.Read, .Write}`
+// after it.
+Segment :: struct {
+	file_offset:   u64, // Where the bytes start in the file. The writer of the tool gives a multiple of PAGE_SIZE; a loader copies the bytes and needs none.
+	file_size:     u64, // The bytes in the file: at most memory_size.
+	memory_offset: u64, // From the base of the module in memory.
+	memory_size:   u64, // The bytes of addresses of the segment.
+	flags:         Segment_Flags, // Its access.
+	reserved:      u32, // 0.
+}
+
+// One imported module, named by the BLAKE3 hash of its file.
+//
+// A loader finds the file in its load source by this hash, and refuses a
+// file whose hash is another (`Load_Stage.Read`). A replacement can change the
+// hash that an import names before the load.
+Import :: struct {
+	hash: [HASH_SIZE]u8, // The BLAKE3 hash of the whole file of the module.
+}
+
+// One import slot: 8 bytes of memory that receive the address of an export.
+//
+// The loader writes there the address of the export `export_index` of the
+// module `import_index`, then maps the segment without `Segment_Flag.Write` when it is
+// `Segment_Flag.Read_Only_After_Load`.
+Import_Slot :: struct {
+	memory_offset: u64, // The place of the 8 bytes, from the base of the module.
+	import_index:  u32, // An index in the import table, from 1.
+	export_index:  u32, // An index in the export table of that module, from 1.
+}
+
+// One export: a procedure of the module that another module or the loader
+// calls. Its index is its number in the module: an import slot and an error
+// record name it by that index. See [export](term:export).
+Export :: struct {
+	code_offset: u64, // The memory offset of the first instruction.
+	function:    u32, // An index in the function table.
+	reserved:    u32, // 0.
+}
+
+// The type of a parameter or of a result of an export, in the call form
+// (docs/MODULE_CONTRACT.md, section 4).
+//
+// The site shows each member as a wire form. A description that names a type
+// outside this list is refused by `isolated.record_size`.
+Type :: enum u8 {
+	None    = 0, // No parameter, or no result: an export with the result None gives nothing.
+	Integer = 1, // A signed integer of 64 bits, in a register.
+	Text    = 2, // The address of a slice record {address, count} of UTF-8 bytes.
+	// A Text result: the caller gives one more argument after the parameters,
+	// the address of a buffer record {address, capacity}. The callee writes
+	// the text in the buffer, and its integer result is the count of bytes of
+	// the full text. A count larger than the capacity means "the text did
+	// not fit": the caller owns all memory, and the callee allocates no
+	// larger buffer.
+	Record  = 3, // The address of a record: bytes with a fixed size and described fields (Record).
+	// A record holds values only, and no address: its bytes mean the same
+	// in each process. The detail of the parameter is the index of the
+	// description of the record, in the record table.
+	// A Record result: the caller gives one more argument after the
+	// parameters, the address of the memory of the record. The callee
+	// writes the record there. The export has no integer value: an export
+	// that can fail gives its call outcome alone.
+	Handle  = 4, // A handle that the caller lends for the time of the call, in a register.
+	// The detail of the parameter is the rights that the callee needs: a
+	// bit set of rights (the kernel operations name the bits). The caller
+	// keeps its handle. In an isolated call, the receiver has a copy of the
+	// handle with these rights only, and closes it when the export returns.
+	Table   = 5, // Records of one description that follow each other (a table).
+	// The detail is the index of the description of the record, in the
+	// record table. A record of a table has no Handle field.
+	// A Table parameter: the address of a Table_Place in memory of the
+	// caller, with a Direction (Function.parameter_directions).
+	// A Table result: the caller gives one more argument after the
+	// parameters, the address of a buffer record {address, capacity}: the
+	// capacity is a count of records. The callee writes the records that
+	// fit, and its integer result is the count of records of the full
+	// table. A count larger than the capacity means "the table did not
+	// fit". It is the case of an Append table from a count of 0 whose new
+	// count is the integer result.
+	Bytes   = 6, // Bytes with no description. A parameter: with a Direction.
+	// The address of a Table_Place in memory of the caller, where the
+	// count and the capacity are in bytes. The detail is 0.
+	// A field of a record: detail bytes in the record, of the field kind
+	// Hash only (Field.kind): a reader has no form for other bytes.
+	Enum    = 7, // One member of a closed set, as its value, in a register (`Enum_Type`).
+	// A parameter: the detail names the description of the enum in the
+	// table Enums and the export that gives the value in use
+	// (enum_detail_of). A result: the detail is the
+	// index of the description of the enum, and the callee gives the value
+	// in the low bytes of its integer result. A field of a record is never
+	// an Enum.
+	Enum_Set = 8, // A flag set of members of one enum, as one word in a register (`Enum_Type`).
+	// Bit n of the word is the member of value n, as a bit_set[E; u64] of
+	// formula: each member of its enum has a value from 0 to 63. The detail is
+	// the detail of an Enum: the enum, and a getter that gives the set in
+	// use (enum_detail_of). An optional parameter left out is the empty
+	// set. A field of a record is never an Enum_Set.
+}
+
+// What the callee does with the memory of a Table or Bytes parameter
+// (docs/MODULE_CONTRACT.md, "Tables and bytes as parameters"). 0 is the
+// direction with the least power.
+Direction :: enum u8 {
+	Read   = 0, // It reads the records 0 ..< count, and writes nothing.
+	Change = 1, // It reads and writes the records 0 ..< count. The count stays.
+	// It writes the records count ..< capacity and reads none before count.
+	// The count is the count of the full answer, across calls: the callee
+	// adds the records of its answer, also those that did not fit. A count
+	// larger than the capacity means "the answer did not fit"; on entry it
+	// means that earlier calls did not fit, and the callee then writes
+	// nothing. It never writes a record at an index >= capacity.
+	Append = 2,
+}
+
+// The parameters of one export at most. A fixed bound keeps a Function
+// record of one size.
+PARAMETER_CAPACITY :: 12
+
+// The words of the call form of one export at most: the words of its
+// parameters (two for an optional one: a Presence word, then its value),
+// the buffer or the place of a result, and the address of an error record.
+// The first 6 are in the integer registers, the others on the stack, as the
+// convention of the machine passes them (docs/MODULE_CONTRACT.md, section
+// 4). 16 holds seven optional settings and an error record, the setter of
+// `settings`; a fixed bound keeps the private copy of a receiver of one
+// size.
+CALL_WORD_CAPACITY :: 16
+
+// The description of one export. It is sufficient to call the export: the
+// console reads it. The loader does not.
+Function :: struct {
+	name_offset:           u32, // In the string table.
+	name_count:            u32, // The bytes of the name.
+	about_offset:          u32, // One line of help, in the string table.
+	about_count:           u32, // The bytes of the line of help.
+	parameter_names:       [PARAMETER_CAPACITY]u32, // The name of each parameter, in the string table.
+	parameter_count:       u8, // At most PARAMETER_CAPACITY, and call_argument_count at most CALL_WORD_CAPACITY.
+	result:                u8, // The type of the result, the byte of a Type (function_result_type): None, Integer, Text, Record or Table.
+	parameters:            [PARAMETER_CAPACITY]u8, // The type of each parameter, the byte of a Type (function_parameter_type), in the order of the arguments.
+	parameter_name_counts: [PARAMETER_CAPACITY]u8, // The bytes of the name of each parameter.
+	// The direction of each Table or Bytes parameter, the byte of a
+	// Direction (function_parameter_direction), 0 (Read) for each other
+	// parameter.
+	parameter_directions:  [PARAMETER_CAPACITY]u8,
+	// Whether a call must give each parameter, the byte of a
+	// Parameter_Need: an Optional parameter takes two words of the call
+	// form, a Presence word then its value (`Parameter_Need`). 0
+	// past the parameters.
+	parameter_needs:       [PARAMETER_CAPACITY]u8,
+	reserved:              u16, // 0.
+	text_offset:           u32, // The documentation text of the export, in the string table.
+	text_count:            u32, // The bytes of the documentation text.
+	// What the type of each parameter needs: Type says what it is. An
+	// Integer: what it counts, 0 for a plain number
+	// (integer_unit_detail).
+	parameter_details:     [PARAMETER_CAPACITY]u32,
+	result_detail:         u32, // A Record or Table result: the index of the description of the record. An Enum result: the index of the description of the enum.
+	// Not 0: the export gives an error record (src/library/modus/contract/errors), and this is
+	// the index of its description in the record table. The caller gives one
+	// more argument after all the others, after the buffer of a result too:
+	// the address of the record. The export writes it when it fails, and only
+	// then: it fails when its integer result is negative.
+	error_record:          u32,
+}
+
+// call_argument_count gives the arguments of the call form of an export:
+// the words of its parameters (parameter_word_count: two for an optional
+// one), one for the buffer of a Text or Table result or the place
+// of a Record result, and one for the address of an error record. A
+// description is valid only when it is at most CALL_WORD_CAPACITY.
+//
+// Example: an export with 9 parameters, a Text result and an error record
+// has 11 arguments.
+//
+// result is the byte of the type of the result, as Function.result holds it:
+// a byte that names no type takes no argument, and the check of the
+// description refuses it.
+call_argument_count :: proc "contextless" (parameter_words: int, result: u8, has_error_record: bool) -> int {
+	return parameter_words + int(result == u8(Type.Text) || result == u8(Type.Table) || result == u8(Type.Record)) + int(has_error_record)
+}
+
+// The description of a record: a parameter or a result of the type Record.
+// Record 0 of the record table is the empty record.
+//
+// Example: the description of `errors.Error_Record` is the record
+// "Error_Record" of 56 bytes, with seven Integer fields of 8 bytes.
+Record :: struct {
+	name_offset: u32, // In the string table.
+	name_count:  u32, // The bytes of the name.
+	size:        u32, // In bytes: at most RECORD_SIZE_LIMIT.
+	first_field: u32, // An index in the field table. The fields of a record follow each other.
+	field_count: u32, // The fields of the record.
+	reserved:    u32, // 0.
+}
+
+// One field of a record. A field is an Integer (1, 2, 4 or 8 bytes), a
+// Handle (4 bytes), a Text (detail bytes) or Bytes (detail bytes, a hash).
+// An Integer is little-endian, at an offset that is a multiple of its
+// size. A Text field holds its bytes in the record: UTF-8, and zero bytes
+// after the text; the text ends at the first zero byte or at the end of
+// the field. It holds no address, so a record still means the same in
+// each process. The fields are in the order of their offsets, and no two
+// fields share a byte.
+//
+// An Integer field can state what it counts, as an Integer parameter does:
+// a size or a time, in one unit (docs/MODULE_CONTRACT.md, "The unit of an
+// Integer field"). A reader shows the value in the color of that kind, with
+// its unit.
+//
+// A field can state its field kind: how a reader writes its value
+// (docs/MODULE_CONTRACT.md, "The kind of a field"). field_kind_valid says
+// which kind each type takes.
+//
+// Example: the field `time` of the record `Process` of the monitor is an
+// Integer of 8 bytes with the integer unit `{.Time, Milliseconds}`; a field
+// `level: operation.Log_Level` is an unsigned Integer of 1 byte with the
+// kind Status and the contract enum Log_Level.
+Field :: struct {
+	name_offset:   u32, // In the string table.
+	name_count:    u32, // The bytes of the name.
+	offset:        u32, // From the start of the record, in bytes.
+	type:          u8, // The byte of a Type (field_type): Integer, Handle, Text or Bytes.
+	unsigned:      bool, // An Integer: true for an unsigned integer, false for a signed one.
+	integer_unit:  Integer_Unit, // An Integer: what it counts, {} for a plain number. {} for a Handle, a Text and Bytes, and beside a field kind.
+	detail:        u32, // An Integer: its size in bytes, 0 for 8. A Handle: the rights that the callee needs. A Text or Bytes: its size in bytes.
+	kind:          u8, // The byte of a Field_Kind (field_kind): how a reader writes the value. 0 is Plain.
+	contract_enum: u8, // A Status: the byte of a Contract_Enum (field_contract_enum). 0 (None) for each other field.
+	reserved:      [2]u8, // 0.
+}
+
+// The documentation of the module, for a reader. Record 1 of the
+// documentation table is the documentation of the module. No loader reads it.
+//
+// The line that says what the module is, and the line of help of an
+// export, are plain text: the first sentence of the comment, with no mark.
+//
+// A documentation text is UTF-8 bytes: the comment of the source, as its
+// author wrote it, in a small part of Markdown (docs/TOOLS.md, "The form of
+// a documented comment"). Lines that follow each other are one paragraph:
+// the reader breaks it at the width that it has. An empty line separates
+// two blocks. A line that starts with "- " or with a number and a period is
+// a list item. A line that starts with a space, outside a list, and a line
+// between two fences of three backticks, are kept as they are. A reader in
+// the system reads it with `src/library/internal/manual/source_comment_markdown`.
+Documentation :: struct {
+	about_offset: u32, // One line, in the string table: what the module is.
+	about_count:  u32, // The bytes of the line.
+	text_offset:  u32, // The documentation text, in the string table.
+	text_count:   u32, // The bytes of the text.
+}
+
+// The floor of a module: record 1 of the table Floor
+// (src/md/features/module_budget_request.md, "The chosen form"). It is what
+// the process needs to reach its first state of work, a fact of the module
+// and of the build, never a grant: the starter adds the parts of the
+// machine and of the plan to it (the floor of a start), reserves it, and
+// gives a size from its own policy (system.budget_size). The build writes
+// it for each module with an entry: the parts that the source states
+// (system.Stated_Budget, its start objects and its children) and the pages
+// that the tool counts. A file with no table Floor does not start: before
+// 1.0 nothing is kept for an older tool. No loader reads it.
+//
+// Example: `{pages = 4096, processes = 1, threads = 2}` needs 16 MiB, the
+// process itself and no child, and two threads.
+Floor :: struct {
+	pages:    u64, // Pages of memory: its modules, their load, its stacks, its pictures, its start objects, the floors of its children and its working memory.
+	processes: u64, // Process slots: the process itself, and each child that runs at one time. At least 1.
+	threads:  u64, // Thread slots: each thread that runs at one time, the first one included, and the threads of its children. At least 1.
+	// Pictures of the size of the screen in force, 4 bytes a pixel, that the
+	// process holds: the copies of a screen of the compositor and of the
+	// remote display. A build cannot know the screen, so the starter adds
+	// their pages for the screen of the machine (floor_of_screen),
+	// and a 4K machine pays a 4K screen. SCREEN_PICTURES_LIMIT at most.
+	screen_pictures: u64,
+	// The pages of the rings of the wirings that the process asks for, in
+	// pages: the root service carves its wiring budget to that measure at
+	// its first wiring. 0: half of pages. A shorter record of an older file
+	// reads 0 (src/md/features/module_outputs.md, "The bounds of the wirings").
+	wiring_pages: u64,
+}
+
+// The rebase table is not indexed. It is a sequence of 64-bit words in the
+// RELR form, and it names the 8-byte locations that hold a memory offset:
+//   an even word   is a memory offset: rebase that location; the cursor is
+//                  the next location.
+//   an odd word    is a bitmap: bit n (1 to 63) set means "rebase the
+//                  location at cursor + 8 * (n - 1)"; then the cursor
+//                  advances by 63 locations.
+REBASE_WORD_SIZE :: 8 // The bytes of one word of the rebase table, and of one location that it names.
+
+REBASE_BITMAP_LOCATIONS :: 63 // The locations that one bitmap word names: its bits 1 to 63.
+
+// What is not valid in a module file: the result of `header`, `validate` and
+// `rebase`, and `Load_Error.file_error` of the loader of modus at the stage
+// `Load_Stage.Read`. A loader maps no byte of a file that gives another value
+// than `Error.None`.
+Error :: enum u32 {
+	None            = 0, // The file is valid for this check.
+	Too_Small       = 1, // The file is shorter than a `Header`.
+	Bad_Magic       = 2, // The file does not start with the magic of the row Module_File of format_header: it is not a module.
+	Unknown_Version = 3, // The version is not the version of the row Module_File; header_reading names both.
+	Unknown_Feature = 4, // `must_understand` has a bit outside `UNDERSTOOD_FEATURES`.
+	Unknown_Machine = 5, // The machine is not `Machine.X86_64`.
+	Bad_Table       = 6, // A table is not inside the file, has records of no byte, or is the rebase table with records that are not words of 8 bytes.
+	// A segment is not on pages, is outside `memory_size`, has more bytes in the file than in memory, is not
+	// inside the file, or is executable and written by the loader.
+	Bad_Segment     = 7,
+	Bad_Rebase      = 8, // A location of the rebase table is not in a segment that the loader can write.
+	Bad_Import_Slot        = 9, // No check gives it today: `bind` reports an import slot that is not valid at the stage Bind.
+	Bad_Import      = 10, // No check gives it today.
+	Bad_Export      = 11, // `entry_export` is not an index of the export table.
+	Bad_Own_Hash_Place = 12, // The own-hash place is not `HASH_SIZE` bytes inside one segment that the loader can write.
+	Bad_Record_Stream_Place = 13, // The place of a record output or a record input is not 0, nor `RECORD_STREAM_PLACE_SIZE` aligned bytes inside one segment that the loader can write and that is not `Segment_Flag.Read_Only_After_Load`; or it meets the own-hash place, a rebase location, an import slot or the place of another row.
+	Too_Many_Record_Streams = 14, // The table `Record_Outputs` or `Record_Inputs` has more than `RECORD_STREAM_INDEX_MOST` rows after the entry 0.
+	Unknown_Category = 15, // The category of the header names no member of `Module_Category`, or a subject bit names no member of `Subject`.
+	Unknown_Processes = 16, // The processes byte of the header names no member of `Module_Processes`, or a file with no entry states `One_On_The_Machine`.
+}
+
+// read copies a T from file at offset. It gives zero when the range is not in file.
+@(private)
+read :: proc "contextless" (file: []u8, offset: u64, $T: typeid, size := u64(size_of(T))) -> (value: T, ok: bool) {
+	count := min(size, size_of(T))
+	if offset > u64(len(file)) || count > u64(len(file)) - offset {
+		return {}, false
+	}
+	destination := ([^]u8)(&value)[:count]
+	for index in u64(0) ..< count do destination[index] = file[offset + index]
+	return value, true
+}
+
+// header reads the header of a module and checks its magic, its version,
+// its features and its machine. A loader calls `validate`, which calls it.
+header :: proc "contextless" (file: []u8) -> (value: Header, error: Error) {
+	ok: bool
+	value, ok = read(file, 0, Header)
+	switch {
+	case !ok:
+		return {}, .Too_Small
+	case header_check(value.format, .Module_File).refusal == .Other_Magic:
+		return {}, .Bad_Magic
+	case header_check(value.format, .Module_File).refusal == .Other_Version:
+		return {}, .Unknown_Version
+	case value.must_understand & ~UNDERSTOOD_FEATURES != 0:
+		return {}, .Unknown_Feature
+	case value.machine != .X86_64:
+		return {}, .Unknown_Machine
+	case !header_category_words_valid(&value):
+		return {}, .Unknown_Category
+	case !header_processes_word_valid(&value):
+		return {}, .Unknown_Processes
+	}
+	return value, .None
+}
+
+// header_category_words_valid is the border of the category and the subjects of
+// a header: the category byte names a member, and each tag bit names a
+// member. It reads the bytes of the local copied header as numbers, so
+// a word that names no member is never held as the enum and the source slice is
+// never read twice.
+@(private)
+header_category_words_valid :: proc "contextless" (head: ^Header) -> bool {
+	bytes := ([^]u8)(head)[:size_of(Header)]
+	category_word := bytes[offset_of(Header, category)]
+	subject_word := u16(bytes[offset_of(Header, subjects)]) | u16(bytes[offset_of(Header, subjects) + 1]) << 8
+	return category_word <= u8(max(Module_Category)) && subject_word & ~SUBJECT_BITS == 0
+}
+
+// header_processes_word_valid is the border of the processes byte of a
+// header: it names a member, read as a number from the local copied header so
+// a word that names no member is never held as the enum and the source slice
+// is never read twice, and a file with no entry, which never runs as a
+// process, states Any.
+@(private)
+header_processes_word_valid :: proc "contextless" (head: ^Header) -> bool {
+	bytes := ([^]u8)(head)[:size_of(Header)]
+	word := bytes[offset_of(Header, processes)]
+	return word <= u8(max(Module_Processes)) && (head.entry_export != 0 || word == u8(Module_Processes.Any))
+}
+
+// table gives the directory entry of a table. A table that the file does not
+// have is empty.
+table :: proc "contextless" (file: []u8, kind: Table_Kind) -> Table_Entry {
+	head, error := header(file)
+	if error != .None || u32(kind) >= head.table_count {
+		return {}
+	}
+	entry, _ := read(file, u64(head.header_size) + u64(kind) * size_of(Table_Entry), Table_Entry)
+	return entry
+}
+
+// count gives the records of a table, record 0 included: the indexes from 1
+// to `count - 1` name records. 0: the file has no such table.
+count :: proc "contextless" (file: []u8, kind: Table_Kind) -> u32 {
+	return table(file, kind).count
+}
+
+// record gives record index of a table. It gives the zero record when the
+// table does not have this index.
+record :: proc "contextless" (file: []u8, kind: Table_Kind, index: u32, $T: typeid) -> (value: T, ok: bool) {
+	entry := table(file, kind)
+	if index >= entry.count {
+		return {}, false
+	}
+	return read(file, entry.offset + u64(index) * u64(entry.record_size), T, u64(entry.record_size))
+}
+
+// function gives the description of an export.
+function :: proc "contextless" (file: []u8, export_index: u32) -> (value: Function, ok: bool) {
+	if export_index == 0 {
+		return {}, false
+	}
+	export := record(file, .Exports, export_index, Export) or_return
+	value = record(file, .Functions, export.function, Function) or_return
+	// The count comes from the file, and each reader indexes the arrays of
+	// names with it: a count past their capacity is a damaged description.
+	if int(value.parameter_count) > PARAMETER_CAPACITY {
+		return {}, false
+	}
+	return value, true
+}
+
+MEMBER_TEXT_CAPACITY :: 24 // The bytes of a display text at most: one button of a row of the palette.
+
+// One display text: a member of an enum in a language.
+//
+// Example: the scale `.fourteen_eighths` of the module settings has the
+// text "1.75" for the tag `en`.
+Member_Text :: struct {
+	enum_index:    u32, // An index in the table Enums, from 1.
+	member_number: u32, // The member in its enum, from 0.
+	text_offset:   u32, // In the string table.
+	text_count:    u32, // From 1 to MEMBER_TEXT_CAPACITY bytes of a display text (display_text_valid).
+	tag_offset:    u32, // In the string table.
+	tag_count:     u32, // From 1 to TAG_CAPACITY bytes of a well-formed language tag in its canonical case (canonical_check).
+}
+
+// What member_texts_check refuses in a row.
+Member_Text_Problem :: enum u8 {
+	None         = 0, // The row keeps each rule.
+	No_Enum      = 1, // The enum index names no valid enum of the table Enums.
+	No_Member    = 2, // The member number is past the members of its enum.
+	Bad_Text     = 3, // The text is empty, past MEMBER_TEXT_CAPACITY, outside the string table, or no display text: not UTF-8 with no control character, a hidden character, or spaces only (display_text_valid).
+	Bad_Tag      = 4, // The tag is outside the string table, not well-formed, or not in its canonical case (canonical_check).
+	Twice        = 5, // The row has the enum, the member and the tag of the row before it.
+	Out_Of_Order = 6, // The row comes before the row before it, in the order of the enum, the member and the bytes of the tag.
+}
+
+// member_text_order compares the key of a row with a key: the enum, then
+// the member, then the bytes of the tag, which each row stores in its
+// canonical case. It gives -1, 0 or 1. The writer of module files and the
+// build order their parts with it.
+member_text_order :: proc "contextless" (enum_index, member_number: u32, tag: string, other_enum, other_member: u32, other_tag: string) -> int {
+	high := u64(enum_index) << 32 | u64(member_number)
+	other_high := u64(other_enum) << 32 | u64(other_member)
+	switch {
+	case high < other_high:
+		return -1
+	case high > other_high:
+		return 1
+	}
+	return bytes_order(tag, other_tag)
+}
+
+// bytes_order compares two texts byte by byte, a text before each longer text that starts with it: -1, 0 or 1. The
+// seed compiler fm2 does not order strings.
+@(private = "file")
+bytes_order :: proc "contextless" (text: string, other: string) -> int {
+	for index in 0 ..< min(len(text), len(other)) {
+		if text[index] != other[index] do return -1 if text[index] < other[index] else 1
+	}
+	if len(text) == len(other) do return 0
+	return -1 if len(text) < len(other) else 1
+}
+
+// Whether a call must give a parameter: one byte for each parameter of a
+// Function (Function.parameter_needs).
+Parameter_Need :: enum u8 {
+	Required = 0, // One word of the call form: the value.
+	Optional = 1, // Two words of the call form: a Presence word, then the value.
+}
+
+// optional_type_allowed says if a parameter of a type can be optional: a
+// type that one word carries, and a Text. An absent Text crosses as the
+// Presence word Absent and the address 0, so the export reads no text. A
+// Record, a Table and Bytes are places that the callee reads or writes in
+// the memory of the caller, and have no value to leave out.
+optional_type_allowed :: proc "contextless" (type: Type) -> bool {
+	switch type {
+	case .Integer, .Handle, .Enum, .Enum_Set, .Text:
+		return true
+	case .None, .Record, .Table, .Bytes:
+	}
+	return false
+}
+
+// The settings of one parameter: its range, the export that gives its
+// choices, and the export that gives its instances. The table
+// Parameter_Settings holds one row for each parameter that has one, in the
+// order of the export and of the parameter.
+//
+// Example: the parameter notification_show_milliseconds of the export set
+// of the compositor has the range 1000 to 60000.
+Parameter_Setting :: struct {
+	export_index:     u32, // The export whose parameter this is: an index in the table Exports, from 1.
+	parameter:        u8, // The parameter, from 0.
+	has_range:        u8, // PARAMETER_RANGE_GIVEN: least and most hold the range of an Integer, or the bound of the bytes of a Text, from 0. PARAMETER_RANGE_NONE: no range. The check refuses each other byte.
+	reserved:         u16, // 0.
+	least:            i64, // The least value that the export takes.
+	most:             i64, // The largest value that the export takes.
+	choices_export:   u32, // The export that gives the choices of an open set, 0 for none: no parameter, a Table result.
+	instances_export: u32, // The export that gives the instances that the first parameter names, 0 for none: no parameter, a Table result.
+}
+
+// The largest index of a row of the table Record_Outputs or of the table
+// Record_Inputs: the rows of each table at most. No module of the design
+// declares more than a few streams: the collector, the largest, has one
+// generic record input and one record output. The bound is one of cost:
+// validate, which runs in the kernel for the root service, checks each
+// place against each other write of a loader, and a file of a few MiB
+// with no bound would cost it about 10^12 reads of a row. validate refuses
+// a table past it before it reads a row (Too_Many_Record_Streams).
+RECORD_STREAM_INDEX_MOST :: 64
+
+// Whether a generic record output has one ring for each wiring of the
+// generic record input of its module, of the type of that wiring. A
+// record output that is not generic is always Unpaired.
+Record_Output_Pairing :: enum u8 {
+	Unpaired = 0, // One type for the record output: its own record, or the one type of the generic record input.
+	Paired   = 1, // One ring for each wiring of the generic record input, of the type of that wiring: the record output `forward` of the collector.
+	// One type; the writer gives each record to the rings whose reader is of
+	// one principal, which the wiring service names on each writer end:
+	// the record output `follow` of the log service.
+	By_Principal = 2,
+}
+
+// How many wirings a record input takes, and of which types.
+Wiring_Count :: enum u8 {
+	One        = 0, // One wiring at a time.
+	Many       = 1, // Several wirings of one type. For a generic record input, the first wiring fixes it.
+	Many_Types = 2, // Several wirings, each of its own type: a generic record input only.
+}
+
+// One row of the table Record_Outputs: one record output that the module
+// declares. The rows are sorted by name, and no two rows have one name.
+//
+// Example: `requests: system.Record_Output(Access_Record)` is the row with
+// the name "requests", the line of help of its comment, and the index of
+// the record "Access_Record" in the table Records.
+Record_Output :: struct {
+	name_offset:  u32, // The name of the package variable, in the string table.
+	name_count:   u32, // Its bytes: at least 1.
+	about_offset: u32, // One line of help, in the string table.
+	about_count:  u32, // Its bytes.
+	text_offset:  u32, // The documentation text: the comment of the declaration, in its Markdown.
+	text_count:   u32, // Its bytes.
+	record:       u32, // The index of the description of its record in the table Records; 0: a generic record output.
+	pairing:      u8, // The byte of a Record_Output_Pairing (record_output_pairing_of_word).
+	reserved:     [3]u8, // 0.
+	place:        u64, // The memory offset of its package variable, where each loader writes the index of the row (record_stream_indexes_write); 0: the link kept no variable, as no code uses it.
+}
+
+// One row of the table Record_Inputs: one record input that the module
+// declares. The rows are sorted by name, no two rows have one name, and no
+// row has the name of a record output.
+//
+// Example: `sources: system.Record_Input_With_Terms(system.Any_Record,
+// Space_Terms, .Many_Types)` is the row with the name "sources", the record
+// 0, the terms the index of "Space_Terms", and the count Many_Types.
+Record_Input :: struct {
+	name_offset:  u32, // The name of the package variable, in the string table.
+	name_count:   u32, // Its bytes: at least 1.
+	about_offset: u32, // One line of help, in the string table.
+	about_count:  u32, // Its bytes.
+	text_offset:  u32, // The documentation text: the comment of the declaration, in its Markdown.
+	text_count:   u32, // Its bytes.
+	record:       u32, // The index of the description of its record in the table Records; 0: a generic record input.
+	terms:        u32, // The index of the description of its wiring terms in the table Records; 0: it takes no terms.
+	wirings:      u8, // The byte of a Wiring_Count (wiring_count_of_word).
+	reserved:     [7]u8, // 0.
+	place:        u64, // The memory offset of its package variable, as for a record output; 0: none.
+}
+
+// The bytes that a loader writes at the place of a declaration: the index
+// of its row, a u32 little-endian, the first field of the variable
+// (system.Record_Output, system.Record_Input). The library reads the index
+// there: the variable has its address, and no name, at run time.
+RECORD_STREAM_PLACE_SIZE :: 4
+
+// Format property: the size of the magic, then of the whole header.
+MAGIC_SIZE :: 8
+
+HEADER_SIZE :: 12
+
+// The header as the first field of a record. Its alignment is 4: a field
+// of 8 bytes after it starts at offset 16.
+Format_Header :: struct {
+	magic:   [MAGIC_SIZE]u8,
+	version: u32,
+}
+
+// Each binary format of the system that crosses time or machines. The
+// value of a member never crosses a border: the magic does. None is 0 so
+// zero-initialized Format or Header_Reading values never alias a real format.
+Format :: enum u16 {
+	None = 0,
+	// The start of the machine.
+	Boot_Information = 1,
+	Boot_Image,
+	Boot_Load_Options,
+	Browser_Resize,
+	System_Description,
+	Kernel_Handoff,
+
+	// The resources of the boot image and the files of a build.
+	Module_File,
+	Debug_Object,
+	Font_Outlines,
+	Manual_Pages,
+	Pointer_Pictures,
+	Replacement_List,
+	Start_List,
+	Image_Tree,
+	Modus_Source,
+	Plan_Value_Set,
+	Language_Pack_Manifest,
+	Script_Font_Manifest,
+	Message_Table,
+	Interface_Language_Pack,
+
+	// The disk and the objects of a store.
+	Store_Root,
+	Content_Tree,
+	Typed_Object,
+	Binary_Fuse_Filter,
+	Chosen_Values,
+
+	// The principals, the keys and the records of trust.
+	Principal_File,
+	Machine_Key_Record,
+	Machine_Tpm_Record,
+	Machine_Tpm_Passphrase_Record,
+	Principal_Tpm_File,
+	Non_Tpm_Recovery_Record,
+	Principal_Removal,
+	Disk_Grant_Table,
+	Storage_Authorization_Seal,
+	Authorized_Tpm_Policy,
+	Machine_Key_Pin,
+	Principal_File_Pin,
+	Hardware_Key_Record,
+	Attestation_Quote,
+	Headless_Proof,
+	Retained_Grants,
+	Collector_Segment,
+	Collector_Space_Index,
+	Collector_Slot_Map,
+
+	// The messages between two machines, or between a machine and its host.
+	Address_Hint,
+	Machine_List,
+	Signed_Grant,
+	Store_Sync_Message,
+	Object_Cache_Request,
+	Object_Cache_Response,
+	Closure_Stream,
+	Agent_Bridge_Message,
+	Remote_Semantic_Tree,
+	Remote_Stream,
+	Remote_Display_Session,
+	Remote_Display_Gateway_Frame,
+	Video_Frame,
+	Guest_Builder_Specification,
+	Guest_Builder_Disk,
+
+	// The files of the applications and of the tool.
+	Assistant_Conversation,
+	Paint_Picture,
+	Line_History,
+	Codebase_Syntax_Tree,
+	Applied_Plan,
+	Plan_Generation,
+	Plan_Current,
+	Realisation_Object,
+	Lexicon_Object,
+	Recipe_Object,
+	Resumable_Put_State,
+	Replay_History,
+	Input_History,
+	Operation_Sequence,
+	Operation_Regression,
+}
+
+// The identity of one format: its magic, its version and its name in a
+// sentence.
+Format_Identity :: struct {
+	magic:   string, // MAGIC_SIZE bytes.
+	version: u32, // 1 or more.
+	name:    string, // A noun phrase with its article, as "the module file".
+}
+
+// identity gives the row of a format, or zero for None or an unknown member.
+// Implemented as an exhaustive switch returning literal values rather than a
+// global table of strings so read-only library modules carry zero address
+// relocations (rebases) in a debug build.
+identity :: proc "contextless" (format: Format) -> Format_Identity {
+	switch format {
+	case .None:
+		return {}
+	// The start of the machine.
+	case .Boot_Information:
+		return {magic = "BOOTINFO", version = 2, name = "the boot information"}
+	case .Boot_Image:
+		return {magic = "BOTIMAGE", version = 2, name = "the boot image"}
+	case .Boot_Load_Options:
+		return {magic = "MODUSOPT", version = 1, name = "the load options of the boot entry"}
+	case .Browser_Resize:
+		return {magic = "MODVRESZ", version = 2, name = "the resize record of the browser machine"}
+	case .System_Description:
+		return {magic = "SYSDESCR", version = 2, name = "the system description"}
+	case .Kernel_Handoff:
+		return {magic = "MODKHND1", version = 1, name = "the kernel hot-update handoff"}
+
+	// The resources of the boot image and the files of a build.
+	case .Module_File:
+		return {magic = "MODULE\x00\x00", version = 9, name = "the module file"}
+	case .Debug_Object:
+		return {magic = "DEBUGOBJ", version = 2, name = "the debug object"}
+	case .Font_Outlines:
+		return {magic = "OUTLINES", version = 1, name = "the font outlines file"}
+	case .Manual_Pages:
+		return {magic = "MANPAGES", version = 1, name = "the manual pages file"}
+	case .Pointer_Pictures:
+		return {magic = "POINTERS", version = 2, name = "the pointer theme file"}
+	case .Replacement_List:
+		return {magic = "REPLLIST", version = 1, name = "the replacement list"}
+	case .Start_List:
+		return {magic = "STARTLST", version = 6, name = "the start list"}
+	case .Image_Tree:
+		return {magic = "IMGTREEF", version = 2, name = "the image tree"}
+	case .Modus_Source:
+		return {magic = "MODUSSRC", version = 1, name = "the source of modus"}
+	case .Plan_Value_Set:
+		return {magic = "PLANVALS", version = 2, name = "the set of plan values"}
+	case .Language_Pack_Manifest:
+		return {magic = "MODLPKMF", version = 2, name = "the manifest of a language pack"}
+	case .Script_Font_Manifest:
+		return {magic = "MODSFPMF", version = 2, name = "the manifest of a script font pack"}
+	case .Message_Table:
+		return {magic = "MODMSGTB", version = 2, name = "the message table"}
+	case .Interface_Language_Pack:
+		return {magic = "MODLANGP", version = 2, name = "the interface language pack"}
+
+	// The disk and the objects of a store.
+	case .Store_Root:
+		return {magic = "MODSTORE", version = 8, name = "the root block of the data disk"}
+	case .Content_Tree:
+		return {magic = "MODTREEC", version = 3, name = "the content tree"}
+	case .Typed_Object:
+		return {magic = "MODTYPED", version = 2, name = "the typed object"}
+	case .Binary_Fuse_Filter:
+		return {magic = "MODBFUS8", version = 2, name = "the set filter"}
+	case .Chosen_Values:
+		return {magic = "CHOSENVL", version = 3, name = "the record of chosen values"}
+
+	// The principals, the keys and the records of trust.
+	case .Principal_File:
+		return {magic = "PRINCIPL", version = 3, name = "the file of a principal"}
+	case .Machine_Key_Record:
+		return {magic = "MACHINEK", version = 1, name = "the record of the machine key"}
+	case .Machine_Tpm_Record:
+		return {magic = "MACHINET", version = 2, name = "the TPM record of the machine key"}
+	case .Machine_Tpm_Passphrase_Record:
+		return {magic = "MACHINEP", version = 1, name = "the TPM passphrase record of the machine key"}
+	case .Principal_Tpm_File:
+		return {magic = "PRINCIPT", version = 3, name = "the TPM file of a principal"}
+	case .Non_Tpm_Recovery_Record:
+		return {magic = "PRINCREC", version = 1, name = "the recovery record of a principal"}
+	case .Principal_Removal:
+		return {magic = "MODUSRMV", version = 1, name = "the removal record of a principal"}
+	case .Disk_Grant_Table:
+		return {magic = "DISKGRNT", version = 6, name = "the grant table of a disk process"}
+	case .Storage_Authorization_Seal:
+		return {magic = "MODHAUTH", version = 2, name = "the storage authorization seal"}
+	case .Authorized_Tpm_Policy:
+		return {magic = "MODTPOLI", version = 2, name = "the authorized TPM policy"}
+	case .Machine_Key_Pin:
+		return {magic = "MODUSMKP", version = 3, name = "the pin of the machine key record"}
+	case .Principal_File_Pin:
+		return {magic = "MODUSPFP", version = 5, name = "the pin of the file of a principal"}
+	case .Hardware_Key_Record:
+		return {magic = "MODHWKEY", version = 2, name = "the record of a hardware key"}
+	case .Attestation_Quote:
+		return {magic = "MODATTQT", version = 2, name = "the attestation quote"}
+	case .Headless_Proof:
+		return {magic = "MODHLPRF", version = 2, name = "the headless proof of a wide grant"}
+	case .Retained_Grants:
+		return {magic = "MCOLACTG", version = 2, name = "the retained grants of the collector"}
+	case .Collector_Segment:
+		return {magic = "MCOLSEGM", version = 3, name = "the segment of the collector"}
+	case .Collector_Space_Index:
+		return {magic = "MCOLSPCS", version = 5, name = "the space index of the collector"}
+	case .Collector_Slot_Map:
+		return {magic = "MCOLSLOT", version = 2, name = "the slot map of the collector"}
+
+	// The messages between two machines, or between a machine and its host.
+	case .Address_Hint:
+		return {magic = "MODMADHT", version = 2, name = "the address hint"}
+	case .Machine_List:
+		return {magic = "MODMLIST", version = 2, name = "the machine list"}
+	case .Signed_Grant:
+		return {magic = "MODMSGNT", version = 2, name = "the signed grant"}
+	case .Store_Sync_Message:
+		return {magic = "MODMSYNC", version = 2, name = "the store synchronisation message"}
+	case .Object_Cache_Request:
+		return {magic = "MODOCREQ", version = 3, name = "the request to the object cache"}
+	case .Object_Cache_Response:
+		return {magic = "MODOCRSP", version = 3, name = "the response of the object cache"}
+	case .Closure_Stream:
+		return {magic = "MODCLOSR", version = 2, name = "the closure stream"}
+	case .Agent_Bridge_Message:
+		return {magic = "MODAGBRG", version = 3, name = "the agent bridge message"}
+	case .Remote_Semantic_Tree:
+		return {magic = "MODRSTRE", version = 2, name = "the remote semantic tree"}
+	case .Remote_Stream:
+		return {magic = "MODREMST", version = 1, name = "the stream of remote"}
+	case .Remote_Display_Session:
+		return {magic = "MODRDISP", version = 4, name = "the start of a remote display session"}
+	case .Remote_Display_Gateway_Frame:
+		return {magic = "MODRDGWF", version = 2, name = "the frame of the remote display gateway"}
+	case .Video_Frame:
+		return {magic = "MODVIDFR", version = 2, name = "the video frame"}
+	case .Guest_Builder_Specification:
+		return {magic = "MODGBSPC", version = 5, name = "the specification of a guest build"}
+	case .Guest_Builder_Disk:
+		return {magic = "MODGBDSK", version = 3, name = "the disk of a guest build"}
+
+	// The files of the applications and of the tool.
+	case .Assistant_Conversation:
+		return {magic = "MODASCNV", version = 2, name = "the conversation of the assistant"}
+	case .Paint_Picture:
+		return {magic = "MODPAINT", version = 5, name = "the picture of paint"}
+	case .Line_History:
+		return {magic = "MODLNHIS", version = 3, name = "the history of the line editor"}
+	case .Codebase_Syntax_Tree:
+		return {magic = "MODASTCB", version = 2, name = "the syntax tree of a codebase"}
+	case .Applied_Plan:
+		return {magic = "MODPLANA", version = 2, name = "the applied plan"}
+	case .Plan_Generation:
+		return {magic = "MODPGENR", version = 3, name = "the plan generation"}
+	case .Plan_Current:
+		return {magic = "MODPCURR", version = 2, name = "the current plan record"}
+	case .Realisation_Object:
+		return {magic = "MODREALS", version = 2, name = "the realisation object"}
+	case .Lexicon_Object:
+		return {magic = "MODLEXNO", version = 3, name = "the lexicon object"}
+	case .Recipe_Object:
+		return {magic = "MODRECIP", version = 3, name = "the recipe object"}
+	case .Resumable_Put_State:
+		return {magic = "MODRPUTS", version = 2, name = "the state of a resumable put"}
+	case .Replay_History:
+		return {magic = "MODREPLH", version = 2, name = "the replay history"}
+	case .Input_History:
+		return {magic = "MODINHIS", version = 2, name = "the input history"}
+	case .Operation_Sequence:
+		return {magic = "OPERSEQS", version = 2, name = "the operation sequence"}
+	case .Operation_Regression:
+		return {magic = "OPERREGR", version = 2, name = "the operation regression case"}
+	}
+	return {}
+}
+
+// Why a header was refused. Accepted is the one value that lets the
+// reader go on.
+Header_Refusal :: enum u8 {
+	Accepted      = 0,
+	Truncated     = 1, // The bytes are fewer than HEADER_SIZE.
+	Other_Magic   = 2, // The first MAGIC_SIZE bytes are not the magic of the format.
+	Other_Version = 3, // The magic, and another version.
+}
+
+// What a read of a header found: the refusal and the values that the text
+// of the refusal names.
+Header_Reading :: struct {
+	refusal:       Header_Refusal,
+	format:        Format,
+	byte_count:    int, // The bytes that the reader had.
+	found_magic:   [MAGIC_SIZE]u8, // Zero past byte_count when Truncated.
+	found_version: u32, // 0 when Truncated or Other_Magic.
+}
+
+// format_known reports whether format names a real format (neither None nor
+// past the last member).
+@(private)
+format_known :: proc "contextless" (format: Format) -> bool {
+	return format != .None && format <= max(Format)
+}
+
+// header_of gives the header that a writer of the format puts first, or zero
+// for None or an unknown member.
+header_of :: proc "contextless" (format: Format) -> (header: Format_Header) {
+	if !format_known(format) {
+		return {}
+	}
+	row := identity(format)
+	for index in 0 ..< MAGIC_SIZE {
+		header.magic[index] = row.magic[index]
+	}
+	header.version = row.version
+	return
+}
+
+// header_check is the border of a format whose record has a Format_Header as its
+// first field: it compares the magic, then the version. None or an unknown
+// format is always refused with Other_Magic.
+header_check :: proc "contextless" (header: Format_Header, format: Format) -> (reading: Header_Reading) {
+	reading.format = format_known(format) ? format : .None
+	reading.byte_count = HEADER_SIZE
+	reading.found_magic = header.magic
+	if !format_known(format) {
+		reading.refusal = .Other_Magic
+		return
+	}
+	row := identity(format)
+	for index in 0 ..< MAGIC_SIZE {
+		if header.magic[index] != row.magic[index] {
+			reading.refusal = .Other_Magic
+			return
+		}
+	}
+	reading.found_version = header.version
+	if header.version != row.version {
+		reading.refusal = .Other_Version
+		return
+	}
+	reading.refusal = .Accepted
+	return
+}

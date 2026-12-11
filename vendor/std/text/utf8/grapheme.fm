@@ -1,0 +1,310 @@
+#module utf8
+
+// Freestanding UAX #29 Extended Grapheme Cluster iterator and counter.
+// Zero OS imports and zero allocations.
+
+// Position and display-width metadata for one decoded extended grapheme cluster.
+Grapheme :: struct {
+	byte_index: int, // byte offset of the cluster start in the source string
+	rune_index: int, // rune offset of the cluster start in the source string
+	width:      int, // estimated terminal/cell display width of the cluster
+}
+
+// Forward iterator over UAX #29 extended grapheme clusters in a UTF-8 string.
+Grapheme_Iterator :: struct {
+	source:     string,
+	byte_pos:   int,
+	rune_index: int,
+}
+
+@(private = "file")
+Grapheme_Break_Class :: enum u8 {
+	Other,
+	CR,
+	LF,
+	Control,
+	Extend,
+	ZWJ,
+	Regional_Indicator,
+	Prepend,
+	Spacing_Mark,
+	Hangul_L,
+	Hangul_V,
+	Hangul_T,
+	Hangul_LV,
+	Hangul_LVT,
+}
+
+@(private = "file")
+is_extended_pictographic :: proc "contextless" (code_point: u32) -> bool {
+	if code_point == 0x00A9 || code_point == 0x00AE do return true
+	if code_point == 0x203C || code_point == 0x2049 do return true
+	if code_point == 0x2122 || code_point == 0x2139 do return true
+	if code_point >= 0x2194 && code_point <= 0x2199 do return true
+	if code_point == 0x21A9 || code_point == 0x21AA do return true
+	if code_point >= 0x231A && code_point <= 0x231B do return true
+	if code_point == 0x2328 || code_point == 0x23CF do return true
+	if code_point >= 0x23E9 && code_point <= 0x23F3 do return true
+	if code_point >= 0x23F8 && code_point <= 0x23FA do return true
+	if code_point == 0x24C2 || code_point == 0x25AA || code_point == 0x25AB || code_point == 0x25B6 || code_point == 0x25C0 do return true
+	if code_point >= 0x25FB && code_point <= 0x25FE do return true
+	if code_point >= 0x2600 && code_point <= 0x27BF do return true
+	if code_point >= 0x2934 && code_point <= 0x2935 do return true
+	if code_point >= 0x2B05 && code_point <= 0x2B07 do return true
+	if code_point >= 0x2B1B && code_point <= 0x2B1C do return true
+	if code_point == 0x2B50 || code_point == 0x2B55 || code_point == 0x3030 || code_point == 0x303D || code_point == 0x3297 || code_point == 0x3299 do return true
+	if code_point >= 0x1F000 && code_point <= 0x1FAFF do return true
+	return false
+}
+
+@(private = "file")
+is_indic_linker :: proc "contextless" (code_point: u32) -> bool {
+	// Common Indic virama / halant conjunct linkers (UAX #29 InCB=Linker).
+	return code_point == 0x094D || // Devanagari
+		code_point == 0x09CD ||    // Bengali
+		code_point == 0x0ACD ||    // Gujarati
+		code_point == 0x0B4D ||    // Oriya
+		code_point == 0x0C4D ||    // Telugu
+		code_point == 0x0D4D       // Malayalam
+}
+
+@(private = "file")
+is_indic_consonant :: proc "contextless" (code_point: u32) -> bool {
+	// Common Indic conjunct consonants (UAX #29 InCB=Consonant).
+	if (code_point >= 0x0915 && code_point <= 0x0939) || (code_point >= 0x0958 && code_point <= 0x095F) do return true
+	if (code_point >= 0x0995 && code_point <= 0x09B9) || (code_point >= 0x09DC && code_point <= 0x09DF) do return true
+	if code_point >= 0x0A95 && code_point <= 0x0AB9 do return true
+	if code_point >= 0x0B15 && code_point <= 0x0B39 do return true
+	if code_point >= 0x0C15 && code_point <= 0x0C39 do return true
+	if code_point >= 0x0D15 && code_point <= 0x0D3A do return true
+	return false
+}
+
+// Reports whether code_point has the Unicode Grapheme_Extend property
+// (combining marks, variation selectors, ZWNJ, and halfwidth voiced sound marks).
+is_grapheme_extend_code_point :: proc "contextless" (code_point: u32) -> bool {
+	if code_point == 0x200C do return true
+	if code_point >= 0x0300 && code_point <= 0x036F do return true
+	if code_point >= 0x0483 && code_point <= 0x0489 do return true
+	if code_point >= 0x0591 && code_point <= 0x05BD do return true
+	if code_point == 0x05BF || code_point == 0x05C1 || code_point == 0x05C2 || code_point == 0x05C4 || code_point == 0x05C5 || code_point == 0x05C7 do return true
+	if code_point >= 0x0610 && code_point <= 0x061A do return true
+	if code_point >= 0x064B && code_point <= 0x065F do return true
+	if code_point == 0x0670 || (code_point >= 0x06D6 && code_point <= 0x06DC) || (code_point >= 0x06DF && code_point <= 0x06E4) do return true
+	if code_point == 0x06E7 || code_point == 0x06E8 || (code_point >= 0x06EA && code_point <= 0x06ED) do return true
+	if code_point == 0x0901 || code_point == 0x0902 || code_point == 0x093C || (code_point >= 0x0941 && code_point <= 0x0948) || code_point == 0x094D || (code_point >= 0x0951 && code_point <= 0x0957) do return true
+	if code_point == 0x0981 || code_point == 0x09BC || (code_point >= 0x09C1 && code_point <= 0x09C4) || code_point == 0x09CD || code_point == 0x09E2 || code_point == 0x09E3 do return true
+	if code_point == 0x0AC1 || code_point == 0x0AC5 || code_point == 0x0AC7 || code_point == 0x0AC8 || code_point == 0x0ACD do return true
+	if code_point == 0x0B4D || code_point == 0x0C4D || code_point == 0x0D4D do return true
+	if code_point == 0x0E31 || (code_point >= 0x0E34 && code_point <= 0x0E3A) || (code_point >= 0x0E47 && code_point <= 0x0E4E) do return true
+	if code_point >= 0x1AB0 && code_point <= 0x1AFF do return true
+	if code_point >= 0x1DC0 && code_point <= 0x1DFF do return true
+	if code_point >= 0x20D0 && code_point <= 0x20FF do return true
+	if code_point >= 0xFE00 && code_point <= 0xFE0F do return true
+	if code_point >= 0xFE20 && code_point <= 0xFE2F do return true
+	if code_point == 0xFF9E || code_point == 0xFF9F do return true
+	if code_point >= 0xE0100 && code_point <= 0xE01EF do return true
+	return false
+}
+
+@(private = "file")
+grapheme_break_class :: proc "contextless" (code_point: u32) -> Grapheme_Break_Class {
+	if code_point == '\r' do return .CR
+	if code_point == '\n' do return .LF
+	if code_point == 0x200D do return .ZWJ
+
+	// Regional indicator symbols U+1F1E6..U+1F1FF.
+	if code_point >= 0x1F1E6 && code_point <= 0x1F1FF do return .Regional_Indicator
+
+	// Control characters (excluding CR/LF/ZWJ/ZWNJ).
+	if code_point <= 0x001F || (code_point >= 0x007F && code_point <= 0x009F) do return .Control
+	if code_point == 0x00AD || code_point == 0x061C || code_point == 0x180E do return .Control
+	if code_point == 0x200B || code_point == 0x200E || code_point == 0x200F do return .Control
+	if code_point >= 0x2028 && code_point <= 0x202E do return .Control
+	if code_point >= 0x2060 && code_point <= 0x206F do return .Control
+	if code_point == 0xFEFF do return .Control
+
+	// Hangul Jamo and precomposed syllables.
+	if (code_point >= 0x1100 && code_point <= 0x115F) || (code_point >= 0xA960 && code_point <= 0xA97C) do return .Hangul_L
+	if (code_point >= 0x1160 && code_point <= 0x11A7) || (code_point >= 0xD7B0 && code_point <= 0xD7C6) do return .Hangul_V
+	if (code_point >= 0x11A8 && code_point <= 0x11FF) || (code_point >= 0xD7CB && code_point <= 0xD7FB) do return .Hangul_T
+	if code_point >= 0xAC00 && code_point <= 0xD7A3 {
+		if (code_point - 0xAC00) % 28 == 0 do return .Hangul_LV
+		return .Hangul_LVT
+	}
+
+	// Prepend characters.
+	if (code_point >= 0x0600 && code_point <= 0x0605) || code_point == 0x06DD || code_point == 0x070F || code_point == 0x0890 || code_point == 0x0891 || code_point == 0x08E2 do return .Prepend
+
+	// Extend characters: Grapheme_Extend plus emoji skin-tone modifiers and tag characters.
+	if is_grapheme_extend_code_point(code_point) do return .Extend
+	if code_point >= 0x1F3FB && code_point <= 0x1F3FF do return .Extend
+	if code_point >= 0xE0020 && code_point <= 0xE007F do return .Extend
+
+	// SpacingMark characters (common Indic vowel signs).
+	if code_point == 0x0903 || code_point == 0x093B || (code_point >= 0x093E && code_point <= 0x0940) || (code_point >= 0x0949 && code_point <= 0x094C) || code_point == 0x094E || code_point == 0x094F do return .Spacing_Mark
+	if code_point == 0x0982 || code_point == 0x0983 || code_point == 0x09BE || code_point == 0x09BF || code_point == 0x09C0 || code_point == 0x09C7 || code_point == 0x09C8 || code_point == 0x09CB || code_point == 0x09CC do return .Spacing_Mark
+
+	return .Other
+}
+
+@(private = "file")
+grapheme_rune_display_width :: proc "contextless" (code_point: u32, class: Grapheme_Break_Class) -> int {
+	if class == .Control || class == .CR || class == .LF || class == .Extend || class == .ZWJ do return 0
+	if is_extended_pictographic(code_point) do return 2
+	if code_point >= 0x1100 && code_point <= 0x115F do return 2
+	if code_point >= 0x2E80 && code_point <= 0xA4CF && code_point != 0x303F do return 2
+	if code_point >= 0xAC00 && code_point <= 0xD7A3 do return 2
+	if code_point >= 0xF900 && code_point <= 0xFAFF do return 2
+	if code_point >= 0xFE10 && code_point <= 0xFE19 do return 2
+	if code_point >= 0xFE30 && code_point <= 0xFE6F do return 2
+	if code_point >= 0xFF00 && code_point <= 0xFF60 do return 2
+	if code_point >= 0xFFE0 && code_point <= 0xFFE6 do return 2
+	if code_point >= 0x20000 && code_point <= 0x3FFFD do return 2
+	return 1
+}
+
+// Creates a `Grapheme_Iterator` positioned at the start of text.
+decode_grapheme_iterator_make :: proc "contextless" (text: string) -> Grapheme_Iterator {
+	return Grapheme_Iterator{
+		source     = text,
+		byte_pos   = 0,
+		rune_index = 0,
+	}
+}
+
+// Decodes and advances past the next UAX #29 extended grapheme cluster in iterator.
+decode_grapheme_iterate :: proc "contextless" (iterator: ^Grapheme_Iterator) -> (cluster: string, grapheme: Grapheme, ok: bool) {
+	if iterator == nil || iterator.byte_pos < 0 || iterator.byte_pos >= len(iterator.source) {
+		return "", Grapheme{}, false
+	}
+
+	raw := transmute([]u8)iterator.source
+	start_byte := iterator.byte_pos
+	start_rune := iterator.rune_index
+
+	first_cp, first_bytes := decode_rune_bytes(raw[start_byte:])
+	if first_bytes <= 0 do return "", Grapheme{}, false
+
+	pos := start_byte + first_bytes
+	runes_in_cluster := 1
+	prev_class := grapheme_break_class(first_cp)
+	cluster_width := grapheme_rune_display_width(first_cp, prev_class)
+
+	// Track stateful UAX #29 rules across the cluster:
+	// - GB11: Extended_Pictographic Extend* ZWJ x Extended_Pictographic
+	// - GB12/13: odd count of Regional_Indicator x Regional_Indicator
+	// - GB9c: InCB=Consonant (Extend|Linker)* Linker (Extend|Linker)* x InCB=Consonant
+	ri_count := 1 if prev_class == .Regional_Indicator else 0
+	ext_pict_state := 1 if is_extended_pictographic(first_cp) else 0 // 0=none, 1=seen ExtPict(+Extend*), 2=seen ZWJ after ExtPict
+	incb_state := 1 if is_indic_consonant(first_cp) else 0           // 0=none, 1=seen Consonant, 2=seen Linker after Consonant
+
+	for pos < len(raw) {
+		next_cp, next_bytes := decode_rune_bytes(raw[pos:])
+		if next_bytes <= 0 do break
+		next_class := grapheme_break_class(next_cp)
+
+		should_break := true
+		// GB3: CR x LF
+		if prev_class == .CR && next_class == .LF {
+			should_break = false
+		} else if prev_class == .Control || prev_class == .CR || prev_class == .LF {
+			// GB4: (Control | CR | LF) ÷
+			should_break = true
+		} else if next_class == .Control || next_class == .CR || next_class == .LF {
+			// GB5: ÷ (Control | CR | LF)
+			should_break = true
+		} else if prev_class == .Hangul_L && (next_class == .Hangul_L || next_class == .Hangul_V || next_class == .Hangul_LV || next_class == .Hangul_LVT) {
+			// GB6
+			should_break = false
+		} else if (prev_class == .Hangul_LV || prev_class == .Hangul_V) && (next_class == .Hangul_V || next_class == .Hangul_T) {
+			// GB7
+			should_break = false
+		} else if (prev_class == .Hangul_LVT || prev_class == .Hangul_T) && next_class == .Hangul_T {
+			// GB8
+			should_break = false
+		} else if next_class == .Extend || next_class == .ZWJ {
+			// GB9: x (Extend | ZWJ)
+			should_break = false
+		} else if next_class == .Spacing_Mark {
+			// GB9a: x SpacingMark
+			should_break = false
+		} else if prev_class == .Prepend {
+			// GB9b: Prepend x
+			should_break = false
+		} else if incb_state == 2 && is_indic_consonant(next_cp) {
+			// GB9c: Indic conjunct
+			should_break = false
+		} else if ext_pict_state == 2 && is_extended_pictographic(next_cp) {
+			// GB11: ExtPict Extend* ZWJ x ExtPict
+			should_break = false
+		} else if prev_class == .Regional_Indicator && next_class == .Regional_Indicator && (ri_count & 1) == 1 {
+			// GB12/GB13: pair Regional_Indicator symbols
+			should_break = false
+		}
+
+		if should_break do break
+
+		pos += next_bytes
+		runes_in_cluster += 1
+
+		// Update cluster display width for ZWJ/flag/variant emoji presentations.
+		if next_cp == 0xFE0F && cluster_width < 2 {
+			cluster_width = 2
+		} else if next_class == .Regional_Indicator && cluster_width < 2 {
+			cluster_width = 2
+		} else if cluster_width == 0 {
+			w := grapheme_rune_display_width(next_cp, next_class)
+			if w > cluster_width do cluster_width = w
+		}
+
+		// Advance stateful trackers.
+		if next_class == .Regional_Indicator {
+			ri_count += 1
+		} else {
+			ri_count = 0
+		}
+
+		if is_extended_pictographic(next_cp) {
+			ext_pict_state = 1
+		} else if ext_pict_state == 1 && next_class == .Extend {
+			ext_pict_state = 1
+		} else if ext_pict_state == 1 && next_class == .ZWJ {
+			ext_pict_state = 2
+		} else {
+			ext_pict_state = 0
+		}
+
+		if is_indic_consonant(next_cp) {
+			incb_state = 1
+		} else if incb_state >= 1 && is_indic_linker(next_cp) {
+			incb_state = 2
+		} else if incb_state >= 1 && (next_class == .Extend || next_class == .ZWJ) {
+			// Keep incb_state across InCB=Extend / ZWJ.
+		} else {
+			incb_state = 0
+		}
+
+		prev_class = next_class
+	}
+
+	iterator.byte_pos = pos
+	iterator.rune_index = start_rune + runes_in_cluster
+	return iterator.source[start_byte:pos], Grapheme{
+		byte_index = start_byte,
+		rune_index = start_rune,
+		width      = cluster_width,
+	}, true
+}
+
+// Counts extended grapheme clusters, runes, and estimated display width in text.
+grapheme_count :: proc "contextless" (text: string) -> (graphemes: int, runes: int, width: int) {
+	iterator := decode_grapheme_iterator_make(text)
+	for {
+		_, g, ok := decode_grapheme_iterate(&iterator)
+		if !ok do break
+		graphemes += 1
+		width += g.width
+	}
+	return graphemes, iterator.rune_index, width
+}

@@ -1,0 +1,718 @@
+#module base
+
+// Freestanding RFC 4648 text-base codecs: hexadecimal (base16), Base64, and
+// Base64URL (padded and unpadded). Provides both zero-allocation caller-buffer
+// (`*_into`) and allocator-backed (`allocator: Allocator = context.allocator`)
+// procedures with a closed `Encoding_Error` enumeration and `@(require_results)`.
+// Zero OS imports; works identically in `#run`, Linux, Windows, UEFI, and Modus.
+//
+// ```formula
+// #module example
+//
+// #import "std:encoding/base"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	raw := [4]u8{0xDE, 0xAD, 0xBE, 0xEF}
+// 	hex_buffer: [8]u8
+// 	hex_written, hex_err := base.hex_encode_into(hex_buffer[:], raw[:])
+// 	assert(hex_err == .None && transmute(string)hex_written == "deadbeef")
+//
+// 	backing: [256]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.allocator(&arena)
+// 	encoded, b64_err := base.base64_encode(transmute([]u8)string("foobar"), allocator = alloc)
+// 	assert(b64_err == .None && encoded == "Zm9vYmFy")
+// 	decoded, dec_err := base.base64_decode(encoded, allocator = alloc)
+// 	assert(dec_err == .None && transmute(string)decoded == "foobar")
+// 	return 0
+// }
+// ```
+
+#import "base:intrinsics"
+#import "std:memory"
+
+// Closed error enumeration returned by all fallible procedures in `std:encoding/base`.
+Encoding_Error :: enum u8 {
+	None              = 0,
+	Invalid_Character = 1,
+	Invalid_Length    = 2,
+	Invalid_Padding   = 3,
+	Buffer_Too_Small  = 4,
+	Out_Of_Memory     = 5,
+}
+
+// ============================================================================
+// RFC 4648 Hexadecimal (Base16) Codec
+// ============================================================================
+
+// Returns the exact encoded byte length for hexadecimal encoding of source_length bytes.
+hex_encoded_length :: proc "contextless" (source_length: int) -> int {
+	if source_length <= 0 do return 0
+	return source_length * 2
+}
+
+// Returns the exact decoded byte length for a hexadecimal input of encoded_length bytes.
+// Rejects negative or odd lengths with `.Invalid_Length`.
+@(require_results)
+hex_decoded_length :: proc "contextless" (encoded_length: int) -> (length: int, err: Encoding_Error) {
+	if encoded_length < 0 || (encoded_length & 1) != 0 do return 0, .Invalid_Length
+	return encoded_length / 2, .None
+}
+
+@(private)
+make_hex_encode_table :: proc "contextless" (uppercase: bool) -> [256]u16 {
+	digits := transmute([]u8)string("0123456789abcdef")
+	if uppercase do digits = transmute([]u8)string("0123456789ABCDEF")
+	table: [256]u16
+	for i in 0 ..< 256 {
+		lo := u16(digits[i >> 4])
+		hi := u16(digits[i & 0x0F])
+		table[i] = lo | (hi << 8)
+	}
+	return table
+}
+
+@(private)
+make_hex_decode_table :: proc "contextless" () -> [256]u8 {
+	table: [256]u8
+	for i in 0 ..< 256 {
+		table[i] = 0xFF
+	}
+	for c in 0 ..< 10 {
+		table['0' + c] = u8(c)
+	}
+	for c in 0 ..< 6 {
+		table['a' + c] = u8(10 + c)
+		table['A' + c] = u8(10 + c)
+	}
+	return table
+}
+
+@(rodata, private)
+HEX_ENCODE_LOWER_U16: [256]u16 = #run make_hex_encode_table(false)
+
+@(rodata, private)
+HEX_ENCODE_UPPER_U16: [256]u16 = #run make_hex_encode_table(true)
+
+@(rodata, private)
+HEX_DECODE_LUT: [256]u8 = #run make_hex_decode_table()
+
+// Encodes source into hexadecimal ASCII bytes inside caller-provided destination.
+@(require_results)
+hex_encode_into :: proc "contextless" (
+	destination: []u8,
+	source:      []u8,
+	uppercase:   bool = false,
+) -> (written: []u8, err: Encoding_Error) {
+	source_length := len(source)
+	required := hex_encoded_length(source_length)
+	if len(destination) < required do return nil, .Buffer_Too_Small
+	if source_length == 0 do return destination[:0], .None
+
+	table := raw_data(HEX_ENCODE_LOWER_U16[:])
+	if uppercase do table = raw_data(HEX_ENCODE_UPPER_U16[:])
+	src := raw_data(source)
+	dst := raw_data(destination)
+
+	index := 0
+	out_index := 0
+	for index + 4 <= source_length {
+		p0 := u64(table[src[index]])
+		p1 := u64(table[src[index + 1]])
+		p2 := u64(table[src[index + 2]])
+		p3 := u64(table[src[index + 3]])
+		intrinsics.unaligned_store((^u64)(&dst[out_index]), p0 | (p1 << 16) | (p2 << 32) | (p3 << 48))
+		index += 4
+		out_index += 8
+	}
+	for index < source_length {
+		pair := table[src[index]]
+		dst[out_index] = u8(pair)
+		dst[out_index + 1] = u8(pair >> 8)
+		index += 1
+		out_index += 2
+	}
+	return destination[:required], .None
+}
+
+// Encodes source into a newly allocated hexadecimal string using allocator.
+@(require_results)
+hex_encode :: proc(
+	source:    []u8,
+	uppercase: bool = false,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (text: string, err: Encoding_Error) {
+	if len(source) == 0 do return "", .None
+	required := hex_encoded_length(len(source))
+	buffer, alloc_err := memory.make_slice_non_zeroed(u8, required, allocator, location)
+	if alloc_err != .None do return "", .Out_Of_Memory
+	written, encode_err := hex_encode_into(buffer, source, uppercase)
+	if encode_err != .None {
+		memory.free(buffer, allocator, location)
+		return "", encode_err
+	}
+	return transmute(string)written, .None
+}
+
+// Strictly decodes hexadecimal ASCII bytes from source into destination.
+// Rejects odd lengths with `.Invalid_Length` and non-hexadecimal bytes with `.Invalid_Character`.
+@(require_results)
+hex_decode_into_bytes :: proc "contextless" (destination: []u8, source: []u8) -> (written: []u8, err: Encoding_Error) {
+	output_length, length_err := hex_decoded_length(len(source))
+	if length_err != .None do return nil, length_err
+	if len(destination) < output_length do return nil, .Buffer_Too_Small
+	if output_length == 0 do return destination[:0], .None
+
+	src := raw_data(source)
+	dst := raw_data(destination)
+
+	out_index := 0
+	in_index := 0
+	// SWAR 8 hex ASCII bytes -> 4 raw bytes per iteration with zero LUT lookups.
+	for out_index + 4 <= output_length {
+		w := intrinsics.unaligned_load((^u64)(&src[in_index]))
+		if (w & u64(0x8080808080808080)) != 0 do return nil, .Invalid_Character
+		d_ge := (w + u64(0x5050505050505050)) & u64(0x8080808080808080)
+		d_le := (u64(0xB9B9B9B9B9B9B9B9) - w) & u64(0x8080808080808080)
+		lo := w | u64(0x2020202020202020)
+		a_ge := (lo + u64(0x1F1F1F1F1F1F1F1F)) & u64(0x8080808080808080)
+		a_le := (u64(0xE6E6E6E6E6E6E6E6) - lo) & u64(0x8080808080808080)
+		if ((d_ge & d_le) | (a_ge & a_le)) != u64(0x8080808080808080) {
+			return nil, .Invalid_Character
+		}
+		nib := (w & u64(0x0F0F0F0F0F0F0F0F)) + (((w >> 6) & u64(0x0101010101010101)) * 9)
+		pairs := ((nib & u64(0x000F000F000F000F)) << 4) | ((nib >> 8) & u64(0x000F000F000F000F))
+		packed16 := (pairs | (pairs >> 8)) & u64(0x0000FFFF0000FFFF)
+		intrinsics.unaligned_store((^u32)(&dst[out_index]), u32(packed16 | (packed16 >> 16)))
+		in_index += 8
+		out_index += 4
+	}
+	lut := raw_data(HEX_DECODE_LUT[:])
+	for out_index < output_length {
+		high := lut[src[in_index]]
+		low := lut[src[in_index + 1]]
+		if ((high | low) & 0xF0) != 0 do return nil, .Invalid_Character
+		dst[out_index] = (high << 4) | low
+		in_index += 2
+		out_index += 1
+	}
+	return destination[:output_length], .None
+}
+
+// Strictly decodes hexadecimal ASCII string text into destination.
+@(require_results)
+hex_decode_into_string :: proc "contextless" (destination: []u8, text: string) -> (written: []u8, err: Encoding_Error) {
+	return hex_decode_into_bytes(destination, transmute([]u8)text)
+}
+
+// Strictly decodes hexadecimal ASCII from a `[]u8` or `string` into destination.
+hex_decode_into :: proc{hex_decode_into_bytes, hex_decode_into_string}
+
+// Strictly decodes hexadecimal ASCII bytes from source into a newly allocated byte slice using allocator.
+@(require_results)
+hex_decode_bytes :: proc(
+	source:    []u8,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (decoded: []u8, err: Encoding_Error) {
+	output_length, length_err := hex_decoded_length(len(source))
+	if length_err != .None do return nil, length_err
+	if output_length == 0 do return nil, .None
+	buffer, alloc_err := memory.make_slice_non_zeroed(u8, output_length, allocator, location)
+	if alloc_err != .None do return nil, .Out_Of_Memory
+	written, decode_err := hex_decode_into_bytes(buffer, source)
+	if decode_err != .None {
+		memory.free(buffer, allocator, location)
+		return nil, decode_err
+	}
+	return written, .None
+}
+
+// Strictly decodes hexadecimal ASCII string text into a newly allocated byte slice using allocator.
+@(require_results)
+hex_decode_string :: proc(
+	text:      string,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (decoded: []u8, err: Encoding_Error) {
+	return hex_decode_bytes(transmute([]u8)text, allocator, location)
+}
+
+// Strictly decodes hexadecimal ASCII from a `[]u8` or `string` into a newly allocated byte slice using allocator.
+hex_decode :: proc{hex_decode_bytes, hex_decode_string}
+
+// ============================================================================
+// RFC 4648 Base64 and Base64URL Codecs
+// ============================================================================
+
+// Returns the exact encoded byte length for Base64 (padded by default).
+base64_encoded_length :: proc "contextless" (source_length: int, padded: bool = true) -> int {
+	if source_length <= 0 do return 0
+	if padded do return ((source_length + 2) / 3) * 4
+	full_groups := source_length / 3
+	tail := source_length % 3
+	if tail == 0 do return full_groups * 4
+	if tail == 1 do return full_groups * 4 + 2
+	return full_groups * 4 + 3
+}
+
+// Returns the exact encoded byte length for Base64URL (unpadded by default).
+base64url_encoded_length :: proc "contextless" (source_length: int, padded: bool = false) -> int {
+	return base64_encoded_length(source_length, padded)
+}
+
+@(private)
+base64_measure :: proc "contextless" (
+	source:          []u8,
+	require_padding: bool,
+) -> (payload_length: int, output_length: int, err: Encoding_Error) {
+	length := len(source)
+	if length == 0 do return 0, 0, .None
+
+	padding_count := 0
+	if source[length - 1] == '=' {
+		padding_count = 1
+		if length >= 2 && source[length - 2] == '=' {
+			padding_count = 2
+		}
+	}
+
+	if require_padding {
+		if (length & 3) != 0 do return 0, 0, .Invalid_Length
+	} else if padding_count > 0 {
+		if (length & 3) != 0 do return 0, 0, .Invalid_Padding
+	}
+
+	effective := length - padding_count
+	if padding_count == 2 && effective > 0 && source[effective - 1] == '=' {
+		return 0, 0, .Invalid_Padding
+	}
+
+	remainder := effective & 3
+	if remainder == 1 {
+		if padding_count > 0 do return 0, 0, .Invalid_Padding
+		return 0, 0, .Invalid_Length
+	}
+	if padding_count == 1 && remainder != 3 do return 0, 0, .Invalid_Padding
+	if padding_count == 2 && remainder != 2 do return 0, 0, .Invalid_Padding
+
+	groups := effective / 4
+	decoded_bytes := groups * 3
+	if remainder == 2 do decoded_bytes += 1
+	if remainder == 3 do decoded_bytes += 2
+	return effective, decoded_bytes, .None
+}
+
+// Computes the exact decoded byte length of RFC 4648 Base64 bytes (padded required by default).
+@(require_results)
+base64_decoded_length_bytes :: proc "contextless" (source: []u8, padded: bool = true) -> (length: int, err: Encoding_Error) {
+	_, output_length, measure_err := base64_measure(source, padded)
+	return output_length, measure_err
+}
+
+// Computes the exact decoded byte length of RFC 4648 Base64 text (padded required by default).
+@(require_results)
+base64_decoded_length_string :: proc "contextless" (text: string, padded: bool = true) -> (length: int, err: Encoding_Error) {
+	_, output_length, measure_err := base64_measure(transmute([]u8)text, padded)
+	return output_length, measure_err
+}
+
+// Computes the exact decoded byte length of RFC 4648 Base64 from a `[]u8` or `string`.
+base64_decoded_length :: proc{base64_decoded_length_bytes, base64_decoded_length_string}
+
+// Computes the exact decoded byte length of RFC 4648 Base64URL bytes (unpadded or canonically padded by default).
+@(require_results)
+base64url_decoded_length_bytes :: proc "contextless" (source: []u8, padded: bool = false) -> (length: int, err: Encoding_Error) {
+	_, output_length, measure_err := base64_measure(source, padded)
+	return output_length, measure_err
+}
+
+// Computes the exact decoded byte length of RFC 4648 Base64URL text (unpadded or canonically padded by default).
+@(require_results)
+base64url_decoded_length_string :: proc "contextless" (text: string, padded: bool = false) -> (length: int, err: Encoding_Error) {
+	_, output_length, measure_err := base64_measure(transmute([]u8)text, padded)
+	return output_length, measure_err
+}
+
+// Computes the exact decoded byte length of RFC 4648 Base64URL from a `[]u8` or `string`.
+base64url_decoded_length :: proc{base64url_decoded_length_bytes, base64url_decoded_length_string}
+
+@(private)
+BASE64_PAD_SENTINEL     :: u8(0xFE)
+@(private)
+BASE64_INVALID_SENTINEL :: u8(0xFF)
+
+@(private)
+make_base64_decode_table :: proc "contextless" (url_safe: bool) -> [256]u8 {
+	table: [256]u8
+	for i in 0 ..< 256 {
+		table[i] = BASE64_INVALID_SENTINEL
+	}
+	for i in 0 ..< 26 {
+		table['A' + i] = u8(i)
+		table['a' + i] = u8(26 + i)
+	}
+	for i in 0 ..< 10 {
+		table['0' + i] = u8(52 + i)
+	}
+	table['='] = BASE64_PAD_SENTINEL
+	if url_safe {
+		table['-'] = 62
+		table['_'] = 63
+	} else {
+		table['+'] = 62
+		table['/'] = 63
+	}
+	return table
+}
+
+@(rodata, private)
+BASE64_STD_DECODE_LUT: [256]u8 = #run make_base64_decode_table(false)
+
+@(rodata, private)
+BASE64_URL_DECODE_LUT: [256]u8 = #run make_base64_decode_table(true)
+
+@(private)
+base64_encode_common :: proc "contextless" (
+	destination: []u8,
+	source:      []u8,
+	alphabet:    []u8,
+	padded:      bool,
+) -> (written: []u8, err: Encoding_Error) {
+	source_length := len(source)
+	required := base64_encoded_length(source_length, padded)
+	if len(destination) < required do return nil, .Buffer_Too_Small
+	if source_length == 0 do return destination[:0], .None
+
+	src := raw_data(source)
+	dst := raw_data(destination)
+	alpha := raw_data(alphabet)
+
+	read_index := 0
+	write_index := 0
+	for read_index + 8 <= source_length {
+		bits := intrinsics.byte_swap(intrinsics.unaligned_load((^u64)(&src[read_index])))
+		w0 := u64(alpha[bits >> 58]) |
+			(u64(alpha[(bits >> 52) & 0x3F]) << 8) |
+			(u64(alpha[(bits >> 46) & 0x3F]) << 16) |
+			(u64(alpha[(bits >> 40) & 0x3F]) << 24)
+		w1 := u64(alpha[(bits >> 34) & 0x3F]) |
+			(u64(alpha[(bits >> 28) & 0x3F]) << 8) |
+			(u64(alpha[(bits >> 22) & 0x3F]) << 16) |
+			(u64(alpha[(bits >> 16) & 0x3F]) << 24)
+		intrinsics.unaligned_store((^u64)(&dst[write_index]), w0 | (w1 << 32))
+		read_index += 6
+		write_index += 8
+	}
+	for read_index + 3 <= source_length {
+		triple := (u32(src[read_index]) << 16) | (u32(src[read_index + 1]) << 8) | u32(src[read_index + 2])
+		word := u32(alpha[triple >> 18]) |
+			(u32(alpha[(triple >> 12) & 0x3F]) << 8) |
+			(u32(alpha[(triple >> 6) & 0x3F]) << 16) |
+			(u32(alpha[triple & 0x3F]) << 24)
+		intrinsics.unaligned_store((^u32)(&dst[write_index]), word)
+		read_index += 3
+		write_index += 4
+	}
+
+	remaining := source_length - read_index
+	if remaining == 1 {
+		first := u32(src[read_index])
+		dst[write_index] = alpha[first >> 2]
+		dst[write_index + 1] = alpha[(first & 0x03) << 4]
+		write_index += 2
+		if padded {
+			dst[write_index] = '='
+			dst[write_index + 1] = '='
+			write_index += 2
+		}
+	} else if remaining == 2 {
+		pair := (u32(src[read_index]) << 8) | u32(src[read_index + 1])
+		dst[write_index] = alpha[pair >> 10]
+		dst[write_index + 1] = alpha[(pair >> 4) & 0x3F]
+		dst[write_index + 2] = alpha[(pair & 0x0F) << 2]
+		write_index += 3
+		if padded {
+			dst[write_index] = '='
+			write_index += 1
+		}
+	}
+	return destination[:write_index], .None
+}
+
+@(private)
+base64_encode_alloc_common :: proc(
+	source:    []u8,
+	alphabet:  []u8,
+	padded:    bool,
+	allocator: Allocator,
+	location:  Source_Place,
+) -> (text: string, err: Encoding_Error) {
+	if len(source) == 0 do return "", .None
+	required := base64_encoded_length(len(source), padded)
+	buffer, alloc_err := memory.make_slice_non_zeroed(u8, required, allocator, location)
+	if alloc_err != .None do return "", .Out_Of_Memory
+	written, encode_err := base64_encode_common(buffer, source, alphabet, padded)
+	if encode_err != .None {
+		memory.free(buffer, allocator, location)
+		return "", encode_err
+	}
+	return transmute(string)written, .None
+}
+
+@(private)
+base64_first_bad_error :: proc "contextless" (lut: [^]u8, src: [^]u8, start: int, count: int) -> Encoding_Error {
+	for i in 0 ..< count {
+		v := lut[src[start + i]]
+		if v == BASE64_PAD_SENTINEL do return .Invalid_Padding
+		if v >= 64 do return .Invalid_Character
+	}
+	return .Invalid_Character
+}
+
+@(private)
+base64_decode_common :: proc "contextless" (
+	destination:     []u8,
+	source:          []u8,
+	url_safe:        bool,
+	require_padding: bool,
+) -> (written: []u8, err: Encoding_Error) {
+	effective, output_length, measure_err := base64_measure(source, require_padding)
+	if measure_err != .None do return nil, measure_err
+	if len(destination) < output_length do return nil, .Buffer_Too_Small
+	if effective == 0 do return destination[:0], .None
+
+	lut := raw_data(BASE64_STD_DECODE_LUT[:])
+	if url_safe do lut = raw_data(BASE64_URL_DECODE_LUT[:])
+	src := raw_data(source)
+	dst := raw_data(destination)
+
+	read_index := 0
+	write_index := 0
+	// Fast 8->6 loop: single u64 input load, single validity check, single bswap + u64 store.
+	for read_index + 8 <= effective && write_index + 8 <= output_length {
+		w := intrinsics.unaligned_load((^u64)(&src[read_index]))
+		v0 := lut[w & 0xFF]
+		v1 := lut[(w >> 8) & 0xFF]
+		v2 := lut[(w >> 16) & 0xFF]
+		v3 := lut[(w >> 24) & 0xFF]
+		v4 := lut[(w >> 32) & 0xFF]
+		v5 := lut[(w >> 40) & 0xFF]
+		v6 := lut[(w >> 48) & 0xFF]
+		v7 := lut[w >> 56]
+		if ((v0 | v1 | v2 | v3 | v4 | v5 | v6 | v7) & 0xC0) != 0 {
+			return nil, base64_first_bad_error(lut, src, read_index, 8)
+		}
+		bits := (u64(v0) << 58) | (u64(v1) << 52) | (u64(v2) << 46) | (u64(v3) << 40) |
+			(u64(v4) << 34) | (u64(v5) << 28) | (u64(v6) << 22) | (u64(v7) << 16)
+		intrinsics.unaligned_store((^u64)(&dst[write_index]), intrinsics.byte_swap(bits))
+		read_index += 8
+		write_index += 6
+	}
+	for read_index + 4 <= effective {
+		v0 := lut[src[read_index]]
+		v1 := lut[src[read_index + 1]]
+		v2 := lut[src[read_index + 2]]
+		v3 := lut[src[read_index + 3]]
+		if ((v0 | v1 | v2 | v3) & 0xC0) != 0 {
+			return nil, base64_first_bad_error(lut, src, read_index, 4)
+		}
+		triple := (u32(v0) << 18) | (u32(v1) << 12) | (u32(v2) << 6) | u32(v3)
+		dst[write_index] = u8(triple >> 16)
+		dst[write_index + 1] = u8(triple >> 8)
+		dst[write_index + 2] = u8(triple)
+		read_index += 4
+		write_index += 3
+	}
+
+	tail := effective - read_index
+	if tail == 2 {
+		v0 := lut[src[read_index]]
+		v1 := lut[src[read_index + 1]]
+		if ((v0 | v1) & 0xC0) != 0 {
+			return nil, base64_first_bad_error(lut, src, read_index, 2)
+		}
+		// RFC 4648 Section 3.5: unused trailing pad bits must be zero.
+		if (v1 & 0x0F) != 0 do return nil, .Invalid_Padding
+		dst[write_index] = (v0 << 2) | (v1 >> 4)
+		write_index += 1
+	} else if tail == 3 {
+		v0 := lut[src[read_index]]
+		v1 := lut[src[read_index + 1]]
+		v2 := lut[src[read_index + 2]]
+		if ((v0 | v1 | v2) & 0xC0) != 0 {
+			return nil, base64_first_bad_error(lut, src, read_index, 3)
+		}
+		// RFC 4648 Section 3.5: unused trailing pad bits must be zero.
+		if (v2 & 0x03) != 0 do return nil, .Invalid_Padding
+		dst[write_index] = (v0 << 2) | (v1 >> 4)
+		dst[write_index + 1] = ((v1 & 0x0F) << 4) | (v2 >> 2)
+		write_index += 2
+	}
+	return destination[:write_index], .None
+}
+
+@(private)
+base64_decode_alloc_common :: proc(
+	source:          []u8,
+	url_safe:        bool,
+	require_padding: bool,
+	allocator:       Allocator,
+	location:        Source_Place,
+) -> (decoded: []u8, err: Encoding_Error) {
+	_, output_length, measure_err := base64_measure(source, require_padding)
+	if measure_err != .None do return nil, measure_err
+	if output_length == 0 do return nil, .None
+	buffer, alloc_err := memory.make_slice_non_zeroed(u8, output_length, allocator, location)
+	if alloc_err != .None do return nil, .Out_Of_Memory
+	written, decode_err := base64_decode_common(buffer, source, url_safe, require_padding)
+	if decode_err != .None {
+		memory.free(buffer, allocator, location)
+		return nil, decode_err
+	}
+	return written, .None
+}
+
+// Encodes source into standard RFC 4648 Base64 ASCII bytes inside destination (padded by default).
+@(require_results)
+base64_encode_into :: proc "contextless" (
+	destination: []u8,
+	source:      []u8,
+	padded:      bool = true,
+) -> (written: []u8, err: Encoding_Error) {
+	alphabet := transmute([]u8)string("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+	return base64_encode_common(destination, source, alphabet, padded)
+}
+
+// Encodes source into a newly allocated standard RFC 4648 Base64 string using allocator (padded by default).
+@(require_results)
+base64_encode :: proc(
+	source:    []u8,
+	padded:    bool = true,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (text: string, err: Encoding_Error) {
+	alphabet := transmute([]u8)string("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+	return base64_encode_alloc_common(source, alphabet, padded, allocator, location)
+}
+
+// Strictly decodes standard RFC 4648 Base64 bytes from source into destination (padded required by default).
+@(require_results)
+base64_decode_into_bytes :: proc "contextless" (
+	destination: []u8,
+	source:      []u8,
+	padded:      bool = true,
+) -> (written: []u8, err: Encoding_Error) {
+	return base64_decode_common(destination, source, false, padded)
+}
+
+// Strictly decodes standard RFC 4648 Base64 string text into destination (padded required by default).
+@(require_results)
+base64_decode_into_string :: proc "contextless" (
+	destination: []u8,
+	text:        string,
+	padded:      bool = true,
+) -> (written: []u8, err: Encoding_Error) {
+	return base64_decode_common(destination, transmute([]u8)text, false, padded)
+}
+
+// Strictly decodes standard RFC 4648 Base64 from a `[]u8` or `string` into destination.
+base64_decode_into :: proc{base64_decode_into_bytes, base64_decode_into_string}
+
+// Strictly decodes standard RFC 4648 Base64 bytes from source into a newly allocated byte slice using allocator.
+@(require_results)
+base64_decode_bytes :: proc(
+	source:    []u8,
+	padded:    bool = true,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (decoded: []u8, err: Encoding_Error) {
+	return base64_decode_alloc_common(source, false, padded, allocator, location)
+}
+
+// Strictly decodes standard RFC 4648 Base64 string text into a newly allocated byte slice using allocator.
+@(require_results)
+base64_decode_string :: proc(
+	text:      string,
+	padded:    bool = true,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (decoded: []u8, err: Encoding_Error) {
+	return base64_decode_alloc_common(transmute([]u8)text, false, padded, allocator, location)
+}
+
+// Strictly decodes standard RFC 4648 Base64 from a `[]u8` or `string` into a newly allocated byte slice using allocator.
+base64_decode :: proc{base64_decode_bytes, base64_decode_string}
+
+// Encodes source into RFC 4648 Base64URL (`-` and `_`, unpadded by default) inside destination.
+@(require_results)
+base64url_encode_into :: proc "contextless" (
+	destination: []u8,
+	source:      []u8,
+	padded:      bool = false,
+) -> (written: []u8, err: Encoding_Error) {
+	alphabet := transmute([]u8)string("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+	return base64_encode_common(destination, source, alphabet, padded)
+}
+
+// Encodes source into a newly allocated RFC 4648 Base64URL string using allocator (unpadded by default).
+@(require_results)
+base64url_encode :: proc(
+	source:    []u8,
+	padded:    bool = false,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (text: string, err: Encoding_Error) {
+	alphabet := transmute([]u8)string("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+	return base64_encode_alloc_common(source, alphabet, padded, allocator, location)
+}
+
+// Strictly decodes RFC 4648 Base64URL bytes into destination (accepts unpadded or canonically padded by default).
+@(require_results)
+base64url_decode_into_bytes :: proc "contextless" (
+	destination: []u8,
+	source:      []u8,
+	padded:      bool = false,
+) -> (written: []u8, err: Encoding_Error) {
+	return base64_decode_common(destination, source, true, padded)
+}
+
+// Strictly decodes RFC 4648 Base64URL string text into destination (accepts unpadded or canonically padded by default).
+@(require_results)
+base64url_decode_into_string :: proc "contextless" (
+	destination: []u8,
+	text:        string,
+	padded:      bool = false,
+) -> (written: []u8, err: Encoding_Error) {
+	return base64_decode_common(destination, transmute([]u8)text, true, padded)
+}
+
+// Strictly decodes RFC 4648 Base64URL from a `[]u8` or `string` into destination.
+base64url_decode_into :: proc{base64url_decode_into_bytes, base64url_decode_into_string}
+
+// Strictly decodes RFC 4648 Base64URL bytes into a newly allocated byte slice using allocator.
+@(require_results)
+base64url_decode_bytes :: proc(
+	source:    []u8,
+	padded:    bool = false,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (decoded: []u8, err: Encoding_Error) {
+	return base64_decode_alloc_common(source, true, padded, allocator, location)
+}
+
+// Strictly decodes RFC 4648 Base64URL string text into a newly allocated byte slice using allocator.
+@(require_results)
+base64url_decode_string :: proc(
+	text:      string,
+	padded:    bool = false,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (decoded: []u8, err: Encoding_Error) {
+	return base64_decode_alloc_common(transmute([]u8)text, true, padded, allocator, location)
+}
+
+// Strictly decodes RFC 4648 Base64URL from a `[]u8` or `string` into a newly allocated byte slice using allocator.
+base64url_decode :: proc{base64url_decode_bytes, base64url_decode_string}

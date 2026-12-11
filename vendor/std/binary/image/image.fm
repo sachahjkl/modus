@@ -1,0 +1,207 @@
+#module image
+
+// The image of a program, which the compiler gives each writer of a file format (src/md/infrastructure/backends.md,
+// "Step 5: the writers as planned"): the code, the constant data and the data at base 0, with RIP-relative code, the
+// places that hold a 64-bit address of the image (its rebases), and the procedures and the foreign procedures with their
+// places. `formula build` fills it from its output, and a build program from its workspace (`from_workspace`), so both
+// call the same writers with the same record.
+//
+// ```formula
+// #module example
+//
+// #import "std:binary/image"
+//
+// main :: proc() -> int {
+// 	program := image.Image{code_size = 0x20, rodata_start = 0x1000, rodata_size = 0x10, data_start = 0x2000, startup = -1}
+// 	assert(program.rodata_start >= program.code_size && program.data_start >= program.rodata_start + program.rodata_size)
+// 	return 0
+// }
+// ```
+
+#import "base:compiler"
+#import "base:target"
+#import "std:memory"
+
+// A procedure of the image: its name and the bytes of its code; a foreign procedure is its stub.
+Procedure :: struct {
+	name:      string,
+	place:     int,
+	size:      int,
+	foreign:   bool,
+	link_name: string, // the name that a linker sees: `@(link_name)`, else `name`
+	exported:  bool,   // an object makes it a global symbol
+	file:      int,    // the index in `Image.files` of the file of its declaration, -1 without debug data
+	line:      int,    // the line of its declaration, 0 without debug data
+}
+
+// A foreign procedure of the image.
+Foreign :: struct {
+	name:    string, // the name that its library exports
+	library: string, // the library of its `#foreign` block, "" for `#foreign _`
+	place:   int,    // its stub in the image, which a writer binds to the procedure of the library
+	slot:    int,    // the place of its weak slot in the image, which the start of a Windows program fills; -1 for none
+}
+
+// An export of a module of modus: its name, the place of its entry, which a caller of modus calls with the convention of
+// System V, the names of its parameters, and whether it gives a result.
+Export :: struct {
+	name:       string,
+	place:      int,
+	parameters: []string,
+	has_result: bool,
+}
+
+// A thread-local variable of an object: its place in the thread-local block.
+Thread_Local :: struct {
+	name:  string,
+	place: int,
+	size:  int,
+}
+
+// A row of the table of lines: the code from `place` comes from `line` of `file`, an index in `Image.files`.
+Line :: struct {
+	place:  int,
+	file:   int,
+	line:   int,
+	column: int,
+}
+
+Image :: struct {
+	bytes:           []u8,  // the code, the constant data from `rodata_start` and the data from `data_start`
+	rebases:         []u32, // the places of the 64-bit addresses of the image, in increasing order
+	// Triples: the place of a 32-bit field, its kind, its target. The kinds: 1 the distance to a place in the constant
+	// data, 2 to a place in the data, 3 an entry of a jump table, whose target is the place of the code that it names,
+	// 4 the place of a thread-local variable in its block, whose target is its index in `thread_locals`, and 5 the
+	// distance to the index of the thread-local block of a Windows module (`_tls_index`).
+	code_references: []u32,
+	code_size:       int,   // the bytes of code in use, from 0; the constant data start on the next page
+	rodata_start:    int,
+	rodata_size:     int,   // the bytes of constant data in use, from `rodata_start`
+	data_start:      int,
+	data_size:       int,   // the bytes of data in use, from `data_start`
+	context_place:   int,   // the default context, which the entry loads into the register of the context; -1 in a module of modus
+	startup:         int,   // the start procedure of a Windows program, which its entry stub calls first; -1 for none
+	procedures:      []Procedure,
+	foreign:         []Foreign,
+	os_minimum:      u64,   // the oldest version of the system of the program, as `target.Os_Version` encodes it
+	// The facts of an object for the start of a C program, -1 when the image has none: the places of `main`, of the
+	// default context in the data, of `os.hosted_initialize_args` when `main` reads its arguments, which the stub of an
+	// executable calls too, and of `posix.environ` when the program reads it.
+	entry:                int,
+	entry_result:         bool, // the entry returns the status of the program; else the start of C returns 0
+	context_default:      int,
+	initialize_arguments: int,
+	environment:          int,
+	// The thread-local block of an object, zero at the start of each thread.
+	thread_local_size:    int,
+	thread_local_align:   int,
+	// The place of `threads.thread_local_block_size`, which the stub of an executable writes; -1 for none.
+	thread_local_size_place: int,
+	thread_locals:        []Thread_Local,
+	// The debug data, empty without it: the paths of the source files and the rows of lines in order of place.
+	files:                []string,
+	lines:                []Line,
+	// The exports of a module of modus, in the order of their symbols; empty in another image.
+	exports:              []Export,
+}
+// The image of the compiled workspace, in memory of the build program (`compiler.bytes_new`).
+from_workspace :: proc(workspace: compiler.Workspace) -> (program: Image, ok: bool) {
+	allocator := compiler_bytes_allocator()
+	procedure_count := compiler.procedure_count(workspace)
+	foreign_count := compiler.foreign_count(workspace)
+	procedures, procedures_error := memory.make_slice(Procedure, procedure_count, allocator)
+	foreign, foreign_error := memory.make_slice(Foreign, foreign_count, allocator)
+	if procedures_error != .None || foreign_error != .None do return {}, false
+	for index in 0 ..< procedure_count {
+		// The name that `formula build` writes, which holds the module of the procedure, so two procedures of one name
+		// in two modules give two symbols.
+		name := compiler.procedure_output_name(workspace, index)
+		// A build program names no export: an object makes each named procedure global, as `file_object` did.
+		procedures[index] = Procedure{
+			name      = name,
+			place     = compiler.procedure_start(workspace, index),
+			size      = compiler.procedure_size(workspace, index),
+			foreign   = compiler.procedure_is_foreign(workspace, index),
+			link_name = name,
+			exported  = true,
+			file      = -1,
+		}
+	}
+	for index in 0 ..< foreign_count {
+		foreign[index] = Foreign{
+			name    = compiler.foreign_name(workspace, index),
+			library = compiler.foreign_library(workspace, index),
+			place   = compiler.foreign_place(workspace, index),
+			slot    = compiler.foreign_slot(workspace, index),
+		}
+	}
+	program = Image{
+		bytes           = compiler.output_image(workspace),
+		rebases         = compiler.output_rebases(workspace),
+		code_references = compiler.output_code_references(workspace),
+		code_size       = compiler.output_code_size(workspace),
+		rodata_start    = compiler.output_rodata_start(workspace),
+		rodata_size     = compiler.output_rodata_size(workspace),
+		data_start      = compiler.output_data_start(workspace),
+		data_size       = len(compiler.output_image(workspace)) - compiler.output_data_start(workspace),
+		context_place   = compiler.output_context_place(workspace),
+		startup         = compiler.output_startup_place(workspace),
+		procedures      = procedures,
+		foreign         = foreign,
+		os_minimum      = u64(target.OS_MINIMUM),
+		entry                = -1,
+		entry_result         = true,
+		context_default      = -1,
+		initialize_arguments = -1,
+		environment          = -1,
+		thread_local_size_place = -1,
+	}
+	return program, true
+}
+
+// Returns an `Allocator` backed by `compiler.bytes_new` for build programs running in `#run`.
+compiler_bytes_allocator :: proc "contextless" () -> Allocator {
+	return Allocator{procedure = transmute(rawptr)compiler_bytes_allocate}
+}
+
+@(private = "file")
+compiler_bytes_allocate :: proc(allocator_data: rawptr, mode: memory.Allocator_Mode, size: int, alignment: int, old_memory: rawptr, old_size: int, location: Source_Place) -> (data: []u8, err: memory.Allocator_Error) {
+	#partial switch mode {
+	case .Allocate, .Allocate_Non_Zeroed:
+		return compiler.bytes_new(size), .None
+	case .Free, .Free_All:
+		return nil, .None
+	}
+	return nil, .Mode_Not_Implemented
+}
+
+// Initialized byte prefix of `.data` (`[data_start ..< len(bytes))`): strips trailing zero bytes that belong to BSS
+// while keeping every 8-byte rebase entry that lies inside `.data`.
+data_initialized_size :: proc "contextless" (bytes: []u8, data_start: int, rebases: []u32) -> int {
+	if data_start < 0 || data_start >= len(bytes) do return 0
+	end := len(bytes)
+	if end > data_start {
+		base := raw_data(bytes)
+		for end - data_start >= 64 {
+			words := ([^]u64)(&base[end - 64])
+			combined := words[0] | words[1] | words[2] | words[3] | words[4] | words[5] | words[6] | words[7]
+			if combined != 0 do break
+			end -= 64
+		}
+		for end - data_start >= 8 {
+			if (^u64)(&base[end - 8])^ != 0 do break
+			end -= 8
+		}
+		for end > data_start && bytes[end - 1] == 0 {
+			end -= 1
+		}
+	}
+	for place in rebases {
+		position := int(place)
+		if position >= data_start && position + 8 > end {
+			end = position + 8
+		}
+	}
+	if end > len(bytes) do end = len(bytes)
+	return end - data_start
+}

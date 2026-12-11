@@ -1,0 +1,342 @@
+#module widgets
+
+// A line diff: the lines removed and added, with the words that changed
+// marked. With colors a changed word takes the background of its role
+// (`removed_background`, `added_background`) over the color of its line;
+// on a terminal with no color it is bold and underlined; with no escape
+// sequence each line stays as it is, with no line added, so a pipe gets the
+// lines of the terminal.
+
+#import "std:io"
+#import "std:memory"
+#import "std:term/style"
+
+// The most cells of the table of the longest common subsequence; past it the
+// changed part shows as removed, then added, with no common line.
+MAXIMUM_DIFF_CELLS :: 4 * 1024 * 1024
+
+// The kind of one line of a diff.
+Diff_Kind :: enum u8 {
+	Equal   = 0,
+	Removed = 1,
+	Added   = 2,
+}
+
+@(private = "file")
+Diff_Step :: struct {
+	kind:   Diff_Kind,
+	before: int, // the index of the line in the lines before; -1 for an added line
+	after:  int, // the index of the line in the lines after; -1 for a removed line
+}
+
+@(private = "file")
+split_lines_into :: proc(text: string, allocator: Allocator, location: Source_Place) -> (lines: []string, err: memory.Allocator_Error) {
+	trimmed := text
+	if len(trimmed) > 0 && trimmed[len(trimmed) - 1] == '\n' do trimmed = trimmed[:len(trimmed) - 1]
+	if len(text) == 0 do return nil, .None
+	lines = memory.make_slice(string, style.line_count(trimmed), allocator, location) or_return
+	start := 0
+	count := 0
+	for index in 0 ..= len(trimmed) {
+		if index == len(trimmed) || trimmed[index] == '\n' {
+			lines[count] = trimmed[start:index]
+			count += 1
+			start = index + 1
+		}
+	}
+	return lines, .None
+}
+
+@(private = "file")
+Token :: struct {
+	start: int,
+	end:   int,
+}
+
+@(private = "file")
+is_word_byte :: proc "contextless" (value: u8) -> bool {
+	return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') || (value >= '0' && value <= '9') || value == '_' || value >= 0x80
+}
+
+// Splits a line into words, runs of spaces and single other characters.
+@(private = "file")
+tokenize :: proc(line: string, allocator: Allocator, location: Source_Place) -> (tokens: []Token, err: memory.Allocator_Error) {
+	count := 0
+	index := 0
+	for pass in 0 ..< 2 {
+		count = 0
+		index = 0
+		for index < len(line) {
+			start := index
+			value := line[index]
+			if is_word_byte(value) {
+				for index < len(line) && is_word_byte(line[index]) do index += 1
+			} else if value == ' ' || value == '\t' {
+				for index < len(line) && (line[index] == ' ' || line[index] == '\t') do index += 1
+			} else {
+				index += 1
+			}
+			if pass == 1 do tokens[count] = Token{start, index}
+			count += 1
+		}
+		if pass == 0 {
+			if count == 0 do return nil, .None
+			tokens = memory.make_slice(Token, count, allocator, location) or_return
+		}
+	}
+	return tokens, .None
+}
+
+// Returns, for each token of first and of second, whether it is outside their longest common subsequence.
+// ok is false when the two lines share no token: the whole line changed, and no word is marked.
+@(private = "file")
+changed_tokens :: proc(first: string, first_tokens: []Token, second: string, second_tokens: []Token, allocator: Allocator, location: Source_Place) -> (first_changed: []bool, second_changed: []bool, ok: bool) {
+	rows := len(first_tokens)
+	columns := len(second_tokens)
+	if rows == 0 || columns == 0 || (rows + 1) * (columns + 1) > MAXIMUM_DIFF_CELLS do return nil, nil, false
+	table, table_err := memory.make_slice(u32, (rows + 1) * (columns + 1), allocator, location)
+	if table_err != .None do return nil, nil, false
+	defer memory.free(table, allocator, location)
+	width := columns + 1
+	for row := rows - 1; row >= 0; row -= 1 {
+		for column := columns - 1; column >= 0; column -= 1 {
+			a := first_tokens[row]
+			b := second_tokens[column]
+			if first[a.start:a.end] == second[b.start:b.end] {
+				table[row * width + column] = table[(row + 1) * width + column + 1] + 1
+			} else {
+				table[row * width + column] = max(table[(row + 1) * width + column], table[row * width + column + 1])
+			}
+		}
+	}
+	if table[0] == 0 do return nil, nil, false
+	first_err, second_err: memory.Allocator_Error
+	first_changed, first_err = memory.make_slice(bool, rows, allocator, location)
+	second_changed, second_err = memory.make_slice(bool, columns, allocator, location)
+	if first_err != .None || second_err != .None do return nil, nil, false
+	row := 0
+	column := 0
+	for row < rows || column < columns {
+		if row < rows && column < columns {
+			a := first_tokens[row]
+			b := second_tokens[column]
+			if first[a.start:a.end] == second[b.start:b.end] {
+				row += 1
+				column += 1
+				continue
+			}
+		}
+		if column >= columns || (row < rows && table[(row + 1) * width + column] >= table[row * width + column + 1]) {
+			first_changed[row] = true
+			row += 1
+		} else {
+			second_changed[column] = true
+			column += 1
+		}
+	}
+	return first_changed, second_changed, true
+}
+
+@(private = "file")
+Diff_Writer :: struct {
+	output:       style.Output,
+	theme:        Theme,
+	capabilities: style.Capabilities,
+	allocator:    Allocator,
+	location:     Source_Place,
+}
+
+// Writes one line of the diff, its changed words marked when changed is not nil.
+@(private = "file")
+output_diff_line :: proc(writer: ^Diff_Writer, first: ^bool, kind: Diff_Kind, line: string, tokens: []Token, changed: []bool) {
+	output := &writer.output
+	if !first^ do style.output_write(output, "\n")
+	first^ = false
+	theme := writer.theme
+	capabilities := writer.capabilities
+	line_style := theme.muted
+	// With no color a background shows nothing, so the changed words are bold and underlined.
+	mark_style := style.Style{attributes = {.Bold, .Underline}}
+	prefix := "  "
+	switch kind {
+	case .Equal:
+	case .Removed:
+		line_style = style.Style{foreground = theme.error.foreground}
+		if capabilities.colors != .None do mark_style = theme.removed_background
+		prefix = "- "
+	case .Added:
+		line_style = style.Style{foreground = theme.success.foreground}
+		if capabilities.colors != .None do mark_style = theme.added_background
+		prefix = "+ "
+	}
+	line_sequence: style.Sequence
+	style.sequence_make(&line_sequence, line_style.foreground, line_style.background, line_style.attributes, capabilities)
+	style.output_write(output, style.sequence_text(&line_sequence))
+	style.output_write(output, prefix)
+	if changed == nil || !style.sequences_allowed(capabilities) {
+		style.output_write(output, line)
+		if line_sequence.length > 0 do style.output_write(output, style.RESET)
+		return
+	}
+	mark_sequence: style.Sequence
+	style.sequence_make(&mark_sequence, mark_style.foreground, mark_style.background, mark_style.attributes, capabilities)
+	// The mark goes over the sequence of the line, so a word keeps the color of its line;
+	// the reset after it ends both, and the next run of the line turns its sequence on again.
+	line_on := true
+	run_start := 0
+	for token, index in tokens {
+		if !changed[index] do continue
+		if !line_on do style.output_write(output, style.sequence_text(&line_sequence))
+		style.output_write(output, line[run_start:token.start])
+		style.output_write(output, style.sequence_text(&mark_sequence))
+		style.output_write(output, line[token.start:token.end])
+		style.output_write(output, style.RESET)
+		line_on = false
+		run_start = token.end
+	}
+	if run_start < len(line) {
+		if !line_on do style.output_write(output, style.sequence_text(&line_sequence))
+		style.output_write(output, line[run_start:])
+		line_on = true
+	}
+	if line_on && line_sequence.length > 0 do style.output_write(output, style.RESET)
+}
+
+// Writes the lines of a diff from before to after: `- ` for a removed line,
+// `+ ` for an added one, two spaces for a line that both hold. context_lines
+// is the count of equal lines kept around each change, or -1 for all; `…`
+// stands for the lines that it leaves out. A removed line and the added line
+// at its place get their changed words marked.
+diff :: proc(before: string, after: string, context_lines: int, theme: Theme, capabilities: style.Capabilities, writer: io.Writer, allocator: Allocator = context.allocator, location := #caller_location) -> io.Error {
+	before_lines, before_err := split_lines_into(before, allocator, location)
+	if before_err != .None do return .Out_Of_Memory
+	defer memory.free(before_lines, allocator, location)
+	after_lines, after_err := split_lines_into(after, allocator, location)
+	if after_err != .None do return .Out_Of_Memory
+	defer memory.free(after_lines, allocator, location)
+
+	// The common start and end need no table.
+	prefix := 0
+	for prefix < len(before_lines) && prefix < len(after_lines) && before_lines[prefix] == after_lines[prefix] do prefix += 1
+	suffix := 0
+	for suffix < len(before_lines) - prefix && suffix < len(after_lines) - prefix && before_lines[len(before_lines) - 1 - suffix] == after_lines[len(after_lines) - 1 - suffix] do suffix += 1
+	rows := len(before_lines) - prefix - suffix
+	columns := len(after_lines) - prefix - suffix
+
+	steps, steps_err := memory.make_slice(Diff_Step, len(before_lines) + len(after_lines), allocator, location)
+	if steps_err != .None do return .Out_Of_Memory
+	defer memory.free(steps, allocator, location)
+	count := 0
+	for index in 0 ..< prefix {
+		steps[count] = Diff_Step{.Equal, index, index}
+		count += 1
+	}
+	table: []u32
+	width := columns + 1
+	if rows > 0 && columns > 0 && (rows + 1) * (columns + 1) <= MAXIMUM_DIFF_CELLS {
+		table_err: memory.Allocator_Error
+		table, table_err = memory.make_slice(u32, (rows + 1) * (columns + 1), allocator, location)
+		if table_err != .None do return .Out_Of_Memory
+		for row := rows - 1; row >= 0; row -= 1 {
+			for column := columns - 1; column >= 0; column -= 1 {
+				if before_lines[prefix + row] == after_lines[prefix + column] {
+					table[row * width + column] = table[(row + 1) * width + column + 1] + 1
+				} else {
+					table[row * width + column] = max(table[(row + 1) * width + column], table[row * width + column + 1])
+				}
+			}
+		}
+	}
+	defer memory.free(table, allocator, location)
+	row := 0
+	column := 0
+	for row < rows || column < columns {
+		if row < rows && column < columns && table != nil && before_lines[prefix + row] == after_lines[prefix + column] {
+			steps[count] = Diff_Step{.Equal, prefix + row, prefix + column}
+			row += 1
+			column += 1
+		} else if column >= columns || (row < rows && (table == nil || table[(row + 1) * width + column] >= table[row * width + column + 1])) {
+			steps[count] = Diff_Step{.Removed, prefix + row, -1}
+			row += 1
+		} else {
+			steps[count] = Diff_Step{.Added, -1, prefix + column}
+			column += 1
+		}
+		count += 1
+	}
+	for index in 0 ..< suffix {
+		steps[count] = Diff_Step{.Equal, len(before_lines) - suffix + index, len(after_lines) - suffix + index}
+		count += 1
+	}
+
+	diff_writer := Diff_Writer{output = style.Output{writer = writer}, theme = theme, capabilities = capabilities, allocator = allocator, location = location}
+	first := true
+	skipped := false
+	index := 0
+	for index < count {
+		step := steps[index]
+		if step.kind == .Equal {
+			near := context_lines < 0
+			for other := max(index - context_lines, 0); !near && other <= min(index + context_lines, count - 1); other += 1 {
+				if steps[other].kind != .Equal do near = true
+			}
+			if !near {
+				if !skipped {
+					if !first do style.output_write(&diff_writer.output, "\n")
+					first = false
+					style.output_span(&diff_writer.output, theme.muted, "…", capabilities)
+				}
+				skipped = true
+				index += 1
+				continue
+			}
+			skipped = false
+			output_diff_line(&diff_writer, &first, .Equal, before_lines[step.before], nil, nil)
+			index += 1
+			continue
+		}
+		skipped = false
+		// A run of removed lines, then a run of added lines: the pairs at the same place get their words compared.
+		removed_start := index
+		for index < count && steps[index].kind == .Removed do index += 1
+		added_start := index
+		for index < count && steps[index].kind == .Added do index += 1
+		removed_count := added_start - removed_start
+		added_count := index - added_start
+		for offset in 0 ..< removed_count {
+			line := before_lines[steps[removed_start + offset].before]
+			output_changed_line(&diff_writer, &first, .Removed, line, after_lines, steps, added_start, offset, added_count, true)
+		}
+		for offset in 0 ..< added_count {
+			line := after_lines[steps[added_start + offset].after]
+			output_changed_line(&diff_writer, &first, .Added, line, before_lines, steps, removed_start, offset, removed_count, false)
+		}
+	}
+	return diff_writer.output.error
+}
+
+@(private = "file")
+output_changed_line :: proc(writer: ^Diff_Writer, first: ^bool, kind: Diff_Kind, line: string, other_lines: []string, steps: []Diff_Step, other_start: int, offset: int, other_count: int, is_before: bool) {
+	if offset >= other_count {
+		output_diff_line(writer, first, kind, line, nil, nil)
+		return
+	}
+	other_step := steps[other_start + offset]
+	other := other_lines[other_step.after if is_before else other_step.before]
+	tokens, tokens_err := tokenize(line, writer.allocator, writer.location)
+	other_tokens, other_err := tokenize(other, writer.allocator, writer.location)
+	defer memory.free(tokens, writer.allocator, writer.location)
+	defer memory.free(other_tokens, writer.allocator, writer.location)
+	if tokens_err != .None || other_err != .None {
+		output_diff_line(writer, first, kind, line, nil, nil)
+		return
+	}
+	changed, other_changed, ok := changed_tokens(line, tokens, other, other_tokens, writer.allocator, writer.location)
+	defer memory.free(changed, writer.allocator, writer.location)
+	defer memory.free(other_changed, writer.allocator, writer.location)
+	if !ok {
+		output_diff_line(writer, first, kind, line, nil, nil)
+		return
+	}
+	output_diff_line(writer, first, kind, line, tokens, changed)
+}

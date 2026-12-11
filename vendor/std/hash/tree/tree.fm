@@ -1,0 +1,260 @@
+#module tree
+
+// The MODTREEC v3 tree hash of modus: one BLAKE3 digest for a folder, from the names and the bytes of its files and
+// folders, with no permissions and no times (src/md/features/vendor.md, "The files"). A copy of a tree and a lexicon
+// input of modus at the same commit have one hash.
+//
+// A node lists its entries in the byte order of their names: a file (`.Object`) and the BLAKE3 digest of its bytes, a
+// folder (`.Tree`) and the digest of its node, or a part of a large folder (`.Part`). Its digest is
+// `blake3.derive_key("modus tree v2", node)`. A folder of more than 4096 entries is cut into nodes of 4096 entries,
+// then into nodes of 64 parts, until one node remains. A symbolic link and an entry that is neither a file nor a
+// folder have no hash: a tree that holds one is refused with its path.
+//
+// ```formula
+// #module example
+//
+// #import "std:hash/blake3"
+// #import "std:hash/tree"
+//
+// main :: proc() -> int {
+// 	entries := [2]tree.Entry{
+// 		{kind = .Object, name = "readme.txt", digest = blake3.hash("hello\n")},
+// 		{kind = .Object, name = "license.txt", digest = blake3.hash("MIT\n")},
+// 	}
+// 	first, first_error := tree.hash_entries(entries[:])
+// 	// The order of the entries does not change the hash: a node sorts them by name.
+// 	entries[0], entries[1] = entries[1], entries[0]
+// 	second, second_error := tree.hash_entries(entries[:])
+// 	assert(first_error == .None && second_error == .None && first == second)
+// 	return 0
+// }
+// ```
+
+#import "std:hash/blake3"
+#import "std:memory"
+#import "std:os"
+#import "std:sort"
+#import "std:strings"
+#import "std:text/utf8"
+
+// The context of the key derivation of each node.
+DOMAIN :: "modus tree v2"
+// The first bytes of each node, then its version as a little-endian `u32`.
+MAGIC :: "MODTREEC"
+VERSION :: u32(3)
+// The bytes of the head of a node: the magic, the version, and the count of entries as a little-endian `u32`.
+HEADER_SIZE :: 16
+// The bytes of an entry besides its name: its kind, the length of its name, and its digest.
+ENTRY_FIXED_SIZE :: 34
+// The longest name of an entry, in bytes: a node holds its length in one byte.
+NAME_MAXIMUM :: 255
+// The entries of one node: a folder with more is cut into parts.
+NODE_ENTRIES :: 4096
+// The parts of one node of parts.
+PART_FANOUT :: 64
+// The levels of parts above the entries of one folder.
+PART_LEVELS :: 4
+// The folders in a path from the root of a tree.
+DEPTH_MAXIMUM :: 128
+
+// The kind of an entry of a node.
+Entry_Kind :: enum u8 {
+	Object = 1,
+	Tree   = 2,
+	Part   = 3,
+}
+
+// An entry of a node: a file and the digest of its bytes, a folder and the digest of its node, or a part of a large
+// folder and the digest of its node, named by the name of its first entry.
+Entry :: struct {
+	kind:   Entry_Kind,
+	name:   string,
+	digest: blake3.Digest,
+}
+
+// Why a tree has no hash.
+Error :: enum u8 {
+	None,
+	Out_Of_Memory,
+	// A folder or a file that cannot be read.
+	Unreadable,
+	// A symbolic link: a tree holds files and folders only.
+	Symbolic_Link,
+	// An entry that is neither a file nor a folder: a device, a pipe or a socket.
+	Not_Regular,
+	// A name that is empty, `.` or `..`, longer than 255 bytes, not UTF-8, or that holds `/` or a control character.
+	Bad_Name,
+	// Two entries of one node with one name.
+	Duplicate_Name,
+	// A path of more than `DEPTH_MAXIMUM` folders.
+	Too_Deep,
+	// A folder of more entries than `PART_LEVELS` levels of parts hold.
+	Too_Many_Entries,
+}
+
+// The text of `error`, for a message that names the path of the entry before it.
+error_text :: proc "contextless" (error: Error) -> string {
+	switch error {
+	case .None:             return "no error"
+	case .Out_Of_Memory:    return "out of memory"
+	case .Unreadable:       return "cannot be read"
+	case .Symbolic_Link:    return "is a symbolic link, which a tree cannot hold"
+	case .Not_Regular:      return "is neither a file nor a folder, which a tree cannot hold"
+	case .Bad_Name:         return "has a name that a tree cannot hold"
+	case .Duplicate_Name:   return "holds two entries of one name"
+	case .Too_Deep:         return "is deeper than the folders that a tree holds"
+	case .Too_Many_Entries: return "holds more entries than a tree holds"
+	}
+	return "no error"
+}
+
+// True when a tree can hold an entry named `name`: 1 to 255 bytes of UTF-8 with no `/` and no control character, and
+// not `.` or `..`.
+name_valid :: proc "contextless" (name: string) -> bool {
+	if len(name) == 0 || len(name) > NAME_MAXIMUM || name == "." || name == ".." do return false
+	for byte in transmute([]u8)name {
+		if byte == '/' do return false
+	}
+	return utf8.is_valid(name, reject_controls = true)
+}
+
+// The digest of the node of `entries`, the entries of one folder, cut into parts past `NODE_ENTRIES`. Sorts
+// `entries` by the bytes of their names. The parts are the only memory that it takes from `allocator`, and it gives
+// them back.
+hash_entries :: proc(entries: []Entry, allocator: Allocator = context.allocator, location := #caller_location) -> (digest: blake3.Digest, error: Error) {
+	sort.sort_slice(entries, entry_name_less)
+	for entry, index in entries {
+		if entry.kind != .Part && !name_valid(entry.name) do return {}, .Bad_Name
+		if index > 0 && entries[index - 1].name == entry.name do return {}, .Duplicate_Name
+	}
+	return hash_sorted(entries, allocator, location)
+}
+
+// The tree hash of the folder `folder`. On a failure, `place` is the path of the entry that failed, in `allocator`;
+// the rest of the memory that it takes from `allocator` goes back to it.
+hash_folder :: proc(folder: string, allocator: Allocator = context.allocator, location := #caller_location) -> (digest: blake3.Digest, place: string, error: Error) {
+	return hash_folder_at(folder, 0, allocator, location)
+}
+
+@(private = "file")
+entry_name_less :: proc(left: Entry, right: Entry) -> bool {
+	return memory.bytes_compare(transmute([]u8)left.name, transmute([]u8)right.name) < 0
+}
+
+// The digest of one node of at most `NODE_ENTRIES` entries in order, through the stream of the hasher: a node needs no
+// buffer.
+@(private = "file")
+hash_node :: proc(entries: []Entry) -> blake3.Digest {
+	hasher := blake3.init_derive_key(DOMAIN)
+	head: [HEADER_SIZE]u8
+	for byte, index in transmute([]u8)string(MAGIC) do head[index] = byte
+	little_endian_put(head[8:12], VERSION)
+	little_endian_put(head[12:16], u32(len(entries)))
+	blake3.update(&hasher, head[:])
+	for &entry in entries {
+		kind_and_length := [2]u8{u8(entry.kind), u8(len(entry.name))}
+		blake3.update(&hasher, kind_and_length[:])
+		blake3.update(&hasher, transmute([]u8)entry.name)
+		blake3.update(&hasher, entry.digest[:])
+	}
+	return blake3.final(&hasher)
+}
+
+@(private = "file")
+little_endian_put :: proc "contextless" (bytes: []u8, value: u32) {
+	bytes[0] = u8(value)
+	bytes[1] = u8(value >> 8)
+	bytes[2] = u8(value >> 16)
+	bytes[3] = u8(value >> 24)
+}
+
+// The digest of entries in order: one node, or nodes of `NODE_ENTRIES` entries, then nodes of `PART_FANOUT` parts
+// until one node remains. Each part carries the name of its first entry.
+@(private = "file")
+hash_sorted :: proc(entries: []Entry, allocator: Allocator, location: Source_Place) -> (digest: blake3.Digest, error: Error) {
+	if len(entries) <= NODE_ENTRIES do return hash_node(entries), .None
+	parts, parts_error := memory.make_slice_non_zeroed(Entry, (len(entries) + NODE_ENTRIES - 1) / NODE_ENTRIES, allocator, location)
+	if parts_error != .None do return {}, .Out_Of_Memory
+	defer memory.free_slice(parts, allocator, location)
+	for &part, index in parts {
+		start := index * NODE_ENTRIES
+		end := min(start + NODE_ENTRIES, len(entries))
+		part = Entry{kind = .Part, name = entries[start].name, digest = hash_node(entries[start:end])}
+	}
+	// Each level folds the parts in place: a node of parts takes the place of its first part.
+	count := len(parts)
+	level := 1
+	for count > PART_FANOUT {
+		level += 1
+		if level > PART_LEVELS do return {}, .Too_Many_Entries
+		next_count := (count + PART_FANOUT - 1) / PART_FANOUT
+		for index in 0 ..< next_count {
+			start := index * PART_FANOUT
+			end := min(start + PART_FANOUT, count)
+			parts[index] = Entry{kind = .Part, name = parts[start].name, digest = hash_node(parts[start:end])}
+		}
+		count = next_count
+	}
+	return hash_node(parts[:count]), .None
+}
+
+@(private = "file")
+hash_folder_at :: proc(folder: string, depth: int, allocator: Allocator, location: Source_Place) -> (digest: blake3.Digest, place: string, error: Error) {
+	if depth > DEPTH_MAXIMUM do return {}, failure_place(folder, allocator, location), .Too_Deep
+	infos, read_error := os.read_directory(folder, allocator, location)
+	if read_error != .None do return {}, failure_place(folder, allocator, location), .Unreadable
+	defer os.file_info_slice_destroy(infos, allocator, location)
+	entries, entries_error := memory.make_slice_non_zeroed(Entry, len(infos), allocator, location)
+	if entries_error != .None do return {}, failure_place(folder, allocator, location), .Out_Of_Memory
+	defer memory.free_slice(entries, allocator, location)
+	for info, index in infos {
+		entry := &entries[index]
+		entry.name = info.name
+		if !name_valid(info.name) do return {}, failure_place(info.fullpath, allocator, location), .Bad_Name
+		switch info.type {
+		case .Symlink:
+			return {}, failure_place(info.fullpath, allocator, location), .Symbolic_Link
+		case .Other:
+			return {}, failure_place(info.fullpath, allocator, location), .Not_Regular
+		case .Regular:
+			entry.kind = .Object
+			file_digest, file_read := hash_file(info.fullpath)
+			if !file_read do return {}, failure_place(info.fullpath, allocator, location), .Unreadable
+			entry.digest = file_digest
+		case .Directory:
+			entry.kind = .Tree
+			child_digest, child_place, child_error := hash_folder_at(info.fullpath, depth + 1, allocator, location)
+			if child_error != .None do return {}, child_place, child_error
+			entry.digest = child_digest
+		}
+	}
+	// `read_directory` sorts by the bytes of the names, and a folder holds each name once.
+	node_digest, node_error := hash_sorted(entries, allocator, location)
+	if node_error != .None do return {}, failure_place(folder, allocator, location), node_error
+	return node_digest, "", .None
+}
+
+// The digest of the bytes of the file at `path`, read in blocks: its own frame holds the block, not each frame of the
+// walk of folders.
+@(private = "file")
+hash_file :: proc(path: string) -> (digest: blake3.Digest, read: bool) {
+	file, open_error := os.open(path)
+	if open_error != .None do return {}, false
+	defer _ = os.close(file)
+	hasher := blake3.init()
+	block: [65536]u8 = ---
+	for {
+		count, read_error := os.read(file, block[:])
+		if read_error == .EOF || (read_error == .None && count == 0) do break
+		if read_error != .None do return {}, false
+		blake3.update(&hasher, block[:count])
+	}
+	return blake3.final(&hasher), true
+}
+
+// A copy of `path` in `allocator` for the caller, which outlives the memory of the walk.
+@(private = "file")
+failure_place :: proc(path: string, allocator: Allocator, location: Source_Place) -> string {
+	copy, _ := strings.clone(path, allocator, location)
+	return copy
+}

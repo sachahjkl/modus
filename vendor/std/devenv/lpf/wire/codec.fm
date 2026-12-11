@@ -1,0 +1,862 @@
+#module wire
+
+// Bounds-checked encoders and decoders for LPF v1.0 wire payloads.
+// All encoders write into caller-supplied buffers (zero heap allocation).
+// All decoders validate record counts, byte sizes, and string-pool slices with u64 arithmetic.
+
+// ---- Low-level byte helpers ----
+
+copy_bytes :: proc "contextless" (dst: []u8, src: []u8) {
+	for i in 0 ..< len(src) {
+		dst[i] = src[i]
+	}
+}
+
+str_bytes :: proc "contextless" (s: string) -> []u8 {
+	return transmute([]u8)s
+}
+
+// Safely resolves a Str_Ref inside a message's trailing byte pool.
+str_resolve :: proc "contextless" (pool: []u8, ref: Str_Ref) -> (s: string, ok: bool) {
+	end := u64(ref.off) + u64(ref.len)
+	if end > u64(len(pool)) do return "", false
+	if ref.len == 0 do return "", true
+	return string(pool[ref.off : ref.off + ref.len]), true
+}
+
+// ---- Hello / Hello_Ack ----
+
+encode_hello :: proc "contextless" (buf: []u8, caps: u32, client_name: string, root_path: string) -> (out: []u8, ok: bool) {
+	hdr_size := size_of(Hello_Payload)
+	total := hdr_size + len(client_name) + len(root_path)
+	if total > len(buf) do return nil, false
+
+	p := Hello_Payload{
+		proto_major = PROTO_MAJOR,
+		proto_minor = PROTO_MINOR,
+		caps        = caps,
+		client_name = Str_Ref{off = 0, len = u32(len(client_name))},
+		root_path   = Str_Ref{off = u32(len(client_name)), len = u32(len(root_path))},
+	}
+	((^Hello_Payload)(raw_data(buf)))^ = p
+	pool := buf[hdr_size:total]
+	copy_bytes(pool[0:len(client_name)], str_bytes(client_name))
+	copy_bytes(pool[len(client_name):], str_bytes(root_path))
+	return buf[:total], true
+}
+
+Decoded_Hello :: struct {
+	proto_major: u16,
+	proto_minor: u16,
+	caps:        u32,
+	client_name: string,
+	root_path:   string,
+}
+
+decode_hello :: proc "contextless" (payload: []u8) -> (res: Decoded_Hello, ok: bool) {
+	if len(payload) < size_of(Hello_Payload) do return {}, false
+	p := ((^Hello_Payload)(raw_data(payload)))^
+	pool := payload[size_of(Hello_Payload):]
+	name, name_ok := str_resolve(pool, p.client_name)
+	root, root_ok := str_resolve(pool, p.root_path)
+	if !name_ok || !root_ok do return {}, false
+	return Decoded_Hello{
+		proto_major = p.proto_major,
+		proto_minor = p.proto_minor,
+		caps        = p.caps,
+		client_name = name,
+		root_path   = root,
+	}, true
+}
+
+encode_hello_ack :: proc "contextless" (buf: []u8, caps: u32, provider_name: string) -> (out: []u8, ok: bool) {
+	hdr_size := size_of(Hello_Ack_Payload)
+	total := hdr_size + len(provider_name)
+	if total > len(buf) do return nil, false
+
+	p := Hello_Ack_Payload{
+		proto_major   = PROTO_MAJOR,
+		proto_minor   = PROTO_MINOR,
+		caps          = caps,
+		provider_name = Str_Ref{off = 0, len = u32(len(provider_name))},
+	}
+	((^Hello_Ack_Payload)(raw_data(buf)))^ = p
+	copy_bytes(buf[hdr_size:total], str_bytes(provider_name))
+	return buf[:total], true
+}
+
+Decoded_Hello_Ack :: struct {
+	proto_major:   u16,
+	proto_minor:   u16,
+	caps:          u32,
+	provider_name: string,
+}
+
+decode_hello_ack :: proc "contextless" (payload: []u8) -> (res: Decoded_Hello_Ack, ok: bool) {
+	if len(payload) < size_of(Hello_Ack_Payload) do return {}, false
+	p := ((^Hello_Ack_Payload)(raw_data(payload)))^
+	pool := payload[size_of(Hello_Ack_Payload):]
+	name, name_ok := str_resolve(pool, p.provider_name)
+	if !name_ok do return {}, false
+	return Decoded_Hello_Ack{
+		proto_major   = p.proto_major,
+		proto_minor   = p.proto_minor,
+		caps          = p.caps,
+		provider_name = name,
+	}, true
+}
+
+// ---- Doc_Open / Doc_Sync (single or chunked transfer) ----
+
+encode_doc_transfer :: proc "contextless" (
+	buf:          []u8,
+	total_bytes:  u32,
+	chunk_offset: u32,
+	lang:         string,
+	path:         string,
+	chunk:        []u8,
+) -> (out: []u8, ok: bool) {
+	hdr_size := size_of(Doc_Transfer_Header)
+	total := hdr_size + len(lang) + len(path) + len(chunk)
+	if total > len(buf) do return nil, false
+
+	off_lang := u32(0)
+	off_path := off_lang + u32(len(lang))
+	off_chunk := off_path + u32(len(path))
+	p := Doc_Transfer_Header{
+		total_bytes  = total_bytes,
+		chunk_offset = chunk_offset,
+		lang         = Str_Ref{off = off_lang, len = u32(len(lang))},
+		path         = Str_Ref{off = off_path, len = u32(len(path))},
+		chunk        = Str_Ref{off = off_chunk, len = u32(len(chunk))},
+	}
+	((^Doc_Transfer_Header)(raw_data(buf)))^ = p
+	pool := buf[hdr_size:total]
+	copy_bytes(pool[off_lang : off_lang + u32(len(lang))], str_bytes(lang))
+	copy_bytes(pool[off_path : off_path + u32(len(path))], str_bytes(path))
+	copy_bytes(pool[off_chunk : off_chunk + u32(len(chunk))], chunk)
+	return buf[:total], true
+}
+
+Decoded_Doc_Transfer :: struct {
+	total_bytes:  u32,
+	chunk_offset: u32,
+	lang:         string,
+	path:         string,
+	chunk:        []u8,
+}
+
+decode_doc_transfer :: proc "contextless" (payload: []u8) -> (res: Decoded_Doc_Transfer, ok: bool) {
+	if len(payload) < size_of(Doc_Transfer_Header) do return {}, false
+	p := ((^Doc_Transfer_Header)(raw_data(payload)))^
+	pool := payload[size_of(Doc_Transfer_Header):]
+	lang, lang_ok := str_resolve(pool, p.lang)
+	path, path_ok := str_resolve(pool, p.path)
+	if !lang_ok || !path_ok do return {}, false
+
+	chunk_end := u64(p.chunk.off) + u64(p.chunk.len)
+	if chunk_end > u64(len(pool)) do return {}, false
+	if u64(p.chunk_offset) + u64(p.chunk.len) > u64(p.total_bytes) do return {}, false
+
+	chunk_slice: []u8
+	if p.chunk.len > 0 {
+		chunk_slice = pool[p.chunk.off : p.chunk.off + p.chunk.len]
+	}
+	return Decoded_Doc_Transfer{
+		total_bytes  = p.total_bytes,
+		chunk_offset = p.chunk_offset,
+		lang         = lang,
+		path         = path,
+		chunk        = chunk_slice,
+	}, true
+}
+
+// ---- Doc_Edit (single edit or multi-caret batch) ----
+
+Edit_Input :: struct {
+	start:    u32,
+	old_len:  u32,
+	new_text: string,
+}
+
+encode_doc_edits :: proc "contextless" (buf: []u8, base_rev: u64, edits: []Edit_Input) -> (out: []u8, ok: bool) {
+	hdr_size := size_of(Doc_Edit_Header)
+	recs_size := len(edits) * size_of(Text_Edit)
+	pool_size := 0
+	for e in edits {
+		pool_size += len(e.new_text)
+	}
+	total := hdr_size + recs_size + pool_size
+	if total > len(buf) do return nil, false
+
+	hdr := Doc_Edit_Header{
+		base_rev   = base_rev,
+		edit_count = u32(len(edits)),
+		pool_len   = u32(pool_size),
+	}
+	((^Doc_Edit_Header)(raw_data(buf)))^ = hdr
+
+	rec_base := hdr_size
+	pool_base := hdr_size + recs_size
+	pool_cur := u32(0)
+	for i in 0 ..< len(edits) {
+		e := edits[i]
+		rec := Text_Edit{
+			start   = e.start,
+			old_len = e.old_len,
+			new_off = pool_cur,
+			new_len = u32(len(e.new_text)),
+		}
+		((^Text_Edit)(&buf[rec_base + i * size_of(Text_Edit)]))^ = rec
+		if len(e.new_text) > 0 {
+			copy_bytes(buf[pool_base + int(pool_cur) : pool_base + int(pool_cur) + len(e.new_text)], str_bytes(e.new_text))
+			pool_cur += u32(len(e.new_text))
+		}
+	}
+	return buf[:total], true
+}
+
+Decoded_Doc_Edits :: struct {
+	base_rev: u64,
+	edits:    []Text_Edit,
+	pool:     []u8,
+}
+
+decode_doc_edits :: proc "contextless" (payload: []u8) -> (res: Decoded_Doc_Edits, ok: bool) {
+	if len(payload) < size_of(Doc_Edit_Header) do return {}, false
+	hdr := ((^Doc_Edit_Header)(raw_data(payload)))^
+	recs_bytes := u64(hdr.edit_count) * u64(size_of(Text_Edit))
+	total := u64(size_of(Doc_Edit_Header)) + recs_bytes + u64(hdr.pool_len)
+	if total != u64(len(payload)) do return {}, false
+
+	edits_slice: []Text_Edit
+	if hdr.edit_count > 0 {
+		ptr := ([^]Text_Edit)(&payload[size_of(Doc_Edit_Header)])
+		edits_slice = ptr[:hdr.edit_count]
+	}
+	pool_start := size_of(Doc_Edit_Header) + int(recs_bytes)
+	pool := payload[pool_start:]
+
+	// Validate every edit string reference and ascending non-overlapping order.
+	prev_end := u64(0)
+	for i in 0 ..< len(edits_slice) {
+		e := edits_slice[i]
+		if u64(e.new_off) + u64(e.new_len) > u64(len(pool)) do return {}, false
+		if i > 0 && u64(e.start) < prev_end do return {}, false
+		prev_end = u64(e.start) + u64(e.old_len)
+	}
+	return Decoded_Doc_Edits{
+		base_rev = hdr.base_rev,
+		edits    = edits_slice,
+		pool     = pool,
+	}, true
+}
+
+// ---- Queries & Cancel ----
+
+encode_cancel :: proc "contextless" (buf: []u8, target_req_id: u64) -> (out: []u8, ok: bool) {
+	if len(buf) < size_of(Cancel_Payload) do return nil, false
+	((^Cancel_Payload)(raw_data(buf)))^ = Cancel_Payload{target_req_id = target_req_id}
+	return buf[:size_of(Cancel_Payload)], true
+}
+
+decode_cancel :: proc "contextless" (payload: []u8) -> (target_req_id: u64, ok: bool) {
+	if len(payload) != size_of(Cancel_Payload) do return 0, false
+	return ((^Cancel_Payload)(raw_data(payload)))^.target_req_id, true
+}
+
+encode_query_range :: proc "contextless" (buf: []u8, start: u32, range_len: u32) -> (out: []u8, ok: bool) {
+	if len(buf) < size_of(Query_Range_Payload) do return nil, false
+	((^Query_Range_Payload)(raw_data(buf)))^ = Query_Range_Payload{start = start, len = range_len}
+	return buf[:size_of(Query_Range_Payload)], true
+}
+
+decode_query_range :: proc "contextless" (payload: []u8) -> (p: Query_Range_Payload, ok: bool) {
+	if len(payload) != size_of(Query_Range_Payload) do return {}, false
+	return ((^Query_Range_Payload)(raw_data(payload)))^, true
+}
+
+encode_query_pos :: proc "contextless" (buf: []u8, byte_offset: u32, aux: u32 = 0) -> (out: []u8, ok: bool) {
+	if len(buf) < size_of(Query_Pos_Payload) do return nil, false
+	((^Query_Pos_Payload)(raw_data(buf)))^ = Query_Pos_Payload{byte_offset = byte_offset, aux = aux}
+	return buf[:size_of(Query_Pos_Payload)], true
+}
+
+decode_query_pos :: proc "contextless" (payload: []u8) -> (p: Query_Pos_Payload, ok: bool) {
+	if len(payload) != size_of(Query_Pos_Payload) do return {}, false
+	return ((^Query_Pos_Payload)(raw_data(payload)))^, true
+}
+
+encode_query_completion :: proc "contextless" (buf: []u8, byte_offset: u32, trigger_kind: u8 = 0, trigger_char: u8 = 0) -> (out: []u8, ok: bool) {
+	if len(buf) < size_of(Query_Completion_Payload) do return nil, false
+	((^Query_Completion_Payload)(raw_data(buf)))^ = Query_Completion_Payload{
+		byte_offset  = byte_offset,
+		trigger_kind = trigger_kind,
+		trigger_char = trigger_char,
+	}
+	return buf[:size_of(Query_Completion_Payload)], true
+}
+
+decode_query_completion :: proc "contextless" (payload: []u8) -> (p: Query_Completion_Payload, ok: bool) {
+	if len(payload) != size_of(Query_Completion_Payload) do return {}, false
+	return ((^Query_Completion_Payload)(raw_data(payload)))^, true
+}
+
+encode_query_symbols :: proc "contextless" (buf: []u8, query: string) -> (out: []u8, ok: bool) {
+	hdr_size := size_of(Query_Symbols_Payload)
+	total := hdr_size + len(query)
+	if total > len(buf) do return nil, false
+	((^Query_Symbols_Payload)(raw_data(buf)))^ = Query_Symbols_Payload{
+		query = Str_Ref{off = 0, len = u32(len(query))},
+	}
+	copy_bytes(buf[hdr_size:total], str_bytes(query))
+	return buf[:total], true
+}
+
+decode_query_symbols :: proc "contextless" (payload: []u8) -> (query: string, ok: bool) {
+	if len(payload) < size_of(Query_Symbols_Payload) do return "", false
+	p := ((^Query_Symbols_Payload)(raw_data(payload)))^
+	pool := payload[size_of(Query_Symbols_Payload):]
+	q, qok := str_resolve(pool, p.query)
+	if !qok do return "", false
+	return q, true
+}
+
+// ---- Error_Response ----
+
+encode_error :: proc "contextless" (buf: []u8, status: Status_Code, message: string) -> (out: []u8, ok: bool) {
+	hdr_size := size_of(Error_Payload)
+	total := hdr_size + len(message)
+	if total > len(buf) do return nil, false
+	((^Error_Payload)(raw_data(buf)))^ = Error_Payload{
+		status  = status,
+		message = Str_Ref{off = 0, len = u32(len(message))},
+	}
+	copy_bytes(buf[hdr_size:total], str_bytes(message))
+	return buf[:total], true
+}
+
+Decoded_Error :: struct {
+	status:  Status_Code,
+	message: string,
+}
+
+decode_error :: proc "contextless" (payload: []u8) -> (res: Decoded_Error, ok: bool) {
+	if len(payload) < size_of(Error_Payload) do return {}, false
+	p := ((^Error_Payload)(raw_data(payload)))^
+	pool := payload[size_of(Error_Payload):]
+	msg, msg_ok := str_resolve(pool, p.message)
+	if !msg_ok do return {}, false
+	return Decoded_Error{status = p.status, message = msg}, true
+}
+
+// ---- Diagnostics ----
+
+Diagnostic_Input :: struct {
+	start:    u32,
+	len:      u32,
+	severity: Severity,
+	flags:    u8,
+	code:     string,
+	message:  string,
+	detail:   string,
+}
+
+encode_diagnostics :: proc "contextless" (buf: []u8, items: []Diagnostic_Input) -> (out: []u8, ok: bool) {
+	hdr_size := size_of(List_Header)
+	recs_size := len(items) * size_of(Diagnostic_Record)
+	pool_size := 0
+	for it in items {
+		pool_size += len(it.code) + len(it.message) + len(it.detail)
+	}
+	total := hdr_size + recs_size + pool_size
+	if total > len(buf) do return nil, false
+
+	((^List_Header)(raw_data(buf)))^ = List_Header{
+		count    = u32(len(items)),
+		pool_len = u32(pool_size),
+	}
+
+	rec_base := hdr_size
+	pool_base := hdr_size + recs_size
+	cur := u32(0)
+	for i in 0 ..< len(items) {
+		it := items[i]
+		code_ref := Str_Ref{off = cur, len = u32(len(it.code))}
+		copy_bytes(buf[pool_base + int(cur) : pool_base + int(cur) + len(it.code)], str_bytes(it.code))
+		cur += u32(len(it.code))
+
+		msg_ref := Str_Ref{off = cur, len = u32(len(it.message))}
+		copy_bytes(buf[pool_base + int(cur) : pool_base + int(cur) + len(it.message)], str_bytes(it.message))
+		cur += u32(len(it.message))
+
+		det_ref := Str_Ref{off = cur, len = u32(len(it.detail))}
+		copy_bytes(buf[pool_base + int(cur) : pool_base + int(cur) + len(it.detail)], str_bytes(it.detail))
+		cur += u32(len(it.detail))
+
+		((^Diagnostic_Record)(&buf[rec_base + i * size_of(Diagnostic_Record)]))^ = Diagnostic_Record{
+			start    = it.start,
+			len      = it.len,
+			severity = it.severity,
+			flags    = it.flags,
+			code     = code_ref,
+			message  = msg_ref,
+			detail   = det_ref,
+		}
+	}
+	return buf[:total], true
+}
+
+Decoded_Diagnostics :: struct {
+	records: []Diagnostic_Record,
+	pool:    []u8,
+}
+
+decode_diagnostics :: proc "contextless" (payload: []u8) -> (res: Decoded_Diagnostics, ok: bool) {
+	if len(payload) < size_of(List_Header) do return {}, false
+	hdr := ((^List_Header)(raw_data(payload)))^
+	recs_bytes := u64(hdr.count) * u64(size_of(Diagnostic_Record))
+	total := u64(size_of(List_Header)) + recs_bytes + u64(hdr.pool_len)
+	if total != u64(len(payload)) do return {}, false
+
+	recs: []Diagnostic_Record
+	if hdr.count > 0 {
+		ptr := ([^]Diagnostic_Record)(&payload[size_of(List_Header)])
+		recs = ptr[:hdr.count]
+	}
+	pool := payload[size_of(List_Header) + int(recs_bytes):]
+	for r in recs {
+		if _, cok := str_resolve(pool, r.code); !cok do return {}, false
+		if _, mok := str_resolve(pool, r.message); !mok do return {}, false
+		if _, dok := str_resolve(pool, r.detail); !dok do return {}, false
+	}
+	return Decoded_Diagnostics{records = recs, pool = pool}, true
+}
+
+// ---- Tokens_Result ----
+
+encode_tokens :: proc "contextless" (buf: []u8, base_byte: u32, tokens: []Semantic_Token) -> (out: []u8, ok: bool) {
+	hdr_size := size_of(Tokens_Header)
+	recs_size := len(tokens) * size_of(Semantic_Token)
+	total := hdr_size + recs_size
+	if total > len(buf) do return nil, false
+
+	((^Tokens_Header)(raw_data(buf)))^ = Tokens_Header{
+		base_byte = base_byte,
+		count     = u32(len(tokens)),
+	}
+	if len(tokens) > 0 {
+		dst := ([^]Semantic_Token)(&buf[hdr_size])
+		for i in 0 ..< len(tokens) {
+			dst[i] = tokens[i]
+		}
+	}
+	return buf[:total], true
+}
+
+Decoded_Tokens :: struct {
+	base_byte: u32,
+	tokens:    []Semantic_Token,
+}
+
+decode_tokens :: proc "contextless" (payload: []u8) -> (res: Decoded_Tokens, ok: bool) {
+	if len(payload) < size_of(Tokens_Header) do return {}, false
+	hdr := ((^Tokens_Header)(raw_data(payload)))^
+	recs_bytes := u64(hdr.count) * u64(size_of(Semantic_Token))
+	total := u64(size_of(Tokens_Header)) + recs_bytes
+	if total != u64(len(payload)) do return {}, false
+
+	toks: []Semantic_Token
+	if hdr.count > 0 {
+		ptr := ([^]Semantic_Token)(&payload[size_of(Tokens_Header)])
+		toks = ptr[:hdr.count]
+	}
+	return Decoded_Tokens{base_byte = hdr.base_byte, tokens = toks}, true
+}
+
+// ---- Hover_Result ----
+
+Hover_Input :: struct {
+	has_hover:   bool,
+	start:       u32,
+	len:         u32,
+	symbol_kind: Symbol_Kind,
+	has_def:     bool,
+	def_doc_id:  u32,
+	def_start:   u32,
+	def_len:     u32,
+	name:        string,
+	signature:   string,
+	doc:         string,
+	def_path:    string,
+}
+
+encode_hover :: proc "contextless" (buf: []u8, h: Hover_Input) -> (out: []u8, ok: bool) {
+	hdr_size := size_of(Hover_Payload)
+	total := hdr_size + len(h.name) + len(h.signature) + len(h.doc) + len(h.def_path)
+	if total > len(buf) do return nil, false
+
+	off_name := u32(0)
+	off_sig := off_name + u32(len(h.name))
+	off_doc := off_sig + u32(len(h.signature))
+	off_path := off_doc + u32(len(h.doc))
+
+	has_hover_u8 := u8(0)
+	if h.has_hover do has_hover_u8 = 1
+	has_def_u8 := u8(0)
+	if h.has_def do has_def_u8 = 1
+
+	((^Hover_Payload)(raw_data(buf)))^ = Hover_Payload{
+		start       = h.start,
+		len         = h.len,
+		has_hover   = has_hover_u8,
+		symbol_kind = h.symbol_kind,
+		has_def     = has_def_u8,
+		def_doc_id  = h.def_doc_id,
+		def_start   = h.def_start,
+		def_len     = h.def_len,
+		name        = Str_Ref{off = off_name, len = u32(len(h.name))},
+		signature   = Str_Ref{off = off_sig, len = u32(len(h.signature))},
+		doc         = Str_Ref{off = off_doc, len = u32(len(h.doc))},
+		def_path    = Str_Ref{off = off_path, len = u32(len(h.def_path))},
+	}
+	pool := buf[hdr_size:total]
+	copy_bytes(pool[off_name : off_name + u32(len(h.name))], str_bytes(h.name))
+	copy_bytes(pool[off_sig : off_sig + u32(len(h.signature))], str_bytes(h.signature))
+	copy_bytes(pool[off_doc : off_doc + u32(len(h.doc))], str_bytes(h.doc))
+	copy_bytes(pool[off_path : off_path + u32(len(h.def_path))], str_bytes(h.def_path))
+	return buf[:total], true
+}
+
+Decoded_Hover :: struct {
+	has_hover:   bool,
+	start:       u32,
+	len:         u32,
+	symbol_kind: Symbol_Kind,
+	has_def:     bool,
+	def_doc_id:  u32,
+	def_start:   u32,
+	def_len:     u32,
+	name:        string,
+	signature:   string,
+	doc:         string,
+	def_path:    string,
+}
+
+decode_hover :: proc "contextless" (payload: []u8) -> (res: Decoded_Hover, ok: bool) {
+	if len(payload) < size_of(Hover_Payload) do return {}, false
+	p := ((^Hover_Payload)(raw_data(payload)))^
+	pool := payload[size_of(Hover_Payload):]
+	name, nok := str_resolve(pool, p.name)
+	sig, sok := str_resolve(pool, p.signature)
+	doc, dok := str_resolve(pool, p.doc)
+	path, pok := str_resolve(pool, p.def_path)
+	if !nok || !sok || !dok || !pok do return {}, false
+	return Decoded_Hover{
+		has_hover   = p.has_hover != 0,
+		start       = p.start,
+		len         = p.len,
+		symbol_kind = p.symbol_kind,
+		has_def     = p.has_def != 0,
+		def_doc_id  = p.def_doc_id,
+		def_start   = p.def_start,
+		def_len     = p.def_len,
+		name        = name,
+		signature   = sig,
+		doc         = doc,
+		def_path    = path,
+	}, true
+}
+
+// ---- Locations_Result (Definition / References) ----
+
+Location_Input :: struct {
+	doc_id: u32,
+	start:  u32,
+	len:    u32,
+	path:   string,
+}
+
+encode_locations :: proc "contextless" (buf: []u8, items: []Location_Input) -> (out: []u8, ok: bool) {
+	hdr_size := size_of(List_Header)
+	recs_size := len(items) * size_of(Location_Record)
+	pool_size := 0
+	for it in items {
+		pool_size += len(it.path)
+	}
+	total := hdr_size + recs_size + pool_size
+	if total > len(buf) do return nil, false
+
+	((^List_Header)(raw_data(buf)))^ = List_Header{
+		count    = u32(len(items)),
+		pool_len = u32(pool_size),
+	}
+	rec_base := hdr_size
+	pool_base := hdr_size + recs_size
+	cur := u32(0)
+	for i in 0 ..< len(items) {
+		it := items[i]
+		path_ref := Str_Ref{off = cur, len = u32(len(it.path))}
+		copy_bytes(buf[pool_base + int(cur) : pool_base + int(cur) + len(it.path)], str_bytes(it.path))
+		cur += u32(len(it.path))
+		((^Location_Record)(&buf[rec_base + i * size_of(Location_Record)]))^ = Location_Record{
+			doc_id = it.doc_id,
+			start  = it.start,
+			len    = it.len,
+			path   = path_ref,
+		}
+	}
+	return buf[:total], true
+}
+
+Decoded_Locations :: struct {
+	records: []Location_Record,
+	pool:    []u8,
+}
+
+decode_locations :: proc "contextless" (payload: []u8) -> (res: Decoded_Locations, ok: bool) {
+	if len(payload) < size_of(List_Header) do return {}, false
+	hdr := ((^List_Header)(raw_data(payload)))^
+	recs_bytes := u64(hdr.count) * u64(size_of(Location_Record))
+	total := u64(size_of(List_Header)) + recs_bytes + u64(hdr.pool_len)
+	if total != u64(len(payload)) do return {}, false
+
+	recs: []Location_Record
+	if hdr.count > 0 {
+		ptr := ([^]Location_Record)(&payload[size_of(List_Header)])
+		recs = ptr[:hdr.count]
+	}
+	pool := payload[size_of(List_Header) + int(recs_bytes):]
+	for r in recs {
+		if _, pok := str_resolve(pool, r.path); !pok do return {}, false
+	}
+	return Decoded_Locations{records = recs, pool = pool}, true
+}
+
+// ---- Completion_Result ----
+
+Completion_Input :: struct {
+	kind:        Completion_Kind,
+	flags:       u8,
+	score:       u16,
+	label:       string,
+	detail:      string,
+	insert_text: string,
+}
+
+encode_completions :: proc "contextless" (buf: []u8, replace_start: u32, replace_len: u32, items: []Completion_Input) -> (out: []u8, ok: bool) {
+	hdr_size := size_of(Completion_Header)
+	recs_size := len(items) * size_of(Completion_Item)
+	pool_size := 0
+	for it in items {
+		pool_size += len(it.label) + len(it.detail) + len(it.insert_text)
+	}
+	total := hdr_size + recs_size + pool_size
+	if total > len(buf) do return nil, false
+
+	((^Completion_Header)(raw_data(buf)))^ = Completion_Header{
+		replace_start = replace_start,
+		replace_len   = replace_len,
+		count         = u32(len(items)),
+		pool_len      = u32(pool_size),
+	}
+
+	rec_base := hdr_size
+	pool_base := hdr_size + recs_size
+	cur := u32(0)
+	for i in 0 ..< len(items) {
+		it := items[i]
+		lbl_ref := Str_Ref{off = cur, len = u32(len(it.label))}
+		copy_bytes(buf[pool_base + int(cur) : pool_base + int(cur) + len(it.label)], str_bytes(it.label))
+		cur += u32(len(it.label))
+
+		det_ref := Str_Ref{off = cur, len = u32(len(it.detail))}
+		copy_bytes(buf[pool_base + int(cur) : pool_base + int(cur) + len(it.detail)], str_bytes(it.detail))
+		cur += u32(len(it.detail))
+
+		ins_ref := Str_Ref{off = cur, len = u32(len(it.insert_text))}
+		copy_bytes(buf[pool_base + int(cur) : pool_base + int(cur) + len(it.insert_text)], str_bytes(it.insert_text))
+		cur += u32(len(it.insert_text))
+
+		((^Completion_Item)(&buf[rec_base + i * size_of(Completion_Item)]))^ = Completion_Item{
+			kind        = it.kind,
+			flags       = it.flags,
+			score       = it.score,
+			label       = lbl_ref,
+			detail      = det_ref,
+			insert_text = ins_ref,
+		}
+	}
+	return buf[:total], true
+}
+
+Decoded_Completions :: struct {
+	replace_start: u32,
+	replace_len:   u32,
+	records:       []Completion_Item,
+	pool:          []u8,
+}
+
+decode_completions :: proc "contextless" (payload: []u8) -> (res: Decoded_Completions, ok: bool) {
+	if len(payload) < size_of(Completion_Header) do return {}, false
+	hdr := ((^Completion_Header)(raw_data(payload)))^
+	recs_bytes := u64(hdr.count) * u64(size_of(Completion_Item))
+	total := u64(size_of(Completion_Header)) + recs_bytes + u64(hdr.pool_len)
+	if total != u64(len(payload)) do return {}, false
+
+	recs: []Completion_Item
+	if hdr.count > 0 {
+		ptr := ([^]Completion_Item)(&payload[size_of(Completion_Header)])
+		recs = ptr[:hdr.count]
+	}
+	pool := payload[size_of(Completion_Header) + int(recs_bytes):]
+	for r in recs {
+		if _, lok := str_resolve(pool, r.label); !lok do return {}, false
+		if _, dok := str_resolve(pool, r.detail); !dok do return {}, false
+		if _, iok := str_resolve(pool, r.insert_text); !iok do return {}, false
+	}
+	return Decoded_Completions{
+		replace_start = hdr.replace_start,
+		replace_len   = hdr.replace_len,
+		records       = recs,
+		pool          = pool,
+	}, true
+}
+
+// ---- Signature_Result ----
+
+Signature_Input :: struct {
+	has_sig:      bool,
+	param_count:  u8,
+	active_param: u16,
+	label:        string,
+	doc:          string,
+}
+
+encode_signature :: proc "contextless" (buf: []u8, s: Signature_Input) -> (out: []u8, ok: bool) {
+	hdr_size := size_of(Signature_Payload)
+	total := hdr_size + len(s.label) + len(s.doc)
+	if total > len(buf) do return nil, false
+
+	off_label := u32(0)
+	off_doc := off_label + u32(len(s.label))
+
+	has_sig_u8 := u8(0)
+	if s.has_sig do has_sig_u8 = 1
+
+	((^Signature_Payload)(raw_data(buf)))^ = Signature_Payload{
+		has_sig      = has_sig_u8,
+		param_count  = s.param_count,
+		active_param = s.active_param,
+		label        = Str_Ref{off = off_label, len = u32(len(s.label))},
+		doc          = Str_Ref{off = off_doc, len = u32(len(s.doc))},
+	}
+	pool := buf[hdr_size:total]
+	copy_bytes(pool[off_label : off_label + u32(len(s.label))], str_bytes(s.label))
+	copy_bytes(pool[off_doc : off_doc + u32(len(s.doc))], str_bytes(s.doc))
+	return buf[:total], true
+}
+
+Decoded_Signature :: struct {
+	has_sig:      bool,
+	param_count:  u8,
+	active_param: u16,
+	label:        string,
+	doc:          string,
+}
+
+decode_signature :: proc "contextless" (payload: []u8) -> (res: Decoded_Signature, ok: bool) {
+	if len(payload) < size_of(Signature_Payload) do return {}, false
+	p := ((^Signature_Payload)(raw_data(payload)))^
+	pool := payload[size_of(Signature_Payload):]
+	lbl, lok := str_resolve(pool, p.label)
+	doc, dok := str_resolve(pool, p.doc)
+	if !lok || !dok do return {}, false
+	return Decoded_Signature{
+		has_sig      = p.has_sig != 0,
+		param_count  = p.param_count,
+		active_param = p.active_param,
+		label        = lbl,
+		doc          = doc,
+	}, true
+}
+
+// ---- Symbols_Result ----
+
+Symbol_Input :: struct {
+	start:      u32,
+	len:        u32,
+	sel_start:  u32,
+	sel_len:    u32,
+	kind:       Symbol_Kind,
+	parent_idx: i32,
+	name:       string,
+	detail:     string,
+}
+
+encode_symbols :: proc "contextless" (buf: []u8, items: []Symbol_Input) -> (out: []u8, ok: bool) {
+	hdr_size := size_of(List_Header)
+	recs_size := len(items) * size_of(Symbol_Record)
+	pool_size := 0
+	for it in items {
+		pool_size += len(it.name) + len(it.detail)
+	}
+	total := hdr_size + recs_size + pool_size
+	if total > len(buf) do return nil, false
+
+	((^List_Header)(raw_data(buf)))^ = List_Header{
+		count    = u32(len(items)),
+		pool_len = u32(pool_size),
+	}
+
+	rec_base := hdr_size
+	pool_base := hdr_size + recs_size
+	cur := u32(0)
+	for i in 0 ..< len(items) {
+		it := items[i]
+		name_ref := Str_Ref{off = cur, len = u32(len(it.name))}
+		copy_bytes(buf[pool_base + int(cur) : pool_base + int(cur) + len(it.name)], str_bytes(it.name))
+		cur += u32(len(it.name))
+
+		det_ref := Str_Ref{off = cur, len = u32(len(it.detail))}
+		copy_bytes(buf[pool_base + int(cur) : pool_base + int(cur) + len(it.detail)], str_bytes(it.detail))
+		cur += u32(len(it.detail))
+
+		((^Symbol_Record)(&buf[rec_base + i * size_of(Symbol_Record)]))^ = Symbol_Record{
+			start      = it.start,
+			len        = it.len,
+			sel_start  = it.sel_start,
+			sel_len    = it.sel_len,
+			kind       = it.kind,
+			parent_idx = it.parent_idx,
+			name       = name_ref,
+			detail     = det_ref,
+		}
+	}
+	return buf[:total], true
+}
+
+Decoded_Symbols :: struct {
+	records: []Symbol_Record,
+	pool:    []u8,
+}
+
+decode_symbols :: proc "contextless" (payload: []u8) -> (res: Decoded_Symbols, ok: bool) {
+	if len(payload) < size_of(List_Header) do return {}, false
+	hdr := ((^List_Header)(raw_data(payload)))^
+	recs_bytes := u64(hdr.count) * u64(size_of(Symbol_Record))
+	total := u64(size_of(List_Header)) + recs_bytes + u64(hdr.pool_len)
+	if total != u64(len(payload)) do return {}, false
+
+	recs: []Symbol_Record
+	if hdr.count > 0 {
+		ptr := ([^]Symbol_Record)(&payload[size_of(List_Header)])
+		recs = ptr[:hdr.count]
+	}
+	pool := payload[size_of(List_Header) + int(recs_bytes):]
+	for r in recs {
+		if _, nok := str_resolve(pool, r.name); !nok do return {}, false
+		if _, dok := str_resolve(pool, r.detail); !dok do return {}, false
+	}
+	return Decoded_Symbols{records = recs, pool = pool}, true
+}

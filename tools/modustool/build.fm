@@ -7,7 +7,6 @@
 #import "base:target"
 #import "std:binary/elf"
 #import "std:binary/pe"
-#import "std:sys/windows"
 
 #run build()
 
@@ -15,12 +14,7 @@ build :: proc() {
 	workspace := compiler.workspace_create()
 	assert(compiler.workspace_compile(workspace, "main.fm"))
 	#if target.OS == .Windows {
-		kernel32_names := windows.KERNEL32_PROCEDURES
-		imports := [1]pe.Import_Library{{
-			library_name = "kernel32.dll",
-			procedures   = kernel32_names[:],
-		}}
-		assert(pe.write_windows(workspace, "main", pe.SUBSYSTEM_WINDOWS_CUI, imports[:], nil, "modustool.exe"))
+		assert(pe.write_windows(workspace, "main", pe.SUBSYSTEM_WINDOWS_CUI, nil, "modustool.exe"))
 	} else {
 		assert(elf.write(workspace, "main", "modustool"))
 	}

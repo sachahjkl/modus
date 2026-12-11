@@ -2,7 +2,7 @@
 
 #import "modus:contract/display_choices"
 #import "modus:contract/module"
-#import "modus:contract/module_file_writer"
+writer :: #import "std:binary/modus"
 #import "modus:contract/notifications"
 
 // The parts of a module file that fills the contract of Display and holds no
@@ -11,11 +11,11 @@
 // The caller keeps the record while it writes the file: its slices point
 // into it.
 Display_Module_Parts :: struct {
-	exports:        [DISPLAY_MODULE_EXPORT_COUNT]module_file_writer.Export_Part,
-	records:        [5]module_file_writer.Record_Description,
-	enums:          [3]module_file_writer.Enum_Description,
+	exports:        [DISPLAY_MODULE_EXPORT_COUNT]writer.Export_Part,
+	records:        [5]writer.Record_Description,
+	enums:          [3]writer.Enum_Description,
 	set_details:    [5]u32,
-	set_ranges:     [3]module.Parameter_Setting,
+	set_ranges:     [3]writer.Parameter_Setting,
 	reset_details:  [1]u32,
 }
 
@@ -25,21 +25,21 @@ Display_Module_Parts :: struct {
 DISPLAY_MODULE_EXPORT_COUNT :: 11
 
 @(private = "file", rodata)
-display_value_field := [1]module_file_writer.Field_Description{{name = "value", offset = 0, type = .Integer, detail = 8}}
+display_value_field := [1]writer.Field_Description{{name = "value", offset = 0, type = .Integer, detail = 8}}
 @(private = "file", rodata)
-display_edge_members := [4]module_file_writer.Member_Description{{name = "top", value = 1}, {name = "bottom", value = 2}, {name = "left", value = 3}, {name = "right", value = 4}}
+display_edge_members := [4]writer.Member_Description{{name = "top", value = 1}, {name = "bottom", value = 2}, {name = "left", value = 3}, {name = "right", value = 4}}
 @(private = "file", rodata)
-display_quiet_members := [2]module_file_writer.Member_Description{{name = "off", value = 0}, {name = "on", value = 1}}
+display_quiet_members := [2]writer.Member_Description{{name = "off", value = 0}, {name = "on", value = 1}}
 @(private = "file", rodata)
-display_setting_members := [2]module_file_writer.Member_Description{{name = "bar_edge", value = 0}, {name = "do_not_disturb", value = 1}}
+display_setting_members := [2]writer.Member_Description{{name = "bar_edge", value = 0}, {name = "do_not_disturb", value = 1}}
 @(private = "file", rodata)
-display_set_types := [5]module.Type{.Enum, .Enum, .Integer, .Integer, .Integer}
+display_set_types := [5]writer.Type{.Enum, .Enum, .Integer, .Integer, .Integer}
 @(private = "file", rodata)
 display_set_names := [5]string{"bar_edge", "do_not_disturb", "notification_show_milliseconds", "magnifier_eighths", "consent_arm_milliseconds"}
 @(private = "file", rodata)
-display_set_needs := [5]module.Parameter_Need{.Optional, .Optional, .Optional, .Optional, .Optional}
+display_set_needs := [5]writer.Parameter_Need{.Optional, .Optional, .Optional, .Optional, .Optional}
 @(private = "file", rodata)
-display_one_enum := [1]module.Type{.Enum}
+display_one_enum := [1]writer.Type{.Enum}
 @(private = "file", rodata)
 display_one_setting := [1]string{"setting"}
 

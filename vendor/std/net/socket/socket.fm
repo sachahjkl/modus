@@ -1,0 +1,344 @@
+#module socket
+
+// Portable host OS TCP and UDP sockets built directly over `std:sys/linux`
+// raw x86-64 syscalls on Linux and Windows `ws2_32.dll` WinSock2 imports on
+// Windows, with zero POSIX or Win32 type leaks and zero hidden globals.
+// Supports IPv4 and IPv6 endpoints from `std:net/address`, ephemeral port binding,
+// read/write timeouts, and readiness polling. The files follow the target:
+// `socket_linux.fm`, `socket_windows.fm`, and safe `.Unsupported` stubs in
+// `other.fm` on freestanding and Modus targets.
+//
+// ```formula
+// #module example
+//
+// #import "std:net/socket"
+//
+// main :: proc() -> int {
+// 	empty_stream: socket.Tcp_Stream
+// 	empty_listener: socket.Tcp_Listener
+// 	empty_udp: socket.Udp_Socket
+// 	assert(!empty_stream.handle.open)
+// 	assert(!empty_listener.handle.open)
+// 	assert(!empty_udp.handle.open)
+// 	socket.tcp_close(&empty_stream)
+// 	socket.listener_close(&empty_listener)
+// 	socket.udp_close(&empty_udp)
+// 	socket.close(&empty_stream)
+// 	assert(socket.Socket_Error.None != socket.Socket_Error.Timed_Out)
+// 	return 0
+// }
+// ```
+
+net :: #import "std:net/address"
+#import "std:temporal"
+
+// Closed error enumeration returned by all fallible procedures in `std:net/socket`.
+Socket_Error :: enum u8 {
+	None            = 0,
+	Unsupported     = 1,
+	Invalid_Address = 2,
+	Bind_Failed     = 3,
+	Listen_Failed   = 4,
+	Connect_Failed  = 5,
+	Accept_Failed   = 6,
+	Closed          = 7,
+	Timed_Out       = 8,
+	Io_Error        = 9,
+	Would_Block     = 10,
+}
+
+// Portable OS socket handle whose zero value represents a closed socket.
+Socket_Handle :: struct {
+	raw:  uintptr, // OS descriptor (Linux fd or Windows socket handle)
+	open: bool,    // true while the handle owns an active OS descriptor
+}
+
+// Bound and listening TCP server socket.
+Tcp_Listener :: struct {
+	handle: Socket_Handle, // underlying OS listener socket handle
+}
+
+// Connected full-duplex TCP byte stream.
+Tcp_Stream :: struct {
+	handle: Socket_Handle, // underlying OS connected stream handle
+}
+
+// Bound connectionless UDP datagram socket.
+Udp_Socket :: struct {
+	handle: Socket_Handle, // underlying OS datagram socket handle
+}
+
+// Socket options configurable via `set_option`.
+Socket_Option :: enum u8 {
+	Receive_Timeout = 0,
+	Send_Timeout    = 1,
+	Reuse_Address   = 2,
+	TCP_Nodelay     = 3,
+	Non_Blocking    = 4,
+}
+
+// Half-close direction passed to `shutdown`.
+Shutdown_Manner :: enum u8 {
+	Receive = 0,
+	Send    = 1,
+	Both    = 2,
+}
+
+// ============================================================================
+// Sockaddr Encoding
+// ============================================================================
+
+@(private)
+Sockaddr_Storage :: struct {
+	words: [8]u32, // 32 bytes, 4-byte aligned (covers 16-byte sockaddr_in and 28-byte sockaddr_in6)
+}
+#assert(size_of(Sockaddr_Storage) == 32)
+
+@(private)
+encode_sockaddr :: proc "contextless" (
+	endpoint: net.Socket_Address,
+	storage:  ^Sockaddr_Storage,
+	af_inet6: u16,
+) -> (length: u32, ok: bool) {
+	if storage == nil do return 0, false
+	storage^ = {}
+	bytes := ([^]u8)(storage)[:32]
+	switch addr in endpoint.address {
+	case net.Ip4:
+		bytes[0] = 2 // AF_INET
+		bytes[1] = 0
+		bytes[2] = u8(endpoint.port >> 8)
+		bytes[3] = u8(endpoint.port & 0xFF)
+		bytes[4] = addr[0]
+		bytes[5] = addr[1]
+		bytes[6] = addr[2]
+		bytes[7] = addr[3]
+		return 16, true
+	case net.Ip6:
+		bytes[0] = u8(af_inet6 & 0xFF)
+		bytes[1] = u8(af_inet6 >> 8)
+		bytes[2] = u8(endpoint.port >> 8)
+		bytes[3] = u8(endpoint.port & 0xFF)
+		for index in 0 ..< 16 {
+			bytes[8 + index] = addr[index]
+		}
+		return 28, true
+	case nil:
+		return 0, false
+	}
+	return 0, false
+}
+
+@(private)
+decode_sockaddr :: proc "contextless" (
+	storage:  ^Sockaddr_Storage,
+	length:   u32,
+	af_inet6: u16,
+) -> (endpoint: net.Socket_Address, ok: bool) {
+	if storage == nil || length < 16 do return {}, false
+	bytes := ([^]u8)(storage)[:32]
+	family := u16(bytes[0]) | (u16(bytes[1]) << 8)
+	port := (u16(bytes[2]) << 8) | u16(bytes[3])
+	if family == 2 {
+		addr := net.Ip4{bytes[4], bytes[5], bytes[6], bytes[7]}
+		return net.Socket_Address{address = addr, port = port}, true
+	}
+	if family == af_inet6 && length >= 28 {
+		addr: net.Ip6
+		for index in 0 ..< 16 {
+			addr[index] = bytes[8 + index]
+		}
+		return net.Socket_Address{address = addr, port = port}, true
+	}
+	return {}, false
+}
+
+// ============================================================================
+// Common Handle Operations
+// ============================================================================
+
+@(private)
+duration_to_poll_milliseconds :: proc "contextless" (timeout: temporal.Duration) -> i32 {
+	nanoseconds := i64(timeout)
+	if nanoseconds < 0 do return -1
+	if nanoseconds == 0 do return 0
+	milliseconds := (nanoseconds + 999_999) / 1_000_000
+	if milliseconds > 0x7FFF_FFFF do return 0x7FFF_FFFF
+	return i32(milliseconds)
+}
+
+@(private)
+handle_set_timeout :: proc "contextless" (handle: Socket_Handle, timeout: temporal.Duration) -> Socket_Error {
+	if err := handle_set_option_duration(handle, .Receive_Timeout, timeout); err != .None do return err
+	return handle_set_option_duration(handle, .Send_Timeout, timeout)
+}
+
+// ============================================================================
+// TCP Listener and Stream Operations
+// ============================================================================
+
+// Returns the actual bound local `address.Socket_Address` of `listener`.
+@(require_results)
+tcp_local_address :: proc "contextless" (listener: Tcp_Listener) -> (address: net.Socket_Address, err: Socket_Error) {
+	return handle_local_address(listener.handle)
+}
+
+// Returns the actual bound local `address.Socket_Address` of connected `stream`.
+@(require_results)
+tcp_stream_local_address :: proc "contextless" (stream: Tcp_Stream) -> (address: net.Socket_Address, err: Socket_Error) {
+	return handle_local_address(stream.handle)
+}
+
+// Writes every byte of `data` to `stream`, looping over short writes until complete.
+@(require_results)
+tcp_write_all :: proc "contextless" (stream: Tcp_Stream, data: []u8) -> Socket_Error {
+	written := 0
+	for written < len(data) {
+		count, err := tcp_write(stream, data[written:])
+		if err != .None do return err
+		if count <= 0 do return .Closed
+		written += count
+	}
+	return .None
+}
+
+// Sets send and receive timeouts on `stream` (`<= 0` disables timeout).
+tcp_set_timeout :: proc "contextless" (stream: Tcp_Stream, timeout: temporal.Duration) -> Socket_Error {
+	return handle_set_timeout(stream.handle, timeout)
+}
+
+// Enables or disables non-blocking mode on `stream`.
+tcp_set_nonblocking :: proc "contextless" (stream: Tcp_Stream, nonblocking: bool) -> Socket_Error {
+	return handle_set_nonblocking(stream.handle, nonblocking)
+}
+
+// Enables or disables non-blocking mode on `listener`.
+listener_set_nonblocking :: proc "contextless" (listener: Tcp_Listener, nonblocking: bool) -> Socket_Error {
+	return handle_set_nonblocking(listener.handle, nonblocking)
+}
+
+// Sets accept timeout on `listener` (`<= 0` disables timeout).
+listener_set_timeout :: proc "contextless" (listener: Tcp_Listener, timeout: temporal.Duration) -> Socket_Error {
+	return handle_set_timeout(listener.handle, timeout)
+}
+
+// Closes a `Tcp_Stream` safely and resets it to the closed zero value (double-close is a no-op).
+tcp_close :: proc "contextless" (stream: ^Tcp_Stream) {
+	if stream == nil do return
+	handle_close(&stream.handle)
+}
+
+// Closes a `Tcp_Listener` safely and resets it to the closed zero value (double-close is a no-op).
+listener_close :: proc "contextless" (listener: ^Tcp_Listener) {
+	if listener == nil do return
+	handle_close(&listener.handle)
+}
+
+// ============================================================================
+// UDP Datagram Socket Operations
+// ============================================================================
+
+// Returns the actual bound local `address.Socket_Address` of `sock`.
+@(require_results)
+udp_local_address :: proc "contextless" (sock: Udp_Socket) -> (address: net.Socket_Address, err: Socket_Error) {
+	return handle_local_address(sock.handle)
+}
+
+// Sets send and receive timeouts on `sock` (`<= 0` disables timeout).
+udp_set_timeout :: proc "contextless" (sock: Udp_Socket, timeout: temporal.Duration) -> Socket_Error {
+	return handle_set_timeout(sock.handle, timeout)
+}
+
+// Closes a `Udp_Socket` safely and resets it to the closed zero value (double-close is a no-op).
+udp_close :: proc "contextless" (sock: ^Udp_Socket) {
+	if sock == nil do return
+	handle_close(&sock.handle)
+}
+
+// ============================================================================
+// Unified Socket Lifecycle, Options, and Readiness Polling
+// ============================================================================
+
+// Returns the bound local `address.Socket_Address` of a `Tcp_Listener`, `Tcp_Stream`, or `Udp_Socket`.
+local_address :: proc{
+	tcp_local_address,
+	tcp_stream_local_address,
+	udp_local_address,
+}
+
+// Closes a `Tcp_Stream`, `Tcp_Listener`, or `Udp_Socket` safely (double-close is a no-op).
+close :: proc{
+	tcp_close,
+	listener_close,
+	udp_close,
+}
+
+// Sets send and receive timeouts on a `Tcp_Stream`, `Tcp_Listener`, or `Udp_Socket` (`<= 0` disables timeout).
+set_timeout :: proc{
+	tcp_set_timeout,
+	listener_set_timeout,
+	udp_set_timeout,
+}
+
+// Configures a timeout option (`.Receive_Timeout` or `.Send_Timeout`) on `stream`.
+tcp_set_option_duration :: proc "contextless" (stream: Tcp_Stream, option: Socket_Option, value: temporal.Duration) -> Socket_Error {
+	return handle_set_option_duration(stream.handle, option, value)
+}
+
+// Configures a boolean option (`.Reuse_Address` or `.TCP_Nodelay`) on `stream`.
+tcp_set_option_bool :: proc "contextless" (stream: Tcp_Stream, option: Socket_Option, value: bool) -> Socket_Error {
+	return handle_set_option_bool(stream.handle, option, value)
+}
+
+// Configures a timeout option (`.Receive_Timeout` or `.Send_Timeout`) on `listener`.
+listener_set_option_duration :: proc "contextless" (listener: Tcp_Listener, option: Socket_Option, value: temporal.Duration) -> Socket_Error {
+	return handle_set_option_duration(listener.handle, option, value)
+}
+
+// Configures a boolean option (`.Reuse_Address` or `.TCP_Nodelay`) on `listener`.
+listener_set_option_bool :: proc "contextless" (listener: Tcp_Listener, option: Socket_Option, value: bool) -> Socket_Error {
+	return handle_set_option_bool(listener.handle, option, value)
+}
+
+// Configures a timeout option (`.Receive_Timeout` or `.Send_Timeout`) on `sock`.
+udp_set_option_duration :: proc "contextless" (sock: Udp_Socket, option: Socket_Option, value: temporal.Duration) -> Socket_Error {
+	return handle_set_option_duration(sock.handle, option, value)
+}
+
+// Configures a boolean option (`.Reuse_Address`) on `sock`.
+udp_set_option_bool :: proc "contextless" (sock: Udp_Socket, option: Socket_Option, value: bool) -> Socket_Error {
+	if option == .TCP_Nodelay do return .Invalid_Address
+	return handle_set_option_bool(sock.handle, option, value)
+}
+
+// Configures a `temporal.Duration` timeout or `bool` option on a `Tcp_Stream`, `Tcp_Listener`, or `Udp_Socket`.
+set_option :: proc{
+	tcp_set_option_duration,
+	tcp_set_option_bool,
+	listener_set_option_duration,
+	listener_set_option_bool,
+	udp_set_option_duration,
+	udp_set_option_bool,
+}
+
+// Waits up to `timeout` for `listener` to have a pending connection.
+@(require_results)
+poll_readable_listener :: proc "contextless" (listener: Tcp_Listener, timeout: temporal.Duration) -> (ready: bool, err: Socket_Error) {
+	return poll_readable_handle(listener.handle, timeout)
+}
+
+// Waits up to `timeout` for `stream` to have readable data or EOF.
+@(require_results)
+poll_readable_stream :: proc "contextless" (stream: Tcp_Stream, timeout: temporal.Duration) -> (ready: bool, err: Socket_Error) {
+	return poll_readable_handle(stream.handle, timeout)
+}
+
+// Waits up to `timeout` for `sock` to have a pending UDP datagram.
+@(require_results)
+poll_readable_udp :: proc "contextless" (sock: Udp_Socket, timeout: temporal.Duration) -> (ready: bool, err: Socket_Error) {
+	return poll_readable_handle(sock.handle, timeout)
+}
+
+// Waits up to `timeout` for a socket handle, listener, TCP stream,
+// or UDP socket to become readable.
+poll_readable :: proc{poll_readable_handle, poll_readable_listener, poll_readable_stream, poll_readable_udp}

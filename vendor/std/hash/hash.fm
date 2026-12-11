@@ -1,0 +1,273 @@
+#module hash
+
+// Freestanding deterministic non-cryptographic hash functions and checksums:
+// 64-bit FNV-1a, IEEE CRC32, Castagnoli CRC32C, SipHash-2-4, RFC 1950 Adler-32,
+// XXHash32, XXHash64, and XXH3 64-bit. For cryptographic BLAKE3 hashing, import
+// `std:hash/blake3`. Zero OS dependencies; runs identically in `#run`, Linux,
+// Windows, and Modus.
+//
+// ```formula
+// #module example
+//
+// #import "std:hash"
+//
+// main :: proc() -> int {
+// 	assert(hash.fnv1a_64("") == hash.FNV1A_64_OFFSET)
+// 	assert(hash.crc32("123456789") == 0xCBF43926)
+// 	assert(hash.adler32("Wikipedia") == 0x11E60398)
+// 	return 0
+// }
+// ```
+
+// Standard 64-bit FNV-1a offset basis.
+FNV1A_64_OFFSET :: u64(14695981039346656037)
+
+// Standard 64-bit FNV-1a prime multiplier.
+FNV1A_64_PRIME :: u64(1099511628211)
+
+// Computes the 64-bit FNV-1a hash of data.
+fnv1a_64_bytes :: proc "contextless" (data: []u8, seed: u64 = FNV1A_64_OFFSET) -> u64 {
+	value := seed
+	for item in data {
+		value ~= u64(item)
+		value *= FNV1A_64_PRIME
+	}
+	return value
+}
+
+// Computes the 64-bit FNV-1a hash of text.
+fnv1a_64_string :: proc "contextless" (text: string, seed: u64 = FNV1A_64_OFFSET) -> u64 {
+	return fnv1a_64_bytes(transmute([]u8)text, seed)
+}
+
+// Computes the 64-bit FNV-1a hash of a `[]u8` or `string`.
+fnv1a_64 :: proc{fnv1a_64_bytes, fnv1a_64_string}
+
+// Computes the 64-bit FNV-1a hash of data, continuing from optional seed.
+fnv64a :: proc "contextless" (data: []u8, seed: u64 = FNV1A_64_OFFSET) -> u64 {
+	return fnv1a_64_bytes(data, seed)
+}
+
+@(private)
+crc32_build_table :: proc "contextless" (poly: u32) -> [4][256]u32 {
+	table: [4][256]u32
+	for i in 0 ..< 256 {
+		c := u32(i)
+		for _ in 0 ..< 8 {
+			mask := u32(0) - (c & 1)
+			c = (c >> 1) ~ (poly & mask)
+		}
+		table[0][i] = c
+	}
+	for s in 1 ..< 4 {
+		for i in 0 ..< 256 {
+			prev := table[s - 1][i]
+			table[s][i] = (prev >> 8) ~ table[0][prev & 0xFF]
+		}
+	}
+	return table
+}
+
+@(private)
+CRC32_IEEE_TABLE :: #run crc32_build_table(0xEDB88320)
+
+@(private)
+CRC32_CASTAGNOLI_TABLE :: #run crc32_build_table(0x82F63B78)
+
+// Computes the IEEE 802.3 CRC32 checksum of data.
+crc32_bytes :: proc "contextless" (data: []u8, initial: u32 = 0) -> u32 {
+	state := ~initial
+	length := len(data)
+	i := 0
+	for i + 4 <= length {
+		word := u32(data[i]) |
+			(u32(data[i + 1]) << 8) |
+			(u32(data[i + 2]) << 16) |
+			(u32(data[i + 3]) << 24)
+		state ~= word
+		state = CRC32_IEEE_TABLE[3][state & 0xFF] ~
+			CRC32_IEEE_TABLE[2][(state >> 8) & 0xFF] ~
+			CRC32_IEEE_TABLE[1][(state >> 16) & 0xFF] ~
+			CRC32_IEEE_TABLE[0][state >> 24]
+		i += 4
+	}
+	for i < length {
+		state = (state >> 8) ~ CRC32_IEEE_TABLE[0][(state ~ u32(data[i])) & 0xFF]
+		i += 1
+	}
+	return ~state
+}
+
+// Computes the IEEE 802.3 CRC32 checksum of text.
+crc32_string :: proc "contextless" (text: string, initial: u32 = 0) -> u32 {
+	return crc32_bytes(transmute([]u8)text, initial)
+}
+
+// Computes the IEEE 802.3 CRC32 checksum of a `[]u8` or `string`.
+crc32 :: proc{crc32_bytes, crc32_string}
+
+// Computes the Castagnoli CRC32C (iSCSI / NVMe / ext4) checksum of data.
+crc32c_bytes :: proc "contextless" (data: []u8, initial: u32 = 0) -> u32 {
+	state := ~initial
+	length := len(data)
+	i := 0
+	for i + 4 <= length {
+		word := u32(data[i]) |
+			(u32(data[i + 1]) << 8) |
+			(u32(data[i + 2]) << 16) |
+			(u32(data[i + 3]) << 24)
+		state ~= word
+		state = CRC32_CASTAGNOLI_TABLE[3][state & 0xFF] ~
+			CRC32_CASTAGNOLI_TABLE[2][(state >> 8) & 0xFF] ~
+			CRC32_CASTAGNOLI_TABLE[1][(state >> 16) & 0xFF] ~
+			CRC32_CASTAGNOLI_TABLE[0][state >> 24]
+		i += 4
+	}
+	for i < length {
+		state = (state >> 8) ~ CRC32_CASTAGNOLI_TABLE[0][(state ~ u32(data[i])) & 0xFF]
+		i += 1
+	}
+	return ~state
+}
+
+// Computes the Castagnoli CRC32C checksum of text.
+crc32c_string :: proc "contextless" (text: string, initial: u32 = 0) -> u32 {
+	return crc32c_bytes(transmute([]u8)text, initial)
+}
+
+// Computes the Castagnoli CRC32C checksum of a `[]u8` or `string`.
+crc32c :: proc{crc32c_bytes, crc32c_string}
+
+@(private)
+siphash_rotate_left :: proc "contextless" (value: u64, shift: u64) -> u64 {
+	return (value << shift) | (value >> (64 - shift))
+}
+
+@(private)
+siphash_round :: proc "contextless" (v0: ^u64, v1: ^u64, v2: ^u64, v3: ^u64) {
+	v0^ += v1^
+	v1^ = siphash_rotate_left(v1^, 13)
+	v1^ ~= v0^
+	v0^ = siphash_rotate_left(v0^, 32)
+	v2^ += v3^
+	v3^ = siphash_rotate_left(v3^, 16)
+	v3^ ~= v2^
+	v0^ += v3^
+	v3^ = siphash_rotate_left(v3^, 21)
+	v3^ ~= v0^
+	v2^ += v1^
+	v1^ = siphash_rotate_left(v1^, 17)
+	v1^ ~= v2^
+	v2^ = siphash_rotate_left(v2^, 32)
+}
+
+@(private)
+siphash_read_u64_le :: proc "contextless" (data: []u8, offset: int) -> u64 {
+	return u64(data[offset + 0]) |
+		(u64(data[offset + 1]) << 8) |
+		(u64(data[offset + 2]) << 16) |
+		(u64(data[offset + 3]) << 24) |
+		(u64(data[offset + 4]) << 32) |
+		(u64(data[offset + 5]) << 40) |
+		(u64(data[offset + 6]) << 48) |
+		(u64(data[offset + 7]) << 56)
+}
+
+// Computes the keyed SipHash-2-4 64-bit pseudorandom function over `data`.
+siphash24_bytes :: proc "contextless" (data: []u8, key_low: u64, key_high: u64) -> u64 {
+	v0 := key_low ~ 0x736f6d6570736575
+	v1 := key_high ~ 0x646f72616e646f6d
+	v2 := key_low ~ 0x6c7967656e657261
+	v3 := key_high ~ 0x7465646279746573
+
+	length := len(data)
+	full_blocks := length / 8
+	for block in 0 ..< full_blocks {
+		word := siphash_read_u64_le(data, block * 8)
+		v3 ~= word
+		siphash_round(&v0, &v1, &v2, &v3)
+		siphash_round(&v0, &v1, &v2, &v3)
+		v0 ~= word
+	}
+
+	tail := u64(length & 0xFF) << 56
+	remainder_offset := full_blocks * 8
+	remainder := length - remainder_offset
+	for index in 0 ..< remainder {
+		tail |= u64(data[remainder_offset + index]) << u64(index * 8)
+	}
+
+	v3 ~= tail
+	siphash_round(&v0, &v1, &v2, &v3)
+	siphash_round(&v0, &v1, &v2, &v3)
+	v0 ~= tail
+
+	v2 ~= 0xFF
+	siphash_round(&v0, &v1, &v2, &v3)
+	siphash_round(&v0, &v1, &v2, &v3)
+	siphash_round(&v0, &v1, &v2, &v3)
+	siphash_round(&v0, &v1, &v2, &v3)
+	return v0 ~ v1 ~ v2 ~ v3
+}
+
+// Computes the keyed SipHash-2-4 64-bit pseudorandom function over `text`.
+siphash24_string :: proc "contextless" (text: string, key_low: u64, key_high: u64) -> u64 {
+	return siphash24_bytes(transmute([]u8)text, key_low, key_high)
+}
+
+// Computes keyed SipHash-2-4 over a `[]u8` or `string`.
+siphash24 :: proc{siphash24_bytes, siphash24_string}
+
+// Largest prime smaller than 65536 used as the RFC 1950 Adler-32 modulus.
+ADLER32_MODULO :: u32(65521)
+
+// Computes the RFC 1950 Adler-32 checksum of data, continuing from seed.
+adler32_bytes :: proc "contextless" (data: []u8, seed: u32 = 1) -> u32 {
+	sum_low := (seed & 0xFFFF) % ADLER32_MODULO
+	sum_high := ((seed >> 16) & 0xFFFF) % ADLER32_MODULO
+	offset := 0
+	length := len(data)
+	raw := raw_data(data)
+	for offset < length {
+		// 5552 is the maximum byte run before sum_high can overflow u32.
+		// 5552 = 16 * 347, so full chunks are an exact multiple of 16 bytes.
+		chunk := length - offset
+		if chunk > 5552 do chunk = 5552
+		end := offset + chunk
+		for offset + 16 <= end {
+			sum_low += u32(raw[offset + 0]);  sum_high += sum_low
+			sum_low += u32(raw[offset + 1]);  sum_high += sum_low
+			sum_low += u32(raw[offset + 2]);  sum_high += sum_low
+			sum_low += u32(raw[offset + 3]);  sum_high += sum_low
+			sum_low += u32(raw[offset + 4]);  sum_high += sum_low
+			sum_low += u32(raw[offset + 5]);  sum_high += sum_low
+			sum_low += u32(raw[offset + 6]);  sum_high += sum_low
+			sum_low += u32(raw[offset + 7]);  sum_high += sum_low
+			sum_low += u32(raw[offset + 8]);  sum_high += sum_low
+			sum_low += u32(raw[offset + 9]);  sum_high += sum_low
+			sum_low += u32(raw[offset + 10]); sum_high += sum_low
+			sum_low += u32(raw[offset + 11]); sum_high += sum_low
+			sum_low += u32(raw[offset + 12]); sum_high += sum_low
+			sum_low += u32(raw[offset + 13]); sum_high += sum_low
+			sum_low += u32(raw[offset + 14]); sum_high += sum_low
+			sum_low += u32(raw[offset + 15]); sum_high += sum_low
+			offset += 16
+		}
+		for offset < end {
+			sum_low += u32(raw[offset])
+			sum_high += sum_low
+			offset += 1
+		}
+		sum_low %= ADLER32_MODULO
+		sum_high %= ADLER32_MODULO
+	}
+	return (sum_high << 16) | sum_low
+}
+
+// Computes the RFC 1950 Adler-32 checksum of text, continuing from seed.
+adler32_string :: proc "contextless" (text: string, seed: u32 = 1) -> u32 {
+	return adler32_bytes(transmute([]u8)text, seed)
+}
+
+// Computes the RFC 1950 Adler-32 checksum of a `[]u8` or `string`.
+adler32 :: proc{adler32_bytes, adler32_string}

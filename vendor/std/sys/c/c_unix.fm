@@ -1,0 +1,8 @@
+#+build !windows
+#module c
+
+// Signed C long (64-bit on LP64 Linux and Unix).
+long :: i64
+
+// Unsigned C unsigned long (64-bit on LP64 Linux and Unix).
+ulong :: u64

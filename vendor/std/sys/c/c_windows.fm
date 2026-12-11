@@ -1,0 +1,8 @@
+#+build windows
+#module c
+
+// Signed C long (32-bit on LLP64 Windows).
+long :: i32
+
+// Unsigned C unsigned long (32-bit on LLP64 Windows).
+ulong :: u32

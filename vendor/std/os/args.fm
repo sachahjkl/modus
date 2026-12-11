@@ -1,0 +1,120 @@
+#module os
+
+#import "base:target"
+#import "std:memory"
+#import "std:strings"
+
+// Process command-line arguments slice populated by runtime startup when available.
+args: []string
+
+// Populates `os.args` during hosted startup: parses GetCommandLineW on
+// Windows (covering main, WinMain, and CRT-free entry points) and slices
+// C-CRT (argc, argv) on Linux.
+@(private)
+hosted_initialize_args :: proc "c" (argument_count: i32, argument_values: [^]cstring) {
+	platform_initialize_args(argument_count, argument_values)
+}
+
+// Returns the process command-line arguments allocated using allocator.
+command_line_arguments :: proc(allocator: Allocator = context.allocator, location := #caller_location) -> (arguments: []string, err: Error) {
+	if allocator.procedure == nil do return nil, .Invalid_Argument
+	return platform_command_line_arguments(allocator, location)
+}
+
+// Terminates the current process immediately with exit_code.
+exit :: proc(exit_code: int) {
+	platform_exit(exit_code)
+}
+
+// Returns the operating-system process identifier of the current process, or 0 on freestanding targets.
+pid :: proc() -> int {
+	return platform_pid()
+}
+
+// Returns the operating-system thread identifier of the calling thread, or 0 on freestanding targets.
+current_thread_id :: proc() -> int {
+	return platform_current_thread_id()
+}
+
+// Returns the number of logical processors available to the current process, or 1 when unavailable.
+processor_count :: proc() -> int {
+	return platform_processor_count()
+}
+
+// Writes text to standard output.
+write_standard_output :: proc(text: string) -> bool {
+	return platform_write_standard_output(text)
+}
+
+// Writes text to standard error.
+write_standard_error :: proc(text: string) -> bool {
+	return platform_write_standard_error(text)
+}
+
+// Reports whether stream is attached to an interactive terminal.
+// On Windows, also enables ANSI virtual terminal processing on output/error consoles.
+stream_is_terminal :: proc(stream: Standard_Stream) -> bool {
+	return platform_stream_is_terminal(stream)
+}
+
+// Returns monotonic clock time in nanoseconds, or -1 if unavailable.
+monotonic_nanoseconds :: proc() -> i64 {
+	return platform_monotonic_nanoseconds()
+}
+
+// Returns the absolute path of the running executable allocated using allocator.
+executable_path :: proc(allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: Error) {
+	if allocator.procedure == nil do return "", .Invalid_Argument
+	return platform_executable_path(allocator, location)
+}
+
+@(private = "file")
+executable_base_name :: proc "contextless" (full_path: string) -> string {
+	bytes := transmute([]u8)full_path
+	end := len(bytes)
+	for end > 0 {
+		ch := bytes[end - 1]
+		#if target.OS == .Windows {
+			if ch != '/' && ch != '\\' do break
+		} else {
+			if ch != '/' do break
+		}
+		end -= 1
+	}
+	start := end
+	for start > 0 {
+		ch := bytes[start - 1]
+		#if target.OS == .Windows {
+			if ch == '/' || ch == '\\' do break
+		} else {
+			if ch == '/' do break
+		}
+		start -= 1
+	}
+	name := full_path[start:end]
+	#if target.OS == .Windows {
+		if len(name) > 4 {
+			suffix := transmute([]u8)name[len(name) - 4:]
+			if suffix[0] == '.' &&
+				(suffix[1] == 'e' || suffix[1] == 'E') &&
+				(suffix[2] == 'x' || suffix[2] == 'X') &&
+				(suffix[3] == 'e' || suffix[3] == 'E') {
+				name = name[:len(name) - 4]
+			}
+		}
+	}
+	return name
+}
+
+// Returns the base name of the running executable allocated using allocator.
+// On Windows, removes a trailing ".exe" suffix case-insensitively when characters precede it.
+executable_name :: proc(allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: Error) {
+	if allocator.procedure == nil do return "", .Invalid_Argument
+	full_path, path_err := platform_executable_path(heap_allocator(), location)
+	if path_err != .None do return "", path_err
+	defer memory.free(full_path, heap_allocator(), location)
+	base_name := executable_base_name(full_path)
+	cloned, clone_err := strings.clone(base_name, allocator, location)
+	if clone_err != .None do return "", .Out_Of_Memory
+	return cloned, .None
+}

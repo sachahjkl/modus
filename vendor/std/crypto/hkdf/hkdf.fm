@@ -1,0 +1,133 @@
+#module hkdf
+
+// Freestanding RFC 5869 HKDF-SHA256 key derivation with zero heap allocation,
+// zero OS imports, and `#secure` scrubbing of intermediate key blocks.
+//
+// ```formula
+// #module example
+//
+// #import "std:crypto/hkdf"
+//
+// main :: proc() -> int {
+// 	ikm := [22]u8{0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b}
+// 	prk := hkdf.extract(nil, ikm[:])
+// 	okm: [32]u8
+// 	assert(hkdf.expand(okm[:], prk[:], nil))
+// 	return 0
+// }
+// ```
+
+#import "std:crypto"
+#import "std:crypto/hmac"
+#import "std:crypto/sha256"
+#import "std:crypto/sha512"
+
+// Pseudorandom key size in bytes for HKDF-SHA256.
+DIGEST_SIZE :: sha256.DIGEST_SIZE
+
+// Maximum output length in bytes permitted by RFC 5869 HKDF-Expand with SHA-256 (255 * 32).
+MAX_EXPAND_SIZE :: 255 * DIGEST_SIZE
+
+// 256-bit (32-byte) HKDF-SHA256 pseudorandom key.
+Digest :: sha256.Digest
+
+// Computes the RFC 5869 Section 2.2 HKDF-Extract pseudorandom key using HMAC-SHA256.
+// An empty salt slice is treated as 32 zero bytes per RFC 5869.
+extract :: proc "contextless" (salt: []u8, input_key_material: []u8) -> Digest {
+	zero_salt: Digest
+	effective_salt := salt
+	if len(effective_salt) == 0 {
+		effective_salt = zero_salt[:]
+	}
+	return hmac.mac(effective_salt, input_key_material)
+}
+
+// Computes the RFC 5869 Section 2.3 HKDF-Expand output key material using HMAC-SHA256.
+// Returns false when `len(output)` exceeds `MAX_EXPAND_SIZE` (8160 bytes).
+@(require_results)
+expand :: proc "contextless" (output: []u8, pseudorandom_key: []u8, info: []u8) -> bool {
+	if len(output) == 0 do return true
+	if len(output) > MAX_EXPAND_SIZE do return false
+
+	previous_block: Digest
+	defer crypto.wipe_value(&previous_block)
+
+	written := 0
+	counter: u8 = 1
+	for written < len(output) {
+		hmac_state := hmac.init(pseudorandom_key)
+		if counter > 1 {
+			hmac.update(&hmac_state, previous_block[:])
+		}
+		if len(info) > 0 {
+			hmac.update(&hmac_state, info)
+		}
+		counter_bytes := [1]u8{counter}
+		hmac.update(&hmac_state, counter_bytes[:])
+		previous_block = hmac.final(&hmac_state)
+
+		take := len(output) - written
+		if take > DIGEST_SIZE do take = DIGEST_SIZE
+		for index in 0 ..< take {
+			output[written + index] = previous_block[index]
+		}
+		written += take
+		counter += 1
+	}
+	return true
+}
+
+// Pseudorandom key size in bytes for HKDF-SHA384.
+DIGEST_384_SIZE :: sha512.DIGEST_384_SIZE
+
+// Maximum output length in bytes permitted by RFC 5869 HKDF-Expand with SHA-384 (255 * 48).
+MAX_EXPAND_384_SIZE :: 255 * DIGEST_384_SIZE
+
+// 384-bit (48-byte) HKDF-SHA384 pseudorandom key.
+Digest_384 :: sha512.Digest_384
+
+// Computes the RFC 5869 Section 2.2 HKDF-Extract pseudorandom key using HMAC-SHA384.
+// An empty salt slice is treated as 48 zero bytes per RFC 5869.
+extract_384 :: proc "contextless" (salt: []u8, input_key_material: []u8) -> Digest_384 {
+	zero_salt: Digest_384
+	effective_salt := salt
+	if len(effective_salt) == 0 {
+		effective_salt = zero_salt[:]
+	}
+	return hmac.mac_384(effective_salt, input_key_material)
+}
+
+// Computes the RFC 5869 Section 2.3 HKDF-Expand output key material using HMAC-SHA384.
+// Returns false when `len(output)` exceeds `MAX_EXPAND_384_SIZE` (12240 bytes).
+@(require_results)
+expand_384 :: proc "contextless" (output: []u8, pseudorandom_key: []u8, info: []u8) -> bool {
+	if len(output) == 0 do return true
+	if len(output) > MAX_EXPAND_384_SIZE do return false
+
+	previous_block: Digest_384
+	defer crypto.wipe_value(&previous_block)
+
+	written := 0
+	counter: u8 = 1
+	for written < len(output) {
+		hmac_state := hmac.init_384(pseudorandom_key)
+		if counter > 1 {
+			hmac.update_384(&hmac_state, previous_block[:])
+		}
+		if len(info) > 0 {
+			hmac.update_384(&hmac_state, info)
+		}
+		counter_bytes := [1]u8{counter}
+		hmac.update_384(&hmac_state, counter_bytes[:])
+		previous_block = hmac.final_384(&hmac_state)
+
+		take := len(output) - written
+		if take > DIGEST_384_SIZE do take = DIGEST_384_SIZE
+		for index in 0 ..< take {
+			output[written + index] = previous_block[index]
+		}
+		written += take
+		counter += 1
+	}
+	return true
+}

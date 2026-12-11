@@ -1,0 +1,104 @@
+#module chrome
+
+// Writes a trace as Chrome Trace JSON (`{"traceEvents":[...]}`), which Perfetto and `chrome://tracing` open. A writer
+// is a sink of `std:trace`: each span that ended becomes a complete event (`"ph":"X"`), each event an instant
+// (`"ph":"i"`); the start of a span writes nothing, as its end holds the whole span. The program names its kinds.
+//
+// ```formula
+// #module example
+//
+// #import "std:strings"
+// #import "std:trace"
+// #import "std:trace/chrome"
+//
+// name_of :: proc(data: rawptr, record: ^trace.Record) -> (name: string, category: string) {
+// 	return "parse", "phase"
+// }
+//
+// main :: proc() -> int {
+// 	buffer: [256]u8
+// 	builder := strings.builder_from_bytes(buffer[:])
+// 	writer := chrome.Writer{builder = &builder, ticks_per_microsecond = 1000, process = 1, name = name_of}
+// 	chrome.writer_begin(&writer)
+// 	chrome.writer_record(&writer, &trace.Record{phase = .Complete, thread = 1, start = 2000, duration = 5000})
+// 	chrome.writer_end(&writer)
+// 	assert(strings.to_string(&builder) == "{\"traceEvents\":[{\"name\":\"parse\",\"cat\":\"phase\",\"ph\":\"X\",\"ts\":2,\"dur\":5,\"pid\":1,\"tid\":1}]}")
+// 	return 0
+// }
+// ```
+
+#import "std:encoding/json"
+#import "std:strings"
+#import "std:trace"
+
+// Writes Chrome Trace JSON into a builder.
+Writer :: struct {
+	builder:               ^strings.Builder,
+	origin:                trace.Tick, // the time of the start of the timeline; 0 for the origin of the clock
+	ticks_per_microsecond: i64,        // 1000 for a clock of nanoseconds; 0 for 1
+	process:               u32,
+	name:                  proc(data: rawptr, record: ^trace.Record) -> (name: string, category: string),
+	name_data:             rawptr,
+	count:                 int, // the events written
+}
+
+// Writes the start of the document.
+writer_begin :: proc(writer: ^Writer, location := #caller_location) {
+	_, _ = strings.builder_write_string(writer.builder, "{\"traceEvents\":[", location)
+}
+
+// Writes the end of the document.
+writer_end :: proc(writer: ^Writer, location := #caller_location) {
+	_, _ = strings.builder_write_string(writer.builder, "]}", location)
+}
+
+@(private = "file")
+write_json_string :: proc(builder: ^strings.Builder, text: string, location: Source_Place) {
+	_ = json.quote_into(builder, text, location)
+}
+
+// The microseconds of a tick from the origin of the writer.
+@(private = "file")
+microseconds :: proc(writer: ^Writer, tick: trace.Tick) -> u64 {
+	relative := tick
+	if writer.origin > 0 && tick >= writer.origin do relative = tick - writer.origin
+	rate := writer.ticks_per_microsecond if writer.ticks_per_microsecond > 0 else 1
+	return u64(i64(relative) / rate)
+}
+
+// Writes one record: an end or a complete span as a complete event, an event as an instant; a start writes nothing.
+writer_record :: proc(writer: ^Writer, record: ^trace.Record, location := #caller_location) {
+	if record.phase == .Begin do return
+	name, category := writer.name(writer.name_data, record)
+	builder := writer.builder
+	if writer.count > 0 do _ = strings.builder_write_byte(builder, ',', location)
+	writer.count += 1
+	_, _ = strings.builder_write_string(builder, "{\"name\":", location)
+	write_json_string(builder, name, location)
+	_, _ = strings.builder_write_string(builder, ",\"cat\":", location)
+	write_json_string(builder, category, location)
+	instant := record.phase == .Instant
+	_, _ = strings.builder_write_string(builder, ",\"ph\":\"i\",\"ts\":" if instant else ",\"ph\":\"X\",\"ts\":", location)
+	_, _ = strings.builder_write_u64(builder, microseconds(writer, record.start), location = location)
+	if !instant {
+		rate := writer.ticks_per_microsecond if writer.ticks_per_microsecond > 0 else 1
+		_, _ = strings.builder_write_string(builder, ",\"dur\":", location)
+		_, _ = strings.builder_write_u64(builder, u64(max(i64(record.duration), 0) / rate), location = location)
+	}
+	_, _ = strings.builder_write_string(builder, ",\"pid\":", location)
+	_, _ = strings.builder_write_u64(builder, u64(writer.process), location = location)
+	_, _ = strings.builder_write_string(builder, ",\"tid\":", location)
+	_, _ = strings.builder_write_u64(builder, u64(record.thread), location = location)
+	if instant do _, _ = strings.builder_write_string(builder, ",\"s\":\"t\"", location)
+	_ = strings.builder_write_byte(builder, '}', location)
+}
+
+@(private = "file")
+writer_receive :: proc(data: rawptr, record: ^trace.Record) {
+	writer_record((^Writer)(data), record)
+}
+
+// A sink that writes each record of kinds to writer.
+sink_make :: proc(writer: ^Writer, kinds: u64) -> trace.Sink {
+	return trace.Sink{kinds = kinds, receive = writer_receive, data = writer}
+}

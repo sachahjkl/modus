@@ -1,0 +1,88 @@
+#+build windows
+#module tls
+
+// Windows OS CA trust store loader: dynamically loads `crypt32.dll` via
+// `std:sys/dynlib` and enumerates the system `"ROOT"` certificate store,
+// adding raw DER certificates directly into `Trust_Store`.
+
+#import "std:sys/dynlib"
+
+@(private = "file")
+X509_ASN_ENCODING :: u32(0x00000001)
+
+// Full Win32 `CERT_CONTEXT` layout on x86-64 (40 bytes, wincrypt.h).
+@(private = "file")
+Win_Cert_Context :: struct {
+	cert_encoding_type: u32,
+	cert_encoded:       [^]u8,
+	cert_encoded_len:   u32,
+	cert_info:          rawptr,
+	cert_store:         rawptr,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(Win_Cert_Context) == 40)
+	#assert(offset_of(Win_Cert_Context, cert_encoded) == 8)
+	#assert(offset_of(Win_Cert_Context, cert_encoded_len) == 16)
+	#assert(offset_of(Win_Cert_Context, cert_info) == 24)
+	#assert(offset_of(Win_Cert_Context, cert_store) == 32)
+}
+
+@(private = "file")
+Fn_Cert_Open_System_Store_A :: #type proc "win64" (provider: rawptr, subsystem_protocol: cstring) -> rawptr
+@(private = "file")
+Fn_Cert_Enum_Certificates_In_Store :: #type proc "win64" (cert_store: rawptr, prev_cert_context: ^Win_Cert_Context) -> ^Win_Cert_Context
+@(private = "file")
+Fn_Cert_Close_Store :: #type proc "win64" (cert_store: rawptr, flags: u32) -> i32
+
+// Loads trusted root CA certificates from the Windows `"ROOT"` system certificate store.
+@(require_results)
+trust_store_load_system :: proc(allocator: Allocator = context.allocator, location := #caller_location) -> (store: Trust_Store, err: Tls_Error) {
+	store = trust_store_init(allocator)
+
+	lib, loaded := dynlib.load_library("crypt32.dll", false, allocator, location)
+	if !loaded {
+		trust_store_destroy(&store, location)
+		return {}, .Unsupported_Platform
+	}
+	defer _ = dynlib.unload_library(lib)
+
+	open_ptr, open_ok := dynlib.symbol_address(lib, "CertOpenSystemStoreA")
+	enum_ptr, enum_ok := dynlib.symbol_address(lib, "CertEnumCertificatesInStore")
+	close_ptr, close_ok := dynlib.symbol_address(lib, "CertCloseStore")
+	if !open_ok || !enum_ok || !close_ok {
+		trust_store_destroy(&store, location)
+		return {}, .Unsupported_Platform
+	}
+
+	cert_open := transmute(Fn_Cert_Open_System_Store_A)open_ptr
+	cert_enum := transmute(Fn_Cert_Enum_Certificates_In_Store)enum_ptr
+	cert_close := transmute(Fn_Cert_Close_Store)close_ptr
+
+	sys_store := cert_open(nil, "ROOT")
+	if sys_store == nil {
+		trust_store_destroy(&store, location)
+		return {}, .Unknown_Ca
+	}
+	defer _ = cert_close(sys_store, 0)
+
+	ctx: ^Win_Cert_Context = nil
+	for {
+		ctx = cert_enum(sys_store, ctx)
+		if ctx == nil do break
+		if (ctx.cert_encoding_type & X509_ASN_ENCODING) == 0 do continue
+		if ctx.cert_encoded == nil || ctx.cert_encoded_len == 0 do continue
+		der := ctx.cert_encoded[:int(ctx.cert_encoded_len)]
+		// Skip unsupported legacy roots, but fail closed on out-of-memory.
+		add_error := trust_store_add_der(&store, der, location)
+		if add_error == .Out_Of_Memory {
+			trust_store_destroy(&store, location)
+			return {}, .Out_Of_Memory
+		}
+	}
+
+	if store.count == 0 {
+		trust_store_destroy(&store, location)
+		return {}, .Unknown_Ca
+	}
+	return store, .None
+}

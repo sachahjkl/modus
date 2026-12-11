@@ -1,0 +1,291 @@
+#module strconv
+
+// Freestanding string-to-value parsing and raw-buffer formatting for booleans,
+// integers (bases 2..36), and IEEE 754 floating-point numbers (`f32`/`f64`).
+// Zero OS imports and zero hidden heap allocations; works identically in
+// `#run`, Linux, Windows, UEFI, and Modus modules.
+//
+// ```formula
+// #module example
+//
+// #import "std:text/strconv"
+//
+// main :: proc() -> int {
+// 	number, ok := strconv.parse_int("-42")
+// 	assert(ok && number == -42)
+// 	hex_value, hex_ok := strconv.parse_u64("0xdead_beef")
+// 	assert(hex_ok && hex_value == 0xDEADBEEF)
+// 	ratio, float_ok := strconv.parse_f64("3.25e2")
+// 	assert(float_ok && ratio == 325.0)
+// 	flag, bool_ok := strconv.parse_bool("true")
+// 	assert(bool_ok && flag)
+//
+// 	buffer: [64]u8
+// 	formatted, fmt_ok := strconv.format_i64(buffer[:], -255, 16, true)
+// 	assert(fmt_ok && formatted == "-FF")
+// 	float_text, f_ok := strconv.format_f64(buffer[:], 0.1, .Shortest)
+// 	assert(f_ok && float_text == "0.1")
+// 	return 0
+// }
+// ```
+
+@(private)
+DIGITS_LOWER :: "0123456789abcdefghijklmnopqrstuvwxyz"
+
+@(private)
+DIGITS_UPPER :: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+@(private)
+digit_value :: proc "contextless" (character: u8) -> int {
+	if character >= '0' && character <= '9' do return int(character - '0')
+	if character >= 'a' && character <= 'z' do return 10 + int(character - 'a')
+	if character >= 'A' && character <= 'Z' do return 10 + int(character - 'A')
+	return -1
+}
+
+// ============================================================================
+// Parsing
+// ============================================================================
+
+// Parses a boolean literal from text.
+// Accepts "true", "false", "1", "0", "t", "f", "T", "F", "TRUE", "FALSE",
+// "True", and "False".
+parse_bool :: proc "contextless" (text: string) -> (value: bool, ok: bool) {
+	switch text {
+	case "1", "t", "T", "true", "TRUE", "True":
+		return true, true
+	case "0", "f", "F", "false", "FALSE", "False":
+		return false, true
+	}
+	return false, false
+}
+
+@(private)
+parse_u64_digits :: proc "contextless" (bytes: []u8, base: int) -> (value: u64, ok: bool) {
+	if len(bytes) == 0 do return 0, false
+	if base != 0 && (base < 2 || base > 36) do return 0, false
+
+	index := 0
+	radix := base
+	allow_underscores := base == 0
+	saw_prefix := false
+	if radix == 0 {
+		radix = 10
+		if bytes[0] == '0' && len(bytes) >= 2 {
+			prefix := bytes[1]
+			if prefix == 'x' || prefix == 'X' {
+				radix = 16
+				index = 2
+				saw_prefix = true
+			} else if prefix == 'b' || prefix == 'B' {
+				radix = 2
+				index = 2
+				saw_prefix = true
+			} else if prefix == 'o' || prefix == 'O' {
+				radix = 8
+				index = 2
+				saw_prefix = true
+			}
+		}
+	}
+	if index >= len(bytes) do return 0, false
+
+	max_u64 := ~u64(0)
+	u_radix := u64(radix)
+	accumulator := u64(0)
+	saw_digit := false
+	previous_underscore := false
+
+	for index < len(bytes) {
+		character := bytes[index]
+		if allow_underscores && character == '_' {
+			if previous_underscore || (!saw_digit && !saw_prefix) do return 0, false
+			previous_underscore = true
+			index += 1
+			continue
+		}
+		digit := digit_value(character)
+		if digit < 0 || digit >= radix do return 0, false
+		u_digit := u64(digit)
+		if accumulator > (max_u64 - u_digit) / u_radix do return 0, false
+		accumulator = accumulator * u_radix + u_digit
+		saw_digit = true
+		previous_underscore = false
+		index += 1
+	}
+	if !saw_digit || previous_underscore do return 0, false
+	return accumulator, true
+}
+
+// Parses an unsigned 64-bit integer from text in the given radix (2..36, or 0
+// for `0x`/`0b`/`0o` prefix detection and `_` digit separators).
+// Rejects signs, whitespace, overflow, and non-digit bytes.
+parse_u64 :: proc "contextless" (text: string, base: int = 0) -> (value: u64, ok: bool) {
+	return parse_u64_digits(transmute([]u8)text, base)
+}
+
+// Parses a signed 64-bit integer from text in the given radix (2..36, or 0 for
+// `0x`/`0b`/`0o` prefix detection and `_` digit separators).
+// Accepts optional leading `+` or `-` and handles `min(i64)` without overflow.
+parse_i64 :: proc "contextless" (text: string, base: int = 0) -> (value: i64, ok: bool) {
+	bytes := transmute([]u8)text
+	if len(bytes) == 0 do return 0, false
+	if base != 0 && (base < 2 || base > 36) do return 0, false
+
+	index := 0
+	negative := false
+	if bytes[0] == '-' {
+		negative = true
+		index = 1
+	} else if bytes[0] == '+' {
+		index = 1
+	}
+	if index >= len(bytes) do return 0, false
+
+	magnitude, parsed_ok := parse_u64_digits(bytes[index:], base)
+	if !parsed_ok do return 0, false
+
+	max_positive := u64(9223372036854775807)
+	max_negative := u64(9223372036854775808)
+	if negative {
+		if magnitude > max_negative do return 0, false
+		if magnitude == max_negative do return i64(-9223372036854775807) - 1, true
+		return -i64(magnitude), true
+	}
+	if magnitude > max_positive do return 0, false
+	return i64(magnitude), true
+}
+
+// Parses an unsigned platform-width integer from text in the given radix (2..36, or 0 for prefix detection).
+parse_uint :: proc "contextless" (text: string, base: int = 0) -> (value: uint, ok: bool) {
+	parsed, parsed_ok := parse_u64(text, base)
+	if !parsed_ok do return 0, false
+	narrowed := uint(parsed)
+	if u64(narrowed) != parsed do return 0, false
+	return narrowed, true
+}
+
+// Parses a signed platform-width integer from text in the given radix (2..36, or 0 for prefix detection).
+parse_int :: proc "contextless" (text: string, base: int = 0) -> (value: int, ok: bool) {
+	parsed, parsed_ok := parse_i64(text, base)
+	if !parsed_ok do return 0, false
+	narrowed := int(parsed)
+	if i64(narrowed) != parsed do return 0, false
+	return narrowed, true
+}
+
+// ============================================================================
+// Raw-Buffer Formatting
+// ============================================================================
+
+// Formats an unsigned 64-bit integer into the tail of a 64-byte scratch array
+// in radix base (2..36) and returns the slice of written ASCII digits.
+format_u64_digits :: proc "contextless" (buffer: ^[64]u8, value: u64, base: int = 10, uppercase: bool = false) -> (digits: []u8, ok: bool) {
+	if buffer == nil || base < 2 || base > 36 do return nil, false
+	alphabet := transmute([]u8)string(DIGITS_LOWER)
+	if uppercase do alphabet = transmute([]u8)string(DIGITS_UPPER)
+
+	if value == 0 {
+		buffer[63] = '0'
+		return buffer[63:64], true
+	}
+	u_base := u64(base)
+	position := 64
+	current := value
+	for current > 0 {
+		position -= 1
+		buffer[position] = alphabet[current % u_base]
+		current /= u_base
+	}
+	return buffer[position:64], true
+}
+
+// Formats a boolean ("true" or "false") into caller-provided buffer.
+format_bool :: proc "contextless" (buffer: []u8, value: bool) -> (text: string, ok: bool) {
+	literal := "false"
+	if value do literal = "true"
+	literal_bytes := transmute([]u8)literal
+	if len(buffer) < len(literal_bytes) do return "", false
+	for index in 0 ..< len(literal_bytes) {
+		buffer[index] = literal_bytes[index]
+	}
+	return transmute(string)(buffer[:len(literal_bytes)]), true
+}
+
+// Formats an unsigned 64-bit integer in radix base (2..36) into caller-provided buffer.
+format_u64 :: proc "contextless" (buffer: []u8, value: u64, base: int = 10, uppercase: bool = false) -> (text: string, ok: bool) {
+	scratch: [64]u8
+	digits, digits_ok := format_u64_digits(&scratch, value, base, uppercase)
+	if !digits_ok || len(digits) > len(buffer) do return "", false
+	for index in 0 ..< len(digits) {
+		buffer[index] = digits[index]
+	}
+	return transmute(string)(buffer[:len(digits)]), true
+}
+
+// Formats a signed 64-bit integer in radix base (2..36) into caller-provided buffer.
+// Handles `min(i64)` cleanly without signed overflow.
+format_i64 :: proc "contextless" (buffer: []u8, value: i64, base: int = 10, uppercase: bool = false) -> (text: string, ok: bool) {
+	if base < 2 || base > 36 do return "", false
+	if value < 0 {
+		// Avoid signed overflow on min(i64) (-9223372036854775808).
+		magnitude := u64(-(value + 1)) + 1
+		scratch: [64]u8
+		digits, digits_ok := format_u64_digits(&scratch, magnitude, base, uppercase)
+		if !digits_ok || 1 + len(digits) > len(buffer) do return "", false
+		buffer[0] = '-'
+		for index in 0 ..< len(digits) {
+			buffer[1 + index] = digits[index]
+		}
+		return transmute(string)(buffer[:1 + len(digits)]), true
+	}
+	return format_u64(buffer, u64(value), base, uppercase)
+}
+
+// Formats an unsigned platform-width integer in radix base (2..36) into caller-provided buffer.
+format_uint :: proc "contextless" (buffer: []u8, value: uint, base: int = 10, uppercase: bool = false) -> (text: string, ok: bool) {
+	return format_u64(buffer, u64(value), base, uppercase)
+}
+
+// Formats a signed platform-width integer in radix base (2..36) into caller-provided buffer.
+format_int :: proc "contextless" (buffer: []u8, value: int, base: int = 10, uppercase: bool = false) -> (text: string, ok: bool) {
+	return format_i64(buffer, i64(value), base, uppercase)
+}
+
+// Formats an IEEE 754 64-bit floating-point number into caller-provided buffer
+// using exact 800-digit multiprecision decimal rounding (round-half-to-even).
+format_f64 :: proc "contextless" (
+	buffer:    []u8,
+	value:     f64,
+	mode:      Float_Mode = .Shortest,
+	precision: int = -1,
+	uppercase: bool = false,
+) -> (text: string, ok: bool) {
+	plan := prepare_f64(value, mode, precision, uppercase)
+	return format_float_plan(buffer, &plan)
+}
+
+// Formats an IEEE 754 32-bit floating-point number into caller-provided buffer
+// using exact multiprecision decimal rounding on the binary32 representation.
+format_f32 :: proc "contextless" (
+	buffer:    []u8,
+	value:     f32,
+	mode:      Float_Mode = .Shortest,
+	precision: int = -1,
+	uppercase: bool = false,
+) -> (text: string, ok: bool) {
+	plan := prepare_f32(value, mode, precision, uppercase)
+	return format_float_plan(buffer, &plan)
+}
+
+// Formats a `bool`, integer (`i64`, `int`, `u64`, `uint`), or floating-point
+// (`f32`, `f64`) value into caller-provided `buffer`.
+format :: proc{
+	format_bool,
+	format_i64,
+	format_int,
+	format_u64,
+	format_uint,
+	format_f32,
+	format_f64,
+}

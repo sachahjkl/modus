@@ -1,0 +1,343 @@
+#module vendor
+
+// Project root discovery (`lexicon.lex`) and `lexicon.lex` manifest parsing (`src/md/features/vendor.md`, step 2).
+// The root of a project is the nearest ancestor directory of the root source module containing `lexicon.lex`.
+
+#import "std:encoding/lex"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+
+// Origin of an input in `lexicon.lex`.
+Source_Kind :: enum u8 {
+	Github  = 0, // `github("owner/repo", ...)`
+	Git     = 1, // `git("https://...", ...)`
+	Archive = 2, // `archive("https://...", ...)`
+}
+
+// Reference selector on a `github(...)` or `git(...)` input.
+Ref_Kind :: enum u8 {
+	None       = 0,
+	Branch     = 1,
+	Tag        = 2,
+	Commit     = 3,
+	Newest_Tag = 4,
+}
+
+// One declared input in `lexicon.lex`.
+Lexicon_Input :: struct {
+	name:        string,
+	source_kind: Source_Kind,
+	location:    string, // `"owner/repo"` for `.Github`, `"https://..."` for `.Git`/`.Archive`
+	subpath:     string, // optional `path = "..."`
+	ref_kind:    Ref_Kind,
+	ref_value:   string, // branch name, tag name, or 40-hex commit (empty for `.None`/`.Newest_Tag`)
+}
+
+// Parsed `lexicon.lex` manifest.
+Lexicon_File :: struct {
+	source_path: string,
+	inputs:      []Lexicon_Input,
+	input_count: u32,
+}
+
+@(private = "file")
+join_two :: proc(left: string, right: string, allocator: Allocator) -> (joined: string, ok: bool) {
+	if len(left) == 0 || left == "." do return right, true
+	builder := strings.builder_make(len(left) + 1 + len(right), allocator)
+	write_ok := write_builder_string(&builder, left)
+	if write_ok && left[len(left) - 1] != '/' && left[len(left) - 1] != '\\' {
+		write_ok = write_builder_byte(&builder, '/')
+	}
+	if write_ok {
+		write_ok = write_builder_string(&builder, right)
+	}
+	if !write_ok {
+		strings.destroy(&builder)
+		return "", false
+	}
+	return strings.to_string(&builder), true
+}
+
+@(private = "file")
+parent_directory :: proc "contextless" (dir: string) -> string {
+	if len(dir) == 0 do return ""
+	end := len(dir)
+	for end > 1 && (dir[end - 1] == '/' || dir[end - 1] == '\\') do end -= 1
+	trimmed := dir[:end]
+	last_slash := -1
+	for i := len(trimmed) - 1; i >= 0; i -= 1 {
+		if trimmed[i] == '/' || trimmed[i] == '\\' {
+			last_slash = i
+			break
+		}
+	}
+	if last_slash < 0 do return ""
+	if last_slash == 0 do return trimmed[:1]
+	// Preserve Windows drive root `C:\` / `C:/`.
+	if last_slash == 2 && trimmed[1] == ':' do return trimmed[:3]
+	return trimmed[:last_slash]
+}
+
+@(private = "file")
+path_is_absolute_local :: proc "contextless" (p: string) -> bool {
+	if len(p) == 0 do return false
+	if p[0] == '/' || p[0] == '\\' do return true
+	if len(p) >= 3 && p[1] == ':' && (p[2] == '/' || p[2] == '\\') do return true
+	return false
+}
+
+// Walks upward from `start_path` (a `.fm` file or folder) to locate the nearest ancestor directory containing
+// `lexicon.lex`. Returns `("", false)` when no project root exists.
+project_find_root :: proc(start_path: string, allocator: Allocator = context.allocator) -> (project_root: string, found: bool) {
+	if len(start_path) == 0 do return "", false
+	dir := start_path
+	if !os.is_dir(dir) {
+		dir = parent_directory(dir)
+		if len(dir) == 0 do dir = "."
+	}
+	if !path_is_absolute_local(dir) {
+		cwd, cwd_err := os.working_directory(allocator)
+		if cwd_err == .None && len(cwd) > 0 {
+			if dir == "." {
+				dir = cwd
+			} else {
+				joined_dir, join_ok := join_two(cwd, dir, allocator)
+				if !join_ok do return "", false
+				dir = joined_dir
+			}
+		}
+	}
+	dir = path.normalize(dir, allocator)
+	for _ in 0 ..< 128 {
+		candidate, join_ok := join_two(dir, "lexicon.lex", allocator)
+		if !join_ok do return "", false
+		if os.exists(candidate) && !os.is_dir(candidate) {
+			return dir, true
+		}
+		parent := parent_directory(dir)
+		if len(parent) == 0 || parent == dir do break
+		dir = parent
+	}
+	return "", false
+}
+
+// Returns `<project_root>/pins.lex` when `start_path` belongs to a project (`lexicon.lex`) that has a `pins.lex` file.
+project_pins_path :: proc(start_path: string, allocator: Allocator = context.allocator) -> (pins_path: string, found: bool) {
+	root, ok := project_find_root(start_path, allocator)
+	if !ok do return "", false
+	candidate, join_ok := join_two(root, "pins.lex", allocator)
+	if !join_ok do return "", false
+	if os.exists(candidate) && !os.is_dir(candidate) do return candidate, true
+	return "", false
+}
+
+@(private = "file")
+format_lexicon_error :: proc(allocator: Allocator, source_path: string, place: lex.Place, input_name: string, message: string) -> string {
+	builder := strings.builder_make(0, allocator)
+	if len(source_path) > 0 {
+		_, _ = strings.builder_write_string(&builder, source_path)
+	} else {
+		_, _ = strings.builder_write_string(&builder, "lexicon.lex")
+	}
+	_ = strings.builder_write_byte(&builder, ':')
+	_, _ = strings.builder_write_i64(&builder, i64(place.line))
+	_ = strings.builder_write_byte(&builder, ':')
+	_, _ = strings.builder_write_i64(&builder, i64(place.column))
+	_, _ = strings.builder_write_string(&builder, ": ")
+	if len(input_name) > 0 {
+		_, _ = strings.builder_write_string(&builder, "input `")
+		_, _ = strings.builder_write_string(&builder, input_name)
+		_, _ = strings.builder_write_string(&builder, "`: ")
+	}
+	_, _ = strings.builder_write_string(&builder, message)
+	return strings.to_string(&builder)
+}
+
+// Parses `lexicon.lex` text through `std:encoding/lex` into a validated, UTF-8-sorted `Lexicon_File`.
+lexicon_parse :: proc(source_path: string, source_text: string, allocator: Allocator = context.allocator) -> (manifest: Lexicon_File, error_message: string, ok: bool) {
+	manifest.source_path = source_path
+	doc, parse_err, parse_ok := lex.parse(source_text, source_path, allocator)
+	if !parse_ok do return manifest, lex.format_error(parse_err, allocator), false
+	root := doc.values[doc.root]
+	record_id := lex.NO_VALUE
+	if root.kind == .Call && root.text == "lexicon" {
+		args := lex.call_arguments(&doc, doc.root)
+		if len(args) != 1 || args[0].has_name || doc.values[args[0].value].kind != .Record {
+			return manifest, format_lexicon_error(allocator, source_path, root.place, "", "`lexicon` takes one record `{ ... }`"), false
+		}
+		record_id = args[0].value
+	} else if root.kind == .Record {
+		record_id = doc.root
+	} else {
+		return manifest, format_lexicon_error(allocator, source_path, root.place, "", "expected `lexicon { ... }` at root of lexicon.lex"), false
+	}
+
+	inputs_field, has_inputs := lex.record_find(&doc, record_id, "inputs")
+	if !has_inputs do return manifest, "", true
+	inputs_val := doc.values[inputs_field.value]
+	if inputs_val.kind != .Record {
+		return manifest, format_lexicon_error(allocator, source_path, inputs_val.place, "", "`inputs` must be a record `{ ... }`"), false
+	}
+	entries := lex.record_fields(&doc, inputs_field.value)
+	if len(entries) > 0 {
+		raw, alloc_err := memory.allocate_bytes(len(entries) * size_of(Lexicon_Input), align_of(Lexicon_Input), allocator)
+		if alloc_err != .None do return manifest, "out of memory while reading lexicon.lex", false
+		manifest.inputs = ([^]Lexicon_Input)(raw_data(raw))[:len(entries)]
+	}
+	for entry in entries {
+		if !pin_name_valid(entry.name) {
+			return manifest, format_lexicon_error(allocator, source_path, entry.place, entry.name, "invalid input name (expected [a-z][a-z0-9_]* and not a Lex keyword)"), false
+		}
+		if entry.name == "base" || entry.name == "formula" {
+			return manifest, format_lexicon_error(allocator, source_path, entry.place, entry.name, "reserved collection name cannot be an input"), false
+		}
+		call_val := doc.values[entry.value]
+		if call_val.kind != .Call {
+			return manifest, format_lexicon_error(allocator, source_path, call_val.place, entry.name, "expected `github(...)`, `git(...)`, or `archive(...)`"), false
+		}
+		input := Lexicon_Input{name = entry.name}
+		switch call_val.text {
+		case "github":  input.source_kind = .Github
+		case "git":     input.source_kind = .Git
+		case "archive": input.source_kind = .Archive
+		case:
+			return manifest, format_lexicon_error(allocator, source_path, call_val.place, entry.name, "unknown input source (expected `github`, `git`, or `archive`)"), false
+		}
+		args := lex.call_arguments(&doc, entry.value)
+		if len(args) == 0 || args[0].has_name || doc.values[args[0].value].kind != .String {
+			return manifest, format_lexicon_error(allocator, source_path, call_val.place, entry.name, "first argument must be a source string"), false
+		}
+		input.location = doc.values[args[0].value].text
+		if len(input.location) == 0 {
+			return manifest, format_lexicon_error(allocator, source_path, args[0].place, entry.name, "source location must not be empty"), false
+		}
+		for arg in args[1:] {
+			if !arg.has_name {
+				return manifest, format_lexicon_error(allocator, source_path, arg.place, entry.name, "expected named option (`path`, `branch`, `tag`, `commit`, or `newest_tag`)"), false
+			}
+			aval := doc.values[arg.value]
+			switch arg.name {
+			case "path":
+				if aval.kind != .String || !pin_path_valid(aval.text) {
+					return manifest, format_lexicon_error(allocator, source_path, arg.place, entry.name, "`path` must be a clean relative folder path"), false
+				}
+				input.subpath = aval.text
+			case "branch", "tag", "commit":
+				if input.source_kind == .Archive {
+					return manifest, format_lexicon_error(allocator, source_path, arg.place, entry.name, "`archive` inputs do not take a git reference"), false
+				}
+				if input.ref_kind != .None {
+					return manifest, format_lexicon_error(allocator, source_path, arg.place, entry.name, "at most one of `branch`, `tag`, `commit`, or `newest_tag` may be set"), false
+				}
+				if aval.kind != .String || len(aval.text) == 0 {
+					return manifest, format_lexicon_error(allocator, source_path, arg.place, entry.name, "reference value must be a non-empty string"), false
+				}
+				if arg.name == "branch" do input.ref_kind = .Branch
+				else if arg.name == "tag" do input.ref_kind = .Tag
+				else do input.ref_kind = .Commit
+				input.ref_value = aval.text
+			case "newest_tag":
+				if input.source_kind == .Archive {
+					return manifest, format_lexicon_error(allocator, source_path, arg.place, entry.name, "`archive` inputs do not take `newest_tag`"), false
+				}
+				if input.ref_kind != .None {
+					return manifest, format_lexicon_error(allocator, source_path, arg.place, entry.name, "at most one of `branch`, `tag`, `commit`, or `newest_tag` may be set"), false
+				}
+				if aval.kind != .Boolean || !aval.bool_value {
+					return manifest, format_lexicon_error(allocator, source_path, arg.place, entry.name, "`newest_tag` must be `true`"), false
+				}
+				input.ref_kind = .Newest_Tag
+			case:
+				return manifest, format_lexicon_error(allocator, source_path, arg.place, entry.name, "unknown input option"), false
+			}
+		}
+		manifest.inputs[manifest.input_count] = input
+		manifest.input_count += 1
+	}
+	for index := 1; index < int(manifest.input_count); index += 1 {
+		key := manifest.inputs[index]
+		place := index
+		for place > 0 && memory.bytes_compare(transmute([]u8)manifest.inputs[place - 1].name, transmute([]u8)key.name) > 0 {
+			manifest.inputs[place] = manifest.inputs[place - 1]
+			place -= 1
+		}
+		manifest.inputs[place] = key
+	}
+	return manifest, "", true
+}
+
+// Loads and parses `lexicon_path` from disk.
+lexicon_load_file :: proc(lexicon_path: string, allocator: Allocator = context.allocator) -> (manifest: Lexicon_File, error_message: string, ok: bool) {
+	raw, read_err := os.read_entire_file(lexicon_path, allocator)
+	if read_err != .None {
+		builder := strings.builder_make(0, allocator)
+		_, _ = strings.builder_write_string(&builder, "cannot read lexicon file `")
+		_, _ = strings.builder_write_string(&builder, lexicon_path)
+		_ = strings.builder_write_byte(&builder, '`')
+		return manifest, strings.to_string(&builder), false
+	}
+	return lexicon_parse(lexicon_path, transmute(string)raw, allocator)
+}
+
+// Formats a `Lexicon_File` in canonical Modus Lex form.
+lexicon_format_canonical :: proc(manifest: ^Lexicon_File, allocator: Allocator = context.allocator) -> (text: string, ok: bool) {
+	if manifest.input_count == 0 do return "lexicon {\n  inputs = {},\n}\n", true
+	builder := strings.builder_make(0, allocator)
+	if !write_builder_string(&builder, "lexicon {\n  inputs = {\n") {
+		strings.destroy(&builder)
+		return "", false
+	}
+	for i in 0 ..< int(manifest.input_count) {
+		inp := &manifest.inputs[i]
+		source_call := ""
+		switch inp.source_kind {
+		case .Github:  source_call = "github("
+		case .Git:     source_call = "git("
+		case .Archive: source_call = "archive("
+		}
+		write_ok :=
+			write_builder_string(&builder, "    ") &&
+			write_builder_string(&builder, inp.name) &&
+			write_builder_string(&builder, " = ") &&
+			write_builder_string(&builder, source_call) &&
+			write_escaped_lex_string(&builder, inp.location)
+		if write_ok && len(inp.subpath) > 0 {
+			write_ok =
+				write_builder_string(&builder, ", path = ") &&
+				write_escaped_lex_string(&builder, inp.subpath)
+		}
+		if write_ok {
+			switch inp.ref_kind {
+			case .None:
+			case .Branch:
+				write_ok =
+					write_builder_string(&builder, ", branch = ") &&
+					write_escaped_lex_string(&builder, inp.ref_value)
+			case .Tag:
+				write_ok =
+					write_builder_string(&builder, ", tag = ") &&
+					write_escaped_lex_string(&builder, inp.ref_value)
+			case .Commit:
+				write_ok =
+					write_builder_string(&builder, ", commit = ") &&
+					write_escaped_lex_string(&builder, inp.ref_value)
+			case .Newest_Tag:
+				write_ok = write_builder_string(&builder, ", newest_tag = true")
+			}
+		}
+		if write_ok {
+			write_ok = write_builder_string(&builder, "),\n")
+		}
+		if !write_ok {
+			strings.destroy(&builder)
+			return "", false
+		}
+	}
+	if !write_builder_string(&builder, "  },\n}\n") {
+		strings.destroy(&builder)
+		return "", false
+	}
+	return strings.to_string(&builder), true
+}

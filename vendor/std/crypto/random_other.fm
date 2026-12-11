@@ -1,0 +1,109 @@
+#+build !linux !windows
+#module crypto
+
+#import "base:intrinsics"
+#import "base:target"
+#import "std:sys/modus"
+
+// Modus CSPRNG seeded once from the 32-byte process seed in `Context.values[9..12]`
+// (zeroed immediately on read) using ChaCha20 block mixing; traps if Modus is unseeded
+// or on bare freestanding targets without a cryptographic entropy source.
+
+@(private = "file")
+modus_rng_state: Atomic(u32) // 0 = uninitialized, 1 = initializing, 2 = seeded, 3 = unseeded
+
+@(private = "file")
+modus_rng_key: [8]u32
+
+@(private = "file")
+modus_rng_counter: Atomic(u64)
+
+@(private = "file")
+chacha_rotl32 :: #force_inline proc "contextless" (v: u32, n: u32) -> u32 {
+	return (v << n) | (v >> (32 - n))
+}
+
+@(private = "file")
+chacha_quarter_round :: #force_inline proc "contextless" (s: ^[16]u32, a, b, c, d: int) {
+	s[a] += s[b]; s[d] = chacha_rotl32(s[d] ~ s[a], 16)
+	s[c] += s[d]; s[b] = chacha_rotl32(s[b] ~ s[c], 12)
+	s[a] += s[b]; s[d] = chacha_rotl32(s[d] ~ s[a], 8)
+	s[c] += s[d]; s[b] = chacha_rotl32(s[b] ~ s[c], 7)
+}
+
+@(private = "file")
+chacha20_block :: proc "contextless" (key: ^[8]u32, counter: u64, nonce: u64) -> [64]u8 {
+	init := [16]u32{
+		0x61707865, 0x3320646e, 0x79622d32, 0x6b206574,
+		key[0], key[1], key[2], key[3],
+		key[4], key[5], key[6], key[7],
+		u32(counter), u32(counter >> 32), u32(nonce), u32(nonce >> 32),
+	}
+	x := init
+	for _ in 0 ..< 10 {
+		chacha_quarter_round(&x, 0, 4, 8, 12)
+		chacha_quarter_round(&x, 1, 5, 9, 13)
+		chacha_quarter_round(&x, 2, 6, 10, 14)
+		chacha_quarter_round(&x, 3, 7, 11, 15)
+		chacha_quarter_round(&x, 0, 5, 10, 15)
+		chacha_quarter_round(&x, 1, 6, 11, 12)
+		chacha_quarter_round(&x, 2, 7, 8, 13)
+		chacha_quarter_round(&x, 3, 4, 9, 14)
+	}
+	for i in 0 ..< 16 {
+		x[i] += init[i]
+	}
+	out := transmute([64]u8)x
+	#secure x = {}
+	#secure init = {}
+	return out
+}
+
+@(private = "file")
+modus_rng_ensure_seeded :: proc "contextless" () -> bool {
+	state := modus_rng_state.load(.Acquire)
+	if state == 2 do return true
+	if state == 3 do return false
+	for {
+		old, swapped := modus_rng_state.compare_exchange(0, 1, .Acquire, .Relaxed)
+		if swapped {
+			seed, ok := modus.take_process_seed()
+			if ok {
+				modus_rng_key = transmute([8]u32)seed
+				#secure seed = {}
+				modus_rng_state.store(2, .Release)
+				return true
+			}
+			modus_rng_state.store(3, .Release)
+			return false
+		}
+		if old == 2 do return true
+		if old == 3 do return false
+		intrinsics.cpu_relax()
+	}
+}
+
+// Fills `dst` with cryptographically strong random bytes on Modus (seeded from
+// `Context.values[9..12]`), or traps when no cryptographic entropy source is available.
+rand_bytes :: proc "contextless" (dst: []u8) {
+	if len(dst) == 0 do return
+	#if target.OS == .Modus {
+		if modus_rng_ensure_seeded() {
+			nonce := u64(intrinsics.read_cycle_counter())
+			offset := 0
+			for offset < len(dst) {
+				ctr := modus_rng_counter.add(1, .Relaxed) + 1
+				block := chacha20_block(&modus_rng_key, ctr, nonce)
+				remaining := len(dst) - offset
+				take := remaining if remaining < 64 else 64
+				for i in 0 ..< take {
+					dst[offset + i] = block[i]
+				}
+				#secure block = {}
+				offset += take
+			}
+			return
+		}
+	}
+	intrinsics.trap()
+}

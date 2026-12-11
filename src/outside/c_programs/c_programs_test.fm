@@ -19,7 +19,7 @@
 #import "modus:contract/errors"
 #import "modus:contract/format_header"
 module :: #import "modus:contract/module"
-#import "modus:contract/module_file_writer"
+module_file_writer :: #import "std:binary/modus"
 op :: #import "modus:contract/operation"
 #import "modus:contract/release"
 #import "modus:contract/value_kinds"
@@ -1231,7 +1231,7 @@ elf_shared_to_v9_module :: proc(arena: ^memory.Arena, elf: []u8, export_names: [
 		seg_mem_size := end - start
 		buf, alloc_ok := memory.arena_allocate_bytes(arena, int(seg_mem_size), 8)
 		if !alloc_ok do return nil, "arena exhausted allocating segment"
-		flags: module.Segment_Flags = {}
+		flags: module_file_writer.Segment_Flags = {}
 		if (p_flags & ELF_PF_R) != 0 do flags |= {.Read}
 		if (p_flags & ELF_PF_W) != 0 do flags |= {.Write}
 		if (p_flags & ELF_PF_X) != 0 do flags |= {.Execute}

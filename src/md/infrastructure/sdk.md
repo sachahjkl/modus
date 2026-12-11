@@ -132,7 +132,7 @@ The flake gives the SDK and the compiler as one output, for a developer who uses
 
 ### What a module is to another language
 
-A module is a module file: the code, and the descriptions of its exports as records of the module format, written by `module_file_writer`. A program reaches the system through two things only:
+A module is a module file: the code, and the descriptions of its exports as records of the module format, written by `std:binary/modus`. A program reaches the system through two things only:
 
 - the contracts: the records, the rings and the kernel operations;
 - the exports of the library modules, described as records in their module files.

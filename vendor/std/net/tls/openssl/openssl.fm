@@ -1,0 +1,101 @@
+#module openssl
+
+// Opt-in dynamic OpenSSL TLS 1.2 / TLS 1.3 client backend for `std:net/tls`
+// and `std:net/http`. Dynamically loads system `libssl.so.3` / `libssl.so.1.1`
+// on Linux and `libssl-3-x64.dll` / `libssl-1_1-x64.dll` on Windows via
+// `std:sys/dynlib` with zero static C link dependencies.
+//
+// For high-throughput or multi-request workloads, create one reusable `Context`
+// with `context_init` and pass `backend_with_context(&ctx)` to `http.Client_Options.tls_backend`
+// so `libssl` and the OS CA trust store are loaded once and shared across connections.
+//
+// ```formula
+// #module example
+//
+// #import "std:net/tls/openssl"
+//
+// main :: proc() -> int {
+// 	b := openssl.backend()
+// 	assert(b.connect != nil && b.read != nil && b.write != nil && b.close != nil)
+// 	return 0
+// }
+// ```
+
+#import "std:net/socket"
+#import "std:net/tls"
+
+// Returns a one-shot `tls.External_Backend` backed by system OpenSSL for use in
+// `http.Client_Options.tls_backend`. For repeated requests, prefer `context_init`
+// with `backend_with_context`.
+backend :: proc "contextless" () -> tls.External_Backend {
+	return tls.External_Backend{
+		connect = openssl_connect_dispatch,
+		read    = openssl_read,
+		write   = openssl_write,
+		close   = openssl_close,
+	}
+}
+
+// Returns a `tls.External_Backend` sharing the pre-loaded `libssl` handles and
+// SSL_CTX of `ctx` across connections (zero per-connection `dlopen` or CA re-parsing).
+// `ctx` must outlive every connection created through this backend.
+backend_with_context :: proc "contextless" (ctx: ^Context) -> tls.External_Backend {
+	return tls.External_Backend{
+		user_data = rawptr(ctx),
+		connect   = openssl_connect_dispatch,
+		read      = openssl_read,
+		write     = openssl_write,
+		close     = openssl_close,
+	}
+}
+
+// Initializes a reusable OpenSSL `Context` loading `libssl`, resolving symbols,
+// and populating the SSL_CTX with OS CA roots (or `trust_store`) once.
+// Release with `context_destroy`.
+@(require_results)
+context_init :: proc(
+	verify_peer: bool = true,
+	trust_store: ^tls.Trust_Store = nil,
+	alpn:        string = "http/1.1",
+) -> (ctx: Context, err: tls.Tls_Error) {
+	return openssl_context_init(verify_peer, trust_store, alpn)
+}
+
+// Releases the SSL_CTX and shared library handle owned by `ctx`.
+context_destroy :: proc(ctx: ^Context) {
+	openssl_context_destroy(ctx)
+}
+
+// Performs a client TLS handshake over `tcp` reusing a pre-initialized `Context`.
+@(require_results)
+connect_with_context :: proc(
+	ctx:             ^Context,
+	stream:          ^tls.Tls_Stream,
+	tcp:             socket.Tcp_Stream,
+	server_name:     string,
+	verify_hostname: bool = true,
+) -> tls.Tls_Error {
+	return openssl_connect_with_context(ctx, stream, tcp, server_name, verify_hostname)
+}
+
+// Performs a one-shot client TLS handshake over `tcp` using system OpenSSL and wires
+// `stream` so `tls.tls_read`, `tls.tls_write`, and `tls.tls_close` operate
+// transparently on the OpenSSL session.
+@(require_results)
+connect :: proc(
+	stream:          ^tls.Tls_Stream,
+	tcp:             socket.Tcp_Stream,
+	server_name:     string,
+	alpn:            string = "",
+	verify_peer:     bool = true,
+	verify_hostname: bool = true,
+	trust_store:     ^tls.Trust_Store = nil,
+) -> tls.Tls_Error {
+	return openssl_connect_dispatch(nil, stream, tcp, server_name, alpn, verify_peer, verify_hostname, trust_store)
+}
+
+// Reports whether a compatible system OpenSSL shared library can be loaded at runtime.
+@(require_results)
+available :: proc() -> bool {
+	return openssl_available()
+}

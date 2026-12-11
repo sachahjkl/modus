@@ -327,6 +327,11 @@ an_input_is_a_source_or_a_declaration :: proc(t: ^testing.T) {
 	expect_refusal(t, evaluate(evaluation_make(nil), "github(branch = \"main\")", ""), .Type_Error, "github")
 	result := evaluate(evaluation_make(nil), "github(\"o/r\", reference = \"main\")", "")
 	testing.expect(t, !result.ok)
+
+	// github() accepts optional `path` alongside a reference (for vendored subfolders like `std`).
+	path_eval := evaluation_make(nil)
+	path_res := evaluate(path_eval, "github(\"sachahjkl/formula\", path = \"library\", commit = \"0123456789abcdef0123456789abcdef01234567\")", "path")
+	testing.expect(t, path_res.ok && text_of(path_eval, path_res) == "library", "github path field must equal library")
 }
 
 // here() is the tree of the declaration whose text holds the call: in a

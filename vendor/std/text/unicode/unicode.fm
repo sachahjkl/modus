@@ -1,0 +1,408 @@
+#module unicode
+
+// Freestanding Unicode code-point classification and simple case mapping.
+// UTF-16 is std:text/utf16. Zero OS imports and zero hidden allocations; works
+// in `#run`, Linux, Windows, UEFI, and Modus modules.
+//
+// ```formula
+// #module example
+//
+// #import "std:text/unicode"
+//
+// main :: proc() -> int {
+// 	assert(unicode.is_letter('A') && unicode.is_letter(0x00E9))
+// 	assert(unicode.is_digit('7') && unicode.is_space(0x3000))
+// 	assert(unicode.to_lower('Z') == 'z' && unicode.to_upper(0x00E9) == 0x00C9)
+// 	return 0
+// }
+// ```
+
+#import "std:text/utf8"
+
+// Reports whether code_point (`u32`) is a Unicode uppercase letter.
+is_upper_u32 :: proc "contextless" (code_point: u32) -> bool {
+	if code_point >= 'A' && code_point <= 'Z' do return true
+	if code_point >= 0x00C0 && code_point <= 0x00D6 do return true
+	if code_point >= 0x00D8 && code_point <= 0x00DE do return true
+	// Latin Extended-A uppercase letters occupy even code points across the paired ranges.
+	if code_point >= 0x0100 && code_point <= 0x0136 do return (code_point & 1) == 0
+	if code_point >= 0x0139 && code_point <= 0x0147 do return (code_point & 1) == 1
+	if code_point >= 0x014A && code_point <= 0x0178 do return (code_point & 1) == 0
+	if code_point >= 0x0179 && code_point <= 0x017D do return (code_point & 1) == 1
+	// Greek uppercase.
+	if code_point >= 0x0391 && code_point <= 0x03A1 do return true
+	if code_point >= 0x03A3 && code_point <= 0x03AB do return true
+	// Cyrillic uppercase.
+	if code_point >= 0x0400 && code_point <= 0x042F do return true
+	return false
+}
+
+// Reports whether code_point (`rune`) is a Unicode uppercase letter.
+is_upper_rune :: proc "contextless" (code_point: rune) -> bool {
+	if code_point < 0 do return false
+	return is_upper_u32(u32(code_point))
+}
+
+// Reports whether code_point (`int`) is a Unicode uppercase letter.
+is_upper_int :: proc "contextless" (code_point: int) -> bool {
+	if code_point < 0 || code_point > 0x10FFFF do return false
+	return is_upper_u32(u32(code_point))
+}
+
+// Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode uppercase letter.
+is_upper :: proc{is_upper_u32, is_upper_rune, is_upper_int}
+
+// Reports whether code_point (`u32`) is a Unicode lowercase letter.
+is_lower_u32 :: proc "contextless" (code_point: u32) -> bool {
+	if code_point >= 'a' && code_point <= 'z' do return true
+	if code_point >= 0x00DF && code_point <= 0x00F6 do return true
+	if code_point >= 0x00F8 && code_point <= 0x00FF do return true
+	// Latin Extended-A lowercase letters occupy odd code points across the paired ranges.
+	if code_point >= 0x0101 && code_point <= 0x0137 do return (code_point & 1) == 1
+	if code_point == 0x0138 do return true
+	if code_point >= 0x013A && code_point <= 0x0148 do return (code_point & 1) == 0
+	if code_point == 0x0149 do return true
+	if code_point >= 0x014B && code_point <= 0x0177 do return (code_point & 1) == 1
+	if code_point >= 0x017A && code_point <= 0x017E do return (code_point & 1) == 0
+	if code_point == 0x017F do return true
+	// Greek lowercase.
+	if code_point >= 0x03B1 && code_point <= 0x03CB do return true
+	// Cyrillic lowercase.
+	if code_point >= 0x0430 && code_point <= 0x045F do return true
+	return false
+}
+
+// Reports whether code_point (`rune`) is a Unicode lowercase letter.
+is_lower_rune :: proc "contextless" (code_point: rune) -> bool {
+	if code_point < 0 do return false
+	return is_lower_u32(u32(code_point))
+}
+
+// Reports whether code_point (`int`) is a Unicode lowercase letter.
+is_lower_int :: proc "contextless" (code_point: int) -> bool {
+	if code_point < 0 || code_point > 0x10FFFF do return false
+	return is_lower_u32(u32(code_point))
+}
+
+// Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode lowercase letter.
+is_lower :: proc{is_lower_u32, is_lower_rune, is_lower_int}
+
+// Reports whether code_point (`u32`) is a Unicode letter.
+is_letter_u32 :: proc "contextless" (code_point: u32) -> bool {
+	if is_upper_u32(code_point) || is_lower_u32(code_point) do return true
+	if code_point == 0x00AA || code_point == 0x00B5 || code_point == 0x00BA do return true
+	if code_point >= 0x0180 && code_point <= 0x024F do return true // Latin Extended-B
+	if code_point >= 0x0250 && code_point <= 0x02AF do return true // IPA Extensions
+	if code_point >= 0x0386 && code_point <= 0x03CE && code_point != 0x0387 && code_point != 0x038B && code_point != 0x038D && code_point != 0x03A2 do return true
+	if code_point >= 0x0460 && code_point <= 0x052F do return true // Cyrillic Extended
+	if code_point >= 0x0531 && code_point <= 0x0556 do return true // Armenian uppercase
+	if code_point >= 0x0561 && code_point <= 0x0587 do return true // Armenian lowercase
+	if code_point >= 0x05D0 && code_point <= 0x05EA do return true // Hebrew
+	if code_point >= 0x0620 && code_point <= 0x064A do return true // Arabic
+	if code_point >= 0x0904 && code_point <= 0x0939 do return true // Devanagari
+	if code_point >= 0x1E00 && code_point <= 0x1EFF do return true // Latin Extended Additional
+	if code_point >= 0x3041 && code_point <= 0x3096 do return true // Hiragana
+	if code_point >= 0x30A1 && code_point <= 0x30FA do return true // Katakana
+	if code_point >= 0x3400 && code_point <= 0x4DBF do return true // CJK Extension A
+	if code_point >= 0x4E00 && code_point <= 0x9FFF do return true // CJK Unified Ideographs
+	if code_point >= 0xAC00 && code_point <= 0xD7A3 do return true // Hangul Syllables
+	return false
+}
+
+// Reports whether code_point (`rune`) is a Unicode letter.
+is_letter_rune :: proc "contextless" (code_point: rune) -> bool {
+	if code_point < 0 do return false
+	return is_letter_u32(u32(code_point))
+}
+
+// Reports whether code_point (`int`) is a Unicode letter.
+is_letter_int :: proc "contextless" (code_point: int) -> bool {
+	if code_point < 0 || code_point > 0x10FFFF do return false
+	return is_letter_u32(u32(code_point))
+}
+
+// Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode letter.
+is_letter :: proc{is_letter_u32, is_letter_rune, is_letter_int}
+
+// Reports whether code_point (`u32`) is a Unicode decimal digit.
+is_digit_u32 :: proc "contextless" (code_point: u32) -> bool {
+	if code_point >= '0' && code_point <= '9' do return true
+	if code_point >= 0x0660 && code_point <= 0x0669 do return true // Arabic-Indic digits
+	if code_point >= 0x06F0 && code_point <= 0x06F9 do return true // Extended Arabic-Indic digits
+	if code_point >= 0x0966 && code_point <= 0x096F do return true // Devanagari digits
+	if code_point >= 0xFF10 && code_point <= 0xFF19 do return true // Fullwidth digits
+	return false
+}
+
+// Reports whether code_point (`rune`) is a Unicode decimal digit.
+is_digit_rune :: proc "contextless" (code_point: rune) -> bool {
+	if code_point < 0 do return false
+	return is_digit_u32(u32(code_point))
+}
+
+// Reports whether code_point (`int`) is a Unicode decimal digit.
+is_digit_int :: proc "contextless" (code_point: int) -> bool {
+	if code_point < 0 || code_point > 0x10FFFF do return false
+	return is_digit_u32(u32(code_point))
+}
+
+// Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode decimal digit.
+is_digit :: proc{is_digit_u32, is_digit_rune, is_digit_int}
+
+// Reports whether code_point (`u32`) is a Unicode number character.
+is_number_u32 :: proc "contextless" (code_point: u32) -> bool {
+	if is_digit_u32(code_point) do return true
+	if code_point == 0x00B2 || code_point == 0x00B3 || code_point == 0x00B9 do return true // Superscript digits
+	if code_point >= 0x00BC && code_point <= 0x00BE do return true                         // Vulgar fractions
+	if code_point >= 0x2070 && code_point <= 0x2089 do return true                         // Superscripts and subscripts
+	if code_point >= 0x2150 && code_point <= 0x218B do return true                         // Number Forms
+	if code_point >= 0x2460 && code_point <= 0x249B do return true                         // Enclosed Alphanumerics numbers
+	return false
+}
+
+// Reports whether code_point (`rune`) is a Unicode number character.
+is_number_rune :: proc "contextless" (code_point: rune) -> bool {
+	if code_point < 0 do return false
+	return is_number_u32(u32(code_point))
+}
+
+// Reports whether code_point (`int`) is a Unicode number character.
+is_number_int :: proc "contextless" (code_point: int) -> bool {
+	if code_point < 0 || code_point > 0x10FFFF do return false
+	return is_number_u32(u32(code_point))
+}
+
+// Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode number character (category N).
+is_number :: proc{is_number_u32, is_number_rune, is_number_int}
+
+// Reports whether code_point (`u32`) is a Unicode whitespace character.
+is_space_u32 :: proc "contextless" (code_point: u32) -> bool {
+	if code_point == ' ' || (code_point >= '\t' && code_point <= '\r') do return true
+	if code_point == 0x0085 || code_point == 0x00A0 || code_point == 0x1680 do return true
+	if code_point >= 0x2000 && code_point <= 0x200A do return true
+	if code_point == 0x2028 || code_point == 0x2029 || code_point == 0x202F || code_point == 0x205F || code_point == 0x3000 do return true
+	return false
+}
+
+// Reports whether code_point (`rune`) is a Unicode whitespace character.
+is_space_rune :: proc "contextless" (code_point: rune) -> bool {
+	if code_point < 0 do return false
+	return is_space_u32(u32(code_point))
+}
+
+// Reports whether code_point (`int`) is a Unicode whitespace character.
+is_space_int :: proc "contextless" (code_point: int) -> bool {
+	if code_point < 0 || code_point > 0x10FFFF do return false
+	return is_space_u32(u32(code_point))
+}
+
+// Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode whitespace character.
+is_space :: proc{is_space_u32, is_space_rune, is_space_int}
+
+// Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode whitespace character (alias for `is_space`).
+is_white_space :: proc{is_space_u32, is_space_rune, is_space_int}
+
+// Reports whether code_point (`u32`) is a Unicode control character.
+is_control_u32 :: proc "contextless" (code_point: u32) -> bool {
+	if code_point <= 0x001F do return true
+	if code_point >= 0x007F && code_point <= 0x009F do return true
+	return false
+}
+
+// Reports whether code_point (`rune`) is a Unicode control character.
+is_control_rune :: proc "contextless" (code_point: rune) -> bool {
+	if code_point < 0 do return false
+	return is_control_u32(u32(code_point))
+}
+
+// Reports whether code_point (`int`) is a Unicode control character.
+is_control_int :: proc "contextless" (code_point: int) -> bool {
+	if code_point < 0 || code_point > 0x10FFFF do return false
+	return is_control_u32(u32(code_point))
+}
+
+// Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode control character (C0, delete, or C1).
+is_control :: proc{is_control_u32, is_control_rune, is_control_int}
+
+// Reports whether code_point (`u32`) is a Unicode punctuation character.
+is_punct_u32 :: proc "contextless" (code_point: u32) -> bool {
+	if (code_point >= '!' && code_point <= '/') || (code_point >= ':' && code_point <= '@') ||
+	   (code_point >= '[' && code_point <= '`') || (code_point >= '{' && code_point <= '~') {
+		return code_point != '$' && code_point != '+' && code_point != '<' && code_point != '=' &&
+		       code_point != '>' && code_point != '^' && code_point != '`' && code_point != '|' && code_point != '~'
+	}
+	if code_point == 0x00A1 || code_point == 0x00A7 || code_point == 0x00AB || code_point == 0x00B6 || code_point == 0x00B7 || code_point == 0x00BB || code_point == 0x00BF do return true
+	if code_point >= 0x2010 && code_point <= 0x2027 do return true
+	if code_point >= 0x2030 && code_point <= 0x205E do return true
+	if code_point >= 0x3001 && code_point <= 0x3003 do return true
+	if code_point >= 0x3008 && code_point <= 0x301F do return true
+	return false
+}
+
+// Reports whether code_point (`rune`) is a Unicode punctuation character.
+is_punct_rune :: proc "contextless" (code_point: rune) -> bool {
+	if code_point < 0 do return false
+	return is_punct_u32(u32(code_point))
+}
+
+// Reports whether code_point (`int`) is a Unicode punctuation character.
+is_punct_int :: proc "contextless" (code_point: int) -> bool {
+	if code_point < 0 || code_point > 0x10FFFF do return false
+	return is_punct_u32(u32(code_point))
+}
+
+// Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode punctuation character.
+is_punct :: proc{is_punct_u32, is_punct_rune, is_punct_int}
+
+// Reports whether code_point (`u32`) is a non-control Unicode graphic character.
+is_graphic_u32 :: proc "contextless" (code_point: u32) -> bool {
+	if code_point > 0x10FFFF do return false
+	if code_point >= 0xD800 && code_point <= 0xDFFF do return false
+	if is_control_u32(code_point) do return false
+	if code_point == 0x2028 || code_point == 0x2029 do return false
+	return true
+}
+
+// Reports whether code_point (`rune`) is a non-control Unicode graphic character.
+is_graphic_rune :: proc "contextless" (code_point: rune) -> bool {
+	if code_point < 0 do return false
+	return is_graphic_u32(u32(code_point))
+}
+
+// Reports whether code_point (`int`) is a non-control Unicode graphic character.
+is_graphic_int :: proc "contextless" (code_point: int) -> bool {
+	if code_point < 0 || code_point > 0x10FFFF do return false
+	return is_graphic_u32(u32(code_point))
+}
+
+// Reports whether code_point (`u32`, `rune`, or `int`) is a valid, non-control Unicode graphic character (including spaces).
+is_graphic :: proc{is_graphic_u32, is_graphic_rune, is_graphic_int}
+
+// Reports whether code_point (`u32`) is printable.
+is_print_u32 :: proc "contextless" (code_point: u32) -> bool {
+	if code_point == ' ' do return true
+	if is_space_u32(code_point) do return false
+	return is_graphic_u32(code_point)
+}
+
+// Reports whether code_point (`rune`) is printable.
+is_print_rune :: proc "contextless" (code_point: rune) -> bool {
+	if code_point < 0 do return false
+	return is_print_u32(u32(code_point))
+}
+
+// Reports whether code_point (`int`) is printable.
+is_print_int :: proc "contextless" (code_point: int) -> bool {
+	if code_point < 0 || code_point > 0x10FFFF do return false
+	return is_print_u32(u32(code_point))
+}
+
+// Reports whether code_point (`u32`, `rune`, or `int`) is printable (a graphic character or ASCII space).
+is_print :: proc{is_print_u32, is_print_rune, is_print_int}
+
+// Maps code_point (`u32`) to its simple Unicode lowercase equivalent.
+to_lower_u32 :: proc "contextless" (code_point: u32) -> u32 {
+	if code_point >= 'A' && code_point <= 'Z' do return code_point + 32
+	if code_point >= 0x00C0 && code_point <= 0x00D6 do return code_point + 32
+	if code_point >= 0x00D8 && code_point <= 0x00DE do return code_point + 32
+	if code_point == 0x0130 do return 'i'
+	if code_point >= 0x0100 && code_point <= 0x0136 && (code_point & 1) == 0 do return code_point + 1
+	if code_point >= 0x0139 && code_point <= 0x0147 && (code_point & 1) == 1 do return code_point + 1
+	if code_point >= 0x014A && code_point <= 0x0176 && (code_point & 1) == 0 do return code_point + 1
+	if code_point == 0x0178 do return 0x00FF
+	if code_point >= 0x0179 && code_point <= 0x017D && (code_point & 1) == 1 do return code_point + 1
+	if code_point >= 0x0391 && code_point <= 0x03A1 do return code_point + 32
+	if code_point >= 0x03A3 && code_point <= 0x03AB do return code_point + 32
+	if code_point >= 0x0400 && code_point <= 0x040F do return code_point + 80
+	if code_point >= 0x0410 && code_point <= 0x042F do return code_point + 32
+	return code_point
+}
+
+// Maps code_point (`rune`) to its simple Unicode lowercase equivalent.
+to_lower_rune :: proc "contextless" (code_point: rune) -> rune {
+	if code_point < 0 do return code_point
+	return rune(to_lower_u32(u32(code_point)))
+}
+
+// Maps code_point (`int`) to its simple Unicode lowercase equivalent.
+to_lower_int :: proc "contextless" (code_point: int) -> u32 {
+	if code_point < 0 do return u32(code_point)
+	return to_lower_u32(u32(code_point))
+}
+
+// Maps code_point (`u32`, `rune`, or `int`) to its simple Unicode lowercase equivalent, or returns it unchanged.
+to_lower :: proc{to_lower_u32, to_lower_rune, to_lower_int}
+
+// Maps code_point (`u32`) to its simple Unicode uppercase equivalent.
+to_upper_u32 :: proc "contextless" (code_point: u32) -> u32 {
+	if code_point >= 'a' && code_point <= 'z' do return code_point - 32
+	if code_point >= 0x00E0 && code_point <= 0x00F6 do return code_point - 32
+	if code_point >= 0x00F8 && code_point <= 0x00FE do return code_point - 32
+	if code_point == 0x00FF do return 0x0178
+	if code_point == 0x0131 do return 'I'
+	if code_point >= 0x0101 && code_point <= 0x0137 && (code_point & 1) == 1 do return code_point - 1
+	if code_point >= 0x013A && code_point <= 0x0148 && (code_point & 1) == 0 do return code_point - 1
+	if code_point >= 0x014B && code_point <= 0x0177 && (code_point & 1) == 1 do return code_point - 1
+	if code_point >= 0x017A && code_point <= 0x017E && (code_point & 1) == 0 do return code_point - 1
+	if code_point >= 0x03B1 && code_point <= 0x03C1 do return code_point - 32
+	if code_point == 0x03C2 do return 0x03A3
+	if code_point >= 0x03C3 && code_point <= 0x03CB do return code_point - 32
+	if code_point >= 0x0430 && code_point <= 0x044F do return code_point - 32
+	if code_point >= 0x0450 && code_point <= 0x045F do return code_point - 80
+	return code_point
+}
+
+// Maps code_point (`rune`) to its simple Unicode uppercase equivalent.
+to_upper_rune :: proc "contextless" (code_point: rune) -> rune {
+	if code_point < 0 do return code_point
+	return rune(to_upper_u32(u32(code_point)))
+}
+
+// Maps code_point (`int`) to its simple Unicode uppercase equivalent.
+to_upper_int :: proc "contextless" (code_point: int) -> u32 {
+	if code_point < 0 do return u32(code_point)
+	return to_upper_u32(u32(code_point))
+}
+
+// Maps code_point (`u32`, `rune`, or `int`) to its simple Unicode uppercase equivalent, or returns it unchanged.
+to_upper :: proc{to_upper_u32, to_upper_rune, to_upper_int}
+
+// Reports whether code_point (`u32`) is a Unicode Fitzpatrick emoji modifier.
+is_emoji_modifier_u32 :: proc "contextless" (code_point: u32) -> bool {
+	return code_point >= 0x1F3FB && code_point <= 0x1F3FF
+}
+
+// Reports whether code_point (`rune`) is a Unicode Fitzpatrick emoji modifier.
+is_emoji_modifier_rune :: proc "contextless" (code_point: rune) -> bool {
+	if code_point < 0 do return false
+	return is_emoji_modifier_u32(u32(code_point))
+}
+
+// Reports whether code_point (`int`) is a Unicode Fitzpatrick emoji modifier.
+is_emoji_modifier_int :: proc "contextless" (code_point: int) -> bool {
+	if code_point < 0 || code_point > 0x10FFFF do return false
+	return is_emoji_modifier_u32(u32(code_point))
+}
+
+// Reports whether code_point (`u32`, `rune`, or `int`) is a Unicode Fitzpatrick emoji skin-tone modifier (U+1F3FB..U+1F3FF).
+is_emoji_modifier :: proc{is_emoji_modifier_u32, is_emoji_modifier_rune, is_emoji_modifier_int}
+
+// Reports whether code_point (`u32`) has the Unicode Grapheme_Extend property.
+is_grapheme_extend_u32 :: proc "contextless" (code_point: u32) -> bool {
+	return utf8.is_grapheme_extend_code_point(code_point)
+}
+
+// Reports whether code_point (`rune`) has the Unicode Grapheme_Extend property.
+is_grapheme_extend_rune :: proc "contextless" (code_point: rune) -> bool {
+	if code_point < 0 do return false
+	return is_grapheme_extend_u32(u32(code_point))
+}
+
+// Reports whether code_point (`int`) has the Unicode Grapheme_Extend property.
+is_grapheme_extend_int :: proc "contextless" (code_point: int) -> bool {
+	if code_point < 0 || code_point > 0x10FFFF do return false
+	return is_grapheme_extend_u32(u32(code_point))
+}
+
+// Reports whether code_point (`u32`, `rune`, or `int`) has the Unicode Grapheme_Extend property.
+is_grapheme_extend :: proc{is_grapheme_extend_u32, is_grapheme_extend_rune, is_grapheme_extend_int}

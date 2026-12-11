@@ -1,0 +1,471 @@
+#module path
+
+// Cross-platform freestanding file path manipulation supporting both POSIX `/`
+// and Windows `\` separators. Slicing procedures (`base_name`, `parent`, `split`,
+// `extension`, `stem`, `is_absolute`, `is_separator`) perform zero allocations;
+// `join` and `normalize` allocate using a uniform `allocator: Allocator = context.allocator`
+// parameter placed last, and `match` delegates path-aware globbing to `std:text/glob`.
+//
+// ```formula
+// #module example
+//
+// #import "std:memory"
+// #import "std:path"
+//
+// main :: proc() -> int {
+// 	backing: [512]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	joined := path.join("src", "compiler", "main.fm", allocator = alloc)
+// 	assert(joined == "src/compiler/main.fm")
+// 	assert(path.base_name(joined) == "main.fm")
+// 	assert(path.parent(joined) == "src/compiler")
+// 	assert(path.extension(joined) == ".fm")
+// 	assert(path.stem(joined) == "main")
+// 	cleaned := path.normalize("a/b/../c/./main.fm", alloc)
+// 	assert(cleaned == "a/c/main.fm")
+// 	matched, ok := path.match("src/**/*.fm", joined)
+// 	assert(ok && matched)
+// 	return 0
+// }
+// ```
+
+#import "base:target"
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "std:text/glob"
+
+#if target.OS == .Windows {
+	// Native path separator character for the target operating system.
+	SEPARATOR        :: '\\'
+	// Native path separator string for the target operating system.
+	SEPARATOR_STRING :: "\\"
+} else {
+	// Native path separator character for the target operating system.
+	SEPARATOR        :: '/'
+	// Native path separator string for the target operating system.
+	SEPARATOR_STRING :: "/"
+}
+
+// Reports whether byte_value is a POSIX or Windows path separator.
+is_separator :: proc "contextless" (byte_value: u8) -> bool {
+	return byte_value == '/' || byte_value == '\\'
+}
+
+// Reports whether input begins with a root separator or Windows drive prefix (e.g. `C:/`).
+is_absolute :: proc "contextless" (input: string) -> bool {
+	bytes := transmute([]u8)input
+	if len(bytes) == 0 do return false
+	if is_separator(bytes[0]) do return true
+	if len(bytes) >= 3 && bytes[1] == ':' && is_separator(bytes[2]) {
+		letter := bytes[0]
+		if (letter >= 'A' && letter <= 'Z') || (letter >= 'a' && letter <= 'z') {
+			return true
+		}
+	}
+	return false
+}
+
+// Returns the final path component without trailing separators, or "" if empty.
+base_name :: proc "contextless" (input: string) -> string {
+	bytes := transmute([]u8)input
+	end := len(bytes)
+	for end > 1 && is_separator(bytes[end - 1]) {
+		end -= 1
+	}
+	if end == 0 do return ""
+	if end == 1 && is_separator(bytes[0]) do return input[:1]
+	start := end
+	for start > 0 && !is_separator(bytes[start - 1]) {
+		start -= 1
+	}
+	return input[start:end]
+}
+
+// Returns the parent directory of input, or "." when input has no separator.
+parent :: proc "contextless" (input: string) -> string {
+	bytes := transmute([]u8)input
+	end := len(bytes)
+	for end > 1 && is_separator(bytes[end - 1]) {
+		end -= 1
+	}
+	if end == 0 do return "."
+	if end == 1 && is_separator(bytes[0]) do return input[:1]
+	cut := end
+	for cut > 0 && !is_separator(bytes[cut - 1]) {
+		cut -= 1
+	}
+	if cut == 0 do return "."
+	// Preserve root slash or drive root (e.g. "/" or "C:/").
+	if cut == 1 && is_separator(bytes[0]) do return input[:1]
+	if cut == 3 && bytes[1] == ':' && is_separator(bytes[2]) do return input[:3]
+	for cut > 1 && is_separator(bytes[cut - 1]) {
+		cut -= 1
+	}
+	return input[:cut]
+}
+
+// Splits input immediately after the final separator into directory and file slices
+// such that `directory + file == input`. Returns `("", input)` when no separator exists.
+split :: proc "contextless" (input: string) -> (directory: string, file: string) {
+	bytes := transmute([]u8)input
+	for index := len(bytes) - 1; index >= 0; index -= 1 {
+		if is_separator(bytes[index]) {
+			return input[:index + 1], input[index + 1:]
+		}
+	}
+	return "", input
+}
+
+// Returns the final dot-prefixed extension of the base name, or "" if none exists.
+// Leading dots on hidden filenames such as `.gitignore` are not treated as extensions.
+extension :: proc "contextless" (input: string) -> string {
+	name := base_name(input)
+	bytes := transmute([]u8)name
+	for index := len(bytes) - 1; index > 0; index -= 1 {
+		if bytes[index] == '.' {
+			return name[index:]
+		}
+	}
+	return ""
+}
+
+// Returns the base name of input with its final extension removed.
+stem :: proc "contextless" (input: string) -> string {
+	name := base_name(input)
+	ext := extension(input)
+	if len(ext) == 0 do return name
+	return name[:len(name) - len(ext)]
+}
+
+@(private)
+trim_leading_separators :: proc "contextless" (input: string) -> string {
+	bytes := transmute([]u8)input
+	start := 0
+	for start < len(bytes) && is_separator(bytes[start]) {
+		start += 1
+	}
+	return input[start:]
+}
+
+@(private)
+trim_trailing_separators :: proc "contextless" (input: string) -> string {
+	bytes := transmute([]u8)input
+	end := len(bytes)
+	for end > 0 && is_separator(bytes[end - 1]) {
+		end -= 1
+	}
+	return input[:end]
+}
+
+// Joins zero or more path segments with `/` separators using allocator.
+// Empty segments are skipped. If any segment is absolute, earlier segments are
+// discarded and joining restarts from the last absolute segment.
+// Returns `""` when all segments are empty or allocation fails.
+join :: proc(parts: ..string, allocator: Allocator = context.allocator, location := #caller_location) -> string {
+	if len(parts) == 0 do return ""
+
+	start_index := 0
+	for index := len(parts) - 1; index >= 0; index -= 1 {
+		if is_absolute(parts[index]) {
+			start_index = index
+			break
+		}
+	}
+
+	first_index := -1
+	last_index := -1
+	non_empty_count := 0
+	for index in start_index ..< len(parts) {
+		if len(parts[index]) == 0 do continue
+		if first_index < 0 do first_index = index
+		last_index = index
+		non_empty_count += 1
+	}
+	if non_empty_count == 0 do return ""
+	if non_empty_count == 1 {
+		cloned, clone_err := strings.clone(parts[first_index], allocator, location)
+		if clone_err != .None do return ""
+		return cloned
+	}
+
+	// Pass 1: compute the exact output byte length for a single allocation.
+	total_length := 0
+	ends_with_separator := false
+	for index in first_index ..= last_index {
+		part := parts[index]
+		if len(part) == 0 do continue
+		if index == first_index {
+			trimmed := trim_trailing_separators(part)
+			if len(trimmed) == 0 {
+				total_length += 1
+				ends_with_separator = true
+			} else {
+				total_length += len(trimmed)
+				ends_with_separator = false
+			}
+		} else {
+			segment := trim_leading_separators(part)
+			if index < last_index {
+				segment = trim_trailing_separators(segment)
+			}
+			if len(segment) == 0 do continue
+			if !ends_with_separator {
+				total_length += 1
+			}
+			total_length += len(segment)
+			segment_bytes := transmute([]u8)segment
+			ends_with_separator = is_separator(segment_bytes[len(segment_bytes) - 1])
+		}
+	}
+	if total_length == 0 do return ""
+
+	buffer, alloc_err := memory.allocate_bytes_non_zeroed(total_length, 1, allocator, location)
+	if alloc_err != .None do return ""
+
+	// Pass 2: copy segments directly into the exact-sized destination buffer.
+	cursor := 0
+	ends_with_separator = false
+	for index in first_index ..= last_index {
+		part := parts[index]
+		if len(part) == 0 do continue
+		if index == first_index {
+			trimmed := trim_trailing_separators(part)
+			if len(trimmed) == 0 {
+				buffer[cursor] = '/'
+				cursor += 1
+				ends_with_separator = true
+			} else {
+				_ = memory.bytes_copy(buffer[cursor : cursor + len(trimmed)], transmute([]u8)trimmed)
+				cursor += len(trimmed)
+				ends_with_separator = false
+			}
+		} else {
+			segment := trim_leading_separators(part)
+			if index < last_index {
+				segment = trim_trailing_separators(segment)
+			}
+			if len(segment) == 0 do continue
+			if !ends_with_separator {
+				buffer[cursor] = '/'
+				cursor += 1
+			}
+			_ = memory.bytes_copy(buffer[cursor : cursor + len(segment)], transmute([]u8)segment)
+			cursor += len(segment)
+			segment_bytes := transmute([]u8)segment
+			ends_with_separator = is_separator(segment_bytes[len(segment_bytes) - 1])
+		}
+	}
+	return transmute(string)(buffer[:cursor])
+}
+
+@(private)
+Segment :: struct {
+	start: int,
+	end:   int,
+}
+
+// Normalizes separators to `/`, removes redundant `.` segments, and collapses `..`
+// segments lexically using allocator. Supports arbitrary path depths without a fixed cap.
+// Returns `""` on allocation failure.
+normalize :: proc(input: string, allocator: Allocator = context.allocator, location := #caller_location) -> string {
+	bytes := transmute([]u8)input
+	if len(bytes) == 0 {
+		cloned, clone_err := strings.clone(".", allocator, location)
+		if clone_err != .None do return ""
+		return cloned
+	}
+
+	has_drive := false
+	drive_letter: u8 = 0
+	cursor := 0
+	if len(bytes) >= 2 && bytes[1] == ':' {
+		letter := bytes[0]
+		if (letter >= 'A' && letter <= 'Z') || (letter >= 'a' && letter <= 'z') {
+			has_drive = true
+			drive_letter = letter
+			cursor = 2
+		}
+	}
+	rooted := cursor < len(bytes) && is_separator(bytes[cursor])
+	for cursor < len(bytes) && is_separator(bytes[cursor]) {
+		cursor += 1
+	}
+
+	// Keep normal paths zero-scratch on the stack and seamlessly promote to a
+	// growable `collections.Array(Segment)` when depth exceeds 64 segments.
+	stack_segments: [64]Segment
+	stack_count := 0
+	overflow_segments := collections.array_make(Segment, 0, allocator, location)
+	defer collections.destroy(&overflow_segments, location)
+	using_overflow := false
+
+	for cursor < len(bytes) {
+		start := cursor
+		for cursor < len(bytes) && !is_separator(bytes[cursor]) {
+			cursor += 1
+		}
+		end := cursor
+		for cursor < len(bytes) && is_separator(bytes[cursor]) {
+			cursor += 1
+		}
+		segment := input[start:end]
+		if len(segment) == 0 || segment == "." {
+			continue
+		}
+		if segment == ".." {
+			current_count := stack_count
+			if using_overflow do current_count = overflow_segments.count
+			if current_count > 0 {
+				prev: Segment
+				if using_overflow {
+					prev = overflow_segments.data[current_count - 1]
+				} else {
+					prev = stack_segments[current_count - 1]
+				}
+				if input[prev.start:prev.end] != ".." {
+					if using_overflow {
+						_, _ = collections.pop(&overflow_segments)
+					} else {
+						stack_count -= 1
+					}
+					continue
+				}
+			}
+			if rooted {
+				continue
+			}
+		}
+
+		entry := Segment{start = start, end = end}
+		if !using_overflow {
+			if stack_count < len(stack_segments) {
+				stack_segments[stack_count] = entry
+				stack_count += 1
+			} else {
+				if collections.reserve(&overflow_segments, len(stack_segments) * 2, location) != .None {
+					return ""
+				}
+				if collections.append_slice(&overflow_segments, stack_segments[:], location) != .None {
+					return ""
+				}
+				using_overflow = true
+				if collections.append(&overflow_segments, entry, location) != .None {
+					return ""
+				}
+			}
+		} else {
+			if collections.append(&overflow_segments, entry, location) != .None {
+				return ""
+			}
+		}
+	}
+
+	final_segments: []Segment
+	if using_overflow {
+		final_segments = collections.to_slice(&overflow_segments)
+	} else {
+		final_segments = stack_segments[:stack_count]
+	}
+
+	total_length := 0
+	if has_drive do total_length += 2
+	if rooted do total_length += 1
+	for index in 0 ..< len(final_segments) {
+		if index > 0 do total_length += 1
+		seg := final_segments[index]
+		total_length += seg.end - seg.start
+	}
+	if total_length == 0 {
+		cloned, clone_err := strings.clone(".", allocator, location)
+		if clone_err != .None do return ""
+		return cloned
+	}
+
+	buffer, alloc_err := memory.allocate_bytes_non_zeroed(total_length, 1, allocator, location)
+	if alloc_err != .None do return ""
+
+	write_cursor := 0
+	if has_drive {
+		buffer[write_cursor] = drive_letter
+		buffer[write_cursor + 1] = ':'
+		write_cursor += 2
+	}
+	if rooted {
+		buffer[write_cursor] = '/'
+		write_cursor += 1
+	}
+	for index in 0 ..< len(final_segments) {
+		if index > 0 {
+			buffer[write_cursor] = '/'
+			write_cursor += 1
+		}
+		seg := final_segments[index]
+		seg_len := seg.end - seg.start
+		_ = memory.bytes_copy(buffer[write_cursor : write_cursor + seg_len], bytes[seg.start:seg.end])
+		write_cursor += seg_len
+	}
+	return transmute(string)(buffer[:write_cursor])
+}
+
+@(private)
+glob_pattern_is_valid :: proc "contextless" (pattern_bytes: []u8) -> bool {
+	length := len(pattern_bytes)
+	index := 0
+	for index < length {
+		ch := pattern_bytes[index]
+		if ch == '\\' {
+			if index + 1 >= length do return false
+			index += 2
+		} else if ch == '[' {
+			cursor := index + 1
+			if cursor >= length do return false
+			if pattern_bytes[cursor] == '!' || pattern_bytes[cursor] == '^' {
+				cursor += 1
+			}
+			if cursor >= length do return false
+			count := 0
+			closed := false
+			for cursor < length {
+				if pattern_bytes[cursor] == ']' && count > 0 {
+					cursor += 1
+					closed = true
+					break
+				}
+				count += 1
+				low_byte := pattern_bytes[cursor]
+				if low_byte == '\\' {
+					cursor += 1
+					if cursor >= length do return false
+					low_byte = pattern_bytes[cursor]
+				}
+				cursor += 1
+				if cursor + 1 < length && pattern_bytes[cursor] == '-' && pattern_bytes[cursor + 1] != ']' {
+					cursor += 1
+					high_byte := pattern_bytes[cursor]
+					if high_byte == '\\' {
+						cursor += 1
+						if cursor >= length do return false
+						high_byte = pattern_bytes[cursor]
+					}
+					cursor += 1
+					if low_byte > high_byte do return false
+				}
+			}
+			if !closed do return false
+			index = cursor
+		} else {
+			index += 1
+		}
+	}
+	return true
+}
+
+// Matches name against path-aware glob pattern (`*`, `?`, `**`, `[abc]`, `[a-z]`,
+// `[!a]`, `\` escape) by delegating to `std:text/glob.match_path`.
+// Wildcards `*`, `?`, and `[...]` do not cross `/`. Returns `(false, false)` on malformed patterns.
+match :: proc "contextless" (pattern: string, name: string) -> (matched: bool, ok: bool) {
+	if !glob_pattern_is_valid(transmute([]u8)pattern) do return false, false
+	return glob.match_path(pattern, name), true
+}

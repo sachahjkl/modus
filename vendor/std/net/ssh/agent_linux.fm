@@ -1,0 +1,74 @@
+#module ssh
+
+// Linux SSH agent transport over the socket that the environment variable SSH_AUTH_SOCK names (`AF_UNIX` `SOCK_STREAM`).
+
+#import "base:target"
+#import "std:memory"
+#import "std:os"
+#import "std:sys/linux"
+
+#if target.OS == .Linux {
+	@(private)
+	unix_write_all :: proc "contextless" (fd: i32, data: []u8) -> bool {
+		written := 0
+		for written < len(data) {
+			n, werr := linux.write(fd, data[written:])
+			if werr == .EINTR do continue
+			if werr != .NONE || n <= 0 do return false
+			written += int(n)
+		}
+		return true
+	}
+
+	@(private)
+	unix_read_exact :: proc "contextless" (fd: i32, buf: []u8) -> bool {
+		filled := 0
+		for filled < len(buf) {
+			n, rerr := linux.read(fd, buf[filled:])
+			if rerr == .EINTR do continue
+			if rerr != .NONE || n <= 0 do return false
+			filled += int(n)
+		}
+		return true
+	}
+
+	@(private)
+	platform_agent_exchange :: proc(agent_path: string, req_payload: []u8, resp_buf: []u8) -> (resp: []u8, err: Error) {
+		path := agent_path
+		if len(path) == 0 {
+			env_path := os.get_env("SSH_AUTH_SOCK", context.temp_allocator)
+			if len(env_path) == 0 do return nil, .Agent_Unavailable
+			path = env_path
+		}
+		if len(path) == 0 || len(path) >= 108 do return nil, .Agent_Unavailable
+
+		fd := linux.socket_open(linux.AF_UNIX, linux.SOCK_STREAM | linux.SOCK_CLOEXEC, 0)
+		if fd < 0 do return nil, .Agent_Unavailable
+		defer _ = linux.file_close(i32(fd))
+
+		sa := linux.Sock_Addr_Un{sun_family = .UNIX}
+		_ = memory.bytes_copy(sa.sun_path[:len(path)], transmute([]u8)path)
+		addr_len := u32(2 + len(path) + 1)
+		if linux.socket_connect(i32(fd), rawptr(&sa), addr_len) < 0 {
+			return nil, .Agent_Unavailable
+		}
+
+		// Agent framing: 4-byte BE length + payload.
+		hdr := [4]u8{
+			u8((len(req_payload) >> 24) & 0xFF),
+			u8((len(req_payload) >> 16) & 0xFF),
+			u8((len(req_payload) >> 8) & 0xFF),
+			u8(len(req_payload) & 0xFF),
+		}
+		if !unix_write_all(i32(fd), hdr[:]) || !unix_write_all(i32(fd), req_payload) {
+			return nil, .Io_Error
+		}
+
+		rhdr: [4]u8
+		if !unix_read_exact(i32(fd), rhdr[:]) do return nil, .Io_Error
+		rlen := int((u32(rhdr[0]) << 24) | (u32(rhdr[1]) << 16) | (u32(rhdr[2]) << 8) | u32(rhdr[3]))
+		if rlen <= 0 || rlen > len(resp_buf) do return nil, .Buffer_Too_Small
+		if !unix_read_exact(i32(fd), resp_buf[:rlen]) do return nil, .Io_Error
+		return resp_buf[:rlen], .None
+	}
+}

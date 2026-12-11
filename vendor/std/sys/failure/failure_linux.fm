@@ -1,0 +1,25 @@
+#module failure
+
+#import "base:intrinsics"
+#import "base:target"
+
+// The number of `write` of Linux. The module imports no `std:sys/linux`: each program of Linux loads it, so it stays
+// small.
+@(private = "file")
+SYSTEM_CALL_WRITE :: uintptr(64) if target.ARCH == .arm64 else uintptr(1)
+
+// The error of a call that a signal interrupted before it wrote.
+@(private = "file")
+EINTR :: 4
+
+// Writes `text` to the standard error (descriptor 2), again after a partial write or an interruption.
+@(private)
+write_standard_error :: proc "contextless" (text: []u8) #no_bounds_check {
+	at := 0
+	for at < len(text) {
+		written := int(intrinsics.syscall(SYSTEM_CALL_WRITE, 2, uintptr(raw_data(text)) + uintptr(at), uintptr(len(text) - at)))
+		if written == -EINTR do continue
+		if written <= 0 do return
+		at += written
+	}
+}

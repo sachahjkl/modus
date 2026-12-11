@@ -1,0 +1,956 @@
+#module windows
+
+// Win32 COM, OLE, Shell, Common Dialogs, Registry/Advapi32, DbgHelp, Psapi, Ntdll
+// bindings and Win32 helper utilities. UTF-16 text is std:text/utf16.
+
+// Converts a Win32 `FILETIME` (100-ns intervals since 1601-01-01 UTC) to Unix nanoseconds.
+FILETIME_as_unix_nanoseconds :: proc "contextless" (ft: FILETIME) -> i64 {
+	WINDOWS_TO_UNIX_EPOCH_100NS :: i64(116444736000000000)
+	ticks := (i64(ft.dwHighDateTime) << 32) | i64(ft.dwLowDateTime)
+	return (ticks - WINDOWS_TO_UNIX_EPOCH_100NS) * 100
+}
+
+// Reports whether a COM HRESULT indicates success (non-negative value).
+SUCCEEDED :: proc "contextless" (hr: HRESULT) -> bool { return i32(hr) >= 0 }
+// Reports whether a COM HRESULT indicates failure (negative value).
+FAILED    :: proc "contextless" (hr: HRESULT) -> bool { return i32(hr) < 0 }
+
+// Converts a Win32 error code into an equivalent COM HRESULT value.
+HRESULT_FROM_WIN32 :: proc "contextless" (x: DWORD) -> HRESULT {
+	if i32(x) <= 0 do return HRESULT(i32(x))
+	return HRESULT(i32((x & 0x0000FFFF) | (7 << 16) | 0x80000000))
+}
+
+// Extracts the low-order 16-bit word from a 32-bit DWORD value.
+LOWORD :: proc "contextless" (x: DWORD) -> WORD { return WORD(x & 0xFFFF) }
+// Extracts the high-order 16-bit word from a 32-bit DWORD value.
+HIWORD :: proc "contextless" (x: DWORD) -> WORD { return WORD((x >> 16) & 0xFFFF) }
+
+// Extracts the signed horizontal coordinate from a Win32 LPARAM value.
+GET_X_LPARAM :: proc "contextless" (lp: LPARAM) -> i32 { return i32(i16(u16(uint(lp) & 0xFFFF))) }
+// Extracts the signed vertical coordinate from a Win32 LPARAM value.
+GET_Y_LPARAM :: proc "contextless" (lp: LPARAM) -> i32 { return i32(i16(u16((uint(lp) >> 16) & 0xFFFF))) }
+
+// COM apartment threading and initialization flags for CoInitializeEx.
+COINIT :: enum DWORD {
+	MULTITHREADED     = 0x0,
+	APARTMENTTHREADED = 0x2,
+	DISABLE_OLE1DDE   = 0x4,
+	SPEED_OVER_MEMORY = 0x8,
+}
+
+// CoCreateInstance context flag for an in-process DLL COM server.
+CLSCTX_INPROC_SERVER  :: DWORD(0x1)
+// CoCreateInstance context flag for an in-process COM handler DLL.
+CLSCTX_INPROC_HANDLER :: DWORD(0x2)
+// CoCreateInstance context flag for a local out-of-process COM server.
+CLSCTX_LOCAL_SERVER   :: DWORD(0x4)
+// CoCreateInstance context flag for a remote machine COM server.
+CLSCTX_REMOTE_SERVER  :: DWORD(0x10)
+// CoCreateInstance context mask enabling all COM server activation contexts.
+CLSCTX_ALL            :: DWORD(0x17)
+
+// Registry root key containing file associations and COM class registrations.
+HKEY_CLASSES_ROOT   :: HKEY(~uintptr(0x7FFFFFFF)) // 0xFFFFFFFF80000000 on Win64
+// Registry root key containing settings for the current user.
+HKEY_CURRENT_USER   :: HKEY(~uintptr(0x7FFFFFFE)) // 0xFFFFFFFF80000001 on Win64
+// Registry root key containing machine-wide configuration settings.
+HKEY_LOCAL_MACHINE  :: HKEY(~uintptr(0x7FFFFFFD)) // 0xFFFFFFFF80000002 on Win64
+// Registry root key containing all actively loaded user profiles.
+HKEY_USERS          :: HKEY(~uintptr(0x7FFFFFFC)) // 0xFFFFFFFF80000003 on Win64
+// Registry root key containing the current hardware profile configuration.
+HKEY_CURRENT_CONFIG :: HKEY(~uintptr(0x7FFFFFFA)) // 0xFFFFFFFF80000005 on Win64
+#if size_of(rawptr) == 8 {
+	#assert(uintptr(HKEY_CLASSES_ROOT) == 0xFFFFFFFF80000000)
+	#assert(uintptr(HKEY_CURRENT_USER) == 0xFFFFFFFF80000001)
+	#assert(uintptr(HKEY_LOCAL_MACHINE) == 0xFFFFFFFF80000002)
+	#assert(uintptr(HKEY_USERS) == 0xFFFFFFFF80000003)
+	#assert(uintptr(HKEY_CURRENT_CONFIG) == 0xFFFFFFFF80000005)
+}
+
+// Registry access right to query values of a registry key.
+KEY_QUERY_VALUE            :: DWORD(0x0001)
+// Registry access right to create, delete, or set values of a registry key.
+KEY_SET_VALUE              :: DWORD(0x0002)
+// Registry access right to create a subkey of a registry key.
+KEY_CREATE_SUB_KEY         :: DWORD(0x0004)
+// Registry access right to enumerate subkeys of a registry key.
+KEY_ENUMERATE_SUB_KEYS     :: DWORD(0x0008)
+// Registry access right to request change notifications for a registry key.
+KEY_NOTIFY                 :: DWORD(0x0010)
+// Standard combined read access rights for opening a registry key.
+KEY_READ                   :: DWORD(0x20019)
+// Standard combined write access rights for opening a registry key.
+KEY_WRITE                  :: DWORD(0x20006)
+// RegCreateKeyExW option persisting the key across system restarts.
+REG_OPTION_NON_VOLATILE    :: DWORD(0x00000000)
+// Registry value type for a NUL-terminated UTF-16 string.
+REG_SZ                     :: DWORD(1)
+// Registry value type for a string with unexpanded environment variable references.
+REG_EXPAND_SZ              :: DWORD(2)
+// Registry value type for arbitrary binary data.
+REG_BINARY                 :: DWORD(3)
+// Registry value type for a 32-bit unsigned integer.
+REG_DWORD                  :: DWORD(4)
+// RegGetValueW restriction flag accepting REG_SZ string values.
+RRF_RT_REG_SZ              :: DWORD(0x00000002)
+// RegGetValueW restriction flag accepting REG_EXPAND_SZ string values.
+RRF_RT_REG_EXPAND_SZ       :: DWORD(0x00000004)
+// RegGetValueW restriction flag accepting REG_DWORD 32-bit integer values.
+RRF_RT_REG_DWORD           :: DWORD(0x00000010)
+// RegGetValueW flag disabling automatic environment variable expansion.
+RRF_NOEXPAND               :: DWORD(0x10000000)
+// Registry change notification filter for subkey creation or deletion.
+REG_NOTIFY_CHANGE_NAME     :: DWORD(0x00000001)
+// Registry change notification filter for value additions, deletions, or modifications.
+REG_NOTIFY_CHANGE_LAST_SET :: DWORD(0x00000004)
+
+// ShellExecuteExW flag populating hProcess so the caller can wait on the launched process.
+SEE_MASK_NOCLOSEPROCESS :: ULONG(0x00000040)
+// ShellExecuteExW flag suppressing error message boxes on failure.
+SEE_MASK_FLAG_NO_UI     :: ULONG(0x00000400)
+// ShellExecuteExW flag waiting for DDE conversation completion before returning.
+SEE_MASK_NOASYNC        :: ULONG(0x00000100)
+// SHChangeNotify event indicating file type associations have changed.
+SHCNE_ASSOCCHANGED      :: LONG(0x08000000)
+// Shell file operation flag suppressing progress dialog display.
+FOF_SILENT              :: DWORD(0x0004)
+// Shell file operation flag responding yes to all confirmation prompts.
+FOF_NOCONFIRMATION      :: DWORD(0x0010)
+// Shell file operation flag preserving undo information such as the Recycle Bin.
+FOF_ALLOWUNDO           :: DWORD(0x0040)
+// Shell file operation flag suppressing error user interface dialogs.
+FOF_NOERRORUI           :: DWORD(0x0400)
+// Shell file operation flag creating needed directories without confirmation.
+FOF_NOCONFIRMMKDIR      :: DWORD(0x0200)
+// Shell file operation flag combining silent, no-confirmation, no-error-UI, and no-mkdir-prompt.
+FOF_NO_UI               :: DWORD(0x0614)
+
+// Shell_NotifyIconW message adding an icon to the taskbar notification area.
+NIM_ADD        :: DWORD(0x00000000)
+// Shell_NotifyIconW message updating an existing taskbar notification icon.
+NIM_MODIFY     :: DWORD(0x00000001)
+// Shell_NotifyIconW message removing an icon from the taskbar notification area.
+NIM_DELETE     :: DWORD(0x00000002)
+// Shell_NotifyIconW message selecting the notification icon behavior version.
+NIM_SETVERSION :: DWORD(0x00000004)
+// NOTIFYICONDATAW flag indicating uCallbackMessage is valid.
+NIF_MESSAGE    :: UINT(0x00000001)
+// NOTIFYICONDATAW flag indicating hIcon is valid.
+NIF_ICON       :: UINT(0x00000002)
+// NOTIFYICONDATAW flag indicating szTip tooltip text is valid.
+NIF_TIP        :: UINT(0x00000004)
+// NOTIFYICONDATAW flag displaying a balloon notification using szInfo.
+NIF_INFO       :: UINT(0x00000010)
+
+// Print dialog flag selecting the All Pages radio button.
+PD_ALLPAGES                   :: DWORD(0x00000000)
+// Print dialog flag selecting the Selection radio button.
+PD_SELECTION                  :: DWORD(0x00000001)
+// Print dialog flag selecting the Pages radio button.
+PD_PAGENUMS                   :: DWORD(0x00000002)
+// Print dialog flag disabling the Selection radio button.
+PD_NOSELECTION                :: DWORD(0x00000004)
+// Print dialog flag disabling the Pages radio button and range edits.
+PD_NOPAGENUMS                 :: DWORD(0x00000008)
+// Print dialog flag checking the Collate check box.
+PD_COLLATE                    :: DWORD(0x00000010)
+// Print dialog flag requesting a printer device context in hDC.
+PD_RETURNDC                   :: DWORD(0x00000100)
+// Print dialog flag reading copy count and collation from DEVMODE.
+PD_USEDEVMODECOPIESANDCOLLATE :: DWORD(0x00040000)
+// Print dialog flag disabling the Current Page radio button.
+PD_NOCURRENTPAGE              :: DWORD(0x00800000)
+// PrintDlgExW result action indicating the user canceled the dialog.
+PD_RESULT_CANCEL              :: DWORD(0)
+// PrintDlgExW result action indicating the user clicked Print.
+PD_RESULT_PRINT               :: DWORD(1)
+// PrintDlgExW result action indicating the user clicked Apply.
+PD_RESULT_APPLY               :: DWORD(2)
+// PrintDlgExW start page sentinel displaying the General property sheet page.
+START_PAGE_GENERAL            :: DWORD(0xFFFFFFFF)
+
+// DbgHelp option loading source file and line number debug information.
+SYMOPT_LOAD_LINES     :: DWORD(0x00000010)
+// DbgHelp option deferring symbol loading until a symbol is referenced.
+SYMOPT_DEFERRED_LOADS :: DWORD(0x00000004)
+
+// Bitmask type for IFileDialog GetOptions and SetOptions flags.
+FILEOPENDIALOGOPTIONS :: DWORD
+// File dialog option prompting before overwriting an existing file on save.
+FOS_OVERWRITEPROMPT  :: FILEOPENDIALOGOPTIONS(0x00000002)
+// File dialog option restricting selection to declared file type filters.
+FOS_STRICTFILETYPES  :: FILEOPENDIALOGOPTIONS(0x00000004)
+// File dialog option preserving the process current working directory.
+FOS_NOCHANGEDIR      :: FILEOPENDIALOGOPTIONS(0x00000008)
+// File dialog option selecting folders instead of files.
+FOS_PICKFOLDERS      :: FILEOPENDIALOGOPTIONS(0x00000020)
+// File dialog option restricting results to file system items.
+FOS_FORCEFILESYSTEM  :: FILEOPENDIALOGOPTIONS(0x00000040)
+// File dialog option allowing selection of any Shell namespace item.
+FOS_ALLNONSTORAGEITEMS :: FILEOPENDIALOGOPTIONS(0x00000080)
+// File dialog option skipping validation against sharing and access violations.
+FOS_NOVALIDATE       :: FILEOPENDIALOGOPTIONS(0x00000100)
+// File dialog option allowing selection of multiple items.
+FOS_ALLOWMULTISELECT :: FILEOPENDIALOGOPTIONS(0x00000200)
+// File dialog option requiring the returned path directory to exist.
+FOS_PATHMUSTEXIST    :: FILEOPENDIALOGOPTIONS(0x00000800)
+// File dialog option requiring the returned file to exist.
+FOS_FILEMUSTEXIST    :: FILEOPENDIALOGOPTIONS(0x00001000)
+// File dialog option prompting to create a file if it does not exist.
+FOS_CREATEPROMPT     :: FILEOPENDIALOGOPTIONS(0x00002000)
+// File dialog option excluding the chosen item from the recent documents list.
+FOS_DONTADDTORECENT  :: FILEOPENDIALOGOPTIONS(0x02000000)
+// File dialog option showing hidden and system items in the dialog.
+FOS_FORCESHOWHIDDEN  :: FILEOPENDIALOGOPTIONS(0x10000000)
+
+// Individual flag bits for shlwapi.dll AssocQueryStringW.
+ASSOCF_Flag :: enum u32 {
+	INIT_NOREMAPCLSID    = 0,  // 0x00000001
+	INIT_BYEXENAME       = 1,  // 0x00000002
+	OPEN_BYEXENAME       = INIT_BYEXENAME,
+	INIT_DEFAULTTOSTAR   = 2,  // 0x00000004
+	INIT_DEFAULTTOFOLDER = 3,  // 0x00000008
+	NOUSERSETTINGS       = 4,  // 0x00000010
+	NOTRUNCATE           = 5,  // 0x00000020
+	VERIFY               = 6,  // 0x00000040
+	REMAPRUNDLL          = 7,  // 0x00000080
+	NOFIXUPS             = 8,  // 0x00000100
+	IGNOREBASECLASS      = 9,  // 0x00000200
+	INIT_IGNOREUNKNOWN   = 10, // 0x00000400
+	INIT_FIXED_PROGID    = 11, // 0x00000800
+	IS_PROTOCOL          = 12, // 0x00001000
+	INIT_FOR_FILE        = 13, // 0x00002000
+	IS_FULL_URI          = 14, // 0x00004000
+	PER_MACHINE_ONLY     = 15, // 0x00008000
+	APP_TO_APP           = 16, // 0x00010000
+}
+// Bit set of flags passed to AssocQueryStringW.
+ASSOCF :: bit_set[ASSOCF_Flag; DWORD]
+
+// Association string selector passed to AssocQueryStringW.
+ASSOCSTR :: enum DWORD {
+	COMMAND                 = 1,
+	EXECUTABLE              = 2,
+	FRIENDLYDOCNAME         = 3,
+	FRIENDLYAPPNAME         = 4,
+	NOOPEN                  = 5,
+	SHELLNEWVALUE           = 6,
+	DDECOMMAND              = 7,
+	DDEIFEXEC               = 8,
+	DDEAPPLICATION          = 9,
+	DDETOPIC                = 10,
+	INFOTIP                 = 11,
+	QUICKTIP                = 12,
+	TILEINFO                = 13,
+	CONTENTTYPE             = 14,
+	DEFAULTICON             = 15,
+	SHELLEXTENSION          = 16,
+	DROPTARGET              = 17,
+	DELEGATEEXECUTE         = 18,
+	SUPPORTED_URI_PROTOCOLS = 19,
+	PROGID                  = 20,
+	APPID                   = 21,
+	APPPUBLISHER            = 22,
+	APPICONREFERENCE        = 23,
+	MAX                     = 24,
+}
+
+// `IShellItem::GetDisplayName` display name format.
+SIGDN :: enum u32 {
+	NORMALDISPLAY               = 0x00000000,
+	PARENTRELATIVEPARSING       = 0x80018001,
+	DESKTOPABSOLUTEPARSING      = 0x80028000,
+	PARENTRELATIVEEDITING       = 0x80031001,
+	DESKTOPABSOLUTEEDITING      = 0x8004c000,
+	FILESYSPATH                 = 0x80058000,
+	URL                         = 0x80068000,
+	PARENTRELATIVEFORADDRESSBAR = 0x8007c001,
+	PARENTRELATIVE              = 0x80080001,
+	PARENTRELATIVEFORUI         = 0x80094001,
+}
+
+// `ITaskbarList3::SetProgressState` state values.
+TBPFLAG :: enum DWORD {
+	NOPROGRESS    = 0x00000000,
+	INDETERMINATE = 0x00000001,
+	NORMAL        = 0x00000002,
+	ERROR         = 0x00000004,
+	PAUSED        = 0x00000008,
+}
+
+// Token information classes for `GetTokenInformation`.
+TOKEN_INFORMATION_CLASS :: enum DWORD {
+	TokenUser                            = 1,
+	TokenGroups                          = 2,
+	TokenPrivileges                      = 3,
+	TokenOwner                           = 4,
+	TokenPrimaryGroup                    = 5,
+	TokenDefaultDacl                     = 6,
+	TokenSource                          = 7,
+	TokenType                            = 8,
+	TokenImpersonationLevel              = 9,
+	TokenStatistics                      = 10,
+	TokenRestrictedSids                  = 11,
+	TokenSessionId                       = 12,
+	TokenGroupsAndPrivileges             = 13,
+	TokenSessionReference                = 14,
+	TokenSandBoxInert                    = 15,
+	TokenAuditPolicy                     = 16,
+	TokenOrigin                          = 17,
+	TokenElevationType                   = 18,
+	TokenLinkedToken                     = 19,
+	TokenElevation                       = 20,
+	TokenHasRestrictions                 = 21,
+	TokenAccessInformation               = 22,
+	TokenVirtualizationAllowed           = 23,
+	TokenVirtualizationEnabled           = 24,
+	TokenIntegrityLevel                  = 25,
+	TokenUIAccess                        = 26,
+	TokenMandatoryPolicy                 = 27,
+	TokenLogonSid                        = 28,
+	TokenIsAppContainer                  = 29,
+	TokenCapabilities                    = 30,
+	TokenAppContainerSid                 = 31,
+	TokenAppContainerNumber              = 32,
+	TokenUserClaimAttributes             = 33,
+	TokenDeviceClaimAttributes           = 34,
+	TokenRestrictedUserClaimAttributes   = 35,
+	TokenRestrictedDeviceClaimAttributes = 36,
+	TokenDeviceGroups                    = 37,
+	TokenRestrictedDeviceGroups          = 38,
+	TokenSecurityAttributes              = 39,
+	TokenIsRestricted                    = 40,
+	TokenProcessTrustLevel               = 41,
+	TokenPrivateNameSpace                = 42,
+	TokenSingletonAttributes             = 43,
+	TokenBnoIsolation                    = 44,
+	TokenChildProcessFlags               = 45,
+	TokenIsLessPrivilegedAppContainer    = 46,
+	TokenIsSandboxed                     = 47,
+	TokenIsAppSilo                       = 48,
+	TokenLoggingInformation              = 49,
+	MaxTokenInfoClass                    = 50,
+}
+
+// `MiniDumpWriteDump` type bitmask.
+MINIDUMP_TYPE :: distinct DWORD
+
+// Backing GUID value for CLSID_FileOpenDialog.
+CLSID_FileOpenDialog_Data := GUID{0xDC1C5A9C, 0xE88A, 0x4DDE, {0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7}}
+// COM class identifier pointer for the standard File Open dialog.
+CLSID_FileOpenDialog: ^GUID
+
+// Backing GUID value for CLSID_FileSaveDialog.
+CLSID_FileSaveDialog_Data := GUID{0xC0B4E2F3, 0xBA21, 0x4773, {0x8D, 0xBA, 0x33, 0x5E, 0xC9, 0x46, 0xEB, 0x8B}}
+// COM class identifier pointer for the standard File Save dialog.
+CLSID_FileSaveDialog: ^GUID
+
+// Backing GUID value for CLSID_TaskbarList.
+CLSID_TaskbarList_Data    := GUID{0x56FDF344, 0xFD6D, 0x11D0, {0x95, 0x8A, 0x00, 0x60, 0x97, 0xC9, 0xA0, 0x90}}
+// COM class identifier pointer for the Windows taskbar list object.
+CLSID_TaskbarList: ^GUID
+
+// Backing GUID value for IID_IFileOpenDialog.
+IID_IFileOpenDialog_Data  := GUID{0xD57C7288, 0xD4AD, 0x4768, {0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60}}
+// COM interface identifier pointer for IFileOpenDialog.
+IID_IFileOpenDialog: ^GUID
+
+// Backing GUID value for IID_IFileSaveDialog.
+IID_IFileSaveDialog_Data  := GUID{0x84BCCD23, 0x5FDE, 0x4CDB, {0xAE, 0xA4, 0xAF, 0x64, 0xB8, 0x3D, 0x78, 0xAB}}
+// COM interface identifier pointer for IFileSaveDialog.
+IID_IFileSaveDialog: ^GUID
+
+// Backing GUID value for IID_IShellItem.
+IID_IShellItem_Data       := GUID{0x43826D1E, 0xE718, 0x42EE, {0xBC, 0x55, 0xA1, 0xE2, 0x61, 0xC3, 0x7B, 0xFE}}
+// COM interface identifier pointer for IShellItem.
+IID_IShellItem: ^GUID
+
+// Backing GUID value for IID_ITaskbarList3.
+IID_ITaskbarList3_Data    := GUID{0xEA1AFB91, 0x9E28, 0x4B86, {0x90, 0xE9, 0x9E, 0x9F, 0x8A, 0x5E, 0xEF, 0xAF}}
+// COM interface identifier pointer for ITaskbarList3.
+IID_ITaskbarList3: ^GUID
+
+@(init, private = "file")
+init_com_guids :: proc() {
+	CLSID_FileOpenDialog = &CLSID_FileOpenDialog_Data
+	CLSID_FileSaveDialog = &CLSID_FileSaveDialog_Data
+	CLSID_TaskbarList    = &CLSID_TaskbarList_Data
+	IID_IFileOpenDialog  = &IID_IFileOpenDialog_Data
+	IID_IFileSaveDialog  = &IID_IFileSaveDialog_Data
+	IID_IShellItem       = &IID_IShellItem_Data
+	IID_ITaskbarList3    = &IID_ITaskbarList3_Data
+}
+
+// Known Folder GUID for the all-users Start Menu Programs directory.
+FOLDERID_CommonPrograms  :: GUID{0x0139D44E, 0x6AFE, 0x49F2, {0x86, 0x90, 0x3D, 0xAF, 0xCA, 0xE6, 0xFF, 0xB8}}
+// Known Folder GUID for the current user's Desktop directory.
+FOLDERID_Desktop         :: GUID{0xB4BFCC3A, 0xDB2C, 0x424C, {0xB0, 0x29, 0x7F, 0xE9, 0x9A, 0x87, 0xC6, 0x41}}
+// Known Folder GUID for the current user's Documents directory.
+FOLDERID_Documents       :: GUID{0xFDD39AD0, 0x238F, 0x46AF, {0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7}}
+// Known Folder GUID for the current user's Downloads directory.
+FOLDERID_Downloads       :: GUID{0x374DE290, 0x123F, 0x4565, {0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B}}
+// Known Folder GUID for the current user's Local AppData directory.
+FOLDERID_LocalAppData    :: GUID{0xF1B32785, 0x6FBA, 0x4FCF, {0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91}}
+// Known Folder GUID for the current user's Music directory.
+FOLDERID_Music           :: GUID{0x4BD8D571, 0x6D19, 0x48D3, {0xBE, 0x97, 0x42, 0x22, 0x20, 0x08, 0x0E, 0x43}}
+// Known Folder GUID for the current user's Pictures directory.
+FOLDERID_Pictures        :: GUID{0x33E28130, 0x4E1E, 0x4676, {0x83, 0x5A, 0x98, 0x39, 0x5C, 0x3B, 0xC3, 0xBB}}
+// Known Folder GUID for the current user's home profile directory.
+FOLDERID_Profile         :: GUID{0x5E6C858F, 0x0E22, 0x4760, {0x9A, 0xFE, 0xEA, 0x33, 0x17, 0xB6, 0x71, 0x73}}
+// Known Folder GUID for the native Program Files directory.
+FOLDERID_ProgramFiles    :: GUID{0x905E63B6, 0xC1BF, 0x494E, {0xB2, 0x9C, 0x65, 0xB7, 0x32, 0xD3, 0xD2, 0x1A}}
+// Known Folder GUID for the 32-bit Program Files (x86) directory.
+FOLDERID_ProgramFilesX86 :: GUID{0x7C5A40EF, 0xA0FB, 0x4BFC, {0x87, 0x4A, 0xC0, 0xF2, 0xE0, 0xB9, 0xFA, 0x8E}}
+// Known Folder GUID for the current user's Start Menu Programs directory.
+FOLDERID_Programs        :: GUID{0xA77F5D77, 0x2E2B, 0x44C3, {0xA6, 0xA2, 0xAB, 0xA6, 0x01, 0x05, 0x4A, 0x51}}
+// Known Folder GUID for the current user's Roaming AppData directory.
+FOLDERID_RoamingAppData  :: GUID{0x3EB685DB, 0x65F9, 0x4CF6, {0xA0, 0x3A, 0xE3, 0xEF, 0x65, 0x72, 0x9F, 0x3D}}
+// Known Folder GUID for the current user's Videos directory.
+FOLDERID_Videos          :: GUID{0x18989B1D, 0x99B5, 0x455B, {0x84, 0x1C, 0xAB, 0x7C, 0x74, 0xE4, 0xDD, 0xFC}}
+
+// COM storage statistics structure returned by IStream and IStorage Stat methods (80 bytes).
+STATSTG :: struct {
+	pwcsName:          LPWSTR,
+	type:              DWORD,
+	cbSize:            ULARGE_INTEGER,
+	mtime:             FILETIME,
+	ctime:             FILETIME,
+	atime:             FILETIME,
+	grfMode:           DWORD,
+	grfLocksSupported: DWORD,
+	clsid:             CLSID,
+	grfStateBits:      DWORD,
+	reserved:          DWORD,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(STATSTG) == 80)
+	#assert(offset_of(STATSTG, cbSize) == 16)
+	#assert(offset_of(STATSTG, clsid) == 56)
+}
+
+// File dialog filter specification pairing a display name with a wildcard pattern (16 bytes).
+COMDLG_FILTERSPEC :: struct {
+	pszName: LPCWSTR,
+	pszSpec: LPCWSTR,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(COMDLG_FILTERSPEC) == 16)
+}
+
+// Parameters and output handles for ShellExecuteExW (112 bytes).
+SHELLEXECUTEINFOW :: struct {
+	cbSize:       DWORD,
+	fMask:        ULONG,
+	hwnd:         HWND,
+	lpVerb:       LPCWSTR,
+	lpFile:       LPCWSTR,
+	lpParameters: LPCWSTR,
+	lpDirectory:  LPCWSTR,
+	nShow:        INT,
+	hInstApp:     HINSTANCE,
+	lpIDList:     LPVOID,
+	lpClass:      LPCWSTR,
+	hkeyClass:    HKEY,
+	dwHotKey:     DWORD,
+	using _u: struct #raw_union {
+		hIcon:    HANDLE,
+		hMonitor: HANDLE,
+	},
+	hProcess:     HANDLE,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(SHELLEXECUTEINFOW) == 112)
+	#assert(offset_of(SHELLEXECUTEINFOW, hwnd) == 8)
+	#assert(offset_of(SHELLEXECUTEINFOW, nShow) == 48)
+	#assert(offset_of(SHELLEXECUTEINFOW, hInstApp) == 56)
+	#assert(offset_of(SHELLEXECUTEINFOW, hkeyClass) == 80)
+	#assert(offset_of(SHELLEXECUTEINFOW, hIcon) == 96)
+	#assert(offset_of(SHELLEXECUTEINFOW, hProcess) == 104)
+}
+
+// Taskbar notification area icon configuration passed to Shell_NotifyIconW (976 bytes).
+NOTIFYICONDATAW :: struct {
+	cbSize:           DWORD,
+	hWnd:             HWND,
+	uID:              UINT,
+	uFlags:           UINT,
+	uCallbackMessage: UINT,
+	hIcon:            HICON,
+	szTip:            [128]WCHAR,
+	dwState:          DWORD,
+	dwStateMask:      DWORD,
+	szInfo:           [256]WCHAR,
+	using _u: struct #raw_union {
+		uTimeout: UINT,
+		uVersion: UINT,
+	},
+	szInfoTitle:      [64]WCHAR,
+	dwInfoFlags:      DWORD,
+	guidItem:         GUID,
+	hBalloonIcon:     HICON,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(NOTIFYICONDATAW) == 976)
+	#assert(offset_of(NOTIFYICONDATAW, hWnd) == 8)
+	#assert(offset_of(NOTIFYICONDATAW, hIcon) == 32)
+	#assert(offset_of(NOTIFYICONDATAW, szTip) == 40)
+	#assert(offset_of(NOTIFYICONDATAW, szInfo) == 304)
+	#assert(offset_of(NOTIFYICONDATAW, uTimeout) == 816)
+	#assert(offset_of(NOTIFYICONDATAW, szInfoTitle) == 820)
+	#assert(offset_of(NOTIFYICONDATAW, guidItem) == 952)
+	#assert(offset_of(NOTIFYICONDATAW, hBalloonIcon) == 968)
+}
+
+// Desktop appbar geometry and state structure passed to SHAppBarMessage (48 bytes).
+APPBARDATA :: struct {
+	cbSize:           DWORD,
+	hWnd:             HWND,
+	uCallbackMessage: UINT,
+	uEdge:            UINT,
+	rc:               RECT,
+	lParam:           LPARAM,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(APPBARDATA) == 48)
+}
+
+// Inclusive start and end page numbers for PrintDlgExW (8 bytes).
+PRINTPAGERANGE :: struct {
+	nFromPage: DWORD,
+	nToPage:   DWORD,
+}
+#assert(size_of(PRINTPAGERANGE) == 8)
+
+// Legacy Print dialog configuration structure passed to PrintDlgW (120 bytes).
+PRINTDLGW :: struct {
+	lStructSize:         DWORD,
+	hwndOwner:           HWND,
+	hDevMode:            HGLOBAL,
+	hDevNames:           HGLOBAL,
+	hDC:                 HDC,
+	Flags:               DWORD,
+	nFromPage:           WORD,
+	nToPage:             WORD,
+	nMinPage:            WORD,
+	nMaxPage:            WORD,
+	nCopies:             WORD,
+	hInstance:           HINSTANCE,
+	lCustData:           LPARAM,
+	lpfnPrintHook:       rawptr,
+	lpfnSetupHook:       rawptr,
+	lpPrintTemplateName: LPCWSTR,
+	lpSetupTemplateName: LPCWSTR,
+	hPrintTemplate:      HGLOBAL,
+	hSetupTemplate:      HGLOBAL,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(PRINTDLGW) == 120)
+	#assert(offset_of(PRINTDLGW, hwndOwner) == 8)
+	#assert(offset_of(PRINTDLGW, Flags) == 40)
+	#assert(offset_of(PRINTDLGW, nCopies) == 52)
+	#assert(offset_of(PRINTDLGW, hInstance) == 56)
+	#assert(offset_of(PRINTDLGW, hSetupTemplate) == 112)
+}
+
+// Print property sheet configuration structure passed to PrintDlgExW (136 bytes).
+PRINTDLGEXW :: struct {
+	lStructSize:         DWORD,
+	hwndOwner:           HWND,
+	hDevMode:            HGLOBAL,
+	hDevNames:           HGLOBAL,
+	hDC:                 HDC,
+	Flags:               DWORD,
+	Flags2:              DWORD,
+	ExclusionFlags:      DWORD,
+	nPageRanges:         DWORD,
+	nMaxPageRanges:      DWORD,
+	lpPageRanges:        ^PRINTPAGERANGE,
+	nMinPage:            DWORD,
+	nMaxPage:            DWORD,
+	nCopies:             DWORD,
+	hInstance:           HINSTANCE,
+	lpPrintTemplateName: LPCWSTR,
+	lpCallback:          LPUNKNOWN,
+	nPropertyPages:      DWORD,
+	lphPropertyPages:    ^HANDLE,
+	nStartPage:          DWORD,
+	dwResultAction:      DWORD,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(PRINTDLGEXW) == 136)
+	#assert(offset_of(PRINTDLGEXW, hwndOwner) == 8)
+	#assert(offset_of(PRINTDLGEXW, lpPageRanges) == 64)
+	#assert(offset_of(PRINTDLGEXW, hInstance) == 88)
+	#assert(offset_of(PRINTDLGEXW, lphPropertyPages) == 120)
+	#assert(offset_of(PRINTDLGEXW, dwResultAction) == 132)
+}
+
+// DbgHelp symbol metadata header populated by SymFromAddrW (88 bytes plus variable name buffer).
+SYMBOL_INFOW :: struct {
+	SizeOfStruct: ULONG,
+	TypeIndex:    ULONG,
+	Reserved:     [2]ULONG64,
+	Index:        ULONG,
+	Size:         ULONG,
+	ModBase:      ULONG64,
+	Flags:        ULONG,
+	Value:        ULONG64,
+	Address:      ULONG64,
+	Register:     ULONG,
+	Scope:        ULONG,
+	Tag:          ULONG,
+	NameLen:      ULONG,
+	MaxNameLen:   ULONG,
+	Name:         [1]WCHAR,
+}
+#assert(size_of(SYMBOL_INFOW) == 88)
+#assert(offset_of(SYMBOL_INFOW, ModBase) == 32)
+#assert(offset_of(SYMBOL_INFOW, Value) == 48)
+#assert(offset_of(SYMBOL_INFOW, Address) == 56)
+#assert(offset_of(SYMBOL_INFOW, Name) == 84)
+
+// DbgHelp source file and line number entry populated by SymGetLineFromAddrW64 (40 bytes).
+IMAGEHLP_LINEW64 :: struct {
+	SizeOfStruct: DWORD,
+	Key:          PVOID,
+	LineNumber:   DWORD,
+	FileName:     PWSTR,
+	Address:      DWORD64,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(IMAGEHLP_LINEW64) == 40)
+}
+
+// Exception context descriptor passed to MiniDumpWriteDump (16 bytes, 4-byte aligned per pshpack4.h).
+MINIDUMP_EXCEPTION_INFORMATION :: struct #packed #align(4) {
+	ThreadId:          DWORD,
+	ExceptionPointers: ^EXCEPTION_POINTERS,
+	ClientPointers:    BOOL,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(MINIDUMP_EXCEPTION_INFORMATION) == 16)
+	#assert(align_of(MINIDUMP_EXCEPTION_INFORMATION) == 4)
+	#assert(offset_of(MINIDUMP_EXCEPTION_INFORMATION, ThreadId) == 0)
+	#assert(offset_of(MINIDUMP_EXCEPTION_INFORMATION, ExceptionPointers) == 4)
+	#assert(offset_of(MINIDUMP_EXCEPTION_INFORMATION, ClientPointers) == 12)
+}
+
+// Process working set and pagefile memory counters populated by GetProcessMemoryInfo (72 bytes).
+PROCESS_MEMORY_COUNTERS :: struct {
+	cb:                         DWORD,
+	PageFaultCount:             DWORD,
+	PeakWorkingSetSize:         SIZE_T,
+	WorkingSetSize:             SIZE_T,
+	QuotaPeakPagedPoolUsage:    SIZE_T,
+	QuotaPagedPoolUsage:        SIZE_T,
+	QuotaPeakNonPagedPoolUsage: SIZE_T,
+	QuotaNonPagedPoolUsage:     SIZE_T,
+	PagefileUsage:              SIZE_T,
+	PeakPagefileUsage:          SIZE_T,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(PROCESS_MEMORY_COUNTERS) == 72)
+}
+
+// Extended process memory counters including PrivateUsage for GetProcessMemoryInfo (80 bytes).
+PROCESS_MEMORY_COUNTERS_EX :: struct {
+	cb:                         DWORD,
+	PageFaultCount:             DWORD,
+	PeakWorkingSetSize:         SIZE_T,
+	WorkingSetSize:             SIZE_T,
+	QuotaPeakPagedPoolUsage:    SIZE_T,
+	QuotaPagedPoolUsage:        SIZE_T,
+	QuotaPeakNonPagedPoolUsage: SIZE_T,
+	QuotaNonPagedPoolUsage:     SIZE_T,
+	PagefileUsage:              SIZE_T,
+	PeakPagefileUsage:          SIZE_T,
+	PrivateUsage:               SIZE_T,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(PROCESS_MEMORY_COUNTERS_EX) == 80)
+}
+
+// Operating system version information structure populated by RtlGetVersion (284 bytes).
+OSVERSIONINFOEXW :: struct {
+	dwOSVersionInfoSize: DWORD,
+	dwMajorVersion:      DWORD,
+	dwMinorVersion:      DWORD,
+	dwBuildNumber:       DWORD,
+	dwPlatformId:        DWORD,
+	szCSDVersion:        [128]WCHAR,
+	wServicePackMajor:   WORD,
+	wServicePackMinor:   WORD,
+	wSuiteMask:          WORD,
+	wProductType:        BYTE,
+	wReserved:           BYTE,
+}
+#assert(size_of(OSVERSIONINFOEXW) == 284)
+
+// COM interface representing an item in the Windows Shell namespace.
+IShellItem :: struct {
+	using vtbl: ^IShellItem_VTable,
+}
+// Virtual method table for the COM IShellItem interface.
+IShellItem_VTable :: struct {
+	QueryInterface: proc "win64" (this: ^IShellItem, riid: REFIID, ppv: ^rawptr) -> HRESULT,
+	AddRef:         proc "win64" (this: ^IShellItem) -> ULONG,
+	Release:        proc "win64" (this: ^IShellItem) -> ULONG,
+	BindToHandler:  proc "win64" (this: ^IShellItem, pbc: rawptr, bhid: REFGUID, riid: REFIID, ppv: ^rawptr) -> HRESULT,
+	GetParent:      proc "win64" (this: ^IShellItem, ppsi: ^^IShellItem) -> HRESULT,
+	GetDisplayName: proc "win64" (this: ^IShellItem, sigdnName: SIGDN, ppszName: ^LPWSTR) -> HRESULT,
+	GetAttributes:  proc "win64" (this: ^IShellItem, sfgaoMask: DWORD, psfgaoAttribs: ^DWORD) -> HRESULT,
+	Compare:        proc "win64" (this: ^IShellItem, psi: ^IShellItem, hint: DWORD, piOrder: ^INT) -> HRESULT,
+}
+
+// COM interface representing an ordered collection of IShellItem objects.
+IShellItemArray :: struct {
+	using vtbl: ^IShellItemArray_VTable,
+}
+// Virtual method table for the COM IShellItemArray interface.
+IShellItemArray_VTable :: struct {
+	QueryInterface:             proc "win64" (this: ^IShellItemArray, riid: REFIID, ppv: ^rawptr) -> HRESULT,
+	AddRef:                     proc "win64" (this: ^IShellItemArray) -> ULONG,
+	Release:                    proc "win64" (this: ^IShellItemArray) -> ULONG,
+	BindToHandler:              proc "win64" (this: ^IShellItemArray, pbc: rawptr, bhid: REFIID, riid: REFIID, ppv: ^rawptr) -> HRESULT,
+	GetPropertyStore:           proc "win64" (this: ^IShellItemArray, flags: DWORD, riid: REFIID, ppv: ^rawptr) -> HRESULT,
+	GetPropertyDescriptionList: proc "win64" (this: ^IShellItemArray, key_type: rawptr, riid: REFIID, ppv: ^rawptr) -> HRESULT,
+	GetAttributes:              proc "win64" (this: ^IShellItemArray, attrib_flags: DWORD, sfgaoMask: DWORD, psfgaoAttribs: ^DWORD) -> HRESULT,
+	GetCount:                   proc "win64" (this: ^IShellItemArray, pdwNumItems: ^DWORD) -> HRESULT,
+	GetItemAt:                  proc "win64" (this: ^IShellItemArray, dwIndex: DWORD, ppsi: ^^IShellItem) -> HRESULT,
+	EnumItems:                  proc "win64" (this: ^IShellItemArray, ppenumShellItems: ^rawptr) -> HRESULT,
+}
+
+// Base COM interface shared by Windows Open and Save file dialogs.
+IFileDialog :: struct {
+	using vtbl: ^IFileDialog_VTable,
+}
+// Virtual method table for the COM IFileDialog interface.
+IFileDialog_VTable :: struct {
+	QueryInterface:      proc "win64" (this: ^IFileDialog, riid: REFIID, ppv: ^rawptr) -> HRESULT,
+	AddRef:              proc "win64" (this: ^IFileDialog) -> ULONG,
+	Release:             proc "win64" (this: ^IFileDialog) -> ULONG,
+	Show:                proc "win64" (this: ^IFileDialog, hwndOwner: HWND) -> HRESULT,
+	SetFileTypes:        proc "win64" (this: ^IFileDialog, cFileTypes: UINT, rgFilterSpec: ^COMDLG_FILTERSPEC) -> HRESULT,
+	SetFileTypeIndex:    proc "win64" (this: ^IFileDialog, iFileType: UINT) -> HRESULT,
+	GetFileTypeIndex:    proc "win64" (this: ^IFileDialog, piFileType: ^UINT) -> HRESULT,
+	Advise:              proc "win64" (this: ^IFileDialog, pfde: rawptr, pdwCookie: ^DWORD) -> HRESULT,
+	Unadvise:            proc "win64" (this: ^IFileDialog, dwCookie: DWORD) -> HRESULT,
+	SetOptions:          proc "win64" (this: ^IFileDialog, fos: FILEOPENDIALOGOPTIONS) -> HRESULT,
+	GetOptions:          proc "win64" (this: ^IFileDialog, pfos: ^FILEOPENDIALOGOPTIONS) -> HRESULT,
+	SetDefaultFolder:    proc "win64" (this: ^IFileDialog, psi: ^IShellItem) -> HRESULT,
+	SetFolder:           proc "win64" (this: ^IFileDialog, psi: ^IShellItem) -> HRESULT,
+	GetFolder:           proc "win64" (this: ^IFileDialog, ppsi: ^^IShellItem) -> HRESULT,
+	GetCurrentSelection: proc "win64" (this: ^IFileDialog, ppsi: ^^IShellItem) -> HRESULT,
+	SetFileName:         proc "win64" (this: ^IFileDialog, pszName: LPCWSTR) -> HRESULT,
+	GetFileName:         proc "win64" (this: ^IFileDialog, pszName: ^LPWSTR) -> HRESULT,
+	SetTitle:            proc "win64" (this: ^IFileDialog, pszTitle: LPCWSTR) -> HRESULT,
+	SetOkButtonLabel:    proc "win64" (this: ^IFileDialog, pszText: LPCWSTR) -> HRESULT,
+	SetFileNameLabel:    proc "win64" (this: ^IFileDialog, pszLabel: LPCWSTR) -> HRESULT,
+	GetResult:           proc "win64" (this: ^IFileDialog, ppsi: ^^IShellItem) -> HRESULT,
+	AddPlace:            proc "win64" (this: ^IFileDialog, psi: ^IShellItem, fdap: DWORD) -> HRESULT,
+	SetDefaultExtension: proc "win64" (this: ^IFileDialog, pszDefaultExtension: LPCWSTR) -> HRESULT,
+	Close:               proc "win64" (this: ^IFileDialog, hr: HRESULT) -> HRESULT,
+	SetClientGuid:       proc "win64" (this: ^IFileDialog, guid: REFGUID) -> HRESULT,
+	ClearClientData:     proc "win64" (this: ^IFileDialog) -> HRESULT,
+	SetFilter:           proc "win64" (this: ^IFileDialog, pFilter: rawptr) -> HRESULT,
+}
+
+// COM interface for the standard Windows File Open dialog.
+IFileOpenDialog :: struct {
+	using vtbl: ^IFileOpenDialog_VTable,
+}
+// Virtual method table for the COM IFileOpenDialog interface.
+IFileOpenDialog_VTable :: struct {
+	using _file_dialog: IFileDialog_VTable,
+	GetResults:       proc "win64" (this: ^IFileOpenDialog, ppenum: ^^IShellItemArray) -> HRESULT,
+	GetSelectedItems: proc "win64" (this: ^IFileOpenDialog, ppsai: ^^IShellItemArray) -> HRESULT,
+}
+
+// COM interface for the standard Windows File Save dialog.
+IFileSaveDialog :: struct {
+	using vtbl: ^IFileSaveDialog_VTable,
+}
+// Virtual method table for the COM IFileSaveDialog interface.
+IFileSaveDialog_VTable :: struct {
+	using _file_dialog:     IFileDialog_VTable,
+	SetSaveAsItem:          proc "win64" (this: ^IFileSaveDialog, psi: ^IShellItem) -> HRESULT,
+	SetProperties:          proc "win64" (this: ^IFileSaveDialog, pStore: rawptr) -> HRESULT,
+	SetCollectedProperties: proc "win64" (this: ^IFileSaveDialog, pList: rawptr, fAppendDefault: BOOL) -> HRESULT,
+	GetProperties:          proc "win64" (this: ^IFileSaveDialog, ppStore: ^rawptr) -> HRESULT,
+	ApplyProperties:        proc "win64" (this: ^IFileSaveDialog, psi: ^IShellItem, pStore: rawptr, hwnd: HWND, pSink: rawptr) -> HRESULT,
+}
+
+// COM callback sink interface receiving Shell file operation progress notifications.
+IFileOperationProgressSink :: struct {
+	using Vtbl: ^IFileOperationProgressSinkVtbl,
+}
+// Virtual method table for the COM IFileOperationProgressSink interface.
+IFileOperationProgressSinkVtbl :: struct {
+	QueryInterface:   proc "win64" (This: ^IUnknown, riid: REFIID, ppvObject: ^rawptr) -> HRESULT,
+	AddRef:           proc "win64" (This: ^IUnknown) -> ULONG,
+	Release:          proc "win64" (This: ^IUnknown) -> ULONG,
+	StartOperations:  proc "win64" (this: ^IFileOperationProgressSink) -> HRESULT,
+	FinishOperations: proc "win64" (this: ^IFileOperationProgressSink, hrResult: HRESULT) -> HRESULT,
+	PreRenameItem:    proc "win64" (this: ^IFileOperationProgressSink, dwFlags: DWORD, psiItem: ^IShellItem, pszNewName: LPCWSTR) -> HRESULT,
+	PostRenameItem:   proc "win64" (this: ^IFileOperationProgressSink, dwFlags: DWORD, psiItem: ^IShellItem, pszNewName: LPCWSTR, hrRename: HRESULT, psiNewlyCreated: ^IShellItem) -> HRESULT,
+	PreMoveItem:      proc "win64" (this: ^IFileOperationProgressSink, dwFlags: DWORD, psiItem: ^IShellItem, psiDestinationFolder: ^IShellItem, pszNewName: LPCWSTR) -> HRESULT,
+	PostMoveItem:     proc "win64" (this: ^IFileOperationProgressSink, dwFlags: DWORD, psiItem: ^IShellItem, psiDestinationFolder: ^IShellItem, pszNewName: LPCWSTR, hrMove: HRESULT, psiNewlyCreated: ^IShellItem) -> HRESULT,
+	PreCopyItem:      proc "win64" (this: ^IFileOperationProgressSink, dwFlags: DWORD, psiItem: ^IShellItem, psiDestinationFolder: ^IShellItem, pszNewName: LPCWSTR) -> HRESULT,
+	PostCopyItem:     proc "win64" (this: ^IFileOperationProgressSink, dwFlags: DWORD, psiItem: ^IShellItem, psiDestinationFolder: ^IShellItem, pszNewName: LPCWSTR, hrCopy: HRESULT, psiNewlyCreated: ^IShellItem) -> HRESULT,
+	PreDeleteItem:    proc "win64" (this: ^IFileOperationProgressSink, dwFlags: DWORD, psiItem: ^IShellItem) -> HRESULT,
+	PostDeleteItem:   proc "win64" (this: ^IFileOperationProgressSink, dwFlags: DWORD, psiItem: ^IShellItem, hrDelete: HRESULT, psiNewlyCreated: ^IShellItem) -> HRESULT,
+	PreNewItem:       proc "win64" (this: ^IFileOperationProgressSink, dwFlags: DWORD, psiDestinationFolder: ^IShellItem, pszNewName: LPCWSTR) -> HRESULT,
+	PostNewItem:      proc "win64" (this: ^IFileOperationProgressSink, dwFlags: DWORD, psiDestinationFolder: ^IShellItem, pszNewName: LPCWSTR, pszTemplateName: LPCWSTR, dwFileAttributes: DWORD, hrNew: HRESULT, psiNewItem: ^IShellItem) -> HRESULT,
+	UpdateProgress:   proc "win64" (this: ^IFileOperationProgressSink, iWorkTotal: UINT, iWorkSoFar: UINT) -> HRESULT,
+	ResetTimer:       proc "win64" (this: ^IFileOperationProgressSink) -> HRESULT,
+	PauseTimer:       proc "win64" (this: ^IFileOperationProgressSink) -> HRESULT,
+	ResumeTimer:      proc "win64" (this: ^IFileOperationProgressSink) -> HRESULT,
+}
+
+// COM interface controlling Windows taskbar progress bars, overlay icons, and thumbnails.
+ITaskbarList3 :: struct {
+	using vtbl: ^ITaskbarList3_VTable,
+}
+// Virtual method table for the COM ITaskbarList3 interface.
+ITaskbarList3_VTable :: struct {
+	QueryInterface:        proc "win64" (this: ^ITaskbarList3, riid: REFIID, ppv: ^rawptr) -> HRESULT,
+	AddRef:                proc "win64" (this: ^ITaskbarList3) -> ULONG,
+	Release:               proc "win64" (this: ^ITaskbarList3) -> ULONG,
+	HrInit:                proc "win64" (this: ^ITaskbarList3) -> HRESULT,
+	AddTab:                proc "win64" (this: ^ITaskbarList3, hwnd: HWND) -> HRESULT,
+	DeleteTab:             proc "win64" (this: ^ITaskbarList3, hwnd: HWND) -> HRESULT,
+	ActivateTab:           proc "win64" (this: ^ITaskbarList3, hwnd: HWND) -> HRESULT,
+	SetActiveAlt:          proc "win64" (this: ^ITaskbarList3, hwnd: HWND) -> HRESULT,
+	MarkFullscreenWindow:  proc "win64" (this: ^ITaskbarList3, hwnd: HWND, fFullscreen: BOOL) -> HRESULT,
+	SetProgressValue:      proc "win64" (this: ^ITaskbarList3, hwnd: HWND, ullCompleted: ULONGLONG, ullTotal: ULONGLONG) -> HRESULT,
+	SetProgressState:      proc "win64" (this: ^ITaskbarList3, hwnd: HWND, tbpFlags: TBPFLAG) -> HRESULT,
+	RegisterTab:           proc "win64" (this: ^ITaskbarList3, hwndTab: HWND, hwndMDI: HWND) -> HRESULT,
+	UnregisterTab:         proc "win64" (this: ^ITaskbarList3, hwndTab: HWND) -> HRESULT,
+	SetTabOrder:           proc "win64" (this: ^ITaskbarList3, hwndTab: HWND, hwndInsertBefore: HWND) -> HRESULT,
+	SetTabActive:          proc "win64" (this: ^ITaskbarList3, hwndTab: HWND, hwndMDI: HWND, dwReserved: DWORD) -> HRESULT,
+	ThumbBarAddButtons:    proc "win64" (this: ^ITaskbarList3, hwnd: HWND, cButtons: UINT, pButton: rawptr) -> HRESULT,
+	ThumbBarUpdateButtons: proc "win64" (this: ^ITaskbarList3, hwnd: HWND, cButtons: UINT, pButton: rawptr) -> HRESULT,
+	ThumbBarSetImageList:  proc "win64" (this: ^ITaskbarList3, hwnd: HWND, himl: HIMAGELIST) -> HRESULT,
+	SetOverlayIcon:        proc "win64" (this: ^ITaskbarList3, hwnd: HWND, hIcon: HICON, pszDescription: LPCWSTR) -> HRESULT,
+	SetThumbnailTooltip:   proc "win64" (this: ^ITaskbarList3, hwnd: HWND, pszTip: LPCWSTR) -> HRESULT,
+	SetThumbnailClip:      proc "win64" (this: ^ITaskbarList3, hwnd: HWND, prcClip: ^RECT) -> HRESULT,
+}
+#if size_of(rawptr) == 8 {
+	#assert(size_of(IShellItem_VTable) == 64)
+	#assert(size_of(IShellItemArray_VTable) == 80)
+	#assert(size_of(IFileDialog_VTable) == 216)
+	#assert(size_of(IFileOpenDialog_VTable) == 232)
+	#assert(size_of(IFileSaveDialog_VTable) == 256)
+	#assert(size_of(IFileOperationProgressSinkVtbl) == 152)
+	#assert(size_of(ITaskbarList3_VTable) == 168)
+}
+
+// The DLLs of the procedures below: the writer of `formula build` imports each procedure from the DLL that its block
+// names, and checks it against the exports of that DLL (src/md/infrastructure/outputs.md, the section of Windows).
+ole32    :: #foreign "system:Ole32.lib"
+shell32  :: #foreign "system:Shell32.lib"
+comctl32 :: #foreign "system:Comctl32.lib"
+comdlg32 :: #foreign "system:Comdlg32.lib"
+shlwapi  :: #foreign "system:Shlwapi.lib"
+advapi32 :: #foreign "system:Advapi32.lib"
+dbghelp  :: #foreign "system:Dbghelp.lib"
+psapi    :: #foreign "system:Psapi.lib"
+ntdll    :: #foreign "system:Ntdll.lib"
+
+#foreign ole32 {
+	// Initializes the COM library for use by the calling thread (ole32.dll).
+	CoInitializeEx   :: proc "win64" (reserved: LPVOID, co_init: COINIT) -> HRESULT ---
+	// Closes the COM library on the current thread (ole32.dll).
+	CoUninitialize   :: proc "win64" () ---
+	// Creates an uninitialized COM object of the class associated with a CLSID (ole32.dll).
+	CoCreateInstance :: proc "win64" (rclsid: REFCLSID, outer: LPUNKNOWN, cls_context: DWORD, riid: REFIID, ppv: ^LPVOID) -> HRESULT ---
+	// Allocates a block of COM task memory using the default allocator (ole32.dll).
+	CoTaskMemAlloc   :: proc "win64" (cb: SIZE_T) -> LPVOID ---
+	// Frees a block of COM task memory allocated by CoTaskMemAlloc or Shell APIs (ole32.dll).
+	CoTaskMemFree    :: proc "win64" (pv: LPVOID) ---
+}
+
+#foreign shell32 {
+	// Parses a UTF-16 command-line string into an array of argument pointers (shell32.dll).
+	CommandLineToArgvW          :: proc "win64" (cmd_line: LPCWSTR, num_args: ^c_int) -> [^]LPWSTR ---
+	// Retrieves the count or file names of dropped files from an HDROP handle (shell32.dll).
+	DragQueryFileW              :: proc "win64" (hdrop: HDROP, file_index: UINT, file_name: LPWSTR, cch: UINT) -> UINT ---
+	// Performs a Shell verb operation such as open or print on a file or URL (shell32.dll).
+	ShellExecuteW               :: proc "win64" (hwnd: HWND, operation: LPCWSTR, file: LPCWSTR, parameters: LPCWSTR, directory: LPCWSTR, show_cmd: INT) -> HINSTANCE ---
+	// Performs a Shell verb operation configured by a SHELLEXECUTEINFOW structure (shell32.dll).
+	ShellExecuteExW             :: proc "win64" (exec_info: ^SHELLEXECUTEINFOW) -> BOOL ---
+	// Sends an add, modify, or delete message to the taskbar notification area (shell32.dll).
+	Shell_NotifyIconW           :: proc "win64" (message: DWORD, data: ^NOTIFYICONDATAW) -> BOOL ---
+	// Sends an appbar registration or query message to the Windows taskbar (shell32.dll).
+	SHAppBarMessage             :: proc "win64" (message: DWORD, data: ^APPBARDATA) -> UINT_PTR ---
+	// Notifies the Windows Shell of a file system or association change event (shell32.dll).
+	SHChangeNotify              :: proc "win64" (event_id: LONG, flags: UINT, item1: LPCVOID, item2: LPCVOID) ---
+	// Retrieves the full UTF-16 path of a Known Folder identified by its GUID (shell32.dll).
+	SHGetKnownFolderPath        :: proc "win64" (rfid: REFKNOWNFOLDERID, flags: DWORD, token: HANDLE, path: ^PWSTR) -> HRESULT ---
+	// Creates and initializes a Shell item object from a file system parsing path (shell32.dll).
+	SHCreateItemFromParsingName :: proc "win64" (path: LPCWSTR, pbc: rawptr, riid: REFIID, ppv: ^rawptr) -> HRESULT ---
+}
+
+#foreign comctl32 {
+	// Creates an icon handle from an image and mask in an image list (comctl32.dll).
+	ImageList_GetIcon :: proc "win64" (himl: HIMAGELIST, i: INT, flags: UINT) -> HICON ---
+}
+
+#foreign comdlg32 {
+	// Displays the legacy Print dialog box (comdlg32.dll).
+	PrintDlgW            :: proc "win64" (pd: ^PRINTDLGW) -> BOOL ---
+	// Displays the Print property sheet dialog box (comdlg32.dll).
+	PrintDlgExW          :: proc "win64" (pd: ^PRINTDLGEXW) -> HRESULT ---
+	// Returns the common dialog error code from the most recent dialog failure (comdlg32.dll).
+	CommDlgExtendedError :: proc "win64" () -> DWORD ---
+}
+
+#foreign shlwapi {
+	// Searches for and retrieves a file or protocol association string from the registry (shlwapi.dll).
+	AssocQueryStringW :: proc "win64" (flags: ASSOCF, str: ASSOCSTR, assoc: LPCWSTR, extra: LPCWSTR, out: LPWSTR, out_len: ^DWORD) -> HRESULT ---
+}
+
+#foreign advapi32 {
+	// Opens the access token associated with a process handle (advapi32.dll).
+	OpenProcessToken    :: proc "win64" (process_handle: HANDLE, desired_access: DWORD, token_handle: ^HANDLE) -> BOOL ---
+	// Retrieves a specified type of information about an access token (advapi32.dll).
+	GetTokenInformation :: proc "win64" (token_handle: HANDLE, info_class: TOKEN_INFORMATION_CLASS, token_info: LPVOID, info_length: DWORD, return_length: ^DWORD) -> BOOL ---
+	// Opens an existing Windows registry key with requested access rights (advapi32.dll).
+	RegOpenKeyExW       :: proc "win64" (key: HKEY, sub_key: LPCWSTR, options: DWORD, sam_desired: DWORD, result: ^HKEY) -> LSTATUS ---
+	// Creates or opens a Windows registry subkey (advapi32.dll).
+	RegCreateKeyExW     :: proc "win64" (key: HKEY, sub_key: LPCWSTR, reserved: DWORD, class: LPWSTR, options: DWORD, sam_desired: DWORD, security_attributes: ^SECURITY_ATTRIBUTES, result: ^HKEY, disposition: ^DWORD) -> LSTATUS ---
+	// Closes a handle to an open Windows registry key (advapi32.dll).
+	RegCloseKey         :: proc "win64" (key: HKEY) -> LSTATUS ---
+	// Retrieves the type and data for a specified Windows registry value (advapi32.dll).
+	RegGetValueW        :: proc "win64" (key: HKEY, sub_key: LPCWSTR, value: LPCWSTR, flags: DWORD, type: ^DWORD, data: PVOID, data_size: ^DWORD) -> LSTATUS ---
+	// Sets the data and type of a named value under a Windows registry key (advapi32.dll).
+	RegSetValueExW      :: proc "win64" (key: HKEY, value_name: LPCWSTR, reserved: DWORD, type: DWORD, data: ^BYTE, data_size: DWORD) -> LSTATUS ---
+	// Enumerates named values under an open Windows registry key by index (advapi32.dll).
+	RegEnumValueW       :: proc "win64" (key: HKEY, index: DWORD, value_name: LPWSTR, value_name_len: ^DWORD, reserved: ^DWORD, type: ^DWORD, data: ^BYTE, data_size: ^DWORD) -> LSTATUS ---
+	// Retrieves subkey count, value count, and maximum buffer sizes for a registry key (advapi32.dll).
+	RegQueryInfoKeyW    :: proc "win64" (key: HKEY, class: LPWSTR, class_len: ^DWORD, reserved: ^DWORD, sub_keys: ^DWORD, max_sub_key_len: ^DWORD, max_class_len: ^DWORD, values: ^DWORD, max_value_name_len: ^DWORD, max_value_len: ^DWORD, security_descriptor: ^DWORD, last_write_time: ^FILETIME) -> LSTATUS ---
+}
+
+#foreign dbghelp {
+	// Sets the global symbol resolution option flags for DbgHelp (dbghelp.dll).
+	SymSetOptions         :: proc "win64" (sym_options: DWORD) -> DWORD ---
+	// Initializes the DbgHelp symbol handler for a process (dbghelp.dll).
+	SymInitialize         :: proc "win64" (process: HANDLE, user_search_path: LPCSTR, invade_process: BOOL) -> BOOL ---
+	// Retrieves the symbol name and displacement for a code address (dbghelp.dll).
+	SymFromAddrW          :: proc "win64" (process: HANDLE, address: DWORD64, displacement: ^DWORD64, symbol: ^SYMBOL_INFOW) -> BOOL ---
+	// Locates the source file and line number for a code address (dbghelp.dll).
+	SymGetLineFromAddrW64 :: proc "win64" (process: HANDLE, addr: DWORD64, displacement: ^DWORD, line: ^IMAGEHLP_LINEW64) -> BOOL ---
+	// Writes user-mode minidump crash information for a process to a file handle (dbghelp.dll).
+	MiniDumpWriteDump     :: proc "win64" (process: HANDLE, process_id: DWORD, file: HANDLE, dump_type: MINIDUMP_TYPE, exception_param: ^MINIDUMP_EXCEPTION_INFORMATION, user_stream_param: rawptr, callback_param: rawptr) -> BOOL ---
+}
+
+#foreign psapi {
+	// Retrieves working set and pagefile memory usage counters for a process (psapi.dll).
+	GetProcessMemoryInfo :: proc "win64" (process: HANDLE, counters: ^PROCESS_MEMORY_COUNTERS, cb: DWORD) -> BOOL ---
+}
+
+#foreign ntdll {
+	// Retrieves true Windows major, minor, and build version numbers from the kernel (ntdll.dll).
+	RtlGetVersion :: proc "win64" (version_information: ^OSVERSIONINFOEXW) -> NTSTATUS ---
+}

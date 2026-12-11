@@ -1,0 +1,350 @@
+#module os
+
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+
+@(private)
+Linux_Env_Override :: struct {
+	key:   string,
+	value: string,
+	unset: bool,
+}
+
+@(private)
+USE_LIBC_ENV :: #config(THREADS_PTHREAD, false)
+
+#if USE_LIBC_ENV {
+	@(private)
+	#foreign _ {
+		setenv   :: proc "c" (name: cstring, value: cstring, overwrite: i32) -> i32 ---
+		unsetenv :: proc "c" (name: cstring) -> i32 ---
+	}
+
+	@(private)
+	linux_libc_setenv :: proc(key: string, value: string) -> Error {
+		k_scratch: Path_CString_Scratch
+		k_ptr, k_err := path_cstring_acquire(&k_scratch, key)
+		if k_err != .None do return k_err
+		defer path_cstring_release(&k_scratch)
+
+		v_stack: [4096]u8
+		alloc := heap_allocator()
+		v_buf := v_stack[:]
+		v_heap: []u8
+		if len(value) + 1 > len(v_stack) {
+			hb, alloc_err := memory.allocate_bytes_non_zeroed(len(value) + 1, 1, alloc)
+			if alloc_err != .None do return .Out_Of_Memory
+			v_heap = hb
+			v_buf = hb
+		}
+		defer if len(v_heap) > 0 do memory.free(v_heap, alloc)
+		if len(value) > 0 {
+			_ = memory.bytes_copy(v_buf[:len(value)], transmute([]u8)value)
+		}
+		v_buf[len(value)] = 0
+		if setenv(cstring(k_ptr), cstring(&v_buf[0]), 1) != 0 do return .IO_Error
+		return .None
+	}
+
+	@(private)
+	linux_libc_unsetenv :: proc(key: string) -> Error {
+		k_scratch: Path_CString_Scratch
+		k_ptr, k_err := path_cstring_acquire(&k_scratch, key)
+		if k_err != .None do return k_err
+		defer path_cstring_release(&k_scratch)
+		if unsetenv(cstring(k_ptr)) != 0 do return .IO_Error
+		return .None
+	}
+}
+
+@(private)
+linux_env_lock: Atomic(u32)
+
+@(private)
+linux_env_overrides: collections.Array(Linux_Env_Override)
+
+// The environment that the process started with, read from /proc/self/environ once: it never changes, and set_env
+// and unset_env record overrides that a lookup reads first. A program looks up dozens of variables at its start (the
+// capabilities of a terminal, its options), and reading the file for each one cost three system calls and a pass
+// over the whole environment each time.
+@(private)
+linux_initial_environment: []u8
+
+@(private)
+linux_initial_environment_read: Atomic(u32)
+
+@(private)
+linux_initial_environment_bytes :: proc() -> []u8 {
+	if linux_initial_environment_read.load(.Acquire) != 0 do return linux_initial_environment
+	linux_env_lock_acquire()
+	defer linux_env_lock_release()
+	if linux_initial_environment_read.load(.Relaxed) == 0 {
+		// The bytes live as long as the process, as the arguments do.
+		raw, read_err := read_entire_file("/proc/self/environ", heap_allocator())
+		if read_err == .None do linux_initial_environment = raw
+		linux_initial_environment_read.store(1, .Release)
+	}
+	return linux_initial_environment
+}
+
+@(private)
+linux_env_lock_acquire :: proc() {
+	for {
+		_, acquired := linux_env_lock.compare_exchange(0, 1, .Acquire, .Relaxed)
+		if acquired do return
+		for linux_env_lock.load(.Relaxed) != 0 {
+			intrinsics.cpu_relax()
+		}
+	}
+}
+
+@(private)
+linux_env_lock_release :: proc() {
+	linux_env_lock.store(0, .Release)
+}
+
+@(private)
+format_env_pair_alloc :: proc(key: string, value: string, allocator: Allocator, location: Source_Place) -> (pair: string, err: Error) {
+	total := len(key) + 1 + len(value)
+	buffer, alloc_err := memory.allocate_bytes_non_zeroed(total, 1, allocator, location)
+	if alloc_err != .None do return "", allocator_error_to_os_error(alloc_err)
+	_ = memory.bytes_copy(buffer[:len(key)], transmute([]u8)key)
+	buffer[len(key)] = '='
+	if len(value) > 0 {
+		_ = memory.bytes_copy(buffer[len(key) + 1:], transmute([]u8)value)
+	}
+	return transmute(string)buffer, .None
+}
+
+@(private)
+// Finds name in the entries of raw (a name, `=` and a value, each entry ended by a zero byte). It jumps from one entry to the next with
+// the word-wide search of index_byte and compares the name only at the start of an entry: a program looks up dozens
+// of variables, and a test of each byte cost about 18 instructions for each byte of the environment.
+linux_environ_scan :: proc "contextless" (raw: []u8, name: string) -> (value: string, found: bool) #no_bounds_check {
+	text := transmute(string)raw
+	for len(text) > 0 {
+		end := strings.index_byte(text, 0)
+		entry := text if end < 0 else text[:end]
+		if len(entry) > len(name) && entry[len(name)] == '=' && entry[:len(name)] == name {
+			return entry[len(name) + 1:], true
+		}
+		if end < 0 do break
+		text = text[end + 1:]
+	}
+	return "", false
+}
+
+@(private)
+platform_set_env :: proc(key: string, value: string) -> Error {
+	alloc := heap_allocator()
+	linux_env_lock_acquire()
+	defer linux_env_lock_release()
+	#if USE_LIBC_ENV {
+		if libc_err := linux_libc_setenv(key, value); libc_err != .None do return libc_err
+	}
+	if linux_env_overrides.allocator.procedure == nil {
+		linux_env_overrides.allocator = alloc
+	}
+	entries := collections.to_slice(&linux_env_overrides)
+	for index in 0 ..< len(entries) {
+		if entries[index].key == key {
+			cloned_val, val_err := strings.clone(value, alloc)
+			if val_err != .None do return allocator_error_to_os_error(val_err)
+			memory.free(entries[index].value, alloc)
+			entries[index].value = cloned_val
+			entries[index].unset = false
+			return .None
+		}
+	}
+	cloned_key, key_err := strings.clone(key, alloc)
+	if key_err != .None do return allocator_error_to_os_error(key_err)
+	cloned_val, val_err := strings.clone(value, alloc)
+	if val_err != .None {
+		memory.free(cloned_key, alloc)
+		return allocator_error_to_os_error(val_err)
+	}
+	if app_err := collections.append(&linux_env_overrides, Linux_Env_Override{
+		key   = cloned_key,
+		value = cloned_val,
+		unset = false,
+	}); app_err != .None {
+		memory.free(cloned_key, alloc)
+		memory.free(cloned_val, alloc)
+		return allocator_error_to_os_error(app_err)
+	}
+	return .None
+}
+
+@(private)
+platform_unset_env :: proc(key: string) -> Error {
+	alloc := heap_allocator()
+	linux_env_lock_acquire()
+	defer linux_env_lock_release()
+	#if USE_LIBC_ENV {
+		if libc_err := linux_libc_unsetenv(key); libc_err != .None do return libc_err
+	}
+	if linux_env_overrides.allocator.procedure == nil {
+		linux_env_overrides.allocator = alloc
+	}
+	entries := collections.to_slice(&linux_env_overrides)
+	for index in 0 ..< len(entries) {
+		if entries[index].key == key {
+			memory.free(entries[index].value, alloc)
+			entries[index].value = ""
+			entries[index].unset = true
+			return .None
+		}
+	}
+	cloned_key, key_err := strings.clone(key, alloc)
+	if key_err != .None do return allocator_error_to_os_error(key_err)
+	if app_err := collections.append(&linux_env_overrides, Linux_Env_Override{
+		key   = cloned_key,
+		value = "",
+		unset = true,
+	}); app_err != .None {
+		memory.free(cloned_key, alloc)
+		return allocator_error_to_os_error(app_err)
+	}
+	return .None
+}
+
+@(private)
+platform_lookup_env :: proc(key: string, allocator: Allocator, location: Source_Place) -> (value: string, found: bool) {
+	temp_alloc := heap_allocator()
+	ov_handled := false
+	ov_found := false
+	ov_copy := ""
+
+	linux_env_lock_acquire()
+	entries := collections.to_slice(&linux_env_overrides)
+	for entry in entries {
+		if entry.key == key {
+			ov_handled = true
+			if !entry.unset {
+				if len(entry.value) == 0 {
+					ov_found = true
+				} else {
+					cloned, clone_err := strings.clone(entry.value, temp_alloc, location)
+					if clone_err == .None {
+						ov_copy = cloned
+						ov_found = true
+					}
+				}
+			}
+			break
+		}
+	}
+	linux_env_lock_release()
+
+	if ov_handled {
+		defer memory.free(ov_copy, temp_alloc, location)
+		if !ov_found do return "", false
+		if len(ov_copy) == 0 do return "", true
+		out, clone_err := strings.clone(ov_copy, allocator, location)
+		if clone_err != .None do return "", false
+		return out, true
+	}
+
+	raw := linux_initial_environment_bytes()
+	if len(raw) == 0 do return "", false
+
+	got, got_found := linux_environ_scan(raw, key)
+	if !got_found do return "", false
+	if len(got) == 0 do return "", true
+	out, clone_err := strings.clone(got, allocator, location)
+	if clone_err != .None do return "", false
+	return out, true
+}
+
+@(private)
+platform_environ_list :: proc(allocator: Allocator, location: Source_Place) -> (entries: []string, err: Error) {
+	raw_bytes := linux_initial_environment_bytes()
+
+	list := collections.array_make(string, 32, allocator, location)
+	defer collections.destroy(&list, location)
+
+	start := 0
+	fail_err := Error.None
+	for index in 0 ..< len(raw_bytes) {
+		if raw_bytes[index] == 0 {
+			if index > start {
+				cloned, clone_err := strings.clone(transmute(string)(raw_bytes[start:index]), allocator, location)
+				if clone_err != .None {
+					fail_err = allocator_error_to_os_error(clone_err)
+					break
+				}
+				if app_err := collections.append(&list, cloned, location); app_err != .None {
+					memory.free(cloned, allocator, location)
+					fail_err = allocator_error_to_os_error(app_err)
+					break
+				}
+			}
+			start = index + 1
+		}
+	}
+	if fail_err == .None && start < len(raw_bytes) {
+		cloned, clone_err := strings.clone(transmute(string)(raw_bytes[start:]), allocator, location)
+		if clone_err != .None {
+			fail_err = allocator_error_to_os_error(clone_err)
+		} else if app_err := collections.append(&list, cloned, location); app_err != .None {
+			memory.free(cloned, allocator, location)
+			fail_err = allocator_error_to_os_error(app_err)
+		}
+	}
+
+	if fail_err == .None {
+		linux_env_lock_acquire()
+		overrides := collections.to_slice(&linux_env_overrides)
+		for ov in overrides {
+			existing_idx := -1
+			cur_items := collections.to_slice(&list)
+			for idx in 0 ..< len(cur_items) {
+				item := cur_items[idx]
+				if len(item) > len(ov.key) && strings.has_prefix(item, ov.key) && item[len(ov.key)] == '=' {
+					existing_idx = idx
+					break
+				}
+			}
+			if ov.unset {
+				if existing_idx >= 0 {
+					memory.free(cur_items[existing_idx], allocator, location)
+					_ = collections.ordered_remove(&list, existing_idx)
+				}
+			} else {
+				pair, pair_err := format_env_pair_alloc(ov.key, ov.value, allocator, location)
+				if pair_err != .None {
+					fail_err = pair_err
+					break
+				}
+				if existing_idx >= 0 {
+					memory.free(cur_items[existing_idx], allocator, location)
+					cur_items[existing_idx] = pair
+				} else if app_err := collections.append(&list, pair, location); app_err != .None {
+					memory.free(pair, allocator, location)
+					fail_err = allocator_error_to_os_error(app_err)
+					break
+				}
+			}
+		}
+		linux_env_lock_release()
+	}
+
+	items := collections.to_slice(&list)
+	if fail_err != .None {
+		for item in items do memory.free(item, allocator, location)
+		return nil, fail_err
+	}
+	if len(items) == 0 do return nil, .None
+
+	result, slice_err := memory.make_slice_non_zeroed(string, len(items), allocator, location)
+	if slice_err != .None {
+		for item in items do memory.free(item, allocator, location)
+		return nil, allocator_error_to_os_error(slice_err)
+	}
+	for index in 0 ..< len(items) {
+		result[index] = items[index]
+	}
+	return result, .None
+}

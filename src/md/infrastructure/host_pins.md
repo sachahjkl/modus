@@ -43,6 +43,7 @@ lexicon {
 
 - **A version pattern** holds `{version}` once, with literal text around it. `{version}` matches one or more groups of decimal digits joined by `.`, and versions compare group by group as numbers. A tag that does not match (a release candidate such as `v1.2-rc1`) is not a candidate. A pattern that no tag matches is refused with a sentence that names the pattern and the address.
 - **One named argument for each kind of reference**, not one `reference` text. The reader of the declaration sees whether an input moves, and the resolver never has to guess whether a name is a branch or a tag. A call with two is refused by the evaluator, which names the two; a call with no reference is refused at `pins check`, with the name of the input. This replaces the argument `reference` that [../features/sources_over_https.md](../features/sources_over_https.md) had first.
+- **An optional `path` argument** (`path = "library"`): names a relative folder inside the repository tree when the input is a subtree rather than the root. `path` must not start or end with `/`, contain `//`, or contain `..`.
 
 ### A short name for a host: a function of Lex
 
@@ -86,12 +87,16 @@ The tool evaluates `lexicon.lex` with the one evaluator (`lex_evaluator.declarat
 - **One reader, at one border.** The text is read only by the evaluator of Lex. Its canonical output crosses into `lexicon_pins.pins_read`, which gives typed pins or the first fault. A text that does not evaluate is refused with its line and its column; a pin of a wrong form is refused with the name of the pin and of the field, as the canonical output of a value holds no place. The service takes the evaluation of `pins.lex` from the evaluation process and keeps the pins in that output form, so it parses no text.
 - **`pins check` refuses a `pins.lex` that is not byte for byte its canonical rewrite.** It reads the file with the one evaluator, writes the pins again in the canonical form, and compares the bytes. A hand edit that keeps the form passes the comparison and then fails on its hash at the fetch; a hand edit that changes the form fails here.
 
-The fields of a pin, of which `address`, `commit` and `tree` are in each pin. `branch`, `version` and `signature` come with the source functions on modus ([../features/lexicon_inputs.md](../features/lexicon_inputs.md), "What `pins.lex` records"); the host tier writes none of them, and refuses them, as the Nix reader does not read them:
+The fields of a pin, in alphabetical byte order, of which `address`, `commit` and `tree` are required in each pin. `branch`, `nix_archive_hash`, `path`, `signature` and `version` are optional ([../features/lexicon_inputs.md](../features/lexicon_inputs.md), "What `pins.lex` records"):
 
 - **`address`**: the place that the fetch reads, the HTTPS address of the git repository. On the host tier, a repository of GitHub only. The pin holds it so that a reader of `pins.lex` alone (the Nix reader) can fetch; `pins check` refuses an address that is not the one that `lexicon.lex` gives.
+- **`branch`**: optional branch name when the input tracks a branch.
 - **`commit`**: the commit that the reference named at the resolve, 40 lower case hexadecimal digits. Provenance, as in [../features/declarations.md](../features/declarations.md).
-- **`tree`**: the BLAKE3 tree hash of the tree of the commit, in the canonical tree format of modus (`modus:contract/tree_hash`). It is the identity of the input for modus: the value that the native fetcher checks.
-- **`nix_archive_hash`**: the SHA-256 of the Nix archive of the same tree, as Nix writes it (`sha256-` and 44 characters of base64). Only the host tier writes it, and each pin of the host tier holds it. Nix needs it: a pure fetch at evaluation is refused with no such hash, and Nix checks its own hash only.
+- **`nix_archive_hash`**: optional SHA-256 of the Nix archive of the same tree, as Nix writes it (`sha256-` and 44 characters of base64). Present for inputs that Nix fetches at evaluation (`lexpkgs`); omitted for vendored inputs committed in `vendor/<name>` (`std`), which Nix reads directly from the repository tree.
+- **`path`**: optional relative subfolder path inside the repository tree when the input pins a subtree (`path = "library"` for `std`).
+- **`signature`**: optional BLAKE3 signature hash of a signed input.
+- **`tree`**: the BLAKE3 tree hash of the tree of the commit (or of its `path` subfolder), in the canonical tree format of modus (`modus:contract/tree_hash`). It is the identity of the input for modus: the value that the native fetcher and `vendor/<name>` verification check.
+- **`version`**: optional matched version string for `newest_tag`.
 
 **Why two hashes of one tree.** Nix and modus hash a tree in two formats, and neither can check the hash of the other. The tree hash is the identity, and the one that stays: when Nix no longer fetches, `nix_archive_hash` leaves the pin and `tree` does not change. Both come from one resolve, from one copy of the tree, so they name the same bytes.
 
@@ -108,11 +113,11 @@ An existing `pins.lex` that does not read stops the update with its fault: it is
 
 ### `modustool pins check`
 
-With no network: `lexicon.lex` evaluates and each input names one reference of a valid form; `pins.lex` evaluates, each field has its form, and the file is canonical; each declared input has a pin and each pin a declared input; each address is the declared one; the pin of an input declared with `commit` holds that commit. `modustool check static` runs it.
+With no network: `lexicon.lex` evaluates and each input names one reference of a valid form; `pins.lex` evaluates, each field has its form, and the file is canonical; each declared input has a pin and each pin a declared input; each address (and optional `path`) is the declared one; the pin of an input declared with `commit` holds that commit; for every pin whose `vendor/<name>` folder exists (and every vendored pin without `nix_archive_hash`), the `MODTREEC` v3 tree hash of `vendor/<name>` matches `pin.tree`. `modustool check static` runs it.
 
 ### How Nix reads `pins.lex`
 
-`tools/modustool/pins/pins_reader.nix` reads `pins.lex` line by line with `builtins.split` and `builtins.match`. It accepts only the canonical pins form: it checks every line and the order of the names before it gives any pin, and throws on another line with its number and the form that it expected. `{}` on one line gives no pin. An address is a repository of GitHub only, the set that the tool keeps. For each pin it calls the fetch that it takes as its argument, by default `builtins.fetchTree { type = "git"; url = address; rev = commit; narHash = nix_archive_hash; shallow = true; }`, and adds `modusTree`, the tree hash. `flake.nix` gives the result as `lexpkgsSource`, the tree of the input `lexpkgs`.
+`tools/modustool/pins/pins_reader.nix` reads `pins.lex` line by line with `builtins.split` and `builtins.match`. It accepts only the canonical pins form: it checks every line, the required fields (`address`, `commit`, `tree`), the optional canonical fields (`branch`, `nix_archive_hash`, `path`, `signature`, `version`), the exact alphabetical byte order of fields within each pin, and the alphabetical byte order of pin names before it gives any pin, and throws on any unknown field, duplicate field, wrong order, missing required field, or other line with its number and the form that it expected. `{}` on one line gives no pin. An address is a repository of GitHub only, the set that the tool keeps. For each pin with `nix_archive_hash`, it calls the fetch that it takes as its argument, by default `builtins.fetchTree { type = "git"; url = address; rev = commit; narHash = nix_archive_hash; shallow = true; }`, and adds `modusTree`, the tree hash. For a vendored pin with no `nix_archive_hash` (such as `std`), it does not call `fetch` and returns `{ address, commit, modusTree }` (plus `path` when present). `flake.nix` gives the result as `lexpkgsSource`, the tree of the input `lexpkgs`.
 
 - **Why the reader beside the writer.** The format and its readers change together; the folder of the package of the tool holds them.
 - **Why `fetchTree` and not `fetchGit`.** `fetchGit` applies `export-ignore` since Nix 2.20, so its tree is not the tree of the commit; `nix flake prefetch`, which gives the hash, fetches as `fetchTree` does.

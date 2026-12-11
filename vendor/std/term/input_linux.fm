@@ -1,0 +1,98 @@
+#module term
+
+#import "base:intrinsics"
+#import "std:os"
+#import "std:sys/abi"
+#import "std:sys/linux"
+
+// The modes of the standard input before raw mode, which `raw_end` and the handler put back.
+@(private = "file")
+saved_modes: linux.Terminal_Modes
+
+@(private = "file")
+modes_write :: proc "contextless" (modes: ^linux.Terminal_Modes) -> bool {
+	return linux.descriptor_ioctl(linux.STDIN, linux.TCSETS, u64(uintptr(modes))) >= 0
+}
+
+@(private)
+platform_raw_begin :: proc() -> bool {
+	if !os.stream_is_terminal(.Input) do return false
+	modes: linux.Terminal_Modes
+	if linux.descriptor_ioctl(linux.STDIN, linux.TCGETS, u64(uintptr(&modes))) < 0 do return false
+	saved_modes = modes
+	modes.input &= ~(linux.ICRNL | linux.IXON)
+	modes.local &= ~(linux.ICANON | linux.ECHO | linux.ISIG | linux.IEXTEN)
+	modes.characters[linux.VMIN] = 1
+	modes.characters[linux.VTIME] = 0
+	return modes_write(&modes)
+}
+
+@(private)
+platform_raw_end :: proc() {
+	_ = modes_write(&saved_modes)
+}
+
+@(private)
+platform_raw_wait :: proc(milliseconds: i32) -> bool {
+	descriptors := [1]linux.Poll_Fd{{fd = linux.STDIN, events = {.In}}}
+	ready, _ := linux.poll(descriptors[:], milliseconds)
+	return ready > 0
+}
+
+// The signals that end a program and that the guard catches.
+@(private = "file")
+GUARD_SIGNALS :: [4]linux.Signal{.SIGINT, .SIGTERM, .SIGHUP, .SIGQUIT}
+
+// The actions of the signals before the guard; a signal that the program ignores keeps its action (`guarded`).
+@(private = "file")
+previous_actions: [4]linux.Sig_Action
+@(private = "file")
+guarded: [4]bool
+
+// The `rt_sigreturn` that `SA_RESTORER` needs at the end of a handler.
+@(private = "file")
+guard_restorer :: proc #abi(abi.Naked) () {
+	_ = intrinsics.syscall(linux.SYS_RT_SIGRETURN)
+}
+
+// Shows the cursor, restores the input, puts back the action of before and sends the signal again: the program ends
+// by its signal, or the handler of the program runs. System calls only.
+@(private = "file")
+guard_handler :: proc "c" (signal_number: i32) {
+	if guard.hidden > 0 {
+		descriptor := linux.STDOUT if guard.stream == .Output else linux.STDERR
+		_, _ = linux.write(descriptor, transmute([]u8)CURSOR_SHOW)
+	}
+	if guard.raw do _ = modes_write(&saved_modes)
+	signals := GUARD_SIGNALS
+	for index in 0 ..< len(signals) {
+		if i32(signals[index]) == signal_number && guarded[index] do _ = linux.rt_sigaction(signals[index], &previous_actions[index], nil)
+	}
+	_ = linux.tgkill(linux.getpid(), linux.gettid(), linux.Signal(signal_number))
+}
+
+@(private)
+platform_guard_install :: proc() -> bool {
+	action: linux.Sig_Action
+	action.handler = rawptr(guard_handler)
+	action.flags = linux.SA_RESTORER
+	action.restorer = rawptr(guard_restorer)
+	signals := GUARD_SIGNALS
+	for index in 0 ..< len(signals) {
+		guarded[index] = false
+		if linux.rt_sigaction(signals[index], nil, &previous_actions[index]) != .NONE do continue
+		// A signal that the program ignores must stay ignored: `nohup` ignores `SIGHUP`.
+		if previous_actions[index].special == .SIG_IGN do continue
+		guarded[index] = linux.rt_sigaction(signals[index], &action, nil) == .NONE
+	}
+	return true
+}
+
+@(private)
+platform_guard_remove :: proc() {
+	signals := GUARD_SIGNALS
+	for index in 0 ..< len(signals) {
+		if guarded[index] do _ = linux.rt_sigaction(signals[index], &previous_actions[index], nil)
+		guarded[index] = false
+	}
+}

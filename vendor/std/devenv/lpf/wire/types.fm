@@ -1,0 +1,450 @@
+#module wire
+
+// Freestanding binary wire protocol for Language Provider Fabric (LPF) v1.0.
+//
+// `std:devenv/lpf/wire` defines the fixed-size shared-memory control block,
+// 32-byte-aligned single-producer single-consumer (SPSC) ring buffers,
+// lock-free document revision and query superseding slots, and zero-allocation
+// bounds-checked payload encoders and decoders. It has zero OS imports and
+// runs identically in `#run`, Linux, Windows, UEFI, and Modus.
+//
+// ```formula
+// #module example
+//
+// #import "std:devenv/lpf/wire"
+//
+// main :: proc() -> int {
+// 	assert(wire.validate_layout())
+// 	buf: [256]u8
+// 	payload, ok := wire.encode_hello(buf[:], wire.CAP_DIAGNOSTICS | wire.CAP_HOVER, "editor", "/project")
+// 	assert(ok)
+// 	hello, dec_ok := wire.decode_hello(payload)
+// 	assert(dec_ok)
+// 	assert(hello.client_name == "editor")
+// 	assert(hello.root_path == "/project")
+// 	return 0
+// }
+// ```
+
+CONTROL_MAGIC       :: u32(0x3146_504C) // "LPF1" little-endian
+MSG_MAGIC           :: u32(0x4D46_504C) // "LPFM" little-endian
+PROTO_MAJOR         :: u16(1)
+PROTO_MINOR         :: u16(0)
+FRAME_ALIGN         :: u32(32)
+CONTROL_HEADER_SIZE :: u32(16384)
+MAX_DOCS            :: u32(1024)
+MAX_QUERY_SLOTS     :: u32(16)
+MIN_RING_CAPACITY   :: u32(4096)
+DEFAULT_RING_CAP    :: u32(2 * 1024 * 1024)
+
+// Pack a recycled slot index (0..1023) and generation counter into a Doc_Id.
+doc_id_make :: proc "contextless" (slot: u16, gen: u16) -> u32 {
+	return (u32(gen) << 16) | u32(slot & 0x03FF)
+}
+
+doc_id_slot :: proc "contextless" (id: u32) -> u32 {
+	return id & 0x03FF
+}
+
+doc_id_gen :: proc "contextless" (id: u32) -> u16 {
+	return u16(id >> 16)
+}
+
+align32 :: proc "contextless" (n: u32) -> u32 {
+	return (n + 31) & ~u32(31)
+}
+
+is_power_of_two :: proc "contextless" (n: u32) -> bool {
+	return n != 0 && (n & (n - 1)) == 0
+}
+
+Host_State :: enum u32 {
+	Init    = 0,
+	Running = 1,
+	Closing = 2,
+	Closed  = 3,
+	Dead    = 4,
+}
+
+Provider_State :: enum u32 {
+	Init    = 0,
+	Ready   = 1,
+	Closing = 2,
+	Closed  = 3,
+	Crashed = 4,
+}
+
+Query_Slot :: enum u32 {
+	Tokens     = 0,
+	Hover      = 1,
+	Definition = 2,
+	Completion = 3,
+	Signature  = 4,
+	Symbols    = 5,
+	References = 6,
+}
+
+Msg_Kind :: enum u16 {
+	// Framing
+	Pad               = 0x0000,
+
+	// Editor -> Provider
+	Hello             = 0x0100,
+	Shutdown          = 0x0101,
+	Doc_Open          = 0x0102,
+	Doc_Edit          = 0x0103,
+	Doc_Sync          = 0x0104,
+	Doc_Save          = 0x0105,
+	Doc_Close         = 0x0106,
+	Cancel            = 0x0107,
+	Query_Tokens      = 0x0110,
+	Query_Hover       = 0x0111,
+	Query_Definition  = 0x0112,
+	Query_Completion  = 0x0113,
+	Query_Signature   = 0x0114,
+	Query_Symbols     = 0x0115,
+	Query_References  = 0x0116,
+
+	// Provider -> Editor
+	Hello_Ack         = 0x0200,
+	Shutdown_Ack      = 0x0201,
+	Error_Response    = 0x0202,
+	Diagnostics       = 0x0210,
+	Tokens_Result     = 0x0211,
+	Hover_Result      = 0x0212,
+	Locations_Result  = 0x0213,
+	Completion_Result = 0x0214,
+	Symbols_Result    = 0x0215,
+	Progress          = 0x0216,
+	Signature_Result  = 0x0217,
+}
+
+FLAG_FINAL     :: u16(1 << 0)
+FLAG_TRUNCATED :: u16(1 << 1)
+FLAG_PARTIAL   :: u16(1 << 2)
+
+CAP_DIAGNOSTICS :: u32(1 << 0)
+CAP_TOKENS      :: u32(1 << 1)
+CAP_HOVER       :: u32(1 << 2)
+CAP_DEFINITION  :: u32(1 << 3)
+CAP_COMPLETION  :: u32(1 << 4)
+CAP_SIGNATURE   :: u32(1 << 5)
+CAP_SYMBOLS     :: u32(1 << 6)
+CAP_REFERENCES  :: u32(1 << 7)
+
+Severity :: enum u8 {
+	Error   = 1,
+	Warning = 2,
+	Info    = 3,
+	Hint    = 4,
+}
+
+// Semantic token kinds ordered so 0..5 match basic syntax classes directly,
+// while richer language-aware kinds extend from 6 upward.
+Token_Kind :: enum u16 {
+	Plain       = 0,
+	Keyword     = 1,
+	Str         = 2,
+	Comment     = 3,
+	Func        = 4,
+	Type        = 5,
+	Number      = 6,
+	Variable    = 7,
+	Parameter   = 8,
+	Field       = 9,
+	Constant    = 10,
+	Directive   = 11,
+	Operator    = 12,
+	Namespace   = 13,
+	Enum_Member = 14,
+}
+
+TOKEN_MOD_DECLARATION :: u16(1 << 0)
+TOKEN_MOD_DEFINITION  :: u16(1 << 1)
+TOKEN_MOD_READONLY    :: u16(1 << 2)
+TOKEN_MOD_DEPRECATED  :: u16(1 << 3)
+
+Completion_Kind :: enum u8 {
+	Text     = 0,
+	Function = 1,
+	Variable = 2,
+	Field    = 3,
+	Type     = 4,
+	Keyword  = 5,
+	Constant = 6,
+	Module   = 7,
+	Snippet  = 8,
+}
+
+Symbol_Kind :: enum u8 {
+	File     = 0,
+	Module   = 1,
+	Struct   = 2,
+	Enum     = 3,
+	Function = 4,
+	Variable = 5,
+	Constant = 6,
+	Field    = 7,
+}
+
+Status_Code :: enum u32 {
+	Ok          = 0,
+	Cancelled   = 1,
+	Stale       = 2,
+	Unsupported = 3,
+	Bad_Request = 4,
+	Not_Found   = 5,
+	Internal    = 6,
+}
+
+// Relative byte slice inside a message's trailing string/byte pool.
+Str_Ref :: struct {
+	off: u32,
+	len: u32,
+}
+
+// UTF-8 byte span inside a document.
+Span :: struct {
+	start: u32,
+	len:   u32,
+}
+
+// Fixed 32-byte header preceding every ring frame.
+Msg_Header :: struct {
+	magic:       u32,
+	kind:        Msg_Kind,
+	flags:       u16,
+	payload_len: u32,
+	doc_id:      u32,
+	req_id:      u64,
+	rev:         u64,
+}
+
+// Shared-memory control block placed at byte offset 0 (exactly 16 KiB).
+// Cache lines separate immutable geometry, host atomics, and provider atomics
+// so producer and consumer do not bounce cache lines on hot edits.
+Control_Header :: struct {
+	// Cache line 0 (bytes 0..64): immutable geometry
+	magic:              u32,
+	version_major:      u16,
+	version_minor:      u16,
+	total_size:         u64,
+	ed_ring_offset:     u32,
+	ed_ring_capacity:   u32,
+	prov_ring_offset:   u32,
+	prov_ring_capacity: u32,
+	max_docs:           u32,
+	flags:              u32,
+	pad_cl0:            [24]u8,
+
+	// Cache line 1 (bytes 64..128): host-written atomics
+	host_state:     Atomic(u32),
+	prov_doorbell:  Atomic(u32),
+	ed_ring_tail:   Atomic(u64),
+	prov_ring_head: Atomic(u64),
+	host_wait_flag: Atomic(u32),
+	pad_cl1_a:      u32,
+	cancel_req_id:  Atomic(u64),
+	pad_cl1_b:      [24]u8,
+
+	// Cache line 2 (bytes 128..192): provider-written atomics
+	provider_state: Atomic(u32),
+	host_doorbell:  Atomic(u32),
+	prov_ring_tail: Atomic(u64),
+	ed_ring_head:   Atomic(u64),
+	prov_wait_flag: Atomic(u32),
+	provider_pid:   Atomic(u32),
+	pad_cl2:        [32]u8,
+
+	// Bytes 192..320: per-query-kind latest request IDs
+	latest_req: [MAX_QUERY_SLOTS]Atomic(u64),
+
+	// Bytes 320..4096: padding to page boundary
+	pad_to_docs: [4096 - 320]u8,
+
+	// Bytes 4096..12288: latest monotonic revision per document slot
+	doc_rev: [MAX_DOCS]Atomic(u64),
+
+	// Bytes 12288..16384: reserved for future protocol extensions
+	reserved_tail: [4096]u8,
+}
+
+// ---- Payload record structs ----
+
+Hello_Payload :: struct {
+	proto_major: u16,
+	proto_minor: u16,
+	caps:        u32,
+	client_name: Str_Ref,
+	root_path:   Str_Ref,
+}
+
+Hello_Ack_Payload :: struct {
+	proto_major:   u16,
+	proto_minor:   u16,
+	caps:          u32,
+	provider_name: Str_Ref,
+}
+
+Doc_Transfer_Header :: struct {
+	total_bytes:  u32,
+	chunk_offset: u32,
+	lang:         Str_Ref,
+	path:         Str_Ref,
+	chunk:        Str_Ref,
+}
+
+Doc_Edit_Header :: struct {
+	base_rev:   u64,
+	edit_count: u32,
+	pool_len:   u32,
+}
+
+Text_Edit :: struct {
+	start:   u32,
+	old_len: u32,
+	new_off: u32,
+	new_len: u32,
+}
+
+Cancel_Payload :: struct {
+	target_req_id: u64,
+}
+
+Query_Range_Payload :: struct {
+	start: u32,
+	len:   u32,
+}
+
+Query_Pos_Payload :: struct {
+	byte_offset: u32,
+	aux:         u32,
+}
+
+Query_Completion_Payload :: struct {
+	byte_offset:  u32,
+	trigger_kind: u8,
+	trigger_char: u8,
+	reserved:     u16,
+}
+
+Query_Symbols_Payload :: struct {
+	query: Str_Ref,
+}
+
+Error_Payload :: struct {
+	status:   Status_Code,
+	reserved: u32,
+	message:  Str_Ref,
+}
+
+List_Header :: struct {
+	count:    u32,
+	pool_len: u32,
+}
+
+Diagnostic_Record :: struct {
+	start:    u32,
+	len:      u32,
+	severity: Severity,
+	flags:    u8,
+	reserved: u16,
+	code:     Str_Ref,
+	message:  Str_Ref,
+	detail:   Str_Ref,
+}
+
+Tokens_Header :: struct {
+	base_byte: u32,
+	count:     u32,
+}
+
+Semantic_Token :: struct {
+	delta_start: u32,
+	len:         u32,
+	kind:        Token_Kind,
+	mods:        u16,
+}
+
+Hover_Payload :: struct {
+	start:       u32,
+	len:         u32,
+	has_hover:   u8,
+	symbol_kind: Symbol_Kind,
+	has_def:     u8,
+	reserved:    u8,
+	def_doc_id:  u32,
+	def_start:   u32,
+	def_len:     u32,
+	name:        Str_Ref,
+	signature:   Str_Ref,
+	doc:         Str_Ref,
+	def_path:    Str_Ref,
+}
+
+Location_Record :: struct {
+	doc_id: u32,
+	start:  u32,
+	len:    u32,
+	path:   Str_Ref,
+}
+
+Completion_Header :: struct {
+	replace_start: u32,
+	replace_len:   u32,
+	count:         u32,
+	pool_len:      u32,
+}
+
+Completion_Item :: struct {
+	kind:        Completion_Kind,
+	flags:       u8,
+	score:       u16,
+	label:       Str_Ref,
+	detail:      Str_Ref,
+	insert_text: Str_Ref,
+}
+
+Symbol_Record :: struct {
+	start:      u32,
+	len:        u32,
+	sel_start:  u32,
+	sel_len:    u32,
+	kind:       Symbol_Kind,
+	reserved:   [3]u8,
+	parent_idx: i32,
+	name:       Str_Ref,
+	detail:     Str_Ref,
+}
+
+Progress_Payload :: struct {
+	token_id: u32,
+	phase:    u8,
+	percent:  u8,
+	reserved: u16,
+	message:  Str_Ref,
+}
+
+Signature_Payload :: struct {
+	has_sig:      u8,
+	param_count:  u8,
+	active_param: u16,
+	label:        Str_Ref,
+	doc:          Str_Ref,
+}
+
+// Verify ABI sizes against the wire specification.
+validate_layout :: proc "contextless" () -> bool {
+	if size_of(Msg_Header) != 32 do return false
+	if size_of(Control_Header) != int(CONTROL_HEADER_SIZE) do return false
+	if size_of(Str_Ref) != 8 do return false
+	if size_of(Span) != 8 do return false
+	if size_of(Text_Edit) != 16 do return false
+	if size_of(Semantic_Token) != 12 do return false
+	if size_of(Diagnostic_Record) != 36 do return false
+	if size_of(Location_Record) != 20 do return false
+	if size_of(Completion_Item) != 28 do return false
+	if size_of(Symbol_Record) != 40 do return false
+	if size_of(Signature_Payload) != 20 do return false
+	return true
+}

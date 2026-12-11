@@ -1,0 +1,93 @@
+#module fiber
+
+// An #asm procedure is x86 code: it stands in a file that only amd64 builds (src/md/infrastructure/backends.md, "x86
+// intrinsics need a scope that only amd64 builds").
+
+#import "base:target"
+
+#if target.OS == .Windows {
+	// Win64 callers preserve `xmm6..xmm15`, while `#asm` only pushes GPR callee-saved
+	// registers. Calling the `#asm` body with `"sysv"` marks all XMM registers clobbered
+	// so this Win64 wrapper's compiler-generated prologue/epilogue saves and restores
+	// `xmm6..xmm15` on each fiber's stack (and on the scheduler's stack when
+	// `windows_fiber_veh` resumes at `caller_rip` inside this wrapper).
+	@(private)
+	fiber_swap_context :: #force_no_inline proc "contextless" (from: ^Fiber_Frame, to: ^Fiber_Frame) {
+		fiber_swap_context_sysv(from, to)
+	}
+
+	@(private = "file")
+	fiber_swap_context_sysv :: #asm "sysv" (from: ^Fiber_Frame, to: ^Fiber_Frame) [
+		from = %rax,
+		to   = %rcx,
+		#volatile,
+		#clobber %rdx,
+		#clobber %rbx,
+		#clobber %r12,
+		#clobber %r13,
+		#clobber %r14,
+		#clobber %r15,
+		#clobber %rdi,
+		#clobber %rsi,
+		#clobber memory,
+		#clobber %flags,
+	] {
+		mov [%rax + 0],  %rsp
+		mov [%rax + 8],  %rbp
+		mov %rdx, [%rbp + 8]
+		mov [%rax + 16], %rdx
+		lea %rdx, [%rbp + 16]
+		mov [%rax + 24], %rdx
+		mov %rdx, [%rbp + 0]
+		mov [%rax + 32], %rdx
+		mov [%rax + 40], %rbx
+		mov [%rax + 48], %r12
+		mov [%rax + 56], %r13
+		mov [%rax + 64], %r14
+		mov [%rax + 72], %r15
+		mov [%rax + 80], %rdi
+		mov [%rax + 88], %rsi
+
+		mov %rsp, [%rcx + 0]
+		mov %rbp, [%rcx + 8]
+	}
+} else {
+	// Low-level amd64 context switch saving caller registers into `from` and resuming `to`.
+	// `#asm`'s prologue/epilogue saves and restores callee-saved registers on each fiber's stack,
+	// while `from` also records a flat register snapshot for Linux signal hardware fault recovery.
+	@(private)
+	fiber_swap_context :: #asm(from: ^Fiber_Frame, to: ^Fiber_Frame) [
+		from = %rax,
+		to   = %rcx,
+		#volatile,
+		#clobber %rdx,
+		#clobber %rbx,
+		#clobber %r12,
+		#clobber %r13,
+		#clobber %r14,
+		#clobber %r15,
+		#clobber %rdi,
+		#clobber %rsi,
+		#clobber memory,
+		#clobber %flags,
+	] {
+		mov [%rax + 0],  %rsp
+		mov [%rax + 8],  %rbp
+		mov %rdx, [%rbp + 8]
+		mov [%rax + 16], %rdx
+		lea %rdx, [%rbp + 16]
+		mov [%rax + 24], %rdx
+		mov %rdx, [%rbp + 0]
+		mov [%rax + 32], %rdx
+		mov [%rax + 40], %rbx
+		mov [%rax + 48], %r12
+		mov [%rax + 56], %r13
+		mov [%rax + 64], %r14
+		mov [%rax + 72], %r15
+		mov [%rax + 80], %rdi
+		mov [%rax + 88], %rsi
+
+		mov %rsp, [%rcx + 0]
+		mov %rbp, [%rcx + 8]
+	}
+}

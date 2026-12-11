@@ -6,9 +6,9 @@
 // calls no kernel operation: the caller gives a `Workspace`, and gives the
 // parts to the module file writer.
 //
-// ```odin
+// ```formula
 // parts, refusal := assembler.assemble("export one() -> Integer; one: mov $1, %rax; ret", &workspace)
-// size, needed := module_file_writer.file_size_needed(parts)
+// size, needed := writer.file_size_needed(parts)
 // ```
 //
 // A text that the package does not assemble whole is refused with a
@@ -18,7 +18,7 @@
 
 #import "base:intrinsics"
 module :: #import "modus:contract/module"
-writer :: #import "modus:contract/module_file_writer"
+writer :: #import "std:binary/modus"
 
 // The bounds of a text. A bound is a cost that the workspace pays, not a
 // rule of the language. The caller gives the memory of the workspace, so
@@ -164,10 +164,10 @@ Data_Reference :: struct {
 // An export as the directive declares it.
 Export_Declaration :: struct {
 	name:            string,
-	parameters:      [module.PARAMETER_CAPACITY]module.Type,
+	parameters:      [module.PARAMETER_CAPACITY]writer.Type,
 	parameter_names: [module.PARAMETER_CAPACITY]string,
 	parameter_count: int,
-	result:          module.Type,
+	result:          writer.Type,
 	unit:            u32, // The unit of the directive: its label is a label of that unit, or a global label.
 	place:           Place, // The name in the directive.
 }
@@ -1040,7 +1040,7 @@ section_directive :: proc "contextless" (cursor: ^Cursor) -> Refusal_Record {
 // type_of_word reads a type of an export: Integer or Text for a parameter,
 // Integer for a result.
 @(private)
-type_of_word :: proc "contextless" (word: string, result: bool) -> (type: module.Type, ok: bool) {
+type_of_word :: proc "contextless" (word: string, result: bool) -> (type: writer.Type, ok: bool) {
 	switch word {
 	case "Integer":
 		return .Integer, true

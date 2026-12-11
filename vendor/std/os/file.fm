@@ -1,0 +1,507 @@
+#module os
+
+#import "std:collections"
+#import "std:io"
+#import "std:memory"
+
+@(private)
+allocator_error_to_os_error :: proc "contextless" (err: memory.Allocator_Error) -> Error {
+	switch err {
+	case .None:
+		return .None
+	case .Out_Of_Memory:
+		return .Out_Of_Memory
+	case .Invalid_Pointer, .Invalid_Argument:
+		return .Invalid_Argument
+	case .Mode_Not_Implemented:
+		return .Unsupported
+	}
+	return .IO_Error
+}
+
+@(private)
+os_error_to_io_error :: proc "contextless" (err: Error) -> io.Error {
+	switch err {
+	case .None:
+		return .None
+	case .EOF:
+		return .EOF
+	case .Invalid_Argument:
+		return .Invalid_Argument
+	case .Invalid_File:
+		return .Closed
+	case .Unsupported:
+		return .Unsupported
+	case .Out_Of_Memory:
+		return .Out_Of_Memory
+	case .Not_Found, .Permission_Denied, .Already_Exists, .IO_Error, .Timeout, .Broken_Pipe, .Invalid_Command, .Invalid_Dir:
+		return .IO_Error
+	}
+	return .IO_Error
+}
+
+@(private)
+os_is_any_separator :: proc "contextless" (ch: u8) -> bool {
+	return ch == '/' || ch == '\\'
+}
+
+@(private)
+os_base_name :: proc "contextless" (input: string) -> string {
+	bytes := transmute([]u8)input
+	end := len(bytes)
+	for end > 1 && os_is_any_separator(bytes[end - 1]) {
+		end -= 1
+	}
+	if end == 0 do return ""
+	if end == 1 && os_is_any_separator(bytes[0]) do return input[:1]
+	start := end
+	for start > 0 && !os_is_any_separator(bytes[start - 1]) {
+		start -= 1
+	}
+	return input[start:end]
+}
+
+// Opens the file at path with portable flags and permissions, returning a lightweight `File` value handle.
+open :: proc(
+	path:  string,
+	flags: File_Flags = {.Read},
+	perm:  Permissions = Permissions_Default_File,
+) -> (file: File, err: Error) {
+	if len(path) == 0 do return File{}, .Invalid_Argument
+	return platform_file_open(path, flags, perm)
+}
+
+// Creates or truncates the file at path for reading and writing, returning a lightweight `File` handle.
+create :: proc(path: string, perm: Permissions = Permissions_Default_File) -> (file: File, err: Error) {
+	return open(path, {.Read, .Write, .Create, .Trunc}, perm)
+}
+
+// Closes an open `File` handle. Closing `stdin`, `stdout`, `stderr`, or `null_file` is a no-op returning `.None`.
+close :: proc(file: File) -> Error {
+	if file.kind == .Closed do return .Invalid_File
+	if file.kind != .Handle do return .None
+	return platform_file_close(file)
+}
+
+// Reads up to len(buf) bytes from file into buf. Returns `(0, .EOF)` at end-of-file.
+read :: proc(file: File, buf: []u8) -> (n: int, err: Error) {
+	if file.kind == .Closed do return 0, .Invalid_File
+	if len(buf) == 0 do return 0, .None
+	if file.kind == .Null do return 0, .EOF
+	return platform_file_read(file, buf)
+}
+
+// Writes data to file, returning the number of bytes written.
+write :: proc(file: File, data: []u8) -> (n: int, err: Error) {
+	if file.kind == .Closed do return 0, .Invalid_File
+	if len(data) == 0 do return 0, .None
+	if file.kind == .Null do return len(data), .None
+	return platform_file_write(file, data)
+}
+
+// Writes UTF-8 string text to file, returning the number of bytes written.
+write_string :: proc(file: File, text: string) -> (n: int, err: Error) {
+	return write(file, transmute([]u8)text)
+}
+
+// Reads up to len(buf) bytes from file starting at byte offset without advancing the file position.
+read_at :: proc(file: File, buf: []u8, offset: i64) -> (n: int, err: Error) {
+	if file.kind == .Closed do return 0, .Invalid_File
+	if offset < 0 do return 0, .Invalid_Argument
+	if len(buf) == 0 do return 0, .None
+	if file.kind == .Null do return 0, .EOF
+	return platform_file_read_at(file, buf, offset)
+}
+
+// Writes data to file starting at byte offset without advancing the file position.
+write_at :: proc(file: File, data: []u8, offset: i64) -> (n: int, err: Error) {
+	if file.kind == .Closed do return 0, .Invalid_File
+	if offset < 0 do return 0, .Invalid_Argument
+	if len(data) == 0 do return 0, .None
+	if file.kind == .Null do return len(data), .None
+	return platform_file_write_at(file, data, offset)
+}
+
+// Moves the file position of file to offset relative to whence, returning the resulting byte offset.
+seek :: proc(file: File, offset: i64, whence: io.Seek_From) -> (pos: i64, err: Error) {
+	if file.kind == .Closed do return 0, .Invalid_File
+	if file.kind == .Null do return 0, .None
+	return platform_file_seek(file, offset, whence)
+}
+
+// Flushes pending OS write buffers for file.
+flush :: proc(file: File) -> Error {
+	if file.kind == .Closed do return .Invalid_File
+	if file.kind == .Null do return .None
+	return platform_file_flush(file)
+}
+
+// Synchronizes file data and metadata to persistent storage (`fsync` on Linux, `FlushFileBuffers` on Windows).
+sync :: proc(file: File) -> Error {
+	if file.kind == .Closed do return .Invalid_File
+	if file.kind == .Null do return .None
+	return platform_file_sync(file)
+}
+
+// Truncates or extends file to length bytes.
+truncate :: proc(file: File, length: i64) -> Error {
+	if file.kind == .Closed do return .Invalid_File
+	if length < 0 do return .Invalid_Argument
+	if file.kind == .Null do return .None
+	return platform_file_truncate(file, length)
+}
+
+// Returns the byte length of an open `File` handle.
+file_size :: proc(file: File) -> (size: i64, err: Error) {
+	if file.kind == .Closed do return 0, .Invalid_File
+	if file.kind == .Null do return 0, .None
+	return platform_file_size(file)
+}
+
+// Returns the byte length of the regular file at path. Returns `.Invalid_File` for directories.
+file_size_path :: proc(path: string) -> (size: i64, err: Error) {
+	if len(path) == 0 do return 0, .Invalid_Argument
+	return platform_file_size_path(path)
+}
+
+// Returns the underlying OS descriptor (Linux fd or Windows HANDLE) for file, or `~uintptr(0)` if closed or null.
+fd :: proc "contextless" (file: File) -> uintptr {
+	if file.kind == .Closed || file.kind == .Null do return ~uintptr(0)
+	return platform_file_fd(file)
+}
+
+// Queries metadata for an open `File` handle into a `File_Info`.
+fstat :: proc(file: File, allocator: Allocator = context.allocator, location := #caller_location) -> (info: File_Info, err: Error) {
+	if file.kind == .Closed do return {}, .Invalid_File
+	return platform_fstat(file, allocator, location)
+}
+
+// Creates an anonymous OS pipe, returning lightweight read and write `File` handles.
+pipe :: proc() -> (read_file: File, write_file: File, err: Error) {
+	return platform_pipe()
+}
+
+// ============================================================================
+// std:io Stream Adapters
+// ============================================================================
+
+@(private)
+file_dispatch_stream :: proc(
+	file:        ^File,
+	mode:        io.Stream_Mode,
+	p:           []u8,
+	offset:      i64,
+	whence:      io.Seek_From,
+	allow_read:  bool,
+	allow_write: bool,
+) -> (n: i64, err: io.Error) {
+	if file == nil do return 0, .Invalid_Argument
+	switch mode {
+	case .Read:
+		if !allow_read do return 0, .Unsupported
+		got, status := read(file^, p)
+		return i64(got), os_error_to_io_error(status)
+	case .Write:
+		if !allow_write do return 0, .Unsupported
+		written, status := write(file^, p)
+		return i64(written), os_error_to_io_error(status)
+	case .Read_Byte:
+		if !allow_read do return 0, .Unsupported
+		if len(p) == 0 do return 0, .Short_Buffer
+		got, status := read(file^, p[:1])
+		return i64(got), os_error_to_io_error(status)
+	case .Write_Byte:
+		if !allow_write do return 0, .Unsupported
+		if len(p) == 0 do return 0, .Invalid_Argument
+		written, status := write(file^, p[:1])
+		return i64(written), os_error_to_io_error(status)
+	case .Flush:
+		if !allow_write do return 0, .Unsupported
+		return 0, os_error_to_io_error(flush(file^))
+	case .Seek:
+		pos, status := seek(file^, offset, whence)
+		return pos, os_error_to_io_error(status)
+	case .Size:
+		sz, status := file_size(file^)
+		return sz, os_error_to_io_error(status)
+	case .Close, .Destroy:
+		status := close(file^)
+		if file.kind == .Handle {
+			file^ = File{}
+		}
+		return 0, os_error_to_io_error(status)
+	}
+	return 0, .Unsupported
+}
+
+@(private)
+file_reader_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        io.Stream_Mode,
+	p:           []u8,
+	offset:      i64,
+	whence:      io.Seek_From,
+) -> (n: i64, err: io.Error) {
+	return file_dispatch_stream((^File)(stream_data), mode, p, offset, whence, true, false)
+}
+
+@(private)
+file_writer_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        io.Stream_Mode,
+	p:           []u8,
+	offset:      i64,
+	whence:      io.Seek_From,
+) -> (n: i64, err: io.Error) {
+	return file_dispatch_stream((^File)(stream_data), mode, p, offset, whence, false, true)
+}
+
+@(private)
+file_read_writer_stream_proc :: proc(
+	stream_data: rawptr,
+	mode:        io.Stream_Mode,
+	p:           []u8,
+	offset:      i64,
+	whence:      io.Seek_From,
+) -> (n: i64, err: io.Error) {
+	return file_dispatch_stream((^File)(stream_data), mode, p, offset, whence, true, true)
+}
+
+// Wraps file as a dynamic `io.Reader` supporting read, seek, size, and close.
+file_to_reader :: proc "contextless" (file: ^File) -> io.Reader {
+	if file == nil do return io.Reader{}
+	return io.Reader(io.Stream{
+		procedure = file_reader_stream_proc,
+		data      = rawptr(file),
+	})
+}
+
+// Wraps file as a dynamic `io.Writer` supporting write, flush, seek, size, and close.
+file_to_writer :: proc "contextless" (file: ^File) -> io.Writer {
+	if file == nil do return io.Writer{}
+	return io.Writer(io.Stream{
+		procedure = file_writer_stream_proc,
+		data      = rawptr(file),
+	})
+}
+
+// Wraps file as a dynamic `io.Read_Writer` supporting read, write, flush, seek, size, and close.
+file_to_read_writer :: proc "contextless" (file: ^File) -> io.Read_Writer {
+	if file == nil do return io.Read_Writer{}
+	return io.Read_Writer(io.Stream{
+		procedure = file_read_writer_stream_proc,
+		data      = rawptr(file),
+	})
+}
+
+// ============================================================================
+// Whole-File and Filesystem Operations
+// ============================================================================
+
+// Reads the entire contents of the file at path into newly allocated bytes using allocator.
+// Handles both regular files and streaming virtual files (such as `/proc/*`) without arbitrary path caps.
+read_entire_file :: proc(path: string, allocator: Allocator = context.allocator, location := #caller_location) -> (data: []u8, err: Error) {
+	if len(path) == 0 || allocator.procedure == nil do return nil, .Invalid_Argument
+	file, open_err := open(path, {.Read})
+	if open_err != .None do return nil, open_err
+	defer _ = close(file)
+
+	known_size, size_err := file_size(file)
+	if size_err == .None && known_size > 0 {
+		buffer, alloc_err := memory.allocate_bytes_non_zeroed(int(known_size), 1, allocator, location)
+		if alloc_err != .None do return nil, allocator_error_to_os_error(alloc_err)
+		done := 0
+		for done < len(buffer) {
+			count, read_err := read(file, buffer[done:])
+			if read_err == .EOF {
+				done += count
+				break
+			}
+			if read_err != .None {
+				memory.free(buffer, allocator, location)
+				return nil, read_err
+			}
+			if count <= 0 do break
+			done += count
+		}
+		if done == len(buffer) do return buffer, .None
+		exact, exact_err := memory.allocate_bytes_non_zeroed(done, 1, allocator, location)
+		if exact_err != .None {
+			memory.free(buffer, allocator, location)
+			return nil, allocator_error_to_os_error(exact_err)
+		}
+		if done > 0 do _ = memory.bytes_copy(exact, buffer[:done])
+		memory.free(buffer, allocator, location)
+		return exact, .None
+	}
+
+	// Streaming path: handles empty regular files (zero allocations) and virtual files like `/proc/*`.
+	chunk: [4096]u8
+	first_count, first_err := read(file, chunk[:])
+	if first_err == .EOF && first_count == 0 do return nil, .None
+	if first_err != .None && first_err != .EOF do return nil, first_err
+
+	accum := collections.array_make(u8, first_count if first_count > 64 else 64, allocator, location)
+	if app_err := collections.append_slice(&accum, chunk[:first_count], location); app_err != .None {
+		collections.destroy(&accum, location)
+		return nil, allocator_error_to_os_error(app_err)
+	}
+	if first_err != .EOF {
+		for {
+			count, read_err := read(file, chunk[:])
+			if count > 0 {
+				if app_err := collections.append_slice(&accum, chunk[:count], location); app_err != .None {
+					collections.destroy(&accum, location)
+					return nil, allocator_error_to_os_error(app_err)
+				}
+			}
+			if read_err == .EOF do break
+			if read_err != .None {
+				collections.destroy(&accum, location)
+				return nil, read_err
+			}
+			if count <= 0 do break
+		}
+	}
+	if shrink_err := collections.shrink(&accum, location = location); shrink_err != .None {
+		collections.destroy(&accum, location)
+		return nil, allocator_error_to_os_error(shrink_err)
+	}
+	return collections.to_slice(&accum), .None
+}
+
+// Writes data completely to the file at path, creating or truncating it.
+write_entire_file :: proc(path: string, data: []u8) -> Error {
+	if len(path) == 0 do return .Invalid_Argument
+	file, open_err := open(path, {.Write, .Create, .Trunc}, Permissions_Default_File)
+	if open_err != .None do return open_err
+	defer _ = close(file)
+
+	done := 0
+	for done < len(data) {
+		written, write_err := write(file, data[done:])
+		if write_err != .None do return write_err
+		if written <= 0 do return .IO_Error
+		done += written
+	}
+	return .None
+}
+
+// Copies the entire contents of source to destination, preserving file permissions when available.
+copy_file :: proc(source: string, destination: string) -> Error {
+	if len(source) == 0 || len(destination) == 0 do return .Invalid_Argument
+	src_file, src_err := open(source, {.Read})
+	if src_err != .None do return src_err
+	defer _ = close(src_file)
+
+	perm := Permissions_Default_File
+	if info, info_err := fstat(src_file, Allocator{}); info_err == .None {
+		if info.type == .Directory do return .Invalid_File
+		if transmute(u32)info.mode != 0 do perm = info.mode
+	}
+
+	dst_file, dst_err := open(destination, {.Write, .Create, .Trunc}, perm)
+	if dst_err != .None do return dst_err
+	defer _ = close(dst_file)
+
+	chunk: [16384]u8
+	for {
+		got, read_err := read(src_file, chunk[:])
+		if got > 0 {
+			written := 0
+			for written < got {
+				step, write_err := write(dst_file, chunk[written:got])
+				if write_err != .None do return write_err
+				if step <= 0 do return .IO_Error
+				written += step
+			}
+		}
+		if read_err == .EOF do break
+		if read_err != .None do return read_err
+		if got <= 0 do break
+	}
+	return .None
+}
+
+// Deletes the file or empty directory at path.
+remove :: proc(path: string) -> Error {
+	if len(path) == 0 do return .Invalid_Argument
+	return platform_remove(path)
+}
+
+// Recursively removes a file, symbolic link, or directory tree at path without descending into symlinks.
+remove_all :: proc(path: string) -> Error {
+	if len(path) == 0 do return .Invalid_Argument
+	return platform_remove_all(path)
+}
+
+// Atomically renames old_path to new_path, replacing an existing destination when supported.
+rename :: proc(old_path: string, new_path: string) -> Error {
+	if len(old_path) == 0 || len(new_path) == 0 do return .Invalid_Argument
+	return platform_rename(old_path, new_path)
+}
+
+// Sets POSIX file permissions perm on path.
+chmod :: proc(path: string, perm: Permissions) -> Error {
+	if len(path) == 0 do return .Invalid_Argument
+	return platform_chmod(path, perm)
+}
+
+// Creates a symbolic link at new_name pointing to old_name.
+symlink :: proc(old_name: string, new_name: string) -> Error {
+	if len(old_name) == 0 || len(new_name) == 0 do return .Invalid_Argument
+	return platform_symlink(old_name, new_name)
+}
+
+// Reads the target path of the symbolic link at path into memory allocated via allocator.
+read_link :: proc(path: string, allocator: Allocator = context.allocator, location := #caller_location) -> (target: string, err: Error) {
+	if len(path) == 0 || allocator.procedure == nil do return "", .Invalid_Argument
+	return platform_read_link(path, allocator, location)
+}
+
+// Reports whether a file or directory exists at path.
+exists :: proc(path: string) -> bool {
+	if len(path) == 0 do return false
+	return platform_exists(path)
+}
+
+// Reports whether path exists and refers to a directory.
+is_dir :: proc(path: string) -> bool {
+	if len(path) == 0 do return false
+	return platform_is_dir(path)
+}
+
+// Reports whether path exists and refers to a regular file.
+is_file :: proc(path: string) -> bool {
+	if len(path) == 0 do return false
+	return platform_is_file(path)
+}
+
+// Queries metadata for path (following symbolic links), allocating name and fullpath with allocator.
+stat :: proc(path: string, allocator: Allocator = context.allocator, location := #caller_location) -> (info: File_Info, err: Error) {
+	if len(path) == 0 do return {}, .Invalid_Argument
+	return platform_stat(path, allocator, true, location)
+}
+
+// Queries metadata for path without following a final symbolic link, allocating name and fullpath with allocator.
+lstat :: proc(path: string, allocator: Allocator = context.allocator, location := #caller_location) -> (info: File_Info, err: Error) {
+	if len(path) == 0 do return {}, .Invalid_Argument
+	return platform_stat(path, allocator, false, location)
+}
+
+// Frees a single `File_Info` entry's allocated name and fullpath strings using allocator.
+file_info_destroy :: proc(info: File_Info, allocator: Allocator = context.allocator, location := #caller_location) {
+	if allocator.procedure == nil do return
+	if len(info.name) > 0 do memory.free(info.name, allocator, location)
+	if len(info.fullpath) > 0 do memory.free(info.fullpath, allocator, location)
+}
+
+// Frees each `File_Info` entry's allocated name and fullpath strings, then releases the slice.
+file_info_slice_destroy :: proc(infos: []File_Info, allocator: Allocator = context.allocator, location := #caller_location) {
+	if len(infos) == 0 || allocator.procedure == nil do return
+	for info in infos {
+		if len(info.name) > 0 do memory.free(info.name, allocator, location)
+		if len(info.fullpath) > 0 do memory.free(info.fullpath, allocator, location)
+	}
+	memory.free(infos, allocator, location)
+}

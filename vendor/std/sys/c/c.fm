@@ -1,0 +1,100 @@
+#module c
+
+// Freestanding C ABI scalar type aliases following the target platform's data
+// model (LLP64 on Windows where long is 32-bit, LP64 on Linux and Unix-like
+// targets where long is 64-bit). Zero OS imports; works identically in `#run`,
+// Linux, Windows, UEFI, and Modus modules.
+//
+// ```formula
+// #module example
+//
+// #import "std:sys/c"
+//
+// main :: proc() -> int {
+// 	assert(size_of(c.char) == 1 && size_of(c.uchar) == 1)
+// 	assert(size_of(c.short) == 2 && size_of(c.ushort) == 2)
+// 	assert(size_of(c.int) == 4 && size_of(c.uint) == 4)
+// 	assert(size_of(c.longlong) == 8 && size_of(c.ulonglong) == 8)
+// 	assert(size_of(c.float) == 4 && size_of(c.double) == 8)
+// 	assert(size_of(c.size_t) == size_of(uintptr))
+// 	assert(size_of(c.ssize_t) == size_of(c.size_t))
+// 	assert(size_of(c.bool) == 1)
+// 	return 0
+// }
+// ```
+
+#import "base:target"
+
+// C char (8-bit; unsigned on arm64 per AAPCS64, signed on x86-64 and other targets).
+#if target.ARCH == .arm64 {
+	char :: u8
+} else {
+	char :: i8
+}
+
+// Signed C signed char (8-bit).
+schar :: i8
+
+// Unsigned C unsigned char (8-bit).
+uchar :: u8
+
+// Signed C short (16-bit).
+short :: i16
+
+// Unsigned C unsigned short (16-bit).
+ushort :: u16
+
+// Signed C int (32-bit on LP64 and LLP64).
+int :: i32
+
+// Unsigned C unsigned int (32-bit on LP64 and LLP64).
+uint :: u32
+
+// Signed C long long (64-bit).
+longlong :: i64
+
+// Unsigned C unsigned long long (64-bit).
+ulonglong :: u64
+
+// C single-precision float (32-bit IEEE 754).
+float :: f32
+
+// C double-precision double (64-bit IEEE 754).
+double :: f64
+
+// Unsigned pointer-sized C size_t.
+size_t :: uintptr
+
+#if size_of(uintptr) == 4 {
+	// Signed pointer-sized C ssize_t (32-bit on 32-bit pointer targets).
+	ssize_t :: i32
+	// Signed pointer-difference C ptrdiff_t (32-bit on 32-bit pointer targets).
+	ptrdiff_t :: i32
+	// Signed pointer-sized C intptr_t (32-bit on 32-bit pointer targets).
+	intptr_t :: i32
+} else {
+	// Signed pointer-sized C ssize_t (64-bit on LP64 and LLP64).
+	ssize_t :: i64
+	// Signed pointer-difference C ptrdiff_t (64-bit on LP64 and LLP64).
+	ptrdiff_t :: i64
+	// Signed pointer-sized C intptr_t (64-bit on LP64 and LLP64).
+	intptr_t :: i64
+}
+
+// Unsigned pointer-sized C uintptr_t.
+uintptr_t :: uintptr
+
+// C _Bool / bool storage type (1-byte unsigned integer).
+bool :: u8
+
+// Wide character type (UTF-16 `u16` on Windows, unsigned `u32` on arm64, signed `i32` on x86-64 Unix).
+#if target.OS == .Windows {
+	wchar_t :: u16
+} else #if target.ARCH == .arm64 {
+	wchar_t :: u32
+} else {
+	wchar_t :: i32
+}
+
+// Opaque C standard I/O stream handle (`FILE`).
+FILE :: struct {}

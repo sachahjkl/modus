@@ -1,0 +1,139 @@
+#module collections
+
+@(private)
+FIXED_MAP_SLOT_EMPTY :: u8(0)
+@(private)
+FIXED_MAP_SLOT_OCCUPIED :: u8(1)
+@(private)
+FIXED_MAP_SLOT_TOMBSTONE :: u8(2)
+
+// Inline fixed-capacity open-addressing hash map with zero heap allocations.
+// Zero-initialized value is valid, empty, and holds up to Capacity entries.
+// Keys are hashed with `hash_any_key` and compared with `equal_any_key`.
+Fixed_Map :: struct($Key: typeid, $Value: typeid, $Capacity: int) {
+	keys:   [Capacity]Key,
+	values: [Capacity]Value,
+	states: [Capacity]u8,
+	length: int,
+}
+
+// Returns the number of live entries stored in table.
+fixed_map_len :: proc "contextless" (table: ^Fixed_Map($Key, $Value, $Capacity)) -> int {
+	if table == nil do return 0
+	return table.length
+}
+
+// Returns the compile-time maximum slot capacity of table.
+fixed_map_capacity :: proc "contextless" (table: ^Fixed_Map($Key, $Value, $Capacity)) -> int {
+	if table == nil || Capacity < 0 do return 0
+	return Capacity
+}
+
+// Looks up key in table, returning its value and whether it was found.
+fixed_map_get :: proc "contextless" (table: ^Fixed_Map($Key, $Value, $Capacity), key: Key) -> (value: Value, found: bool) {
+	zero: Value
+	if table == nil || Capacity <= 0 || table.length <= 0 do return zero, false
+	slot := int(hash_any_key(key) % u64(Capacity))
+	for _ in 0 ..< Capacity {
+		state := table.states[slot]
+		if state == FIXED_MAP_SLOT_EMPTY do return zero, false
+		if state == FIXED_MAP_SLOT_OCCUPIED && equal_any_key(table.keys[slot], key) {
+			return table.values[slot], true
+		}
+		slot += 1
+		if slot == Capacity do slot = 0
+	}
+	return zero, false
+}
+
+// Looks up key in table, returning a pointer to its stored value slot or nil when absent.
+fixed_map_get_ptr :: proc "contextless" (table: ^Fixed_Map($Key, $Value, $Capacity), key: Key) -> ^Value {
+	if table == nil || Capacity <= 0 || table.length <= 0 do return nil
+	slot := int(hash_any_key(key) % u64(Capacity))
+	for _ in 0 ..< Capacity {
+		state := table.states[slot]
+		if state == FIXED_MAP_SLOT_EMPTY do return nil
+		if state == FIXED_MAP_SLOT_OCCUPIED && equal_any_key(table.keys[slot], key) {
+			return &table.values[slot]
+		}
+		slot += 1
+		if slot == Capacity do slot = 0
+	}
+	return nil
+}
+
+// Reports whether key is currently stored in table.
+fixed_map_has :: proc "contextless" (table: ^Fixed_Map($Key, $Value, $Capacity), key: Key) -> bool {
+	_, found := fixed_map_get(table, key)
+	return found
+}
+
+// Inserts or updates key with value in table, returning false when full.
+fixed_map_set :: proc "contextless" (table: ^Fixed_Map($Key, $Value, $Capacity), key: Key, value: Value) -> bool {
+	if table == nil || Capacity <= 0 do return false
+	slot := int(hash_any_key(key) % u64(Capacity))
+	first_tombstone := -1
+	for _ in 0 ..< Capacity {
+		state := table.states[slot]
+		if state == FIXED_MAP_SLOT_EMPTY {
+			destination := slot
+			if first_tombstone >= 0 do destination = first_tombstone
+			table.keys[destination] = key
+			table.values[destination] = value
+			table.states[destination] = FIXED_MAP_SLOT_OCCUPIED
+			table.length += 1
+			return true
+		}
+		if state == FIXED_MAP_SLOT_TOMBSTONE {
+			if first_tombstone < 0 do first_tombstone = slot
+		} else if equal_any_key(table.keys[slot], key) {
+			table.values[slot] = value
+			return true
+		}
+		slot += 1
+		if slot == Capacity do slot = 0
+	}
+	if first_tombstone >= 0 {
+		table.keys[first_tombstone] = key
+		table.values[first_tombstone] = value
+		table.states[first_tombstone] = FIXED_MAP_SLOT_OCCUPIED
+		table.length += 1
+		return true
+	}
+	return false
+}
+
+// Removes key from table, returning true if an occupied entry was removed.
+fixed_map_remove :: proc "contextless" (table: ^Fixed_Map($Key, $Value, $Capacity), key: Key) -> bool {
+	if table == nil || Capacity <= 0 || table.length <= 0 do return false
+	slot := int(hash_any_key(key) % u64(Capacity))
+	for _ in 0 ..< Capacity {
+		state := table.states[slot]
+		if state == FIXED_MAP_SLOT_EMPTY do return false
+		if state == FIXED_MAP_SLOT_OCCUPIED && equal_any_key(table.keys[slot], key) {
+			zero_key: Key
+			zero_value: Value
+			table.keys[slot] = zero_key
+			table.values[slot] = zero_value
+			table.states[slot] = FIXED_MAP_SLOT_TOMBSTONE
+			table.length -= 1
+			return true
+		}
+		slot += 1
+		if slot == Capacity do slot = 0
+	}
+	return false
+}
+
+// Removes all entries from table and resets every slot to empty.
+fixed_map_clear :: proc "contextless" (table: ^Fixed_Map($Key, $Value, $Capacity)) {
+	if table == nil do return
+	zero_key: Key
+	zero_value: Value
+	for index in 0 ..< Capacity {
+		table.keys[index] = zero_key
+		table.values[index] = zero_value
+		table.states[index] = FIXED_MAP_SLOT_EMPTY
+	}
+	table.length = 0
+}

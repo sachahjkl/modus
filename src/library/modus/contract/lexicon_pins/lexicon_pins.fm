@@ -37,6 +37,9 @@ ADDRESS_BYTES_MOST :: 256
 // or a branch of the inputs of modus uses.
 REFERENCE_BYTES_MOST :: 128
 
+// Plan value: the bytes of a relative subfolder path inside a repository tree.
+PATH_BYTES_MOST :: 256
+
 // Format property: a commit of git is a SHA-1 of 20 bytes, written as 40
 // lower case hexadecimal digits.
 COMMIT_LENGTH :: 40
@@ -62,6 +65,7 @@ PIN_TEXT_BYTES_MOST ::
 	len("    branch = \"\",\n") + REFERENCE_BYTES_MOST +
 	len("    commit = \"\",\n") + COMMIT_LENGTH +
 	len("    nix_archive_hash = \"\",\n") + NIX_ARCHIVE_HASH_LENGTH +
+	len("    path = \"\",\n") + PATH_BYTES_MOST +
 	len("    signature = ,\n") + HASH_LITERAL_LENGTH +
 	len("    tree = ,\n") + HASH_LITERAL_LENGTH +
 	len("    version = \"\",\n") + REFERENCE_BYTES_MOST +
@@ -79,6 +83,7 @@ PIN_OUTPUT_BYTES_MOST ::
 	4 + len("branch") + 1 + 4 + REFERENCE_BYTES_MOST +
 	4 + len("commit") + 1 + 4 + COMMIT_LENGTH +
 	4 + len("nix_archive_hash") + 1 + 4 + NIX_ARCHIVE_HASH_LENGTH +
+	4 + len("path") + 1 + 4 + PATH_BYTES_MOST +
 	4 + len("signature") + 1 + blake3.HASH_SIZE +
 	4 + len("tree") + 1 + blake3.HASH_SIZE +
 	4 + len("version") + 1 + 4 + REFERENCE_BYTES_MOST
@@ -94,9 +99,10 @@ Pin_Field :: enum u8 {
 	Branch           = 2,
 	Commit           = 3,
 	Nix_Archive_Hash = 4,
-	Signature        = 5,
-	Tree             = 6,
-	Version          = 7,
+	Path             = 5,
+	Signature        = 6,
+	Tree             = 7,
+	Version          = 8,
 }
 
 @(rodata)
@@ -106,6 +112,7 @@ PIN_FIELD_NAMES := [Pin_Field]string {
 	.Branch           = "branch",
 	.Commit           = "commit",
 	.Nix_Archive_Hash = "nix_archive_hash",
+	.Path             = "path",
 	.Signature        = "signature",
 	.Tree             = "tree",
 	.Version          = "version",
@@ -129,6 +136,8 @@ Pin :: struct {
 	commit:                  [COMMIT_LENGTH]u8,
 	nix_archive_hash:        [NIX_ARCHIVE_HASH_LENGTH]u8,
 	nix_archive_hash_length: u8,
+	path:                    [PATH_BYTES_MOST]u8,
+	path_length:             u16,
 	signature:               Maybe(blake3.Hash),
 	tree:                    blake3.Hash,
 	version:                 [REFERENCE_BYTES_MOST]u8,
@@ -156,6 +165,7 @@ Pins_Refusal :: enum u8 {
 	Hash_Zero                  = 16,
 	Buffer_Too_Small           = 17,
 	Text_Empty                 = 18,
+	Path_Not_Valid             = 19,
 }
 
 // A refusal with the pin and the field that it names. An evaluation that
@@ -190,6 +200,10 @@ pin_commit :: proc "contextless" (pin: ^Pin) -> string {
 
 pin_nix_archive_hash :: proc "contextless" (pin: ^Pin) -> string {
 	return string(pin.nix_archive_hash[:pin.nix_archive_hash_length])
+}
+
+pin_path :: proc "contextless" (pin: ^Pin) -> string {
+	return string(pin.path[:pin.path_length])
 }
 
 pin_version :: proc "contextless" (pin: ^Pin) -> string {
@@ -285,6 +299,32 @@ nix_archive_hash_valid :: proc "contextless" (text: string) -> bool {
 	return true
 }
 
+// path_valid keeps a clean relative folder path inside a repository tree:
+// non-empty, up to PATH_BYTES_MOST bytes, valid Lex literal text, no leading
+// or trailing slash, no double slash, and no ".." segment.
+path_valid :: proc "contextless" (rel_path: string) -> bool {
+	if len(rel_path) == 0 || len(rel_path) > PATH_BYTES_MOST {
+		return false
+	}
+	if !literal_text_valid(rel_path) {
+		return false
+	}
+	if rel_path[0] == '/' || rel_path[len(rel_path) - 1] == '/' {
+		return false
+	}
+	segment_start := 0
+	for index in 0 ..= len(rel_path) {
+		if index == len(rel_path) || rel_path[index] == '/' {
+			segment := rel_path[segment_start:index]
+			if len(segment) == 0 || segment == ".." {
+				return false
+			}
+			segment_start = index + 1
+		}
+	}
+	return true
+}
+
 @(private)
 hash_zero :: proc "contextless" (hash: blake3.Hash) -> bool {
 	accumulated: u8
@@ -335,6 +375,9 @@ pin_check :: proc "contextless" (pin: ^Pin) -> (refusal: Pins_Refusal, field: st
 	}
 	if int(pin.nix_archive_hash_length) > NIX_ARCHIVE_HASH_LENGTH || pin.nix_archive_hash_length != 0 && !nix_archive_hash_valid(pin_nix_archive_hash(pin)) {
 		return .Nix_Archive_Hash_Not_Valid, PIN_FIELD_NAMES[.Nix_Archive_Hash]
+	}
+	if int(pin.path_length) > PATH_BYTES_MOST || pin.path_length != 0 && !path_valid(pin_path(pin)) {
+		return .Path_Not_Valid, PIN_FIELD_NAMES[.Path]
 	}
 	if signature, signed := pin.signature.?; signed && hash_zero(signature) {
 		return .Hash_Zero, PIN_FIELD_NAMES[.Signature]
@@ -446,7 +489,7 @@ pin_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, pin: ^P
 			} else {
 				pin.signature = hash
 			}
-		case .Address, .Branch, .Commit, .Nix_Archive_Hash, .Version:
+		case .Address, .Branch, .Commit, .Nix_Archive_Hash, .Path, .Version:
 			if value_tag != .Text {
 				return {refusal = .Field_Wrong_Kind, pin = name, field = field_name}
 			}
@@ -501,6 +544,18 @@ pin_text_take :: proc "contextless" (pin: ^Pin, field: Pin_Field, text: string) 
 		}
 		copy(pin.nix_archive_hash[:], text)
 		pin.nix_archive_hash_length = u8(len(text))
+	case .Path:
+		if len(text) == 0 {
+			return {refusal = .Text_Empty, detail = text}
+		}
+		if len(text) > PATH_BYTES_MOST {
+			return {refusal = .Text_Too_Long, detail = text}
+		}
+		if !path_valid(text) {
+			return {refusal = .Path_Not_Valid, detail = text}
+		}
+		copy(pin.path[:], text)
+		pin.path_length = u16(len(text))
 	case .Version:
 		if len(text) == 0 {
 			return {refusal = .Text_Empty, detail = text}
@@ -601,6 +656,9 @@ pins_text_put :: proc "contextless" (writer: ^Text_Writer, pins: []Pin, order: ^
 		if pin.nix_archive_hash_length > 0 {
 			text_put_field(writer, .Nix_Archive_Hash, pin_nix_archive_hash(pin))
 		}
+		if pin.path_length > 0 {
+			text_put_field(writer, .Path, pin_path(pin))
+		}
 		if signature, signed := pin.signature.?; signed {
 			text_put(writer, "    signature = ")
 			text_put_hash(writer, signature)
@@ -668,6 +726,9 @@ pins_write_output :: proc "contextless" (pins: []Pin, output: []u8) -> (written:
 		if pin.nix_archive_hash_length > 0 {
 			present += {.Nix_Archive_Hash}
 		}
+		if pin.path_length > 0 {
+			present += {.Path}
+		}
 		if _, signed := pin.signature.?; signed {
 			present += {.Signature}
 		}
@@ -691,6 +752,8 @@ pins_write_output :: proc "contextless" (pins: []Pin, output: []u8) -> (written:
 				declaration_eval.output_write_text(&writer, pin_commit(pin))
 			case .Nix_Archive_Hash:
 				declaration_eval.output_write_text(&writer, pin_nix_archive_hash(pin))
+			case .Path:
+				declaration_eval.output_write_text(&writer, pin_path(pin))
 			case .Signature:
 				declaration_eval.output_write_hash(&writer, pin.signature.? or_else {})
 			case .Tree:
@@ -738,5 +801,15 @@ pin_nix_archive_hash_set :: proc "contextless" (pin: ^Pin, text: string) -> bool
 	}
 	copy(pin.nix_archive_hash[:], text)
 	pin.nix_archive_hash_length = u8(len(text))
+	return true
+}
+
+// pin_path_set writes the relative subfolder path of a pin, checked.
+pin_path_set :: proc "contextless" (pin: ^Pin, rel_path: string) -> bool {
+	if !path_valid(rel_path) {
+		return false
+	}
+	copy(pin.path[:], rel_path)
+	pin.path_length = u16(len(rel_path))
 	return true
 }

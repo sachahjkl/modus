@@ -1,0 +1,225 @@
+#module widgets
+
+// Tables: columns with a width, an alignment and a way to cut, numbers
+// aligned on their right, a header and optional borders.
+
+#import "std:io"
+#import "std:term/style"
+
+// The place of the text in a column. `.Automatic` aligns a column on the
+// right when each of its cells holds a number, else on the left.
+Cell_Alignment :: enum u8 {
+	Automatic = 0,
+	Left      = 1,
+	Center    = 2,
+	Right     = 3,
+}
+
+// A column of a table.
+Column :: struct {
+	title:     string,         // the header; a table with no title shows no header
+	width:     int,            // the columns of its text; 0 for the widest cell
+	alignment: Cell_Alignment,
+	overflow:  style.Overflow, // what a cell wider than the column does
+	style:     style.Style,    // the colors and attributes of its cells; the header keeps its own
+}
+
+// A table: its columns, and its rows of cells, one cell for each column.
+Table :: struct {
+	columns: []Column,
+	rows:    [][]string,
+	border:  style.Border_Kind, // `.None` separates the columns with two spaces
+}
+
+// The most columns of a table.
+MAXIMUM_COLUMNS :: 32
+
+// The fewest columns that a fit to the width of the terminal leaves to a column.
+MINIMUM_COLUMN_WIDTH :: 4
+
+// Reports whether text reads as a number: a sign, a digit, then digits and
+// separators up to the first space, as "1,604", "-3.5", "52.9 ms", "13 %" or "0:21".
+is_number :: proc "contextless" (text: string) -> bool {
+	index := 0
+	for index < len(text) && text[index] == ' ' do index += 1
+	if index < len(text) && (text[index] == '-' || text[index] == '+') do index += 1
+	if index >= len(text) || text[index] < '0' || text[index] > '9' do return false
+	for index < len(text) && text[index] != ' ' {
+		character := text[index]
+		is_digit := character >= '0' && character <= '9'
+		if !is_digit && character != ',' && character != '.' && character != '_' && character != ':' && character != '%' do return false
+		index += 1
+	}
+	return true
+}
+
+@(private = "file")
+Table_Layout :: struct {
+	widths:     [MAXIMUM_COLUMNS]int,
+	alignments: [MAXIMUM_COLUMNS]style.Alignment,
+	count:      int,
+	header:     bool,
+}
+
+@(private = "file")
+table_layout :: proc "contextless" (content: Table, capabilities: style.Capabilities) -> (layout: Table_Layout, ok: bool) {
+	count := len(content.columns)
+	if count == 0 || count > MAXIMUM_COLUMNS do return {}, false
+	layout.count = count
+	fixed: [MAXIMUM_COLUMNS]bool
+	for column, index in content.columns {
+		if len(column.title) > 0 do layout.header = true
+		numbers := true
+		cells := 0
+		widest := style.display_width(column.title)
+		for row in content.rows {
+			if index >= len(row) do continue
+			cell := row[index]
+			cell_width := style.display_width(cell)
+			if cell_width > widest do widest = cell_width
+			if len(cell) == 0 do continue
+			cells += 1
+			if !is_number(cell) do numbers = false
+		}
+		if column.width > 0 {
+			layout.widths[index] = column.width
+			fixed[index] = true
+		} else {
+			layout.widths[index] = widest
+		}
+		switch column.alignment {
+		case .Automatic:
+			layout.alignments[index] = .Right if numbers && cells > 0 else .Left
+		case .Left:
+			layout.alignments[index] = .Left
+		case .Center:
+			layout.alignments[index] = .Center
+		case .Right:
+			layout.alignments[index] = .Right
+		}
+	}
+	// Fit the terminal: narrow the widest column that has no fixed width, one column at a time.
+	if capabilities.width > 0 {
+		frame := 2 * (count - 1)
+		if content.border != .None do frame = 3 * (count - 1) + 4
+		total := frame
+		for index in 0 ..< count do total += layout.widths[index]
+		for total > capabilities.width {
+			widest := -1
+			for index in 0 ..< count {
+				if fixed[index] || layout.widths[index] <= MINIMUM_COLUMN_WIDTH do continue
+				if widest < 0 || layout.widths[index] > layout.widths[widest] do widest = index
+			}
+			if widest < 0 do break
+			layout.widths[widest] -= 1
+			total -= 1
+		}
+	}
+	return layout, true
+}
+
+@(private = "file")
+output_rule :: proc(output: ^style.Output, layout: ^Table_Layout, left: string, joint: string, right: string, rule: string, border_style: style.Style, capabilities: style.Capabilities, first: ^bool) {
+	if !first^ do style.output_write(output, "\n")
+	first^ = false
+	sequence: style.Sequence
+	style.sequence_make(&sequence, border_style.foreground, border_style.background, border_style.attributes, capabilities)
+	style.output_write(output, style.sequence_text(&sequence))
+	style.output_write(output, left)
+	for index in 0 ..< layout.count {
+		if index > 0 do style.output_write(output, joint)
+		style.output_repeat(output, rule, layout.widths[index] + 2)
+	}
+	style.output_write(output, right)
+	if sequence.length > 0 do style.output_write(output, style.RESET)
+}
+
+// Writes one row; header_style is the style of each cell of a header, or nil for the style of each column.
+@(private = "file")
+output_row :: proc(output: ^style.Output, layout: ^Table_Layout, content: Table, cells: []string, header_style: ^style.Style, glyphs: ^style.Border_Glyphs, theme: Theme, capabilities: style.Capabilities, first: ^bool) {
+	iterators: [MAXIMUM_COLUMNS]style.Line_Iterator
+	height := 1
+	for index in 0 ..< layout.count {
+		cell := cells[index] if index < len(cells) else ""
+		overflow := content.columns[index].overflow
+		counter := style.line_iterator_make(cell, layout.widths[index], overflow)
+		lines := 0
+		for {
+			_, ok := style.line_next(&counter)
+			if !ok do break
+			lines += 1
+		}
+		if lines > height do height = lines
+		iterators[index] = style.line_iterator_make(cell, layout.widths[index], overflow)
+	}
+	bordered := content.border != .None
+	sequences: [MAXIMUM_COLUMNS]style.Sequence
+	for index in 0 ..< layout.count {
+		cell_style := header_style^ if header_style != nil else content.columns[index].style
+		style.sequence_make(&sequences[index], cell_style.foreground, cell_style.background, cell_style.attributes, capabilities)
+	}
+	for _ in 0 ..< height {
+		if !first^ do style.output_write(output, "\n")
+		first^ = false
+		if bordered {
+			style.output_span(output, theme.muted, glyphs.left, capabilities)
+			style.output_write(output, " ")
+		}
+		for index in 0 ..< layout.count {
+			if index > 0 {
+				if bordered {
+					style.output_write(output, " ")
+					style.output_span(output, theme.muted, glyphs.left, capabilities)
+					style.output_write(output, " ")
+				} else {
+					style.output_write(output, "  ")
+				}
+			}
+			line, _ := style.line_next(&iterators[index])
+			width := layout.widths[index]
+			// The last column of a table with no border keeps no spaces at its right.
+			if !bordered && index == layout.count - 1 && layout.alignments[index] == .Left do width = 0
+			text_sequence := &sequences[index]
+			style.output_write(output, style.sequence_text(text_sequence))
+			style.output_line(output, line, width, layout.alignments[index], style.sequence_text(text_sequence))
+			if text_sequence.length > 0 do style.output_write(output, style.RESET)
+		}
+		if bordered {
+			style.output_write(output, " ")
+			style.output_span(output, theme.muted, glyphs.right, capabilities)
+		}
+	}
+}
+
+// Writes table. A cell wider than its column wraps or is cut by the overflow
+// of its column; when capabilities give a width, the widest columns with no
+// fixed width narrow until the table fits. Each cell takes the style of its
+// column. With no border, the header is muted; with one, the header is strong
+// and a rule follows it.
+table :: proc(content: Table, theme: Theme, capabilities: style.Capabilities, writer: io.Writer) -> io.Error {
+	layout, ok := table_layout(content, capabilities)
+	if !ok do return .Invalid_Argument
+	output := style.Output{writer = writer}
+	glyphs := style.border_glyphs(content.border)
+	titles: [MAXIMUM_COLUMNS]string
+	for column, index in content.columns do titles[index] = column.title
+	first := true
+	strong := theme.strong
+	muted := theme.muted
+	if content.border != .None {
+		output_rule(&output, &layout, glyphs.top_left, glyphs.top_joint, glyphs.top_right, glyphs.top, theme.muted, capabilities, &first)
+		if layout.header {
+			output_row(&output, &layout, content, titles[:layout.count], &strong, &glyphs, theme, capabilities, &first)
+			output_rule(&output, &layout, glyphs.left_joint, glyphs.cross, glyphs.right_joint, glyphs.top, theme.muted, capabilities, &first)
+		}
+	} else if layout.header {
+		output_row(&output, &layout, content, titles[:layout.count], &muted, &glyphs, theme, capabilities, &first)
+	}
+	for row in content.rows {
+		output_row(&output, &layout, content, row, nil, &glyphs, theme, capabilities, &first)
+	}
+	if content.border != .None {
+		output_rule(&output, &layout, glyphs.bottom_left, glyphs.bottom_joint, glyphs.bottom_right, glyphs.bottom, theme.muted, capabilities, &first)
+	}
+	return output.error
+}

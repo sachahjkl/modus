@@ -1,0 +1,32 @@
+#module transport
+
+// Minimal C-ABI plugin interface for LPF v1.0.
+// Both in-process plugins (.so/.dll/.module or statically linked modules) and
+// out-of-process servers attach to the exact same shared-memory ring layout.
+
+LPF_PLUGIN_ABI_VERSION :: u32(1)
+
+PLUGIN_FLAG_HOST_DRIVEN :: u32(1 << 0) // host calls pump() on a worker thread
+PLUGIN_FLAG_OWNS_THREAD :: u32(1 << 1) // plugin runs its own background worker thread
+
+Lpf_Wake_Fn :: #type proc "c" (ctx: rawptr)
+
+Lpf_Plugin_Vtable :: struct {
+	abi_version: u32,
+	flags:       u32,
+	name_ptr:    [^]u8,
+	name_len:    u32,
+	reserved:    u32,
+	create:      proc "c" (config_ptr: [^]u8, config_len: u32) -> rawptr,
+	attach:      proc "c" (handle: rawptr, shm_ptr: rawptr, shm_len: u64, wake_host: Lpf_Wake_Fn, wake_ctx: rawptr) -> i32,
+	notify:      proc "c" (handle: rawptr),
+	pump:        proc "c" (handle: rawptr) -> i32,
+	destroy:     proc "c" (handle: rawptr),
+}
+
+Lpf_Plugin_Entry_Fn :: #type proc "c" () -> ^Lpf_Plugin_Vtable
+
+plugin_vtable_name :: proc "contextless" (vt: ^Lpf_Plugin_Vtable) -> string {
+	if vt == nil || vt.name_ptr == nil || vt.name_len == 0 do return ""
+	return string(vt.name_ptr[:vt.name_len])
+}

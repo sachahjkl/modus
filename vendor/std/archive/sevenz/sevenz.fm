@@ -1,0 +1,2067 @@
+#module sevenz
+
+// Freestanding 7z archive reader (`sevenz_open`, `sevenz_find_entry`,
+// `sevenz_extract_entry`, `sevenz_extract_by_name`) and writer
+// (`sevenz_writer_init`, `sevenz_write_entry`, `sevenz_write_directory`,
+// `sevenz_writer_finish`) supporting Copy, LZMA, LZMA2, Deflate, Bzip2, and
+// PPMd coders via `std:compress/*` codecs, encoded headers, UTF-16LE filenames,
+// empty files and directories, modification timestamps, and IEEE CRC-32
+// verification via `std:hash`. Zero OS imports.
+//
+// ```formula
+// #module example
+//
+// #import "std:memory"
+// #import "std:archive/sevenz"
+//
+// main :: proc() -> int {
+// 	backing: [262144]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	writer := sevenz.sevenz_writer_init(alloc)
+// 	defer sevenz.sevenz_writer_destroy(&writer)
+// 	payload := transmute([]u8)string("formula sevenz archive test payload payload payload!")
+// 	assert(sevenz.sevenz_write_entry(&writer, "hello.txt", payload, .Lzma2) == .None)
+// 	archive_bytes, finish_error := sevenz.sevenz_writer_finish(&writer)
+// 	assert(finish_error == .None)
+//
+// 	archive, open_error := sevenz.sevenz_open(archive_bytes, alloc)
+// 	assert(open_error == .None && len(archive.entries) == 1)
+// 	defer sevenz.sevenz_archive_destroy(&archive)
+// 	extracted, extract_error := sevenz.sevenz_extract_by_name(&archive, "hello.txt", alloc)
+// 	assert(extract_error == .None && memory.bytes_equal(extracted, payload))
+// 	return 0
+// }
+// ```
+
+#import "std:compress/bzip2"
+#import "std:compress/deflate"
+#import "std:compress/lzma"
+#import "std:compress/ppmd"
+#import "std:compress/xz"
+#import "std:hash"
+#import "std:memory"
+#import "std:collections"
+#import "std:text/utf16"
+
+// Standard 6-byte 7z archive signature (`37 7A BC AF 27 1C`).
+SEVENZ_SIGNATURE :: [6]u8{0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C}
+
+// Supported 7z format major version.
+SEVENZ_VERSION_MAJOR :: u8(0)
+
+// Supported 7z format minor version.
+SEVENZ_VERSION_MINOR :: u8(4)
+
+// Fixed byte size of the 7z Signature Header at offset 0.
+SEVENZ_SIGNATURE_HEADER_SIZE :: 32
+
+// Complete standardized 7z archive header property identifiers (`0x00`..`0x19`).
+Property_Id :: enum u8 {
+	End                     = 0x00,
+	Header                  = 0x01,
+	Archive_Properties      = 0x02,
+	Additional_Streams_Info = 0x03,
+	Main_Streams_Info       = 0x04,
+	Files_Info              = 0x05,
+	Pack_Info               = 0x06,
+	Unpack_Info             = 0x07,
+	Sub_Streams_Info        = 0x08,
+	Size                    = 0x09,
+	Crc                     = 0x0A,
+	Folder                  = 0x0B,
+	Coders_Unpack_Size      = 0x0C,
+	Num_Unpack_Stream       = 0x0D,
+	Empty_Stream            = 0x0E,
+	Empty_File              = 0x0F,
+	Anti                    = 0x10,
+	Name                    = 0x11,
+	CTime                   = 0x12,
+	ATime                   = 0x13,
+	MTime                   = 0x14,
+	Win_Attributes          = 0x15,
+	Comment                 = 0x16,
+	Encoded_Header          = 0x17,
+	Start_Pos               = 0x18,
+	Dummy                   = 0x19,
+}
+
+// Standardized 7z compression and filter coder identifiers.
+Coder_Id :: enum u8 {
+	Copy          = 0, // 00
+	Lzma          = 1, // 03 01 01
+	Lzma2         = 2, // 21
+	Bzip2         = 3, // 04 02 02
+	Deflate       = 4, // 04 01 08
+	Ppmd          = 5, // 03 04 01
+	Bcj_X86       = 6, // 03 03 01 03
+	Delta         = 7, // 03
+	Aes256_Sha256 = 8, // 06 F1 07 01
+}
+
+// Closed error enumeration returned by 7z archive reader and writer procedures.
+Sevenz_Error :: enum u8 {
+	None               = 0,
+	Invalid_Argument   = 1,
+	Invalid_Signature  = 2,
+	Invalid_Header     = 3,
+	Invalid_Checksum   = 4,
+	Unsupported_Coder  = 5,
+	Unsupported_Format = 6,
+	Truncated_Archive  = 7,
+	Index_Out_Of_Range = 8,
+	Entry_Not_Found    = 9,
+	Compression_Failed = 10,
+	Out_Of_Memory      = 11,
+}
+
+// Options passed to `sevenz_writer_finish`.
+Sevenz_Finish_Options :: struct {
+	encode_header: bool,     // compress archive metadata header inside a Property_Id.Encoded_Header
+	header_coder:  Coder_Id, // coder used when encode_header is true (Copy defaults to Lzma2)
+}
+
+// Metadata for one file or directory entry parsed from a 7z archive.
+Sevenz_Entry :: struct {
+	name:                  string,   // UTF-8 entry path decoded from UTF-16LE
+	uncompressed_size:     u64,      // uncompressed byte size (0 for empty files/directories)
+	crc32:                 u32,      // IEEE CRC-32 of uncompressed payload when `has_crc` is true
+	has_crc:               bool,     // true when archive header defines CRC-32 for this entry
+	modification_time:     u64,      // Windows FILETIME (100-ns ticks since 1601-01-01)
+	has_modification_time: bool,     // true when MTime is present for this entry
+	is_directory:          bool,     // true for directory entries (empty stream, not empty file)
+	is_empty_stream:       bool,     // true when entry has no packed stream
+	is_anti:               bool,     // true when marked as an anti-item
+	coder:                 Coder_Id, // primary coder of the entry's folder
+	folder_index:          int,      // index into archive folders (-1 for empty streams)
+	stream_offset:         u64,      // byte offset within the unpacked folder stream
+}
+
+@(private)
+SEVENZ_MAX_FOLDER_CODERS :: 4
+
+@(private)
+Sevenz_Coder_Spec :: struct {
+	coder_id:      Coder_Id,
+	properties:    [16]u8,
+	property_len:  int,
+	unpack_size:   u64,
+}
+
+@(private)
+Sevenz_Folder :: struct {
+	coders: collections.Fixed_Array(Sevenz_Coder_Spec, SEVENZ_MAX_FOLDER_CODERS),
+	pack_offset:       u64, // absolute byte offset inside archive bytes
+	pack_size:         u64,
+	final_unpack_size: u64,
+	crc32:             u32,
+	has_crc:           bool,
+	num_sub_streams:   int,
+}
+
+// Parsed 7z archive handle referencing caller-owned archive bytes.
+Sevenz_Archive :: struct {
+	allocator:      Allocator,       // allocator owning `entries`, `entries[i].name`, and `folders`
+	data:           []u8,            // complete archive byte slice
+	entries:        []Sevenz_Entry,  // parsed file and directory entries
+	folders:        []Sevenz_Folder, // parsed MainStreamsInfo folders
+	header_encoded: bool,            // true if metadata was stored in an `Encoded_Header`
+}
+
+@(private)
+Sevenz_Pending_Entry :: struct {
+	name:              string,
+	coder:             Coder_Id,
+	properties:        [16]u8,
+	property_len:      int,
+	packed_size:       u64,
+	uncompressed_size: u64,
+	crc32:             u32,
+	modification_time: u64,
+	is_directory:      bool,
+	is_empty_stream:   bool,
+}
+
+// Growable 7z archive writer backed by an `Allocator`.
+Sevenz_Writer :: struct {
+	allocator:      Allocator,              // allocator used for archive and metadata buffers
+	data:           [^]u8,                  // backing archive byte buffer (starts with 32-byte header)
+	length:         int,                    // bytes written so far
+	capacity:       int,                    // allocated byte capacity
+	entries:        [^]Sevenz_Pending_Entry,
+	entry_count:    int,
+	entry_capacity: int,
+	finished:       bool,
+}
+
+// ============================================================================
+// Internal Little-Endian Helpers and Growable Buffers
+// ============================================================================
+
+@(private)
+sevenz_read_u16_le :: proc "contextless" (data: []u8, offset: int) -> u16 {
+	return u16(data[offset]) | (u16(data[offset + 1]) << 8)
+}
+
+@(private)
+sevenz_read_u32_le :: proc "contextless" (data: []u8, offset: int) -> u32 {
+	return u32(data[offset]) |
+		(u32(data[offset + 1]) << 8) |
+		(u32(data[offset + 2]) << 16) |
+		(u32(data[offset + 3]) << 24)
+}
+
+@(private)
+sevenz_read_u64_le :: proc "contextless" (data: []u8, offset: int) -> u64 {
+	return u64(sevenz_read_u32_le(data, offset)) | (u64(sevenz_read_u32_le(data, offset + 4)) << 32)
+}
+
+@(private)
+sevenz_write_u16_le :: proc "contextless" (destination: []u8, offset: int, value: u16) {
+	destination[offset] = u8(value & 0xFF)
+	destination[offset + 1] = u8((value >> 8) & 0xFF)
+}
+
+@(private)
+sevenz_write_u32_le :: proc "contextless" (destination: []u8, offset: int, value: u32) {
+	destination[offset] = u8(value & 0xFF)
+	destination[offset + 1] = u8((value >> 8) & 0xFF)
+	destination[offset + 2] = u8((value >> 16) & 0xFF)
+	destination[offset + 3] = u8((value >> 24) & 0xFF)
+}
+
+@(private)
+sevenz_write_u64_le :: proc "contextless" (destination: []u8, offset: int, value: u64) {
+	sevenz_write_u32_le(destination, offset, u32(value & 0xFFFF_FFFF))
+	sevenz_write_u32_le(destination, offset + 4, u32(value >> 32))
+}
+
+@(private)
+Sevenz_Byte_Builder :: struct {
+	allocator: Allocator,
+	location:  Source_Place,
+	data:      [^]u8,
+	length:    int,
+	capacity:  int,
+}
+
+@(private)
+sevenz_builder_destroy :: proc(builder: ^Sevenz_Byte_Builder) {
+	if builder == nil do return
+	if builder.data != nil && builder.capacity > 0 && builder.allocator.procedure != nil {
+		memory.free_slice(builder.data[:builder.capacity], builder.allocator, builder.location)
+	}
+	builder.data = nil
+	builder.length = 0
+	builder.capacity = 0
+}
+
+@(private)
+sevenz_builder_reserve :: proc(builder: ^Sevenz_Byte_Builder, additional: int) -> bool {
+	if builder == nil || builder.allocator.procedure == nil || additional < 0 do return false
+	needed := builder.length + additional
+	if needed <= builder.capacity do return true
+	new_cap := builder.capacity
+	if new_cap < 256 do new_cap = 256
+	for new_cap < needed {
+		if new_cap > (1 << 62) {
+			new_cap = needed
+			break
+		}
+		new_cap *= 2
+	}
+	if builder.data != nil {
+		resized, err := memory.resize_bytes_non_zeroed(builder.data[:builder.capacity], new_cap, 1, builder.allocator, builder.location)
+		if err != .None && new_cap > needed {
+			new_cap = needed
+			resized, err = memory.resize_bytes_non_zeroed(builder.data[:builder.capacity], new_cap, 1, builder.allocator, builder.location)
+		}
+		if err == .Mode_Not_Implemented {
+			buffer, alloc_err := memory.allocate_bytes_non_zeroed(new_cap, 1, builder.allocator, builder.location)
+			if alloc_err != .None && new_cap > needed {
+				new_cap = needed
+				buffer, alloc_err = memory.allocate_bytes_non_zeroed(new_cap, 1, builder.allocator, builder.location)
+			}
+			if alloc_err != .None do return false
+			if builder.length > 0 {
+				_ = memory.bytes_copy(buffer[:builder.length], builder.data[:builder.length])
+			}
+			memory.free_slice(builder.data[:builder.capacity], builder.allocator, builder.location)
+			builder.data = raw_data(buffer)
+			builder.capacity = len(buffer)
+			return true
+		}
+		if err != .None do return false
+		builder.data = raw_data(resized)
+		builder.capacity = len(resized)
+		return true
+	}
+	buffer, err := memory.allocate_bytes_non_zeroed(new_cap, 1, builder.allocator, builder.location)
+	if err != .None && new_cap > needed {
+		new_cap = needed
+		buffer, err = memory.allocate_bytes_non_zeroed(new_cap, 1, builder.allocator, builder.location)
+	}
+	if err != .None do return false
+	builder.data = raw_data(buffer)
+	builder.capacity = len(buffer)
+	return true
+}
+
+@(private)
+sevenz_builder_push_byte :: proc(builder: ^Sevenz_Byte_Builder, value: u8) -> bool {
+	if !sevenz_builder_reserve(builder, 1) do return false
+	builder.data[builder.length] = value
+	builder.length += 1
+	return true
+}
+
+@(private)
+sevenz_builder_push_bytes :: proc(builder: ^Sevenz_Byte_Builder, bytes: []u8) -> bool {
+	if len(bytes) == 0 do return true
+	if !sevenz_builder_reserve(builder, len(bytes)) do return false
+	_ = memory.bytes_copy(builder.data[builder.length : builder.length + len(bytes)], bytes)
+	builder.length += len(bytes)
+	return true
+}
+
+@(private)
+sevenz_builder_push_u32_le :: proc(builder: ^Sevenz_Byte_Builder, value: u32) -> bool {
+	buf: [4]u8
+	sevenz_write_u32_le(buf[:], 0, value)
+	return sevenz_builder_push_bytes(builder, buf[:])
+}
+
+@(private)
+sevenz_builder_push_u64_le :: proc(builder: ^Sevenz_Byte_Builder, value: u64) -> bool {
+	buf: [8]u8
+	sevenz_write_u64_le(buf[:], 0, value)
+	return sevenz_builder_push_bytes(builder, buf[:])
+}
+
+@(private)
+sevenz_builder_push_uint64 :: proc(builder: ^Sevenz_Byte_Builder, value: u64) -> bool {
+	buf: [9]u8
+	written, ok := sevenz_encode_uint64(buf[:], value)
+	if !ok do return false
+	return sevenz_builder_push_bytes(builder, buf[:written])
+}
+
+@(private)
+sevenz_builder_slice :: proc(builder: ^Sevenz_Byte_Builder) -> []u8 {
+	if builder == nil || builder.length == 0 || builder.data == nil do return nil
+	return builder.data[:builder.length]
+}
+
+@(private)
+sevenz_builder_finish :: proc(builder: ^Sevenz_Byte_Builder) -> []u8 {
+	if builder == nil || builder.data == nil do return nil
+	if builder.length == 0 {
+		sevenz_builder_destroy(builder)
+		return nil
+	}
+	out := builder.data[:builder.length]
+	if builder.length < builder.capacity && builder.allocator.procedure != nil {
+		shrunk, err := memory.resize_bytes_non_zeroed(builder.data[:builder.capacity], builder.length, 1, builder.allocator, builder.location)
+		if err == .None {
+			out = shrunk
+		}
+	}
+	builder.data = nil
+	builder.length = 0
+	builder.capacity = 0
+	return out
+}
+
+// ============================================================================
+// 7z Variable-Length UINT64 and UTF-16LE Filenames
+// ============================================================================
+
+// Encodes value using the 7z variable-length unsigned 64-bit integer format into destination.
+sevenz_encode_uint64 :: proc "contextless" (destination: []u8, value: u64) -> (written: int, ok: bool) {
+	for extra in 0 ..< 8 {
+		limit := u64(1) << u64(7 * (extra + 1))
+		if value < limit {
+			if len(destination) < 1 + extra do return 0, false
+			prefix := u8(0)
+			if extra > 0 {
+				prefix = u8((u32(0xFF) << u32(8 - extra)) & 0xFF)
+			}
+			high := u8((value >> u64(extra * 8)) & 0xFF)
+			destination[0] = prefix | high
+			for b in 0 ..< extra {
+				destination[1 + b] = u8((value >> u64(b * 8)) & 0xFF)
+			}
+			return 1 + extra, true
+		}
+	}
+	if len(destination) < 9 do return 0, false
+	destination[0] = 0xFF
+	for b in 0 ..< 8 {
+		destination[1 + b] = u8((value >> u64(b * 8)) & 0xFF)
+	}
+	return 9, true
+}
+
+// Decodes a 7z variable-length unsigned 64-bit integer from source.
+sevenz_decode_uint64 :: proc "contextless" (source: []u8) -> (value: u64, consumed: int, ok: bool) {
+	if len(source) == 0 do return 0, 0, false
+	first := source[0]
+	mask := u8(0x80)
+	extra := 0
+	for extra < 8 && (first & mask) != 0 {
+		extra += 1
+		mask >>= 1
+	}
+	if 1 + extra > len(source) do return 0, 0, false
+
+	result: u64 = 0
+	for b in 0 ..< extra {
+		result |= u64(source[1 + b]) << u64(b * 8)
+	}
+	if extra < 8 {
+		high_mask := u8(mask - 1)
+		result |= u64(first & high_mask) << u64(extra * 8)
+	}
+	return result, 1 + extra, true
+}
+
+// Encodes UTF-8 text into NUL-terminated UTF-16LE bytes using allocator.
+sevenz_encode_utf16le :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) -> (encoded: []u8, ok: bool) {
+	if allocator.procedure == nil do return nil, false
+	units, encode_err := utf16.encode_alloc(text, allocator, location)
+	if encode_err != .None do return nil, false
+	// Each unit in little-endian order, in its own two bytes: the bytes take the memory of the units.
+	bytes := ([^]u8)(raw_data(units))[:len(units) * 2]
+	for unit, index in units do sevenz_write_u16_le(bytes, index * 2, unit)
+	return bytes, true
+}
+
+// Decodes a UTF-16LE byte slice (without trailing NUL) into a UTF-8 string using allocator. A name of an archive is
+// often a Windows file name: an unpaired surrogate becomes WTF-8, which encodes back to the same unit, so an entry
+// extracts on Windows under its own name (src/md/features/utf16.md).
+sevenz_decode_utf16le :: proc(source: []u8, allocator: Allocator = context.allocator, location := #caller_location) -> (decoded: string, ok: bool) {
+	if allocator.procedure == nil || (len(source) & 1) != 0 do return "", false
+	if len(source) == 0 do return "", true
+	units, units_err := memory.make_slice_non_zeroed(u16, len(source) / 2, allocator, location)
+	if units_err != .None do return "", false
+	defer memory.free(units, allocator, location)
+	for index in 0 ..< len(units) do units[index] = sevenz_read_u16_le(source, index * 2)
+	text, decode_err := utf16.decode_alloc(units, .Keep, allocator, location)
+	return text, decode_err == .None
+}
+
+// ============================================================================
+// Standard 7z Coder Method ID Mapping
+// ============================================================================
+
+@(private)
+sevenz_coder_method_bytes :: proc "contextless" (coder: Coder_Id) -> (bytes: [4]u8, length: int) {
+	switch coder {
+	case .Copy:          return [4]u8{0x00, 0, 0, 0}, 1
+	case .Delta:         return [4]u8{0x03, 0, 0, 0}, 1
+	case .Lzma2:         return [4]u8{0x21, 0, 0, 0}, 1
+	case .Lzma:          return [4]u8{0x03, 0x01, 0x01, 0}, 3
+	case .Ppmd:          return [4]u8{0x03, 0x04, 0x01, 0}, 3
+	case .Deflate:       return [4]u8{0x04, 0x01, 0x08, 0}, 3
+	case .Bzip2:         return [4]u8{0x04, 0x02, 0x02, 0}, 3
+	case .Bcj_X86:       return [4]u8{0x03, 0x03, 0x01, 0x03}, 4
+	case .Aes256_Sha256: return [4]u8{0x06, 0xF1, 0x07, 0x01}, 4
+	}
+	return [4]u8{}, 0
+}
+
+@(private)
+sevenz_decode_coder_id :: proc "contextless" (raw: []u8) -> (coder: Coder_Id, known: bool) {
+	if len(raw) == 1 {
+		switch raw[0] {
+		case 0x00: return .Copy, true
+		case 0x03: return .Delta, true
+		case 0x21: return .Lzma2, true
+		}
+	} else if len(raw) == 3 {
+		if raw[0] == 0x03 && raw[1] == 0x01 && raw[2] == 0x01 do return .Lzma, true
+		if raw[0] == 0x03 && raw[1] == 0x04 && raw[2] == 0x01 do return .Ppmd, true
+		if raw[0] == 0x04 && raw[1] == 0x01 && raw[2] == 0x08 do return .Deflate, true
+		if raw[0] == 0x04 && raw[1] == 0x02 && raw[2] == 0x02 do return .Bzip2, true
+	} else if len(raw) == 4 {
+		if raw[0] == 0x03 && raw[1] == 0x03 && raw[2] == 0x01 && raw[3] == 0x03 do return .Bcj_X86, true
+		if raw[0] == 0x06 && raw[1] == 0xF1 && raw[2] == 0x07 && raw[3] == 0x01 do return .Aes256_Sha256, true
+	}
+	return .Copy, false
+}
+
+// ============================================================================
+// Folder Compression and Decompression Dispatch
+// ============================================================================
+
+@(private)
+sevenz_compress_payload :: proc(
+	data:      []u8,
+	coder:     Coder_Id,
+	allocator: Allocator,
+	location:  Source_Place,
+) -> (packed: []u8, props: [16]u8, prop_len: int, error: Sevenz_Error) {
+	switch coder {
+	case .Copy:
+		cloned, alloc_err := memory.allocate_bytes_non_zeroed(len(data), 1, allocator, location)
+		if alloc_err != .None do return nil, props, 0, .Out_Of_Memory
+		if len(data) > 0 {
+			_ = memory.bytes_copy(cloned, data)
+		}
+		return cloned, props, 0, .None
+
+	case .Lzma:
+		out, lzma_props, err := lzma.lzma1_compress(data, allocator = allocator, location = location)
+		if err != .None {
+			if err == .Out_Of_Memory do return nil, props, 0, .Out_Of_Memory
+			return nil, props, 0, .Compression_Failed
+		}
+		_ = memory.bytes_copy(props[:5], lzma_props[:])
+		return out, props, 5, .None
+
+	case .Lzma2:
+		out, dict_prop, err := lzma.lzma2_compress(data, allocator = allocator, location = location)
+		if err != .None {
+			if err == .Out_Of_Memory do return nil, props, 0, .Out_Of_Memory
+			return nil, props, 0, .Compression_Failed
+		}
+		props[0] = dict_prop
+		return out, props, 1, .None
+
+	case .Deflate:
+		out, err := deflate.compress(data, allocator = allocator, location = location)
+		if err != .None {
+			if err == .Out_Of_Memory do return nil, props, 0, .Out_Of_Memory
+			return nil, props, 0, .Compression_Failed
+		}
+		return out, props, 0, .None
+
+	case .Bzip2:
+		out, err := bzip2.compress(data, allocator = allocator, location = location)
+		if err != .None {
+			if err == .Out_Of_Memory do return nil, props, 0, .Out_Of_Memory
+			return nil, props, 0, .Compression_Failed
+		}
+		return out, props, 0, .None
+
+	case .Ppmd:
+		options := ppmd.Options{
+			order            = ppmd.DEFAULT_ORDER,
+			memory_megabytes = ppmd.DEFAULT_MEMORY_MB,
+			restoration      = .Restart,
+		}
+		out, err := ppmd.compress(data, options, allocator, location)
+		if err != .None {
+			if err == .Out_Of_Memory do return nil, props, 0, .Out_Of_Memory
+			return nil, props, 0, .Compression_Failed
+		}
+		// Standard 7z PPMd 5-byte property block: 1-byte order + 4-byte LE memory size in bytes.
+		props[0] = options.order
+		sevenz_write_u32_le(props[:], 1, u32(options.memory_megabytes) * 1024 * 1024)
+		return out, props, 5, .None
+
+	case .Bcj_X86, .Delta, .Aes256_Sha256:
+		return nil, props, 0, .Unsupported_Coder
+	}
+	return nil, props, 0, .Unsupported_Coder
+}
+
+@(private)
+sevenz_decompress_folder :: proc(
+	archive_data: []u8,
+	folder:       Sevenz_Folder,
+	allocator:    Allocator,
+	location:     Source_Place,
+) -> (unpacked: []u8, error: Sevenz_Error) {
+	if folder.coders.length <= 0 || folder.coders.length > SEVENZ_MAX_FOLDER_CODERS {
+		return nil, .Invalid_Header
+	}
+	if folder.pack_offset > u64(len(archive_data)) ||
+		folder.pack_size > u64(len(archive_data)) - folder.pack_offset {
+		return nil, .Truncated_Archive
+	}
+
+	current := archive_data[int(folder.pack_offset) : int(folder.pack_offset + folder.pack_size)]
+	owns_current := false
+	success := false
+	defer if !success && owns_current do memory.free_slice(current, allocator, location)
+
+	// Apply coders in folder order (outermost compressed stream to innermost filter).
+	for coder_index in 0 ..< folder.coders.length {
+		spec := folder.coders.data[coder_index]
+		expected := spec.unpack_size
+		switch spec.coder_id {
+		case .Copy:
+			if u64(len(current)) != expected do return nil, .Invalid_Header
+			if !owns_current {
+				cloned, alloc_err := memory.allocate_bytes_non_zeroed(len(current), 1, allocator, location)
+				if alloc_err != .None do return nil, .Out_Of_Memory
+				if len(current) > 0 {
+					_ = memory.bytes_copy(cloned, current)
+				}
+				current = cloned
+				owns_current = true
+			}
+
+		case .Lzma:
+			if spec.property_len != 5 do return nil, .Invalid_Header
+			lzma_props: [5]u8
+			_ = memory.bytes_copy(lzma_props[:], spec.properties[:5])
+			decoded, err := lzma.lzma1_decompress(current, lzma_props, expected, allocator = allocator, location = location)
+			if err != .None {
+				memory.free_slice(decoded, allocator, location)
+				if err == .Out_Of_Memory do return nil, .Out_Of_Memory
+				return nil, .Compression_Failed
+			}
+			if owns_current do memory.free_slice(current, allocator, location)
+			current = decoded
+			owns_current = true
+
+		case .Lzma2:
+			if spec.property_len != 1 do return nil, .Invalid_Header
+			decoded, err := lzma.lzma2_decompress(current, spec.properties[0], int(expected), allocator, location)
+			if err != .None || u64(len(decoded)) != expected {
+				memory.free_slice(decoded, allocator, location)
+				if err == .Out_Of_Memory do return nil, .Out_Of_Memory
+				return nil, .Compression_Failed
+			}
+			if owns_current do memory.free_slice(current, allocator, location)
+			current = decoded
+			owns_current = true
+
+		case .Deflate:
+			decoded, err := deflate.decompress(current, int(expected), allocator, location)
+			if err != .None || u64(len(decoded)) != expected {
+				memory.free_slice(decoded, allocator, location)
+				if err == .Out_Of_Memory do return nil, .Out_Of_Memory
+				return nil, .Compression_Failed
+			}
+			if owns_current do memory.free_slice(current, allocator, location)
+			current = decoded
+			owns_current = true
+
+		case .Bzip2:
+			decoded, err := bzip2.decompress(current, int(expected), allocator, location)
+			if err != .None || u64(len(decoded)) != expected {
+				memory.free_slice(decoded, allocator, location)
+				if err == .Out_Of_Memory do return nil, .Out_Of_Memory
+				return nil, .Compression_Failed
+			}
+			if owns_current do memory.free_slice(current, allocator, location)
+			current = decoded
+			owns_current = true
+
+		case .Ppmd:
+			options := ppmd.Options{}
+			if spec.property_len == 5 {
+				mem_bytes := sevenz_read_u32_le(spec.properties[:], 1)
+				mem_mb := u16((mem_bytes + (1024 * 1024 - 1)) / (1024 * 1024))
+				if mem_mb < 1 do mem_mb = 1
+				if mem_mb > ppmd.MAX_MEMORY_MB do mem_mb = ppmd.MAX_MEMORY_MB
+				options = ppmd.Options{
+					order            = spec.properties[0],
+					memory_megabytes = mem_mb,
+					restoration      = .Restart,
+				}
+			} else if spec.property_len == 2 {
+				packed_params := sevenz_read_u16_le(spec.properties[:], 0)
+				order, mem_mb, rest, ok := ppmd.unpack_params(packed_params)
+				if !ok do return nil, .Invalid_Header
+				options = ppmd.Options{
+					order            = order,
+					memory_megabytes = mem_mb,
+					restoration      = rest,
+				}
+			} else {
+				return nil, .Invalid_Header
+			}
+			decoded, err := ppmd.decompress(current, options, int(expected), allocator, location)
+			if err != .None || u64(len(decoded)) != expected {
+				memory.free_slice(decoded, allocator, location)
+				if err == .Out_Of_Memory do return nil, .Out_Of_Memory
+				return nil, .Compression_Failed
+			}
+			if owns_current do memory.free_slice(current, allocator, location)
+			current = decoded
+			owns_current = true
+
+		case .Bcj_X86:
+			start_offset: u32 = 0
+			if spec.property_len == 4 {
+				start_offset = sevenz_read_u32_le(spec.properties[:], 0)
+			} else if spec.property_len != 0 {
+				return nil, .Invalid_Header
+			}
+			if !owns_current {
+				cloned, alloc_err := memory.allocate_bytes_non_zeroed(len(current), 1, allocator, location)
+				if alloc_err != .None do return nil, .Out_Of_Memory
+				if len(current) > 0 {
+					_ = memory.bytes_copy(cloned, current)
+				}
+				current = cloned
+				owns_current = true
+			}
+			xz.bcj_x86_decode(current, start_offset)
+
+		case .Delta:
+			if spec.property_len != 1 do return nil, .Invalid_Header
+			if !owns_current {
+				cloned, alloc_err := memory.allocate_bytes_non_zeroed(len(current), 1, allocator, location)
+				if alloc_err != .None do return nil, .Out_Of_Memory
+				if len(current) > 0 {
+					_ = memory.bytes_copy(cloned, current)
+				}
+				current = cloned
+				owns_current = true
+			}
+			xz.delta_decode(current, int(spec.properties[0]) + 1)
+
+		case .Aes256_Sha256:
+			return nil, .Unsupported_Coder
+		}
+	}
+
+	if folder.has_crc && hash.crc32(current) != folder.crc32 {
+		return nil, .Invalid_Checksum
+	}
+
+	success = true
+	return current, .None
+}
+
+// ============================================================================
+// 7z Header Parser (StreamsInfo, SubStreamsInfo, FilesInfo, EncodedHeader)
+// ============================================================================
+
+@(private)
+Sevenz_Reader :: struct {
+	data:   []u8,
+	cursor: int,
+}
+
+@(private)
+sevenz_reader_u8 :: proc "contextless" (reader: ^Sevenz_Reader) -> (value: u8, ok: bool) {
+	if reader.cursor >= len(reader.data) do return 0, false
+	value = reader.data[reader.cursor]
+	reader.cursor += 1
+	return value, true
+}
+
+@(private)
+sevenz_reader_uint64 :: proc "contextless" (reader: ^Sevenz_Reader) -> (value: u64, ok: bool) {
+	decoded, consumed, valid := sevenz_decode_uint64(reader.data[reader.cursor:])
+	if !valid do return 0, false
+	reader.cursor += consumed
+	return decoded, true
+}
+
+@(private)
+sevenz_reader_bytes :: proc "contextless" (reader: ^Sevenz_Reader, count: int) -> (slice: []u8, ok: bool) {
+	if count < 0 || count > len(reader.data) - reader.cursor do return nil, false
+	slice = reader.data[reader.cursor : reader.cursor + count]
+	reader.cursor += count
+	return slice, true
+}
+
+@(private)
+sevenz_read_bit_vector :: proc(
+	reader:    ^Sevenz_Reader,
+	count:     int,
+	allocator: Allocator,
+	location:  Source_Place,
+) -> (flags: []bool, ok: bool) {
+	byte_count := (count + 7) / 8
+	raw, raw_ok := sevenz_reader_bytes(reader, byte_count)
+	if !raw_ok do return nil, false
+	out, alloc_err := memory.make_slice(bool, count, allocator, location)
+	if alloc_err != .None do return nil, false
+	for i in 0 ..< count {
+		out[i] = (raw[i >> 3] & (u8(0x80) >> u32(i & 7))) != 0
+	}
+	return out, true
+}
+
+@(private)
+sevenz_read_all_or_bits :: proc(
+	reader:    ^Sevenz_Reader,
+	count:     int,
+	allocator: Allocator,
+	location:  Source_Place,
+) -> (flags: []bool, ok: bool) {
+	all_defined, ad_ok := sevenz_reader_u8(reader)
+	if !ad_ok do return nil, false
+	if all_defined != 0 {
+		out, alloc_err := memory.make_slice(bool, count, allocator, location)
+		if alloc_err != .None do return nil, false
+		for i in 0 ..< count {
+			out[i] = true
+		}
+		return out, true
+	}
+	return sevenz_read_bit_vector(reader, count, allocator, location)
+}
+
+@(private)
+sevenz_read_digests :: proc(
+	reader:    ^Sevenz_Reader,
+	count:     int,
+	allocator: Allocator,
+	location:  Source_Place,
+) -> (defined: []bool, digests: []u32, ok: bool) {
+	def, def_ok := sevenz_read_all_or_bits(reader, count, allocator, location)
+	if !def_ok do return nil, nil, false
+	vals, val_err := memory.make_slice(u32, count, allocator, location)
+	if val_err != .None {
+		memory.free_slice(def, allocator, location)
+		return nil, nil, false
+	}
+	for i in 0 ..< count {
+		if def[i] {
+			raw, raw_ok := sevenz_reader_bytes(reader, 4)
+			if !raw_ok {
+				memory.free_slice(def, allocator, location)
+				memory.free_slice(vals, allocator, location)
+				return nil, nil, false
+			}
+			vals[i] = sevenz_read_u32_le(raw, 0)
+		}
+	}
+	return def, vals, true
+}
+
+@(private)
+Sevenz_Sub_Stream :: struct {
+	folder_index:  int,
+	stream_offset: u64,
+	size:          u64,
+	crc32:         u32,
+	has_crc:       bool,
+}
+
+@(private)
+Sevenz_Streams_Info :: struct {
+	folders:     []Sevenz_Folder,
+	sub_streams: []Sevenz_Sub_Stream,
+}
+
+@(private)
+sevenz_streams_info_destroy :: proc(info: ^Sevenz_Streams_Info, allocator: Allocator, location: Source_Place) {
+	if info == nil do return
+	memory.free_slice(info.folders, allocator, location)
+	memory.free_slice(info.sub_streams, allocator, location)
+	info.folders = nil
+	info.sub_streams = nil
+}
+
+@(private)
+sevenz_parse_streams_info :: proc(
+	reader:    ^Sevenz_Reader,
+	allocator: Allocator,
+	location:  Source_Place,
+) -> (info: Sevenz_Streams_Info, error: Sevenz_Error) {
+	pack_pos: u64 = 0
+	pack_sizes: []u64
+	defer memory.free_slice(pack_sizes, allocator, location)
+
+	folders: []Sevenz_Folder
+	sub_streams: []Sevenz_Sub_Stream
+	ok := false
+	defer if !ok {
+		memory.free_slice(folders, allocator, location)
+		memory.free_slice(sub_streams, allocator, location)
+	}
+
+	prop_id, prop_ok := sevenz_reader_u8(reader)
+	if !prop_ok do return info, .Truncated_Archive
+
+	// Optional PackInfo (0x06).
+	if prop_id == u8(Property_Id.Pack_Info) {
+		ppos, ppos_ok := sevenz_reader_uint64(reader)
+		num_pack, np_ok := sevenz_reader_uint64(reader)
+		if !ppos_ok || !np_ok do return info, .Truncated_Archive
+		pack_pos = ppos
+		if num_pack > 1_000_000 do return info, .Invalid_Header
+
+		sizes, sz_err := memory.make_slice(u64, int(num_pack), allocator, location)
+		if sz_err != .None do return info, .Out_Of_Memory
+		pack_sizes = sizes
+
+		for {
+			sub_id, sub_ok := sevenz_reader_u8(reader)
+			if !sub_ok do return info, .Truncated_Archive
+			if sub_id == u8(Property_Id.End) do break
+			if sub_id == u8(Property_Id.Size) {
+				for i in 0 ..< int(num_pack) {
+					sz, s_ok := sevenz_reader_uint64(reader)
+					if !s_ok do return info, .Truncated_Archive
+					pack_sizes[i] = sz
+				}
+			} else if sub_id == u8(Property_Id.Crc) {
+				def, vals, crc_ok := sevenz_read_digests(reader, int(num_pack), allocator, location)
+				memory.free_slice(def, allocator, location)
+				memory.free_slice(vals, allocator, location)
+				if !crc_ok do return info, .Truncated_Archive
+			} else {
+				return info, .Invalid_Header
+			}
+		}
+
+		next_id, n_ok := sevenz_reader_u8(reader)
+		if !n_ok do return info, .Truncated_Archive
+		prop_id = next_id
+	}
+
+	// Optional UnpackInfo (0x07).
+	if prop_id == u8(Property_Id.Unpack_Info) {
+		folder_tag, ft_ok := sevenz_reader_u8(reader)
+		if !ft_ok || folder_tag != u8(Property_Id.Folder) do return info, .Invalid_Header
+
+		num_folders, nf_ok := sevenz_reader_uint64(reader)
+		external, ext_ok := sevenz_reader_u8(reader)
+		if !nf_ok || !ext_ok || external != 0 do return info, .Invalid_Header
+		if num_folders > 1_000_000 do return info, .Invalid_Header
+
+		parsed_folders, f_err := memory.make_slice(Sevenz_Folder, int(num_folders), allocator, location)
+		if f_err != .None do return info, .Out_Of_Memory
+		folders = parsed_folders
+
+		pack_stream_cursor := 0
+		pack_byte_offset := u64(SEVENZ_SIGNATURE_HEADER_SIZE) + pack_pos
+
+		for f_idx in 0 ..< int(num_folders) {
+			num_coders, nc_ok := sevenz_reader_uint64(reader)
+			if !nc_ok || num_coders == 0 || num_coders > SEVENZ_MAX_FOLDER_CODERS {
+				return info, .Unsupported_Format
+			}
+
+			folder := Sevenz_Folder{
+				pack_offset     = pack_byte_offset,
+				num_sub_streams = 1,
+			}
+
+			total_in_streams: u64 = 0
+			total_out_streams: u64 = 0
+
+			for _ in 0 ..< int(num_coders) {
+				flags, fl_ok := sevenz_reader_u8(reader)
+				if !fl_ok do return info, .Truncated_Archive
+				id_size := int(flags & 0x0F)
+				is_complex := (flags & 0x10) != 0
+				has_attributes := (flags & 0x20) != 0
+				if (flags & 0xC0) != 0 do return info, .Unsupported_Format
+
+				raw_id, id_ok := sevenz_reader_bytes(reader, id_size)
+				if !id_ok do return info, .Truncated_Archive
+				coder_id, known := sevenz_decode_coder_id(raw_id)
+				if !known do return info, .Unsupported_Coder
+
+				in_streams: u64 = 1
+				out_streams: u64 = 1
+				if is_complex {
+					in_s, in_ok := sevenz_reader_uint64(reader)
+					out_s, out_ok := sevenz_reader_uint64(reader)
+					if !in_ok || !out_ok do return info, .Truncated_Archive
+					in_streams = in_s
+					out_streams = out_s
+				}
+				if in_streams != 1 || out_streams != 1 do return info, .Unsupported_Format
+				total_in_streams += in_streams
+				total_out_streams += out_streams
+
+				spec := Sevenz_Coder_Spec{coder_id = coder_id}
+				if has_attributes {
+					prop_size, ps_ok := sevenz_reader_uint64(reader)
+					if !ps_ok || prop_size > 16 do return info, .Invalid_Header
+					prop_raw, pr_ok := sevenz_reader_bytes(reader, int(prop_size))
+					if !pr_ok do return info, .Truncated_Archive
+					_ = memory.bytes_copy(spec.properties[:int(prop_size)], prop_raw)
+					spec.property_len = int(prop_size)
+				}
+				if !collections.fixed_array_append(&folder.coders, spec) {
+					return info, .Unsupported_Format
+				}
+			}
+
+			// Read bind pairs for multi-coder filter chains.
+			num_bind_pairs := int(total_out_streams - 1)
+			for _ in 0 ..< num_bind_pairs {
+				_, bp_in_ok := sevenz_reader_uint64(reader)
+				_, bp_out_ok := sevenz_reader_uint64(reader)
+				if !bp_in_ok || !bp_out_ok do return info, .Truncated_Archive
+			}
+
+			num_packed := int(total_in_streams) - num_bind_pairs
+			if num_packed != 1 do return info, .Unsupported_Format
+			if pack_stream_cursor >= len(pack_sizes) do return info, .Invalid_Header
+			folder.pack_size = pack_sizes[pack_stream_cursor]
+			pack_byte_offset += folder.pack_size
+			pack_stream_cursor += 1
+			folders[f_idx] = folder
+		}
+
+		// Read CodersUnpackSize (0x0C) and optional folder CRC (0x0A) until End (0x00).
+		for {
+			sub_id, sub_ok := sevenz_reader_u8(reader)
+			if !sub_ok do return info, .Truncated_Archive
+			if sub_id == u8(Property_Id.End) do break
+			if sub_id == u8(Property_Id.Coders_Unpack_Size) {
+				for f_idx in 0 ..< len(folders) {
+					for c_idx in 0 ..< folders[f_idx].coders.length {
+						sz, s_ok := sevenz_reader_uint64(reader)
+						if !s_ok do return info, .Truncated_Archive
+						folders[f_idx].coders.data[c_idx].unpack_size = sz
+					}
+					folders[f_idx].final_unpack_size = folders[f_idx].coders.data[folders[f_idx].coders.length - 1].unpack_size
+				}
+			} else if sub_id == u8(Property_Id.Crc) {
+				def, vals, crc_ok := sevenz_read_digests(reader, len(folders), allocator, location)
+				if !crc_ok do return info, .Truncated_Archive
+				for f_idx in 0 ..< len(folders) {
+					folders[f_idx].has_crc = def[f_idx]
+					folders[f_idx].crc32 = vals[f_idx]
+				}
+				memory.free_slice(def, allocator, location)
+				memory.free_slice(vals, allocator, location)
+			} else {
+				return info, .Invalid_Header
+			}
+		}
+
+		next_id, n_ok := sevenz_reader_u8(reader)
+		if !n_ok do return info, .Truncated_Archive
+		prop_id = next_id
+	}
+
+	// Optional SubStreamsInfo (0x08).
+	total_sub_streams := len(folders)
+	if prop_id == u8(Property_Id.Sub_Streams_Info) {
+		sub_tag, st_ok := sevenz_reader_u8(reader)
+		if !st_ok do return info, .Truncated_Archive
+
+		if sub_tag == u8(Property_Id.Num_Unpack_Stream) {
+			total_sub_streams = 0
+			for f_idx in 0 ..< len(folders) {
+				cnt, c_ok := sevenz_reader_uint64(reader)
+				if !c_ok || cnt > 1_000_000 do return info, .Invalid_Header
+				folders[f_idx].num_sub_streams = int(cnt)
+				total_sub_streams += int(cnt)
+			}
+			next_tag, nt_ok := sevenz_reader_u8(reader)
+			if !nt_ok do return info, .Truncated_Archive
+			sub_tag = next_tag
+		}
+
+		streams, s_err := memory.make_slice(Sevenz_Sub_Stream, total_sub_streams, allocator, location)
+		if s_err != .None do return info, .Out_Of_Memory
+		sub_streams = streams
+
+		// Initialize default sizes for single-stream folders.
+		if sub_tag == u8(Property_Id.Size) {
+			stream_idx := 0
+			for f_idx in 0 ..< len(folders) {
+				count := folders[f_idx].num_sub_streams
+				if count == 0 do continue
+				sum: u64 = 0
+				for _ in 0 ..< count - 1 {
+					sz, sz_ok := sevenz_reader_uint64(reader)
+					if !sz_ok do return info, .Truncated_Archive
+					sub_streams[stream_idx] = Sevenz_Sub_Stream{
+						folder_index  = f_idx,
+						stream_offset = sum,
+						size          = sz,
+					}
+					sum += sz
+					stream_idx += 1
+				}
+				if sum > folders[f_idx].final_unpack_size do return info, .Invalid_Header
+				sub_streams[stream_idx] = Sevenz_Sub_Stream{
+					folder_index  = f_idx,
+					stream_offset = sum,
+					size          = folders[f_idx].final_unpack_size - sum,
+				}
+				stream_idx += 1
+			}
+			next_tag, nt_ok := sevenz_reader_u8(reader)
+			if !nt_ok do return info, .Truncated_Archive
+			sub_tag = next_tag
+		} else {
+			stream_idx := 0
+			for f_idx in 0 ..< len(folders) {
+				if folders[f_idx].num_sub_streams == 1 {
+					sub_streams[stream_idx] = Sevenz_Sub_Stream{
+						folder_index  = f_idx,
+						stream_offset = 0,
+						size          = folders[f_idx].final_unpack_size,
+					}
+					stream_idx += 1
+				}
+			}
+		}
+
+		// Copy folder CRCs to single-stream folders, then read SubStreamsInfo CRCs for remaining streams.
+		missing_crc_count := 0
+		stream_idx := 0
+		for f_idx in 0 ..< len(folders) {
+			count := folders[f_idx].num_sub_streams
+			if count == 1 && folders[f_idx].has_crc {
+				sub_streams[stream_idx].has_crc = true
+				sub_streams[stream_idx].crc32 = folders[f_idx].crc32
+				stream_idx += 1
+			} else {
+				missing_crc_count += count
+				stream_idx += count
+			}
+		}
+
+		if sub_tag == u8(Property_Id.Crc) {
+			def, vals, crc_ok := sevenz_read_digests(reader, missing_crc_count, allocator, location)
+			if !crc_ok do return info, .Truncated_Archive
+			crc_cursor := 0
+			stream_idx = 0
+			for f_idx in 0 ..< len(folders) {
+				count := folders[f_idx].num_sub_streams
+				if count == 1 && folders[f_idx].has_crc {
+					stream_idx += 1
+				} else {
+					for _ in 0 ..< count {
+						sub_streams[stream_idx].has_crc = def[crc_cursor]
+						sub_streams[stream_idx].crc32 = vals[crc_cursor]
+						crc_cursor += 1
+						stream_idx += 1
+					}
+				}
+			}
+			memory.free_slice(def, allocator, location)
+			memory.free_slice(vals, allocator, location)
+			next_tag, nt_ok := sevenz_reader_u8(reader)
+			if !nt_ok do return info, .Truncated_Archive
+			sub_tag = next_tag
+		}
+
+		if sub_tag != u8(Property_Id.End) do return info, .Invalid_Header
+
+		next_id, n_ok := sevenz_reader_u8(reader)
+		if !n_ok do return info, .Truncated_Archive
+		prop_id = next_id
+	} else {
+		// No SubStreamsInfo: one sub-stream per folder inheriting folder size and CRC.
+		streams, s_err := memory.make_slice(Sevenz_Sub_Stream, len(folders), allocator, location)
+		if s_err != .None do return info, .Out_Of_Memory
+		sub_streams = streams
+		for f_idx in 0 ..< len(folders) {
+			sub_streams[f_idx] = Sevenz_Sub_Stream{
+				folder_index  = f_idx,
+				stream_offset = 0,
+				size          = folders[f_idx].final_unpack_size,
+				crc32         = folders[f_idx].crc32,
+				has_crc       = folders[f_idx].has_crc,
+			}
+		}
+	}
+
+	if prop_id != u8(Property_Id.End) do return info, .Invalid_Header
+	ok = true
+	return Sevenz_Streams_Info{
+		folders     = folders,
+		sub_streams = sub_streams,
+	}, .None
+}
+
+@(private)
+sevenz_parse_header_body :: proc(
+	archive_bytes:  []u8,
+	header_bytes:   []u8,
+	header_encoded: bool,
+	allocator:      Allocator,
+	location:       Source_Place,
+) -> (archive: Sevenz_Archive, error: Sevenz_Error) {
+	reader := Sevenz_Reader{data = header_bytes}
+	first_id, f_ok := sevenz_reader_u8(&reader)
+	if !f_ok || first_id != u8(Property_Id.Header) do return Sevenz_Archive{}, .Invalid_Header
+
+	streams_info: Sevenz_Streams_Info
+	defer memory.free_slice(streams_info.sub_streams, allocator, location)
+
+	entries: []Sevenz_Entry
+	empty_streams: []bool
+	empty_files: []bool
+	anti_flags: []bool
+	defer memory.free_slice(empty_streams, allocator, location)
+	defer memory.free_slice(empty_files, allocator, location)
+	defer memory.free_slice(anti_flags, allocator, location)
+
+	ok := false
+	defer if !ok {
+		for i in 0 ..< len(entries) {
+			if len(entries[i].name) > 0 {
+				memory.free_string(entries[i].name, allocator, location)
+			}
+		}
+		memory.free_slice(entries, allocator, location)
+		memory.free_slice(streams_info.folders, allocator, location)
+	}
+
+	for {
+		prop_id, p_ok := sevenz_reader_u8(&reader)
+		if !p_ok do return Sevenz_Archive{}, .Truncated_Archive
+		if prop_id == u8(Property_Id.End) do break
+
+		if prop_id == u8(Property_Id.Archive_Properties) {
+			for {
+				sub_type, st_ok := sevenz_reader_u8(&reader)
+				if !st_ok do return Sevenz_Archive{}, .Truncated_Archive
+				if sub_type == u8(Property_Id.End) do break
+				sub_size, sz_ok := sevenz_reader_uint64(&reader)
+				if !sz_ok do return Sevenz_Archive{}, .Truncated_Archive
+				if _, skip_ok := sevenz_reader_bytes(&reader, int(sub_size)); !skip_ok {
+					return Sevenz_Archive{}, .Truncated_Archive
+				}
+			}
+		} else if prop_id == u8(Property_Id.Additional_Streams_Info) {
+			add_streams, add_err := sevenz_parse_streams_info(&reader, allocator, location)
+			sevenz_streams_info_destroy(&add_streams, allocator, location)
+			if add_err != .None do return Sevenz_Archive{}, add_err
+		} else if prop_id == u8(Property_Id.Main_Streams_Info) {
+			sevenz_streams_info_destroy(&streams_info, allocator, location)
+			parsed_streams, s_err := sevenz_parse_streams_info(&reader, allocator, location)
+			if s_err != .None do return Sevenz_Archive{}, s_err
+			streams_info = parsed_streams
+		} else if prop_id == u8(Property_Id.Files_Info) {
+			num_files_u64, nf_ok := sevenz_reader_uint64(&reader)
+			if !nf_ok || num_files_u64 > 1_000_000 do return Sevenz_Archive{}, .Invalid_Header
+			num_files := int(num_files_u64)
+
+			parsed_entries, e_err := memory.make_slice(Sevenz_Entry, num_files, allocator, location)
+			if e_err != .None do return Sevenz_Archive{}, .Out_Of_Memory
+			entries = parsed_entries
+			for i in 0 ..< num_files {
+				entries[i].folder_index = -1
+			}
+
+			empty_stream_count := 0
+
+			for {
+				file_prop, fp_ok := sevenz_reader_u8(&reader)
+				if !fp_ok do return Sevenz_Archive{}, .Truncated_Archive
+				if file_prop == u8(Property_Id.End) do break
+
+				prop_size_u64, ps_ok := sevenz_reader_uint64(&reader)
+				if !ps_ok do return Sevenz_Archive{}, .Truncated_Archive
+				prop_slice, slice_ok := sevenz_reader_bytes(&reader, int(prop_size_u64))
+				if !slice_ok do return Sevenz_Archive{}, .Truncated_Archive
+				sub_reader := Sevenz_Reader{data = prop_slice}
+
+				switch file_prop {
+				case u8(Property_Id.Empty_Stream):
+					memory.free_slice(empty_streams, allocator, location)
+					empty_streams = nil
+					bits, b_ok := sevenz_read_bit_vector(&sub_reader, num_files, allocator, location)
+					if !b_ok do return Sevenz_Archive{}, .Invalid_Header
+					empty_streams = bits
+					empty_stream_count = 0
+					for i in 0 ..< num_files {
+						if bits[i] {
+							entries[i].is_empty_stream = true
+							empty_stream_count += 1
+						}
+					}
+
+				case u8(Property_Id.Empty_File):
+					memory.free_slice(empty_files, allocator, location)
+					empty_files = nil
+					bits, b_ok := sevenz_read_bit_vector(&sub_reader, empty_stream_count, allocator, location)
+					if !b_ok do return Sevenz_Archive{}, .Invalid_Header
+					empty_files = bits
+
+				case u8(Property_Id.Anti):
+					memory.free_slice(anti_flags, allocator, location)
+					anti_flags = nil
+					bits, b_ok := sevenz_read_bit_vector(&sub_reader, empty_stream_count, allocator, location)
+					if !b_ok do return Sevenz_Archive{}, .Invalid_Header
+					anti_flags = bits
+
+				case u8(Property_Id.Name):
+					ext, ext_ok := sevenz_reader_u8(&sub_reader)
+					if !ext_ok || ext != 0 do return Sevenz_Archive{}, .Invalid_Header
+					for i in 0 ..< num_files {
+						start := sub_reader.cursor
+						found_nul := false
+						for sub_reader.cursor + 2 <= len(sub_reader.data) {
+							unit := sevenz_read_u16_le(sub_reader.data, sub_reader.cursor)
+							sub_reader.cursor += 2
+							if unit == 0 {
+								found_nul = true
+								break
+							}
+						}
+						if !found_nul do return Sevenz_Archive{}, .Invalid_Header
+						name_utf16 := sub_reader.data[start : sub_reader.cursor - 2]
+						name_utf8, dec_ok := sevenz_decode_utf16le(name_utf16, allocator, location)
+						if !dec_ok do return Sevenz_Archive{}, .Out_Of_Memory
+						if len(entries[i].name) > 0 {
+							memory.free_string(entries[i].name, allocator, location)
+						}
+						entries[i].name = name_utf8
+					}
+
+				case u8(Property_Id.MTime):
+					defined, def_ok := sevenz_read_all_or_bits(&sub_reader, num_files, allocator, location)
+					if !def_ok do return Sevenz_Archive{}, .Invalid_Header
+					ext, ext_ok := sevenz_reader_u8(&sub_reader)
+					if !ext_ok || ext != 0 {
+						memory.free_slice(defined, allocator, location)
+						return Sevenz_Archive{}, .Invalid_Header
+					}
+					for i in 0 ..< num_files {
+						if defined[i] {
+							raw_ts, ts_ok := sevenz_reader_bytes(&sub_reader, 8)
+							if !ts_ok {
+								memory.free_slice(defined, allocator, location)
+								return Sevenz_Archive{}, .Invalid_Header
+							}
+							entries[i].modification_time = sevenz_read_u64_le(raw_ts, 0)
+							entries[i].has_modification_time = true
+						}
+					}
+					memory.free_slice(defined, allocator, location)
+
+				case u8(Property_Id.CTime), u8(Property_Id.ATime), u8(Property_Id.Win_Attributes),
+					u8(Property_Id.Comment), u8(Property_Id.Start_Pos), u8(Property_Id.Dummy):
+					// Optional metadata properties are skipped cleanly via prop_size.
+				}
+			}
+
+			// Bind non-empty entries to MainStreamsInfo sub-streams and classify empty streams.
+			empty_idx := 0
+			stream_idx := 0
+			for i in 0 ..< num_files {
+				if entries[i].is_empty_stream {
+					is_empty_file := empty_idx < len(empty_files) && empty_files[empty_idx]
+					entries[i].is_directory = !is_empty_file
+					entries[i].is_anti = empty_idx < len(anti_flags) && anti_flags[empty_idx]
+					entries[i].uncompressed_size = 0
+					entries[i].folder_index = -1
+					empty_idx += 1
+				} else {
+					if stream_idx >= len(streams_info.sub_streams) {
+						return Sevenz_Archive{}, .Invalid_Header
+					}
+					sub := streams_info.sub_streams[stream_idx]
+					entries[i].folder_index = sub.folder_index
+					entries[i].stream_offset = sub.stream_offset
+					entries[i].uncompressed_size = sub.size
+					entries[i].crc32 = sub.crc32
+					entries[i].has_crc = sub.has_crc
+					if sub.folder_index >= 0 && sub.folder_index < len(streams_info.folders) &&
+						streams_info.folders[sub.folder_index].coders.length > 0 {
+						entries[i].coder = streams_info.folders[sub.folder_index].coders.data[0].coder_id
+					}
+					stream_idx += 1
+				}
+			}
+			_ = empty_streams
+		} else {
+			return Sevenz_Archive{}, .Invalid_Header
+		}
+	}
+
+	ok = true
+	return Sevenz_Archive{
+		allocator      = allocator,
+		data           = archive_bytes,
+		entries        = entries,
+		folders        = streams_info.folders,
+		header_encoded = header_encoded,
+	}, .None
+}
+
+// ============================================================================
+// Public 7z Archive Reader API
+// ============================================================================
+
+// Opens and validates a 7z archive from archive_bytes, verifying StartHeaderCRC,
+// NextHeaderCRC, decoding an encoded header (`Property_Id.Encoded_Header`) automatically when present, and
+// allocating entry metadata with allocator.
+sevenz_open :: proc(
+	archive_bytes: []u8,
+	allocator:     Allocator = context.allocator,
+	location := #caller_location,
+) -> (archive: Sevenz_Archive, error: Sevenz_Error) {
+	if allocator.procedure == nil do return Sevenz_Archive{}, .Invalid_Argument
+	if len(archive_bytes) < SEVENZ_SIGNATURE_HEADER_SIZE do return Sevenz_Archive{}, .Truncated_Archive
+
+	sig := SEVENZ_SIGNATURE
+	for i in 0 ..< 6 {
+		if archive_bytes[i] != sig[i] do return Sevenz_Archive{}, .Invalid_Signature
+	}
+	if archive_bytes[6] != SEVENZ_VERSION_MAJOR do return Sevenz_Archive{}, .Unsupported_Format
+
+	start_header_crc := sevenz_read_u32_le(archive_bytes, 8)
+	if hash.crc32(archive_bytes[12:32]) != start_header_crc {
+		return Sevenz_Archive{}, .Invalid_Checksum
+	}
+
+	next_header_offset := sevenz_read_u64_le(archive_bytes, 12)
+	next_header_size := sevenz_read_u64_le(archive_bytes, 20)
+	next_header_crc := sevenz_read_u32_le(archive_bytes, 28)
+
+	header_start := u64(SEVENZ_SIGNATURE_HEADER_SIZE) + next_header_offset
+	if header_start > u64(len(archive_bytes)) || next_header_size > u64(len(archive_bytes)) - header_start {
+		return Sevenz_Archive{}, .Truncated_Archive
+	}
+
+	next_header := archive_bytes[int(header_start) : int(header_start + next_header_size)]
+	if hash.crc32(next_header) != next_header_crc {
+		return Sevenz_Archive{}, .Invalid_Checksum
+	}
+	if len(next_header) == 0 {
+		return Sevenz_Archive{allocator = allocator, data = archive_bytes}, .None
+	}
+
+	if next_header[0] == u8(Property_Id.Encoded_Header) {
+		enc_reader := Sevenz_Reader{data = next_header, cursor = 1}
+		enc_streams, enc_err := sevenz_parse_streams_info(&enc_reader, allocator, location)
+		defer sevenz_streams_info_destroy(&enc_streams, allocator, location)
+		if enc_err != .None do return Sevenz_Archive{}, enc_err
+		if len(enc_streams.folders) != 1 do return Sevenz_Archive{}, .Invalid_Header
+
+		decoded_header, dec_err := sevenz_decompress_folder(archive_bytes, enc_streams.folders[0], allocator, location)
+		defer memory.free_slice(decoded_header, allocator, location)
+		if dec_err != .None do return Sevenz_Archive{}, dec_err
+
+		return sevenz_parse_header_body(archive_bytes, decoded_header, true, allocator, location)
+	}
+
+	return sevenz_parse_header_body(archive_bytes, next_header, false, allocator, location)
+}
+
+// Frees all entry names, entry records, and folder metadata allocated by `sevenz_open`.
+sevenz_archive_destroy :: proc(archive: ^Sevenz_Archive, location := #caller_location) {
+	if archive == nil do return
+	if archive.allocator.procedure != nil {
+		for i in 0 ..< len(archive.entries) {
+			if len(archive.entries[i].name) > 0 {
+				memory.free_string(archive.entries[i].name, archive.allocator, location)
+			}
+		}
+		memory.free_slice(archive.entries, archive.allocator, location)
+		memory.free_slice(archive.folders, archive.allocator, location)
+	}
+	archive.entries = nil
+	archive.folders = nil
+	archive.data = nil
+	archive.header_encoded = false
+}
+
+// Searches archive for an entry whose decoded UTF-8 path matches name exactly.
+sevenz_find_entry :: proc "contextless" (archive: ^Sevenz_Archive, name: string) -> (index: int, found: bool) {
+	if archive == nil do return -1, false
+	for i in 0 ..< len(archive.entries) {
+		if archive.entries[i].name == name do return i, true
+	}
+	return -1, false
+}
+
+// Extracts and verifies entry index from archive into newly allocated bytes using allocator.
+sevenz_extract_entry :: proc(
+	archive:   ^Sevenz_Archive,
+	index:     int,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (contents: []u8, error: Sevenz_Error) {
+	if archive == nil || allocator.procedure == nil do return nil, .Invalid_Argument
+	if index < 0 || index >= len(archive.entries) do return nil, .Index_Out_Of_Range
+
+	entry := archive.entries[index]
+	if entry.is_empty_stream {
+		return nil, .None
+	}
+	if entry.folder_index < 0 || entry.folder_index >= len(archive.folders) {
+		return nil, .Invalid_Header
+	}
+
+	folder := archive.folders[entry.folder_index]
+	folder_bytes, dec_err := sevenz_decompress_folder(archive.data, folder, allocator, location)
+	if dec_err != .None do return nil, dec_err
+
+	if entry.stream_offset > u64(len(folder_bytes)) ||
+		entry.uncompressed_size > u64(len(folder_bytes)) - entry.stream_offset {
+		memory.free_slice(folder_bytes, allocator, location)
+		return nil, .Invalid_Header
+	}
+
+	slice := folder_bytes[int(entry.stream_offset) : int(entry.stream_offset + entry.uncompressed_size)]
+	if entry.has_crc && hash.crc32(slice) != entry.crc32 {
+		memory.free_slice(folder_bytes, allocator, location)
+		return nil, .Invalid_Checksum
+	}
+
+	// Copy solid-folder sub-slice into an exact allocation so callers can free with `memory.free_slice`.
+	if entry.stream_offset > 0 || u64(len(slice)) < u64(len(folder_bytes)) {
+		out, alloc_err := memory.allocate_bytes_non_zeroed(len(slice), 1, allocator, location)
+		if alloc_err != .None {
+			memory.free_slice(folder_bytes, allocator, location)
+			return nil, .Out_Of_Memory
+		}
+		if len(slice) > 0 {
+			_ = memory.bytes_copy(out, slice)
+		}
+		memory.free_slice(folder_bytes, allocator, location)
+		return out, .None
+	}
+	return folder_bytes, .None
+}
+
+// Finds an entry by exact UTF-8 path name and extracts its verified contents using allocator.
+sevenz_extract_by_name :: proc(
+	archive:   ^Sevenz_Archive,
+	name:      string,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> (contents: []u8, error: Sevenz_Error) {
+	index, found := sevenz_find_entry(archive, name)
+	if !found do return nil, .Entry_Not_Found
+	return sevenz_extract_entry(archive, index, allocator, location)
+}
+
+// ============================================================================
+// Public 7z Archive Writer API
+// ============================================================================
+
+@(private)
+sevenz_writer_reserve_bytes :: proc(writer: ^Sevenz_Writer, minimum_capacity: int, location: Source_Place) -> bool {
+	if writer == nil || writer.allocator.procedure == nil || minimum_capacity < 0 do return false
+	if minimum_capacity <= writer.capacity do return true
+	new_cap := writer.capacity
+	if new_cap < 1024 do new_cap = 1024
+	for new_cap < minimum_capacity {
+		if new_cap > (1 << 62) {
+			new_cap = minimum_capacity
+			break
+		}
+		new_cap *= 2
+	}
+	if writer.data != nil {
+		resized, err := memory.resize_bytes_non_zeroed(writer.data[:writer.capacity], new_cap, 1, writer.allocator, location)
+		if err != .None && new_cap > minimum_capacity {
+			new_cap = minimum_capacity
+			resized, err = memory.resize_bytes_non_zeroed(writer.data[:writer.capacity], new_cap, 1, writer.allocator, location)
+		}
+		if err == .Mode_Not_Implemented {
+			buffer, alloc_err := memory.allocate_bytes_non_zeroed(new_cap, 1, writer.allocator, location)
+			if alloc_err != .None && new_cap > minimum_capacity {
+				new_cap = minimum_capacity
+				buffer, alloc_err = memory.allocate_bytes_non_zeroed(new_cap, 1, writer.allocator, location)
+			}
+			if alloc_err != .None do return false
+			if writer.length > 0 {
+				_ = memory.bytes_copy(buffer[:writer.length], writer.data[:writer.length])
+			}
+			memory.free_slice(writer.data[:writer.capacity], writer.allocator, location)
+			writer.data = raw_data(buffer)
+			writer.capacity = len(buffer)
+			return true
+		}
+		if err != .None do return false
+		writer.data = raw_data(resized)
+		writer.capacity = len(resized)
+		return true
+	}
+	buffer, err := memory.allocate_bytes_non_zeroed(new_cap, 1, writer.allocator, location)
+	if err != .None && new_cap > minimum_capacity {
+		new_cap = minimum_capacity
+		buffer, err = memory.allocate_bytes_non_zeroed(new_cap, 1, writer.allocator, location)
+	}
+	if err != .None do return false
+	writer.data = raw_data(buffer)
+	writer.capacity = len(buffer)
+	return true
+}
+
+@(private)
+sevenz_writer_reserve_entries :: proc(writer: ^Sevenz_Writer, minimum_count: int, location: Source_Place) -> bool {
+	if writer == nil || writer.allocator.procedure == nil || minimum_count < 0 do return false
+	if minimum_count <= writer.entry_capacity do return true
+	new_cap := writer.entry_capacity
+	if new_cap < 8 do new_cap = 8
+	for new_cap < minimum_count {
+		if new_cap > (1 << 61) {
+			new_cap = minimum_count
+			break
+		}
+		new_cap *= 2
+	}
+	records, alloc_err := memory.make_slice(Sevenz_Pending_Entry, new_cap, writer.allocator, location)
+	if alloc_err != .None && new_cap > minimum_count {
+		new_cap = minimum_count
+		records, alloc_err = memory.make_slice(Sevenz_Pending_Entry, new_cap, writer.allocator, location)
+	}
+	if alloc_err != .None do return false
+	for i in 0 ..< writer.entry_count {
+		records[i] = writer.entries[i]
+	}
+	if writer.entries != nil && writer.entry_capacity > 0 {
+		memory.free_slice(writer.entries[:writer.entry_capacity], writer.allocator, location)
+	}
+	writer.entries = raw_data(records)
+	writer.entry_capacity = len(records)
+	return true
+}
+
+@(private)
+sevenz_writer_ensure_header_space :: proc(writer: ^Sevenz_Writer, location: Source_Place) -> bool {
+	if writer.length >= SEVENZ_SIGNATURE_HEADER_SIZE do return true
+	if !sevenz_writer_reserve_bytes(writer, SEVENZ_SIGNATURE_HEADER_SIZE, location) do return false
+	memory.bytes_zero(writer.data[:SEVENZ_SIGNATURE_HEADER_SIZE])
+	writer.length = SEVENZ_SIGNATURE_HEADER_SIZE
+	return true
+}
+
+// Initializes a new `Sevenz_Writer` backed by allocator.
+sevenz_writer_init :: proc(allocator: Allocator = context.allocator) -> Sevenz_Writer {
+	return Sevenz_Writer{allocator = allocator}
+}
+
+// Releases all writer buffers and pending entry metadata still owned by writer before `sevenz_writer_finish`.
+sevenz_writer_destroy :: proc(writer: ^Sevenz_Writer, location := #caller_location) {
+	if writer == nil do return
+	if writer.allocator.procedure != nil {
+		if writer.entries != nil {
+			for i in 0 ..< writer.entry_count {
+				memory.free_string(writer.entries[i].name, writer.allocator, location)
+			}
+			if writer.entry_capacity > 0 {
+				memory.free_slice(writer.entries[:writer.entry_capacity], writer.allocator, location)
+			}
+		}
+		if writer.data != nil && writer.capacity > 0 {
+			memory.free_slice(writer.data[:writer.capacity], writer.allocator, location)
+		}
+	}
+	writer.data = nil
+	writer.length = 0
+	writer.capacity = 0
+	writer.entries = nil
+	writer.entry_count = 0
+	writer.entry_capacity = 0
+}
+
+// Appends a regular file entry to writer compressed with coder (`Coder_Id.Copy`, `Coder_Id.Lzma`,
+// `Coder_Id.Lzma2`, `Coder_Id.Deflate`, `Coder_Id.Bzip2`, or `Coder_Id.Ppmd`). Empty payloads are recorded as
+// standard 7z empty-file entries without consuming a folder stream.
+sevenz_write_entry :: proc(
+	writer:            ^Sevenz_Writer,
+	name:              string,
+	data:              []u8,
+	coder:             Coder_Id = .Lzma2,
+	modification_time: u64 = 0,
+	location := #caller_location,
+) -> Sevenz_Error {
+	if writer == nil || writer.allocator.procedure == nil || writer.finished do return .Invalid_Argument
+	if len(name) == 0 do return .Invalid_Argument
+	if !sevenz_writer_ensure_header_space(writer, location) do return .Out_Of_Memory
+	if !sevenz_writer_reserve_entries(writer, writer.entry_count + 1, location) do return .Out_Of_Memory
+
+	name_buf, name_err := memory.allocate_bytes_non_zeroed(len(name), 1, writer.allocator, location)
+	if name_err != .None do return .Out_Of_Memory
+	_ = memory.bytes_copy(name_buf, transmute([]u8)name)
+	stored_name := transmute(string)name_buf
+	name_committed := false
+	defer if !name_committed do memory.free_string(stored_name, writer.allocator, location)
+
+	if len(data) == 0 {
+		writer.entries[writer.entry_count] = Sevenz_Pending_Entry{
+			name              = stored_name,
+			coder             = coder,
+			modification_time = modification_time,
+			is_directory      = false,
+			is_empty_stream   = true,
+		}
+		writer.entry_count += 1
+		name_committed = true
+		return .None
+	}
+
+	packed, props, prop_len, comp_err := sevenz_compress_payload(data, coder, writer.allocator, location)
+	defer memory.free_slice(packed, writer.allocator, location)
+	if comp_err != .None do return comp_err
+
+	if !sevenz_writer_reserve_bytes(writer, writer.length + len(packed), location) do return .Out_Of_Memory
+	if len(packed) > 0 {
+		_ = memory.bytes_copy(writer.data[writer.length : writer.length + len(packed)], packed)
+		writer.length += len(packed)
+	}
+
+	writer.entries[writer.entry_count] = Sevenz_Pending_Entry{
+		name              = stored_name,
+		coder             = coder,
+		properties        = props,
+		property_len      = prop_len,
+		packed_size       = u64(len(packed)),
+		uncompressed_size = u64(len(data)),
+		crc32             = hash.crc32(data),
+		modification_time = modification_time,
+		is_directory      = false,
+		is_empty_stream   = false,
+	}
+	writer.entry_count += 1
+	name_committed = true
+	return .None
+}
+
+// Appends a directory entry to writer.
+sevenz_write_directory :: proc(
+	writer:            ^Sevenz_Writer,
+	name:              string,
+	modification_time: u64 = 0,
+	location := #caller_location,
+) -> Sevenz_Error {
+	if writer == nil || writer.allocator.procedure == nil || writer.finished do return .Invalid_Argument
+	if len(name) == 0 do return .Invalid_Argument
+	if !sevenz_writer_ensure_header_space(writer, location) do return .Out_Of_Memory
+	if !sevenz_writer_reserve_entries(writer, writer.entry_count + 1, location) do return .Out_Of_Memory
+
+	name_buf, name_err := memory.allocate_bytes_non_zeroed(len(name), 1, writer.allocator, location)
+	if name_err != .None do return .Out_Of_Memory
+	_ = memory.bytes_copy(name_buf, transmute([]u8)name)
+	stored_name := transmute(string)name_buf
+
+	writer.entries[writer.entry_count] = Sevenz_Pending_Entry{
+		name              = stored_name,
+		modification_time = modification_time,
+		is_directory      = true,
+		is_empty_stream   = true,
+	}
+	writer.entry_count += 1
+	return .None
+}
+
+@(private)
+sevenz_emit_single_folder_streams_info :: proc(
+	builder:       ^Sevenz_Byte_Builder,
+	pack_pos:      u64,
+	packed_size:   u64,
+	unpacked_size: u64,
+	unpacked_crc:  u32,
+	coder:         Coder_Id,
+	props:         []u8,
+) -> bool {
+	// PackInfo
+	if !sevenz_builder_push_byte(builder, u8(Property_Id.Pack_Info)) ||
+		!sevenz_builder_push_uint64(builder, pack_pos) ||
+		!sevenz_builder_push_uint64(builder, 1) ||
+		!sevenz_builder_push_byte(builder, u8(Property_Id.Size)) ||
+		!sevenz_builder_push_uint64(builder, packed_size) ||
+		!sevenz_builder_push_byte(builder, u8(Property_Id.End)) {
+		return false
+	}
+
+	// UnpackInfo
+	id_bytes, id_len := sevenz_coder_method_bytes(coder)
+	flags := u8(id_len)
+	if len(props) > 0 do flags |= 0x20
+
+	if !sevenz_builder_push_byte(builder, u8(Property_Id.Unpack_Info)) ||
+		!sevenz_builder_push_byte(builder, u8(Property_Id.Folder)) ||
+		!sevenz_builder_push_uint64(builder, 1) ||
+		!sevenz_builder_push_byte(builder, 0) || // external = 0
+		!sevenz_builder_push_uint64(builder, 1) || // num_coders = 1
+		!sevenz_builder_push_byte(builder, flags) ||
+		!sevenz_builder_push_bytes(builder, id_bytes[:id_len]) {
+		return false
+	}
+	if len(props) > 0 {
+		if !sevenz_builder_push_uint64(builder, u64(len(props))) ||
+			!sevenz_builder_push_bytes(builder, props) {
+			return false
+		}
+	}
+
+	if !sevenz_builder_push_byte(builder, u8(Property_Id.Coders_Unpack_Size)) ||
+		!sevenz_builder_push_uint64(builder, unpacked_size) ||
+		!sevenz_builder_push_byte(builder, u8(Property_Id.Crc)) ||
+		!sevenz_builder_push_byte(builder, 1) || // AllAreDefined = 1
+		!sevenz_builder_push_u32_le(builder, unpacked_crc) ||
+		!sevenz_builder_push_byte(builder, u8(Property_Id.End)) ||
+		!sevenz_builder_push_byte(builder, u8(Property_Id.End)) {
+		return false
+	}
+	return true
+}
+
+// Writes the 7z metadata header (plain or compressed via `Property_Id.Encoded_Header`),
+// finalizes the 32-byte Signature Header with StartHeaderCRC and NextHeaderCRC,
+// releases internal writer metadata, and returns the completed archive byte slice.
+sevenz_writer_finish :: proc(
+	writer:  ^Sevenz_Writer,
+	options: Sevenz_Finish_Options = {},
+	location := #caller_location,
+) -> (archive: []u8, error: Sevenz_Error) {
+	if writer == nil || writer.allocator.procedure == nil || writer.finished do return nil, .Invalid_Argument
+	if !sevenz_writer_ensure_header_space(writer, location) do return nil, .Out_Of_Memory
+
+	// Count non-empty folders, empty streams, and timestamps.
+	folder_count := 0
+	empty_stream_count := 0
+	empty_file_count := 0
+	has_any_mtime := false
+	for i in 0 ..< writer.entry_count {
+		e := writer.entries[i]
+		if e.is_empty_stream {
+			empty_stream_count += 1
+			if !e.is_directory do empty_file_count += 1
+		} else {
+			folder_count += 1
+		}
+		if e.modification_time != 0 do has_any_mtime = true
+	}
+
+	// Build raw Header bytes (starting with Property_Id.Header = 0x01).
+	hb := Sevenz_Byte_Builder{allocator = writer.allocator, location = location}
+	defer sevenz_builder_destroy(&hb)
+	names_buf := Sevenz_Byte_Builder{allocator = writer.allocator, location = location}
+	defer sevenz_builder_destroy(&names_buf)
+	mtime_buf := Sevenz_Byte_Builder{allocator = writer.allocator, location = location}
+	defer sevenz_builder_destroy(&mtime_buf)
+	ehb := Sevenz_Byte_Builder{allocator = writer.allocator, location = location}
+	defer sevenz_builder_destroy(&ehb)
+	packed_header: []u8
+	defer memory.free_slice(packed_header, writer.allocator, location)
+
+	if !sevenz_builder_push_byte(&hb, u8(Property_Id.Header)) do return nil, .Out_Of_Memory
+
+	if folder_count > 0 {
+		// MainStreamsInfo
+		if !sevenz_builder_push_byte(&hb, u8(Property_Id.Main_Streams_Info)) ||
+			!sevenz_builder_push_byte(&hb, u8(Property_Id.Pack_Info)) ||
+			!sevenz_builder_push_uint64(&hb, 0) || // pack_pos = 0
+			!sevenz_builder_push_uint64(&hb, u64(folder_count)) ||
+			!sevenz_builder_push_byte(&hb, u8(Property_Id.Size)) {
+			return nil, .Out_Of_Memory
+		}
+		for i in 0 ..< writer.entry_count {
+			if writer.entries[i].is_empty_stream do continue
+			if !sevenz_builder_push_uint64(&hb, writer.entries[i].packed_size) do return nil, .Out_Of_Memory
+		}
+		if !sevenz_builder_push_byte(&hb, u8(Property_Id.End)) do return nil, .Out_Of_Memory
+
+		// UnpackInfo
+		if !sevenz_builder_push_byte(&hb, u8(Property_Id.Unpack_Info)) ||
+			!sevenz_builder_push_byte(&hb, u8(Property_Id.Folder)) ||
+			!sevenz_builder_push_uint64(&hb, u64(folder_count)) ||
+			!sevenz_builder_push_byte(&hb, 0) { // external = 0
+			return nil, .Out_Of_Memory
+		}
+		for i in 0 ..< writer.entry_count {
+			e := writer.entries[i]
+			if e.is_empty_stream do continue
+			id_bytes, id_len := sevenz_coder_method_bytes(e.coder)
+			flags := u8(id_len)
+			if e.property_len > 0 do flags |= 0x20
+			if !sevenz_builder_push_uint64(&hb, 1) || // num_coders = 1
+				!sevenz_builder_push_byte(&hb, flags) ||
+				!sevenz_builder_push_bytes(&hb, id_bytes[:id_len]) {
+				return nil, .Out_Of_Memory
+			}
+			if e.property_len > 0 {
+				if !sevenz_builder_push_uint64(&hb, u64(e.property_len)) ||
+					!sevenz_builder_push_bytes(&hb, e.properties[:e.property_len]) {
+					return nil, .Out_Of_Memory
+				}
+			}
+		}
+
+		if !sevenz_builder_push_byte(&hb, u8(Property_Id.Coders_Unpack_Size)) do return nil, .Out_Of_Memory
+		for i in 0 ..< writer.entry_count {
+			if writer.entries[i].is_empty_stream do continue
+			if !sevenz_builder_push_uint64(&hb, writer.entries[i].uncompressed_size) do return nil, .Out_Of_Memory
+		}
+
+		if !sevenz_builder_push_byte(&hb, u8(Property_Id.Crc)) ||
+			!sevenz_builder_push_byte(&hb, 1) { // AllAreDefined = 1
+			return nil, .Out_Of_Memory
+		}
+		for i in 0 ..< writer.entry_count {
+			if writer.entries[i].is_empty_stream do continue
+			if !sevenz_builder_push_u32_le(&hb, writer.entries[i].crc32) do return nil, .Out_Of_Memory
+		}
+
+		// End UnpackInfo and MainStreamsInfo.
+		if !sevenz_builder_push_byte(&hb, u8(Property_Id.End)) ||
+			!sevenz_builder_push_byte(&hb, u8(Property_Id.End)) {
+			return nil, .Out_Of_Memory
+		}
+	}
+
+	// FilesInfo (0x05)
+	if writer.entry_count > 0 {
+		if !sevenz_builder_push_byte(&hb, u8(Property_Id.Files_Info)) ||
+			!sevenz_builder_push_uint64(&hb, u64(writer.entry_count)) {
+			return nil, .Out_Of_Memory
+		}
+
+		// EmptyStream + EmptyFile bit vectors when needed.
+		if empty_stream_count > 0 {
+			byte_count := (writer.entry_count + 7) / 8
+			bits, bits_err := memory.make_slice(u8, byte_count, writer.allocator, location)
+			if bits_err != .None do return nil, .Out_Of_Memory
+			for i in 0 ..< writer.entry_count {
+				if writer.entries[i].is_empty_stream {
+					bits[i >> 3] |= u8(0x80) >> u32(i & 7)
+				}
+			}
+			pushed := sevenz_builder_push_byte(&hb, u8(Property_Id.Empty_Stream)) &&
+				sevenz_builder_push_uint64(&hb, u64(byte_count)) &&
+				sevenz_builder_push_bytes(&hb, bits)
+			memory.free_slice(bits, writer.allocator, location)
+			if !pushed do return nil, .Out_Of_Memory
+
+			if empty_file_count > 0 {
+				ef_bytes := (empty_stream_count + 7) / 8
+				ef_bits, ef_err := memory.make_slice(u8, ef_bytes, writer.allocator, location)
+				if ef_err != .None do return nil, .Out_Of_Memory
+				empty_idx := 0
+				for i in 0 ..< writer.entry_count {
+					if writer.entries[i].is_empty_stream {
+						if !writer.entries[i].is_directory {
+							ef_bits[empty_idx >> 3] |= u8(0x80) >> u32(empty_idx & 7)
+						}
+						empty_idx += 1
+					}
+				}
+				ef_pushed := sevenz_builder_push_byte(&hb, u8(Property_Id.Empty_File)) &&
+					sevenz_builder_push_uint64(&hb, u64(ef_bytes)) &&
+					sevenz_builder_push_bytes(&hb, ef_bits)
+				memory.free_slice(ef_bits, writer.allocator, location)
+				if !ef_pushed do return nil, .Out_Of_Memory
+			}
+		}
+
+		// Name property (UTF-16LE NUL-terminated names).
+		if !sevenz_builder_push_byte(&names_buf, 0) do return nil, .Out_Of_Memory // external = 0
+		for i in 0 ..< writer.entry_count {
+			utf16_bytes, u16_ok := sevenz_encode_utf16le(writer.entries[i].name, writer.allocator, location)
+			if !u16_ok do return nil, .Out_Of_Memory
+			name_pushed := sevenz_builder_push_bytes(&names_buf, utf16_bytes)
+			memory.free_slice(utf16_bytes, writer.allocator, location)
+			if !name_pushed do return nil, .Out_Of_Memory
+		}
+		names_slice := sevenz_builder_slice(&names_buf)
+		if !sevenz_builder_push_byte(&hb, u8(Property_Id.Name)) ||
+			!sevenz_builder_push_uint64(&hb, u64(len(names_slice))) ||
+			!sevenz_builder_push_bytes(&hb, names_slice) {
+			return nil, .Out_Of_Memory
+		}
+
+		// MTime property when any entry has a non-zero timestamp.
+		if has_any_mtime {
+			if !sevenz_builder_push_byte(&mtime_buf, 0) do return nil, .Out_Of_Memory // AllAreDefined = 0
+			def_bytes := (writer.entry_count + 7) / 8
+			def_bits, db_err := memory.make_slice(u8, def_bytes, writer.allocator, location)
+			if db_err != .None do return nil, .Out_Of_Memory
+			for i in 0 ..< writer.entry_count {
+				if writer.entries[i].modification_time != 0 {
+					def_bits[i >> 3] |= u8(0x80) >> u32(i & 7)
+				}
+			}
+			db_pushed := sevenz_builder_push_bytes(&mtime_buf, def_bits) &&
+				sevenz_builder_push_byte(&mtime_buf, 0) // external = 0
+			memory.free_slice(def_bits, writer.allocator, location)
+			if !db_pushed do return nil, .Out_Of_Memory
+			for i in 0 ..< writer.entry_count {
+				if writer.entries[i].modification_time != 0 {
+					if !sevenz_builder_push_u64_le(&mtime_buf, writer.entries[i].modification_time) {
+						return nil, .Out_Of_Memory
+					}
+				}
+			}
+			mtime_slice := sevenz_builder_slice(&mtime_buf)
+			if !sevenz_builder_push_byte(&hb, u8(Property_Id.MTime)) ||
+				!sevenz_builder_push_uint64(&hb, u64(len(mtime_slice))) ||
+				!sevenz_builder_push_bytes(&hb, mtime_slice) {
+				return nil, .Out_Of_Memory
+			}
+		}
+
+		if !sevenz_builder_push_byte(&hb, u8(Property_Id.End)) do return nil, .Out_Of_Memory
+	}
+
+	// End Header.
+	if !sevenz_builder_push_byte(&hb, u8(Property_Id.End)) do return nil, .Out_Of_Memory
+	raw_header := sevenz_builder_slice(&hb)
+
+	next_header_bytes := raw_header
+	if options.encode_header {
+		header_coder := options.header_coder
+		if header_coder == .Copy do header_coder = .Lzma2
+
+		header_pack_pos := u64(writer.length - SEVENZ_SIGNATURE_HEADER_SIZE)
+		encoded_hdr, h_props, h_prop_len, h_err := sevenz_compress_payload(raw_header, header_coder, writer.allocator, location)
+		packed_header = encoded_hdr
+		if h_err != .None do return nil, h_err
+
+		if !sevenz_writer_reserve_bytes(writer, writer.length + len(packed_header), location) do return nil, .Out_Of_Memory
+		if len(packed_header) > 0 {
+			_ = memory.bytes_copy(writer.data[writer.length : writer.length + len(packed_header)], packed_header)
+			writer.length += len(packed_header)
+		}
+
+		if !sevenz_builder_push_byte(&ehb, u8(Property_Id.Encoded_Header)) ||
+			!sevenz_emit_single_folder_streams_info(
+				&ehb,
+				header_pack_pos,
+				u64(len(packed_header)),
+				u64(len(raw_header)),
+				hash.crc32(raw_header),
+				header_coder,
+				h_props[:h_prop_len],
+			) {
+			return nil, .Out_Of_Memory
+		}
+		next_header_bytes = sevenz_builder_slice(&ehb)
+	}
+
+	next_header_offset := u64(writer.length - SEVENZ_SIGNATURE_HEADER_SIZE)
+	next_header_size := u64(len(next_header_bytes))
+	next_header_crc := hash.crc32(next_header_bytes)
+
+	if !sevenz_writer_reserve_bytes(writer, writer.length + len(next_header_bytes), location) do return nil, .Out_Of_Memory
+	_ = memory.bytes_copy(writer.data[writer.length : writer.length + len(next_header_bytes)], next_header_bytes)
+	writer.length += len(next_header_bytes)
+
+	// Finalize the 32-byte Signature Header at offset 0.
+	sig_header := writer.data[:SEVENZ_SIGNATURE_HEADER_SIZE]
+	sig := SEVENZ_SIGNATURE
+	_ = memory.bytes_copy(sig_header[:6], sig[:])
+	sig_header[6] = SEVENZ_VERSION_MAJOR
+	sig_header[7] = SEVENZ_VERSION_MINOR
+	sevenz_write_u64_le(sig_header, 12, next_header_offset)
+	sevenz_write_u64_le(sig_header, 20, next_header_size)
+	sevenz_write_u32_le(sig_header, 28, next_header_crc)
+	sevenz_write_u32_le(sig_header, 8, hash.crc32(sig_header[12:32]))
+
+	out := writer.data[:writer.length]
+	if writer.length < writer.capacity {
+		shrunk, shrink_err := memory.resize_bytes_non_zeroed(writer.data[:writer.capacity], writer.length, 1, writer.allocator, location)
+		if shrink_err == .None {
+			out = shrunk
+		}
+	}
+
+	if writer.entries != nil {
+		for i in 0 ..< writer.entry_count {
+			memory.free_string(writer.entries[i].name, writer.allocator, location)
+		}
+		if writer.entry_capacity > 0 {
+			memory.free_slice(writer.entries[:writer.entry_capacity], writer.allocator, location)
+		}
+	}
+	writer.data = nil
+	writer.length = 0
+	writer.capacity = 0
+	writer.entries = nil
+	writer.entry_count = 0
+	writer.entry_capacity = 0
+	writer.finished = true
+	return out, .None
+}

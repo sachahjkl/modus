@@ -1,0 +1,92 @@
+#module term
+
+// Raw input from the terminal, and the guard that shows the cursor and
+// restores the input when a signal ends the program
+// (src/md/features/terminal.md, "Raw input and the prompts" and "The cursor
+// after a signal").
+
+#import "std:io"
+#import "std:os"
+#import "std:temporal"
+
+// What a signal that ends the program must undo. One for the process, as the
+// signals are; its handler reads it.
+@(private)
+Guard :: struct {
+	hidden:    int,                // the regions and prompts that hide the cursor
+	raw:       bool,               // a prompt holds the standard input in raw mode
+	installed: bool,
+	stream:    os.Standard_Stream, // the stream whose cursor is hidden
+}
+
+@(private)
+guard: Guard
+
+// The cursor of stream is hidden: a signal that ends the program shows it again.
+@(private)
+guard_hide_cursor :: proc(stream: os.Standard_Stream) {
+	guard.stream = stream
+	guard.hidden += 1
+	guard_update()
+}
+
+// The cursor that `guard_hide_cursor` named is shown again.
+@(private)
+guard_show_cursor :: proc() {
+	if guard.hidden > 0 do guard.hidden -= 1
+	guard_update()
+}
+
+// Installs the handlers when something must be undone, and puts back the handlers of before when nothing is left.
+@(private = "file")
+guard_update :: proc() {
+	needed := guard.hidden > 0 || guard.raw
+	if needed && !guard.installed {
+		guard.installed = platform_guard_install()
+	} else if !needed && guard.installed {
+		platform_guard_remove()
+		guard.installed = false
+	}
+}
+
+// Puts the standard input in raw mode: each key reaches the program at once,
+// with no echo, and Ctrl-C is a key, not a signal. False when the standard
+// input is no terminal.
+raw_begin :: proc() -> bool {
+	if guard.raw do return true
+	if !platform_raw_begin() do return false
+	guard.raw = true
+	guard_update()
+	return true
+}
+
+// Restores the mode of the standard input from before `raw_begin`.
+raw_end :: proc() {
+	if !guard.raw do return
+	platform_raw_end()
+	guard.raw = false
+	guard_update()
+}
+
+// Waits up to timeout for a key on the standard input; true when one is ready to read. A timeout of 0 or less only
+// looks.
+raw_wait :: proc(timeout: temporal.Duration) -> bool {
+	milliseconds := i64(timeout / temporal.Millisecond)
+	if timeout > 0 && milliseconds == 0 do milliseconds = 1
+	return platform_raw_wait(i32(min(max(milliseconds, 0), i64(max(i32)))))
+}
+
+// Hides the cursor of a standard stream that is a terminal: a signal that ends the program shows it again, as
+// `cursor_show` does.
+cursor_hide :: proc(stream: os.Standard_Stream) {
+	file := os.stdout if stream == .Output else os.stderr
+	_, _ = io.write_string(os.file_to_writer(&file), CURSOR_HIDE)
+	guard_hide_cursor(stream)
+}
+
+// Shows the cursor that `cursor_hide` hid.
+cursor_show :: proc(stream: os.Standard_Stream) {
+	file := os.stdout if stream == .Output else os.stderr
+	_, _ = io.write_string(os.file_to_writer(&file), CURSOR_SHOW)
+	guard_show_cursor()
+}

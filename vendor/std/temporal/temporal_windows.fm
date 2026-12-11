@@ -1,0 +1,22 @@
+#module temporal
+
+#import "std:sys/windows"
+
+@(private)
+WINDOWS_UNIX_EPOCH_TICKS :: u64(116_444_736_000_000_000)
+
+// Returns the current wall-clock UTC `Instant` via Win32 `GetSystemTimeAsFileTime`.
+instant_now :: proc() -> Instant {
+	file_time: windows.FILETIME
+	windows.GetSystemTimeAsFileTime(&file_time)
+	ticks := (u64(file_time.dwHighDateTime) << 32) | u64(file_time.dwLowDateTime)
+	if ticks < WINDOWS_UNIX_EPOCH_TICKS do return Instant(0)
+	return Instant(i128(ticks - WINDOWS_UNIX_EPOCH_TICKS) * 100)
+}
+
+// Returns the current monotonic clock reading as a `Monotonic_Instant` via Win32 `QueryPerformanceCounter`.
+monotonic_now :: proc() -> Monotonic_Instant {
+	nanoseconds := windows.monotonic_nanoseconds()
+	if nanoseconds < 0 do return Monotonic_Instant(0)
+	return Monotonic_Instant(nanoseconds)
+}

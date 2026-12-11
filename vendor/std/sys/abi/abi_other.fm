@@ -1,0 +1,11 @@
+#+build freestanding, modus
+#module abi
+
+// Default Formula calling convention on freestanding and Modus targets.
+Formula :: Formula_SysV
+
+// Contextless calling convention on freestanding and Modus targets.
+Contextless :: SysV
+
+// Standard C calling convention on freestanding and Modus targets.
+C :: SysV

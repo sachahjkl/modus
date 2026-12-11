@@ -1,0 +1,1189 @@
+#module sort
+
+// Stable and adaptive merge sorting algorithms (`merge_sort`, `merge_sort_bottom_up`,
+// `merge_sort_alloc`, `tim_sort`, `tim_sort_alloc`, `power_sort`, `power_sort_alloc`,
+// `drift_sort`, `drift_sort_alloc`, `in_place_merge`, and `in_place_merge_sort`).
+// Zero OS imports: every routine accepts either a caller-provided scratch slice or a
+// `Allocator`, or runs completely in place with constant auxiliary space.
+
+#import "std:memory"
+
+// ============================================================================
+// In-Place Stable Merge and In-Place Merge Sort (SymMerge / Rotation-Based)
+// ============================================================================
+
+@(private)
+in_place_lower_bound :: proc(
+	items:  []$Element,
+	target: Element,
+	less:   proc(left: Element, right: Element) -> bool,
+) -> int {
+	low := 0
+	high := len(items)
+	for low < high {
+		middle := low + (high - low) / 2
+		if less(items[middle], target) {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	return low
+}
+
+@(private)
+in_place_upper_bound :: proc(
+	items:  []$Element,
+	target: Element,
+	less:   proc(left: Element, right: Element) -> bool,
+) -> int {
+	low := 0
+	high := len(items)
+	for low < high {
+		middle := low + (high - low) / 2
+		if less(target, items[middle]) {
+			high = middle
+		} else {
+			low = middle + 1
+		}
+	}
+	return low
+}
+
+// Stably merges two adjacent sorted subslices items[:middle] and items[middle:] in place
+// using divide-and-conquer rotation with constant auxiliary space.
+in_place_merge :: proc(
+	items:  []$Element,
+	middle: int,
+	less:   proc(left: Element, right: Element) -> bool,
+) {
+	count := len(items)
+	if middle <= 0 || middle >= count do return
+	if !less(items[middle], items[middle - 1]) do return
+
+	left_length := middle
+	right_length := count - middle
+
+	// Base cases insert single-element halves directly while preserving stability.
+	if left_length == 1 {
+		key := items[0]
+		insert_offset := in_place_lower_bound(items[1:], key, less)
+		for index := 0; index < insert_offset; index += 1 {
+			items[index] = items[index + 1]
+		}
+		items[insert_offset] = key
+		return
+	}
+	if right_length == 1 {
+		key := items[middle]
+		insert_offset := in_place_upper_bound(items[:middle], key, less)
+		for index := middle; index > insert_offset; index -= 1 {
+			items[index] = items[index - 1]
+		}
+		items[insert_offset] = key
+		return
+	}
+
+	left_cut := 0
+	right_cut := 0
+	if left_length >= right_length {
+		left_cut = left_length / 2
+		right_cut = middle + in_place_lower_bound(items[middle:], items[left_cut], less)
+	} else {
+		right_cut = middle + right_length / 2
+		left_cut = in_place_upper_bound(items[:middle], items[right_cut], less)
+	}
+
+	rotate(items[left_cut:right_cut], middle - left_cut)
+	new_middle := left_cut + (right_cut - middle)
+	in_place_merge(items[:new_middle], left_cut, less)
+	in_place_merge(items[new_middle:], right_cut - new_middle, less)
+}
+
+@(private)
+IN_PLACE_MERGE_INSERTION_LIMIT :: 24
+
+// Sorts items stably in place with constant auxiliary memory using bottom-up
+// insertion-seeded runs and `in_place_merge`.
+in_place_merge_sort :: proc(items: []$Element, less: proc(left: Element, right: Element) -> bool) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= IN_PLACE_MERGE_INSERTION_LIMIT {
+		insertion_sort(items, less)
+		return
+	}
+
+	// Sort initial small runs stably via insertion sort.
+	for start := 0; start < count; start += IN_PLACE_MERGE_INSERTION_LIMIT {
+		end := start + IN_PLACE_MERGE_INSERTION_LIMIT
+		if end > count do end = count
+		insertion_sort(items[start:end], less)
+	}
+
+	// Merge runs bottom-up doubling width each pass.
+	width := IN_PLACE_MERGE_INSERTION_LIMIT
+	for width < count {
+		for start := 0; start + width < count; start += width * 2 {
+			middle := start + width
+			end := start + width * 2
+			if end > count do end = count
+			in_place_merge(items[start:end], middle - start, less)
+		}
+		width *= 2
+	}
+}
+
+// ============================================================================
+// Stable Merge Sort (Top-Down, Bottom-Up, and Allocator Variants)
+// ============================================================================
+
+@(private)
+MERGE_INSERTION_THRESHOLD :: 24
+
+@(private)
+merge_two_halves :: proc(
+	items:   []$Element,
+	middle:  int,
+	scratch: []Element,
+	less:    proc(left: Element, right: Element) -> bool,
+) {
+	count := len(items)
+	if middle <= 0 || middle >= count do return
+	if !less(items[middle], items[middle - 1]) do return
+
+	if len(scratch) < middle {
+		in_place_merge(items, middle, less)
+		return
+	}
+
+	for index := 0; index < middle; index += 1 {
+		scratch[index] = items[index]
+	}
+
+	left := 0
+	right := middle
+	output := 0
+	for left < middle && right < count {
+		if less(items[right], scratch[left]) {
+			items[output] = items[right]
+			right += 1
+		} else {
+			items[output] = scratch[left]
+			left += 1
+		}
+		output += 1
+	}
+	for left < middle {
+		items[output] = scratch[left]
+		left += 1
+		output += 1
+	}
+}
+
+@(private)
+merge_sort_top_down :: proc(
+	items:   []$Element,
+	scratch: []Element,
+	less:    proc(left: Element, right: Element) -> bool,
+) {
+	count := len(items)
+	if count <= MERGE_INSERTION_THRESHOLD {
+		insertion_sort(items, less)
+		return
+	}
+	middle := count / 2
+	merge_sort_top_down(items[:middle], scratch, less)
+	merge_sort_top_down(items[middle:], scratch, less)
+	merge_two_halves(items, middle, scratch, less)
+}
+
+// Sorts items stably using top-down merge sort backed by caller-provided scratch storage.
+// When scratch is smaller than half the length of items, falls back seamlessly to
+// `in_place_merge` so sorting always succeeds.
+merge_sort :: proc(
+	items:   []$Element,
+	scratch: []Element,
+	less:    proc(left: Element, right: Element) -> bool,
+) {
+	if len(items) <= 1 do return
+	merge_sort_top_down(items, scratch, less)
+}
+
+// Sorts items stably using iterative bottom-up merge sort backed by caller-provided
+// scratch storage.
+merge_sort_bottom_up :: proc(
+	items:   []$Element,
+	scratch: []Element,
+	less:    proc(left: Element, right: Element) -> bool,
+) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= MERGE_INSERTION_THRESHOLD {
+		insertion_sort(items, less)
+		return
+	}
+
+	for start := 0; start < count; start += MERGE_INSERTION_THRESHOLD {
+		end := start + MERGE_INSERTION_THRESHOLD
+		if end > count do end = count
+		insertion_sort(items[start:end], less)
+	}
+
+	width := MERGE_INSERTION_THRESHOLD
+	for width < count {
+		for start := 0; start + width < count; start += width * 2 {
+			middle := start + width
+			end := start + width * 2
+			if end > count do end = count
+			merge_two_halves(items[start:end], middle - start, scratch, less)
+		}
+		width *= 2
+	}
+}
+
+// Sorts items stably using `merge_sort` with temporary scratch storage allocated from
+// `allocator` and freed before returning.
+merge_sort_alloc :: proc(
+	items:     []$Element,
+	less:      proc(left: Element, right: Element) -> bool,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> bool {
+	count := len(items)
+	if count <= 1 do return true
+	if count <= MERGE_INSERTION_THRESHOLD {
+		insertion_sort(items, less)
+		return true
+	}
+	if allocator.procedure == nil do return false
+
+	scratch_count := (count + 1) / 2
+	scratch, alloc_err := memory.make_slice(Element, scratch_count, allocator, location)
+	if alloc_err != .None do return false
+	defer memory.free_slice(scratch, allocator, location)
+	merge_sort(items, scratch, less)
+	return true
+}
+
+// ============================================================================
+// Natural Run Detection and Galloping Merge (Shared by Timsort and Powersort)
+// ============================================================================
+
+@(private)
+GALLOP_INITIAL_THRESHOLD :: 7
+
+@(private)
+Sort_Run :: struct {
+	start:  int,
+	length: int,
+}
+
+@(private)
+detect_natural_run :: proc(
+	items: []$Element,
+	start: int,
+	less:  proc(left: Element, right: Element) -> bool,
+) -> int {
+	count := len(items)
+	if start >= count do return 0
+	run_end := start + 1
+	if run_end == count do return 1
+
+	// Strictly descending runs reverse cleanly without disturbing equal-element order.
+	if less(items[run_end], items[start]) {
+		run_end += 1
+		for run_end < count && less(items[run_end], items[run_end - 1]) {
+			run_end += 1
+		}
+		reverse(items[start:run_end])
+	} else {
+		run_end += 1
+		for run_end < count && !less(items[run_end], items[run_end - 1]) {
+			run_end += 1
+		}
+	}
+	return run_end - start
+}
+
+// Finds the smallest index in items where key < items[index] (upper bound), starting near hint.
+@(private)
+gallop_right :: proc(
+	key:   Element,
+	items: []$Element,
+	hint:  int,
+	less:  proc(left: Element, right: Element) -> bool,
+) -> int {
+	count := len(items)
+	if count == 0 do return 0
+
+	low := 0
+	high := count
+	if less(key, items[hint]) {
+		maximum_offset := hint + 1
+		last_offset := 0
+		offset := 1
+		for offset < maximum_offset && less(key, items[hint - offset]) {
+			last_offset = offset
+			offset = (offset << 1) + 1
+			if offset <= 0 do offset = maximum_offset
+		}
+		if offset > maximum_offset do offset = maximum_offset
+		low = hint - offset + 1
+		high = hint - last_offset
+	} else {
+		maximum_offset := count - hint
+		last_offset := 0
+		offset := 1
+		for offset < maximum_offset && !less(key, items[hint + offset]) {
+			last_offset = offset
+			offset = (offset << 1) + 1
+			if offset <= 0 do offset = maximum_offset
+		}
+		if offset > maximum_offset do offset = maximum_offset
+		low = hint + last_offset + 1
+		high = hint + offset
+	}
+
+	for low < high {
+		middle := low + (high - low) / 2
+		if less(key, items[middle]) {
+			high = middle
+		} else {
+			low = middle + 1
+		}
+	}
+	return low
+}
+
+// Finds the smallest index in items where !(items[index] < key) (lower bound), starting near hint.
+@(private)
+gallop_left :: proc(
+	key:   Element,
+	items: []$Element,
+	hint:  int,
+	less:  proc(left: Element, right: Element) -> bool,
+) -> int {
+	count := len(items)
+	if count == 0 do return 0
+
+	low := 0
+	high := count
+	if less(items[hint], key) {
+		maximum_offset := count - hint
+		last_offset := 0
+		offset := 1
+		for offset < maximum_offset && less(items[hint + offset], key) {
+			last_offset = offset
+			offset = (offset << 1) + 1
+			if offset <= 0 do offset = maximum_offset
+		}
+		if offset > maximum_offset do offset = maximum_offset
+		low = hint + last_offset + 1
+		high = hint + offset
+	} else {
+		maximum_offset := hint + 1
+		last_offset := 0
+		offset := 1
+		for offset < maximum_offset && !less(items[hint - offset], key) {
+			last_offset = offset
+			offset = (offset << 1) + 1
+			if offset <= 0 do offset = maximum_offset
+		}
+		if offset > maximum_offset do offset = maximum_offset
+		low = hint - offset + 1
+		high = hint - last_offset
+	}
+
+	for low < high {
+		middle := low + (high - low) / 2
+		if less(items[middle], key) {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	return low
+}
+
+@(private)
+merge_runs_low :: proc(
+	items:          []$Element,
+	left_start:     int,
+	left_length:    int,
+	right_length:   int,
+	scratch:        []Element,
+	minimum_gallop: ^int,
+	less:           proc(left: Element, right: Element) -> bool,
+) {
+	for index := 0; index < left_length; index += 1 {
+		scratch[index] = items[left_start + index]
+	}
+
+	cursor_left := 0
+	cursor_right := left_start + left_length
+	destination := left_start
+	remaining_left := left_length
+	remaining_right := right_length
+
+	// Trimming guarantees items[cursor_right] < scratch[0].
+	items[destination] = items[cursor_right]
+	destination += 1
+	cursor_right += 1
+	remaining_right -= 1
+
+	if remaining_right == 0 {
+		for index := 0; index < remaining_left; index += 1 {
+			items[destination + index] = scratch[cursor_left + index]
+		}
+		return
+	}
+	if remaining_left == 1 {
+		for index := 0; index < remaining_right; index += 1 {
+			items[destination + index] = items[cursor_right + index]
+		}
+		items[destination + remaining_right] = scratch[cursor_left]
+		return
+	}
+
+	gallop_threshold := minimum_gallop^
+	done := false
+	for !done {
+		left_wins := 0
+		right_wins := 0
+		for {
+			if less(items[cursor_right], scratch[cursor_left]) {
+				items[destination] = items[cursor_right]
+				destination += 1
+				cursor_right += 1
+				remaining_right -= 1
+				right_wins += 1
+				left_wins = 0
+				if remaining_right == 0 {
+					done = true
+					break
+				}
+			} else {
+				items[destination] = scratch[cursor_left]
+				destination += 1
+				cursor_left += 1
+				remaining_left -= 1
+				left_wins += 1
+				right_wins = 0
+				if remaining_left == 1 {
+					done = true
+					break
+				}
+			}
+			if (left_wins | right_wins) >= gallop_threshold do break
+		}
+		if done do break
+
+		// Gallop mode: exponentially skip runs of winners from either side.
+		for {
+			count_left := gallop_right(items[cursor_right], scratch[cursor_left : cursor_left + remaining_left], 0, less)
+			if count_left != 0 {
+				for index := 0; index < count_left; index += 1 {
+					items[destination + index] = scratch[cursor_left + index]
+				}
+				destination += count_left
+				cursor_left += count_left
+				remaining_left -= count_left
+				if remaining_left <= 1 {
+					done = true
+					break
+				}
+			}
+			items[destination] = items[cursor_right]
+			destination += 1
+			cursor_right += 1
+			remaining_right -= 1
+			if remaining_right == 0 {
+				done = true
+				break
+			}
+
+			count_right := gallop_left(scratch[cursor_left], items[cursor_right : cursor_right + remaining_right], 0, less)
+			if count_right != 0 {
+				for index := 0; index < count_right; index += 1 {
+					items[destination + index] = items[cursor_right + index]
+				}
+				destination += count_right
+				cursor_right += count_right
+				remaining_right -= count_right
+				if remaining_right == 0 {
+					done = true
+					break
+				}
+			}
+			items[destination] = scratch[cursor_left]
+			destination += 1
+			cursor_left += 1
+			remaining_left -= 1
+			if remaining_left == 1 {
+				done = true
+				break
+			}
+
+			if gallop_threshold > 1 do gallop_threshold -= 1
+			if count_left < GALLOP_INITIAL_THRESHOLD && count_right < GALLOP_INITIAL_THRESHOLD {
+				gallop_threshold += 2
+				break
+			}
+		}
+	}
+
+	if gallop_threshold < 1 do gallop_threshold = 1
+	minimum_gallop^ = gallop_threshold
+
+	if remaining_left == 1 {
+		for index := 0; index < remaining_right; index += 1 {
+			items[destination + index] = items[cursor_right + index]
+		}
+		items[destination + remaining_right] = scratch[cursor_left]
+	} else if remaining_left > 0 {
+		for index := 0; index < remaining_left; index += 1 {
+			items[destination + index] = scratch[cursor_left + index]
+		}
+	}
+}
+
+@(private)
+merge_runs_high :: proc(
+	items:          []$Element,
+	left_start:     int,
+	left_length:    int,
+	right_length:   int,
+	scratch:        []Element,
+	minimum_gallop: ^int,
+	less:           proc(left: Element, right: Element) -> bool,
+) {
+	right_start := left_start + left_length
+	for index := 0; index < right_length; index += 1 {
+		scratch[index] = items[right_start + index]
+	}
+
+	cursor_left := right_start - 1
+	cursor_right := right_length - 1
+	destination := right_start + right_length - 1
+	remaining_left := left_length
+	remaining_right := right_length
+
+	// Trimming guarantees scratch[right_length - 1] < items[right_start - 1].
+	items[destination] = items[cursor_left]
+	destination -= 1
+	cursor_left -= 1
+	remaining_left -= 1
+
+	if remaining_left == 0 {
+		for index := 0; index < remaining_right; index += 1 {
+			items[left_start + index] = scratch[index]
+		}
+		return
+	}
+	if remaining_right == 1 {
+		for index := 0; index < remaining_left; index += 1 {
+			items[destination - index] = items[cursor_left - index]
+		}
+		items[destination - remaining_left] = scratch[0]
+		return
+	}
+
+	gallop_threshold := minimum_gallop^
+	done := false
+	for !done {
+		left_wins := 0
+		right_wins := 0
+		for {
+			if less(scratch[cursor_right], items[cursor_left]) {
+				items[destination] = items[cursor_left]
+				destination -= 1
+				cursor_left -= 1
+				remaining_left -= 1
+				left_wins += 1
+				right_wins = 0
+				if remaining_left == 0 {
+					done = true
+					break
+				}
+			} else {
+				items[destination] = scratch[cursor_right]
+				destination -= 1
+				cursor_right -= 1
+				remaining_right -= 1
+				right_wins += 1
+				left_wins = 0
+				if remaining_right == 1 {
+					done = true
+					break
+				}
+			}
+			if (left_wins | right_wins) >= gallop_threshold do break
+		}
+		if done do break
+
+		for {
+			position_left := gallop_right(scratch[cursor_right], items[left_start : left_start + remaining_left], remaining_left - 1, less)
+			count_left := remaining_left - position_left
+			if count_left != 0 {
+				for index := 0; index < count_left; index += 1 {
+					items[destination - index] = items[cursor_left - index]
+				}
+				destination -= count_left
+				cursor_left -= count_left
+				remaining_left -= count_left
+				if remaining_left == 0 {
+					done = true
+					break
+				}
+			}
+			items[destination] = scratch[cursor_right]
+			destination -= 1
+			cursor_right -= 1
+			remaining_right -= 1
+			if remaining_right == 1 {
+				done = true
+				break
+			}
+
+			position_right := gallop_left(items[cursor_left], scratch[:remaining_right], remaining_right - 1, less)
+			count_right := remaining_right - position_right
+			if count_right != 0 {
+				for index := 0; index < count_right; index += 1 {
+					items[destination - index] = scratch[cursor_right - index]
+				}
+				destination -= count_right
+				cursor_right -= count_right
+				remaining_right -= count_right
+				if remaining_right <= 1 {
+					done = true
+					break
+				}
+			}
+			items[destination] = items[cursor_left]
+			destination -= 1
+			cursor_left -= 1
+			remaining_left -= 1
+			if remaining_left == 0 {
+				done = true
+				break
+			}
+
+			if gallop_threshold > 1 do gallop_threshold -= 1
+			if count_left < GALLOP_INITIAL_THRESHOLD && count_right < GALLOP_INITIAL_THRESHOLD {
+				gallop_threshold += 2
+				break
+			}
+		}
+	}
+
+	if gallop_threshold < 1 do gallop_threshold = 1
+	minimum_gallop^ = gallop_threshold
+
+	if remaining_right == 1 {
+		for index := 0; index < remaining_left; index += 1 {
+			items[destination - index] = items[cursor_left - index]
+		}
+		items[destination - remaining_left] = scratch[0]
+	} else if remaining_right > 0 {
+		for index := 0; index < remaining_right; index += 1 {
+			items[left_start + index] = scratch[index]
+		}
+	}
+}
+
+@(private)
+merge_adjacent_runs :: proc(
+	items:          []$Element,
+	left_start:     int,
+	left_length:    int,
+	right_length:   int,
+	scratch:        []Element,
+	minimum_gallop: ^int,
+	less:           proc(left: Element, right: Element) -> bool,
+) {
+	if left_length <= 0 || right_length <= 0 do return
+	right_start := left_start + left_length
+
+	// Trim leading left elements already <= right[0].
+	skip := gallop_right(items[right_start], items[left_start:right_start], 0, less)
+	active_left_start := left_start + skip
+	active_left_length := left_length - skip
+	if active_left_length == 0 do return
+
+	// Trim trailing right elements already >= left[last].
+	active_right_length := gallop_left(
+		items[active_left_start + active_left_length - 1],
+		items[right_start : right_start + right_length],
+		right_length - 1,
+		less,
+	)
+	if active_right_length == 0 do return
+
+	if active_left_length <= active_right_length {
+		if active_left_length > len(scratch) {
+			in_place_merge(items[active_left_start : right_start + active_right_length], active_left_length, less)
+			return
+		}
+		merge_runs_low(items, active_left_start, active_left_length, active_right_length, scratch, minimum_gallop, less)
+	} else {
+		if active_right_length > len(scratch) {
+			in_place_merge(items[active_left_start : right_start + active_right_length], active_left_length, less)
+			return
+		}
+		merge_runs_high(items, active_left_start, active_left_length, active_right_length, scratch, minimum_gallop, less)
+	}
+}
+
+// ============================================================================
+// Timsort (Adaptive Natural-Run Merge Sort with Minrun and Galloping Merge)
+// ============================================================================
+
+@(private)
+tim_minimum_run_length :: proc "contextless" (count: int) -> int {
+	remaining := count
+	remainder := 0
+	for remaining >= 32 {
+		remainder |= remaining & 1
+		remaining >>= 1
+	}
+	return remaining + remainder
+}
+
+@(private)
+tim_merge_at :: proc(
+	items:          []$Element,
+	runs:           []Sort_Run,
+	stack_size:     ^int,
+	merge_index:    int,
+	scratch:        []Element,
+	minimum_gallop: ^int,
+	less:           proc(left: Element, right: Element) -> bool,
+) {
+	left_run := runs[merge_index]
+	right_run := runs[merge_index + 1]
+	merge_adjacent_runs(items, left_run.start, left_run.length, right_run.length, scratch, minimum_gallop, less)
+	runs[merge_index].length = left_run.length + right_run.length
+	if merge_index == stack_size^ - 3 {
+		runs[merge_index + 1] = runs[merge_index + 2]
+	}
+	stack_size^ -= 1
+}
+
+@(private)
+tim_merge_collapse :: proc(
+	items:          []$Element,
+	runs:           []Sort_Run,
+	stack_size:     ^int,
+	scratch:        []Element,
+	minimum_gallop: ^int,
+	less:           proc(left: Element, right: Element) -> bool,
+) {
+	for stack_size^ > 1 {
+		top := stack_size^ - 2
+		// Enforce the 4-run invariant to guarantee balanced merge depths on all inputs.
+		if (top > 0 && runs[top - 1].length <= runs[top].length + runs[top + 1].length) ||
+		   (top > 1 && runs[top - 2].length <= runs[top - 1].length + runs[top].length) {
+			if runs[top - 1].length < runs[top + 1].length {
+				top -= 1
+			}
+			tim_merge_at(items, runs, stack_size, top, scratch, minimum_gallop, less)
+		} else if runs[top].length <= runs[top + 1].length {
+			tim_merge_at(items, runs, stack_size, top, scratch, minimum_gallop, less)
+		} else {
+			break
+		}
+	}
+}
+
+// Sorts items stably using Timsort with natural run detection, minimum-run binary
+// insertion extension, stack merge invariants, and adaptive galloping merge.
+tim_sort :: proc(
+	items:   []$Element,
+	scratch: []Element,
+	less:    proc(left: Element, right: Element) -> bool,
+) {
+	count := len(items)
+	if count <= 1 do return
+	if count < 32 {
+		initial_run := detect_natural_run(items, 0, less)
+		binary_insertion_sort_from(items, initial_run, less)
+		return
+	}
+
+	minimum_run := tim_minimum_run_length(count)
+	runs: [85]Sort_Run
+	stack_size := 0
+	minimum_gallop := GALLOP_INITIAL_THRESHOLD
+
+	cursor := 0
+	for cursor < count {
+		run_length := detect_natural_run(items, cursor, less)
+		remaining := count - cursor
+		if run_length < minimum_run {
+			target_length := minimum_run
+			if remaining < target_length do target_length = remaining
+			binary_insertion_sort_from(items[cursor : cursor + target_length], run_length, less)
+			run_length = target_length
+		}
+		runs[stack_size] = Sort_Run{start = cursor, length = run_length}
+		stack_size += 1
+		tim_merge_collapse(items, runs[:], &stack_size, scratch, &minimum_gallop, less)
+		cursor += run_length
+	}
+
+	for stack_size > 1 {
+		top := stack_size - 2
+		if top > 0 && runs[top - 1].length < runs[top + 1].length {
+			top -= 1
+		}
+		tim_merge_at(items, runs[:], &stack_size, top, scratch, &minimum_gallop, less)
+	}
+}
+
+// Sorts items stably using `tim_sort` with temporary scratch storage allocated from
+// `allocator` and freed before returning.
+tim_sort_alloc :: proc(
+	items:     []$Element,
+	less:      proc(left: Element, right: Element) -> bool,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> bool {
+	count := len(items)
+	if count <= 1 do return true
+	if count < 32 {
+		tim_sort(items, nil, less)
+		return true
+	}
+	if allocator.procedure == nil do return false
+
+	scratch_count := (count + 1) / 2
+	scratch, alloc_err := memory.make_slice(Element, scratch_count, allocator, location)
+	if alloc_err != .None do return false
+	defer memory.free_slice(scratch, allocator, location)
+	tim_sort(items, scratch, less)
+	return true
+}
+
+// ============================================================================
+// Powersort (Munro & Wild 2018 Optimal Merge-Tree Node Power Policy)
+// ============================================================================
+
+@(private)
+Power_Run :: struct {
+	start:  int,
+	length: int,
+	power:  int,
+}
+
+@(private)
+POWER_SORT_MINIMUM_RUN :: 24
+
+// Computes the Munro & Wild node power separating adjacent runs [start_1, start_2)
+// and [start_2, end_2) using overflow-free, division-free bit stepping.
+@(private)
+power_sort_node_power :: proc "contextless" (
+	total_length: int,
+	start_1:      int,
+	start_2:      int,
+	end_2:        int,
+) -> int {
+	total := u64(total_length)
+	left_numerator := u64(start_1) + u64(start_2)
+	right_numerator := u64(start_2) + u64(end_2)
+	power := 0
+	for {
+		power += 1
+		if left_numerator >= total {
+			left_numerator -= total
+			right_numerator -= total
+		} else if right_numerator >= total {
+			break
+		}
+		left_numerator <<= 1
+		right_numerator <<= 1
+	}
+	return power
+}
+
+@(private)
+power_sort_next_run :: proc(
+	items: []$Element,
+	start: int,
+	less:  proc(left: Element, right: Element) -> bool,
+) -> int {
+	count := len(items)
+	run_length := detect_natural_run(items, start, less)
+	remaining := count - start
+	if run_length < POWER_SORT_MINIMUM_RUN && remaining > run_length {
+		target_length := POWER_SORT_MINIMUM_RUN
+		if remaining < target_length do target_length = remaining
+		binary_insertion_sort_from(items[start : start + target_length], run_length, less)
+		run_length = target_length
+	}
+	return run_length
+}
+
+// Sorts items stably using Powersort (Munro and Wild 2018), which computes exact
+// binary-tree node powers over natural runs and merges them with galloping merge.
+power_sort :: proc(
+	items:   []$Element,
+	scratch: []Element,
+	less:    proc(left: Element, right: Element) -> bool,
+) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= POWER_SORT_MINIMUM_RUN {
+		initial_run := detect_natural_run(items, 0, less)
+		binary_insertion_sort_from(items, initial_run, less)
+		return
+	}
+
+	stack: [65]Power_Run
+	stack_size := 0
+	minimum_gallop := GALLOP_INITIAL_THRESHOLD
+
+	run_1_start := 0
+	run_1_length := power_sort_next_run(items, 0, less)
+	for run_1_start + run_1_length < count {
+		run_2_start := run_1_start + run_1_length
+		run_2_length := power_sort_next_run(items, run_2_start, less)
+		power := power_sort_node_power(count, run_1_start, run_2_start, run_2_start + run_2_length)
+
+		for stack_size > 0 && stack[stack_size - 1].power > power {
+			stack_size -= 1
+			top := stack[stack_size]
+			merge_adjacent_runs(items, top.start, top.length, run_1_length, scratch, &minimum_gallop, less)
+			run_1_start = top.start
+			run_1_length += top.length
+		}
+
+		stack[stack_size] = Power_Run{start = run_1_start, length = run_1_length, power = power}
+		stack_size += 1
+		run_1_start = run_2_start
+		run_1_length = run_2_length
+	}
+
+	for stack_size > 0 {
+		stack_size -= 1
+		top := stack[stack_size]
+		merge_adjacent_runs(items, top.start, top.length, run_1_length, scratch, &minimum_gallop, less)
+		run_1_start = top.start
+		run_1_length += top.length
+	}
+}
+
+// Sorts items stably using `power_sort` with temporary scratch storage allocated from
+// `allocator` and freed before returning.
+power_sort_alloc :: proc(
+	items:     []$Element,
+	less:      proc(left: Element, right: Element) -> bool,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> bool {
+	count := len(items)
+	if count <= 1 do return true
+	if count <= POWER_SORT_MINIMUM_RUN {
+		power_sort(items, nil, less)
+		return true
+	}
+	if allocator.procedure == nil do return false
+
+	scratch_count := (count + 1) / 2
+	scratch, alloc_err := memory.make_slice(Element, scratch_count, allocator, location)
+	if alloc_err != .None do return false
+	defer memory.free_slice(scratch, allocator, location)
+	power_sort(items, scratch, less)
+	return true
+}
+
+// ============================================================================
+// Driftsort (Adaptive Stable Hybrid: Eager Run Merge + Stable Quicksort)
+// ============================================================================
+
+@(private)
+DRIFT_INSERTION_THRESHOLD :: 24
+
+@(private)
+DRIFT_NINTHER_THRESHOLD :: 128
+
+@(private)
+drift_choose_pivot :: proc(
+	items: []$Element,
+	less:  proc(left: Element, right: Element) -> bool,
+) -> Element {
+	count := len(items)
+	middle := count / 2
+	// Copy candidate indices into a tiny local array so pivot selection never permutes items
+	// and never disturbs stability before partitioning.
+	if count > DRIFT_NINTHER_THRESHOLD {
+		candidates := [9]Element{
+			items[0],
+			items[count / 8],
+			items[count / 4],
+			items[middle - 1],
+			items[middle],
+			items[middle + 1],
+			items[count - 1 - count / 4],
+			items[count - 1 - count / 8],
+			items[count - 1],
+		}
+		sort_three_indices(candidates[:], 0, 1, 2, less)
+		sort_three_indices(candidates[:], 3, 4, 5, less)
+		sort_three_indices(candidates[:], 6, 7, 8, less)
+		sort_three_indices(candidates[:], 1, 4, 7, less)
+		return candidates[4]
+	}
+	candidates := [3]Element{items[0], items[middle], items[count - 1]}
+	sort_three_indices(candidates[:], 0, 1, 2, less)
+	return candidates[1]
+}
+
+@(private)
+drift_stable_partition_less :: proc(
+	items:   []$Element,
+	scratch: []Element,
+	pivot:   Element,
+	less:    proc(left: Element, right: Element) -> bool,
+) -> int {
+	count := len(items)
+	left_count := 0
+	right_count := 0
+	for index := 0; index < count; index += 1 {
+		value := items[index]
+		if less(value, pivot) {
+			items[left_count] = value
+			left_count += 1
+		} else {
+			scratch[right_count] = value
+			right_count += 1
+		}
+	}
+	for index := 0; index < right_count; index += 1 {
+		items[left_count + index] = scratch[index]
+	}
+	return left_count
+}
+
+@(private)
+drift_stable_partition_less_equal :: proc(
+	items:   []$Element,
+	scratch: []Element,
+	pivot:   Element,
+	less:    proc(left: Element, right: Element) -> bool,
+) -> int {
+	count := len(items)
+	left_count := 0
+	right_count := 0
+	for index := 0; index < count; index += 1 {
+		value := items[index]
+		if !less(pivot, value) {
+			items[left_count] = value
+			left_count += 1
+		} else {
+			scratch[right_count] = value
+			right_count += 1
+		}
+	}
+	for index := 0; index < right_count; index += 1 {
+		items[left_count + index] = scratch[index]
+	}
+	return left_count
+}
+
+@(private)
+drift_sort_impl :: proc(
+	items:           []$Element,
+	scratch:         []Element,
+	depth_limit:     int,
+	minimum_gallop:  ^int,
+	less:            proc(left: Element, right: Element) -> bool,
+) {
+	count := len(items)
+	if count <= DRIFT_INSERTION_THRESHOLD {
+		insertion_sort(items, less)
+		return
+	}
+	if depth_limit <= 0 || len(scratch) < count {
+		merge_sort(items, scratch, less)
+		return
+	}
+
+	// Eager natural-run detection exploits sorted, reversed, and partially ordered slices.
+	run_length := detect_natural_run(items, 0, less)
+	if run_length == count do return
+	if run_length >= count / 2 {
+		drift_sort_impl(items[run_length:], scratch, depth_limit - 1, minimum_gallop, less)
+		merge_adjacent_runs(items, 0, run_length, count - run_length, scratch, minimum_gallop, less)
+		return
+	}
+
+	pivot := drift_choose_pivot(items, less)
+	split := drift_stable_partition_less(items, scratch, pivot, less)
+
+	// When no element is strictly less than pivot, group all elements equal to pivot on the
+	// left (already sorted and stable) and recurse only on elements strictly greater.
+	if split == 0 {
+		equal_end := drift_stable_partition_less_equal(items, scratch, pivot, less)
+		if equal_end < count {
+			drift_sort_impl(items[equal_end:], scratch, depth_limit - 1, minimum_gallop, less)
+		}
+		return
+	}
+
+	right_count := count - split
+	if split < count / 8 || right_count < count / 8 {
+		// Unbalanced split: finish both halves via stable merge sort to guarantee worst-case bounds.
+		merge_sort(items[:split], scratch, less)
+		merge_sort(items[split:], scratch, less)
+		return
+	}
+
+	drift_sort_impl(items[:split], scratch, depth_limit - 1, minimum_gallop, less)
+	drift_sort_impl(items[split:], scratch, depth_limit - 1, minimum_gallop, less)
+}
+
+// Sorts items stably using Driftsort: an adaptive stable hybrid combining eager natural-run
+// merging, non-mutating pivot selection, stable auxiliary partitioning, and stable merge
+// fallback. Uses scratch storage (falls back to `merge_sort` or `in_place_merge` when
+// scratch is smaller than items).
+drift_sort :: proc(
+	items:   []$Element,
+	scratch: []Element,
+	less:    proc(left: Element, right: Element) -> bool,
+) {
+	count := len(items)
+	if count <= 1 do return
+	if count <= DRIFT_INSERTION_THRESHOLD {
+		insertion_sort(items, less)
+		return
+	}
+	if len(scratch) < count {
+		merge_sort(items, scratch, less)
+		return
+	}
+	minimum_gallop := GALLOP_INITIAL_THRESHOLD
+	drift_sort_impl(items, scratch, 2 * floor_log2(count) + 2, &minimum_gallop, less)
+}
+
+// Sorts items stably using `drift_sort` with temporary scratch storage allocated from
+// `allocator` and freed before returning.
+drift_sort_alloc :: proc(
+	items:     []$Element,
+	less:      proc(left: Element, right: Element) -> bool,
+	allocator: Allocator = context.allocator,
+	location := #caller_location,
+) -> bool {
+	count := len(items)
+	if count <= 1 do return true
+	if count <= DRIFT_INSERTION_THRESHOLD {
+		insertion_sort(items, less)
+		return true
+	}
+	if allocator.procedure == nil do return false
+
+	scratch, alloc_err := memory.make_slice(Element, count, allocator, location)
+	if alloc_err != .None do return false
+	defer memory.free_slice(scratch, allocator, location)
+	drift_sort(items, scratch, less)
+	return true
+}

@@ -1,0 +1,85 @@
+#module os
+
+#import "std:memory"
+#import "std:sys/linux"
+
+@(private)
+platform_memory_allocate :: proc(size: int) -> (bytes: []u8, ok: bool) {
+	return linux.memory_allocate(size)
+}
+
+@(private)
+platform_memory_free :: proc(bytes: []u8) -> bool {
+	return linux.memory_free(bytes)
+}
+
+// MAP_NORESERVE: the kernel backs a page when it is first touched and does not count the range against the commit
+// limit, so the arena needs no commit procedure.
+@(private)
+platform_arena_reserve :: proc(size: int) -> (arena: memory.Arena, ok: bool) {
+	protection := linux.PROT_READ | linux.PROT_WRITE
+	flags := linux.MAP_PRIVATE | linux.MAP_ANONYMOUS | linux.MAP_NORESERVE
+	mapped := linux.memory_map_raw(nil, uint(size), protection, flags, -1, 0)
+	if mapped < 0 && mapped >= -4095 do return memory.Arena{}, false
+	// The whole range is usable at once; `reserved` marks the arena as a reservation, whose pages `arena_discard` may give back.
+	arena = memory.arena_make_zeroed(([^]u8)(uintptr(mapped))[:size])
+	arena.reserved = size
+	return arena, true
+}
+
+// The pages from the first page above the used part to the touched end go; the kernel gives zero pages on their next
+// touch, so the arena need not zero them.
+@(private)
+platform_arena_discard :: proc(arena: memory.Arena) -> memory.Arena {
+	start := memory.align_forward(arena.used, 4096)
+	if start >= arena.touched do return arena
+	_ = linux.madvise(rawptr(uintptr(raw_data(arena.buffer)) + uintptr(start)), uint(arena.touched - start), linux.MADV_DONTNEED)
+	discarded := arena
+	discarded.touched = start
+	return discarded
+}
+
+@(private)
+platform_arena_release :: proc(arena: memory.Arena) {
+	size := arena.reserved if arena.reserved > len(arena.buffer) else len(arena.buffer)
+	platform_vmem_release(raw_data(arena.buffer), uint(size))
+}
+
+@(private)
+platform_vmem_reserve :: proc(size: uint) -> (memory_slice: []u8, err: Error) {
+	mapped := linux.memory_map_raw(nil, size, linux.PROT_NONE, linux.MAP_PRIVATE | linux.MAP_ANONYMOUS, -1, 0)
+	if mapped < 0 && mapped >= -4095 do return nil, linux_errno_to_error(mapped)
+	return ([^]u8)(uintptr(mapped))[:int(size)], .None
+}
+
+@(private)
+platform_vmem_commit :: proc(ptr: rawptr, size: uint) -> Error {
+	status := linux.memory_protect_raw(ptr, size, linux.PROT_READ | linux.PROT_WRITE)
+	if status < 0 do return linux_errno_to_error(status)
+	return .None
+}
+
+@(private)
+platform_vmem_decommit :: proc(ptr: rawptr, size: uint) -> Error {
+	status := linux.memory_protect_raw(ptr, size, linux.PROT_NONE)
+	if status < 0 do return linux_errno_to_error(status)
+	_ = linux.madvise(ptr, size, linux.MADV_DONTNEED)
+	return .None
+}
+
+@(private)
+platform_vmem_release :: proc(ptr: rawptr, size: uint) {
+	if size == 0 do return
+	_ = linux.memory_unmap_raw(ptr, size)
+}
+
+@(private)
+platform_vmem_protect :: proc(ptr: rawptr, size: uint, read: bool, write: bool, exec: bool) -> Error {
+	prot := linux.PROT_NONE
+	if read do prot |= linux.PROT_READ
+	if write do prot |= linux.PROT_WRITE
+	if exec do prot |= linux.PROT_EXEC
+	status := linux.memory_protect_raw(ptr, size, prot)
+	if status < 0 do return linux_errno_to_error(status)
+	return .None
+}

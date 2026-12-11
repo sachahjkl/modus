@@ -1,0 +1,340 @@
+#module color
+
+// Type-safe perceptual color spaces (`Srgb8`, `Linear_Rgb`, `Oklab`, `Oklch`)
+// with exact IEC 61966-2-1 sRGB transfer curves, Bjorn Ottosson's OKLab/OKLCH
+// transforms (hue in `math.Turns`), linear-light Porter-Duff alpha compositing,
+// perceptual interpolation, and WCAG relative luminance / contrast ratio.
+//
+// ```formula
+// #module example
+//
+// #import "std:media/color"
+// #import "std:math"
+//
+// main :: proc() -> int {
+// 	white := color.to_linear_rgb(color.Srgb8{255, 255, 255, 255})
+// 	black := color.to_linear_rgb(color.Srgb8{0, 0, 0, 255})
+// 	ratio := color.contrast_ratio(white, black)
+// 	assert(math.absolute(f64(ratio) - 21.0) < 1e-4)
+// 	oklch := color.to_oklch(color.Srgb8{255, 0, 0, 255})
+// 	roundtrip := color.to_srgb8(oklch)
+// 	assert(roundtrip.r == 255 && roundtrip.g == 0 && roundtrip.b == 0)
+// 	return 0
+// }
+// ```
+
+#import "std:math"
+
+// Natural logarithm of 2 used for exponential and power range reduction.
+NATURAL_LOG_TWO :: f64(0.69314718055994530942)
+
+// 8-bit gamma-encoded sRGB color with straight alpha.
+Srgb8 :: struct {
+	r: u8,
+	g: u8,
+	b: u8,
+	a: u8,
+}
+
+// Scene-linear floating-point RGB color with straight alpha.
+Linear_Rgb :: struct {
+	r: f32,
+	g: f32,
+	b: f32,
+	a: f32,
+}
+
+// Perceptually uniform OKLab color with straight alpha.
+Oklab :: struct {
+	lightness:   f32,
+	green_red:   f32,
+	blue_yellow: f32,
+	alpha:       f32,
+}
+
+// Cylindrical OKLCH color with hue expressed in `math.Turns` [0.0, 1.0).
+Oklch :: struct {
+	lightness: f32,
+	chroma:    f32,
+	hue:       math.Turns,
+	alpha:     f32,
+}
+
+// Computes the real cube root of a 32-bit float using an IEEE 754 initial guess
+// followed by four Newton-Raphson iterations in double precision.
+cube_root_f32 :: proc "contextless" (value: f32) -> f32 {
+	if value == 0.0 do return 0.0
+	negative := value < 0.0
+	magnitude := value
+	if negative do magnitude = -magnitude
+
+	bits := transmute(u32)magnitude
+	guess_bits := bits / 3 + 709_958_130
+	estimate := f64(transmute(f32)guess_bits)
+	target := f64(magnitude)
+
+	for _ in 0 ..< 4 {
+		estimate = (2.0 * estimate + target / (estimate * estimate)) / 3.0
+	}
+	result := f32(estimate)
+	if negative do return -result
+	return result
+}
+
+// Computes natural logarithm ln(value) for positive finite value.
+natural_log_f64 :: proc "contextless" (value: f64) -> f64 {
+	if value <= 0.0 do return 0.0
+	bits := transmute(u64)value
+	exponent := i64((bits >> 52) & 0x7FF) - 1023
+	mantissa_bits := (bits & 0x000F_FFFF_FFFF_FFFF) | (u64(1023) << 52)
+	mantissa := transmute(f64)mantissa_bits
+	if mantissa > 1.41421356237309504880 {
+		mantissa *= 0.5
+		exponent += 1
+	}
+	ratio := (mantissa - 1.0) / (mantissa + 1.0)
+	squared := ratio * ratio
+	polynomial := f64(1.0 / 15.0)
+	polynomial = polynomial * squared + f64(1.0 / 13.0)
+	polynomial = polynomial * squared + f64(1.0 / 11.0)
+	polynomial = polynomial * squared + f64(1.0 / 9.0)
+	polynomial = polynomial * squared + f64(1.0 / 7.0)
+	polynomial = polynomial * squared + f64(1.0 / 5.0)
+	polynomial = polynomial * squared + f64(1.0 / 3.0)
+	polynomial = polynomial * squared + f64(1.0)
+	return f64(exponent) * NATURAL_LOG_TWO + 2.0 * ratio * polynomial
+}
+
+// Computes e^value for finite value using ln(2) range reduction.
+exponential_f64 :: proc "contextless" (value: f64) -> f64 {
+	if value <= -700.0 do return 0.0
+	if value >= 700.0 do return 1e304
+	integer_part := i64(math.floor_f64(value / NATURAL_LOG_TWO + 0.5))
+	remainder := value - f64(integer_part) * NATURAL_LOG_TWO
+
+	polynomial := f64(1.0 / 6227020800.0)
+	polynomial = polynomial * remainder + f64(1.0 / 479001600.0)
+	polynomial = polynomial * remainder + f64(1.0 / 39916800.0)
+	polynomial = polynomial * remainder + f64(1.0 / 3628800.0)
+	polynomial = polynomial * remainder + f64(1.0 / 362880.0)
+	polynomial = polynomial * remainder + f64(1.0 / 40320.0)
+	polynomial = polynomial * remainder + f64(1.0 / 5040.0)
+	polynomial = polynomial * remainder + f64(1.0 / 720.0)
+	polynomial = polynomial * remainder + f64(1.0 / 120.0)
+	polynomial = polynomial * remainder + f64(1.0 / 24.0)
+	polynomial = polynomial * remainder + f64(1.0 / 6.0)
+	polynomial = polynomial * remainder + f64(0.5)
+	polynomial = polynomial * remainder + f64(1.0)
+	polynomial = polynomial * remainder + f64(1.0)
+
+	scale_bits := u64(integer_part + 1023) << 52
+	return polynomial * transmute(f64)scale_bits
+}
+
+// Computes base^exponent for non-negative base.
+power_f64 :: proc "contextless" (base: f64, exponent: f64) -> f64 {
+	if base <= 0.0 do return 0.0
+	if base == 1.0 || exponent == 0.0 do return 1.0
+	return exponential_f64(exponent * natural_log_f64(base))
+}
+
+// Applies the IEC 61966-2-1 sRGB EOTF (gamma-encoded [0, 1] -> linear [0, 1]).
+srgb_channel_to_linear :: proc "contextless" (channel: f32) -> f32 {
+	clamped := f64(math.clamp(channel, f32(0.0), f32(1.0)))
+	if clamped <= 0.04045 do return f32(clamped / 12.92)
+	return f32(power_f64((clamped + 0.055) / 1.055, 2.4))
+}
+
+// Applies the IEC 61966-2-1 inverse sRGB EOTF (linear [0, 1] -> gamma-encoded [0, 1]).
+linear_channel_to_srgb :: proc "contextless" (channel: f32) -> f32 {
+	clamped := f64(math.clamp(channel, f32(0.0), f32(1.0)))
+	if clamped <= 0.0031308 do return f32(clamped * 12.92)
+	return f32(1.055 * power_f64(clamped, 1.0 / 2.4) - 0.055)
+}
+
+// Converts an 8-bit sRGB color into scene-linear RGB.
+linear_rgb_from_srgb8 :: proc "contextless" (source: Srgb8) -> Linear_Rgb {
+	scale := f32(1.0 / 255.0)
+	return Linear_Rgb{
+		r = srgb_channel_to_linear(f32(source.r) * scale),
+		g = srgb_channel_to_linear(f32(source.g) * scale),
+		b = srgb_channel_to_linear(f32(source.b) * scale),
+		a = f32(source.a) * scale,
+	}
+}
+
+// Quantizes a scene-linear RGB color into clamped 8-bit sRGB with nearest rounding.
+srgb8_from_linear_rgb :: proc "contextless" (source: Linear_Rgb) -> Srgb8 {
+	red := linear_channel_to_srgb(source.r)
+	green := linear_channel_to_srgb(source.g)
+	blue := linear_channel_to_srgb(source.b)
+	alpha := math.clamp(source.a, f32(0.0), f32(1.0))
+	return Srgb8{
+		r = u8(red * 255.0 + 0.5),
+		g = u8(green * 255.0 + 0.5),
+		b = u8(blue * 255.0 + 0.5),
+		a = u8(alpha * 255.0 + 0.5),
+	}
+}
+
+// Converts scene-linear RGB to Bjorn Ottosson's perceptual OKLab space.
+oklab_from_linear_rgb :: proc "contextless" (source: Linear_Rgb) -> Oklab {
+	long_cone := f32(0.4122214708) * source.r + f32(0.5363325363) * source.g + f32(0.0514459929) * source.b
+	medium_cone := f32(0.2119034982) * source.r + f32(0.6806995451) * source.g + f32(0.1073969566) * source.b
+	short_cone := f32(0.0883024619) * source.r + f32(0.2817188376) * source.g + f32(0.6299787005) * source.b
+
+	long_root := cube_root_f32(long_cone)
+	medium_root := cube_root_f32(medium_cone)
+	short_root := cube_root_f32(short_cone)
+
+	return Oklab{
+		lightness   = f32(0.2104542553) * long_root + f32(0.7936177850) * medium_root - f32(0.0040720468) * short_root,
+		green_red   = f32(1.9779984951) * long_root - f32(2.4285922050) * medium_root + f32(0.4505937099) * short_root,
+		blue_yellow = f32(0.0259040371) * long_root + f32(0.7827717662) * medium_root - f32(0.8086757660) * short_root,
+		alpha       = source.a,
+	}
+}
+
+// Converts perceptual OKLab back to scene-linear RGB.
+linear_rgb_from_oklab :: proc "contextless" (source: Oklab) -> Linear_Rgb {
+	long_root := source.lightness + f32(0.3963377774) * source.green_red + f32(0.2158037573) * source.blue_yellow
+	medium_root := source.lightness - f32(0.1055613458) * source.green_red - f32(0.0638541728) * source.blue_yellow
+	short_root := source.lightness - f32(0.0894841775) * source.green_red - f32(1.2914855480) * source.blue_yellow
+
+	long_cone := long_root * long_root * long_root
+	medium_cone := medium_root * medium_root * medium_root
+	short_cone := short_root * short_root * short_root
+
+	return Linear_Rgb{
+		r = f32(4.0767416621) * long_cone - f32(3.3077115913) * medium_cone + f32(0.2309699292) * short_cone,
+		g = f32(-1.2684380046) * long_cone + f32(2.6097574011) * medium_cone - f32(0.3413193965) * short_cone,
+		b = f32(-0.0041960863) * long_cone - f32(0.7034186147) * medium_cone + f32(1.7076147010) * short_cone,
+		a = source.alpha,
+	}
+}
+
+// Converts OKLab to cylindrical OKLCH with hue wrapped to [0.0, 1.0) turns.
+oklch_from_oklab :: proc "contextless" (source: Oklab) -> Oklch {
+	chroma := math.square_root_f32(source.green_red * source.green_red + source.blue_yellow * source.blue_yellow)
+	hue := math.Turns(0.0)
+	if chroma > 1e-6 {
+		hue = math.wrap_turns(math.arc_tangent_2(f64(source.blue_yellow), f64(source.green_red)))
+	}
+	return Oklch{
+		lightness = source.lightness,
+		chroma    = chroma,
+		hue       = hue,
+		alpha     = source.alpha,
+	}
+}
+
+// Converts cylindrical OKLCH back to Cartesian OKLab.
+oklab_from_oklch :: proc "contextless" (source: Oklch) -> Oklab {
+	sine_hue, cosine_hue := math.sine_cosine(source.hue)
+	return Oklab{
+		lightness   = source.lightness,
+		green_red   = source.chroma * f32(cosine_hue),
+		blue_yellow = source.chroma * f32(sine_hue),
+		alpha       = source.alpha,
+	}
+}
+
+// Converts 8-bit sRGB directly to OKLab.
+oklab_from_srgb8 :: proc "contextless" (source: Srgb8) -> Oklab {
+	return oklab_from_linear_rgb(linear_rgb_from_srgb8(source))
+}
+
+// Converts OKLab directly to 8-bit sRGB.
+srgb8_from_oklab :: proc "contextless" (source: Oklab) -> Srgb8 {
+	return srgb8_from_linear_rgb(linear_rgb_from_oklab(source))
+}
+
+// Converts 8-bit sRGB directly to OKLCH.
+oklch_from_srgb8 :: proc "contextless" (source: Srgb8) -> Oklch {
+	return oklch_from_oklab(oklab_from_srgb8(source))
+}
+
+// Converts OKLCH directly to 8-bit sRGB.
+srgb8_from_oklch :: proc "contextless" (source: Oklch) -> Srgb8 {
+	return srgb8_from_oklab(oklab_from_oklch(source))
+}
+
+// Converts any color space (`Linear_Rgb`, `Oklab`, or `Oklch`) to 8-bit sRGB.
+to_srgb8 :: proc{srgb8_from_linear_rgb, srgb8_from_oklab, srgb8_from_oklch}
+
+// Converts `Srgb8` or `Oklab` to scene-linear RGB.
+to_linear_rgb :: proc{linear_rgb_from_srgb8, linear_rgb_from_oklab}
+
+// Converts `Linear_Rgb`, `Oklch`, or `Srgb8` to perceptual OKLab.
+to_oklab :: proc{oklab_from_linear_rgb, oklab_from_oklch, oklab_from_srgb8}
+
+// Converts `Oklab` or `Srgb8` to cylindrical OKLCH.
+to_oklch :: proc{oklch_from_oklab, oklch_from_srgb8}
+
+// Composites foreground over background in physically linear light (Porter-Duff source-over).
+over :: proc "contextless" (foreground: Linear_Rgb, background: Linear_Rgb) -> Linear_Rgb {
+	foreground_alpha := math.clamp(foreground.a, f32(0.0), f32(1.0))
+	background_alpha := math.clamp(background.a, f32(0.0), f32(1.0))
+	background_weight := background_alpha * (1.0 - foreground_alpha)
+	output_alpha := foreground_alpha + background_weight
+	if output_alpha <= 0.0 do return Linear_Rgb{}
+	inverse_alpha := 1.0 / output_alpha
+	return Linear_Rgb{
+		r = (foreground.r * foreground_alpha + background.r * background_weight) * inverse_alpha,
+		g = (foreground.g * foreground_alpha + background.g * background_weight) * inverse_alpha,
+		b = (foreground.b * foreground_alpha + background.b * background_weight) * inverse_alpha,
+		a = output_alpha,
+	}
+}
+
+// Linearly interpolates two colors in perceptual OKLab space.
+lerp_oklab :: proc "contextless" (start: Oklab, end: Oklab, factor: f32) -> Oklab {
+	return Oklab{
+		lightness   = start.lightness + (end.lightness - start.lightness) * factor,
+		green_red   = start.green_red + (end.green_red - start.green_red) * factor,
+		blue_yellow = start.blue_yellow + (end.blue_yellow - start.blue_yellow) * factor,
+		alpha       = start.alpha + (end.alpha - start.alpha) * factor,
+	}
+}
+
+// Interpolates two colors in OKLCH space using `math.shortest_turn_delta` for hue.
+// Preserves the chromatic hue when interpolating to or from an achromatic color.
+lerp_oklch :: proc "contextless" (start: Oklch, end: Oklch, factor: f32) -> Oklch {
+	hue := math.Turns(0.0)
+	if start.chroma <= 1e-6 && end.chroma <= 1e-6 {
+		hue = math.Turns(0.0)
+	} else if start.chroma <= 1e-6 {
+		hue = math.wrap_turns(end.hue)
+	} else if end.chroma <= 1e-6 {
+		hue = math.wrap_turns(start.hue)
+	} else {
+		delta := math.shortest_turn_delta(start.hue, end.hue)
+		hue = math.wrap_turns(math.Turns(f64(start.hue) + f64(delta) * f64(factor)))
+	}
+	return Oklch{
+		lightness = start.lightness + (end.lightness - start.lightness) * factor,
+		chroma    = start.chroma + (end.chroma - start.chroma) * factor,
+		hue       = hue,
+		alpha     = start.alpha + (end.alpha - start.alpha) * factor,
+	}
+}
+
+// Perceptually interpolates two `Oklab` or `Oklch` colors.
+lerp :: proc{lerp_oklab, lerp_oklch}
+
+// Returns the WCAG 2.1 relative luminance of a scene-linear RGB color in [0.0, 1.0].
+relative_luminance :: proc "contextless" (source: Linear_Rgb) -> f32 {
+	red := math.clamp(source.r, f32(0.0), f32(1.0))
+	green := math.clamp(source.g, f32(0.0), f32(1.0))
+	blue := math.clamp(source.b, f32(0.0), f32(1.0))
+	return f32(0.2126) * red + f32(0.7152) * green + f32(0.0722) * blue
+}
+
+// Returns the WCAG 2.1 contrast ratio between first and second in [1.0, 21.0].
+contrast_ratio :: proc "contextless" (first: Linear_Rgb, second: Linear_Rgb) -> f32 {
+	luminance_first := relative_luminance(first)
+	luminance_second := relative_luminance(second)
+	lighter := math.maximum(luminance_first, luminance_second)
+	darker := math.minimum(luminance_first, luminance_second)
+	return (lighter + 0.05) / (darker + 0.05)
+}

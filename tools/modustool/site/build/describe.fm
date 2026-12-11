@@ -6,7 +6,7 @@
 #import "std:collections"
 #import "std:strings"
 module :: #import "modus:contract/module"
-#import "modus:contract/module_file_writer"
+modus_writer :: #import "std:binary/modus"
 op :: #import "modus:contract/operation"
 #import "modus:contract/ring"
 #import "modus:contract/scale_factor"
@@ -54,11 +54,11 @@ Export_Description :: struct {
 	line:            int,
 }
 
-Record_Description      :: module_file_writer.Record_Description
-Field_Description       :: module_file_writer.Field_Description
-Enum_Description        :: module_file_writer.Enum_Description
-Member_Description      :: module_file_writer.Member_Description
-Member_Text_Description :: module_file_writer.Member_Text_Description
+Record_Description      :: modus_writer.Record_Description
+Field_Description       :: modus_writer.Field_Description
+Enum_Description        :: modus_writer.Enum_Description
+Member_Description      :: modus_writer.Member_Description
+Member_Text_Description :: modus_writer.Member_Text_Description
 
 Fact_Description :: struct {
 	key:          u64,
@@ -722,11 +722,11 @@ field_kind_of_str :: proc(state: ^Describe_State, type_str: string, prefix: stri
 		integer_detail := row.size == 8 ? u32(0) : row.size
 		switch row.kind {
 		case .Hexadecimal, .Hexadecimal_Sixteen_Digits, .Hundredths, .Nanoseconds_As_Microseconds, .Tenths, .Hexadecimal_No_Leading_Zero, .Time_Of_Day:
-			return Field_Description{type = .Integer, detail = integer_detail, unsigned = row.unsigned, kind = row.kind}, row.size, row.size, true
+			return Field_Description{type = .Integer, detail = integer_detail, unsigned = row.unsigned, kind = modus_writer.Field_Kind(row.kind)}, row.size, row.size, true
 		case .Module_Name:
 			return Field_Description{type = .Text, detail = row.size, kind = .Module_Name}, row.size, 1, true
 		case .Hash, .Hash_Head, .Fact_Values, .Log_Body:
-			return Field_Description{type = .Bytes, detail = row.size, kind = row.kind}, row.size, 1, true
+			return Field_Description{type = .Bytes, detail = row.size, kind = modus_writer.Field_Kind(row.kind)}, row.size, 1, true
 		case .Text_View:
 			return Field_Description{type = .Bytes, detail = row.size, kind = .Text_View}, row.size, 4, true
 		case .Plain, .Status:
@@ -754,7 +754,7 @@ field_kind_of_str :: proc(state: ^Describe_State, type_str: string, prefix: stri
 			detail        = enum_field_size == 8 ? u32(0) : enum_field_size,
 			unsigned      = true,
 			kind          = .Status,
-			contract_enum = which,
+			contract_enum = modus_writer.Contract_Enum(which),
 		}, enum_field_size, enum_field_size, true
 	}
 	return Field_Description{}, 0, 0, false
@@ -953,7 +953,7 @@ struct_record_named_fm :: proc(state: ^Describe_State, key, record_name: string,
 			field_size = kind_size
 			field_alignment = kind_alignment
 		} else if integer_unit, is_unit := integer_unit_of_str(state, field.type_text); is_unit {
-			item = Field_Description{type = .Integer, detail = 0, integer_unit = integer_unit}
+			item = Field_Description{type = .Integer, detail = 0, integer_unit = modus_writer.Integer_Unit{kind = modus_writer.Value_Kind(integer_unit.kind), unit = integer_unit.unit}}
 			field_size = 8
 			field_alignment = 8
 		} else if integer, unsigned := integer_size_str(state, found.prefix, field.type_text); integer != 0 {

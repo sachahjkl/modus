@@ -1,0 +1,501 @@
+#module os
+
+#import "base:target"
+#import "std:collections"
+#import "std:crypto"
+#import "std:memory"
+#import "std:sort"
+#import "std:strings"
+
+@(private)
+is_path_separator :: proc "contextless" (ch: u8) -> bool {
+	#if target.OS == .Windows {
+		return ch == '/' || ch == '\\'
+	} else {
+		return ch == '/'
+	}
+}
+
+@(private)
+os_path_is_absolute :: proc "contextless" (input: string) -> bool {
+	bytes := transmute([]u8)input
+	if len(bytes) == 0 do return false
+	if os_is_any_separator(bytes[0]) do return true
+	if len(bytes) >= 3 && bytes[1] == ':' && os_is_any_separator(bytes[2]) {
+		letter := bytes[0]
+		if (letter >= 'A' && letter <= 'Z') || (letter >= 'a' && letter <= 'z') {
+			return true
+		}
+	}
+	return false
+}
+
+@(private = "file")
+Segment :: struct {
+	start: int,
+	end:   int,
+}
+
+@(private)
+os_path_normalize_alloc :: proc(input: string, allocator: Allocator, location: Source_Place) -> (cleaned: string, err: Error) {
+	bytes := transmute([]u8)input
+	if len(bytes) == 0 {
+		dot, clone_err := strings.clone(".", allocator, location)
+		return dot, allocator_error_to_os_error(clone_err)
+	}
+	has_drive := false
+	drive_letter: u8 = 0
+	cursor := 0
+	if len(bytes) >= 2 && bytes[1] == ':' {
+		letter := bytes[0]
+		if (letter >= 'A' && letter <= 'Z') || (letter >= 'a' && letter <= 'z') {
+			has_drive = true
+			drive_letter = letter
+			cursor = 2
+		}
+	}
+	rooted := cursor < len(bytes) && os_is_any_separator(bytes[cursor])
+	for cursor < len(bytes) && os_is_any_separator(bytes[cursor]) {
+		cursor += 1
+	}
+
+	segments := collections.array_make(Segment, 16, heap_allocator())
+	defer collections.destroy(&segments)
+
+	for cursor < len(bytes) {
+		start := cursor
+		for cursor < len(bytes) && !os_is_any_separator(bytes[cursor]) {
+			cursor += 1
+		}
+		end := cursor
+		for cursor < len(bytes) && os_is_any_separator(bytes[cursor]) {
+			cursor += 1
+		}
+		segment := input[start:end]
+		if len(segment) == 0 || segment == "." do continue
+		if segment == ".." {
+			if segments.count > 0 {
+				seg_slice := collections.to_slice(&segments)
+				prev := seg_slice[segments.count - 1]
+				if input[prev.start:prev.end] != ".." {
+					_, _ = collections.pop(&segments)
+					continue
+				}
+			}
+			if rooted do continue
+		}
+		if app_err := collections.append(&segments, Segment{start = start, end = end}); app_err != .None {
+			return "", allocator_error_to_os_error(app_err)
+		}
+	}
+
+	builder := strings.builder_make(len(input) + 4, heap_allocator())
+	defer strings.destroy(&builder)
+	if has_drive {
+		if werr := strings.builder_write_byte(&builder, drive_letter); werr != .None do return "", .Out_Of_Memory
+		if werr := strings.builder_write_byte(&builder, ':'); werr != .None do return "", .Out_Of_Memory
+	}
+	if rooted {
+		if werr := strings.builder_write_byte(&builder, '/'); werr != .None do return "", .Out_Of_Memory
+	}
+	seg_slice := collections.to_slice(&segments)
+	for index in 0 ..< len(seg_slice) {
+		if index > 0 {
+			if werr := strings.builder_write_byte(&builder, '/'); werr != .None do return "", .Out_Of_Memory
+		}
+		seg := seg_slice[index]
+		if _, werr := strings.builder_write_string(&builder, input[seg.start:seg.end]); werr != .None do return "", .Out_Of_Memory
+	}
+	out := strings.to_string(&builder)
+	if len(out) == 0 do out = "."
+	cloned, clone_err := strings.clone(out, allocator, location)
+	if clone_err != .None do return "", allocator_error_to_os_error(clone_err)
+	return cloned, .None
+}
+
+// Creates a single directory at path with permissions perm.
+make_directory :: proc(path: string, perm: Permissions = Permissions_Default_Directory) -> Error {
+	if len(path) == 0 do return .Invalid_Argument
+	return platform_make_directory(path, perm)
+}
+
+// Recursively creates path and any missing parent directories with permissions perm.
+// Returns `.None` if created or already a directory, `.Invalid_Dir` if blocked by a non-directory, or an `Error`.
+// Another process may create the same folders at the same time: each folder is created first and looked at after, so a
+// folder that appears between two calls is a success, not `.Invalid_Dir`.
+make_directory_all :: proc(path: string, perm: Permissions = Permissions_Default_Directory) -> Error {
+	if len(path) == 0 do return .Invalid_Argument
+	#if target.OS == .Linux || target.OS == .Windows {
+		if is_dir(path) do return .None
+		bytes := transmute([]u8)path
+		end := len(bytes)
+		min_end := 1
+		#if target.OS == .Windows {
+			if len(bytes) >= 2 && bytes[1] == ':' {
+				min_end = 3 if (len(bytes) >= 3 && is_path_separator(bytes[2])) else 2
+			}
+		}
+		for end > min_end && is_path_separator(bytes[end - 1]) {
+			end -= 1
+		}
+		trimmed := transmute(string)(bytes[:end])
+		if is_dir(trimmed) do return .None
+
+		start := 0
+		#if target.OS == .Windows {
+			if end >= 2 && bytes[1] == ':' {
+				start = 2
+			}
+		}
+		for start < end && is_path_separator(bytes[start]) {
+			start += 1
+		}
+
+		index := start
+		for index <= end {
+			if (index == end || is_path_separator(bytes[index])) && index > start {
+				prefix := transmute(string)(bytes[:index])
+				if !is_dir(prefix) {
+					// No look before the creation: a folder that another process creates between a look and the
+					// creation would read as a file (`.Invalid_Dir`), as it did for two steps of the suite.
+					mk_err := platform_make_directory(prefix, perm)
+					if mk_err != .None && !is_dir(prefix) {
+						if mk_err == .Already_Exists || exists(prefix) do return .Invalid_Dir
+						return mk_err
+					}
+				}
+				for index < end && is_path_separator(bytes[index]) {
+					index += 1
+				}
+				start = index
+				continue
+			}
+			index += 1
+		}
+		if is_dir(trimmed) do return .None
+		if exists(trimmed) do return .Invalid_Dir
+		return .IO_Error
+	} else {
+		_ = perm
+		return .Unsupported
+	}
+}
+
+// Creates a new uniquely named temporary directory inside dir (or `temp_directory` when dir is empty),
+// replacing the last `*` in pattern (or appending if none) with random hex digits.
+make_directory_temp :: proc(dir: string, pattern: string, allocator: Allocator = context.allocator, location := #caller_location) -> (created_path: string, err: Error) {
+	if allocator.procedure == nil do return "", .Invalid_Argument
+	#if target.OS == .Linux || target.OS == .Windows {
+		base_dir := dir
+		owned_base := false
+		if len(base_dir) == 0 {
+			tmp_dir, tmp_err := temp_directory(allocator, location)
+			if tmp_err != .None do return "", tmp_err
+			base_dir = tmp_dir
+			owned_base = true
+		}
+		defer {
+			if owned_base do memory.free(base_dir, allocator, location)
+		}
+
+		prefix := pattern
+		suffix := ""
+		star := strings.last_index_byte(pattern, '*')
+		if star >= 0 {
+			prefix = pattern[:star]
+			suffix = pattern[star + 1:]
+		}
+
+		needs_sep := len(base_dir) > 0 && !is_path_separator(base_dir[len(base_dir) - 1])
+		hex_table := "0123456789abcdef"
+		private_perm :: Permissions{.Read_User, .Write_User, .Execute_User}
+
+		for attempt in 0 ..< 256 {
+			entropy: [8]u8
+			crypto.rand_bytes(entropy[:])
+			current_pid := u64(pid())
+			entropy[0] ~= u8(current_pid & 0xFF)
+			entropy[1] ~= u8((current_pid >> 8) & 0xFF)
+			entropy[2] ~= u8(attempt)
+
+			hex_buf: [16]u8
+			for index in 0 ..< 8 {
+				hex_buf[index * 2] = hex_table[entropy[index] >> 4]
+				hex_buf[index * 2 + 1] = hex_table[entropy[index] & 0x0F]
+			}
+			random_part := transmute(string)(hex_buf[:])
+
+			total_len := len(base_dir) + (1 if needs_sep else 0) + len(prefix) + len(random_part) + len(suffix)
+			buf, alloc_err := memory.allocate_bytes_non_zeroed(total_len, 1, allocator, location)
+			if alloc_err != .None do return "", allocator_error_to_os_error(alloc_err)
+			cursor := 0
+			_ = memory.bytes_copy(buf[cursor : cursor + len(base_dir)], transmute([]u8)base_dir)
+			cursor += len(base_dir)
+			if needs_sep {
+				buf[cursor] = Path_Separator
+				cursor += 1
+			}
+			if len(prefix) > 0 {
+				_ = memory.bytes_copy(buf[cursor : cursor + len(prefix)], transmute([]u8)prefix)
+				cursor += len(prefix)
+			}
+			_ = memory.bytes_copy(buf[cursor : cursor + len(random_part)], transmute([]u8)random_part)
+			cursor += len(random_part)
+			if len(suffix) > 0 {
+				_ = memory.bytes_copy(buf[cursor : cursor + len(suffix)], transmute([]u8)suffix)
+				cursor += len(suffix)
+			}
+			candidate := transmute(string)(buf[:cursor])
+
+			mk_err := make_directory(candidate, private_perm)
+			if mk_err == .None do return candidate, .None
+			memory.free(candidate, allocator, location)
+			if mk_err != .Already_Exists do return "", mk_err
+		}
+		return "", .Already_Exists
+	} else {
+		_ = dir
+		_ = pattern
+		return "", .Unsupported
+	}
+}
+
+@(private)
+file_info_name_less :: proc(left: File_Info, right: File_Info) -> bool {
+	return memory.bytes_compare(transmute([]u8)left.name, transmute([]u8)right.name) < 0
+}
+
+// Reads directory entries at path (excluding `.` and `..`) sorted by UTF-8 name,
+// allocating each entry's name, fullpath, and the returned `File_Info` slice with allocator.
+read_directory :: proc(path: string, allocator: Allocator = context.allocator, location := #caller_location) -> (entries: []File_Info, err: Error) {
+	if len(path) == 0 || allocator.procedure == nil do return nil, .Invalid_Argument
+	result, read_err := platform_read_directory(path, allocator, location)
+	if read_err != .None do return nil, read_err
+	if len(result) > 1 {
+		sort.sort_slice(result, file_info_name_less)
+	}
+	return result, .None
+}
+
+// Returns the current working directory of the process allocated with allocator.
+working_directory :: proc(allocator: Allocator = context.allocator, location := #caller_location) -> (directory: string, err: Error) {
+	if allocator.procedure == nil do return "", .Invalid_Argument
+	return platform_working_directory(allocator, location)
+}
+
+// Changes the current working directory of the calling process to path.
+change_directory :: proc(path: string) -> Error {
+	if len(path) == 0 do return .Invalid_Argument
+	return platform_change_directory(path)
+}
+
+// Resolves path to a cleaned absolute path allocated with allocator.
+// If path is already absolute, it is normalized; otherwise it is joined with `working_directory` and normalized.
+absolute_path :: proc(path: string, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: Error) {
+	if len(path) == 0 || allocator.procedure == nil do return "", .Invalid_Argument
+	if os_path_is_absolute(path) {
+		return os_path_normalize_alloc(path, allocator, location)
+	}
+	cwd, cwd_err := working_directory(heap_allocator(), location)
+	if cwd_err != .None do return "", cwd_err
+	defer memory.free(cwd, heap_allocator(), location)
+
+	joined_builder := strings.builder_make(len(cwd) + 1 + len(path), heap_allocator(), location)
+	defer strings.destroy(&joined_builder, location)
+	if _, werr := strings.builder_write_string(&joined_builder, cwd, location); werr != .None do return "", .Out_Of_Memory
+	if len(cwd) > 0 && !os_is_any_separator(cwd[len(cwd) - 1]) {
+		if werr := strings.builder_write_byte(&joined_builder, '/', location); werr != .None do return "", .Out_Of_Memory
+	}
+	if _, werr := strings.builder_write_string(&joined_builder, path, location); werr != .None do return "", .Out_Of_Memory
+	return os_path_normalize_alloc(strings.to_string(&joined_builder), allocator, location)
+}
+
+// Returns the system temporary directory path allocated with allocator.
+// On Linux, checks TMPDIR and falls back to "/tmp"; on Windows, checks TEMP then TMP.
+temp_directory :: proc(allocator: Allocator = context.allocator, location := #caller_location) -> (directory: string, err: Error) {
+	if allocator.procedure == nil do return "", .Invalid_Argument
+	#if target.OS == .Windows {
+		if value, found := lookup_env("TEMP", allocator, location); found && len(value) > 0 {
+			return value, .None
+		}
+		if value, found := lookup_env("TMP", allocator, location); found && len(value) > 0 {
+			return value, .None
+		}
+		cloned, clone_err := strings.clone("C:\\Windows\\Temp", allocator, location)
+		if clone_err != .None do return "", allocator_error_to_os_error(clone_err)
+		return cloned, .None
+	} else #if target.OS == .Linux {
+		if value, found := lookup_env("TMPDIR", allocator, location); found && len(value) > 0 {
+			return value, .None
+		}
+		cloned, clone_err := strings.clone("/tmp", allocator, location)
+		if clone_err != .None do return "", allocator_error_to_os_error(clone_err)
+		return cloned, .None
+	} else {
+		return "", .Unsupported
+	}
+}
+
+// Returns the current user's home directory path allocated with allocator.
+// Checks HOME on Linux and USERPROFILE on Windows.
+user_home_dir :: proc(allocator: Allocator = context.allocator, location := #caller_location) -> (directory: string, err: Error) {
+	if allocator.procedure == nil do return "", .Invalid_Argument
+	#if target.OS == .Windows {
+		if value, found := lookup_env("USERPROFILE", allocator, location); found && len(value) > 0 {
+			return value, .None
+		}
+		return "", .Not_Found
+	} else #if target.OS == .Linux {
+		if value, found := lookup_env("HOME", allocator, location); found && len(value) > 0 {
+			return value, .None
+		}
+		return "", .Not_Found
+	} else {
+		return "", .Unsupported
+	}
+}
+
+@(private)
+join_child_path_alloc :: proc(parent_dir: string, child_name: string, allocator: Allocator, location: Source_Place) -> (joined: string, err: Error) {
+	need_sep := len(parent_dir) > 0 && !is_path_separator(parent_dir[len(parent_dir) - 1])
+	total := len(parent_dir) + (1 if need_sep else 0) + len(child_name)
+	buf, alloc_err := memory.allocate_bytes_non_zeroed(total, 1, allocator, location)
+	if alloc_err != .None do return "", allocator_error_to_os_error(alloc_err)
+	cursor := 0
+	if len(parent_dir) > 0 {
+		_ = memory.bytes_copy(buf[cursor : cursor + len(parent_dir)], transmute([]u8)parent_dir)
+		cursor += len(parent_dir)
+	}
+	if need_sep {
+		buf[cursor] = Path_Separator
+		cursor += 1
+	}
+	if len(child_name) > 0 {
+		_ = memory.bytes_copy(buf[cursor : cursor + len(child_name)], transmute([]u8)child_name)
+		cursor += len(child_name)
+	}
+	return transmute(string)(buf[:cursor]), .None
+}
+
+@(private)
+copy_directory_recursive :: proc(src_dir: string, dst_dir: string, allocator: Allocator, depth: int, location: Source_Place) -> Error {
+	if depth > 64 do return .IO_Error
+	entries, list_err := read_directory(src_dir, allocator, location)
+	if list_err != .None do return list_err
+	defer file_info_slice_destroy(entries, allocator, location)
+
+	for entry in entries {
+		dst_child, join_err := join_child_path_alloc(dst_dir, entry.name, allocator, location)
+		if join_err != .None do return join_err
+		defer memory.free(dst_child, allocator, location)
+
+		if entry.type == .Directory {
+			mk_err := make_directory_all(dst_child, entry.mode if transmute(u32)entry.mode != 0 else Permissions_Default_Directory)
+			if mk_err != .None do return mk_err
+			sub_err := copy_directory_recursive(entry.fullpath, dst_child, allocator, depth + 1, location)
+			if sub_err != .None do return sub_err
+		} else if entry.type == .Symlink {
+			#if target.OS == .Linux {
+				link_target, link_err := read_link(entry.fullpath, allocator, location)
+				if link_err != .None do return link_err
+				defer memory.free(link_target, allocator, location)
+				_ = remove(dst_child)
+				sym_err := symlink(link_target, dst_child)
+				if sym_err != .None do return sym_err
+			} else {
+				if !entry.is_dir {
+					cp_err := copy_file(entry.fullpath, dst_child)
+					if cp_err != .None do return cp_err
+				}
+			}
+		} else if entry.type == .Regular {
+			cp_err := copy_file(entry.fullpath, dst_child)
+			if cp_err != .None do return cp_err
+		}
+	}
+	return .None
+}
+
+// Recursively creates destination and copies every file and subdirectory from source into it.
+copy_directory_all :: proc(source: string, destination: string, location := #caller_location) -> Error {
+	if len(source) == 0 || len(destination) == 0 do return .Invalid_Argument
+	#if target.OS == .Linux || target.OS == .Windows {
+		if !is_dir(source) {
+			if !exists(source) do return .Not_Found
+			return .Invalid_Dir
+		}
+		mk_err := make_directory_all(destination)
+		if mk_err != .None do return mk_err
+		return copy_directory_recursive(source, destination, heap_allocator(), 0, location)
+	} else {
+		return .Unsupported
+	}
+}
+
+@(private)
+Walker_Frame :: struct {
+	entries: []File_Info,
+	index:   int,
+}
+
+// Depth-first recursive directory traversal state initialized by `walker_make`,
+// advanced with `walker_walk`, and released with `walker_destroy`.
+Walker :: struct {
+	allocator: Allocator,
+	stack:     collections.Array(Walker_Frame),
+}
+
+// Creates a depth-first directory `Walker` rooted at root_path.
+// Entries inside each directory are yielded in deterministic UTF-8 name order.
+walker_make :: proc(root_path: string, allocator: Allocator = context.allocator, location := #caller_location) -> Walker {
+	walker := Walker{
+		allocator = allocator,
+		stack     = collections.array_make(Walker_Frame, 8, allocator, location),
+	}
+	if len(root_path) == 0 || allocator.procedure == nil do return walker
+	entries, err := read_directory(root_path, allocator, location)
+	if err == .None && len(entries) > 0 {
+		if collections.append(&walker.stack, Walker_Frame{entries = entries, index = 0}, location) != .None {
+			file_info_slice_destroy(entries, allocator, location)
+		}
+	}
+	return walker
+}
+
+// Yields the next `File_Info` entry in depth-first pre-order, descending into subdirectories
+// (without following symbolic links). Returned strings stay valid until the next `walker_walk`
+// or `walker_destroy` call.
+walker_walk :: proc(walker: ^Walker, location := #caller_location) -> (info: File_Info, ok: bool) {
+	if walker == nil do return {}, false
+	for walker.stack.count > 0 {
+		frames := collections.to_slice(&walker.stack)
+		top := walker.stack.count - 1
+		if frames[top].index >= len(frames[top].entries) {
+			finished, popped := collections.pop(&walker.stack)
+			if popped do file_info_slice_destroy(finished.entries, walker.allocator, location)
+			continue
+		}
+		entry := frames[top].entries[frames[top].index]
+		frames[top].index += 1
+		if entry.type == .Directory && walker.stack.count < 128 {
+			child_entries, child_err := read_directory(entry.fullpath, walker.allocator, location)
+			if child_err == .None && len(child_entries) > 0 {
+				if collections.append(&walker.stack, Walker_Frame{entries = child_entries, index = 0}, location) != .None {
+					file_info_slice_destroy(child_entries, walker.allocator, location)
+				}
+			}
+		}
+		return entry, true
+	}
+	return {}, false
+}
+
+// Releases all directory entry buffers owned by walker and resets it to empty.
+walker_destroy :: proc(walker: ^Walker, location := #caller_location) {
+	if walker == nil do return
+	for walker.stack.count > 0 {
+		frame, popped := collections.pop(&walker.stack)
+		if popped do file_info_slice_destroy(frame.entries, walker.allocator, location)
+	}
+	collections.destroy(&walker.stack, location)
+}

@@ -1,0 +1,452 @@
+#module websocket
+
+// Freestanding RFC 6455 WebSocket handshake key derivation and binary frame
+// codec (`websocket_accept_key`, `websocket_encode_frame`,
+// `websocket_decode_frame`, `websocket_apply_mask`, `websocket_encoded_len`).
+// Uses streaming SHA-1 (FIPS 180-4) and `base.base64_encode_into` with zero OS
+// imports and zero hidden allocations. Works identically in `#run`, Linux,
+// Windows, UEFI, and Modus.
+//
+// ```formula
+// #module example
+//
+// #import "std:net/websocket"
+//
+// main :: proc() -> int {
+// 	accept_buf: [websocket.WEBSOCKET_ACCEPT_KEY_LEN]u8
+// 	accept, a_err := websocket.websocket_accept_key(accept_buf[:], "dGhlIHNhbXBsZSBub25jZQ==")
+// 	assert(a_err == .None && accept == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+//
+// 	wire_buf: [64]u8
+// 	payload_buf: [64]u8
+// 	outgoing := websocket.Frame{
+// 		fin      = true,
+// 		opcode   = .Text,
+// 		masked   = true,
+// 		mask_key = [4]u8{0x37, 0xFA, 0x21, 0x3D},
+// 		payload  = transmute([]u8)string("Hello"),
+// 	}
+// 	wire, enc_err := websocket.websocket_encode_frame(wire_buf[:], outgoing)
+// 	assert(enc_err == .None)
+//
+// 	decoded, consumed, dec_err := websocket.websocket_decode_frame(wire, payload_buf[:])
+// 	assert(dec_err == .None && consumed == len(wire))
+// 	assert(decoded.fin && decoded.opcode == .Text && decoded.masked)
+// 	assert(transmute(string)decoded.payload == "Hello")
+// 	return 0
+// }
+// ```
+
+#import "std:encoding/base"
+#import "std:memory"
+#import "std:collections"
+
+// RFC 6455 §1.3 globally unique identifier concatenated with Sec-WebSocket-Key.
+WEBSOCKET_GUID :: "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+// Exact ASCII byte length of a Base64-encoded 20-byte SHA-1 Sec-WebSocket-Accept key.
+WEBSOCKET_ACCEPT_KEY_LEN :: 28
+
+// Maximum payload byte length allowed for RFC 6455 control frames (Close, Ping, Pong).
+WEBSOCKET_MAX_CONTROL_PAYLOAD :: 125
+
+// RFC 6455 §5.2 WebSocket frame opcodes.
+Opcode :: enum u8 {
+	Continuation = 0x0,
+	Text         = 0x1,
+	Binary       = 0x2,
+	Close        = 0x8,
+	Ping         = 0x9,
+	Pong         = 0xA,
+}
+
+// Complete IANA WebSocket close status codes (RFC 6455 §7.4.1 and IANA registry).
+// Codes 1005, 1006, and 1015 are reserved for local API reporting and must never
+// appear on the wire (`close_code_is_valid_wire`).
+Close_Code :: enum u16 {
+	Normal_Closure      = 1000,
+	Going_Away          = 1001,
+	Protocol_Error      = 1002,
+	Unsupported_Data    = 1003,
+	No_Status_Received  = 1005,
+	Abnormal_Closure    = 1006,
+	Invalid_Payload     = 1007,
+	Policy_Violation    = 1008,
+	Message_Too_Big     = 1009,
+	Mandatory_Extension = 1010,
+	Internal_Error      = 1011,
+	Service_Restart     = 1012,
+	Try_Again_Later     = 1013,
+	Bad_Gateway         = 1014,
+	Tls_Handshake       = 1015,
+}
+
+// Returns true when `code` is permitted on the wire in a Close frame per RFC 6455 §7.4.
+close_code_is_valid_wire :: proc "contextless" (code: u16) -> bool {
+	if code >= 3000 && code <= 4999 do return true
+	switch code {
+	case 1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 1012, 1013, 1014:
+		return true
+	}
+	return false
+}
+
+// Decoded or outgoing RFC 6455 WebSocket frame.
+Frame :: struct {
+	fin:      bool,  // true when this frame is the final fragment of a message
+	opcode:   Opcode, // frame payload interpretation
+	masked:   bool,  // true when payload is masked with `mask_key` on the wire
+	mask_key: [4]u8, // 32-bit masking key (used when `masked` is true)
+	payload:  []u8,  // unmasked application payload bytes
+}
+
+// Closed error enumeration returned by fallible procedures in `std:net/websocket`.
+Websocket_Error :: enum u8 {
+	None                    = 0,
+	Incomplete              = 1,
+	Buffer_Too_Small        = 2,
+	Invalid_Key             = 3,
+	Invalid_Opcode          = 4,
+	Reserved_Bits_Set       = 5,
+	Control_Frame_Too_Large = 6,
+	Fragmented_Control      = 7,
+	Payload_Too_Large       = 8,
+	Invalid_Argument        = 9,
+}
+
+// ============================================================================
+// Streaming SHA-1 (FIPS 180-4) for RFC 6455 Sec-WebSocket-Accept
+// ============================================================================
+
+@(private)
+Sha1_State :: struct {
+	h:           [5]u32,
+	block: collections.Small_String(64),
+	total_bytes: u64,
+}
+
+@(private)
+rotl32 :: proc "contextless" (value: u32, bits: uint) -> u32 {
+	return (value << bits) | (value >> (32 - bits))
+}
+
+@(private)
+sha1_init :: proc "contextless" () -> Sha1_State {
+	return Sha1_State{
+		h = [5]u32{0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0},
+	}
+}
+
+@(private)
+sha1_compress :: proc "contextless" (state: ^Sha1_State, block: []u8) {
+	w: [80]u32
+	for index in 0 ..< 16 {
+		base := index * 4
+		w[index] = (u32(block[base]) << 24) |
+			(u32(block[base + 1]) << 16) |
+			(u32(block[base + 2]) << 8) |
+			u32(block[base + 3])
+	}
+	for index in 16 ..< 80 {
+		w[index] = rotl32(w[index - 3] ~ w[index - 8] ~ w[index - 14] ~ w[index - 16], 1)
+	}
+
+	a := state.h[0]
+	b := state.h[1]
+	c := state.h[2]
+	d := state.h[3]
+	e := state.h[4]
+
+	for index in 0 ..< 80 {
+		f: u32
+		k: u32
+		if index < 20 {
+			f = (b & c) | ((~b) & d)
+			k = 0x5A827999
+		} else if index < 40 {
+			f = b ~ c ~ d
+			k = 0x6ED9EBA1
+		} else if index < 60 {
+			f = (b & c) | (b & d) | (c & d)
+			k = 0x8F1BBCDC
+		} else {
+			f = b ~ c ~ d
+			k = 0xCA62C1D6
+		}
+		temp := rotl32(a, 5) + f + e + k + w[index]
+		e = d
+		d = c
+		c = rotl32(b, 30)
+		b = a
+		a = temp
+	}
+
+	state.h[0] += a
+	state.h[1] += b
+	state.h[2] += c
+	state.h[3] += d
+	state.h[4] += e
+}
+
+@(private)
+sha1_update :: proc "contextless" (state: ^Sha1_State, data: []u8) {
+	if len(data) == 0 do return
+	state.total_bytes += u64(len(data))
+	cursor := 0
+
+	if state.block.length > 0 {
+		space := 64 - state.block.length
+		take := len(data)
+		if take > space do take = space
+		_ = memory.bytes_copy(state.block.data[state.block.length : state.block.length + take], data[:take])
+		state.block.length += take
+		cursor += take
+		if state.block.length == 64 {
+			sha1_compress(state, state.block.data[:])
+			state.block.length = 0
+		}
+	}
+
+	for cursor + 64 <= len(data) {
+		sha1_compress(state, data[cursor : cursor + 64])
+		cursor += 64
+	}
+
+	if cursor < len(data) {
+		rem := len(data) - cursor
+		_ = memory.bytes_copy(state.block.data[:rem], data[cursor:])
+		state.block.length = rem
+	}
+}
+
+@(private)
+sha1_final :: proc "contextless" (state: ^Sha1_State) -> [20]u8 {
+	total_bits := state.total_bytes * 8
+	state.block.data[state.block.length] = 0x80
+	state.block.length += 1
+
+	if state.block.length > 56 {
+		memory.bytes_zero(state.block.data[state.block.length:64])
+		sha1_compress(state, state.block.data[:])
+		state.block.length = 0
+	}
+	memory.bytes_zero(state.block.data[state.block.length:56])
+	for index in 0 ..< 8 {
+		shift := uint((7 - index) * 8)
+		state.block.data[56 + index] = u8((total_bits >> shift) & 0xFF)
+	}
+	sha1_compress(state, state.block.data[:])
+
+	digest: [20]u8
+	for word_index in 0 ..< 5 {
+		word := state.h[word_index]
+		base := word_index * 4
+		digest[base + 0] = u8((word >> 24) & 0xFF)
+		digest[base + 1] = u8((word >> 16) & 0xFF)
+		digest[base + 2] = u8((word >> 8) & 0xFF)
+		digest[base + 3] = u8(word & 0xFF)
+	}
+	return digest
+}
+
+// Computes the 20-byte FIPS 180-4 SHA-1 digest of `data` (for RFC 6455 handshakes).
+sha1_hash :: proc "contextless" (data: []u8) -> [20]u8 {
+	state := sha1_init()
+	sha1_update(&state, data)
+	return sha1_final(&state)
+}
+
+// Computes the RFC 6455 Sec-WebSocket-Accept header value from `client_key`
+// into `destination` (which must hold at least `WEBSOCKET_ACCEPT_KEY_LEN` bytes).
+@(require_results)
+websocket_accept_key :: proc "contextless" (
+	destination: []u8,
+	client_key:  string,
+) -> (accept_key: string, err: Websocket_Error) {
+	if len(client_key) == 0 do return "", .Invalid_Key
+	if len(destination) < WEBSOCKET_ACCEPT_KEY_LEN do return "", .Buffer_Too_Small
+
+	state := sha1_init()
+	sha1_update(&state, transmute([]u8)client_key)
+	sha1_update(&state, transmute([]u8)string(WEBSOCKET_GUID))
+	digest := sha1_final(&state)
+
+	encoded, enc_err := base.base64_encode_into(destination[:WEBSOCKET_ACCEPT_KEY_LEN], digest[:])
+	if enc_err != .None do return "", .Buffer_Too_Small
+	return transmute(string)encoded, .None
+}
+
+// ============================================================================
+// RFC 6455 Framing and Masking
+// ============================================================================
+
+// Reports whether `opcode` is an RFC 6455 control frame opcode (Close, Ping, Pong).
+opcode_is_control :: proc "contextless" (opcode: Opcode) -> bool {
+	return (u8(opcode) & 0x08) != 0
+}
+
+@(private)
+parse_opcode :: proc "contextless" (raw: u8) -> (opcode: Opcode, ok: bool) {
+	switch raw {
+	case 0x0: return .Continuation, true
+	case 0x1: return .Text, true
+	case 0x2: return .Binary, true
+	case 0x8: return .Close, true
+	case 0x9: return .Ping, true
+	case 0xA: return .Pong, true
+	}
+	return .Continuation, false
+}
+
+// Applies the symmetric RFC 6455 XOR mask with `mask_key` to `data` in place.
+websocket_apply_mask :: proc "contextless" (data: []u8, mask_key: [4]u8) {
+	for index in 0 ..< len(data) {
+		data[index] ~= mask_key[index & 3]
+	}
+}
+
+// Returns the exact wire byte length required to encode a frame with
+// `payload_length` bytes and masking flag `masked`.
+websocket_encoded_len :: proc "contextless" (payload_length: int, masked: bool) -> int {
+	if payload_length < 0 do return 0
+	header_len := 2
+	if payload_length >= 126 && payload_length <= 65535 {
+		header_len += 2
+	} else if payload_length > 65535 {
+		header_len += 8
+	}
+	if masked do header_len += 4
+	return header_len + payload_length
+}
+
+// Encodes `frame` into caller-provided `destination`, applying `frame.mask_key`
+// to the written payload when `frame.masked` is true without mutating `frame.payload`.
+@(require_results)
+websocket_encode_frame :: proc "contextless" (
+	destination: []u8,
+	frame:       Frame,
+) -> (encoded: []u8, err: Websocket_Error) {
+	if _, valid_op := parse_opcode(u8(frame.opcode)); !valid_op do return nil, .Invalid_Opcode
+	if opcode_is_control(frame.opcode) {
+		if !frame.fin do return nil, .Fragmented_Control
+		if len(frame.payload) > WEBSOCKET_MAX_CONTROL_PAYLOAD do return nil, .Control_Frame_Too_Large
+	}
+
+	payload_len := len(frame.payload)
+	needed := websocket_encoded_len(payload_len, frame.masked)
+	if len(destination) < needed do return nil, .Buffer_Too_Small
+
+	first_byte := u8(frame.opcode) & 0x0F
+	if frame.fin do first_byte |= 0x80
+	destination[0] = first_byte
+
+	mask_bit := u8(0x80) if frame.masked else u8(0)
+	cursor := 2
+	if payload_len < 126 {
+		destination[1] = mask_bit | u8(payload_len)
+	} else if payload_len <= 65535 {
+		destination[1] = mask_bit | 126
+		destination[2] = u8((payload_len >> 8) & 0xFF)
+		destination[3] = u8(payload_len & 0xFF)
+		cursor = 4
+	} else {
+		destination[1] = mask_bit | 127
+		len64 := u64(payload_len)
+		for index in 0 ..< 8 {
+			shift := uint((7 - index) * 8)
+			destination[2 + index] = u8((len64 >> shift) & 0xFF)
+		}
+		cursor = 10
+	}
+
+	if frame.masked {
+		for index in 0 ..< 4 {
+			destination[cursor + index] = frame.mask_key[index]
+		}
+		cursor += 4
+	}
+
+	if payload_len > 0 {
+		out_payload := destination[cursor : cursor + payload_len]
+		_ = memory.bytes_copy(out_payload, frame.payload)
+		if frame.masked {
+			websocket_apply_mask(out_payload, frame.mask_key)
+		}
+		cursor += payload_len
+	}
+	return destination[:cursor], .None
+}
+
+// Decodes one RFC 6455 frame from `raw`, writing the unmasked payload into
+// `payload_destination` and returning the decoded `Frame` and wire bytes consumed.
+@(require_results)
+websocket_decode_frame :: proc "contextless" (
+	raw:                 []u8,
+	payload_destination: []u8,
+) -> (frame: Frame, consumed: int, err: Websocket_Error) {
+	if len(raw) < 2 do return {}, 0, .Incomplete
+
+	b0 := raw[0]
+	b1 := raw[1]
+	if (b0 & 0x70) != 0 do return {}, 0, .Reserved_Bits_Set
+
+	fin := (b0 & 0x80) != 0
+	opcode, op_ok := parse_opcode(b0 & 0x0F)
+	if !op_ok do return {}, 0, .Invalid_Opcode
+
+	masked := (b1 & 0x80) != 0
+	len_code := b1 & 0x7F
+	cursor := 2
+	payload_len := u64(len_code)
+
+	if len_code == 126 {
+		if len(raw) < cursor + 2 do return {}, 0, .Incomplete
+		payload_len = (u64(raw[cursor]) << 8) | u64(raw[cursor + 1])
+		cursor += 2
+	} else if len_code == 127 {
+		if len(raw) < cursor + 8 do return {}, 0, .Incomplete
+		// RFC 6455 §5.2 forbids the most significant bit of a 64-bit length from being set.
+		if (raw[cursor] & 0x80) != 0 do return {}, 0, .Payload_Too_Large
+		payload_len = 0
+		for index in 0 ..< 8 {
+			payload_len = (payload_len << 8) | u64(raw[cursor + index])
+		}
+		cursor += 8
+	}
+
+	if opcode_is_control(opcode) {
+		if !fin do return {}, 0, .Fragmented_Control
+		if payload_len > u64(WEBSOCKET_MAX_CONTROL_PAYLOAD) do return {}, 0, .Control_Frame_Too_Large
+	}
+
+	if payload_len > u64(0x3FFF_FFFF_FFFF_FFFF) do return {}, 0, .Payload_Too_Large
+
+	mask_key: [4]u8
+	if masked {
+		if len(raw) < cursor + 4 do return {}, 0, .Incomplete
+		for index in 0 ..< 4 {
+			mask_key[index] = raw[cursor + index]
+		}
+		cursor += 4
+	}
+
+	payload_size := int(payload_len)
+	if len(raw) - cursor < payload_size do return {}, 0, .Incomplete
+	if len(payload_destination) < payload_size do return {}, 0, .Buffer_Too_Small
+
+	out_payload := payload_destination[:payload_size]
+	if payload_size > 0 {
+		_ = memory.bytes_copy(out_payload, raw[cursor : cursor + payload_size])
+		if masked {
+			websocket_apply_mask(out_payload, mask_key)
+		}
+	}
+
+	return Frame{
+		fin      = fin,
+		opcode   = opcode,
+		masked   = masked,
+		mask_key = mask_key,
+		payload  = out_payload,
+	}, cursor + payload_size, .None
+}

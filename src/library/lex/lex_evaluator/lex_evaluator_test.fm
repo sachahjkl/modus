@@ -9,7 +9,7 @@
 #import "std:strings"
 #import "std:testing"
 module :: #import "modus:contract/module"
-#import "modus:contract/module_file_writer"
+module_file_writer :: #import "std:binary/modus"
 #import "lex:lex_parser"
 
 // The fake host of the tests. Each call is an effect: the host writes its

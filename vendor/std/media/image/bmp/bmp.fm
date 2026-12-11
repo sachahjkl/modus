@@ -1,0 +1,214 @@
+#module bmp
+
+// Pure-Formula uncompressed Windows BMP (24-bit and 32-bit bottom-up and
+// top-down) encoder and decoder (`encode`, `decode`) with zero OS imports and
+// strict bounds checking.
+//
+// ```formula
+// #module example
+//
+// #import "std:media/image"
+// #import "std:media/image/bmp"
+// #import "std:memory"
+//
+// main :: proc() -> int {
+// 	backing: [4096]u8
+// 	arena := memory.arena_make(backing[:])
+// 	alloc := memory.arena_allocator(&arena)
+// 	source, err_m := image.image_make(4, 4, alloc)
+// 	assert(err_m == .None)
+// 	assert(image.image_pixel_set(&source, 1, 1, 10, 20, 30, 40))
+// 	encoded, err_e := bmp.encode(source, 32, alloc)
+// 	assert(err_e == .None)
+// 	decoded, err_d := bmp.decode(encoded, alloc)
+// 	assert(err_d == .None && memory.bytes_equal(decoded.pixels, source.pixels))
+// 	return 0
+// }
+// ```
+
+#import "std:media/image"
+#import "std:memory"
+
+@(private)
+BMP_HEADER_SIZE :: 54
+
+@(private)
+read_u16_le :: proc "contextless" (data: []u8, offset: int) -> u16 {
+	return u16(data[offset]) | (u16(data[offset + 1]) << 8)
+}
+
+@(private)
+read_u32_le :: proc "contextless" (data: []u8, offset: int) -> u32 {
+	return u32(data[offset]) |
+		(u32(data[offset + 1]) << 8) |
+		(u32(data[offset + 2]) << 16) |
+		(u32(data[offset + 3]) << 24)
+}
+
+@(private)
+write_u16_le :: proc "contextless" (destination: []u8, offset: int, value: u16) {
+	destination[offset] = u8(value & 0xFF)
+	destination[offset + 1] = u8((value >> 8) & 0xFF)
+}
+
+@(private)
+write_u32_le :: proc "contextless" (destination: []u8, offset: int, value: u32) {
+	destination[offset] = u8(value & 0xFF)
+	destination[offset + 1] = u8((value >> 8) & 0xFF)
+	destination[offset + 2] = u8((value >> 16) & 0xFF)
+	destination[offset + 3] = u8((value >> 24) & 0xFF)
+}
+
+// Encodes an RGBA8 `image.Image` as an uncompressed Windows BMP (24-bit BGR or 32-bit BGRA).
+encode :: proc(
+	img:            image.Image,
+	bits_per_pixel: u16 = 32,
+	allocator:      Allocator = context.allocator,
+	location := #caller_location,
+) -> (encoded: []u8, error: image.Image_Error) {
+	if allocator.procedure == nil do return nil, .Invalid_Argument
+	if bits_per_pixel != 24 && bits_per_pixel != 32 do return nil, .Unsupported_Format
+	if _, valid_error := image.image_validate(img); valid_error != .None {
+		return nil, valid_error
+	}
+
+	row_stride := img.width * 4
+	if bits_per_pixel == 24 {
+		row_stride = ((img.width * 3 + 3) / 4) * 4
+	}
+	if img.height > (image.MAX_IMAGE_BYTES - BMP_HEADER_SIZE) / row_stride {
+		return nil, .Invalid_Dimensions
+	}
+	pixel_data_size := row_stride * img.height
+	total_size := BMP_HEADER_SIZE + pixel_data_size
+
+	output, alloc_err := memory.allocate_bytes(total_size, 1, allocator, location)
+	if alloc_err != .None {
+		if alloc_err == .Invalid_Argument do return nil, .Invalid_Argument
+		return nil, .Out_Of_Memory
+	}
+
+	// 14-byte BITMAPFILEHEADER.
+	output[0] = 'B'
+	output[1] = 'M'
+	write_u32_le(output, 2, u32(total_size))
+	write_u32_le(output, 6, 0)
+	write_u32_le(output, 10, u32(BMP_HEADER_SIZE))
+
+	// 40-byte BITMAPINFOHEADER (bottom-up positive height).
+	write_u32_le(output, 14, 40)
+	write_u32_le(output, 18, u32(img.width))
+	write_u32_le(output, 22, u32(img.height))
+	write_u16_le(output, 26, 1) // color planes
+	write_u16_le(output, 28, bits_per_pixel)
+	write_u32_le(output, 30, 0) // BI_RGB uncompressed
+	write_u32_le(output, 34, u32(pixel_data_size))
+	write_u32_le(output, 38, 2835) // 72 DPI horizontal
+	write_u32_le(output, 42, 2835) // 72 DPI vertical
+	write_u32_le(output, 46, 0)
+	write_u32_le(output, 50, 0)
+
+	for row in 0 ..< img.height {
+		source_row := img.height - 1 - row
+		dst_row_offset := BMP_HEADER_SIZE + row * row_stride
+		src_row_offset := source_row * img.width * 4
+		if bits_per_pixel == 32 {
+			for column in 0 ..< img.width {
+				src := src_row_offset + column * 4
+				dst := dst_row_offset + column * 4
+				output[dst] = img.pixels[src + 2]     // B
+				output[dst + 1] = img.pixels[src + 1] // G
+				output[dst + 2] = img.pixels[src]     // R
+				output[dst + 3] = img.pixels[src + 3] // A
+			}
+		} else {
+			for column in 0 ..< img.width {
+				src := src_row_offset + column * 4
+				dst := dst_row_offset + column * 3
+				output[dst] = img.pixels[src + 2]     // B
+				output[dst + 1] = img.pixels[src + 1] // G
+				output[dst + 2] = img.pixels[src]     // R
+			}
+		}
+	}
+	return output, .None
+}
+
+// Decodes an uncompressed 24-bit or 32-bit BMP (bottom-up or top-down)
+// into an RGBA8 `image.Image` allocated using `allocator`.
+decode :: proc(data: []u8, allocator: Allocator = context.allocator, location := #caller_location) -> (img: image.Image, error: image.Image_Error) {
+	if allocator.procedure == nil do return image.Image{}, .Invalid_Argument
+	if len(data) < BMP_HEADER_SIZE {
+		if len(data) >= 2 && (data[0] != 'B' || data[1] != 'M') {
+			return image.Image{}, .Invalid_Signature
+		}
+		return image.Image{}, .Truncated_Input
+	}
+	if data[0] != 'B' || data[1] != 'M' do return image.Image{}, .Invalid_Signature
+
+	pixel_offset := read_u32_le(data, 10)
+	dib_header_size := read_u32_le(data, 14)
+	if dib_header_size < 40 || u64(pixel_offset) < 14 + u64(dib_header_size) || u64(pixel_offset) > u64(len(data)) {
+		return image.Image{}, .Invalid_Header
+	}
+
+	raw_width := transmute(i32)read_u32_le(data, 18)
+	raw_height := transmute(i32)read_u32_le(data, 22)
+	if raw_width <= 0 || raw_height == 0 || raw_height == i32(-2147483647) - 1 {
+		return image.Image{}, .Invalid_Dimensions
+	}
+	top_down := raw_height < 0
+	width := int(raw_width)
+	height := int(raw_height)
+	if top_down do height = -height
+
+	if _, valid := image.image_byte_size(width, height); !valid {
+		return image.Image{}, .Invalid_Dimensions
+	}
+
+	planes := read_u16_le(data, 26)
+	bits_per_pixel := read_u16_le(data, 28)
+	compression := read_u32_le(data, 30)
+	if planes != 1 do return image.Image{}, .Invalid_Header
+	if compression != 0 || (bits_per_pixel != 24 && bits_per_pixel != 32) {
+		return image.Image{}, .Unsupported_Format
+	}
+
+	row_stride := width * 4
+	if bits_per_pixel == 24 {
+		row_stride = ((width * 3 + 3) / 4) * 4
+	}
+	available_bytes := len(data) - int(pixel_offset)
+	if height > available_bytes / row_stride do return image.Image{}, .Truncated_Input
+
+	result, alloc_error := image.image_make(width, height, allocator, location)
+	if alloc_error != .None do return image.Image{}, alloc_error
+
+	base := int(pixel_offset)
+	for row in 0 ..< height {
+		destination_row := row
+		if !top_down do destination_row = height - 1 - row
+		src_row_offset := base + row * row_stride
+		dst_row_offset := destination_row * width * 4
+		if bits_per_pixel == 32 {
+			for column in 0 ..< width {
+				src := src_row_offset + column * 4
+				dst := dst_row_offset + column * 4
+				result.pixels[dst] = data[src + 2]     // R
+				result.pixels[dst + 1] = data[src + 1] // G
+				result.pixels[dst + 2] = data[src]     // B
+				result.pixels[dst + 3] = data[src + 3] // A
+			}
+		} else {
+			for column in 0 ..< width {
+				src := src_row_offset + column * 3
+				dst := dst_row_offset + column * 4
+				result.pixels[dst] = data[src + 2]     // R
+				result.pixels[dst + 1] = data[src + 1] // G
+				result.pixels[dst + 2] = data[src]     // B
+				result.pixels[dst + 3] = 255
+			}
+		}
+	}
+	return result, .None
+}

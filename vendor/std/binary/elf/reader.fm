@@ -1,0 +1,226 @@
+#module elf
+
+// Freestanding zero-heap ELF64 little-endian header, program-header, and
+// section-header reader with strict bounds validation.
+
+#import "std:bytes"
+
+// ELF64 identification and header sizes.
+ELF_HEADER_SIZE          :: 64
+ELF_PROGRAM_HEADER_SIZE  :: 56
+ELF_SECTION_HEADER_SIZE  :: 64
+
+// ELF identification constants.
+ELF_CLASS_64             :: u8(2)
+ELF_DATA_LSB             :: u8(1)
+ELF_VERSION_CURRENT      :: u8(1)
+
+// Standard ELF object file types (`e_type`).
+ELF_TYPE_NONE            :: u16(0)
+ELF_TYPE_REL             :: u16(1)
+ELF_TYPE_EXEC            :: u16(2)
+ELF_TYPE_DYN             :: u16(3)
+ELF_TYPE_CORE            :: u16(4)
+
+// Standard ELF machine architectures (`e_machine`).
+ELF_MACHINE_X86_64       :: u16(62)
+ELF_MACHINE_AARCH64      :: u16(183)
+ELF_MACHINE_RISCV        :: u16(243)
+
+// Additional ELF program header types (`p_type`; `PT_LOAD`, `PT_DYNAMIC`, `PT_INTERP`, `PT_PHDR` are in `elf.fm`).
+PT_NULL                  :: u32(0)
+PT_NOTE                  :: u32(4)
+PT_TLS                   :: u32(7)
+PT_GNU_STACK             :: u32(0x6474E551)
+
+// Standard ELF program header permission flags (`p_flags`).
+PF_EXECUTE               :: u32(1)
+PF_WRITE                 :: u32(2)
+PF_READ                  :: u32(4)
+
+// Standard SysV ELF auxiliary vector tags (`auxv`).
+AT_NULL                  :: u64(0)
+AT_PHDR                  :: u64(3)
+AT_PHENT                 :: u64(4)
+AT_PHNUM                 :: u64(5)
+AT_PAGESZ                :: u64(6)
+AT_BASE                  :: u64(7)
+AT_FLAGS                 :: u64(8)
+AT_ENTRY                 :: u64(9)
+AT_RANDOM                :: u64(25)
+
+// Closed error set returned by ELF64 parsing procedures.
+Parse_Error :: enum u8 {
+	None                     = 0,
+	Truncated_Header         = 1,
+	Bad_Magic                = 2,
+	Unsupported_Class        = 3,
+	Unsupported_Endianness   = 4,
+	Unsupported_Version      = 5,
+	Bad_Program_Header_Table = 6,
+	Bad_Section_Header_Table = 7,
+	Index_Out_Of_Range       = 8,
+	Segment_Out_Of_Bounds    = 9,
+}
+
+// Parsed 64-bit little-endian ELF file header (ELF64 Ehdr).
+Header_64 :: struct {
+	file_type:                  u16,
+	machine:                    u16,
+	version:                    u32,
+	entry_address:              u64,
+	program_header_offset:      u64,
+	section_header_offset:      u64,
+	flags:                      u32,
+	header_size:                u16,
+	program_header_entry_size:  u16,
+	program_header_count:       u16,
+	section_header_entry_size:  u16,
+	section_header_count:       u16,
+	section_name_string_index:  u16,
+}
+
+// Parsed 64-bit little-endian ELF program header (ELF64 Phdr).
+Program_Header_64 :: struct {
+	kind:             u32,
+	flags:            u32,
+	file_offset:      u64,
+	virtual_address:  u64,
+	physical_address: u64,
+	file_size:        u64,
+	memory_size:      u64,
+	alignment:        u64,
+}
+
+// Parsed 64-bit little-endian ELF section header (ELF64 Shdr).
+Section_Header_64 :: struct {
+	name_offset: u32,
+	kind:        u32,
+	flags:       u64,
+	address:     u64,
+	file_offset: u64,
+	size:        u64,
+	link:        u32,
+	info:        u32,
+	alignment:   u64,
+	entry_size:  u64,
+}
+
+@(private)
+elf_range_within :: proc "contextless" (offset: u64, size: u64, total: u64) -> bool {
+	if offset > total do return false
+	if size > total - offset do return false
+	return true
+}
+
+// Parses and validates a 64-bit little-endian ELF header and its table bounds.
+parse_header :: proc "contextless" (image: []u8) -> (header: Header_64, err: Parse_Error) {
+	if len(image) < ELF_HEADER_SIZE do return {}, .Truncated_Header
+	if image[0] != 0x7F || image[1] != 'E' || image[2] != 'L' || image[3] != 'F' {
+		return {}, .Bad_Magic
+	}
+	if image[4] != ELF_CLASS_64 do return {}, .Unsupported_Class
+	if image[5] != ELF_DATA_LSB do return {}, .Unsupported_Endianness
+	if image[6] != ELF_VERSION_CURRENT do return {}, .Unsupported_Version
+
+	header.file_type = bytes.unchecked_get_u16_le(image[16:18])
+	header.machine = bytes.unchecked_get_u16_le(image[18:20])
+	header.version = bytes.unchecked_get_u32_le(image[20:24])
+	if header.version != u32(ELF_VERSION_CURRENT) do return {}, .Unsupported_Version
+
+	header.entry_address = bytes.unchecked_get_u64_le(image[24:32])
+	header.program_header_offset = bytes.unchecked_get_u64_le(image[32:40])
+	header.section_header_offset = bytes.unchecked_get_u64_le(image[40:48])
+	header.flags = bytes.unchecked_get_u32_le(image[48:52])
+	header.header_size = bytes.unchecked_get_u16_le(image[52:54])
+	header.program_header_entry_size = bytes.unchecked_get_u16_le(image[54:56])
+	header.program_header_count = bytes.unchecked_get_u16_le(image[56:58])
+	header.section_header_entry_size = bytes.unchecked_get_u16_le(image[58:60])
+	header.section_header_count = bytes.unchecked_get_u16_le(image[60:62])
+	header.section_name_string_index = bytes.unchecked_get_u16_le(image[62:64])
+
+	total := u64(len(image))
+	if header.program_header_count > 0 {
+		if header.program_header_entry_size < ELF_PROGRAM_HEADER_SIZE {
+			return {}, .Bad_Program_Header_Table
+		}
+		table_bytes := u64(header.program_header_count) * u64(header.program_header_entry_size)
+		if !elf_range_within(header.program_header_offset, table_bytes, total) {
+			return {}, .Bad_Program_Header_Table
+		}
+	}
+	if header.section_header_count > 0 {
+		if header.section_header_entry_size < ELF_SECTION_HEADER_SIZE {
+			return {}, .Bad_Section_Header_Table
+		}
+		table_bytes := u64(header.section_header_count) * u64(header.section_header_entry_size)
+		if !elf_range_within(header.section_header_offset, table_bytes, total) {
+			return {}, .Bad_Section_Header_Table
+		}
+	}
+	return header, .None
+}
+
+// Parses the program header at `index` from a validated ELF64 `image`.
+parse_program_header :: proc "contextless" (image: []u8, header: Header_64, index: int) -> (program: Program_Header_64, err: Parse_Error) {
+	if index < 0 || index >= int(header.program_header_count) {
+		return {}, .Index_Out_Of_Range
+	}
+	offset := header.program_header_offset + u64(index) * u64(header.program_header_entry_size)
+	if !elf_range_within(offset, ELF_PROGRAM_HEADER_SIZE, u64(len(image))) {
+		return {}, .Bad_Program_Header_Table
+	}
+	entry := image[int(offset) : int(offset) + ELF_PROGRAM_HEADER_SIZE]
+	program.kind = bytes.unchecked_get_u32_le(entry[0:4])
+	program.flags = bytes.unchecked_get_u32_le(entry[4:8])
+	program.file_offset = bytes.unchecked_get_u64_le(entry[8:16])
+	program.virtual_address = bytes.unchecked_get_u64_le(entry[16:24])
+	program.physical_address = bytes.unchecked_get_u64_le(entry[24:32])
+	program.file_size = bytes.unchecked_get_u64_le(entry[32:40])
+	program.memory_size = bytes.unchecked_get_u64_le(entry[40:48])
+	program.alignment = bytes.unchecked_get_u64_le(entry[48:56])
+	return program, .None
+}
+
+// Parses the section header at `index` from a validated ELF64 `image`.
+parse_section_header :: proc "contextless" (image: []u8, header: Header_64, index: int) -> (section: Section_Header_64, err: Parse_Error) {
+	if index < 0 || index >= int(header.section_header_count) {
+		return {}, .Index_Out_Of_Range
+	}
+	offset := header.section_header_offset + u64(index) * u64(header.section_header_entry_size)
+	if !elf_range_within(offset, ELF_SECTION_HEADER_SIZE, u64(len(image))) {
+		return {}, .Bad_Section_Header_Table
+	}
+	entry := image[int(offset) : int(offset) + ELF_SECTION_HEADER_SIZE]
+	section.name_offset = bytes.unchecked_get_u32_le(entry[0:4])
+	section.kind = bytes.unchecked_get_u32_le(entry[4:8])
+	section.flags = bytes.unchecked_get_u64_le(entry[8:16])
+	section.address = bytes.unchecked_get_u64_le(entry[16:24])
+	section.file_offset = bytes.unchecked_get_u64_le(entry[24:32])
+	section.size = bytes.unchecked_get_u64_le(entry[32:40])
+	section.link = bytes.unchecked_get_u32_le(entry[40:44])
+	section.info = bytes.unchecked_get_u32_le(entry[44:48])
+	section.alignment = bytes.unchecked_get_u64_le(entry[48:56])
+	section.entry_size = bytes.unchecked_get_u64_le(entry[56:64])
+	return section, .None
+}
+
+// Returns the file-backed byte slice described by `program`, or `.Segment_Out_Of_Bounds`.
+program_header_bytes :: proc "contextless" (image: []u8, program: Program_Header_64) -> (data: []u8, err: Parse_Error) {
+	if !elf_range_within(program.file_offset, program.file_size, u64(len(image))) {
+		return nil, .Segment_Out_Of_Bounds
+	}
+	start := int(program.file_offset)
+	end := start + int(program.file_size)
+	return image[start:end], .None
+}
+
+// Returns the file-backed byte slice described by `section`, or `.Segment_Out_Of_Bounds`.
+section_header_bytes :: proc "contextless" (image: []u8, section: Section_Header_64) -> (data: []u8, err: Parse_Error) {
+	if !elf_range_within(section.file_offset, section.size, u64(len(image))) {
+		return nil, .Segment_Out_Of_Bounds
+	}
+	start := int(section.file_offset)
+	end := start + int(section.size)
+	return image[start:end], .None
+}

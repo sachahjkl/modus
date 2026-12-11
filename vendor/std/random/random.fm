@@ -1,0 +1,265 @@
+#module random
+
+// Explicit-state deterministic pseudo-random number generators with zero global
+// mutable state. Provides `Splitmix64` seed expansion, `Xoshiro256_Plus_Plus`
+// (`Generator`), Lemire's unbiased bounded integers, 53-bit unit floats,
+// Fisher-Yates shuffling, and RFC 9562 UUIDv7 generation.
+//
+// ```formula
+// #module example
+//
+// #import "std:random"
+//
+// main :: proc() -> int {
+// 	generator := random.random_from_seed(42)
+// 	roll := random.next_range_i64(&generator, 1, 6)
+// 	assert(roll >= 1 && roll <= 6)
+// 	unit := random.next_unit_f64(&generator)
+// 	assert(unit >= 0.0 && unit < 1.0)
+// 	values := [4]int{1, 2, 3, 4}
+// 	random.shuffle_slice(&generator, values[:])
+// 	uuid := random.uuid_v7_bytes(&generator, 1_700_000_000_000)
+// 	formatted := random.uuid_format(uuid)
+// 	assert(formatted[14] == '7')
+// 	return 0
+// }
+// ```
+
+#import "std:strings"
+
+// 64-bit SplitMix64 generator used for seed expansion.
+Splitmix64 :: struct {
+	state: u64,
+}
+
+// 256-bit Xoshiro256++ explicit-state generator.
+// A zero-initialized value transparently seeds from seed 0 on first draw (ZII).
+Xoshiro256_Plus_Plus :: struct {
+	state: [4]u64,
+}
+
+// Canonical deterministic PRNG state type.
+Generator :: Xoshiro256_Plus_Plus
+
+// Creates a `Splitmix64` generator from an arbitrary 64-bit seed.
+splitmix64_from_seed :: proc "contextless" (seed: u64) -> Splitmix64 {
+	return Splitmix64{state = seed}
+}
+
+// Advances SplitMix64 and returns the next 64-bit pseudo-random word.
+splitmix64_next :: proc "contextless" (generator: ^Splitmix64) -> u64 {
+	if generator == nil do return 0
+	generator.state += 0x9E3779B97F4A7C15
+	mixed := generator.state
+	mixed = (mixed ~ (mixed >> 30)) * 0xBF58476D1CE4E5B9
+	mixed = (mixed ~ (mixed >> 27)) * 0x94D049BB133111EB
+	return mixed ~ (mixed >> 31)
+}
+
+// Rotates a 64-bit word left by count bits (1..63).
+rotate_left_u64 :: proc "contextless" (value: u64, count: u64) -> u64 {
+	return (value << count) | (value >> (64 - count))
+}
+
+// Creates a seeded `Generator` by expanding seed through `Splitmix64`.
+// Safe for any seed, including 0.
+random_from_seed :: proc "contextless" (seed: u64) -> Generator {
+	expander := splitmix64_from_seed(seed)
+	return Generator{
+		state = [4]u64{
+			splitmix64_next(&expander),
+			splitmix64_next(&expander),
+			splitmix64_next(&expander),
+			splitmix64_next(&expander),
+		},
+	}
+}
+
+// Advances generator by 2^128 steps to derive an independent deterministic substream.
+random_jump :: proc "contextless" (generator: ^Generator) {
+	if generator == nil do return
+	if generator.state[0] == 0 && generator.state[1] == 0 && generator.state[2] == 0 && generator.state[3] == 0 {
+		generator^ = random_from_seed(0)
+	}
+	jump_polynomial := [4]u64{
+		0x180EC6D33CFD0ABA,
+		0xD5A61266F0C9392C,
+		0xA9582618E03FC9AA,
+		0x39ABDC4529B1661C,
+	}
+	accumulator: [4]u64
+	for word_index in 0 ..< 4 {
+		for bit_index in 0 ..< 64 {
+			if (jump_polynomial[word_index] & (u64(1) << u64(bit_index))) != 0 {
+				accumulator[0] ~= generator.state[0]
+				accumulator[1] ~= generator.state[1]
+				accumulator[2] ~= generator.state[2]
+				accumulator[3] ~= generator.state[3]
+			}
+			_ = next_u64(generator)
+		}
+	}
+	generator.state = accumulator
+}
+
+// Generates the next uniform 64-bit unsigned integer.
+next_u64 :: proc "contextless" (generator: ^Generator) -> u64 {
+	if generator == nil do return 0
+	if generator.state[0] == 0 && generator.state[1] == 0 && generator.state[2] == 0 && generator.state[3] == 0 {
+		generator^ = random_from_seed(0)
+	}
+	result := rotate_left_u64(generator.state[0] + generator.state[3], 23) + generator.state[0]
+	shifted := generator.state[1] << 17
+
+	generator.state[2] ~= generator.state[0]
+	generator.state[3] ~= generator.state[1]
+	generator.state[1] ~= generator.state[2]
+	generator.state[0] ~= generator.state[3]
+	generator.state[2] ~= shifted
+	generator.state[3] = rotate_left_u64(generator.state[3], 45)
+	return result
+}
+
+// Generates the next uniform 32-bit unsigned integer from the upper bits of `next_u64`.
+next_u32 :: proc "contextless" (generator: ^Generator) -> u32 {
+	return u32(next_u64(generator) >> 32)
+}
+
+// Generates an unbiased integer in [0, upper_exclusive) using Lemire's multiply-high rejection method.
+// Returns 0 when upper_exclusive <= 1.
+next_bounded_u64 :: proc "contextless" (generator: ^Generator, upper_exclusive: u64) -> u64 {
+	if generator == nil || upper_exclusive <= 1 do return 0
+	product := u128(next_u64(generator)) * u128(upper_exclusive)
+	low := u64(product)
+	high := u64(product >> 64)
+	if low < upper_exclusive {
+		// (-upper_exclusive) mod upper_exclusive without signed negation.
+		threshold := (~upper_exclusive + 1) % upper_exclusive
+		for low < threshold {
+			product = u128(next_u64(generator)) * u128(upper_exclusive)
+			low = u64(product)
+			high = u64(product >> 64)
+		}
+	}
+	return high
+}
+
+// Generates an unbiased signed 64-bit integer in [minimum_inclusive, maximum_inclusive].
+// Returns minimum_inclusive when maximum_inclusive <= minimum_inclusive.
+next_range_i64 :: proc "contextless" (generator: ^Generator, minimum_inclusive: i64, maximum_inclusive: i64) -> i64 {
+	if generator == nil || maximum_inclusive <= minimum_inclusive do return minimum_inclusive
+	span := u64(maximum_inclusive) - u64(minimum_inclusive)
+	if span == ~u64(0) do return i64(next_u64(generator))
+	offset := next_bounded_u64(generator, span + 1)
+	return i64(u64(minimum_inclusive) + offset)
+}
+
+@(private)
+default_splitmix_state: Atomic(u64)
+
+@(private)
+default_next_u64 :: proc "contextless" () -> u64 {
+	mixed := default_splitmix_state.add(0x9E3779B97F4A7C15, .Relaxed) + 0x9E3779B97F4A7C15
+	mixed = (mixed ~ (mixed >> 30)) * 0xBF58476D1CE4E5B9
+	mixed = (mixed ~ (mixed >> 27)) * 0x94D049BB133111EB
+	return mixed ~ (mixed >> 31)
+}
+
+// Generates an unbiased integer in [0, upper_exclusive) using generator, or an internal
+// thread-safe SplitMix64 stream when generator is nil. Returns 0 when upper_exclusive <= 1.
+int_max :: proc "contextless" (upper_exclusive: int, generator: ^Generator = nil) -> int {
+	if upper_exclusive <= 1 do return 0
+	if generator != nil {
+		return int(next_bounded_u64(generator, u64(upper_exclusive)))
+	}
+	bound := u64(upper_exclusive)
+	product := u128(default_next_u64()) * u128(bound)
+	low := u64(product)
+	high := u64(product >> 64)
+	if low < bound {
+		threshold := (~bound + 1) % bound
+		for low < threshold {
+			product = u128(default_next_u64()) * u128(bound)
+			low = u64(product)
+			high = u64(product >> 64)
+		}
+	}
+	return int(high)
+}
+
+// Generates a uniform 64-bit float in [0.0, 1.0) with 53 random significand bits.
+next_unit_f64 :: proc "contextless" (generator: ^Generator) -> f64 {
+	// 2^-53 is exact in IEEE 754 binary floating point.
+	return f64(next_u64(generator) >> 11) * (1.0 / 9007199254740992.0)
+}
+
+// Generates a uniform boolean from the highest bit of `next_u64`.
+next_bool :: proc "contextless" (generator: ^Generator) -> bool {
+	return (next_u64(generator) >> 63) != 0
+}
+
+// Randomly permutes items in place using an unbiased Fisher-Yates shuffle.
+shuffle_slice :: proc "contextless" (generator: ^Generator, items: []$Element) {
+	if generator == nil || len(items) <= 1 do return
+	for index := len(items) - 1; index > 0; index -= 1 {
+		swap_index := int(next_bounded_u64(generator, u64(index + 1)))
+		saved := items[index]
+		items[index] = items[swap_index]
+		items[swap_index] = saved
+	}
+}
+
+// Generates RFC 9562 UUIDv7 bytes with a 48-bit big-endian Unix millisecond prefix
+// and 74 random bits with version 7 and RFC variant 10xx bits set.
+uuid_v7_bytes :: proc "contextless" (generator: ^Generator, unix_milliseconds: i64) -> [16]u8 {
+	milliseconds := u64(0)
+	if unix_milliseconds > 0 do milliseconds = u64(unix_milliseconds)
+
+	random_high := next_u64(generator)
+	random_low := next_u32(generator)
+
+	result: [16]u8
+	result[0] = u8((milliseconds >> 40) & 0xFF)
+	result[1] = u8((milliseconds >> 32) & 0xFF)
+	result[2] = u8((milliseconds >> 24) & 0xFF)
+	result[3] = u8((milliseconds >> 16) & 0xFF)
+	result[4] = u8((milliseconds >> 8) & 0xFF)
+	result[5] = u8(milliseconds & 0xFF)
+
+	result[6] = u8((random_low >> 24) & 0x0F) | 0x70
+	result[7] = u8((random_low >> 16) & 0xFF)
+	result[8] = u8((random_high >> 56) & 0x3F) | 0x80
+	result[9] = u8((random_high >> 48) & 0xFF)
+	result[10] = u8((random_high >> 40) & 0xFF)
+	result[11] = u8((random_high >> 32) & 0xFF)
+	result[12] = u8((random_high >> 24) & 0xFF)
+	result[13] = u8((random_high >> 16) & 0xFF)
+	result[14] = u8((random_high >> 8) & 0xFF)
+	result[15] = u8(random_high & 0xFF)
+	return result
+}
+
+// Formats a 16-byte UUID into canonical 36-byte lowercase ASCII (`8-4-4-4-12`) with zero allocations.
+uuid_format :: proc "contextless" (bytes: [16]u8) -> [36]u8 {
+	hex_digits := transmute([]u8)string("0123456789abcdef")
+	output: [36]u8
+	cursor := 0
+	for index in 0 ..< 16 {
+		if index == 4 || index == 6 || index == 8 || index == 10 {
+			output[cursor] = '-'
+			cursor += 1
+		}
+		value := bytes[index]
+		output[cursor] = hex_digits[value >> 4]
+		output[cursor + 1] = hex_digits[value & 0x0F]
+		cursor += 2
+	}
+	return output
+}
+
+// Appends canonical lowercase UUID text (`8-4-4-4-12`) to builder.
+uuid_append :: proc(builder: ^strings.Builder, bytes: [16]u8, location := #caller_location) -> bool {
+	formatted := uuid_format(bytes)
+	_, err := strings.builder_write_bytes(builder, formatted[:], location)
+	return err == .None
+}

@@ -792,13 +792,8 @@ browser_machine_build :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 
 	cmd := collections.array_make(string, 0, memory.arena_allocator(arena))
 	_ = collections.append(&cmd, "build")
-	_ = collections.append(&cmd, "--target"); _ = collections.append(&cmd, "wasm64p32")
+	_ = collections.append(&cmd, "--target"); _ = collections.append(&cmd, "freestanding-wasm64p32")
 	if release do _ = collections.append(&cmd, "--release")
-	if len(tc.formula_library) > 0 {
-		lb, _ := fmt_arena(arena, "std={}", tc.formula_library)
-		_ = collections.append(&cmd, "--collection")
-		_ = collections.append(&cmd, lb)
-	}
 	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
 	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "internal=" + WORK_SRC_VIEW + "/library/internal")
 	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "modulus=" + WORK_SRC_VIEW + "/modulus")
