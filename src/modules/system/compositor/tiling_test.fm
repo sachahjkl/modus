@@ -887,7 +887,7 @@ tiling_context_menu_capabilities_and_open_console :: proc(t: ^testing.T) {
 			has_close = true
 		case .Maximize, .Window_Maximize, .Window_Minimize, .Restore_All:
 			has_min_or_max = true
-		case .None, .Open_Monitor, .Open_Clock, .Open_Settings, .Toggle_Mag, .Bar_Top, .Bar_Bottom, .Bar_Left, .Bar_Right, .Snap_Left, .Snap_Right, .Window_Front, .Window_Snap_Left, .Window_Snap_Right, .Window_To_Workspace_One, .Window_To_Workspace_Two, .Window_To_Workspace_Three, .Window_To_Workspace_Four:
+		case .None, .Open_Monitor, .Open_Clock, .Open_Settings, .Toggle_Mag, .Bar_Top, .Bar_Bottom, .Bar_Left, .Bar_Right, .Snap_Left, .Snap_Right, .Window_Front, .Window_Snap_Left, .Window_Snap_Right, .Window_To_Workspace_One, .Window_To_Workspace_Two, .Window_To_Workspace_Three, .Window_To_Workspace_Four, .Window_Zoom_Header, .Window_Zoom_In, .Window_Zoom_Out, .Window_Zoom_Reset:
 		}
 	}
 	testing.expect(t, has_console && has_palette && has_float && has_fs && has_close)
@@ -897,6 +897,7 @@ tiling_context_menu_capabilities_and_open_console :: proc(t: ^testing.T) {
 	desktop_window_menu_open(0, 200, 200)
 	testing.expect(t, desktop_context_menu.open)
 	win_float, win_fs, win_close, win_min_or_max: bool
+	win_zoom_hdr, win_zoom_in, win_zoom_out, win_zoom_reset: bool
 	for i in 0 ..< desktop_context_menu.item_count {
 		id := Desktop_Context_Action(desktop_context_menu.items[i].id)
 		switch id {
@@ -906,12 +907,21 @@ tiling_context_menu_capabilities_and_open_console :: proc(t: ^testing.T) {
 			win_fs = true
 		case .Window_Close:
 			win_close = true
+		case .Window_Zoom_Header:
+			win_zoom_hdr = true
+		case .Window_Zoom_In:
+			win_zoom_in = true
+		case .Window_Zoom_Out:
+			win_zoom_out = true
+		case .Window_Zoom_Reset:
+			win_zoom_reset = true
 		case .Maximize, .Window_Maximize, .Window_Minimize:
 			win_min_or_max = true
 		case .None, .New_Console, .Open_Monitor, .Open_Clock, .Open_Settings, .Open_Palette, .Toggle_Mag, .Restore_All, .Bar_Top, .Bar_Bottom, .Bar_Left, .Bar_Right, .Snap_Left, .Snap_Right, .Window_Front, .Window_Snap_Left, .Window_Snap_Right, .Window_To_Workspace_One, .Window_To_Workspace_Two, .Window_To_Workspace_Three, .Window_To_Workspace_Four:
 		}
 	}
 	testing.expect(t, win_float && win_fs && win_close)
+	testing.expect(t, win_zoom_hdr && win_zoom_in && win_zoom_out && win_zoom_reset)
 	testing.expect(t, !win_min_or_max)
 
 	// 3. Triggering "Open console" clears initial-console suppression and sends Control.Start("console").
@@ -1881,7 +1891,7 @@ live_settings_wire_all_compositor_fields :: proc(t: ^testing.T) {
 		live_audio_volume, live_audio_muted = saved_vol, saved_muted
 	}
 	choice := settings.choice_default()
-	choice.window_gap = .Large
+	choice.window_gap = 16
 	choice.focus_policy = .Follow_Pointer
 	choice.pointer_size = .Extra_Large
 	choice.contrast_mode = .High
@@ -1889,8 +1899,8 @@ live_settings_wire_all_compositor_fields :: proc(t: ^testing.T) {
 	choice.master_volume = 65
 	choice.audio_muted = .On
 	live_settings_take(choice)
-	testing.expect_value(t, tiling_gap_inner, int(settings.window_gap_pixels(.Large)))
-	testing.expect_value(t, tiling_gap_outer, int(settings.window_gap_pixels(.Large)))
+	testing.expect_value(t, tiling_gap_inner, int(settings.window_gap_pixels(16)))
+	testing.expect_value(t, tiling_gap_outer, int(settings.window_gap_pixels(16)))
 	testing.expect(t, live_focus_follows_pointer)
 	testing.expect_value(t, live_pointer_percent, 200)
 	testing.expect(t, live_high_contrast)
@@ -1899,8 +1909,12 @@ live_settings_wire_all_compositor_fields :: proc(t: ^testing.T) {
 	testing.expect(t, live_audio_muted)
 	vol_buf: [5]u8
 	testing.expect_value(t, tiling_tray_pill_label(.Audio, &vol_buf), "MUTE")
+	choice.window_gap = 99 // Clamped to WINDOW_GAP_MAX (64 px).
+	live_settings_take(choice)
+	testing.expect_value(t, tiling_gap_inner, int(settings.WINDOW_GAP_MAX))
+	testing.expect_value(t, tiling_gap_outer, int(settings.WINDOW_GAP_MAX))
 	choice.audio_muted = .Off
-	choice.window_gap = .None
+	choice.window_gap = 0
 	choice.pointer_size = .Standard
 	live_settings_take(choice)
 	testing.expect_value(t, tiling_gap_inner, 0)

@@ -315,3 +315,18 @@ settings_appearance_next_start :: proc "contextless" () {
 		system.log_fact(.Warning, Appearance_Next_Not_Started{outcome = outcome})
 	}
 }
+
+// settings_request_open_category atomically writes the requested category word
+// into the shared settings page so `settings` opens or jumps directly to that
+// category when started or raised.
+settings_request_open_category :: proc "contextless" (category: settings.Open_Category) {
+	if settings_memory == 0 || category == .Default {
+		return
+	}
+	address, status := system.memory_map(settings_memory)
+	if status != .Succeeded || address == nil {
+		return
+	}
+	settings.request_category((^settings.Page)(address), category)
+	system.memory_unmap(address)
+}

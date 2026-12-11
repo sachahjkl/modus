@@ -93,6 +93,27 @@ pass_of_word :: proc "contextless" (word: u64) -> (pass: Pass, ok: bool) {
 	return enum_word.member_of_word(Pass, word)
 }
 
+// Target category for deep-linking into a specific `settings` tab from tray
+// popovers (e.g. Network, Sound, Keyboard).
+Open_Category :: enum u8 {
+	Default        = 0,
+	Display        = 1,
+	Keyboard       = 2,
+	Pointer        = 3,
+	Window_Manager = 4,
+	Accessibility  = 5,
+	Sound          = 6,
+	Network        = 7,
+	Region         = 8,
+	System         = 9,
+}
+
+// open_category_of_word is the border of a deep-link category word: a word
+// that names no Open_Category is refused.
+open_category_of_word :: proc "contextless" (word: u64) -> (category: Open_Category, ok: bool) {
+	return enum_word.member_of_word(Open_Category, word)
+}
+
 // The answer of the root service to an ask that starts `settings`. The
 // process `settings` is the one writer of the page, so two never run: an
 // ask while one runs raises its window, waits for its pass, or is refused.
@@ -277,26 +298,26 @@ Focus_Policy :: enum u32 {
 	Follow_Pointer = 1,
 }
 
-// Gap in logical pixels between tiled windows (0, 4, 8, 12 px).
-Window_Gap :: enum u32 {
-	None   = 0,
-	Small  = 1,
-	Medium = 2,
-	Large  = 3,
+// Gap in logical pixels between tiled windows (0..64 px, default 0).
+Window_Gap :: u32
+WINDOW_GAP_NAME :: "window_gap"
+WINDOW_GAP_TITLE :: "window gap"
+WINDOW_GAP_DEFAULT :: Window_Gap(0)
+WINDOW_GAP_MAX :: Window_Gap(64)
+
+window_gap_allowed :: proc "contextless" (word: u64) -> bool {
+	return word <= u64(WINDOW_GAP_MAX)
+}
+
+window_gap_valid :: proc "contextless" (px: u32) -> Window_Gap {
+	if px > WINDOW_GAP_MAX {
+		return WINDOW_GAP_MAX
+	}
+	return px
 }
 
 window_gap_pixels :: proc "contextless" (gap: Window_Gap) -> u32 {
-	switch gap {
-	case .None:
-		return 0
-	case .Small:
-		return 4
-	case .Medium:
-		return 8
-	case .Large:
-		return 12
-	}
-	return 0
+	return u32(window_gap_valid(u32(gap)))
 }
 
 // Pointer movement sensitivity. Default is Standard (2).
@@ -408,7 +429,7 @@ descriptions := [Setting]Description {
 	.Scroll_Direction = {"scroll_direction", "scroll direction", {0 = "classic", 1 = "natural"}, len(Scroll_Direction), 0},
 	.Primary_Button   = {"primary_button", "primary button", {0 = "left", 1 = "right"}, len(Primary_Button), 0},
 	.Focus_Policy     = {"focus_policy", "focus policy", {0 = "click", 1 = "follow_pointer"}, len(Focus_Policy), 0},
-	.Window_Gap       = {"window_gap", "window gap", {0 = "none", 1 = "small", 2 = "medium", 3 = "large"}, len(Window_Gap), 0},
+	.Window_Gap       = {WINDOW_GAP_NAME, WINDOW_GAP_TITLE, {0 = "0", 1 = "4", 2 = "8", 3 = "12"}, 4, 0},
 	.Pointer_Speed    = {"pointer_speed", "pointer speed", {0 = "slow", 1 = "medium_slow", 2 = "standard", 3 = "fast", 4 = "very_fast"}, len(Pointer_Speed), 0},
 	.Sticky_Keys      = {"sticky_keys", "sticky keys", {0 = "off", 1 = "on"}, len(Sticky_Keys), 0},
 	.Slow_Keys_Ms     = {"slow_keys_ms", "slow keys", {0 = "off", 1 = "short", 2 = "medium", 3 = "long"}, len(Slow_Keys_Ms), 0},
@@ -492,7 +513,7 @@ value_counts :: proc "contextless" (setting: Setting) -> u32 {
 	case .Focus_Policy:
 		return len(Focus_Policy)
 	case .Window_Gap:
-		return len(Window_Gap)
+		return 4
 	case .Pointer_Speed:
 		return len(Pointer_Speed)
 	case .Sticky_Keys:
@@ -730,6 +751,7 @@ Page :: struct {
 	values:              [SETTING_CAPACITY]u32, // By Setting. A reader takes them through choice_of_values, which refuses a word that names no value.
 	zone_offset_minutes: i32, // The time zone. A reader keeps it through zone_offset_minutes_valid.
 	master_volume:       u32, // Master audio output volume (0..100).
+	requested_category:  u32, // Optional Open_Category deep-link request (0 = Default).
 	language_count:      u32, // The languages of the list. A reader takes the list through language_list_valid.
 	languages:           [LANGUAGE_LIST_CAPACITY]language_tag.Locale, // The language list, then zeros.
 }
@@ -833,8 +855,7 @@ value_valid :: proc "contextless" (setting: Setting, word: u32) -> bool {
 		_, ok := enum_word.member_of_word(Focus_Policy, u64(word))
 		return ok
 	case .Window_Gap:
-		_, ok := enum_word.member_of_word(Window_Gap, u64(word))
-		return ok
+		return window_gap_allowed(u64(word))
 	case .Pointer_Speed:
 		_, ok := enum_word.member_of_word(Pointer_Speed, u64(word))
 		return ok
@@ -882,7 +903,8 @@ choice_of_values :: proc "contextless" (values: [Setting]u32) -> (choice: Choice
 	choice.scroll_direction, member_ok[.Scroll_Direction] = enum_word.member_of_word(Scroll_Direction, u64(values[.Scroll_Direction]))
 	choice.primary_button, member_ok[.Primary_Button] = enum_word.member_of_word(Primary_Button, u64(values[.Primary_Button]))
 	choice.focus_policy, member_ok[.Focus_Policy] = enum_word.member_of_word(Focus_Policy, u64(values[.Focus_Policy]))
-	choice.window_gap, member_ok[.Window_Gap] = enum_word.member_of_word(Window_Gap, u64(values[.Window_Gap]))
+	choice.window_gap = Window_Gap(values[.Window_Gap])
+	member_ok[.Window_Gap] = window_gap_allowed(u64(values[.Window_Gap]))
 	choice.pointer_speed, member_ok[.Pointer_Speed] = enum_word.member_of_word(Pointer_Speed, u64(values[.Pointer_Speed]))
 	choice.sticky_keys, member_ok[.Sticky_Keys] = enum_word.member_of_word(Sticky_Keys, u64(values[.Sticky_Keys]))
 	choice.slow_keys_ms, member_ok[.Slow_Keys_Ms] = enum_word.member_of_word(Slow_Keys_Ms, u64(values[.Slow_Keys_Ms]))
@@ -1081,6 +1103,7 @@ refused_read :: proc "contextless" (change_count: u32) -> Choice {
 // that its readers refuse.
 write :: proc "contextless" (page: ^Page, choice: Choice, zone_offset_minutes: i32, appearance_in_force: Appearance_In_Force) {
 	values := values_of(choice)
+	values[.Window_Gap] = u32(window_gap_valid(choice.window_gap))
 	languages := choice.languages
 	if problem, _, _ := language_list_valid(languages); problem != .None {
 		languages = {}
@@ -1096,6 +1119,33 @@ write :: proc "contextless" (page: ^Page, choice: Choice, zone_offset_minutes: i
 	intrinsics.atomic_store_explicit(&page.language_count, languages.count, .Relaxed)
 	intrinsics.mem_copy_non_overlapping(&page.languages, &languages.locales, size_of(languages.locales))
 	intrinsics.atomic_store_explicit(&page.change_count, page.change_count + 1, .Release)
+}
+
+// request_category stores an Open_Category deep-link request on the page.
+request_category :: proc "contextless" (page: ^Page, category: Open_Category) {
+	intrinsics.atomic_store_explicit(&page.requested_category, u32(category), .Release)
+}
+
+// read_requested_category loads the pending Open_Category deep-link request
+// without clearing it. Invalid words read as .Default.
+read_requested_category :: proc "contextless" (page: ^Page) -> Open_Category {
+	word := intrinsics.atomic_load_explicit(&page.requested_category, .Acquire)
+	category, ok := open_category_of_word(u64(word))
+	if !ok {
+		return .Default
+	}
+	return category
+}
+
+// take_requested_category atomically reads and clears the pending
+// Open_Category deep-link request to .Default. Invalid words read as .Default.
+take_requested_category :: proc "contextless" (page: ^Page) -> Open_Category {
+	word := intrinsics.atomic_exchange_explicit(&page.requested_category, u32(Open_Category.Default), .Acq_Rel)
+	category, ok := open_category_of_word(u64(word))
+	if !ok {
+		return .Default
+	}
+	return category
 }
 
 // The kept record of `settings` (src/md/features/module_settings.md, "The
@@ -1260,7 +1310,7 @@ setting_borders := [Setting]proc "contextless" (word: u64) -> bool {
 	.Scroll_Direction = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Scroll_Direction, word)},
 	.Primary_Button   = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Primary_Button, word)},
 	.Focus_Policy     = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Focus_Policy, word)},
-	.Window_Gap       = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Window_Gap, word)},
+	.Window_Gap       = window_gap_allowed,
 	.Pointer_Speed    = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Pointer_Speed, word)},
 	.Sticky_Keys      = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Sticky_Keys, word)},
 	.Slow_Keys_Ms     = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Slow_Keys_Ms, word)},

@@ -56,7 +56,14 @@ Desktop_Context_Action :: enum u32 {
 	Open_Palette              = 24,
 	Window_Toggle_Floating    = 25,
 	Window_Toggle_Fullscreen  = 26,
+	Window_Zoom_Header        = 27,
+	Window_Zoom_In            = 28,
+	Window_Zoom_Out           = 29,
+	Window_Zoom_Reset         = 30,
 }
+
+// Persistent label buffer for the "Zoom: <N>%" context-menu header row.
+desktop_zoom_menu_label: [24]u8
 
 // The entry of the menu of a title bar that moves its window to a workspace.
 @(rodata)
@@ -691,6 +698,37 @@ desktop_context_action :: proc "contextless" (act_id: u32) {
 			if target >= 0 {
 				_ = tiling_toggle_fullscreen_window(target)
 			}
+		case .Window_Zoom_Header:
+		case .Window_Zoom_In:
+			target := -1
+			if index, window_there := taskbar_menu_window_take(); window_there {
+				target = index
+			} else if front, ok := front_window_shown(); ok {
+				target = front
+			}
+			if target >= 0 {
+				_ = window_zoom_apply_step(target, 1)
+			}
+		case .Window_Zoom_Out:
+			target := -1
+			if index, window_there := taskbar_menu_window_take(); window_there {
+				target = index
+			} else if front, ok := front_window_shown(); ok {
+				target = front
+			}
+			if target >= 0 {
+				_ = window_zoom_apply_step(target, -1)
+			}
+		case .Window_Zoom_Reset:
+			target := -1
+			if index, window_there := taskbar_menu_window_take(); window_there {
+				target = index
+			} else if front, ok := front_window_shown(); ok {
+				target = front
+			}
+			if target >= 0 {
+				_ = window_zoom_apply_reset(target)
+			}
 		case .Window_Maximize:
 			if index, window_there := taskbar_menu_window_take(); window_there {
 				clients[index].minimized = false
@@ -1036,7 +1074,7 @@ desktop_window_menu_open :: proc "contextless" (client_index, x, y: int) {
 	tray_widget_close()
 	taskbar_menu_window = client_index
 	client := &clients[client_index]
-	items: [4 + len(bar.Workspace) - 1 + 1]interface.Context_Menu_Item
+	items: [4 + 4 + len(bar.Workspace) - 1 + 1]interface.Context_Menu_Item
 	count := 0
 	if tiling_session_is_i3() || tiling_window_is_tiled(client_index) {
 		use_alt := tiling_active_modifier() == .Alt
@@ -1050,6 +1088,20 @@ desktop_window_menu_open :: proc "contextless" (client_index, x, y: int) {
 		items[count] = {id = u32(Desktop_Context_Action.Window_Snap_Left), label = "Snap left", shortcut = "Ctrl+Shift+Left", separator_before = true}; count += 1
 		items[count] = {id = u32(Desktop_Context_Action.Window_Snap_Right), label = "Snap right", shortcut = "Ctrl+Shift+Right"}; count += 1
 	}
+	// Structured Zoom section: "Zoom: <N>%" + Zoom in / Zoom out / Reset zoom (100%).
+	title := system.name_of(client.title[:])
+	eff_eighths := window_effective_eighths(client)
+	zoom_pct := window_zoom_percent_of_eighths(eff_eighths)
+	zoom_writer := system.Writer{buffer = desktop_zoom_menu_label[:]}
+	system.write_part(&zoom_writer, "Zoom: ")
+	system.write_unsigned(&zoom_writer, u64(zoom_pct))
+	system.write_part(&zoom_writer, "%")
+	zoom_header := system.written(&zoom_writer)
+	zoom_delta := window_zoom_table_delta(&window_zoom_table, title)
+	items[count] = {id = u32(Desktop_Context_Action.Window_Zoom_Header), label = zoom_header, disabled = true, separator_before = true}; count += 1
+	items[count] = {id = u32(Desktop_Context_Action.Window_Zoom_In), label = "Zoom in", shortcut = "Ctrl++", disabled = eff_eighths >= WINDOW_ZOOM_MAX_EIGHTHS}; count += 1
+	items[count] = {id = u32(Desktop_Context_Action.Window_Zoom_Out), label = "Zoom out", shortcut = "Ctrl+-", disabled = eff_eighths <= WINDOW_ZOOM_MIN_EIGHTHS}; count += 1
+	items[count] = {id = u32(Desktop_Context_Action.Window_Zoom_Reset), label = "Reset zoom (100%)", shortcut = "Ctrl+0", disabled = zoom_delta == 0}; count += 1
 	// The other workspaces, in their order.
 	ws_start := count
 	for workspace in bar.Workspace {

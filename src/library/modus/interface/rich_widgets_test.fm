@@ -5,6 +5,7 @@
 _ft :: #import "std:testing"
 
 #import "std:testing"
+#import "modus:contract/draw_record"
 #import "modus:display"
 #import "modus:graphics"
 
@@ -390,6 +391,75 @@ text_input_rich_caret_selection_and_word_edit :: proc(t: ^testing.T) {
 	res = text_input(&frame, area, el, buf[:], &count)
 	frame_end(&frame)
 	testing.expect(t, res.changed && string(buf[:count]) == "!")
+
+	// Shift+Arrow selection draws a visible chosen-color highlight rectangle and supports copy/cut/paste.
+	copy(buf[:], "alpha beta gamma")
+	count = len("alpha beta gamma")
+	state.text_caret = 0
+	state.text_anchor = 0
+	input_clear(&input)
+	_ = input_add(&input, {kind = .Key, code = display.KEY_RIGHT, modifiers = display.MODIFIER_SHIFT, pressed = true})
+	_ = input_add(&input, {kind = .Key, code = display.KEY_RIGHT, modifiers = display.MODIFIER_SHIFT, pressed = true})
+	_ = input_add(&input, {kind = .Key, code = display.KEY_RIGHT, modifiers = display.MODIFIER_SHIFT, pressed = true})
+	_ = input_add(&input, {kind = .Key, code = display.KEY_RIGHT, modifiers = display.MODIFIER_SHIFT, pressed = true})
+	_ = input_add(&input, {kind = .Key, code = display.KEY_RIGHT, modifiers = display.MODIFIER_SHIFT, pressed = true})
+	frame = frame_begin(&table, &state, &input, 500)
+	_ = text_input(&frame, area, el, buf[:], &count)
+	frame_end(&frame)
+	sel_lo, sel_hi, has_sel := text_input_selection(&state, count)
+	testing.expect(t, has_sel && sel_lo == 0 && sel_hi == 5)
+	testing.expect(t, string(text_input_copy(buf[:], count, &state)) == "alpha")
+	has_sel_rect := false
+	for rec in table.records[:table.record_count] {
+		primitive, problem := draw_record.read(rec)
+		if problem != .None {
+			continue
+		}
+		if rect, ok := primitive.(draw_record.Draw_Rectangle); ok {
+			box := record_rectangle(rec)
+			if rect.color == draw_record.opaque(graphics.colors.chosen) && box.right - box.left == 5 * graphics.CELL_WIDTH {
+				has_sel_rect = true
+				break
+			}
+		}
+	}
+	testing.expect(t, has_sel_rect)
+
+	// Ctrl+X sets frame.copied and deferred cut metadata; completing the cut deletes the selected span.
+	input_clear(&input)
+	_ = input_add(&input, {kind = .Key, character = 'x', modifiers = display.MODIFIER_CONTROL, pressed = true})
+	frame = frame_begin(&table, &state, &input, 600)
+	_ = text_input(&frame, area, el, buf[:], &count)
+	testing.expect(t, frame.copy_given && string(frame.copied) == "alpha" && frame.cut_text_count == &count)
+	text_input_cut_sent(frame.cut_text_buf, frame.cut_text_count, frame.cut_text_lo, frame.cut_text_hi, frame.cut_text_state)
+	frame_end(&frame)
+	testing.expect(t, string(buf[:count]) == " beta gamma")
+
+	// Direct cut/paste helpers replace selection and update caret/anchor.
+	testing.expect(t, text_input_paste(buf[:], &count, &state, transmute([]u8)string("ALPHA")))
+	testing.expect(t, string(buf[:count]) == "ALPHA beta gamma")
+	state.text_anchor = 6
+	state.text_caret = 10
+	cut_out: [32]u8
+	copied, cut_ok := text_input_cut(buf[:], &count, &state, cut_out[:])
+	testing.expect(t, cut_ok && string(cut_out[:copied]) == "beta" && string(buf[:count]) == "ALPHA  gamma")
+
+	// Shift+End selects to end of line; Ctrl+Delete from start removes first word.
+	input_clear(&input)
+	_ = input_add(&input, {kind = .Key, code = display.KEY_HOME, pressed = true})
+	_ = input_add(&input, {kind = .Key, code = display.KEY_DELETE, modifiers = display.MODIFIER_CONTROL, pressed = true})
+	frame = frame_begin(&table, &state, &input, 700)
+	res = text_input(&frame, area, el, buf[:], &count)
+	frame_end(&frame)
+	testing.expect(t, res.changed && string(buf[:count]) == "gamma")
+
+	input_clear(&input)
+	_ = input_add(&input, {kind = .Key, code = display.KEY_END, modifiers = display.MODIFIER_SHIFT, pressed = true})
+	frame = frame_begin(&table, &state, &input, 800)
+	_ = text_input(&frame, area, el, buf[:], &count)
+	frame_end(&frame)
+	sel_lo, sel_hi, has_sel = text_input_selection(&state, count)
+	testing.expect(t, has_sel && sel_lo == 0 && sel_hi == len("gamma"))
 }
 
 run_rich_widgets_test :: proc() -> int {

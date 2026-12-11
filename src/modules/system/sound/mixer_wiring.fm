@@ -33,13 +33,28 @@ period_stage: [timed_stream.PERIOD_FRAMES * timed_stream.CHANNELS]i16
 // The frames of the null sink: never read.
 period_discard: [timed_stream.PERIOD_FRAMES * timed_stream.CHANNELS]i16
 
-// The test tone: a triangle wave at TONE_HERTZ in a node of its own.
+// The test tone: a 440 Hz stereo sine chime (~400 ms, 20 ms fade-in, 80 ms fade-out)
+// synthesized with a fixed-point quarter-wave lookup table in a node of its own.
 TONE_HERTZ :: 440
-TONE_PERIODS :: 50 // 500 ms of 10 ms periods.
+TONE_PERIODS :: 40 // 400 ms of 10 ms periods.
+TONE_TOTAL_FRAMES :: TONE_PERIODS * timed_stream.PERIOD_FRAMES
+TONE_FADE_IN_FRAMES :: 2 * timed_stream.PERIOD_FRAMES // 20 ms fade-in.
+TONE_FADE_OUT_FRAMES :: 8 * timed_stream.PERIOD_FRAMES // 80 ms fade-out.
 tone_stream: u32
 tone_periods_left: u32
 tone_phase: u32
+tone_frame_index: u32
 tone_stage: [timed_stream.PERIOD_FRAMES * timed_stream.CHANNELS]i16
+
+// Quarter-wave sine table: round(sin(i * pi / 128) * 12000) for i in 0..=64.
+@(rodata)
+SINE_QUARTER_TABLE := [65]i16 {
+	0, 294, 589, 883, 1176, 1469, 1761, 2052, 2341, 2629, 2916, 3201, 3483, 3764, 4043, 4319,
+	4592, 4863, 5131, 5395, 5657, 5915, 6169, 6420, 6667, 6910, 7148, 7383, 7613, 7838, 8059, 8274,
+	8485, 8691, 8891, 9087, 9276, 9460, 9638, 9811, 9978, 10138, 10293, 10441, 10583, 10719, 10848, 10971,
+	11087, 11196, 11299, 11394, 11483, 11565, 11640, 11708, 11769, 11823, 11870, 11910, 11942, 11967, 11986, 11996,
+	12000,
+}
 
 sound_mixer_service_init :: proc "contextless" (values: ^[op.CONTEXT_VALUES]u64) {
 	sound_live_mixer = {}
@@ -94,33 +109,61 @@ sound_period_mix :: proc "contextless" (period: []u8) {
 		inputs[count] = {client_stream, period_stage[:]}
 		count += 1
 	}
+	remove_tone := false
 	if tone_periods_left > 0 && tone_stream != 0 {
 		tone_fill()
 		inputs[count] = {tone_stream, tone_stage[:]}
 		count += 1
 		tone_periods_left -= 1
 		if tone_periods_left == 0 {
-			_ = sound_graph.node_remove(&audio_graph, tone_stream)
-			tone_stream = 0
+			remove_tone = true
 		}
 	}
 	sink := audio_graph.default_sink
 	if sink == hardware_sink {
 		_ = sound_graph.mix_graph_period(&audio_graph, sink, inputs[:count], out)
-		return
+	} else {
+		_ = sound_graph.mix_graph_period(&audio_graph, sink, inputs[:count], period_discard[:])
+		intrinsics.mem_zero(&period[0], len(period))
 	}
-	_ = sound_graph.mix_graph_period(&audio_graph, sink, inputs[:count], period_discard[:])
-	intrinsics.mem_zero(&period[0], len(period))
+	if remove_tone {
+		_ = sound_graph.node_remove(&audio_graph, tone_stream)
+		tone_stream = 0
+	}
+}
+
+sine_sample :: proc "contextless" (phase: u32) -> i32 {
+	quadrant := phase >> 30
+	idx := (phase >> 24) & 63
+	frac := i32((phase >> 16) & 255)
+	val: i32
+	if quadrant & 1 == 0 {
+		a := i32(SINE_QUARTER_TABLE[idx])
+		b := i32(SINE_QUARTER_TABLE[idx + 1])
+		val = a + (((b - a) * frac) >> 8)
+	} else {
+		a := i32(SINE_QUARTER_TABLE[64 - idx])
+		b := i32(SINE_QUARTER_TABLE[63 - idx])
+		val = a + (((b - a) * frac) >> 8)
+	}
+	return quadrant >= 2 ? -val : val
 }
 
 tone_fill :: proc "contextless" () {
 	step := u32(u64(TONE_HERTZ) * (1 << 32) / u64(timed_stream.FRAME_RATE))
 	for frame in 0 ..< timed_stream.PERIOD_FRAMES {
-		triangle := tone_phase < 1 << 31 ? tone_phase : ~tone_phase
-		sample := i16(i32(triangle >> 16) - 16384)
+		env: i32 = 1024
+		if tone_frame_index < TONE_FADE_IN_FRAMES {
+			env = i32(u64(tone_frame_index) * 1024 / TONE_FADE_IN_FRAMES)
+		} else if tone_frame_index >= TONE_TOTAL_FRAMES - TONE_FADE_OUT_FRAMES {
+			remaining := TONE_TOTAL_FRAMES - tone_frame_index
+			env = i32(u64(remaining) * 1024 / TONE_FADE_OUT_FRAMES)
+		}
+		sample := i16((sine_sample(tone_phase) * env) >> 10)
 		tone_stage[frame * 2] = sample
 		tone_stage[frame * 2 + 1] = sample
 		tone_phase += step
+		tone_frame_index += 1
 	}
 }
 
@@ -137,7 +180,17 @@ sound_tone_start :: proc "contextless" () -> bool {
 	tone_stream = id
 	tone_periods_left = TONE_PERIODS
 	tone_phase = 0
+	tone_frame_index = 0
 	return true
+}
+
+sound_tone_cancel :: proc "contextless" () {
+	if tone_stream != 0 {
+		_ = sound_graph.node_remove(&audio_graph, tone_stream)
+		tone_stream = 0
+	}
+	tone_periods_left = 0
+	tone_frame_index = 0
 }
 
 sound_mixer_observe_period :: proc "contextless" (frame_count, now_ns: u64) {

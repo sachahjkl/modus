@@ -1,9 +1,12 @@
-// Live reactive monitor state: 60-sample ring buffer for CPU, Memory, IPC rate,
-// and GPU presents, sparkline point projection, and a sortable process table.
+// Live reactive monitor state: 60-sample ring buffer for CPU (overall + per-core),
+// Memory breakdown (kernel/processes/free), Network TX/RX & Disk I/O, and IPC /
+// compositor frame activity, plus sparkline projection and a searchable, sortable
+// process table.
 #module monitor
 
 #import "modus:contract/draw_record"
 process_page :: #import "modus:contract/disk_process_page"
+op :: #import "modus:contract/operation"
 bus :: #import "modus:contract/session_bus"
 #import "internal:monitor/sample_history"
 
@@ -13,8 +16,12 @@ LIVE_STROKE_CAPACITY :: LIVE_HISTORY_CAPACITY
 LIVE_AREA_CAPACITY :: LIVE_HISTORY_CAPACITY + 3
 #assert(LIVE_AREA_CAPACITY <= draw_record.PATH_POINT_LIMIT)
 
-// Bounded capacity for the live sortable process table.
+// Maximum per-core bars displayed in the CPU utilization chart.
+MAX_CORES :: 8
+
+// Bounded capacity for the live sortable process table and search query.
 PROCESS_TABLE_CAPACITY :: 128
+SEARCH_QUERY_CAPACITY :: 32
 
 // Metric series tracked by Live_Ring.
 Live_Series :: enum u8 {
@@ -22,16 +29,28 @@ Live_Series :: enum u8 {
 	Memory       = 1,
 	Ipc_Rate     = 2,
 	Gpu_Presents = 3,
+	Net_Rx_Kbps  = 4,
+	Net_Tx_Kbps  = 5,
+	Disk_Io_Kbps = 6,
 }
 
-// One live metrics sample captured at a periodic tick or from sys.metrics.v1.
+// One live metrics sample captured at a periodic 2 Hz tick or from sys.metrics.v1.
 Live_Metric_Sample :: struct {
 	cpu_percent:        u64, // 0..100
+	core_count:         u64,
+	core_percent:       [MAX_CORES]u64,
 	memory_percent:     u64, // 0..100
 	memory_used_pages:  u64,
 	memory_total_pages: u64,
+	kernel_pages:       u64,
+	process_pages:      u64,
+	free_pages:         u64,
 	ipc_rate:           u64, // Kernel entries / IPC ops per second
 	gpu_presents:       u64, // GPU presents counter or rate
+	frame_time_us:      u64, // Last frame draw duration in microseconds
+	net_rx_kbps:        u64, // Network RX / I/O throughput in KB/s
+	net_tx_kbps:        u64, // Network TX throughput in KB/s
+	disk_io_kbps:       u64, // Disk / paging I/O throughput in KB/s
 	process_count:      u64,
 	timestamp_ms:       u64,
 }
@@ -46,6 +65,7 @@ Live_Ring :: struct {
 	memory_peak:  u64,
 	ipc_peak:     u64,
 	gpu_peak:     u64,
+	net_io_peak:  u64,
 }
 
 // live_ring_push appends one sample, overwriting the oldest when full, and
@@ -59,18 +79,20 @@ live_ring_push :: proc "contextless" (ring: ^Live_Ring, sample: Live_Metric_Samp
 		ring.head = (ring.head + 1) % LIVE_HISTORY_CAPACITY
 	}
 	ring.total_pushed += 1
-	cpu_p, mem_p, ipc_p, gpu_p: u64
+	cpu_p, mem_p, ipc_p, gpu_p, net_p: u64
 	for i in 0 ..< ring.count {
 		s := ring.samples[(ring.head + i) % LIVE_HISTORY_CAPACITY]
 		cpu_p = max(cpu_p, s.cpu_percent)
 		mem_p = max(mem_p, s.memory_percent)
 		ipc_p = max(ipc_p, s.ipc_rate)
 		gpu_p = max(gpu_p, s.gpu_presents)
+		net_p = max(net_p, max(s.net_rx_kbps + s.disk_io_kbps, s.net_tx_kbps))
 	}
 	ring.cpu_peak = cpu_p
 	ring.memory_peak = mem_p
 	ring.ipc_peak = ipc_p
 	ring.gpu_peak = gpu_p
+	ring.net_io_peak = net_p
 }
 
 // live_ring_at returns the sample at age_index (0 = oldest, count-1 = newest).
@@ -100,6 +122,12 @@ live_series_value :: proc "contextless" (sample: Live_Metric_Sample, series: Liv
 		return sample.ipc_rate
 	case .Gpu_Presents:
 		return sample.gpu_presents
+	case .Net_Rx_Kbps:
+		return sample.net_rx_kbps + sample.disk_io_kbps
+	case .Net_Tx_Kbps:
+		return sample.net_tx_kbps
+	case .Disk_Io_Kbps:
+		return sample.disk_io_kbps
 	}
 	return 0
 }
@@ -128,11 +156,17 @@ live_sample_from_kernel :: proc "contextless" (
 	if rate, ok := sample_history.rate_per_second(entries_delta, elapsed_ms); ok {
 		ipc = rate
 	}
+	free_p: u64
+	if total_pages > used_pages {
+		free_p = total_pages - used_pages
+	}
 	return Live_Metric_Sample {
 		cpu_percent        = cpu_pct,
+		core_count         = min(max(processors, 1), MAX_CORES),
 		memory_percent     = mem_pct,
 		memory_used_pages  = used_pages,
 		memory_total_pages = total_pages,
+		free_pages         = free_p,
 		ipc_rate           = ipc,
 		gpu_presents       = gpu_presents,
 		process_count      = process_count,
@@ -194,6 +228,8 @@ live_ring_sparkline_points :: proc "contextless" (
 		top = sample_history.rounded_top(ring.ipc_peak)
 	case .Gpu_Presents:
 		top = sample_history.rounded_top(ring.gpu_peak)
+	case .Net_Rx_Kbps, .Net_Tx_Kbps, .Disk_Io_Kbps:
+		top = sample_history.rounded_top(max(ring.net_io_peak, 10))
 	}
 	if top == 0 {
 		top = 1
@@ -235,6 +271,7 @@ Process_Sort_Column :: enum u8 {
 	Cpu    = 0,
 	Memory = 1,
 	Name   = 2,
+	Pid    = 3,
 }
 
 Sort_Direction :: enum u8 {
@@ -246,6 +283,7 @@ Sort_Direction :: enum u8 {
 Process_Row :: struct {
 	slot:             u64,
 	process_serial:   u64,
+	state:            op.Process_State,
 	name:             [32]u8,
 	name_len:         int,
 	resident_pages:   u64,
@@ -256,17 +294,90 @@ Process_Row :: struct {
 	disk_hash_prefix: [process_page.HASH_PREFIX_DIGITS]u8,
 }
 
-// Bounded live process table with active sort state.
+// Bounded live process table with active sort and search filter state.
 Process_Table :: struct {
 	rows:           [PROCESS_TABLE_CAPACITY]Process_Row,
 	count:          int,
 	sort_column:    Process_Sort_Column,
 	sort_direction: Sort_Direction,
+	search_buf:     [SEARCH_QUERY_CAPACITY]u8,
+	search_len:     int,
+	search_focused: bool,
 }
 
 process_row_name :: proc "contextless" (row: ^Process_Row) -> string {
 	n := clamp(row.name_len, 0, len(row.name))
 	return string(row.name[:n])
+}
+
+process_table_search_text :: proc "contextless" (table: ^Process_Table) -> string {
+	n := clamp(table.search_len, 0, SEARCH_QUERY_CAPACITY)
+	return string(table.search_buf[:n])
+}
+
+process_table_search_push_char :: proc "contextless" (table: ^Process_Table, ch: u8) -> bool {
+	if table.search_len >= SEARCH_QUERY_CAPACITY {
+		return false
+	}
+	if ch < 0x20 || ch > 0x7E {
+		return false
+	}
+	table.search_buf[table.search_len] = ch
+	table.search_len += 1
+	return true
+}
+
+process_table_search_backspace :: proc "contextless" (table: ^Process_Table) -> bool {
+	if table.search_len <= 0 {
+		return false
+	}
+	table.search_len -= 1
+	return true
+}
+
+process_table_search_clear :: proc "contextless" (table: ^Process_Table) {
+	table.search_len = 0
+}
+
+// process_row_matches_search checks case-insensitive ASCII substring match
+// against row name (or returns true when the query is empty).
+process_row_matches_search :: proc "contextless" (row: ^Process_Row, query: string) -> bool {
+	if len(query) == 0 {
+		return true
+	}
+	name_len := clamp(row.name_len, 0, len(row.name))
+	if len(query) > name_len {
+		return false
+	}
+	limit := name_len - len(query)
+	for start in 0 ..= limit {
+		matched := true
+		for i in 0 ..< len(query) {
+			if ascii_lower_byte(row.name[start + i]) != ascii_lower_byte(query[i]) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+// process_table_visible_count returns how many rows match the active search query.
+process_table_visible_count :: proc "contextless" (table: ^Process_Table) -> int {
+	query := process_table_search_text(table)
+	if len(query) == 0 {
+		return table.count
+	}
+	visible := 0
+	for i in 0 ..< table.count {
+		if process_row_matches_search(&table.rows[i], query) {
+			visible += 1
+		}
+	}
+	return visible
 }
 
 process_table_reset :: proc "contextless" (table: ^Process_Table) {
@@ -282,8 +393,8 @@ process_table_add :: proc "contextless" (table: ^Process_Table, row: Process_Row
 	return true
 }
 
-// process_table_toggle_sort switches to column (defaulting Name to Ascending,
-// Cpu and Memory to Descending) or flips direction when already active.
+// process_table_toggle_sort switches to column (defaulting Name and Pid to
+// Ascending, Cpu and Memory to Descending) or flips direction when already active.
 process_table_toggle_sort :: proc "contextless" (table: ^Process_Table, column: Process_Sort_Column) {
 	if table.sort_column == column {
 		if table.sort_direction == .Descending {
@@ -294,7 +405,7 @@ process_table_toggle_sort :: proc "contextless" (table: ^Process_Table, column: 
 		return
 	}
 	table.sort_column = column
-	if column == .Name {
+	if column == .Name || column == .Pid {
 		table.sort_direction = .Ascending
 	} else {
 		table.sort_direction = .Descending
@@ -353,6 +464,12 @@ process_row_comes_before :: proc "contextless" (a, b: ^Process_Row, column: Proc
 		}
 	case .Name:
 		cmp = compare_names_ascii(a, b)
+	case .Pid:
+		if a.slot < b.slot {
+			cmp = -1
+		} else if a.slot > b.slot {
+			cmp = 1
+		}
 	}
 	if cmp != 0 {
 		if direction == .Descending {
@@ -370,7 +487,7 @@ process_row_comes_before :: proc "contextless" (a, b: ^Process_Row, column: Proc
 		if a.cpu_share != b.cpu_share {
 			return a.cpu_share > b.cpu_share
 		}
-	case .Name:
+	case .Name, .Pid:
 	}
 	return a.slot < b.slot
 }
@@ -395,6 +512,10 @@ process_header_column_at :: proc "contextless" (p: ^Monitor_Places, x, y: int) -
 	if y < header.y || y >= header.y + header.height {
 		return .Cpu, false
 	}
+	pid_col := p.columns[.Pid]
+	if x >= int(pid_col.x) && x < int(pid_col.x + pid_col.width) {
+		return .Pid, true
+	}
 	name_col := p.columns[.Name]
 	if x >= int(name_col.x) && x < int(name_col.x + name_col.width) {
 		return .Name, true
@@ -409,4 +530,11 @@ process_header_column_at :: proc "contextless" (p: ^Monitor_Places, x, y: int) -
 		return .Cpu, true
 	}
 	return .Cpu, false
+}
+
+// search_box_hit reports whether pointer coordinate (x, y) lies inside the
+// process table search box.
+search_box_hit :: proc "contextless" (p: ^Monitor_Places, x, y: int) -> bool {
+	box := p.table_search
+	return box.width > 0 && x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height
 }

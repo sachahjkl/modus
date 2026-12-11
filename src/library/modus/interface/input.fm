@@ -343,6 +343,11 @@ Frame :: struct {
 	copied:              []u8, // The text that the element with the focus gives to a copy: memory of the caller, until the end of the frame.
 	copy_given:          bool, // An element took the copy of this frame.
 	cut_area:            ^Text_Area_State, // The multi-line text input whose selection a cut removes once the copy went (text_area_cut_sent). nil: no cut.
+	cut_text_buf:        []u8, // The single-line text_input buffer whose range a cut removes once the copy went (text_input_cut_sent).
+	cut_text_count:      ^int, // Count pointer for cut_text_buf. nil: no single-line cut.
+	cut_text_lo:         int, // Start byte of the pending single-line cut.
+	cut_text_hi:         int, // End byte of the pending single-line cut.
+	cut_text_state:      ^Interface_State, // Interface_State whose caret and anchor update when cut_text completes.
 	paste_taken:         bool, // An element took the paste of this frame, inserted or refused.
 	// Scoped widget theme stack for the current frame (theme.odin).
 	theme_stack:         [THEME_STACK_CAPACITY]Widget_Theme,

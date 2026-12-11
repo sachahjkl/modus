@@ -70,6 +70,10 @@ MESSAGE_SLOT_BYTES :: 16
 PERIOD_PAGES :: 2
 #assert(PERIOD_PAGES == (timed_stream.PERIODS_GIVEN * timed_stream.PERIOD_BYTES + system.PAGE_SIZE - 1) / system.PAGE_SIZE)
 
+// The root service puts the Serve ring in pci.GRANT_FIRMWARE (slot 13)
+// because pci.GRANT_BAR occupies slots 5..10 and collides with system.GRANT_SERVICE (5).
+SOUND_SERVICE_RING_SLOT :: pci.GRANT_FIRMWARE
+
 // The queues of a virtio sound device (virtio 1.2, 5.14.2).
 QUEUE_CONTROL :: 0
 QUEUE_TRANSMIT :: 2
@@ -106,7 +110,8 @@ region: [^]u8
 region_size: u64
 
 // The stream.
-started: bool
+pcm_started: bool // True once virtio-snd accepted PCM_START and transmit_queue is pumping periods.
+started: bool // True once the timed_stream client called Start.
 anchor: timed_stream.Anchor
 periods: sound_device.Periods
 underruns: u64
@@ -428,8 +433,31 @@ periods_give :: proc "contextless" () -> (wake_at: u64) {
 	}
 }
 
-// stream_start starts the device, sets the anchor at its answer, and gives
-// it the first periods: silence until the first record.
+// pcm_stream_ensure_started starts the virtio-snd output stream once so both
+// timed_stream clients and standalone play_test_tone calls can emit audio.
+pcm_stream_ensure_started :: proc "contextless" () -> (ok: bool, device_code: u32, timed_out: bool) {
+	if pcm_started {
+		return true, 0, false
+	}
+	request := ([^]u32)(&messages[MESSAGE_REQUEST])
+	request[0] = REQUEST_PCM_START
+	request[1] = stream_number
+	response, length, answered := control_call(8, sound_device.ANSWER_CODE_BYTES)
+	if !answered {
+		stop_reason = "the device did not answer PCM_START"
+		return false, 0, true
+	}
+	if answer, code := sound_device.answer_of(response[:], length); answer != .Ok {
+		return false, code, false
+	}
+	pcm_started = true
+	anchor = {frame = 0, time = system.nanoseconds()}
+	periods = {}
+	return true, 0, false
+}
+
+// stream_start starts the device (if not already running for test tone),
+// sets the client anchor, and gives the first periods: silence until the first record.
 stream_start :: proc "contextless" (command: ring.Record) -> (timed_stream.Status, [7]u64) {
 	START :: u32(timed_stream.Command.Start)
 	if index, damaged := timed_stream.damaged_value(.Start, command.values); damaged {
@@ -441,25 +469,29 @@ stream_start :: proc "contextless" (command: ring.Record) -> (timed_stream.Statu
 	if region_memory == 0 {
 		return .No_Region, errors.ring_fail(START, .Absent, .Region, 0)
 	}
-	request := ([^]u32)(&messages[MESSAGE_REQUEST])
-	request[0] = REQUEST_PCM_START
-	request[1] = stream_number
-	response, length, answered := control_call(8, sound_device.ANSWER_CODE_BYTES)
-	if !answered {
-		stop_reason = "the device did not answer PCM_START"
-		return .Device_Error, errors.ring_fail(START, .No_Answer, .Milliseconds, 0, 0, DEVICE_ANSWER_BOUND_MILLISECONDS, i64(errors.Unanswered.Device))
-	}
-	if answer, code := sound_device.answer_of(response[:], length); answer != .Ok {
-		return .Device_Error, errors.ring_fail(START, .Device, .None, 0, 0, 0, i64(code))
+	was_running := pcm_started
+	pcm_ok, device_code, timed_out := pcm_stream_ensure_started()
+	if !pcm_ok {
+		if timed_out {
+			return .Device_Error, errors.ring_fail(START, .No_Answer, .Milliseconds, 0, 0, DEVICE_ANSWER_BOUND_MILLISECONDS, i64(errors.Unanswered.Device))
+		}
+		return .Device_Error, errors.ring_fail(START, .Device, .None, 0, 0, 0, i64(device_code))
 	}
 	started = true
-	anchor = {frame = 0, time = system.nanoseconds()}
-	periods = {}
-	periods_give()
-	virtio.notify(&transmit_queue)
+	start_time := anchor.time
+	if was_running {
+		if next_time, ok := timed_stream.time_of_frame(anchor, periods.next_frame); ok {
+			start_time = next_time
+		} else {
+			start_time = system.nanoseconds()
+		}
+	} else {
+		periods_give()
+		virtio.notify(&transmit_queue)
+	}
 	latency, _ := timed_stream.time_of_frame({}, timed_stream.PERIODS_GIVEN * timed_stream.PERIOD_FRAMES)
-	system.log_fact(.Info, Stream_Started{frame_zero_time = value_kinds.Time_In_Nanoseconds(anchor.time), held_time = value_kinds.Time_In_Nanoseconds(latency)})
-	return .Ok, {0 = anchor.time, 1 = latency, 2 = u64(timed_stream.Format.Signed_16_Stereo_48000)}
+	system.log_fact(.Info, Stream_Started{frame_zero_time = value_kinds.Time_In_Nanoseconds(start_time), held_time = value_kinds.Time_In_Nanoseconds(latency)})
+	return .Ok, {0 = start_time, 1 = latency, 2 = u64(timed_stream.Format.Signed_16_Stereo_48000)}
 }
 
 // play takes one record: the border, the region, then its place in time.
@@ -598,7 +630,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// the process is a context of a service; any other leaves `service` zero,
 	// and service_wait and service_run do nothing.
 	if ctx.values[system.GRANT_VALUE_FILE_SIZE] != 0 {
-		service, _ = system.service_open(ctx)
+		if ctx.handles[SOUND_SERVICE_RING_SLOT] != 0 {
+			copied := ctx^
+			copied.handles[system.GRANT_SERVICE] = ctx.handles[SOUND_SERVICE_RING_SLOT]
+			service, _ = system.service_open(&copied)
+		} else {
+			service, _ = system.service_open(ctx)
+		}
 	}
 
 	// The start is done: the first state of work of the process
@@ -630,7 +668,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if virtio.used_ready(&control_queue) {
 			device_failed("the device answered a control request that was not given")
 		}
-		if started {
+		if pcm_started {
 			if virtio.status_read(&device) & virtio.STATUS_NEEDS_RESET != 0 {
 				device_failed("the device needs a reset")
 			}

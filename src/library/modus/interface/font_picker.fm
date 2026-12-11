@@ -1,0 +1,445 @@
+// Reusable freestanding Font Picker with live Specimen Viewer for
+// modus:interface (zero-heap, inspired by Trame's font_picker.fm).
+#module interface
+
+#import "modus:display"
+#import "modus:graphics"
+
+// Responsive split threshold: horizontal split at or above 480 px, stacked below.
+FONT_PICKER_SPLIT_MIN_WIDTH :: 480
+FONT_PICKER_GAP :: 8
+FONT_PICKER_SEARCH_HEIGHT :: 28
+FONT_PICKER_CARD_PAD :: 10
+FONT_PICKER_PILL_HEIGHT :: 20
+FONT_PICKER_PREVIEW_SIZES :: [3]u16{12, 16, 24}
+
+FONT_PICKER_SPECIMEN_GLYPHS :: "Aa Bb Cc 0O 1Il -> !="
+FONT_PICKER_SPECIMEN_PANGRAM :: "The quick brown fox jumps over the lazy dog 0123456789"
+FONT_PICKER_PREVIEW_HEADER :: "12 px · 16 px · 24 px"
+
+// Inline capacity: fast index cache for filtered font lists without heap allocation.
+@(private = "file")
+FONT_PICKER_INDEX_CACHE :: 256
+
+// One selectable font entry in the picker.
+Font_Entry :: struct {
+	name:      string,
+	subtitle:  string,
+	badge:     string,
+	is_mono:   bool,
+	is_vector: bool,
+	id:        u32,
+}
+
+// Persistent state kept by the caller across frames.
+Font_Picker_State :: struct {
+	list:             List_View_State,
+	query:            [64]u8,
+	query_len:        int,
+	query_caret:      int,
+	query_anchor:     int,
+	preview_size_idx: int,
+}
+
+// font_picker_preview_size_px maps a preview size index (0..2) to 12, 16, or 24 px.
+font_picker_preview_size_px :: proc "contextless" (preview_size_idx: int) -> u16 {
+	sizes := FONT_PICKER_PREVIEW_SIZES
+	return sizes[clamp(preview_size_idx, 0, len(sizes) - 1)]
+}
+
+// font_picker_entry_badge returns the caller badge if non-empty, or a
+// combined Vector/Bitmap and Mono/UI badge derived from entry flags.
+font_picker_entry_badge :: proc "contextless" (entry: Font_Entry) -> string {
+	if len(entry.badge) > 0 {
+		return entry.badge
+	}
+	if entry.is_vector {
+		return entry.is_mono ? "Vector · Mono" : "Vector · UI"
+	}
+	return entry.is_mono ? "Bitmap · Mono" : "Bitmap · UI"
+}
+
+// font_picker_matches reports whether entry matches the case-insensitive search query.
+font_picker_matches :: proc "contextless" (entry: Font_Entry, query: string) -> bool {
+	if len(query) == 0 {
+		return true
+	}
+	if _, _, ok := list_view_find_match_ci(entry.name, query); ok {
+		return true
+	}
+	if _, _, ok := list_view_find_match_ci(entry.subtitle, query); ok {
+		return true
+	}
+	if _, _, ok := list_view_find_match_ci(font_picker_entry_badge(entry), query); ok {
+		return true
+	}
+	return false
+}
+
+// font_picker_layout splits area into the list pane and specimen pane:
+// side-by-side when area.width >= FONT_PICKER_SPLIT_MIN_WIDTH, stacked when narrow.
+font_picker_layout :: proc "contextless" (area: Area) -> (list_pane, specimen_pane: Area, is_split: bool) {
+	if area.width <= 0 || area.height <= 0 {
+		return {}, {}, false
+	}
+	if area.width >= FONT_PICKER_SPLIT_MIN_WIDTH {
+		is_split = true
+		usable_w := max(area.width - FONT_PICKER_GAP, 0)
+		list_w := (usable_w * 52) / 100
+		spec_w := max(usable_w - list_w, 0)
+		list_pane = Area{area.x, area.y, list_w, area.height}
+		specimen_pane = Area{area.x + list_w + FONT_PICKER_GAP, area.y, spec_w, area.height}
+		return list_pane, specimen_pane, true
+	}
+	is_split = false
+	usable_h := max(area.height - FONT_PICKER_GAP, 0)
+	list_h := (usable_h * 55) / 100
+	spec_h := max(usable_h - list_h, 0)
+	list_pane = Area{area.x, area.y, area.width, list_h}
+	specimen_pane = Area{area.x, area.y + list_h + FONT_PICKER_GAP, area.width, spec_h}
+	return list_pane, specimen_pane, false
+}
+
+@(private = "file")
+Font_Picker_View :: struct {
+	fonts:        []Font_Entry,
+	query:        string,
+	active_id:    u32,
+	cached:       [FONT_PICKER_INDEX_CACHE]int,
+	cached_count: int,
+}
+
+@(private = "file")
+font_picker_source_index :: proc "contextless" (view: ^Font_Picker_View, filtered_index: int) -> int {
+	if filtered_index < 0 {
+		return -1
+	}
+	if filtered_index < view.cached_count {
+		return view.cached[filtered_index]
+	}
+	seen := 0
+	for entry, i in view.fonts {
+		if font_picker_matches(entry, view.query) {
+			if seen == filtered_index {
+				return i
+			}
+			seen += 1
+		}
+	}
+	return -1
+}
+
+@(private = "file")
+font_picker_row_at :: proc "contextless" (user: rawptr, index: int) -> List_View_Row {
+	view := (^Font_Picker_View)(user)
+	src_idx := font_picker_source_index(view, index)
+	if src_idx < 0 || src_idx >= len(view.fonts) {
+		return {}
+	}
+	entry := view.fonts[src_idx]
+	return List_View_Row{
+		label    = entry.name,
+		subtitle = entry.subtitle,
+		badge    = font_picker_entry_badge(entry),
+		active   = entry.id == view.active_id,
+	}
+}
+
+@(private = "file")
+font_picker_draw_pill :: proc "contextless" (table: ^Draw_Table, x, y, max_x: int, label: string, bg, fg: graphics.Color) -> int {
+	if len(label) == 0 || x >= max_x {
+		return x
+	}
+	pill_w := text_measured_width(table, FONT_CAPTION, label) + 12
+	if x + pill_w > max_x {
+		return x
+	}
+	draw_bordered_box(table, x, y, pill_w, FONT_PICKER_PILL_HEIGHT, bg, graphics.colors.edge)
+	text_h := line_height(FONT_CAPTION)
+	draw_text(table, x + 6, y + (FONT_PICKER_PILL_HEIGHT - text_h) / 2, label, fg, FONT_CAPTION)
+	return x + pill_w + 6
+}
+
+@(private = "file")
+font_picker_specimen_font :: proc "contextless" (is_mono: bool, size_px: u16) -> Font {
+	kind := is_mono ? Font_Kind.Cells_8x16 : Font_Kind.Interface
+	candidate := Font{kind = kind, size = size_px * TEXT_SIZE_UNITS}
+	if font_size_valid(candidate) {
+		return candidate
+	}
+	return Font{kind = kind}
+}
+
+@(private = "file")
+font_picker_draw_specimen :: proc "contextless" (
+	frame: ^Frame,
+	area: Area,
+	state: ^Font_Picker_State,
+	entry: Font_Entry,
+	has_entry: bool,
+) {
+	if area.width <= 2 || area.height <= 2 {
+		return
+	}
+	table := frame.table
+	theme := theme_current(frame)
+	draw_bordered_box(table, area.x, area.y, area.width, area.height, theme.card_bottom, graphics.colors.edge)
+
+	inner := Area{area.x + 1, area.y + 1, area.width - 2, area.height - 2}
+	if inner.width <= 0 || inner.height <= 0 {
+		return
+	}
+
+	draw_clip_push(table, inner.x, inner.y, inner.width, inner.height)
+	defer draw_clip_pop(table)
+
+	if !has_entry {
+		msg := text_fit(table, FONT_INTERFACE, "No matching fonts", max(inner.width - 2 * FONT_PICKER_CARD_PAD, 0))
+		if len(msg) > 0 {
+			draw_text(table, inner.x + FONT_PICKER_CARD_PAD, inner.y + FONT_PICKER_CARD_PAD, msg, theme.text_dim, FONT_INTERFACE)
+		}
+		return
+	}
+
+	pad := FONT_PICKER_CARD_PAD
+	content_x := inner.x + pad
+	content_w := max(inner.width - 2 * pad, 0)
+	max_x := inner.x + inner.width - pad
+	max_y := inner.y + inner.height - pad
+
+	// Header band: font name + metadata pills.
+	title_h := line_height(FONT_INTERFACE_BOLD)
+	header_h := min(pad + title_h + 6 + FONT_PICKER_PILL_HEIGHT + pad, inner.height)
+	draw_rectangle(table, inner.x, inner.y, inner.width, header_h, theme.card_top)
+	if inner.y + header_h < inner.y + inner.height {
+		draw_rectangle(table, inner.x, inner.y + header_h, inner.width, 1, graphics.colors.edge)
+	}
+
+	cursor_y := inner.y + pad
+	if content_w > 0 && cursor_y + title_h <= inner.y + header_h {
+		fitted_name := text_fit(table, FONT_INTERFACE_BOLD, entry.name, content_w)
+		if len(fitted_name) > 0 {
+			draw_text(table, content_x, cursor_y, fitted_name, theme.text_strong, FONT_INTERFACE_BOLD)
+		}
+	}
+	cursor_y += title_h + 6
+
+	if cursor_y + FONT_PICKER_PILL_HEIGHT <= inner.y + header_h {
+		pill_x := content_x
+		kind_label := entry.is_vector ? "Vector" : "Bitmap"
+		kind_bg := entry.is_vector ? theme.chosen : theme.track
+		kind_fg := entry.is_vector ? theme.text_on_chosen : theme.text
+		pill_x = font_picker_draw_pill(table, pill_x, cursor_y, max_x, kind_label, kind_bg, kind_fg)
+
+		spacing_label := entry.is_mono ? "Monospace" : "Proportional"
+		pill_x = font_picker_draw_pill(table, pill_x, cursor_y, max_x, spacing_label, theme.track, theme.text)
+
+		if len(entry.subtitle) > 0 && pill_x < max_x {
+			sub_room := max_x - pill_x
+			fitted_sub := text_fit(table, FONT_CAPTION, entry.subtitle, sub_room)
+			if len(fitted_sub) > 0 {
+				sub_h := line_height(FONT_CAPTION)
+				draw_text(table, pill_x, cursor_y + (FONT_PICKER_PILL_HEIGHT - sub_h) / 2, fitted_sub, theme.text_dim, FONT_CAPTION)
+			}
+		}
+	}
+
+	// Body: multi-size preview header + interactive size selector + specimen lines.
+	body_y := inner.y + header_h + pad
+	caption_h := line_height(FONT_CAPTION)
+	if body_y + caption_h <= max_y && content_w > 0 {
+		// Clickable size segments ("12 px", "16 px", "24 px") when room permits;
+		// otherwise render the compact combined header text.
+		seg_h := max(caption_h + 6, 20)
+		if content_w >= 160 && body_y + seg_h <= max_y {
+			seg_w := min(content_w, 198)
+			seg_labels := [3]string{"12 px", "16 px", "24 px"}
+			hovered_seg := -1
+			if frame.input != nil && frame.input.pointer_known {
+				hovered_seg = segmented_hit_index(content_x, body_y, seg_w, seg_h, 3, frame.input.pointer_x, frame.input.pointer_y)
+				if frame.input.pressed {
+					hit := segmented_hit_index(content_x, body_y, seg_w, seg_h, 3, frame.input.press_x, frame.input.press_y)
+					if hit >= 0 {
+						state.preview_size_idx = hit
+					}
+				}
+			}
+			state.preview_size_idx = clamp(state.preview_size_idx, 0, 2)
+			draw_segmented_control(table, content_x, body_y, seg_w, seg_h, seg_labels[:], state.preview_size_idx, hovered_seg)
+			// Also show the compact size summary text when extra horizontal room exists.
+			summary_x := content_x + seg_w + 8
+			if summary_x < max_x {
+				summary := text_fit(table, FONT_CAPTION, FONT_PICKER_PREVIEW_HEADER, max_x - summary_x)
+				if len(summary) > 0 {
+					draw_text(table, summary_x, body_y + (seg_h - caption_h) / 2, summary, theme.text_dim, FONT_CAPTION)
+				}
+			}
+			body_y += seg_h + 10
+		} else {
+			hdr := text_fit(table, FONT_CAPTION, FONT_PICKER_PREVIEW_HEADER, content_w)
+			if len(hdr) > 0 {
+				draw_text(table, content_x, body_y, hdr, theme.text_dim, FONT_CAPTION)
+			}
+			body_y += caption_h + 8
+		}
+	}
+
+	active_px := font_picker_preview_size_px(state.preview_size_idx)
+	specimen_font := font_picker_specimen_font(entry.is_mono, active_px)
+	specimen_h := line_height(specimen_font)
+
+	// Line 1: glyph legibility specimen.
+	if body_y + specimen_h <= max_y && content_w > 0 {
+		glyphs := text_fit(table, specimen_font, FONT_PICKER_SPECIMEN_GLYPHS, content_w)
+		if len(glyphs) > 0 {
+			draw_text(table, content_x, body_y, glyphs, theme.text_strong, specimen_font)
+		}
+		body_y += specimen_h + 8
+	}
+
+	// Line 2: pangram + numerals specimen.
+	if body_y + specimen_h <= max_y && content_w > 0 {
+		pangram := text_fit(table, specimen_font, FONT_PICKER_SPECIMEN_PANGRAM, content_w)
+		if len(pangram) > 0 {
+			draw_text(table, content_x, body_y, pangram, theme.text, specimen_font)
+		}
+		body_y += specimen_h + 10
+	}
+
+	// Optional secondary preview sizes (12 px, 16 px, 24 px) when vertical room remains.
+	sizes := FONT_PICKER_PREVIEW_SIZES
+	for sz, idx in sizes {
+		if idx == state.preview_size_idx {
+			continue
+		}
+		f := font_picker_specimen_font(entry.is_mono, sz)
+		lh := line_height(f)
+		if body_y + lh > max_y || content_w <= 0 {
+			break
+		}
+		sample := text_fit(table, f, FONT_PICKER_SPECIMEN_GLYPHS, content_w)
+		if len(sample) > 0 {
+			draw_text(table, content_x, body_y, sample, theme.text_dim, f)
+		}
+		body_y += lh + 4
+	}
+}
+
+// font_picker_draw draws a searchable virtualized font list paired with a live
+// Font Specimen Viewer. Returns (chosen_id, true) when the user activates a font.
+font_picker_draw :: proc "contextless" (
+	frame: ^Frame,
+	area: Area,
+	state: ^Font_Picker_State,
+	fonts: []Font_Entry,
+	active_id: u32,
+) -> (chosen_id: u32, chosen: bool) {
+	if frame == nil || frame.table == nil || frame.state == nil || frame.input == nil || state == nil {
+		return 0, false
+	}
+	if area.width <= 4 || area.height <= 4 {
+		return 0, false
+	}
+
+	state.query_len = clamp(state.query_len, 0, len(state.query))
+	state.preview_size_idx = clamp(state.preview_size_idx, 0, len(FONT_PICKER_PREVIEW_SIZES) - 1)
+
+	list_pane, specimen_pane, _ := font_picker_layout(area)
+
+	// Search input at the top of the list pane.
+	search_h := min(FONT_PICKER_SEARCH_HEIGHT, list_pane.height)
+	search_area := Area{list_pane.x, list_pane.y, list_pane.width, search_h}
+	search_id := identity("font_picker_search")
+	search_res := text_input(frame, search_area, search_id, state.query[:], &state.query_len, "Search fonts...", "Search fonts")
+	if search_res.focused {
+		state.query_caret = clamp(frame.state.text_caret, 0, state.query_len)
+		state.query_anchor = clamp(frame.state.text_anchor, 0, state.query_len)
+	}
+	if search_res.changed {
+		state.list.scroll_px = 0
+		state.list.focused_index = 0
+	}
+
+	query := string(state.query[:state.query_len])
+
+	// Build zero-heap filtered view.
+	view := Font_Picker_View{
+		fonts     = fonts,
+		query     = query,
+		active_id = active_id,
+	}
+	matched_count := 0
+	for entry, i in fonts {
+		if font_picker_matches(entry, query) {
+			if view.cached_count < FONT_PICKER_INDEX_CACHE {
+				view.cached[view.cached_count] = i
+				view.cached_count += 1
+			}
+			matched_count += 1
+		}
+	}
+
+	// Virtualized List_View below the search input with submatch highlighting.
+	list_y := list_pane.y + search_h + 6
+	list_h := max(list_pane.height - search_h - 6, 0)
+	list_area := Area{list_pane.x, list_y, list_pane.width, list_h}
+	style := LIST_VIEW_STYLE_DEFAULT
+	style.highlight_query = query
+
+	activated_idx, _ := list_view_draw(frame, list_area, &state.list, matched_count, font_picker_row_at, &view, style, focused = !search_res.focused)
+
+	// Allow Up/Down navigation while the search field holds focus, and Enter to confirm.
+	if search_res.focused && matched_count > 0 {
+		for &key in frame.input.keys[:frame.input.key_count] {
+			if key.taken || key.modifiers & (display.MODIFIER_CONTROL | display.MODIFIER_ALT) != 0 {
+				continue
+			}
+			if key.code == display.KEY_UP || key.code == display.KEY_DOWN || key.code == display.KEY_PAGE_UP || key.code == display.KEY_PAGE_DOWN {
+				page_rows := max((list_area.height - 2) / list_view_row_height(style), 1)
+				state.list.focused_index = list_view_key_target(state.list.focused_index, key.code, page_rows, matched_count)
+				list_view_scroll_to_row(&state.list, state.list.focused_index, max(list_area.height - 2, 0), list_view_row_height(style), matched_count)
+				key.taken = true
+			}
+		}
+		if search_res.activated && activated_idx < 0 {
+			activated_idx = clamp(state.list.focused_index, 0, matched_count - 1)
+		}
+	}
+
+	if activated_idx >= 0 && activated_idx < matched_count {
+		if src_idx := font_picker_source_index(&view, activated_idx); src_idx >= 0 && src_idx < len(fonts) {
+			chosen_id = fonts[src_idx].id
+			chosen = true
+		}
+	}
+
+	// Pick the font to show in the Specimen Viewer: hovered > focused > active > first.
+	preview_entry: Font_Entry
+	has_preview := false
+	if state.list.hovered_index >= 0 && state.list.hovered_index < matched_count {
+		if src_idx := font_picker_source_index(&view, state.list.hovered_index); src_idx >= 0 {
+			preview_entry = fonts[src_idx]
+			has_preview = true
+		}
+	} else if state.list.focused_index >= 0 && state.list.focused_index < matched_count {
+		if src_idx := font_picker_source_index(&view, state.list.focused_index); src_idx >= 0 {
+			preview_entry = fonts[src_idx]
+			has_preview = true
+		}
+	} else {
+		for entry in fonts {
+			if entry.id == active_id {
+				preview_entry = entry
+				has_preview = true
+				break
+			}
+		}
+		if !has_preview && len(fonts) > 0 {
+			preview_entry = fonts[0]
+			has_preview = true
+		}
+	}
+
+	font_picker_draw_specimen(frame, specimen_pane, state, preview_entry, has_preview)
+	return chosen_id, chosen
+}

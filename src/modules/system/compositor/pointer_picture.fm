@@ -77,6 +77,100 @@ pointer_shape: pointer_pictures.Pointer_Shape // The shape that the screen shows
 pointer_chosen: pointer_pictures.Chosen // Its picture, which the next frame draws.
 pointer_drawn: Rectangle // The rectangle of the picture on the screen.
 pointer_drawn_valid: bool
+
+// Static scratch surface for scaled pointer bitmaps (1.0x / 1.5x / 2.0x) so
+// pointer size changes visibly scale both bitmap and hot-spot with zero allocation.
+POINTER_SCALED_MAX_DIM :: 128
+pointer_scaled_pixels: [POINTER_SCALED_MAX_DIM * POINTER_SCALED_MAX_DIM]graphics.Color
+pointer_scaled_width, pointer_scaled_height: int
+pointer_scaled_hot_x, pointer_scaled_hot_y: int
+pointer_scaled_active: bool
+pointer_scaled_percent: int
+
+// pointer_arrow_square_size returns the pixel size of one square of the fallback
+// arrow scaled by live_pointer_percent (100% -> 2px, 150% -> 3px, 200% -> 4px).
+pointer_arrow_square_size :: proc "contextless" () -> int {
+	return max(1, (POINTER_ARROW_SQUARE * live_pointer_percent + 50) / 100)
+}
+
+// pointer_invalidate damages the currently drawn pointer rectangle (so shrinking
+// the cursor leaves no stale pixels), invalidates the cached cursor surface, and
+// immediately rebuilds it at the current size/theme/form.
+pointer_invalidate :: proc "contextless" () {
+	if pointer_drawn_valid {
+		damage_screen_add(pointer_drawn.left, pointer_drawn.top, pointer_drawn.right - pointer_drawn.left, pointer_drawn.bottom - pointer_drawn.top)
+		pointer_drawn_valid = false
+	}
+	pointer_scaled_active = false
+	pointer_scaled_percent = 0
+	pointer_update(0)
+}
+
+// pointer_rebuild_scaled resamples chosen.pixels (premultiplied 0xAARRGGBB) into
+// pointer_scaled_pixels when the requested pointer size differs from the native
+// theme picture size, and scales the hot-spot proportionally.
+@(private = "file")
+pointer_rebuild_scaled :: proc "contextless" (chosen: pointer_pictures.Chosen) {
+	pointer_scaled_active = false
+	pointer_scaled_percent = live_pointer_percent
+	src_w := int(chosen.picture.width)
+	src_h := int(chosen.picture.height)
+	if src_w <= 0 || src_h <= 0 || len(chosen.pixels) < src_w * src_h {
+		return
+	}
+	target := clamp(int(pointer_size_asked()), 16, POINTER_SCALED_MAX_DIM)
+	if live_pointer_percent == 100 && src_w == target {
+		return
+	}
+	dst_w := target
+	dst_h := clamp((src_h * dst_w + src_w / 2) / src_w, 1, POINTER_SCALED_MAX_DIM)
+	if dst_w == src_w && dst_h == src_h {
+		return
+	}
+	// Bilinear resample in premultiplied 0xAARRGGBB using 8-bit fixed-point fractions.
+	for dy in 0 ..< dst_h {
+		sy_fp := (dy * src_h * 256) / dst_h
+		y0 := min(sy_fp >> 8, src_h - 1)
+		y1 := min(y0 + 1, src_h - 1)
+		fy := u32(sy_fp & 0xFF)
+		iy := 256 - fy
+		row0 := y0 * src_w
+		row1 := y1 * src_w
+		dst_row := dy * dst_w
+		for dx in 0 ..< dst_w {
+			sx_fp := (dx * src_w * 256) / dst_w
+			x0 := min(sx_fp >> 8, src_w - 1)
+			x1 := min(x0 + 1, src_w - 1)
+			fx := u32(sx_fp & 0xFF)
+			ix := 256 - fx
+
+			p00 := u32(chosen.pixels[row0 + x0])
+			p10 := u32(chosen.pixels[row0 + x1])
+			p01 := u32(chosen.pixels[row1 + x0])
+			p11 := u32(chosen.pixels[row1 + x1])
+
+			w00 := ix * iy
+			w10 := fx * iy
+			w01 := ix * fy
+			w11 := fx * fy
+
+			a := (((p00 >> 24) & 0xFF) * w00 + ((p10 >> 24) & 0xFF) * w10 + ((p01 >> 24) & 0xFF) * w01 + ((p11 >> 24) & 0xFF) * w11 + 32768) >> 16
+			r := (((p00 >> 16) & 0xFF) * w00 + ((p10 >> 16) & 0xFF) * w10 + ((p01 >> 16) & 0xFF) * w01 + ((p11 >> 16) & 0xFF) * w11 + 32768) >> 16
+			g := (((p00 >> 8) & 0xFF) * w00 + ((p10 >> 8) & 0xFF) * w10 + ((p01 >> 8) & 0xFF) * w01 + ((p11 >> 8) & 0xFF) * w11 + 32768) >> 16
+			b := ((p00 & 0xFF) * w00 + (p10 & 0xFF) * w10 + (p01 & 0xFF) * w01 + (p11 & 0xFF) * w11 + 32768) >> 16
+			// Keep premultiplied invariant (r, g, b <= a) after rounding.
+			r = min(r, a)
+			g = min(g, a)
+			b = min(b, a)
+			pointer_scaled_pixels[dst_row + dx] = graphics.Color((a << 24) | (r << 16) | (g << 8) | b)
+		}
+	}
+	pointer_scaled_width = dst_w
+	pointer_scaled_height = dst_h
+	pointer_scaled_hot_x = clamp((int(chosen.picture.hot_spot_x) * dst_w + src_w / 2) / src_w, 0, dst_w - 1)
+	pointer_scaled_hot_y = clamp((int(chosen.picture.hot_spot_y) * dst_h + src_h / 2) / src_h, 0, dst_h - 1)
+	pointer_scaled_active = true
+}
 // The measure of the cost of the pointer in a frame: the time of its blend
 // in each damage rectangle that holds it, summed for a frame.
 pointer_measure_frames, pointer_measure_time, pointer_measure_longest: u64
@@ -246,6 +340,22 @@ pointer_shape_under :: proc "contextless" () -> pointer_pictures.Pointer_Shape {
 		}
 		return .Arrow
 	}
+	if tray_popover_open == .Audio_Mixer {
+		if audio_popover_state.hovered.kind != .None && audio_popover_state.hovered.kind != .Card_Background {
+			return .Pointing_Hand
+		}
+		if bar.popover_rect_contains(tray_popover_card_rect(.Audio_Mixer), pointer_x, pointer_y) {
+			return .Arrow
+		}
+	}
+	if tray_popover_open == .Network {
+		if network_popover_state.hovered.kind != .None && network_popover_state.hovered.kind != .Card_Background {
+			return .Pointing_Hand
+		}
+		if bar.popover_rect_contains(tray_popover_card_rect(.Network), pointer_x, pointer_y) {
+			return .Arrow
+		}
+	}
 	if notification_history_dismiss_hovered > 0 || notification_hovered_active {
 		return .Pointing_Hand
 	}
@@ -307,11 +417,13 @@ pointer_update :: proc "contextless" (now: u64) {
 	}
 	shape := pointer_shape_under()
 	chosen := pointer_chosen
-	if pointer_theme != nil && (shape != pointer_shape || !pointer_drawn_valid || (!live_reduced_motion && chosen.next_frame != 0 && now >= chosen.next_frame)) {
+	need_choose := shape != pointer_shape || !pointer_drawn_valid || pointer_scaled_percent != live_pointer_percent || (!live_reduced_motion && chosen.next_frame != 0 && now >= chosen.next_frame)
+	if pointer_theme != nil && need_choose {
 		chosen = pointer_pictures.choose(pointer_theme, pointer_form, shape, pointer_size_asked(), now)
+		pointer_rebuild_scaled(chosen)
 	}
 	place := pointer_rectangle(chosen)
-	if pointer_drawn_valid && place == pointer_drawn && shape == pointer_shape && chosen.picture == pointer_chosen.picture {
+	if pointer_drawn_valid && place == pointer_drawn && shape == pointer_shape && chosen.picture == pointer_chosen.picture && !need_choose {
 		return
 	}
 	// The picture is in pixels of the screen.
@@ -330,7 +442,13 @@ pointer_update :: proc "contextless" (now: u64) {
 pointer_rectangle :: proc "contextless" (chosen: pointer_pictures.Chosen) -> Rectangle {
 	x, y := pointer_screen_place()
 	if pointer_theme == nil {
-		return {x, y, x + 8 * POINTER_ARROW_SQUARE, y + len(pointer_arrow_without_theme) * POINTER_ARROW_SQUARE}
+		sq := pointer_arrow_square_size()
+		return {x, y, x + 8 * sq, y + len(pointer_arrow_without_theme) * sq}
+	}
+	if pointer_scaled_active {
+		left := x - pointer_scaled_hot_x
+		top := y - pointer_scaled_hot_y
+		return {left, top, left + pointer_scaled_width, top + pointer_scaled_height}
 	}
 	left := x - int(chosen.picture.hot_spot_x)
 	top := y - int(chosen.picture.hot_spot_y)
@@ -367,6 +485,7 @@ pointer_draw :: proc "contextless" (canvas: graphics.Canvas, origin_x, origin_y:
 	}
 	if pointer_theme == nil {
 		screen_x, screen_y := pointer_screen_place()
+		sq := pointer_arrow_square_size()
 		for row, y in pointer_arrow_without_theme {
 			for column in 0 ..< len(row) {
 				color: graphics.Color
@@ -378,7 +497,7 @@ pointer_draw :: proc "contextless" (canvas: graphics.Canvas, origin_x, origin_y:
 				case:
 					continue
 				}
-				graphics.fill(canvas, screen_x + column * POINTER_ARROW_SQUARE + origin_x, screen_y + y * POINTER_ARROW_SQUARE + origin_y, POINTER_ARROW_SQUARE, POINTER_ARROW_SQUARE, color)
+				graphics.fill(canvas, screen_x + column * sq + origin_x, screen_y + y * sq + origin_y, sq, sq, color)
 			}
 		}
 		return
@@ -388,7 +507,12 @@ pointer_draw :: proc "contextless" (canvas: graphics.Canvas, origin_x, origin_y:
 		return
 	}
 	start := system.nanoseconds()
-	picture := graphics.Canvas{pixels = raw_data(pointer_chosen.pixels), width = int(pointer_chosen.picture.width), height = int(pointer_chosen.picture.height), stride = int(pointer_chosen.picture.width)}
+	picture: graphics.Canvas
+	if pointer_scaled_active {
+		picture = graphics.Canvas{pixels = raw_data(pointer_scaled_pixels[:]), width = pointer_scaled_width, height = pointer_scaled_height, stride = pointer_scaled_width}
+	} else {
+		picture = graphics.Canvas{pixels = raw_data(pointer_chosen.pixels), width = int(pointer_chosen.picture.width), height = int(pointer_chosen.picture.height), stride = int(pointer_chosen.picture.width)}
+	}
 	graphics.blend_premultiplied_alpha(canvas, place.left + origin_x, place.top + origin_y, picture)
 	pointer_frame_time += system.nanoseconds() - start
 }

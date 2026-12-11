@@ -201,9 +201,11 @@ mixer_sinks_draw :: proc "contextless" (frame: ^interface.Frame, area: interface
 		text_x := row.x + MIXER_ROW_PADDING
 		right := button_area.x - MIXER_ROW_PADDING
 		if is_default {
+			badge_h := 20
 			badge_w := interface.text_measured_width(table, interface.FONT_CAPTION, "Default") + 16
 			if right - badge_w > text_x + 40 {
-				interface.badge(frame, {right - badge_w, row.y + MIXER_ROW_PADDING - 1, badge_w, 20}, "Default", theme.ok)
+				badge_y := row.y + (row.height - badge_h) / 2
+				interface.badge(frame, {right - badge_w, badge_y, badge_w, badge_h}, "Default", theme.ok)
 				right -= badge_w + 8
 			}
 		}
@@ -211,7 +213,7 @@ mixer_sinks_draw :: proc "contextless" (frame: ^interface.Frame, area: interface
 		interface.draw_text(table, text_x, row.y + MIXER_ROW_PADDING, name, graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
 		detail: interface.Text_Builder
 		mixer_detail_put(&detail, node)
-		shown := interface.text_fit(table, interface.FONT_CAPTION, interface.text_of(&detail), max(button_area.x - MIXER_ROW_PADDING - text_x, 0))
+		shown := interface.text_fit(table, interface.FONT_CAPTION, interface.text_of(&detail), max(right - text_x, 0))
 		interface.draw_text(table, text_x, row.y + MIXER_ROW_PADDING + interface.LINE + 2, shown, graphics.colors.dim, interface.FONT_CAPTION)
 	}
 }

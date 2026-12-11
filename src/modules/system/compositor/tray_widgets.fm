@@ -18,11 +18,107 @@
 
 // The state of the buttons and of the open card.
 tray_state: bar.Tray_State
+// Pill-anchored interactive popovers (Audio Mixer and Network).
+tray_popover_open: bar.Tray_Popover_Kind
+audio_popover_state: bar.Audio_Popover_State
+network_popover_state: bar.Network_Popover_State
+tray_popovers_inited: bool
 // The notifications that the desktop showed, the newest first: the dot of
 // the bell and the notification center read it.
 notification_history: bar.Notification_History
 // 1-based hovered dismiss button row in notification center (0 = none).
 notification_history_dismiss_hovered: int
+
+// tray_launch_settings_category starts or raises `settings` directly on a
+// specific tab using root's values[4] deep-link contract.
+tray_launch_settings_category :: proc "contextless" (category: settings.Open_Category) {
+	packed := system.name_pack("settings")
+	system.send(&control.completions, ring.Record{
+		kind   = u32(display.Control.Start),
+		values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(category)},
+	})
+}
+
+// tray_popovers_ensure_init initializes the Audio Mixer and Network popover
+// states once (zero allocation, zero blocking calls) and syncs open app streams.
+tray_popovers_ensure_init :: proc "contextless" () {
+	if !tray_popovers_inited {
+		tray_popovers_inited = true
+		bar.audio_popover_init(&audio_popover_state)
+		bar.network_popover_init(&network_popover_state)
+	}
+	// Populate per-app stream rows from open windows so active apps appear in the mixer.
+	for position := order_count - 1; position >= 0; position -= 1 {
+		if audio_popover_state.stream_count >= bar.AUDIO_POPOVER_MAX_STREAMS {
+			break
+		}
+		client := &clients[order[position]]
+		if !client.created || client.is_layer_surface {
+			continue
+		}
+		title := system.name_of(client.title[:])
+		if len(title) > 0 {
+			bar.audio_popover_ensure_stream(&audio_popover_state, title, 80, false, 18)
+		}
+	}
+}
+
+tray_popover_is_open :: proc "contextless" () -> bool {
+	return tray_popover_open != .None
+}
+
+tray_popover_card_rect :: proc "contextless" (kind: bar.Tray_Popover_Kind) -> bar.Popover_Rect {
+	tray_popovers_ensure_init()
+	switch kind {
+	case .None:
+		return {}
+	case .Audio_Mixer:
+		anchor := tiling_bar_hits.tray[.Audio]
+		return bar.audio_popover_rect(bar_layout, desktop_width, anchor.x, anchor.y, anchor.width, anchor.height, audio_popover_state.stream_count)
+	case .Network:
+		anchor := tiling_bar_hits.tray[.Network]
+		return bar.network_popover_rect(bar_layout, desktop_width, anchor.x, anchor.y, anchor.width, anchor.height, network_popover_state.adapter_count)
+	}
+	return {}
+}
+
+tray_popover_damage :: proc "contextless" (kind: bar.Tray_Popover_Kind) {
+	r := tray_popover_card_rect(kind)
+	if r.width > 0 && r.height > 0 {
+		damage_add(r.x, r.y - TRAY_CARD_SHADOW, r.width + TRAY_CARD_SHADOW, r.height + 2 * TRAY_CARD_SHADOW)
+	}
+}
+
+tray_popover_close :: proc "contextless" () {
+	if tray_popover_open == .None {
+		return
+	}
+	before := tray_popover_open
+	tray_popover_open = .None
+	audio_popover_state.drag_target = -1
+	audio_popover_state.hovered = {}
+	network_popover_state.hovered = {}
+	tray_popover_damage(before)
+	damage_bar()
+}
+
+tray_popover_show :: proc "contextless" (kind: bar.Tray_Popover_Kind) {
+	if kind == .None {
+		tray_popover_close()
+		return
+	}
+	tray_popovers_ensure_init()
+	before_popover := tray_popover_open
+	tray_others_close()
+	tray_widget_close()
+	tray_popover_open = kind
+	audio_popover_state.drag_target = -1
+	if before_popover != .None {
+		tray_popover_damage(before_popover)
+	}
+	tray_popover_damage(kind)
+	damage_bar()
+}
 
 // The shadow of a card of the bar, as menu_card_records draws it.
 TRAY_CARD_SHADOW :: 3
@@ -82,6 +178,7 @@ tray_widget_show :: proc "contextless" (widget: bar.Tray_Widget) {
 		return
 	}
 	before := tray_state.open
+	tray_popover_close()
 	tray_others_close()
 	if bar.tray_open(&tray_state, widget) {
 		tray_card_damage(before)
@@ -90,8 +187,9 @@ tray_widget_show :: proc "contextless" (widget: bar.Tray_Widget) {
 	}
 }
 
-// tray_widget_close closes the open card, if one is open.
+// tray_widget_close closes the open card and any open tray popover.
 tray_widget_close :: proc "contextless" () {
+	tray_popover_close()
 	before := tray_state.open
 	if bar.tray_open(&tray_state, .None) {
 		tray_card_damage(before)
@@ -99,9 +197,13 @@ tray_widget_close :: proc "contextless" () {
 	}
 }
 
-// tray_widget_escape closes the open card on Escape. It reports whether a
-// card was open: then the key goes to no window.
+// tray_widget_escape closes the open card or popover on Escape. It reports
+// whether a card or popover was open: then the key goes to no window.
 tray_widget_escape :: proc "contextless" () -> bool {
+	if tray_popover_open != .None {
+		tray_popover_close()
+		return true
+	}
 	if tray_state.open == .None {
 		return false
 	}
@@ -109,8 +211,54 @@ tray_widget_escape :: proc "contextless" () -> bool {
 	return true
 }
 
-// tray_widgets_pointer_move lights the button and the part under the pointer.
-tray_widgets_pointer_move :: proc "contextless" (x, y: int) {
+// tray_widgets_pointer_move lights the button and the part under the pointer,
+// and updates active slider drags inside the Audio Mixer Popover.
+tray_widgets_pointer_move :: proc "contextless" (x, y: int, left_held := false) {
+	if tray_popover_open == .Audio_Mixer {
+		card := tray_popover_card_rect(.Audio_Mixer)
+		if !left_held {
+			audio_popover_state.drag_target = -1
+		} else if audio_popover_state.drag_target >= 0 {
+			if audio_popover_state.drag_target == 0 {
+				m_slider, _ := bar.audio_popover_master_controls(card)
+				pct := bar.audio_popover_slider_percent(m_slider, x)
+				if pct != live_audio_volume || (pct > 0 && live_audio_muted) {
+					live_audio_volume = pct
+					if pct > 0 {
+						live_audio_muted = false
+					}
+					tray_popover_damage(.Audio_Mixer)
+					damage_bar()
+				}
+			} else {
+				idx := audio_popover_state.drag_target - 1
+				if idx >= 0 && idx < audio_popover_state.stream_count {
+					_, s_slider, _, _ := bar.audio_popover_stream_controls(card, idx)
+					pct := bar.audio_popover_slider_percent(s_slider, x)
+					row := &audio_popover_state.streams[idx]
+					if pct != row.volume_percent || (pct > 0 && row.muted) {
+						row.volume_percent = pct
+						if pct > 0 {
+							row.muted = false
+						}
+						tray_popover_damage(.Audio_Mixer)
+					}
+				}
+			}
+		}
+		next_hit := bar.audio_popover_hit(card, audio_popover_state.stream_count, x, y)
+		if next_hit.kind != audio_popover_state.hovered.kind || next_hit.stream_index != audio_popover_state.hovered.stream_index {
+			audio_popover_state.hovered = next_hit
+			tray_popover_damage(.Audio_Mixer)
+		}
+	} else if tray_popover_open == .Network {
+		card := tray_popover_card_rect(.Network)
+		next_hit := bar.network_popover_hit(card, &network_popover_state, x, y)
+		if next_hit.kind != network_popover_state.hovered.kind || next_hit.adapter_index != network_popover_state.hovered.adapter_index {
+			network_popover_state.hovered = next_hit
+			tray_popover_damage(.Network)
+		}
+	}
 	button_changed, part_changed := bar.tray_pointer_move(&tray_state, bar_layout, desktop_width, notification_history.count, x, y)
 	if button_changed {
 		damage_bar()
@@ -131,8 +279,86 @@ tray_widgets_pointer_move :: proc "contextless" (x, y: int) {
 }
 
 // tray_widgets_press takes a press of the left button. It reports whether
-// the tray widgets took it: then nothing under it receives it.
+// the tray widgets or an open tray popover took it: then nothing under it receives it.
 tray_widgets_press :: proc "contextless" (x, y: int) -> bool {
+	if tray_popover_open == .Audio_Mixer {
+		card := tray_popover_card_rect(.Audio_Mixer)
+		hit := bar.audio_popover_hit(card, audio_popover_state.stream_count, x, y)
+		switch hit.kind {
+		case .None:
+			// Clicking a tray pill toggles/switches via tiling_bar_press; clicking elsewhere closes.
+			audio_pill := tiling_bar_hits.tray[.Audio]
+			net_pill := tiling_bar_hits.tray[.Network]
+			if inside(x, y, audio_pill.x, audio_pill.y, audio_pill.width, audio_pill.height) || inside(x, y, net_pill.x, net_pill.y, net_pill.width, net_pill.height) {
+				return false
+			}
+			tray_popover_close()
+			return true
+		case .Card_Background:
+			return true
+		case .Master_Slider:
+			audio_popover_state.drag_target = 0
+			live_audio_volume = hit.percent
+			if hit.percent > 0 {
+				live_audio_muted = false
+			}
+			tray_popover_damage(.Audio_Mixer)
+			damage_bar()
+			return true
+		case .Master_Mute:
+			live_audio_muted = !live_audio_muted
+			tray_popover_damage(.Audio_Mixer)
+			damage_bar()
+			return true
+		case .Stream_Slider:
+			if hit.stream_index >= 0 && hit.stream_index < audio_popover_state.stream_count {
+				audio_popover_state.drag_target = hit.stream_index + 1
+				row := &audio_popover_state.streams[hit.stream_index]
+				row.volume_percent = hit.percent
+				if hit.percent > 0 {
+					row.muted = false
+				}
+				tray_popover_damage(.Audio_Mixer)
+			}
+			return true
+		case .Stream_Mute:
+			if hit.stream_index >= 0 && hit.stream_index < audio_popover_state.stream_count {
+				row := &audio_popover_state.streams[hit.stream_index]
+				row.muted = !row.muted
+				tray_popover_damage(.Audio_Mixer)
+			}
+			return true
+		case .Footer_Settings:
+			tray_popover_close()
+			tray_launch_settings_category(.Sound)
+			return true
+		}
+	} else if tray_popover_open == .Network {
+		card := tray_popover_card_rect(.Network)
+		hit := bar.network_popover_hit(card, &network_popover_state, x, y)
+		switch hit.kind {
+		case .None:
+			audio_pill := tiling_bar_hits.tray[.Audio]
+			net_pill := tiling_bar_hits.tray[.Network]
+			if inside(x, y, audio_pill.x, audio_pill.y, audio_pill.width, audio_pill.height) || inside(x, y, net_pill.x, net_pill.y, net_pill.width, net_pill.height) {
+				return false
+			}
+			tray_popover_close()
+			return true
+		case .Card_Background:
+			return true
+		case .Adapter_Toggle:
+			if bar.network_popover_toggle_adapter(&network_popover_state, hit.adapter_index) {
+				tray_popover_damage(.Network)
+				damage_bar()
+			}
+			return true
+		case .Footer_Settings:
+			tray_popover_close()
+			tray_launch_settings_category(.Network)
+			return true
+		}
+	}
 	if tray_state.open == .Notifications {
 		if row := bar.notification_row_dismiss_hit(bar_layout, desktop_width, notification_history.count, x, y); row >= 0 {
 			if bar.notification_history_remove(&notification_history, row) {
@@ -210,9 +436,29 @@ tray_notification_keep :: proc "contextless" (title, body: []u8, source: u64, so
 	}
 }
 
-// tray_widgets_second draws the calendar again at each second of the
-// clock: its foot shows the time since the boot.
+// tray_widgets_second updates the calendar uptime, network traffic sparkline,
+// and active Audio Mixer VU bars once per second (zero blocking calls).
 tray_widgets_second :: proc "contextless" () {
+	if tray_popovers_inited {
+		bar.network_popover_tick_second(&network_popover_state)
+		if tray_popover_open == .Network {
+			tray_popover_damage(.Network)
+		}
+		if tray_popover_open == .Audio_Mixer {
+			phase := network_popover_state.tick_counter
+			for i in 0 ..< audio_popover_state.stream_count {
+				row := &audio_popover_state.streams[i]
+				if row.muted || live_audio_muted || row.volume_percent == 0 || live_audio_volume == 0 {
+					row.peak_percent = 0
+				} else {
+					base := (row.volume_percent * live_audio_volume) / 100
+					pulse := u32(18 + ((phase + u32(i) * 3) * 17) % 45)
+					row.peak_percent = min(base, (base * pulse) / 100 + 6)
+				}
+			}
+			tray_popover_damage(.Audio_Mixer)
+		}
+	}
 	if tray_state.open == .Calendar {
 		tray_card_damage(.Calendar)
 	}
@@ -276,8 +522,16 @@ tray_buttons_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	}
 }
 
-// tray_card_records appends the open card over the desktop.
+// tray_card_records appends the open card or interactive tray popover over the desktop.
 tray_card_records :: proc "contextless" (table: ^interface.Draw_Table) {
+	if tray_popover_open == .Audio_Mixer {
+		audio_mixer_popover_records(table)
+		return
+	}
+	if tray_popover_open == .Network {
+		network_popover_records(table)
+		return
+	}
 	widget := tray_state.open
 	if widget == .None {
 		return
@@ -296,6 +550,235 @@ tray_card_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	case .Calendar:
 		calendar_records(table, x, y, width, height)
 	}
+}
+
+@(private = "file")
+tray_draw_slider :: proc "contextless" (table: ^interface.Draw_Table, r: bar.Popover_Rect, percent: u32, muted, hovered: bool) {
+	track_h :: 6
+	track_y := r.y + (r.height - track_h) / 2
+	interface.draw_rectangle(table, r.x, track_y, r.width, track_h, graphics.colors.recess)
+	interface.draw_outline(table, r.x, track_y, r.width, track_h, 1, graphics.colors.track)
+	pct := min(percent, 100)
+	fill_w := (r.width * int(pct)) / 100
+	fill_col := muted ? graphics.colors.not_usable : (hovered ? graphics.colors.title : graphics.colors.chosen)
+	if fill_w > 0 {
+		interface.draw_rectangle(table, r.x, track_y, fill_w, track_h, fill_col)
+	}
+	knob_w :: 10
+	knob_h :: 14
+	knob_x := clamp(r.x + fill_w - knob_w / 2, r.x, max(r.x, r.x + r.width - knob_w))
+	knob_y := r.y + (r.height - knob_h) / 2
+	interface.draw_rectangle(table, knob_x, knob_y, knob_w, knob_h, hovered ? graphics.colors.text_strong : graphics.colors.card_top)
+	interface.draw_outline(table, knob_x, knob_y, knob_w, knob_h, 1, muted ? graphics.colors.dim : graphics.colors.chosen)
+}
+
+@(private = "file")
+tray_draw_small_button :: proc "contextless" (table: ^interface.Draw_Table, r: bar.Popover_Rect, label: string, active, hovered, danger: bool) {
+	bg: graphics.Color
+	fg: graphics.Color
+	border: graphics.Color
+	if active {
+		bg = danger ? graphics.colors.stop_process : graphics.colors.chosen
+		fg = graphics.COLOR_WHITE
+		border = hovered ? graphics.colors.text_strong : bg
+	} else {
+		bg = hovered ? graphics.colors.track : graphics.colors.recess
+		fg = graphics.colors.text_strong
+		border = hovered ? graphics.colors.title : graphics.colors.track
+	}
+	interface.draw_rectangle(table, r.x, r.y, r.width, r.height, bg)
+	interface.draw_outline(table, r.x, r.y, r.width, r.height, 1, border)
+	lw := interface.text_measured_width(table, interface.FONT_CAPTION, label)
+	interface.draw_text(table, r.x + (r.width - lw) / 2, r.y + (r.height - graphics.TEXT_CAPTION) / 2, label, fg, interface.FONT_CAPTION)
+}
+
+@(private = "file")
+audio_mixer_popover_records :: proc "contextless" (table: ^interface.Draw_Table) {
+	card := tray_popover_card_rect(.Audio_Mixer)
+	if card.width <= 0 || card.height <= 0 {
+		return
+	}
+	interface.draw_element_push(table, {card.x, card.y, card.width, card.height}, u32(interface.identity("audio mixer")), .Dialog, {name = "audio mixer"})
+	defer interface.draw_element_pop(table)
+	menu_card_records(table, card.x, card.y, card.width, card.height)
+
+	inner_x := card.x + bar.BORDER + bar.AUDIO_POPOVER_PADDING
+	inner_w := card.width - 2 * bar.BORDER - 2 * bar.AUDIO_POPOVER_PADDING
+	head_y := card.y + bar.BORDER + bar.AUDIO_POPOVER_PADDING
+
+	// 1. Header + live master readout.
+	interface.draw_text(table, inner_x, head_y + 4, "Audio Mixer", graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+	pct_buf: [16]u8
+	pct_w := system.Writer{buffer = pct_buf[:]}
+	if live_audio_muted {
+		system.write_part(&pct_w, "Muted")
+	} else {
+		system.write_unsigned(&pct_w, u64(min(live_audio_volume, 100)))
+		system.write_part(&pct_w, "%")
+	}
+	interface.draw_text_right(table, inner_x + inner_w, head_y + 4, system.written(&pct_w), live_audio_muted ? graphics.colors.failed : graphics.colors.text, interface.FONT_INTERFACE)
+	interface.draw_rectangle(table, inner_x, head_y + bar.AUDIO_POPOVER_HEADER_H - 3, inner_w, 1, graphics.colors.track)
+
+	// 2. Master Volume slider + Mute button.
+	master_y := head_y + bar.AUDIO_POPOVER_HEADER_H
+	interface.draw_text(table, inner_x, master_y + 2, "Master Volume", graphics.colors.dim, interface.FONT_CAPTION)
+	m_slider, m_mute := bar.audio_popover_master_controls(card)
+	m_slider_hot := audio_popover_state.drag_target == 0 || audio_popover_state.hovered.kind == .Master_Slider
+	m_mute_hot := audio_popover_state.hovered.kind == .Master_Mute
+	tray_draw_slider(table, m_slider, live_audio_volume, live_audio_muted, m_slider_hot)
+	tray_draw_small_button(table, m_mute, live_audio_muted ? "Muted" : "Mute", live_audio_muted, m_mute_hot, true)
+
+	// 3. Output Sink row ("VirtIO Sound · Default").
+	sink := bar.audio_popover_sink_rect(card)
+	interface.draw_rectangle(table, sink.x, sink.y, sink.width, sink.height, graphics.colors.recess)
+	interface.draw_outline(table, sink.x, sink.y, sink.width, sink.height, 1, graphics.colors.track)
+	bar.icon_records(table, sink.x + 8, sink.y + (sink.height - bar.ICON_SIZE) / 2, .Sound, graphics.colors.text, graphics.colors.title)
+	interface.draw_text(table, sink.x + 8 + bar.ICON_SIZE + 8, sink.y + (sink.height - graphics.CELL_HEIGHT) / 2, "VirtIO Sound · Default", graphics.colors.text, interface.FONT_INTERFACE)
+	interface.draw_rectangle(table, sink.x + sink.width - 14, sink.y + (sink.height - 6) / 2, 6, 6, live_audio_muted ? graphics.colors.not_usable : graphics.colors.process)
+
+	// 4. Per-App Streams section.
+	sec_y := head_y + bar.AUDIO_POPOVER_HEADER_H + bar.AUDIO_POPOVER_MASTER_H + bar.AUDIO_POPOVER_SINK_H
+	interface.draw_text(table, inner_x, sec_y + 4, "Per-App Streams", graphics.colors.dim, interface.FONT_CAPTION)
+	for i in 0 ..< audio_popover_state.stream_count {
+		row := &audio_popover_state.streams[i]
+		row_rect, s_slider, s_mute, s_level := bar.audio_popover_stream_controls(card, i)
+		name := interface.text_fit(table, interface.FONT_CAPTION, string(row.name[:row.name_len]), row_rect.width - 52)
+		interface.draw_text(table, row_rect.x, row_rect.y + 1, name, graphics.colors.text, interface.FONT_CAPTION)
+		sp_buf: [8]u8
+		sp_w := system.Writer{buffer = sp_buf[:]}
+		if row.muted {
+			system.write_part(&sp_w, "Muted")
+		} else {
+			system.write_unsigned(&sp_w, u64(row.volume_percent))
+			system.write_part(&sp_w, "%")
+		}
+		interface.draw_text_right(table, row_rect.x + row_rect.width, row_rect.y + 1, system.written(&sp_w), row.muted ? graphics.colors.failed : graphics.colors.dim, interface.FONT_CAPTION)
+
+		s_slider_hot := audio_popover_state.drag_target == i + 1 || (audio_popover_state.hovered.kind == .Stream_Slider && audio_popover_state.hovered.stream_index == i)
+		s_mute_hot := audio_popover_state.hovered.kind == .Stream_Mute && audio_popover_state.hovered.stream_index == i
+		tray_draw_slider(table, s_slider, row.volume_percent, row.muted || live_audio_muted, s_slider_hot)
+		tray_draw_small_button(table, s_mute, row.muted ? "Muted" : "Mute", row.muted, s_mute_hot, true)
+
+		// Live VU level bar under slider.
+		interface.draw_rectangle(table, s_level.x, s_level.y, s_level.width, s_level.height, graphics.colors.recess)
+		vu_pct := (row.muted || live_audio_muted) ? u32(0) : min(row.peak_percent, 100)
+		vu_w := (s_level.width * int(vu_pct)) / 100
+		if vu_w > 0 {
+			vu_col := vu_pct > 80 ? graphics.colors.warning : graphics.colors.process
+			interface.draw_rectangle(table, s_level.x, s_level.y, vu_w, s_level.height, vu_col)
+		}
+	}
+
+	// 5. Footer "Sound Settings..." button.
+	footer := bar.audio_popover_footer_rect(card)
+	footer_hot := audio_popover_state.hovered.kind == .Footer_Settings
+	tray_draw_small_button(table, footer, "Sound Settings...", false, footer_hot, false)
+}
+
+@(private = "file")
+write_tenths_kbps :: proc "contextless" (w: ^system.Writer, tenths: u32) {
+	system.write_unsigned(w, u64(tenths / 10))
+	system.write_part(w, ".")
+	system.write_unsigned(w, u64(tenths % 10))
+	system.write_part(w, " KB/s")
+}
+
+@(private = "file")
+network_popover_records :: proc "contextless" (table: ^interface.Draw_Table) {
+	card := tray_popover_card_rect(.Network)
+	if card.width <= 0 || card.height <= 0 {
+		return
+	}
+	interface.draw_element_push(table, {card.x, card.y, card.width, card.height}, u32(interface.identity("network")), .Dialog, {name = "network"})
+	defer interface.draw_element_pop(table)
+	menu_card_records(table, card.x, card.y, card.width, card.height)
+
+	inner_x := card.x + bar.BORDER + bar.NET_POPOVER_PADDING
+	inner_w := card.width - 2 * bar.BORDER - 2 * bar.NET_POPOVER_PADDING
+	head_y := card.y + bar.BORDER + bar.NET_POPOVER_PADDING
+
+	eth_up := network_popover_state.adapter_count > 0 && network_popover_state.adapters[0].enabled
+	// 1. Header + connection badge.
+	interface.draw_text(table, inner_x, head_y + 4, "Network", graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+	interface.draw_text_right(table, inner_x + inner_w, head_y + 4, eth_up ? "Connected" : "Offline", eth_up ? graphics.colors.process : graphics.colors.failed, interface.FONT_INTERFACE)
+	interface.draw_rectangle(table, inner_x, head_y + bar.NET_POPOVER_HEADER_H - 3, inner_w, 1, graphics.colors.track)
+
+	// 2. Multi-adapter rows (eth0 + lo).
+	for i in 0 ..< network_popover_state.adapter_count {
+		ad := network_popover_state.adapters[i]
+		row_rect, toggle_rect := bar.network_popover_adapter_controls(card, i)
+		interface.draw_rectangle(table, row_rect.x, row_rect.y, row_rect.width, row_rect.height, graphics.colors.recess)
+		interface.draw_outline(table, row_rect.x, row_rect.y, row_rect.width, row_rect.height, 1, graphics.colors.track)
+
+		// Adapter name + UP/DOWN badge.
+		interface.draw_text(table, row_rect.x + 8, row_rect.y + 5, ad.name, graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+		badge_x := row_rect.x + 8 + interface.text_measured_width(table, interface.FONT_INTERFACE_BOLD, ad.name) + 8
+		badge_text := ad.enabled ? "UP" : "DOWN"
+		badge_col := ad.enabled ? graphics.colors.process : graphics.colors.failed
+		interface.draw_text(table, badge_x, row_rect.y + 6, badge_text, badge_col, interface.FONT_CAPTION)
+
+		// Driver · IPv4 · speed line.
+		sub_buf: [64]u8
+		sub_w := system.Writer{buffer = sub_buf[:]}
+		system.write_part(&sub_w, ad.driver_label)
+		system.write_part(&sub_w, " · ")
+		system.write_part(&sub_w, ad.enabled ? ad.ipv4_cidr : "Disabled")
+		if ad.enabled && len(ad.speed_label) > 0 && ad.can_toggle {
+			system.write_part(&sub_w, " · ")
+			system.write_part(&sub_w, ad.speed_label)
+		}
+		avail_w := ad.can_toggle ? (toggle_rect.x - row_rect.x - 14) : (row_rect.width - 16)
+		sub_text := interface.text_fit(table, interface.FONT_CAPTION, system.written(&sub_w), max(0, avail_w))
+		interface.draw_text(table, row_rect.x + 8, row_rect.y + 25, sub_text, graphics.colors.dim, interface.FONT_CAPTION)
+
+		if ad.can_toggle {
+			hot := network_popover_state.hovered.kind == .Adapter_Toggle && network_popover_state.hovered.adapter_index == i
+			tray_draw_small_button(table, toggle_rect, ad.enabled ? "Disable" : "Enable", !ad.enabled, hot, false)
+		}
+	}
+
+	// 3. Live TX/RX Sparkline + KB/s readout.
+	spark_rect := bar.network_popover_sparkline_rect(card, network_popover_state.adapter_count)
+	rate_y := spark_rect.y - 18
+	interface.draw_text(table, spark_rect.x, rate_y, "Traffic", graphics.colors.dim, interface.FONT_CAPTION)
+	rate_buf: [48]u8
+	rate_w := system.Writer{buffer = rate_buf[:]}
+	system.write_part(&rate_w, "RX ")
+	write_tenths_kbps(&rate_w, network_popover_state.rx_tenths_kbps)
+	system.write_part(&rate_w, " · TX ")
+	write_tenths_kbps(&rate_w, network_popover_state.tx_tenths_kbps)
+	interface.draw_text_right(table, spark_rect.x + spark_rect.width, rate_y, system.written(&rate_w), graphics.colors.text, interface.FONT_CAPTION)
+
+	interface.draw_rectangle(table, spark_rect.x, spark_rect.y, spark_rect.width, spark_rect.height, graphics.colors.recess)
+	interface.draw_outline(table, spark_rect.x, spark_rect.y, spark_rect.width, spark_rect.height, 1, graphics.colors.track)
+	if network_popover_state.sample_count > 0 {
+		peak := u32(10) // At least 1.0 KB/s scale floor so quiet links look calm.
+		for i in 0 ..< network_popover_state.sample_count {
+			pt := bar.network_popover_sample_at(&network_popover_state, i)
+			peak = max(peak, max(pt.rx_tenths_kbps, pt.tx_tenths_kbps))
+		}
+		inner_h := max(4, spark_rect.height - 6)
+		slot_w := max(2, (spark_rect.width - 8) / bar.NET_POPOVER_SPARK_SAMPLES)
+		start_slot := bar.NET_POPOVER_SPARK_SAMPLES - network_popover_state.sample_count
+		for i in 0 ..< network_popover_state.sample_count {
+			pt := bar.network_popover_sample_at(&network_popover_state, i)
+			bx := spark_rect.x + 4 + (start_slot + i) * slot_w
+			rx_h := pt.rx_tenths_kbps > 0 ? max(2, int((u64(pt.rx_tenths_kbps) * u64(inner_h)) / u64(peak))) : 0
+			tx_h := pt.tx_tenths_kbps > 0 ? max(2, int((u64(pt.tx_tenths_kbps) * u64(inner_h)) / u64(peak))) : 0
+			bar_w := max(1, slot_w / 2)
+			if rx_h > 0 {
+				interface.draw_rectangle(table, bx, spark_rect.y + spark_rect.height - 3 - rx_h, bar_w, rx_h, graphics.colors.process)
+			}
+			if tx_h > 0 {
+				interface.draw_rectangle(table, bx + bar_w, spark_rect.y + spark_rect.height - 3 - tx_h, max(1, slot_w - bar_w - 1), tx_h, graphics.colors.kernel)
+			}
+		}
+	}
+
+	// 4. Footer "Network Settings..." button.
+	footer := bar.network_popover_footer_rect(card)
+	footer_hot := network_popover_state.hovered.kind == .Footer_Settings
+	tray_draw_small_button(table, footer, "Network Settings...", false, footer_hot, false)
 }
 
 // control_center_tile_records appends one tile: a plate of the chosen blue

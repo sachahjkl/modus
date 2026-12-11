@@ -149,13 +149,14 @@ dmenu_draw :: proc "contextless" (s: ^Dmenu_State, table: ^interface.Draw_Table,
 	if s == nil || table == nil || s.status != .Open || screen_width <= 0 {
 		return
 	}
-	interface.draw_rectangle(table, 0, 0, screen_width, DMENU_BAR_HEIGHT, I3_UNFOCUSED_BG)
+	theme := tiling_theme_colors()
+	interface.draw_rectangle(table, 0, 0, screen_width, DMENU_BAR_HEIGHT, theme.bar_bg)
 	text_y := (DMENU_BAR_HEIGHT - graphics.CELL_HEIGHT) / 2
 	cursor_x := 0
 	if len(s.prompt) > 0 {
 		pw := len(s.prompt) * graphics.CELL_WIDTH + 16
-		interface.draw_rectangle(table, cursor_x, 0, pw, DMENU_BAR_HEIGHT, I3_FOCUSED_BG)
-		interface.draw_text(table, cursor_x + 8, text_y, s.prompt, I3_FOCUSED_TEXT)
+		interface.draw_rectangle(table, cursor_x, 0, pw, DMENU_BAR_HEIGHT, theme.focused_bg)
+		interface.draw_text(table, cursor_x + 8, text_y, s.prompt, theme.focused_text)
 		cursor_x += pw
 	}
 	// Query field.
@@ -164,11 +165,11 @@ dmenu_draw :: proc "contextless" (s: ^Dmenu_State, table: ^interface.Draw_Table,
 		query_w = max(0, screen_width - cursor_x)
 	}
 	if s.query_len > 0 {
-		_ = interface.draw_text(table, cursor_x + 6, text_y, string(s.query[:s.query_len]), I3_FOCUSED_TEXT)
+		_ = interface.draw_text(table, cursor_x + 6, text_y, string(s.query[:s.query_len]), graphics.colors.text_strong)
 	}
 	caret_x := cursor_x + 6 + s.query_len * graphics.CELL_WIDTH
 	if caret_x + 2 < cursor_x + query_w {
-		interface.draw_rectangle(table, caret_x, text_y, 2, graphics.CELL_HEIGHT, I3_FOCUSED_BORDER)
+		interface.draw_rectangle(table, caret_x, text_y, 2, graphics.CELL_HEIGHT, theme.focused_border)
 	}
 	cursor_x += query_w
 
@@ -181,9 +182,9 @@ dmenu_draw :: proc "contextless" (s: ^Dmenu_State, table: ^interface.Draw_Table,
 		}
 		is_sel := i == s.selected
 		if is_sel {
-			interface.draw_rectangle(table, cursor_x, 0, iw, DMENU_BAR_HEIGHT, I3_FOCUSED_BG)
+			interface.draw_rectangle(table, cursor_x, 0, iw, DMENU_BAR_HEIGHT, theme.focused_bg)
 		}
-		fg := is_sel ? I3_FOCUSED_TEXT : I3_UNFOCUSED_TEXT
+		fg := is_sel ? theme.focused_text : theme.unfocused_text
 		interface.draw_text(table, cursor_x + 8, text_y, item.label, fg)
 		cursor_x += iw
 	}

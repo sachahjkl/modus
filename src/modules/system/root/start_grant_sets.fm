@@ -295,7 +295,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// and get(), reads module descriptions from the boot image to discover
 	// module settings dynamically, and connects to the role and module
 	// setters on behalf of the principal.
-	{name = "settings", scope = .Session, grants = {.Settings, .Serve, .Store, .Image, .Connect, .Acts_For_Principal}, terms = {callable = {0 = "compositor", 1 = "monitor", 2 = "browser", 3 = "sound", 4 = "notifications"}}},
+	{name = "settings", scope = .Session, grants = {.Settings, .Serve, .Store, .Image, .Connect, .Acts_For_Principal}, terms = {callable = {0 = "compositor", 1 = "monitor", 2 = "browser", 3 = "sound", 4 = "notifications", 5 = "network"}}},
 	// It reads the real-time clock, writes the date page, and serves now().
 	{name = "date", scope = .Machine, grants = {.Clock, .Serve}},
 	// The start policy: its root ring starts and stops the processes of
@@ -423,7 +423,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// It is the one client of the frame service of the network device, and
 	// it receives from this service the endpoint of each process with the
 	// grant Network.
-	{name = "network", scope = .Machine, grants = {.Network_Device}},
+	{name = "network", scope = .Machine, grants = {.Network_Device, .Serve}, terms = {on_demand = true}},
 	// The calls of another machine: a listen grant of UDP that admits the
 	// address of the host only (QUIC in the process, the module
 	// cryptography through its imports), the client table, which names the
@@ -454,7 +454,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	{name = "tables", scope = .Session, grants = {.Image, .Connect}, terms = {callable = {0 = "sample"}}},
 	// The screen, the input ring and the control ring of this service
 	// (display_holder_start); its exports serve the processes.
-	{name = "compositor", scope = .Machine, grants = {.Serve, .System_Part, .Connect}, terms = {callable = {0 = "sound", 1 = "notifications"}}},
+	{name = "compositor", scope = .Machine, grants = {.Serve, .System_Part, .Connect}, terms = {callable = {0 = "sound", 1 = "notifications", 2 = "network"}}},
 	// The ports and the two interrupts of the PS/2 controller (input_start).
 	{name = "input", scope = .Machine, grants = {.System_Part}},
 	// The text of the process that writes in it (terminal_start).

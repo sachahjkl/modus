@@ -714,6 +714,27 @@ text_input :: proc "contextless" (frame: ^Frame, area: Area, element: Element_Id
 				key.taken = true
 				state.text_anchor = 0
 				state.text_caret = count^
+			case ctrl && !alt && (key.character == 'c' || key.character == 'C' || key.character == 0x03):
+				if !protected && !frame.copy_given {
+					key.taken = true
+					frame.copied = has_sel ? text[sel_lo:sel_hi] : text[:count^]
+					frame.copy_given = true
+				}
+			case ctrl && !alt && (key.character == 'x' || key.character == 'X' || key.character == 0x18):
+				if !protected && !frame.copy_given {
+					key.taken = true
+					cut_lo := has_sel ? sel_lo : 0
+					cut_hi := has_sel ? sel_hi : count^
+					frame.copied = text[cut_lo:cut_hi]
+					frame.copy_given = true
+					if cut_hi > cut_lo {
+						frame.cut_text_buf = text
+						frame.cut_text_count = count
+						frame.cut_text_lo = cut_lo
+						frame.cut_text_hi = cut_hi
+						frame.cut_text_state = state
+					}
+				}
 			case ctrl && !alt && (key.character == 'u' || key.character == 'U' || key.character == 0x15):
 				key.taken = true
 				if has_sel {
@@ -812,16 +833,22 @@ text_input :: proc "contextless" (frame: ^Frame, area: Area, element: Element_Id
 				}
 			}
 		}
-		// Clipboard (src/md/features/clipboard.md): copy takes the active
-		// selection (or the whole text when empty); paste replaces any active
+		// Clipboard (src/md/features/clipboard.md): copy/cut takes the active
+		// selection (or the whole text when empty); cut removes the range once
+		// clipboard_answer confirms the send; paste replaces any active
 		// selection and inserts at the caret.
 		sel_lo := min(state.text_anchor, state.text_caret)
 		sel_hi := max(state.text_anchor, state.text_caret)
 		if !protected && frame.input.copy_asked && !frame.copy_given {
-			if sel_hi > sel_lo {
-				frame.copied, frame.copy_given = text[sel_lo:sel_hi], true
-			} else {
-				frame.copied, frame.copy_given = text[:count^], true
+			cut_lo := sel_hi > sel_lo ? sel_lo : 0
+			cut_hi := sel_hi > sel_lo ? sel_hi : count^
+			frame.copied, frame.copy_given = text[cut_lo:cut_hi], true
+			if frame.input.copy_action == .Cut && cut_hi > cut_lo {
+				frame.cut_text_buf = text
+				frame.cut_text_count = count
+				frame.cut_text_lo = cut_lo
+				frame.cut_text_hi = cut_hi
+				frame.cut_text_state = state
 			}
 		}
 		if frame.input.paste.kind == .Pasted && !frame.paste_taken && frame.input.paste_window != nil {
@@ -914,6 +941,100 @@ text_input :: proc "contextless" (frame: ^Frame, area: Area, element: Element_Id
 		draw_focus_ring(table, area, u32(element))
 	}
 	return result
+}
+
+// text_input_selection returns the ordered selection byte span [lo, hi) for
+// the currently focused single-line text_input.
+text_input_selection :: proc "contextless" (state: ^Interface_State, count: int) -> (lo, hi: int, has_selection: bool) {
+	if state == nil || count <= 0 {
+		return 0, 0, false
+	}
+	a := clamp(state.text_anchor, 0, count)
+	b := clamp(state.text_caret, 0, count)
+	lo = min(a, b)
+	hi = max(a, b)
+	return lo, hi, hi > lo
+}
+
+// text_input_copy returns the selected slice of a single-line text_input, or
+// the full text when no selection is active.
+text_input_copy :: proc "contextless" (text: []u8, count: int, state: ^Interface_State) -> []u8 {
+	clamped := clamp(count, 0, len(text))
+	lo, hi, has_sel := text_input_selection(state, clamped)
+	if has_sel {
+		return text[lo:hi]
+	}
+	return text[:clamped]
+}
+
+// text_input_cut_sent completes a deferred single-line cut after the clipboard
+// send succeeds, deleting [lo, hi) and collapsing the caret and anchor to lo.
+text_input_cut_sent :: proc "contextless" (text: []u8, count: ^int, lo, hi: int, state: ^Interface_State) {
+	if count == nil {
+		return
+	}
+	count^ = clamp(count^, 0, len(text))
+	a := clamp(lo, 0, count^)
+	b := clamp(hi, a, count^)
+	if b <= a {
+		return
+	}
+	text_delete_range(text, count, a, b)
+	if state != nil {
+		state.text_caret = a
+		state.text_anchor = a
+	}
+}
+
+// text_input_cut copies the active selection (or the whole line when empty)
+// into out and removes it from text, updating count and caret/anchor.
+text_input_cut :: proc "contextless" (text: []u8, count: ^int, state: ^Interface_State, out: []u8) -> (copied: int, changed: bool) {
+	if count == nil {
+		return 0, false
+	}
+	count^ = clamp(count^, 0, len(text))
+	lo, hi, has_sel := text_input_selection(state, count^)
+	if !has_sel {
+		lo = 0
+		hi = count^
+	}
+	if hi <= lo {
+		return 0, false
+	}
+	copied = min(hi - lo, len(out))
+	for i in 0 ..< copied {
+		out[i] = text[lo + i]
+	}
+	text_input_cut_sent(text, count, lo, hi, state)
+	return copied, true
+}
+
+// text_input_paste replaces any active selection with pasted (or inserts at
+// the caret) when the result fits in text. Returns true when text changed.
+text_input_paste :: proc "contextless" (text: []u8, count: ^int, state: ^Interface_State, pasted: []u8) -> bool {
+	if count == nil || len(pasted) == 0 {
+		return false
+	}
+	count^ = clamp(count^, 0, len(text))
+	lo, hi, has_sel := text_input_selection(state, count^)
+	caret := state != nil ? clamp(state.text_caret, 0, count^) : count^
+	removed := has_sel ? (hi - lo) : 0
+	if count^ - removed + len(pasted) > len(text) {
+		return false
+	}
+	if has_sel {
+		text_delete_range(text, count, lo, hi)
+		caret = lo
+	}
+	next_pos, ok := text_insert_at(text, count, caret, pasted)
+	if !ok {
+		return false
+	}
+	if state != nil {
+		state.text_caret = next_pos
+		state.text_anchor = next_pos
+	}
+	return true
 }
 
 // find_without_case gives the first place of part in name, or -1. The

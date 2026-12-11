@@ -126,6 +126,10 @@ TOGGLE_WIDTH :: 40
 TOGGLE_HEIGHT :: 20
 TOGGLE_ROW_HEIGHT :: 28
 SLIDER_HEIGHT :: 26
+FONT_PICKER_SPLIT_HEIGHT :: 220
+FONT_PICKER_STACKED_HEIGHT :: 340
+WINDOW_GAP_INPUT_WIDTH :: 52
+WINDOW_GAP_UNIT_WIDTH :: 22
 KB_ITEM_HEIGHT :: 32
 KB_LIST_HEIGHT :: 240 // The viewport of the layout list: 7 rows and a part, so that the list scrolls.
 INFO_ROW_HEIGHT :: 24
@@ -190,7 +194,7 @@ navigation_category_subtitles := [Navigation_Category]string {
 	.Window_Manager      = "Tiling modifier, focus policy, and window spacing",
 	.Accessibility       = "Contrast, motion, cursor visibility, and key timing",
 	.Sound               = "Output devices, input sources, and per-application streams",
-	.Network             = "Live system network interface overview",
+	.Network             = "Network adapters, live traffic, and IPv4 configuration",
 	.Region_And_Language = "Time zone and preferred interface languages",
 	.System              = "Operating system, hardware, storage persistence, and session",
 }
@@ -228,6 +232,11 @@ kb_filter_length: int
 kb_test_buffer: [128]u8 // Plan value: live keyboard layout tester input text.
 kb_test_length: int
 kb_list_state: interface.List_View_State
+font_picker_state: interface.Font_Picker_State
+font_picker_selected_id: u32
+window_gap_text: [8]u8
+window_gap_text_len: int
+window_gap_synced: u32 = max(u32)
 live_drawn_at: u64 // system.time() of the last draw: the System tab redraws every second after it.
 settings_context_menu: interface.Context_Menu_State
 settings_palette: interface.Command_Palette_State
@@ -1410,16 +1419,6 @@ Info_Row :: struct {
 	value: string,
 }
 
-NET_INFO_COUNT :: 5
-@(rodata)
-network_overview_rows := [NET_INFO_COUNT]Info_Row {
-	{"Interface", "VirtIO-net (eth0)"},
-	{"Link status", "Up (virtual Ethernet)"},
-	{"IPv4 configuration", "DHCP (automatic)"},
-	{"DNS resolver", "Managed by network service"},
-	{"Protocol stack", "Modus zero-copy TCP/IP and QUIC"},
-}
-
 SYS_INFO_COUNT :: 6
 
 // An offset of the time zone that the earth uses, with places that keep it
@@ -1682,7 +1681,21 @@ Settings_Boxes :: struct {
 	volume_slider:         layout.Box_Index,
 	volume_readout:        layout.Box_Index,
 	wm_shortcut_rows:      [WM_SHORTCUT_COUNT]layout.Box_Index,
-	net_rows:              [NET_INFO_COUNT]layout.Box_Index,
+	window_gap_slider:     layout.Box_Index,
+	window_gap_input:      layout.Box_Index,
+	window_gap_unit:       layout.Box_Index,
+	net_adapter_list:      layout.Box_Index,
+	net_selected_header:   layout.Box_Index,
+	net_offline_note:      layout.Box_Index,
+	net_traffic_card:      layout.Box_Index,
+	net_graph:             layout.Box_Index,
+	net_throughput_row:    layout.Box_Index,
+	net_packets_row:       layout.Box_Index,
+	net_config_card:       layout.Box_Index,
+	net_mode_control:      layout.Box_Index,
+	net_field_rows:        [NET_FIELD_COUNT]layout.Box_Index,
+	net_apply_btn:         layout.Box_Index,
+	net_status_note:       layout.Box_Index,
 	sys_rows:              [SYS_INFO_COUNT]layout.Box_Index,
 	sys_actions_card:      layout.Box_Index,
 	sys_notify:            layout.Box_Index,
@@ -1995,10 +2008,8 @@ category_matches_filter :: proc "contextless" (target: Navigation_Category, acti
 			return true
 		}
 	case .Network:
-		for row in network_overview_rows {
-			if interface.find_without_case(row.label, query) >= 0 || interface.find_without_case(row.value, query) >= 0 {
-				return true
-			}
+		if interface.find_without_case("ethernet", query) >= 0 || interface.find_without_case("wireless", query) >= 0 || interface.find_without_case("wifi", query) >= 0 || interface.find_without_case("dhcp", query) >= 0 || interface.find_without_case("static", query) >= 0 || interface.find_without_case("ipv4", query) >= 0 || interface.find_without_case("dns", query) >= 0 || interface.find_without_case("traffic", query) >= 0 || interface.find_without_case("adapter", query) >= 0 {
+			return true
 		}
 	case .Region_And_Language:
 		if interface.find_without_case(ZONE_TITLE, query) >= 0 || interface.find_without_case(LANGUAGES_TITLE, query) >= 0 {
@@ -2042,6 +2053,15 @@ setting_row_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Setting
 		if texts.declined_notice != "" {
 			boxes.scale_declined = builder_add(builder, line_box(interface.caption_height(table, texts.declined_notice, room)))
 		}
+	} else if setting == .Font {
+		picker_h := room >= interface.FONT_PICKER_SPLIT_MIN_WIDTH ? FONT_PICKER_SPLIT_HEIGHT : FONT_PICKER_STACKED_HEIGHT
+		setting_boxes.control = builder_add(builder, line_box(picker_h))
+	} else if setting == .Window_Gap {
+		setting_boxes.control = builder_open(builder, {size = {.X = layout.fill(), .Y = layout.px(SLIDER_HEIGHT)}, child_axis = .X, gap = i32(gap)})
+		boxes.window_gap_slider = builder_add(builder, line_box(SLIDER_HEIGHT))
+		boxes.window_gap_input = builder_add(builder, fixed_box(WINDOW_GAP_INPUT_WIDTH, SLIDER_HEIGHT))
+		boxes.window_gap_unit = builder_add(builder, fixed_box(WINDOW_GAP_UNIT_WIDTH, SLIDER_HEIGHT))
+		builder_close(builder)
 	} else if setting_is_toggle(setting) {
 		setting_boxes.control = builder_add(builder, line_box(TOGGLE_ROW_HEIGHT))
 	} else if setting_is_slider(setting) {
@@ -2142,12 +2162,36 @@ category_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Settings_B
 		card_close(builder)
 
 	case .Network:
+		net := network_view()
 		boxes.cards[category] = card_open(builder, tokens, true)
+		list_h := min(NET_LIST_HEIGHT, max(net.adapter_count, 1) * NET_ITEM_HEIGHT + 2)
+		boxes.net_adapter_list = builder_add(builder, line_box(list_h))
+		boxes.net_selected_header = builder_add(builder, line_box(NET_HEADER_HEIGHT))
+		if !net.connected {
+			boxes.net_offline_note = builder_add(builder, line_box(interface.caption_height(table, NET_OFFLINE_NOTE, room)))
+		}
+		card_close(builder)
+
+		boxes.net_traffic_card = card_open(builder, tokens, true)
+		boxes.net_graph = builder_add(builder, line_box(NET_GRAPH_HEIGHT))
+		builder_open(builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .Y, gap = 4})
+		boxes.net_throughput_row = builder_add(builder, line_box(INFO_ROW_HEIGHT))
+		boxes.net_packets_row = builder_add(builder, line_box(INFO_ROW_HEIGHT))
+		builder_close(builder)
+		card_close(builder)
+
+		boxes.net_config_card = card_open(builder, tokens, true)
+		boxes.net_mode_control = builder_add(builder, line_box(SEGMENTED_HEIGHT))
 		builder_open(builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .Y, gap = 6})
-		for idx in 0 ..< NET_INFO_COUNT {
-			boxes.net_rows[idx] = builder_add(builder, line_box(INFO_ROW_HEIGHT))
+		for idx in 0 ..< NET_FIELD_COUNT {
+			boxes.net_field_rows[idx] = builder_add(builder, line_box(NET_FIELD_ROW_HEIGHT))
 		}
 		builder_close(builder)
+		apply_w := button_width(table, "Apply", 72)
+		boxes.net_apply_btn = builder_add(builder, fixed_box(apply_w, BUTTON_HEIGHT))
+		if net_status := live_net_status_text(); net_status != "" {
+			boxes.net_status_note = builder_add(builder, line_box(interface.caption_height(table, net_status, room)))
+		}
 		card_close(builder)
 
 	case .Region_And_Language:
@@ -2583,6 +2627,136 @@ volume_slider_draw :: proc "contextless" (frame: ^interface.Frame, slider_area, 
 	}
 }
 
+// System font catalog for the reusable Display Font Picker & Specimen Viewer.
+FONT_ENTRY_SPLEEN_ID :: u32(3)
+@(rodata)
+system_font_entries := [?]interface.Font_Entry {
+	{name = "B612 Sans", subtitle = "Default vector interface font", badge = "Vector · UI", is_mono = false, is_vector = true, id = 0},
+	{name = "Paper Mono", subtitle = "Vector monospace code & terminal font", badge = "Vector · Mono", is_mono = true, is_vector = true, id = 1},
+	{name = "Noto Sans", subtitle = "Vector multilingual fallback font", badge = "Vector · UI", is_mono = false, is_vector = true, id = 2},
+	{name = "Spleen 8x16", subtitle = "Crisp fixed-grid bitmap font", badge = "Bitmap · Mono", is_mono = true, is_vector = false, id = FONT_ENTRY_SPLEEN_ID},
+}
+
+font_picker_active_id :: proc "contextless" (font: settings.Font) -> u32 {
+	if font == .Spleen {
+		return FONT_ENTRY_SPLEEN_ID
+	}
+	if font_picker_selected_id < FONT_ENTRY_SPLEEN_ID {
+		return font_picker_selected_id
+	}
+	return 0
+}
+
+font_picker_font_of_id :: proc "contextless" (id: u32) -> settings.Font {
+	for entry in system_font_entries {
+		if entry.id == id {
+			return entry.is_vector ? .Vector : .Spleen
+		}
+	}
+	return .Vector
+}
+
+// window_gap_format writes a 0..64 pixel value into dst and returns its length.
+window_gap_format :: proc "contextless" (dst: []u8, px: u32) -> int {
+	clamped := settings.window_gap_valid(px)
+	if clamped >= 10 {
+		dst[0] = u8('0' + clamped / 10)
+		dst[1] = u8('0' + clamped % 10)
+		return 2
+	}
+	dst[0] = u8('0' + clamped)
+	return 1
+}
+
+// window_gap_parse parses an unsigned integer in 0..64 from ASCII digits.
+window_gap_parse :: proc "contextless" (text: string) -> (px: u32, ok: bool) {
+	if len(text) == 0 {
+		return 0, false
+	}
+	val: u32 = 0
+	for i in 0 ..< len(text) {
+		ch := text[i]
+		if ch < '0' || ch > '9' {
+			return 0, false
+		}
+		digit := u32(ch - '0')
+		if val > 1000 {
+			val = 1000
+		} else {
+			val = val * 10 + digit
+		}
+	}
+	return settings.window_gap_valid(val), true
+}
+
+// window_gap_control_draw draws the continuous 0..64 px Window Gap slider
+// paired with an editable numeric pixel input and "px" unit label.
+window_gap_control_draw :: proc "contextless" (
+	frame: ^interface.Frame,
+	slider_area, input_area, unit_area: interface.Area,
+	choice: settings.Choice,
+	locked: bool,
+	focus_area: ^interface.Area,
+) -> (draw_again: bool) {
+	current := settings.window_gap_valid(choice.window_gap)
+	slider_val := int(current)
+	slider_res := interface.slider(frame, slider_area, interface.identity("window gap slider"), &slider_val, 0, int(settings.WINDOW_GAP_MAX), 4, locked, "Window gap", 0)
+	if slider_res.focused {
+		focus_area^ = slider_area
+	}
+
+	input_id := interface.identity("window gap input")
+	if frame.state.focus != input_id && window_gap_synced != current {
+		window_gap_text_len = window_gap_format(window_gap_text[:], current)
+		window_gap_synced = current
+	}
+	input_res := interface.text_input(frame, input_area, input_id, window_gap_text[:], &window_gap_text_len, "0", name = "Window gap pixels")
+	if input_res.focused {
+		focus_area^ = input_area
+	}
+
+	unit_y := unit_area.y + (unit_area.height - interface.LINE) / 2
+	interface.draw_text(frame.table, unit_area.x, unit_y, "px", graphics.colors.dim, interface.FONT_INTERFACE)
+
+	if locked {
+		return false
+	}
+
+	next_gap := current
+	from_slider := false
+	if slider_val != int(current) {
+		next_gap = settings.window_gap_valid(u32(max(slider_val, 0)))
+		from_slider = true
+	} else if input_res.changed || input_res.activated {
+		raw := string(window_gap_text[:window_gap_text_len])
+		if parsed, ok := window_gap_parse(raw); ok {
+			next_gap = parsed
+			if input_res.activated {
+				window_gap_text_len = window_gap_format(window_gap_text[:], next_gap)
+				window_gap_synced = next_gap
+			}
+		} else if input_res.activated {
+			next_gap = 0
+			window_gap_text_len = window_gap_format(window_gap_text[:], 0)
+			window_gap_synced = 0
+		}
+	}
+
+	if next_gap != current {
+		changed := choice
+		changed.window_gap = next_gap
+		given: settings.Given
+		given.values[.Window_Gap] = true
+		change(changed, choice.zone_offset_minutes, given)
+		if from_slider {
+			window_gap_text_len = window_gap_format(window_gap_text[:], next_gap)
+			window_gap_synced = next_gap
+		}
+		draw_again = true
+	}
+	return draw_again
+}
+
 // keyboard_picker_draw draws the searchable 16-layout picker with code badges
 // from `driver:keyboard_layout.layout_info` and the Live Key Tester card.
 keyboard_picker_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Settings_Boxes, choice: settings.Choice, focus_area: ^interface.Area) -> (draw_again: bool) {
@@ -2609,8 +2783,9 @@ keyboard_picker_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Set
 
 	if boxes.kb_list != layout.NO_BOX {
 		list_area := area_of(tree, boxes.kb_list)
+		kb_query := string(kb_filter_buffer[:kb_filter_length])
 		rows: Keyboard_Rows
-		rows.count = keyboard_layouts_matching(string(kb_filter_buffer[:kb_filter_length]), rows.matched[:])
+		rows.count = keyboard_layouts_matching(kb_query, rows.matched[:])
 		rows.active = choice.keyboard_layout
 		list_element := interface.identity("keyboard layout list")
 		// The list holds the keyboard only when it has the focus: Enter in the
@@ -2618,6 +2793,7 @@ keyboard_picker_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Set
 		holds_keyboard := !locked && frame.state.focus == list_element
 		style := interface.LIST_VIEW_STYLE_DEFAULT
 		style.row_height = KB_ITEM_HEIGHT
+		style.highlight_query = kb_query
 		picked, list_changed := interface.list_view_draw(frame, list_area, &kb_list_state, rows.count, keyboard_row_at, &rows, style, holds_keyboard)
 		list_result := interface.element_interact(frame, list_element, list_area, .List)
 		interface.element_name(frame, list_area, "Keyboard layouts")
@@ -3386,7 +3562,26 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 				}
 				if setting_boxes.control != layout.NO_BOX {
 					control_area := area_of(tree, setting_boxes.control)
-					if setting_is_toggle(setting) {
+					if setting == .Font {
+						active_id := font_picker_active_id(choice.font)
+						chosen_id, chosen := interface.font_picker_draw(&frame, control_area, &font_picker_state, system_font_entries[:], active_id)
+						if chosen && !locked {
+							font_picker_selected_id = chosen_id
+							target_font := font_picker_font_of_id(chosen_id)
+							if target_font != choice.font {
+								if changed, changed_ok, _ := with_value(choice, .Font, int(target_font)); changed_ok {
+									given: settings.Given
+									given.values[.Font] = true
+									change(changed, choice.zone_offset_minutes, given)
+								}
+							}
+							outcome.draw_again = true
+						}
+					} else if setting == .Window_Gap {
+						if window_gap_control_draw(&frame, area_of(tree, boxes.window_gap_slider), area_of(tree, boxes.window_gap_input), area_of(tree, boxes.window_gap_unit), choice, locked, &focus_area) {
+							outcome.draw_again = true
+						}
+					} else if setting_is_toggle(setting) {
 						toggle_result, new_place := setting_toggle(&frame, control_area, category, setting, choice, locked)
 						if toggle_result.focused {
 							focus_area = control_area
@@ -3447,8 +3642,8 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 				}
 				sound_tab_draw(&frame, &boxes, &focus_area)
 			case .Network:
-				for row, idx in network_overview_rows {
-					info_row_draw(frame.table, area_of(tree, boxes.net_rows[idx]), row.label, row.value)
+				if network_tab_draw(&frame, &boxes, &focus_area) {
+					outcome.draw_again = true
 				}
 			case .Region_And_Language:
 				region_draw(&frame, &boxes, choice, &texts, tokens, &focus_area)
@@ -3590,6 +3785,51 @@ live_tick_due :: proc "contextless" () -> bool {
 	return navigation_category == .System && system.time() >= live_drawn_at + LIVE_TICK_MILLISECONDS
 }
 
+// open_category_to_navigation maps a deep-link Open_Category to the matching
+// sidebar Navigation_Category. .Default returns ok = false.
+open_category_to_navigation :: proc "contextless" (requested: settings.Open_Category) -> (category: Navigation_Category, ok: bool) {
+	switch requested {
+	case .Default:
+		return .Display, false
+	case .Display:
+		return .Display, true
+	case .Keyboard:
+		return .Keyboard, true
+	case .Pointer:
+		return .Pointer_And_Input, true
+	case .Window_Manager:
+		return .Window_Manager, true
+	case .Accessibility:
+		return .Accessibility, true
+	case .Sound:
+		return .Sound, true
+	case .Network:
+		return .Network, true
+	case .Region:
+		return .Region_And_Language, true
+	case .System:
+		return .System, true
+	}
+	return .Display, false
+}
+
+// apply_requested_category atomically consumes a pending deep-link category
+// request on `page` and switches the active sidebar tab when non-.Default.
+apply_requested_category :: proc "contextless" () -> bool {
+	if page == nil {
+		return false
+	}
+	requested := settings.take_requested_category(page)
+	target, ok := open_category_to_navigation(requested)
+	if !ok {
+		return false
+	}
+	navigation_category = target
+	search_length = 0
+	view_scroll = 0
+	return true
+}
+
 // draw_with_bar draws a frame and redraws immediately when navigation,
 // scrolling, or focus-following moved the view.
 draw_with_bar :: proc "contextless" (window: ^display.Window) {
@@ -3679,6 +3919,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	service, _ = system.service_open(ctx)
 	discovered_start(ctx)
+	_ = apply_requested_category()
 	draw_with_bar(&window)
 	started, _ := settings.read(page)
 	system.log_fact(.Info, Window_Ready{font = value_field(started, .Font), subpixel_order = value_field(started, .Subpixel_Order), pointer_theme = value_field(started, .Pointer_Theme), grid_fit = value_field(started, .Grid_Fit), keyboard_layout = value_field(started, .Keyboard_Layout), appearance = value_field(started, .Appearance), scale = value_field(started, .Scale), tiling_modifier = value_field(started, .Tiling_Modifier)})
@@ -3688,6 +3929,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		display.wait_events(&wait, &window)
 		system.service_wait(&wait, &service)
 		system.wait_word(&wait, &discovered_dirty, discovered_seen)
+		system.wait_word(&wait, &page.requested_category, u32(settings.Open_Category.Default))
 		deadline := min(interface.window_element_places_deadline(&window_memory.drawing, appearance_edge_step(&wait)), live_tick_deadline())
 		system.wait_end(&wait, deadline)
 		if display.rescale_draws(&window.rescale) {
@@ -3697,7 +3939,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		dirty_now := intrinsics.atomic_load_explicit(&discovered_dirty, .Acquire)
 		discovered_changed := dirty_now != discovered_seen
 		discovered_seen = dirty_now
-		if settings_window_events(&window_memory.drawing, &window) || (discovered_changed && display.rescale_draws(&window.rescale)) || (live_tick_due() && display.rescale_draws(&window.rescale)) {
+		category_requested := apply_requested_category()
+		if (category_requested && display.rescale_draws(&window.rescale)) || settings_window_events(&window_memory.drawing, &window) || (discovered_changed && display.rescale_draws(&window.rescale)) || (live_tick_due() && display.rescale_draws(&window.rescale)) {
 			draw_with_bar(&window)
 		}
 	}

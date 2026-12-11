@@ -1,0 +1,112 @@
+#+build !freestanding
+#module bar
+
+#import "std:testing"
+
+@(test)
+audio_popover_layout_and_slider_hit :: proc(t: ^testing.T) {
+	layout := placed({}, .Bottom, 1280, 720)
+	state: Audio_Popover_State
+	audio_popover_init(&state)
+	testing.expect_value(t, state.stream_count, 1)
+	audio_popover_ensure_stream(&state, "Browser", 60, false, 40)
+	testing.expect_value(t, state.stream_count, 2)
+	// Duplicate stream name is ignored.
+	audio_popover_ensure_stream(&state, "Browser", 90, false, 10)
+	testing.expect_value(t, state.stream_count, 2)
+
+	card := audio_popover_rect(layout, 1280, 960, 696, 60, 20, state.stream_count)
+	testing.expect_value(t, card.width, AUDIO_POPOVER_WIDTH)
+	testing.expect(t, card.x >= TRAY_CARD_MARGIN)
+	testing.expect(t, card.x + card.width <= 1280 - TRAY_CARD_MARGIN)
+	testing.expect(t, card.y + card.height <= 720)
+
+	// Master slider edges and midpoint.
+	m_slider, m_mute := audio_popover_master_controls(card)
+	hit_left := audio_popover_hit(card, state.stream_count, m_slider.x, m_slider.y + 4)
+	testing.expect_value(t, hit_left.kind, Audio_Popover_Hit_Kind.Master_Slider)
+	testing.expect_value(t, hit_left.percent, u32(0))
+
+	hit_mid := audio_popover_hit(card, state.stream_count, m_slider.x + m_slider.width / 2, m_slider.y + 4)
+	testing.expect_value(t, hit_mid.kind, Audio_Popover_Hit_Kind.Master_Slider)
+	testing.expect(t, hit_mid.percent >= 48 && hit_mid.percent <= 52)
+
+	hit_right := audio_popover_hit(card, state.stream_count, m_slider.x + m_slider.width - 1, m_slider.y + 4)
+	testing.expect_value(t, hit_right.kind, Audio_Popover_Hit_Kind.Master_Slider)
+	testing.expect_value(t, hit_right.percent, u32(100))
+
+	// Master mute button.
+	hit_mute := audio_popover_hit(card, state.stream_count, m_mute.x + 4, m_mute.y + 4)
+	testing.expect_value(t, hit_mute.kind, Audio_Popover_Hit_Kind.Master_Mute)
+
+	// Per-app stream 1 slider & mute.
+	_, s_slider, s_mute, _ := audio_popover_stream_controls(card, 1)
+	hit_s_slider := audio_popover_hit(card, state.stream_count, s_slider.x + s_slider.width - 1, s_slider.y + 4)
+	testing.expect_value(t, hit_s_slider.kind, Audio_Popover_Hit_Kind.Stream_Slider)
+	testing.expect_value(t, hit_s_slider.stream_index, 1)
+	testing.expect_value(t, hit_s_slider.percent, u32(100))
+
+	hit_s_mute := audio_popover_hit(card, state.stream_count, s_mute.x + 4, s_mute.y + 4)
+	testing.expect_value(t, hit_s_mute.kind, Audio_Popover_Hit_Kind.Stream_Mute)
+	testing.expect_value(t, hit_s_mute.stream_index, 1)
+
+	// Footer "Sound Settings..." button.
+	footer := audio_popover_footer_rect(card)
+	hit_footer := audio_popover_hit(card, state.stream_count, footer.x + 10, footer.y + 6)
+	testing.expect_value(t, hit_footer.kind, Audio_Popover_Hit_Kind.Footer_Settings)
+
+	// Outside card returns .None.
+	hit_out := audio_popover_hit(card, state.stream_count, card.x - 10, card.y - 10)
+	testing.expect_value(t, hit_out.kind, Audio_Popover_Hit_Kind.None)
+}
+
+@(test)
+network_popover_adapters_toggle_and_sparkline :: proc(t: ^testing.T) {
+	layout := placed({}, .Bottom, 1280, 720)
+	state: Network_Popover_State
+	network_popover_init(&state)
+	testing.expect_value(t, state.adapter_count, 2)
+	testing.expect_value(t, state.adapters[0].name, "eth0")
+	testing.expect(t, state.adapters[0].enabled)
+	testing.expect(t, state.adapters[0].can_toggle)
+	testing.expect_value(t, state.adapters[1].name, "lo")
+	testing.expect(t, !state.adapters[1].can_toggle)
+
+	card := network_popover_rect(layout, 1280, 900, 696, 56, 20, state.adapter_count)
+	testing.expect_value(t, card.width, NET_POPOVER_WIDTH)
+
+	// Toggle eth0 off via hit-test.
+	_, toggle0 := network_popover_adapter_controls(card, 0)
+	hit_t0 := network_popover_hit(card, &state, toggle0.x + 4, toggle0.y + 4)
+	testing.expect_value(t, hit_t0.kind, Network_Popover_Hit_Kind.Adapter_Toggle)
+	testing.expect_value(t, hit_t0.adapter_index, 0)
+	testing.expect(t, network_popover_toggle_adapter(&state, 0))
+	testing.expect(t, !state.adapters[0].enabled)
+	testing.expect_value(t, state.rx_tenths_kbps, u32(0))
+	testing.expect_value(t, state.tx_tenths_kbps, u32(0))
+
+	// Loopback cannot be toggled.
+	testing.expect(t, !network_popover_toggle_adapter(&state, 1))
+
+	// Re-enable eth0 and push > NET_POPOVER_SPARK_SAMPLES samples to test ring wrap.
+	testing.expect(t, network_popover_toggle_adapter(&state, 0))
+	testing.expect(t, state.adapters[0].enabled)
+	for i in 0 ..< NET_POPOVER_SPARK_SAMPLES + 5 {
+		network_popover_tick_second(&state)
+		_ = i
+	}
+	testing.expect_value(t, state.sample_count, NET_POPOVER_SPARK_SAMPLES)
+	testing.expect(t, state.rx_tenths_kbps > 0)
+
+	// Footer "Network Settings..." button.
+	footer := network_popover_footer_rect(card)
+	hit_footer := network_popover_hit(card, &state, footer.x + 10, footer.y + 6)
+	testing.expect_value(t, hit_footer.kind, Network_Popover_Hit_Kind.Footer_Settings)
+}
+
+run_tray_popovers_test :: proc() -> int {
+	state: testing.T
+	audio_popover_layout_and_slider_hit(&state)
+	network_popover_adapters_toggle_and_sparkline(&state)
+	return state.failed
+}

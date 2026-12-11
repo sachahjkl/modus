@@ -36,9 +36,23 @@ List_View_Style :: struct {
 	row_height:        int, // 0 or less: LIST_VIEW_DEFAULT_ROW_HEIGHT.
 	show_scrollbar:    bool, // The bar shows when the content is longer than the viewport.
 	show_active_check: bool, // A check mark at the left of an active row.
+	highlight_query:   string, // Case-insensitive substring highlighted in label, subtitle, and badge.
 }
 
-LIST_VIEW_STYLE_DEFAULT :: List_View_Style{row_height = LIST_VIEW_DEFAULT_ROW_HEIGHT, show_scrollbar = true, show_active_check = true}
+LIST_VIEW_STYLE_DEFAULT :: List_View_Style{row_height = LIST_VIEW_DEFAULT_ROW_HEIGHT, show_scrollbar = true, show_active_check = true, highlight_query = ""}
+
+// list_view_find_match_ci finds the first case-insensitive ASCII substring
+// match of `query` in `text`, returning the byte span [start, end) and ok.
+list_view_find_match_ci :: proc "contextless" (text, query: string) -> (start, end: int, ok: bool) {
+	if len(query) == 0 || len(query) > len(text) {
+		return 0, 0, false
+	}
+	at := find_without_case(text, query)
+	if at < 0 {
+		return 0, 0, false
+	}
+	return at, at + len(query), true
+}
 
 // The getter of the rows. `index` is 0 to total_count - 1. It must not allocate.
 List_View_Row_Proc :: proc "contextless" (user: rawptr, index: int) -> List_View_Row
@@ -259,6 +273,34 @@ list_view_draw :: proc "contextless" (frame: ^Frame, area: Area, state: ^List_Vi
 }
 
 @(private = "file")
+list_view_draw_highlighted_text :: proc "contextless" (table: ^Draw_Table, x, y: int, text, query: string, normal_color: graphics.Color, font: Font) -> int {
+	if len(text) == 0 {
+		return x
+	}
+	start, end, matched := list_view_find_match_ci(text, query)
+	if !matched {
+		return draw_text(table, x, y, text, normal_color, font)
+	}
+	prefix_w := text_measured_width(table, font, text[:start])
+	match_end_w := text_measured_width(table, font, text[:end])
+	match_w := max(match_end_w - prefix_w, 0)
+	text_h := line_height(font)
+	theme := widget_theme_default()
+	if match_w > 0 {
+		draw_rectangle(table, x + prefix_w - 1, y, match_w + 2, text_h, theme.chosen)
+	}
+	cursor := x
+	if start > 0 {
+		cursor = draw_text(table, cursor, y, text[:start], normal_color, font)
+	}
+	cursor = draw_text(table, x + prefix_w, y, text[start:end], theme.text_on_chosen, font)
+	if end < len(text) {
+		cursor = draw_text(table, x + match_end_w, y, text[end:], normal_color, font)
+	}
+	return cursor
+}
+
+@(private = "file")
 list_view_draw_row :: proc "contextless" (table: ^Draw_Table, area: Area, row: List_View_Row, style: List_View_Style, hovered: bool) {
 	if row.active {
 		draw_rectangle(table, area.x, area.y, area.width, area.height, graphics.shade(graphics.colors.chosen, 70))
@@ -285,17 +327,17 @@ list_view_draw_row :: proc "contextless" (table: ^Draw_Table, area: Area, row: L
 			pill_y := area.y + (area.height - pill_height) / 2
 			draw_rectangle(table, right - pill, pill_y, pill, pill_height, graphics.colors.track)
 			draw_outline(table, right - pill, pill_y, pill, pill_height, 1, graphics.colors.edge)
-			draw_text(table, right - pill + 6, text_top_on_baseline(table, FONT_INTERFACE, text_y, FONT_CAPTION), row.badge, graphics.colors.dim, FONT_CAPTION)
+			list_view_draw_highlighted_text(table, right - pill + 6, text_top_on_baseline(table, FONT_INTERFACE, text_y, FONT_CAPTION), row.badge, style.highlight_query, graphics.colors.dim, FONT_CAPTION)
 			right -= pill + 8
 		}
 	}
 	label := text_fit(table, FONT_INTERFACE, row.label, max(right - left, 0))
-	label_end := draw_text(table, left, text_y, label, graphics.colors.text, FONT_INTERFACE)
+	label_end := list_view_draw_highlighted_text(table, left, text_y, label, style.highlight_query, graphics.colors.text, FONT_INTERFACE)
 	if row.subtitle != "" {
 		room := right - label_end - 10
 		if room > 0 {
 			subtitle := text_fit(table, FONT_CAPTION, row.subtitle, room)
-			draw_text(table, label_end + 10, text_top_on_baseline(table, FONT_INTERFACE, text_y, FONT_CAPTION), subtitle, graphics.colors.dim, FONT_CAPTION)
+			list_view_draw_highlighted_text(table, label_end + 10, text_top_on_baseline(table, FONT_INTERFACE, text_y, FONT_CAPTION), subtitle, style.highlight_query, graphics.colors.dim, FONT_CAPTION)
 		}
 	}
 }

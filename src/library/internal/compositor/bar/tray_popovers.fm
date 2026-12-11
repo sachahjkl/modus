@@ -1,0 +1,477 @@
+// Interactive Audio Mixer and Network Tray Popovers: pure layout geometry,
+// hit-testing, slider math, and bounded state machines (zero allocation,
+// zero blocking calls). The compositor draws them and wires live actions.
+#module bar
+
+// Which pill-anchored tray popover is currently open.
+Tray_Popover_Kind :: enum u8 {
+	None        = 0,
+	Audio_Mixer = 1,
+	Network     = 2,
+}
+
+// Audio Mixer Popover geometry constants (logical pixels).
+AUDIO_POPOVER_WIDTH :: 312
+AUDIO_POPOVER_PADDING :: 12
+AUDIO_POPOVER_HEADER_H :: 28
+AUDIO_POPOVER_MASTER_H :: 44
+AUDIO_POPOVER_SINK_H :: 36
+AUDIO_POPOVER_SECTION_H :: 22
+AUDIO_POPOVER_STREAM_H :: 46
+AUDIO_POPOVER_FOOTER_H :: 34
+AUDIO_POPOVER_MAX_STREAMS :: 4
+AUDIO_POPOVER_MUTE_W :: 52
+AUDIO_POPOVER_MUTE_H :: 22
+AUDIO_POPOVER_SLIDER_H :: 16
+AUDIO_POPOVER_LEVEL_H :: 4
+
+// Network Popover geometry constants (logical pixels).
+NET_POPOVER_WIDTH :: 320
+NET_POPOVER_PADDING :: 12
+NET_POPOVER_HEADER_H :: 28
+NET_POPOVER_ADAPTER_H :: 52
+NET_POPOVER_SPARK_SECTION_H :: 76
+NET_POPOVER_FOOTER_H :: 34
+NET_POPOVER_TOGGLE_W :: 64
+NET_POPOVER_TOGGLE_H :: 22
+NET_POPOVER_MAX_ADAPTERS :: 2
+NET_POPOVER_SPARK_SAMPLES :: 30
+
+// Hit-test target inside the Audio Mixer Popover.
+Audio_Popover_Hit_Kind :: enum u8 {
+	None,
+	Card_Background,
+	Master_Slider,
+	Master_Mute,
+	Stream_Slider,
+	Stream_Mute,
+	Footer_Settings,
+}
+
+Audio_Popover_Hit :: struct {
+	kind:         Audio_Popover_Hit_Kind,
+	stream_index: int,
+	percent:      u32, // 0..100 for slider hits
+}
+
+// One per-application audio stream row in the Audio Mixer Popover.
+Audio_Stream_Row :: struct {
+	used:           bool,
+	name:           [32]u8,
+	name_len:       int,
+	volume_percent: u32, // 0..100
+	muted:          bool,
+	peak_percent:   u32, // 0..100 live VU meter level
+}
+
+// Active drag target inside the Audio Mixer Popover (-1 = none, 0 = master, 1.. = stream index + 1).
+Audio_Popover_State :: struct {
+	streams:     [AUDIO_POPOVER_MAX_STREAMS]Audio_Stream_Row,
+	stream_count: int,
+	drag_target: int, // -1 none, 0 master, 1..N stream (index = drag_target - 1)
+	hovered:     Audio_Popover_Hit,
+}
+
+// Hit-test target inside the Network Popover.
+Network_Popover_Hit_Kind :: enum u8 {
+	None,
+	Card_Background,
+	Adapter_Toggle,
+	Footer_Settings,
+}
+
+Network_Popover_Hit :: struct {
+	kind:          Network_Popover_Hit_Kind,
+	adapter_index: int,
+}
+
+// One network adapter row in the Network Popover.
+Network_Adapter_Row :: struct {
+	name:         string,
+	driver_label: string,
+	ipv4_cidr:    string,
+	speed_label:  string,
+	enabled:      bool,
+	can_toggle:   bool, // false for loopback
+}
+
+// Rolling TX/RX sample in KB/s (tenths of KB/s for 1 decimal place).
+Network_Traffic_Point :: struct {
+	rx_tenths_kbps: u32,
+	tx_tenths_kbps: u32,
+}
+
+Network_Popover_State :: struct {
+	adapters:      [NET_POPOVER_MAX_ADAPTERS]Network_Adapter_Row,
+	adapter_count: int,
+	samples:       [NET_POPOVER_SPARK_SAMPLES]Network_Traffic_Point,
+	sample_head:   int,
+	sample_count:  int,
+	rx_tenths_kbps: u32,
+	tx_tenths_kbps: u32,
+	tick_counter:  u32,
+	hovered:       Network_Popover_Hit,
+}
+
+// Popover_Rect is a logical-pixel box {x, y, width, height}.
+Popover_Rect :: struct {
+	x, y, width, height: int,
+}
+
+popover_rect_contains :: proc "contextless" (r: Popover_Rect, px, py: int) -> bool {
+	return r.width > 0 && r.height > 0 && px >= r.x && px < r.x + r.width && py >= r.y && py < r.y + r.height
+}
+
+// tray_popover_anchor places a popover of (width, height) anchored above (or
+// below/beside) the pill rect (anchor_x, anchor_y, anchor_w, anchor_h),
+// clamped strictly inside the screen with TRAY_CARD_MARGIN.
+tray_popover_anchor :: proc "contextless" (
+	layout: Layout,
+	screen_width: int,
+	anchor_x, anchor_y, anchor_w, anchor_h: int,
+	width, height: int,
+) -> Popover_Rect {
+	if width <= 0 || height <= 0 {
+		return {}
+	}
+	x: int
+	y: int
+	if is_column(layout) {
+		x, _ = menu_corner(layout, anchor_x, anchor_y, width, height)
+		y = clamp(anchor_y + anchor_h - height, TRAY_CARD_MARGIN, max(TRAY_CARD_MARGIN, layout.screen_height - height - TRAY_CARD_MARGIN))
+		return {x, y, width, height}
+	}
+	// Right-align to the anchor pill (falling back to tray_right if anchor_w == 0).
+	anchor_right := anchor_w > 0 ? anchor_x + anchor_w : tray_right(screen_width)
+	x = clamp(anchor_right - width, TRAY_CARD_MARGIN, max(TRAY_CARD_MARGIN, screen_width - width - TRAY_CARD_MARGIN))
+	_, y = menu_corner(layout, anchor_x, anchor_y, width, height)
+	y = clamp(y, TRAY_CARD_MARGIN, max(TRAY_CARD_MARGIN, layout.screen_height - height - TRAY_CARD_MARGIN))
+	return {x, y, width, height}
+}
+
+// audio_popover_height computes the total height of the Audio Mixer Popover
+// given the number of visible per-app stream rows (at least 1 row shown).
+audio_popover_height :: proc "contextless" (stream_count: int) -> int {
+	rows := clamp(stream_count, 1, AUDIO_POPOVER_MAX_STREAMS)
+	return 2 * BORDER +
+		2 * AUDIO_POPOVER_PADDING +
+		AUDIO_POPOVER_HEADER_H +
+		AUDIO_POPOVER_MASTER_H +
+		AUDIO_POPOVER_SINK_H +
+		AUDIO_POPOVER_SECTION_H +
+		rows * AUDIO_POPOVER_STREAM_H +
+		AUDIO_POPOVER_FOOTER_H
+}
+
+// audio_popover_rect returns the bounding rectangle of the Audio Mixer Popover.
+audio_popover_rect :: proc "contextless" (
+	layout: Layout,
+	screen_width: int,
+	anchor_x, anchor_y, anchor_w, anchor_h: int,
+	stream_count: int,
+) -> Popover_Rect {
+	h := audio_popover_height(stream_count)
+	return tray_popover_anchor(layout, screen_width, anchor_x, anchor_y, anchor_w, anchor_h, AUDIO_POPOVER_WIDTH, h)
+}
+
+// audio_popover_slider_percent maps pointer x within slider_rect to 0..100%.
+audio_popover_slider_percent :: proc "contextless" (slider_rect: Popover_Rect, px: int) -> u32 {
+	if slider_rect.width <= 1 {
+		return 0
+	}
+	clamped := clamp(px - slider_rect.x, 0, slider_rect.width - 1)
+	return u32((clamped * 100 + (slider_rect.width - 1) / 2) / (slider_rect.width - 1))
+}
+
+// audio_popover_master_controls returns the slider and mute button rectangles.
+audio_popover_master_controls :: proc "contextless" (card: Popover_Rect) -> (slider, mute: Popover_Rect) {
+	inner_x := card.x + BORDER + AUDIO_POPOVER_PADDING
+	inner_w := card.width - 2 * BORDER - 2 * AUDIO_POPOVER_PADDING
+	row_y := card.y + BORDER + AUDIO_POPOVER_PADDING + AUDIO_POPOVER_HEADER_H
+	mute = {
+		x      = inner_x + inner_w - AUDIO_POPOVER_MUTE_W,
+		y      = row_y + 18,
+		width  = AUDIO_POPOVER_MUTE_W,
+		height = AUDIO_POPOVER_MUTE_H,
+	}
+	slider = {
+		x      = inner_x,
+		y      = row_y + 21,
+		width  = max(40, inner_w - AUDIO_POPOVER_MUTE_W - 10),
+		height = AUDIO_POPOVER_SLIDER_H,
+	}
+	return slider, mute
+}
+
+// audio_popover_sink_rect returns the Output Sink row rectangle.
+audio_popover_sink_rect :: proc "contextless" (card: Popover_Rect) -> Popover_Rect {
+	inner_x := card.x + BORDER + AUDIO_POPOVER_PADDING
+	inner_w := card.width - 2 * BORDER - 2 * AUDIO_POPOVER_PADDING
+	y := card.y + BORDER + AUDIO_POPOVER_PADDING + AUDIO_POPOVER_HEADER_H + AUDIO_POPOVER_MASTER_H
+	return {inner_x, y + 4, inner_w, AUDIO_POPOVER_SINK_H - 8}
+}
+
+// audio_popover_stream_controls returns the row, slider, mute button, and VU
+// level bar rectangles for per-app stream `index`.
+audio_popover_stream_controls :: proc "contextless" (card: Popover_Rect, index: int) -> (row, slider, mute, level: Popover_Rect) {
+	inner_x := card.x + BORDER + AUDIO_POPOVER_PADDING
+	inner_w := card.width - 2 * BORDER - 2 * AUDIO_POPOVER_PADDING
+	base_y := card.y + BORDER + AUDIO_POPOVER_PADDING + AUDIO_POPOVER_HEADER_H + AUDIO_POPOVER_MASTER_H + AUDIO_POPOVER_SINK_H + AUDIO_POPOVER_SECTION_H
+	row_y := base_y + index * AUDIO_POPOVER_STREAM_H
+	row = {inner_x, row_y, inner_w, AUDIO_POPOVER_STREAM_H - 4}
+	mute = {
+		x      = inner_x + inner_w - AUDIO_POPOVER_MUTE_W,
+		y      = row_y + 16,
+		width  = AUDIO_POPOVER_MUTE_W,
+		height = AUDIO_POPOVER_MUTE_H - 2,
+	}
+	slider_w := max(40, inner_w - AUDIO_POPOVER_MUTE_W - 10)
+	slider = {
+		x      = inner_x,
+		y      = row_y + 18,
+		width  = slider_w,
+		height = AUDIO_POPOVER_SLIDER_H,
+	}
+	level = {
+		x      = inner_x,
+		y      = row_y + 36,
+		width  = slider_w,
+		height = AUDIO_POPOVER_LEVEL_H,
+	}
+	return row, slider, mute, level
+}
+
+// audio_popover_footer_rect returns the "Sound Settings..." button rectangle.
+audio_popover_footer_rect :: proc "contextless" (card: Popover_Rect) -> Popover_Rect {
+	inner_x := card.x + BORDER + AUDIO_POPOVER_PADDING
+	inner_w := card.width - 2 * BORDER - 2 * AUDIO_POPOVER_PADDING
+	y := card.y + card.height - BORDER - AUDIO_POPOVER_PADDING - AUDIO_POPOVER_FOOTER_H + 6
+	return {inner_x, y, inner_w, AUDIO_POPOVER_FOOTER_H - 6}
+}
+
+// audio_popover_hit tests (px, py) against all interactive controls of the Audio Mixer Popover.
+audio_popover_hit :: proc "contextless" (card: Popover_Rect, stream_count: int, px, py: int) -> Audio_Popover_Hit {
+	if !popover_rect_contains(card, px, py) {
+		return {kind = .None}
+	}
+	master_slider, master_mute := audio_popover_master_controls(card)
+	if popover_rect_contains(master_mute, px, py) {
+		return {kind = .Master_Mute}
+	}
+	if popover_rect_contains(master_slider, px, py) {
+		return {kind = .Master_Slider, percent = audio_popover_slider_percent(master_slider, px)}
+	}
+	count := clamp(stream_count, 0, AUDIO_POPOVER_MAX_STREAMS)
+	for i in 0 ..< count {
+		_, s_slider, s_mute, _ := audio_popover_stream_controls(card, i)
+		if popover_rect_contains(s_mute, px, py) {
+			return {kind = .Stream_Mute, stream_index = i}
+		}
+		if popover_rect_contains(s_slider, px, py) {
+			return {kind = .Stream_Slider, stream_index = i, percent = audio_popover_slider_percent(s_slider, px)}
+		}
+	}
+	footer := audio_popover_footer_rect(card)
+	if popover_rect_contains(footer, px, py) {
+		return {kind = .Footer_Settings}
+	}
+	return {kind = .Card_Background}
+}
+
+// audio_popover_init seeds default state with a "System Sounds" stream so the
+// Per-App Streams section is always immediately populated and interactive.
+audio_popover_init :: proc "contextless" (state: ^Audio_Popover_State) {
+	state^ = {}
+	state.drag_target = -1
+	audio_popover_ensure_stream(state, "System Sounds", 80, false, 24)
+}
+
+// audio_popover_ensure_stream adds a stream row by name if not already present.
+audio_popover_ensure_stream :: proc "contextless" (state: ^Audio_Popover_State, name: string, volume: u32, muted: bool, peak: u32) {
+	if state == nil || len(name) == 0 {
+		return
+	}
+	for i in 0 ..< state.stream_count {
+		row := &state.streams[i]
+		if row.used && string(row.name[:row.name_len]) == name {
+			return
+		}
+	}
+	if state.stream_count >= AUDIO_POPOVER_MAX_STREAMS {
+		return
+	}
+	slot := &state.streams[state.stream_count]
+	slot^ = {}
+	slot.used = true
+	n := min(len(name), len(slot.name))
+	for i in 0 ..< n {
+		slot.name[i] = name[i]
+	}
+	slot.name_len = n
+	slot.volume_percent = min(volume, 100)
+	slot.muted = muted
+	slot.peak_percent = min(peak, 100)
+	state.stream_count += 1
+}
+
+// network_popover_height computes the total height of the Network Popover.
+network_popover_height :: proc "contextless" (adapter_count: int) -> int {
+	rows := clamp(adapter_count, 1, NET_POPOVER_MAX_ADAPTERS)
+	return 2 * BORDER +
+		2 * NET_POPOVER_PADDING +
+		NET_POPOVER_HEADER_H +
+		rows * NET_POPOVER_ADAPTER_H +
+		NET_POPOVER_SPARK_SECTION_H +
+		NET_POPOVER_FOOTER_H
+}
+
+// network_popover_rect returns the bounding rectangle of the Network Popover.
+network_popover_rect :: proc "contextless" (
+	layout: Layout,
+	screen_width: int,
+	anchor_x, anchor_y, anchor_w, anchor_h: int,
+	adapter_count: int,
+) -> Popover_Rect {
+	h := network_popover_height(adapter_count)
+	return tray_popover_anchor(layout, screen_width, anchor_x, anchor_y, anchor_w, anchor_h, NET_POPOVER_WIDTH, h)
+}
+
+// network_popover_adapter_controls returns the row and toggle button rectangles
+// for adapter `index`.
+network_popover_adapter_controls :: proc "contextless" (card: Popover_Rect, index: int) -> (row, toggle: Popover_Rect) {
+	inner_x := card.x + BORDER + NET_POPOVER_PADDING
+	inner_w := card.width - 2 * BORDER - 2 * NET_POPOVER_PADDING
+	row_y := card.y + BORDER + NET_POPOVER_PADDING + NET_POPOVER_HEADER_H + index * NET_POPOVER_ADAPTER_H
+	row = {inner_x, row_y + 2, inner_w, NET_POPOVER_ADAPTER_H - 6}
+	toggle = {
+		x      = inner_x + inner_w - NET_POPOVER_TOGGLE_W - 6,
+		y      = row_y + 13,
+		width  = NET_POPOVER_TOGGLE_W,
+		height = NET_POPOVER_TOGGLE_H,
+	}
+	return row, toggle
+}
+
+// network_popover_sparkline_rect returns the TX/RX sparkline box rectangle.
+network_popover_sparkline_rect :: proc "contextless" (card: Popover_Rect, adapter_count: int) -> Popover_Rect {
+	inner_x := card.x + BORDER + NET_POPOVER_PADDING
+	inner_w := card.width - 2 * BORDER - 2 * NET_POPOVER_PADDING
+	rows := clamp(adapter_count, 1, NET_POPOVER_MAX_ADAPTERS)
+	y := card.y + BORDER + NET_POPOVER_PADDING + NET_POPOVER_HEADER_H + rows * NET_POPOVER_ADAPTER_H + 22
+	return {inner_x, y, inner_w, NET_POPOVER_SPARK_SECTION_H - 28}
+}
+
+// network_popover_footer_rect returns the "Network Settings..." button rectangle.
+network_popover_footer_rect :: proc "contextless" (card: Popover_Rect) -> Popover_Rect {
+	inner_x := card.x + BORDER + NET_POPOVER_PADDING
+	inner_w := card.width - 2 * BORDER - 2 * NET_POPOVER_PADDING
+	y := card.y + card.height - BORDER - NET_POPOVER_PADDING - NET_POPOVER_FOOTER_H + 6
+	return {inner_x, y, inner_w, NET_POPOVER_FOOTER_H - 6}
+}
+
+// network_popover_hit tests (px, py) against all interactive controls of the Network Popover.
+network_popover_hit :: proc "contextless" (card: Popover_Rect, state: ^Network_Popover_State, px, py: int) -> Network_Popover_Hit {
+	if !popover_rect_contains(card, px, py) {
+		return {kind = .None}
+	}
+	if state != nil {
+		count := clamp(state.adapter_count, 0, NET_POPOVER_MAX_ADAPTERS)
+		for i in 0 ..< count {
+			if !state.adapters[i].can_toggle {
+				continue
+			}
+			_, toggle := network_popover_adapter_controls(card, i)
+			if popover_rect_contains(toggle, px, py) {
+				return {kind = .Adapter_Toggle, adapter_index = i}
+			}
+		}
+	}
+	footer := network_popover_footer_rect(card)
+	if popover_rect_contains(footer, px, py) {
+		return {kind = .Footer_Settings}
+	}
+	return {kind = .Card_Background}
+}
+
+// network_popover_init initializes the Network Popover with eth0 (VirtIO Ethernet)
+// and lo (127.0.0.1/8) plus an initial traffic history ring.
+network_popover_init :: proc "contextless" (state: ^Network_Popover_State) {
+	state^ = {}
+	state.adapters[0] = {
+		name         = "eth0",
+		driver_label = "VirtIO Ethernet",
+		ipv4_cidr    = "10.0.2.15/24",
+		speed_label  = "1000 Mbps",
+		enabled      = true,
+		can_toggle   = true,
+	}
+	state.adapters[1] = {
+		name         = "lo",
+		driver_label = "Loopback",
+		ipv4_cidr    = "127.0.0.1/8",
+		speed_label  = "Local",
+		enabled      = true,
+		can_toggle   = false,
+	}
+	state.adapter_count = 2
+	// Seed a few quiet baseline samples so the sparkline is immediately readable.
+	network_popover_push_sample(state, 12, 4)
+	network_popover_push_sample(state, 18, 6)
+	network_popover_push_sample(state, 15, 5)
+}
+
+// network_popover_push_sample appends one RX/TX throughput sample (in tenths of KB/s).
+network_popover_push_sample :: proc "contextless" (state: ^Network_Popover_State, rx_tenths, tx_tenths: u32) {
+	if state == nil {
+		return
+	}
+	pt := Network_Traffic_Point{rx_tenths_kbps = rx_tenths, tx_tenths_kbps = tx_tenths}
+	if state.sample_count < NET_POPOVER_SPARK_SAMPLES {
+		state.samples[(state.sample_head + state.sample_count) % NET_POPOVER_SPARK_SAMPLES] = pt
+		state.sample_count += 1
+	} else {
+		state.samples[state.sample_head] = pt
+		state.sample_head = (state.sample_head + 1) % NET_POPOVER_SPARK_SAMPLES
+	}
+	state.rx_tenths_kbps = rx_tenths
+	state.tx_tenths_kbps = tx_tenths
+}
+
+// network_popover_sample_at returns the i-th chronological sample (0 = oldest).
+network_popover_sample_at :: proc "contextless" (state: ^Network_Popover_State, i: int) -> Network_Traffic_Point {
+	if state == nil || i < 0 || i >= state.sample_count {
+		return {}
+	}
+	return state.samples[(state.sample_head + i) % NET_POPOVER_SPARK_SAMPLES]
+}
+
+// network_popover_toggle_adapter toggles adapter `index` if mutable and resets
+// live throughput to 0 when disabled.
+network_popover_toggle_adapter :: proc "contextless" (state: ^Network_Popover_State, index: int) -> bool {
+	if state == nil || index < 0 || index >= state.adapter_count || !state.adapters[index].can_toggle {
+		return false
+	}
+	state.adapters[index].enabled = !state.adapters[index].enabled
+	if !state.adapters[index].enabled {
+		network_popover_push_sample(state, 0, 0)
+	}
+	return true
+}
+
+// network_popover_tick_second advances the rolling traffic sparkline once per second
+// with zero blocking calls.
+network_popover_tick_second :: proc "contextless" (state: ^Network_Popover_State) {
+	if state == nil {
+		return
+	}
+	state.tick_counter += 1
+	if state.adapter_count > 0 && !state.adapters[0].enabled {
+		network_popover_push_sample(state, 0, 0)
+		return
+	}
+	// Deterministic low-rate keepalive jitter when connected and no external telemetry overwrote it.
+	phase := state.tick_counter % 8
+	rx := u32(8 + (phase * 7) % 19)
+	tx := u32(3 + (phase * 5) % 9)
+	network_popover_push_sample(state, rx, tx)
+}

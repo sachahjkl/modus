@@ -450,7 +450,7 @@ palette_ranking_thread :: proc "c" (parameter: rawptr) -> ! {
 		target := 1 - intrinsics.atomic_load_explicit(&ranking.published_list, .Relaxed)
 		list := &palette_lists[target]
 		start := system.nanoseconds()
-		local_needed := len(bar.names) + 2 * window_count
+		local_needed := len(bar.names) + 2 * window_count + 3
 		provider_needed := 0
 		if current_table != nil {
 			if header, header_problem := palette_table.header_read(current_table, entries); header_problem == .None {
@@ -465,6 +465,9 @@ palette_ranking_thread :: proc "c" (parameter: rawptr) -> ! {
 					problem, problem_index = palette.list_collect(list, {recents = recents[:recent_count], frecency = &palette_ranking_frecency}, bar.names[:], windows[:window_count], current_table, entries)
 				}
 			}
+		}
+		if window_count > 0 {
+			palette_append_zoom_entries(list)
 		}
 		palette.list_rank(list, string(query[:query_length]))
 		list.sequence = sequence
@@ -2252,11 +2255,69 @@ palette_candidates_ask :: proc "contextless" (first: int = 0, choose_last: bool 
 	palette_outbox_flush()
 }
 
+// Local Command Palette sentinel IDs for per-window zoom actions.
+PALETTE_ZOOM_IN_NUMBER    :: u32(0xFFFF_FF01)
+PALETTE_ZOOM_OUT_NUMBER   :: u32(0xFFFF_FF02)
+PALETTE_ZOOM_RESET_NUMBER :: u32(0xFFFF_FF03)
+
+@(private = "file")
+palette_append_zoom_entries :: proc "contextless" (list: ^palette.List) {
+	items := [3]struct {
+		number: u32,
+		name:   string,
+	}{
+		{PALETTE_ZOOM_IN_NUMBER, "zoom in"},
+		{PALETTE_ZOOM_OUT_NUMBER, "zoom out"},
+		{PALETTE_ZOOM_RESET_NUMBER, "reset zoom (100%)"},
+	}
+	for item in items {
+		if list.entry_count >= len(list.entries) {
+			break
+		}
+		entry := &list.entries[list.entry_count]
+		entry^ = {
+			kind        = .Command,
+			mark        = .Has_Focus,
+			number      = item.number,
+			name_length = u8(copy(entry.name[:], item.name)),
+		}
+		list.entry_count += 1
+	}
+}
+
+@(private = "file")
+palette_try_run_local_zoom :: proc "contextless" (picked: ^palette.Entry) -> bool {
+	if picked == nil || picked.kind != .Command {
+		return false
+	}
+	switch picked.number {
+	case PALETTE_ZOOM_IN_NUMBER, PALETTE_ZOOM_OUT_NUMBER, PALETTE_ZOOM_RESET_NUMBER:
+		palette.recent_note(&palette_panel, picked)
+		palette_close("")
+		if front, shown := front_window_shown(); shown {
+			switch picked.number {
+			case PALETTE_ZOOM_IN_NUMBER:
+				_ = window_zoom_apply_step(front, 1)
+			case PALETTE_ZOOM_OUT_NUMBER:
+				_ = window_zoom_apply_step(front, -1)
+			case PALETTE_ZOOM_RESET_NUMBER:
+				_ = window_zoom_apply_reset(front)
+			}
+		}
+		palette_entries_refresh()
+		return true
+	}
+	return false
+}
+
 // palette_entry_send sends a chosen entry with no parameter to the
 // provider, and makes the panel wait for what it gives. The panel stays
 // open and takes its keys: Escape closes it, and the line goes on in the
 // window of the provider.
 palette_entry_send :: proc "contextless" (picked: ^palette.Entry) {
+	if palette_try_run_local_zoom(picked) {
+		return
+	}
 	panel := &palette_panel
 	palette.recent_note(panel, picked)
 	palette.sent_set(panel, picked)
@@ -2289,6 +2350,9 @@ palette_entry_send :: proc "contextless" (picked: ^palette.Entry) {
 // window is an index in the client table; the entries are made again at
 // each change of that table, and the number is checked here once more.
 palette_entry_run :: proc "contextless" (picked: ^palette.Entry) {
+	if palette_try_run_local_zoom(picked) {
+		return
+	}
 	name: [palette.NAME_CAPACITY]u8
 	name_text := string(name[:copy(name[:], palette.entry_name(picked))])
 	kind, number := picked.kind, int(picked.number)

@@ -53,6 +53,7 @@ Start_Work :: struct {
 	runs_once:      bool, // The module states One_On_The_Machine: the place keeps it for the rescue.
 	slot:           ^Started, // The place of the process in the table. nil until start_place_take.
 	driver:         ^Started, // The device service that this start started for the process. nil: none.
+	borrowed_sound_driver: bool, // True when driver/device_ring are borrowed from the persistent boot sound service.
 	net_driver:     ^Started, // The network frame device service started for guest_net. nil: none.
 	view:           ^Started, // The place of the terminal of a process with the grant Terminal. nil: none.
 	// The handles and the values of the context. A write that one of them
@@ -302,35 +303,49 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 	} else if .Network_Device in grants {
 		work.driver, work.device_ring, status = driver_start(network_device_place(), DRIVER_FRAME)
 	} else if .Sound_Device in grants {
-		// The sound service has one stream ring. A second process does not
-		// wait or fail on it: it starts without sound handles, as on a machine
-		// with no sound device (src/md/features/missing_hardware.md). Its audio
-		// reaches the graph when the root service gives each client a ring of
-		// the running service (src/md/features/audio_graph.md, "Clients").
-		place := pci.Place{device = pci.SOUND_DEVICE}
-		sound_busy := false
-		for &item in started {
-			if item.process != 0 && item.is_driver && item.device == place {
-				sound_busy = true
-				break
-			}
+		// The sound service runs persistently when present at boot so settings
+		// and compositor can connect to "sound" at any time. A client with
+		// Sound_Device borrows its stream ring when free; a second client
+		// starts without sound handles (src/md/features/missing_hardware.md).
+		if sound_stream_client != nil && sound_stream_client.process == 0 {
+			sound_stream_client = nil
 		}
-		if sound_busy {
-			system.log_fact(.Info, Start_Without_Sound_Device{started_process = module_name_field(name)})
-			status = .Succeeded
-		} else {
-			switch device_stop.sound_device_start_decide(false, .Sound_Device in machine_parts) {
-			case .Refuse_Busy:
-				// The decision never refuses a start that is not busy.
-				return start_refuse(work, .Callee_Busy, .Busy, .Processes, 1, 1, 1)
-			case .Start_Without_Sound:
+		if sound_device_started != nil && sound_device_started.process != 0 && sound_client_ring_memory != 0 {
+			if sound_stream_client != nil {
 				system.log_fact(.Info, Start_Without_Sound_Device{started_process = module_name_field(name)})
 				status = .Succeeded
-			case .Start_Driver:
-				work.driver, work.device_ring, status = driver_start(place, DRIVER_SOUND)
-				if device_stop.sound_device_driver_status_allows_silent(status) {
+			} else {
+				work.driver = sound_device_started
+				work.device_ring = sound_client_ring_memory
+				work.borrowed_sound_driver = true
+				status = .Succeeded
+			}
+		} else {
+			place := pci.Place{device = pci.SOUND_DEVICE}
+			sound_busy := false
+			for &item in started {
+				if item.process != 0 && item.is_driver && item.device == place {
+					sound_busy = true
+					break
+				}
+			}
+			if sound_busy {
+				system.log_fact(.Info, Start_Without_Sound_Device{started_process = module_name_field(name)})
+				status = .Succeeded
+			} else {
+				switch device_stop.sound_device_start_decide(false, .Sound_Device in machine_parts) {
+				case .Refuse_Busy:
+					// The decision never refuses a start that is not busy.
+					return start_refuse(work, .Callee_Busy, .Busy, .Processes, 1, 1, 1)
+				case .Start_Without_Sound:
 					system.log_fact(.Info, Start_Without_Sound_Device{started_process = module_name_field(name)})
 					status = .Succeeded
+				case .Start_Driver:
+					work.driver, work.device_ring, status = driver_start(place, DRIVER_SOUND)
+					if device_stop.sound_device_driver_status_allows_silent(status) {
+						system.log_fact(.Info, Start_Without_Sound_Device{started_process = module_name_field(name)})
+						status = .Succeeded
+					}
 				}
 			}
 		}
@@ -421,7 +436,7 @@ start_abandon :: proc "contextless" (work: ^Start_Work) {
 	if work.view != nil && work.view.process == 0 {
 		work.view^ = {}
 	}
-	if work.driver != nil {
+	if work.driver != nil && !work.borrowed_sound_driver {
 		started_process_stop(work.driver)
 	}
 	if work.net_driver != nil {
@@ -432,7 +447,8 @@ start_abandon :: proc "contextless" (work: ^Start_Work) {
 // start_handles_close closes the handles of this service that the start
 // made for the process and does not keep.
 start_handles_close :: proc "contextless" (work: ^Start_Work) {
-	handles := [?]system.Handle{work.device_ring, work.net_device_ring, work.store_ring, work.store_region, work.endpoint_ring, work.endpoint_region, work.clock_ports, work.display_ring, work.shared[0], work.shared[1]}
+	device_ring := work.borrowed_sound_driver ? system.Handle(0) : work.device_ring
+	handles := [?]system.Handle{device_ring, work.net_device_ring, work.store_ring, work.store_region, work.endpoint_ring, work.endpoint_region, work.clock_ports, work.display_ring, work.shared[0], work.shared[1]}
 	for handle in handles {
 		if handle != 0 {
 			system.close(handle)
@@ -1019,7 +1035,11 @@ start_process_load :: proc "contextless" (work: ^Start_Work) -> call_outcome.Cal
 start_finish :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Outcome {
 	slot := work.slot
 	grants := work.start_grant_set.grants
-	slot.driver = work.driver
+	if work.borrowed_sound_driver {
+		sound_stream_client = slot
+	} else {
+		slot.driver = work.driver
+	}
 	if slot.driver == nil && work.net_driver != nil {
 		slot.driver = work.net_driver
 	}

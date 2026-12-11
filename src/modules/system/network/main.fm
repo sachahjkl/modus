@@ -85,6 +85,7 @@
 #import "modus:contract/datagram"
 #import "modus:contract/errors"
 #import "modus:contract/frame"
+#import "modus:contract/network_mgmt"
 op :: #import "modus:contract/operation"
 #import "modus:contract/ring"
 #import "modus:contract/value_kinds"
@@ -272,6 +273,7 @@ send_place_free :: proc "contextless" (place: int) {
 
 // frame_send gives a frame of a send place to the frame service.
 frame_send :: proc "contextless" (place: int, length: int) {
+	network_mgmt.adapter_record_tx(&adapter_table, eth0_id, u64(length))
 	frame_command(.Send, u32(place), {0 = u64(place * frame.PLACE_SIZE), 1 = u64(length)})
 }
 
@@ -360,6 +362,7 @@ payload_send :: proc "contextless" (endpoint: ^Endpoint, index: int, tag: u32, p
 	// first part ends after the copy of the header.
 	network.ipv4_frame(place_bytes(place), destination, hardware, local_address, address, protocol, length, next_identification())
 	headers := network.IPV4_DATA + SEND_HEADER_COPIED
+	network_mgmt.adapter_record_tx(&adapter_table, eth0_id, u64(network.IPV4_DATA + length))
 	frame_command(.Send, u32(place), {0 = u64(place * frame.PLACE_SIZE), 1 = u64(headers), 2 = data_place + SEND_HEADER_COPIED, 3 = u64(length - SEND_HEADER_COPIED), 4 = u64(index)})
 	send_owners[place - RECEIVE_PLACES] = {busy = true, endpoint = index, tag = tag}
 	endpoint.sent += 1
@@ -530,7 +533,7 @@ command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: ring.Rec
 			complete(endpoint, tag, .Argument_Refused, errors.ring_fail(kind, .Too_Small, .Bytes, 2, i64(count), i64(least)))
 			return true
 		}
-		if !link_up {
+		if !eth0_active() {
 			complete(endpoint, tag, .Callee_Unavailable, errors.ring_fail(kind, .Link_Down))
 			return true
 		}
@@ -589,7 +592,7 @@ command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: ring.Rec
 			complete(endpoint, tag, .Argument_Refused, errors.ring_fail(kind, .Too_Long, .Bytes, 3, i64(min(values[2], 1 << 62)), network.ICMP_DATA_LIMIT))
 			return true
 		}
-		if !link_up {
+		if !eth0_active() {
 			complete(endpoint, tag, .Callee_Unavailable, errors.ring_fail(kind, .Link_Down))
 			return true
 		}
@@ -1229,7 +1232,9 @@ call :: proc "contextless" (command: frame.Command, tag: u32, values: [7]u64 = {
 			system.stop(.Failed)
 		}
 		system.wait_records(&wait, &frames.completions)
+		system.service_wait(&wait, &service)
 		system.wait_end(&wait, deadline)
+		system.service_run(&service)
 	}
 }
 
@@ -1325,6 +1330,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	link_up = info.values[1] != 0
 	// The address: the static address of the plan, or DHCP (dhcp.odin).
 	address_start(ctx, system.time())
+	adapters_init(system.time())
+	if ctx.values[system.GRANT_VALUE_FILE_SIZE] != 0 {
+		service, _ = system.service_open(ctx)
+	}
 	for place in RECEIVE_PLACES ..< PLACE_COUNT {
 		send_place_free(place)
 	}
@@ -1373,7 +1382,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			switch {
 			case tag < RECEIVE_PLACES:
 				if record.kind == u32(call_outcome.Call_Outcome.Succeeded) {
-					arrived(tag, int(record.values[0]), now)
+					network_mgmt.adapter_record_rx(&adapter_table, eth0_id, record.values[0])
+					if eth0_enabled {
+						arrived(tag, int(record.values[0]), now)
+					}
+				} else {
+					network_mgmt.adapter_record_rx_error(&adapter_table, eth0_id)
 				}
 				frame_receive(tag)
 			case tag < PLACE_COUNT:
@@ -1382,6 +1396,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				owner := send_owners[tag - RECEIVE_PLACES]
 				send_owners[tag - RECEIVE_PLACES] = {}
 				send_place_free(tag)
+				if record.kind != u32(call_outcome.Call_Outcome.Succeeded) {
+					network_mgmt.adapter_record_tx_error(&adapter_table, eth0_id)
+				}
 				if owner.busy {
 					// The frame service writes the word: it is compared, and
 					// a refusal carries the word as it came.
@@ -1440,7 +1457,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				}
 			}
 		}
-		deadline := min(expire(now), dhcp_step(now))
+		deadline := min(expire(now), min(dhcp_step(now), adapters_sample_step(now)))
 		if frames_changed {
 			frames_changed = false
 			system.wake_reader(&frames.commands)
@@ -1461,7 +1478,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				system.wait_records(&wait, &endpoint.datagram_ring.commands)
 			}
 		}
+		system.service_wait(&wait, &service)
 		system.wait_end(&wait, deadline)
+		system.service_run(&service)
 	}
 }
 

@@ -1,0 +1,138 @@
+#+build !freestanding
+#+build !modus
+#module network_mgmt
+
+#import "std:testing"
+
+@(test)
+ipv4_word_round_trip_and_prefix_mask :: proc(t: ^testing.T) {
+	addr := [4]u8{10, 0, 2, 15}
+	word := ipv4_to_word(addr)
+	testing.expect_value(t, word, u32(0x0A00_020F))
+	testing.expect_value(t, ipv4_from_word(word), addr)
+	testing.expect_value(t, prefix_to_mask(0), u32(0))
+	testing.expect_value(t, prefix_to_mask(8), u32(0xFF00_0000))
+	testing.expect_value(t, prefix_to_mask(24), u32(0xFFFF_FF00))
+	testing.expect_value(t, prefix_to_mask(32), u32(0xFFFF_FFFF))
+}
+
+@(test)
+adapter_table_tracks_eth0_loopback_and_counters :: proc(t: ^testing.T) {
+	table: Adapter_Table
+	eth_id, eth_ref := adapter_add(&table, "eth0", .Ethernet, {0x52, 0x54, 0x00, 0x12, 0x34, 0x56}, 1000, SIGNAL_WIRED)
+	testing.expect_value(t, eth_ref, Mgmt_Refusal.None)
+	testing.expect_value(t, eth_id, i64(1))
+
+	lo_id, lo_ref := adapter_add(&table, "lo", .Loopback, {}, 0, SIGNAL_WIRED)
+	testing.expect_value(t, lo_ref, Mgmt_Refusal.None)
+	testing.expect_value(t, lo_id, i64(2))
+
+	adapter_set_link(&table, eth_id, true)
+	adapter_sync_address(&table, eth_id, true, 0x0A00_020F, 24, 0x0A00_0202, 0x0A00_0203)
+	adapter_sync_address(&table, lo_id, false, 0x7F00_0001, 8, 0, 0)
+
+	adapter_record_rx(&table, eth_id, 1500)
+	adapter_record_tx(&table, eth_id, 600)
+	adapter_record_rx_error(&table, eth_id)
+
+	snaps: [MAX_ADAPTERS]Adapter_Snapshot
+	count := table_snapshots(&table, snaps[:])
+	testing.expect_value(t, count, 2)
+
+	testing.expect_value(t, snaps[0].id, eth_id)
+	testing.expect_value(t, snaps[0].kind, i64(Adapter_Kind.Ethernet))
+	testing.expect_value(t, snaps[0].state, i64(Adapter_State.Up))
+	testing.expect_value(t, snaps[0].enabled, i64(1))
+	testing.expect_value(t, snaps[0].dhcp, i64(1))
+	testing.expect_value(t, snaps[0].ipv4, [4]u8{10, 0, 2, 15})
+	testing.expect_value(t, snaps[0].prefix_len, u8(24))
+	testing.expect_value(t, snaps[0].gateway, [4]u8{10, 0, 2, 2})
+	testing.expect_value(t, snaps[0].dns, [4]u8{10, 0, 2, 3})
+	testing.expect_value(t, snaps[0].signal_percent, SIGNAL_WIRED)
+	testing.expect_value(t, snaps[0].rx_bytes, i64(1500))
+	testing.expect_value(t, snaps[0].tx_bytes, i64(600))
+	testing.expect_value(t, snaps[0].rx_packets, i64(1))
+	testing.expect_value(t, snaps[0].tx_packets, i64(1))
+	testing.expect_value(t, snaps[0].rx_errors, i64(1))
+
+	testing.expect_value(t, snaps[1].id, lo_id)
+	testing.expect_value(t, snaps[1].kind, i64(Adapter_Kind.Loopback))
+	testing.expect_value(t, snaps[1].state, i64(Adapter_State.Up))
+	testing.expect_value(t, snaps[1].ipv4, [4]u8{127, 0, 0, 1})
+	testing.expect_value(t, snaps[1].prefix_len, u8(8))
+}
+
+@(test)
+traffic_ring_computes_bps_and_wraps_at_60_samples :: proc(t: ^testing.T) {
+	table: Adapter_Table
+	eth_id, _ := adapter_add(&table, "eth0", .Ethernet, {}, 1000, SIGNAL_WIRED)
+
+	// Initial seed tick at t = 1000 ms.
+	table_sample_tick(&table, 1000)
+
+	// Push 65 one-second ticks with increasing byte deltas so ring wraps cleanly.
+	for step in 1 ..= TRAFFIC_HISTORY_LEN + 5 {
+		adapter_record_rx(&table, eth_id, u64(step * 1000))
+		adapter_record_tx(&table, eth_id, u64(step * 500))
+		table_sample_tick(&table, u64(1000 + step * 1000))
+	}
+
+	out: [TRAFFIC_HISTORY_LEN]Traffic_Sample
+	n, ok := table_traffic_history(&table, eth_id, out[:])
+	testing.expect(t, ok)
+	testing.expect_value(t, n, TRAFFIC_HISTORY_LEN)
+	// After 1 seed + 65 ticks = 66 pushes, oldest kept is step 6, newest is step 65.
+	testing.expect_value(t, out[0].rx_bps, i64(6000))
+	testing.expect_value(t, out[0].tx_bps, i64(3000))
+	testing.expect_value(t, out[TRAFFIC_HISTORY_LEN - 1].rx_bps, i64(65000))
+	testing.expect_value(t, out[TRAFFIC_HISTORY_LEN - 1].tx_bps, i64(32500))
+
+	_, missing_ok := table_traffic_history(&table, 99, out[:])
+	testing.expect(t, !missing_ok)
+}
+
+@(test)
+toggle_and_configure_enforce_validation_and_loopback_protection :: proc(t: ^testing.T) {
+	table: Adapter_Table
+	eth_id, _ := adapter_add(&table, "eth0", .Ethernet, {}, 1000, SIGNAL_WIRED)
+	lo_id, _ := adapter_add(&table, "lo", .Loopback, {}, 0, SIGNAL_WIRED)
+	adapter_set_link(&table, eth_id, true)
+	adapter_sync_address(&table, eth_id, true, 0x0A00_020F, 24, 0x0A00_0202, 0x0A00_0203)
+
+	// Loopback cannot be toggled off or reconfigured.
+	testing.expect_value(t, adapter_toggle(&table, lo_id, false), Mgmt_Refusal.Loopback_Immutable)
+	testing.expect_value(t, adapter_configure(&table, lo_id, {dhcp = true}), Mgmt_Refusal.Loopback_Immutable)
+
+	// Toggle eth0 off -> Down, then back on -> Up.
+	testing.expect_value(t, adapter_toggle(&table, eth_id, false), Mgmt_Refusal.None)
+	testing.expect_value(t, adapter_find(&table, eth_id).state, Adapter_State.Down)
+	testing.expect_value(t, adapter_toggle(&table, eth_id, true), Mgmt_Refusal.None)
+	testing.expect_value(t, adapter_find(&table, eth_id).state, Adapter_State.Up)
+
+	// Invalid static configs are rejected.
+	testing.expect_value(t, adapter_configure(&table, eth_id, {dhcp = false, ipv4 = {192, 168, 1, 10}, prefix_len = 0}), Mgmt_Refusal.Bad_Prefix)
+	testing.expect_value(t, adapter_configure(&table, eth_id, {dhcp = false, ipv4 = {0, 0, 0, 0}, prefix_len = 24}), Mgmt_Refusal.Bad_Address)
+
+	// Valid static config succeeds.
+	testing.expect_value(t, adapter_configure(&table, eth_id, {
+		dhcp       = false,
+		ipv4       = {192, 168, 1, 10},
+		prefix_len = 24,
+		gateway    = {192, 168, 1, 1},
+		dns        = {1, 1, 1, 1},
+	}), Mgmt_Refusal.None)
+	entry := adapter_find(&table, eth_id)
+	testing.expect(t, !entry.config.dhcp)
+	testing.expect_value(t, entry.config.ipv4, [4]u8{192, 168, 1, 10})
+	testing.expect_value(t, entry.config.dns, [4]u8{1, 1, 1, 1})
+}
+
+run_network_mgmt_tests :: proc() -> int {
+	t: testing.T
+	ipv4_word_round_trip_and_prefix_mask(&t)
+	adapter_table_tracks_eth0_loopback_and_counters(&t)
+	traffic_ring_computes_bps_and_wraps_at_60_samples(&t)
+	toggle_and_configure_enforce_validation_and_loopback_protection(&t)
+	return t.failed
+}
+

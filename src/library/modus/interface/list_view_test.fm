@@ -3,7 +3,9 @@
 #module interface
 
 #import "std:testing"
+#import "modus:contract/draw_record"
 #import "modus:display"
+#import "modus:graphics"
 
 @(private = "file")
 List_Frame :: struct {
@@ -204,6 +206,64 @@ list_view_draw_empty_and_tiny_areas :: proc(t: ^testing.T) {
 	testing.expect(t, activated == -1 && !changed && counter.calls == 0)
 }
 
+@(test)
+list_view_highlight_match_ci_and_draw :: proc(t: ^testing.T) {
+	s, e, ok := list_view_find_match_ci("JetBrains Mono", "mono")
+	testing.expect(t, ok && s == 10 && e == 14)
+
+	s, e, ok = list_view_find_match_ci("B612 Sans", "B612")
+	testing.expect(t, ok && s == 0 && e == 4)
+
+	s, e, ok = list_view_find_match_ci("Spleen 8x16", "SPLEEN")
+	testing.expect(t, ok && s == 0 && e == 6)
+
+	_, _, ok = list_view_find_match_ci("Spleen", "")
+	testing.expect(t, !ok)
+
+	_, _, ok = list_view_find_match_ci("abc", "abcdef")
+	testing.expect(t, !ok)
+
+	_, _, ok = list_view_find_match_ci("Spleen 8x16", "xyz")
+	testing.expect(t, !ok)
+
+	// Drawing with highlight_query emits an accent highlight rectangle and high-contrast span text.
+	highlight_row :: proc "contextless" (_: rawptr, index: int) -> List_View_Row {
+		if index == 0 {
+			return {label = "JetBrains Mono", subtitle = "Vector mono", badge = "MONO"}
+		}
+		return {label = "B612 Sans", subtitle = "Proportional", badge = "UI"}
+	}
+	memory: List_Frame
+	frame := list_frame(&memory)
+	state: List_View_State
+	style := LIST_VIEW_STYLE_DEFAULT
+	style.highlight_query = "mono"
+	list_view_draw(&frame, {0, 0, 320, 120}, &state, 2, highlight_row, nil, style)
+
+	theme := widget_theme_default()
+	highlight_rects := 0
+	highlight_texts := 0
+	for rec in memory.table.records[:memory.table.record_count] {
+		primitive, problem := draw_record.read(rec)
+		if problem != .None {
+			continue
+		}
+		switch p in primitive {
+		case draw_record.Draw_Rectangle:
+			if p.color == draw_record.opaque(theme.chosen) {
+				highlight_rects += 1
+			}
+		case draw_record.Draw_Text:
+			if p.color == draw_record.opaque(theme.text_on_chosen) {
+				highlight_texts += 1
+			}
+		}
+	}
+	// Row 0 matches in label ("Mono"), subtitle ("mono"), and badge ("MONO").
+	testing.expect(t, highlight_rects >= 3)
+	testing.expect(t, highlight_texts >= 3)
+}
+
 run_list_view_test :: proc() -> int {
 	state: testing.T
 	list_view_range_of_100000_rows_is_constant(&state)
@@ -213,5 +273,6 @@ run_list_view_test :: proc() -> int {
 	list_view_draw_keys_activate_and_scroll(&state)
 	list_view_draw_pointer(&state)
 	list_view_draw_empty_and_tiny_areas(&state)
+	list_view_highlight_match_ci_and_draw(&state)
 	return state.failed
 }

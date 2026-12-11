@@ -1,0 +1,95 @@
+#+build !freestanding
+#+build !modus
+#module network_service
+
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/network_mgmt"
+
+@(private = "file")
+network_exports_list_and_traffic_history :: proc(t: ^testing.T) {
+	hardware = {0x52, 0x54, 0x00, 0xAB, 0xCD, 0xEF}
+	link_up = true
+	dhcp_in_use = true
+	local_address = 0x0A00_020F
+	address_prefix = 24
+	gateway_address = 0x0A00_0202
+	dns_address = 0x0A00_0203
+
+	adapters_init(1000)
+
+	snaps: [network_mgmt.MAX_ADAPTERS]Adapter_Row
+	snap_slice := snaps[:]
+	err: errors.Error_Record
+	outcome, count := list_adapters(&snap_slice, &err)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Succeeded)
+	testing.expect_value(t, count, i64(2))
+	testing.expect_value(t, snaps[0].id, eth0_id)
+	testing.expect_value(t, snaps[0].ipv4, [4]u8{10, 0, 2, 15})
+	testing.expect_value(t, snaps[0].mac, [6]u8{0x52, 0x54, 0x00, 0xAB, 0xCD, 0xEF})
+	testing.expect_value(t, snaps[0].state, i64(network_mgmt.Adapter_State.Up))
+	testing.expect_value(t, snaps[1].id, lo_id)
+	testing.expect_value(t, snaps[1].ipv4, [4]u8{127, 0, 0, 1})
+
+	// Record traffic and advance 1 Hz sample tick.
+	network_mgmt.adapter_record_rx(&adapter_table, eth0_id, 4096)
+	network_mgmt.adapter_record_tx(&adapter_table, eth0_id, 2048)
+	next_dl := adapters_sample_step(2000)
+	testing.expect_value(t, next_dl, u64(3000))
+
+	hist: [network_mgmt.TRAFFIC_HISTORY_LEN]Traffic_Row
+	hist_slice := hist[:]
+	h_outcome, h_count := traffic_history(eth0_id, &hist_slice, &err)
+	testing.expect_value(t, h_outcome, call_outcome.Call_Outcome.Succeeded)
+	testing.expect_value(t, h_count, i64(2))
+	testing.expect_value(t, hist[1].rx_bps, i64(4096))
+	testing.expect_value(t, hist[1].tx_bps, i64(2048))
+
+	// Unknown adapter id returns Argument_Refused.
+	bad_outcome, _ := traffic_history(999, &hist_slice, &err)
+	testing.expect_value(t, bad_outcome, call_outcome.Call_Outcome.Argument_Refused)
+}
+
+@(private = "file")
+network_exports_toggle_and_configure :: proc(t: ^testing.T) {
+	hardware = {0x52, 0x54, 0x00, 0x11, 0x22, 0x33}
+	link_up = true
+	dhcp_in_use = false
+	local_address = 0x0A00_020F
+	address_prefix = 24
+	gateway_address = 0x0A00_0202
+	adapters_init(500)
+
+	err: errors.Error_Record
+	// Disable eth0.
+	out1, val1 := toggle_adapter(eth0_id, 0, &err)
+	testing.expect_value(t, out1, call_outcome.Call_Outcome.Succeeded)
+	testing.expect_value(t, val1, i64(1))
+	testing.expect(t, !eth0_active())
+
+	// Re-enable eth0.
+	out2, _ := toggle_adapter(eth0_id, 1, &err)
+	testing.expect_value(t, out2, call_outcome.Call_Outcome.Succeeded)
+	testing.expect(t, eth0_active())
+
+	// Loopback cannot be disabled.
+	out_lo, _ := toggle_adapter(lo_id, 0, &err)
+	testing.expect_value(t, out_lo, call_outcome.Call_Outcome.Wrong_State)
+
+	// Static configure updates live network_service addresses.
+	out_cfg, _ := configure_adapter(eth0_id, 0, 0xC0A8_012A, 24, 0xC0A8_0101, 0x0808_0808, &err)
+	testing.expect_value(t, out_cfg, call_outcome.Call_Outcome.Succeeded)
+	testing.expect_value(t, local_address, u32(0xC0A8_012A))
+	testing.expect_value(t, address_prefix, u8(24))
+	testing.expect_value(t, gateway_address, u32(0xC0A8_0101))
+	testing.expect_value(t, dns_address, u32(0x0808_0808))
+	testing.expect(t, !dhcp_in_use)
+}
+
+run_network_exports_tests :: proc() -> int {
+	t: testing.T
+	network_exports_list_and_traffic_history(&t)
+	network_exports_toggle_and_configure(&t)
+	return t.failed
+}

@@ -109,18 +109,45 @@ UNLOCK_SESSION_FLOATING_HASH :: u32(0x53455332)
 WINDOW_HINT_CSD_HASH      :: u32(0x57484353) // "WHCS" -> decoration = .Client
 WINDOW_HINT_FLOATING_HASH :: u32(0x5748464C) // "WHFL" -> open/switch to floating
 
-// Classic i3 / sway default visual palette for tiled frames, tabs, and bar pills.
-I3BAR_BG            :: graphics.Color(0x000000) // #000000 pure black i3bar
-I3BAR_RESIZE_BG     :: graphics.Color(0x900000) // #900000 classic i3 resize mode red
-I3BAR_SEPARATOR     :: graphics.Color(0x555555) // #555555 pipe separator
-I3_FOCUSED_BG       :: graphics.Color(0x285577) // #285577 steel-blue fill
-I3_FOCUSED_BORDER   :: graphics.Color(0x4C7899) // #4c7899 crisp border & accent
-I3_FOCUSED_TEXT     :: graphics.Color(0xFFFFFF) // #ffffff text
-I3_INACTIVE_BG      :: graphics.Color(0x5F676A) // #5f676a focused-inactive fill
-I3_INACTIVE_BORDER  :: graphics.Color(0x333333) // #333333 border
-I3_UNFOCUSED_BG     :: graphics.Color(0x222222) // #222222 unfocused fill
-I3_UNFOCUSED_BORDER :: graphics.Color(0x333333) // #333333 border
-I3_UNFOCUSED_TEXT   :: graphics.Color(0x888888) // #888888 muted text
+// Theme-aware colors for tiled frames, tabs, dmenu, and bar pills, derived from
+// graphics.colors so both Dark and Light appearances keep crisp contrast.
+Tiling_Theme_Colors :: struct {
+	bar_bg:           graphics.Color,
+	bar_edge:         graphics.Color,
+	bar_separator:    graphics.Color,
+	resize_bg:        graphics.Color,
+	focused_bg:       graphics.Color,
+	focused_border:   graphics.Color,
+	focused_text:     graphics.Color,
+	inactive_bg:      graphics.Color,
+	inactive_border:  graphics.Color,
+	inactive_text:    graphics.Color,
+	unfocused_bg:     graphics.Color,
+	unfocused_border: graphics.Color,
+	unfocused_text:   graphics.Color,
+	accent_text:      graphics.Color,
+}
+
+tiling_theme_colors :: proc "contextless" () -> Tiling_Theme_Colors {
+	c := graphics.colors
+	is_light := graphics.appearance == .Light
+	return Tiling_Theme_Colors{
+		bar_bg           = c.card_bottom,
+		bar_edge         = is_light ? c.edge : c.track,
+		bar_separator    = c.not_usable,
+		resize_bg        = c.stop_process,
+		focused_bg       = c.chosen,
+		focused_border   = c.title,
+		focused_text     = graphics.COLOR_WHITE,
+		inactive_bg      = c.title_quiet,
+		inactive_border  = is_light ? c.edge : c.track,
+		inactive_text    = c.text_strong,
+		unfocused_bg     = c.recess,
+		unfocused_border = is_light ? c.edge : c.track,
+		unfocused_text   = c.dim,
+		accent_text      = c.kernel,
+	}
+}
 
 // Super/Alt key chord tracking: a bare Super tap opens the palette; holding
 // the active tiling modifier (Alt in a VM by default, Super on bare metal, or
@@ -1711,18 +1738,19 @@ tiling_draw_workspace_pill :: proc "contextless" (
 	is_active, hovered: bool,
 	inactive_border: graphics.Color,
 ) {
+	theme := tiling_theme_colors()
 	digit := u8('1' + ws)
-	bg := is_active ? (hovered ? I3_FOCUSED_BORDER : I3_FOCUSED_BG) : (hovered ? I3_INACTIVE_BG : I3_INACTIVE_BORDER)
-	border := is_active ? I3_FOCUSED_BORDER : inactive_border
-	fg := (is_active || hovered) ? I3_FOCUSED_TEXT : I3_UNFOCUSED_TEXT
+	bg := is_active ? (hovered ? theme.focused_border : theme.focused_bg) : (hovered ? theme.inactive_bg : theme.unfocused_bg)
+	border := is_active ? theme.focused_border : inactive_border
+	fg := is_active ? theme.focused_text : (hovered ? theme.inactive_text : theme.unfocused_text)
 	interface.draw_rectangle(table, x, y, w, h, bg)
 	interface.draw_outline(table, x, y, w, h, 1, border)
 	interface.draw_character(table, x + (w - graphics.CELL_WIDTH) / 2, y + (h - graphics.CELL_HEIGHT) / 2, digit, fg)
 }
 
-// tiling_i3bar_draw renders the authentic bottom 24 px pure-black (#000000) i3bar:
-// left square workspace boxes + layout indicator (+ #900000 red resize mode badge),
-// right classic i3status pipe-separated monospace status text.
+// tiling_i3bar_draw renders the bottom 24 px theme-aware i3bar:
+// left square workspace boxes + layout indicator (+ resize mode badge),
+// right status tray pills, buttons, and clock.
 tiling_i3bar_draw :: proc "contextless" (table: ^interface.Draw_Table, now: u64) {
 	tiling_bar_hits.ws = {}
 	tiling_bar_hits.mode = {}
@@ -1733,7 +1761,9 @@ tiling_i3bar_draw :: proc "contextless" (table: ^interface.Draw_Table, now: u64)
 	if bar_rect.width <= 0 || bar_rect.height <= 0 {
 		return
 	}
-	interface.draw_rectangle(table, bar_rect.x, bar_rect.y, bar_rect.width, bar_rect.height, I3BAR_BG)
+	theme := tiling_theme_colors()
+	interface.draw_rectangle(table, bar_rect.x, bar_rect.y, bar_rect.width, bar_rect.height, theme.bar_bg)
+	interface.draw_rectangle(table, bar_rect.x, bar_rect.y, bar_rect.width, 1, live_high_contrast ? graphics.colors.text_strong : theme.bar_edge)
 
 	m := &tiling_controller_state.manager
 	active_ws := m.active_workspace
@@ -1757,7 +1787,7 @@ tiling_i3bar_draw :: proc "contextless" (table: ^interface.Draw_Table, now: u64)
 		}
 		tiling_bar_hits.ws[ws] = {cursor_x, pill_y, WS_W, PILL_H}
 		hovered := tiling_bar_hits.hover == .Workspace && tiling_bar_hits.hovered_ws == ws
-		tiling_draw_workspace_pill(table, cursor_x, pill_y, WS_W, PILL_H, ws, is_active, hovered, I3_UNFOCUSED_BG)
+		tiling_draw_workspace_pill(table, cursor_x, pill_y, WS_W, PILL_H, ws, is_active, hovered, theme.unfocused_border)
 		cursor_x += WS_W + PILL_GAP
 	}
 
@@ -1766,21 +1796,21 @@ tiling_i3bar_draw :: proc "contextless" (table: ^interface.Draw_Table, now: u64)
 	mode_w := max(24, len(mode_label) * graphics.CELL_WIDTH + 12)
 	if cursor_x + mode_w <= bar_rect.x + bar_rect.width {
 		tiling_bar_hits.mode = {cursor_x, pill_y, mode_w, PILL_H}
-		bg := tiling_bar_hits.hover == .Mode ? I3_INACTIVE_BORDER : I3_UNFOCUSED_BG
+		bg := tiling_bar_hits.hover == .Mode ? theme.inactive_bg : theme.unfocused_bg
 		interface.draw_rectangle(table, cursor_x, pill_y, mode_w, PILL_H, bg)
-		interface.draw_outline(table, cursor_x, pill_y, mode_w, PILL_H, 1, I3_UNFOCUSED_BORDER)
-		interface.draw_text(table, cursor_x + (mode_w - len(mode_label) * graphics.CELL_WIDTH) / 2, text_y, mode_label, I3_FOCUSED_BORDER)
+		interface.draw_outline(table, cursor_x, pill_y, mode_w, PILL_H, 1, theme.unfocused_border)
+		interface.draw_text(table, cursor_x + (mode_w - len(mode_label) * graphics.CELL_WIDTH) / 2, text_y, mode_label, theme.accent_text)
 		cursor_x += mode_w + PILL_GAP
 	}
 
-	// 3. Classic #900000 red resize mode badge when Mod+r resize mode is active.
+	// 3. Resize mode badge when Mod+r resize mode is active.
 	if tiling_resize_mode {
 		RESIZE_TEXT :: "resize"
 		resize_w := len(RESIZE_TEXT) * graphics.CELL_WIDTH + 14
 		if cursor_x + resize_w <= bar_rect.x + bar_rect.width {
-			interface.draw_rectangle(table, cursor_x, pill_y, resize_w, PILL_H, I3BAR_RESIZE_BG)
-			interface.draw_outline(table, cursor_x, pill_y, resize_w, PILL_H, 1, I3BAR_RESIZE_BG)
-			interface.draw_text(table, cursor_x + (resize_w - len(RESIZE_TEXT) * graphics.CELL_WIDTH) / 2, text_y, RESIZE_TEXT, I3_FOCUSED_TEXT)
+			interface.draw_rectangle(table, cursor_x, pill_y, resize_w, PILL_H, theme.resize_bg)
+			interface.draw_outline(table, cursor_x, pill_y, resize_w, PILL_H, 1, theme.resize_bg)
+			interface.draw_text(table, cursor_x + (resize_w - len(RESIZE_TEXT) * graphics.CELL_WIDTH) / 2, text_y, RESIZE_TEXT, theme.focused_text)
 			cursor_x += resize_w + PILL_GAP
 		}
 	}
@@ -1788,11 +1818,8 @@ tiling_i3bar_draw :: proc "contextless" (table: ^interface.Draw_Table, now: u64)
 	// 4. Right side: the tray. From the right edge: the clock, the bell, the
 	// control center (the places of bar.tray_widget_button), then the pills of
 	// the audio, the network and the keyboard layout, each after a 1 px divider.
-	if live_high_contrast {
-		interface.draw_rectangle(table, bar_rect.x, bar_rect.y, bar_rect.width, 1, graphics.COLOR_WHITE)
-	}
 	hairline_x, hairline_y, hairline_width, hairline_height := bar.clock_hairline(bar_layout, desktop_width)
-	interface.draw_rectangle(table, hairline_x, hairline_y, hairline_width, hairline_height, I3BAR_SEPARATOR)
+	interface.draw_rectangle(table, hairline_x, hairline_y, hairline_width, hairline_height, theme.bar_separator)
 	tray_buttons_records(table) // tray_widgets.fm
 	bar_clock_records(table, now, desktop_width) // main.fm
 	tiling_tray_pills_records(table, bar.tray_end(bar_layout, desktop_width) - TRAY_BADGE_GAP, cursor_x + 8)
@@ -1844,6 +1871,7 @@ tiling_tray_pills_records :: proc "contextless" (table: ^interface.Draw_Table, e
 	pill_y := bar_rect.y + (bar_rect.height - PILL_H) / 2
 	right := end
 
+	theme := tiling_theme_colors()
 	// Mandatory red screen-sharing indicator whenever any capture session is Active.
 	if capture_session.capture_indicator_required(&capture_sessions) {
 		SHARING_LABEL :: "SHARING · Stop"
@@ -1853,11 +1881,11 @@ tiling_tray_pills_records :: proc "contextless" (table: ^interface.Draw_Table, e
 		if x >= least {
 			tiling_bar_hits.sharing = {x, pill_y, width, PILL_H}
 			hovered := tiling_bar_hits.hover == .Sharing
-			fill := hovered ? graphics.Color(0xB81D24) : I3BAR_RESIZE_BG
+			fill := hovered ? graphics.colors.stop_process_pointer_over : theme.resize_bg
 			interface.draw_rectangle(table, x, pill_y, width, PILL_H, fill)
-			interface.draw_outline(table, x, pill_y, width, PILL_H, 1, graphics.Color(0xFF4444))
-			interface.draw_text(table, x + 7, pill_y + (PILL_H - graphics.CELL_HEIGHT) / 2, SHARING_LABEL, I3_FOCUSED_TEXT, interface.FONT_INTERFACE)
-			interface.draw_rectangle(table, right + TRAY_BADGE_GAP / 2, pill_y + 2, 1, PILL_H - 4, I3BAR_SEPARATOR)
+			interface.draw_outline(table, x, pill_y, width, PILL_H, 1, graphics.colors.stop_process_pointer_over)
+			interface.draw_text(table, x + 7, pill_y + (PILL_H - graphics.CELL_HEIGHT) / 2, SHARING_LABEL, theme.focused_text, interface.FONT_INTERFACE)
+			interface.draw_rectangle(table, right + TRAY_BADGE_GAP / 2, pill_y + 2, 1, PILL_H - 4, theme.bar_separator)
 			right = x - TRAY_BADGE_GAP
 		}
 	}
@@ -1886,16 +1914,21 @@ tiling_tray_pills_records :: proc "contextless" (table: ^interface.Draw_Table, e
 		}
 		tiling_bar_hits.tray[pill] = {x, pill_y, width, PILL_H}
 		hovered := tiling_bar_hits.hover == .Tray && tiling_bar_hits.hovered_pill == pill
+		popover_active := (pill == .Audio && tray_popover_open == .Audio_Mixer) || (pill == .Network && tray_popover_open == .Network)
 		muted := pill == .Audio && live_audio_muted
-		text_color := hovered || live_high_contrast ? I3_FOCUSED_TEXT : I3_UNFOCUSED_TEXT
-		if muted && !hovered {
+		net_down := pill == .Network && tray_popovers_inited && network_popover_state.adapter_count > 0 && !network_popover_state.adapters[0].enabled
+		text_color := popover_active ? theme.focused_text : (hovered || live_high_contrast ? graphics.colors.text_strong : graphics.colors.text)
+		if (muted || net_down) && !hovered && !popover_active {
 			text_color = graphics.colors.failed
 		}
-		if hovered {
-			interface.draw_rectangle(table, x, pill_y, width, PILL_H, I3_UNFOCUSED_BG)
-			interface.draw_outline(table, x, pill_y, width, PILL_H, 1, I3_FOCUSED_BORDER)
+		if popover_active {
+			interface.draw_rectangle(table, x, pill_y, width, PILL_H, theme.focused_bg)
+			interface.draw_outline(table, x, pill_y, width, PILL_H, 1, theme.focused_border)
+		} else if hovered {
+			interface.draw_rectangle(table, x, pill_y, width, PILL_H, theme.inactive_bg)
+			interface.draw_outline(table, x, pill_y, width, PILL_H, 1, theme.focused_border)
 		} else if live_high_contrast {
-			interface.draw_outline(table, x, pill_y, width, PILL_H, 1, graphics.COLOR_WHITE)
+			interface.draw_outline(table, x, pill_y, width, PILL_H, 1, graphics.colors.text_strong)
 		}
 		text_x := x + 6
 		if has_icon {
@@ -1904,7 +1937,7 @@ tiling_tray_pills_records :: proc "contextless" (table: ^interface.Draw_Table, e
 		}
 		interface.draw_text(table, text_x, pill_y + (PILL_H - graphics.CELL_HEIGHT) / 2, label, text_color, interface.FONT_INTERFACE)
 		// A divider of 1 px between this pill and the item at its right.
-		interface.draw_rectangle(table, right + TRAY_BADGE_GAP / 2, pill_y + 2, 1, PILL_H - 4, I3BAR_SEPARATOR)
+		interface.draw_rectangle(table, right + TRAY_BADGE_GAP / 2, pill_y + 2, 1, PILL_H - 4, theme.bar_separator)
 		right = x - TRAY_BADGE_GAP
 	}
 }
@@ -1923,8 +1956,8 @@ tiling_bar_records :: proc "contextless" (table: ^interface.Draw_Table, end: int
 	w := &m.workspaces[active_ws]
 	tray_end := end
 
-	// 1. Layout badge pill (H / V / TAB / STK / FLT) in classic i3 style:
-	// #222222 fill, #333333 border, #4c7899 accent text.
+	theme := tiling_theme_colors()
+	// 1. Layout badge pill (H / V / TAB / STK / FLT).
 	badge := tiling_mode_badge(w.mode, w.next_split)
 	badge_text_w := interface.text_measured_width(table, interface.FONT_INTERFACE, badge)
 	badge_w := max(26, badge_text_w + 12)
@@ -1932,10 +1965,10 @@ tiling_bar_records :: proc "contextless" (table: ^interface.Draw_Table, end: int
 	if badge_w <= room {
 		bx, by, bstart := bar.tray_item(bar_layout, tray_end, badge_w, bar.TRAY_HEIGHT)
 		tiling_bar_hits.mode = {bx, by, badge_w, bar.TRAY_HEIGHT}
-		bg := tiling_bar_hits.hover == .Mode ? I3_INACTIVE_BORDER : I3_UNFOCUSED_BG
+		bg := tiling_bar_hits.hover == .Mode ? theme.inactive_bg : theme.unfocused_bg
 		interface.draw_rectangle(table, bx, by, badge_w, bar.TRAY_HEIGHT, bg)
-		interface.draw_outline(table, bx, by, badge_w, bar.TRAY_HEIGHT, 1, I3_UNFOCUSED_BORDER)
-		interface.draw_text(table, bx + (badge_w - badge_text_w) / 2, by + (bar.TRAY_HEIGHT - graphics.CELL_HEIGHT) / 2, badge, I3_FOCUSED_BORDER, interface.FONT_INTERFACE)
+		interface.draw_outline(table, bx, by, badge_w, bar.TRAY_HEIGHT, 1, theme.unfocused_border)
+		interface.draw_text(table, bx + (badge_w - badge_text_w) / 2, by + (bar.TRAY_HEIGHT - graphics.CELL_HEIGHT) / 2, badge, theme.accent_text, interface.FONT_INTERFACE)
 		tray_end = bstart - TRAY_BADGE_GAP
 	}
 
@@ -1953,7 +1986,7 @@ tiling_bar_records :: proc "contextless" (table: ^interface.Draw_Table, end: int
 		px, py, pstart := bar.tray_item(bar_layout, tray_end, WS_PILL_WIDTH, bar.TRAY_HEIGHT)
 		tiling_bar_hits.ws[ws] = {px, py, WS_PILL_WIDTH, bar.TRAY_HEIGHT}
 		hovered := tiling_bar_hits.hover == .Workspace && tiling_bar_hits.hovered_ws == ws
-		tiling_draw_workspace_pill(table, px, py, WS_PILL_WIDTH, bar.TRAY_HEIGHT, ws, is_active, hovered, I3_UNFOCUSED_BORDER)
+		tiling_draw_workspace_pill(table, px, py, WS_PILL_WIDTH, bar.TRAY_HEIGHT, ws, is_active, hovered, theme.unfocused_border)
 		tray_end = pstart - WS_PILL_GAP
 	}
 	return tray_end - TRAY_BADGE_GAP
@@ -1996,15 +2029,17 @@ tiling_bar_pointer_move :: proc "contextless" (x, y: int) {
 	}
 }
 
-// tiling_tray_pill_press does the act of a pill: the audio pill opens the
-// control center, which holds the audio state; the others open the settings.
+// tiling_tray_pill_press opens the interactive Audio Mixer or Network popover
+// anchored above its pill, or deep-links Keyboard into Settings -> Keyboard.
 tiling_tray_pill_press :: proc "contextless" (pill: Tiling_Tray_Pill) {
 	switch pill {
 	case .Audio:
-		tray_widget_show(tray_state.open == .Control_Center ? .None : .Control_Center)
-	case .Keyboard, .Network:
+		tray_popover_show(tray_popover_open == .Audio_Mixer ? .None : .Audio_Mixer)
+	case .Network:
+		tray_popover_show(tray_popover_open == .Network ? .None : .Network)
+	case .Keyboard:
 		tray_widget_close()
-		tray_part_do(.Launch_Settings)
+		tray_launch_settings_category(.Keyboard)
 	}
 }
 
@@ -2076,9 +2111,10 @@ tiling_chrome_records :: proc "contextless" (table: ^interface.Draw_Table) {
 		hw := is_tabbed ? ((i == leaf_count - 1) ? max(1, inner_x + inner_w - hx) : tab_w) : inner_w
 		is_active := win == active
 		is_focused := is_active && has_front && front_idx == win
-		bg := is_focused ? I3_FOCUSED_BG : (is_active ? I3_INACTIVE_BG : I3_UNFOCUSED_BG)
-		border := is_focused ? I3_FOCUSED_BORDER : (is_active ? I3_INACTIVE_BORDER : I3_UNFOCUSED_BORDER)
-		fg := (is_focused || is_active) ? I3_FOCUSED_TEXT : I3_UNFOCUSED_TEXT
+		theme := tiling_theme_colors()
+		bg := is_focused ? theme.focused_bg : (is_active ? theme.inactive_bg : theme.unfocused_bg)
+		border := is_focused ? theme.focused_border : (is_active ? theme.inactive_border : theme.unfocused_border)
+		fg := is_focused ? theme.focused_text : (is_active ? theme.inactive_text : theme.unfocused_text)
 		interface.draw_rectangle(table, hx, hy, hw, TILING_TAB_HEIGHT, bg)
 		interface.draw_outline(table, hx, hy, hw, TILING_TAB_HEIGHT, 1, border)
 		name := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(clients[win].title[:]), max(0, hw - 2 * pad))

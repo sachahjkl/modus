@@ -116,8 +116,14 @@ interior_screen_box :: proc "contextless" (client: ^Client) -> bar.Screen_Box {
 // Presentation named it to each window.
 windows_declined_told: int
 
-// window_effective_scale gives the target scale of client: the desktop scale
-// plus any per-app zoom delta, strictly clamped to scale_factor.Scale bounds.
+// window_effective_eighths gives the target zoom of client in eighths (4..32,
+// i.e. 50%..400%): desktop scale plus any per-app zoom delta.
+window_effective_eighths :: proc "contextless" (client: ^Client) -> u32 {
+	return window_zoom_effective_eighths(scale, system.name_of(client.title[:]))
+}
+
+// window_effective_scale gives the native client scale of client: desktop scale
+// plus any per-app zoom delta, clamped to scale_factor.Scale bounds (8..16).
 window_effective_scale :: proc "contextless" (client: ^Client) -> scale_factor.Scale {
 	return window_zoom_effective_scale(scale, system.name_of(client.title[:]))
 }

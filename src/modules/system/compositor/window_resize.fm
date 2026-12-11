@@ -329,6 +329,12 @@ resize_surface_take :: proc "contextless" (client: ^Client) {
 	}
 	client.resize_pending_edges = {}
 	client.surface = {pixels = client.pictures, width = client.resize_width, height = client.resize_height, stride = client.resize_width}
+	for ci in 0 ..< CLIENT_CAPACITY {
+		if &clients[ci] == client {
+			window_zoom_hold_clear(ci)
+			break
+		}
+	}
 	client.width, client.height = width, height
 	if !tiling_window_is_tiled_client(client) {
 		client.x, client.y = bar.window_place_kept(client.x, client.y, window_frame_of(client), desktop_work_box())
@@ -393,6 +399,9 @@ surface_release_take :: proc "contextless" (index: int, record: ring.Record) {
 	// the surface of the clamped size, and holds one surface at a time
 	// (src/md/features/window_resize.md, "The clamp of a fixed window").
 	release_end := bar.release_end_of(client.resize_asked, client.resize_asked_clamp, client.resizable, client.resize_pictures != nil, record.values[1], record.values[2], client.resize_asked_width, client.resize_asked_height)
+	// Capture previous committed front buffer before unmapping so zoom/rescale
+	// transitions keep presenting it scaled into the slot with zero blink.
+	window_zoom_hold_capture(index, client)
 	damage_window(client)
 	surface_screen_damage(client)
 	surface_memory_end(&client.pictures, &client.pictures_memory)

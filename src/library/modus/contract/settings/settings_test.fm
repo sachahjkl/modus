@@ -140,6 +140,9 @@ refused_words_of :: proc(setting: Setting, words: ^[16]u32) -> int {
 		for word in ([?]u32{0, 1, scale_factor.EIGHTHS_OF_ONE - 1, u32(scale_factor.Scale.Sixteen_Eighths) + 1}) {
 			add(words, &count, word)
 		}
+	} else if setting == .Window_Gap {
+		add(words, &count, WINDOW_GAP_MAX + 1)
+		add(words, &count, WINDOW_GAP_MAX + 2)
 	} else {
 		last := word_of_value(setting, int(descriptions[setting].value_count))
 		add(words, &count, last)
@@ -247,7 +250,7 @@ values_differ_compares_the_values_only :: proc(t: ^testing.T) {
 		scroll_direction = .Natural,
 		primary_button   = .Right,
 		focus_policy     = .Follow_Pointer,
-		window_gap       = .Large,
+		window_gap       = 24,
 		pointer_speed    = .Fast,
 		sticky_keys      = .On,
 		slow_keys_ms     = .Long,
@@ -954,17 +957,22 @@ desktop_settings_defaults_and_persistence :: proc(t: ^testing.T) {
 	testing.expect_value(t, defaults.scroll_direction, Scroll_Direction.Classic)
 	testing.expect_value(t, defaults.primary_button, Primary_Button.Left)
 	testing.expect_value(t, defaults.focus_policy, Focus_Policy.Click)
-	testing.expect_value(t, defaults.window_gap, Window_Gap.None)
+	testing.expect_value(t, defaults.window_gap, WINDOW_GAP_DEFAULT)
 	testing.expect_value(t, defaults.pointer_speed, Pointer_Speed.Standard)
 	testing.expect_value(t, defaults.sticky_keys, Sticky_Keys.Off)
 	testing.expect_value(t, defaults.slow_keys_ms, Slow_Keys_Ms.Off)
 	testing.expect_value(t, defaults.audio_muted, Audio_Muted.Off)
 	testing.expect_value(t, defaults.master_volume, MASTER_VOLUME_DEFAULT)
 
-	testing.expect_value(t, window_gap_pixels(.None), u32(0))
-	testing.expect_value(t, window_gap_pixels(.Small), u32(4))
-	testing.expect_value(t, window_gap_pixels(.Medium), u32(8))
-	testing.expect_value(t, window_gap_pixels(.Large), u32(12))
+	testing.expect_value(t, window_gap_valid(0), Window_Gap(0))
+	testing.expect_value(t, window_gap_valid(14), Window_Gap(14))
+	testing.expect_value(t, window_gap_valid(64), Window_Gap(64))
+	testing.expect_value(t, window_gap_valid(65), WINDOW_GAP_MAX)
+	testing.expect_value(t, window_gap_pixels(0), u32(0))
+	testing.expect_value(t, window_gap_pixels(14), u32(14))
+	testing.expect_value(t, window_gap_pixels(24), u32(24))
+	testing.expect_value(t, window_gap_pixels(64), u32(64))
+	testing.expect_value(t, window_gap_pixels(99), u32(64))
 
 	testing.expect_value(t, slow_keys_milliseconds(.Off), u32(0))
 	testing.expect_value(t, slow_keys_milliseconds(.Short), u32(150))
@@ -980,7 +988,7 @@ desktop_settings_defaults_and_persistence :: proc(t: ^testing.T) {
 	custom.scroll_direction = .Natural
 	custom.primary_button = .Right
 	custom.focus_policy = .Follow_Pointer
-	custom.window_gap = .Large
+	custom.window_gap = 24
 	custom.pointer_speed = .Very_Fast
 	custom.sticky_keys = .On
 	custom.slow_keys_ms = .Medium
@@ -1029,7 +1037,7 @@ chosen_settings_survive_a_record_round_trip :: proc(t: ^testing.T) {
 	defaults := choice_default()
 	chosen := defaults
 	chosen.keyboard_layout = .French
-	chosen.window_gap = .Large
+	chosen.window_gap = 24
 	chosen.focus_policy = .Follow_Pointer
 	chosen.pointer_speed = .Fast
 	chosen.master_volume = 65
@@ -1044,7 +1052,7 @@ chosen_settings_survive_a_record_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, read_problem, chosen_values.Record_Problem.None)
 	restored, _, layers := choice_of_kept(record, nil, false)
 	testing.expect_value(t, restored.keyboard_layout, Keyboard_Layout.French)
-	testing.expect_value(t, restored.window_gap, Window_Gap.Large)
+	testing.expect_value(t, restored.window_gap, Window_Gap(24))
 	testing.expect_value(t, restored.focus_policy, Focus_Policy.Follow_Pointer)
 	testing.expect_value(t, restored.pointer_speed, Pointer_Speed.Fast)
 	testing.expect_value(t, restored.master_volume, Master_Volume(65))
@@ -1055,9 +1063,73 @@ chosen_settings_survive_a_record_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, layers.master_volume, chosen_values.Layer.Chosen)
 }
 
+// Continuous window_gap (0..64 px) round-trips through Page and chosen_values,
+// and Open_Category validates and exchanges deep-link tab requests atomically.
+@(test)
+continuous_window_gap_and_open_category :: proc(t: ^testing.T) {
+	defaults := choice_default()
+	buffer: [chosen_values.HEADER_SIZE + 8 * chosen_values.ENTRY_SIZE]u8
+
+	for px in ([?]u32{14, 24, 64}) {
+		chosen := defaults
+		chosen.window_gap = px
+		page: Page
+		write(&page, chosen, 0, .Dark)
+		got, ok := read(&page)
+		testing.expect(t, ok)
+		testing.expect_value(t, got.window_gap, Window_Gap(px))
+		testing.expect_value(t, window_gap_pixels(got.window_gap), px)
+
+		kept := kept_changes_of(defaults, 0, chosen, 0)
+		testing.expect_value(t, kept.count, 1)
+		written, problem := chosen_values.write_record({}, kept.changes[:kept.count], buffer[:])
+		testing.expect_value(t, problem, chosen_values.Record_Problem.None)
+		record, read_problem := chosen_values.read_record(buffer[:written])
+		testing.expect_value(t, read_problem, chosen_values.Record_Problem.None)
+		restored, _, layers := choice_of_kept(record, nil, false)
+		testing.expect_value(t, restored.window_gap, Window_Gap(px))
+		testing.expect_value(t, layers.values[.Window_Gap], chosen_values.Layer.Chosen)
+	}
+
+	// Out-of-range window_gap (> 64) in kept record falls back to default 0.
+	bad_entries := [1]chosen_values.Change{{name = WINDOW_GAP_NAME, kind = .Choose, value = 65}}
+	written, _ := chosen_values.write_record({}, bad_entries[:], buffer[:])
+	bad_record, _ := chosen_values.read_record(buffer[:written])
+	bad_choice, _, bad_layers := choice_of_kept(bad_record, nil, false)
+	testing.expect_value(t, bad_choice.window_gap, WINDOW_GAP_DEFAULT)
+	testing.expect_value(t, bad_layers.values[.Window_Gap], chosen_values.Layer.Contract_Default)
+
+	// Open_Category border accepts all members and refuses unknown words.
+	for cat in Open_Category {
+		parsed, ok := open_category_of_word(u64(cat))
+		testing.expect(t, ok && parsed == cat)
+	}
+	for bad_word in ([?]u64{u64(max(Open_Category)) + 1, 255, max(u64)}) {
+		_, ok := open_category_of_word(bad_word)
+		testing.expect(t, !ok)
+	}
+
+	// Page deep-link category request/read/take semantics.
+	page: Page
+	page_defaults_write(&page)
+	testing.expect_value(t, read_requested_category(&page), Open_Category.Default)
+	request_category(&page, .Network)
+	testing.expect_value(t, read_requested_category(&page), Open_Category.Network)
+	testing.expect_value(t, take_requested_category(&page), Open_Category.Network)
+	testing.expect_value(t, take_requested_category(&page), Open_Category.Default)
+	request_category(&page, .Sound)
+	testing.expect_value(t, take_requested_category(&page), Open_Category.Sound)
+	request_category(&page, .Keyboard)
+	testing.expect_value(t, take_requested_category(&page), Open_Category.Keyboard)
+	page.requested_category = 99
+	testing.expect_value(t, read_requested_category(&page), Open_Category.Default)
+	testing.expect_value(t, take_requested_category(&page), Open_Category.Default)
+}
+
 run_settings_test :: proc() -> int {
 	state: testing.T
 	chosen_settings_survive_a_record_round_trip(&state)
+	continuous_window_gap_and_open_category(&state)
 	a_page_left_in_a_change(&state)
 	the_text_of_a_zone(&state)
 	a_text_that_is_not_a_zone(&state)

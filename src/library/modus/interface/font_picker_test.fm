@@ -1,0 +1,107 @@
+#+build !freestanding
+#+build !modus
+#module interface
+
+#import "std:strings"
+#import "std:testing"
+#import "modus:display"
+
+@(private = "file")
+Font_Picker_Frame :: struct {
+	records: [2048]Draw_Record,
+	text:    [16384]u8,
+	table:   Draw_Table,
+	state:   Interface_State,
+	input:   Input,
+}
+
+@(private = "file")
+font_picker_frame :: proc(memory: ^Font_Picker_Frame) -> Frame {
+	memory.table = {records = memory.records[:], text = memory.text[:]}
+	return frame_begin(&memory.table, &memory.state, &memory.input)
+}
+
+@(private = "file")
+sample_fonts :: proc() -> [4]Font_Entry {
+	return {
+		{name = "B612 Sans", subtitle = "Cockpit UI", is_mono = false, is_vector = true, id = 10},
+		{name = "JetBrains Mono", subtitle = "Code & Terminal", is_mono = true, is_vector = true, id = 20},
+		{name = "Spleen 8x16", subtitle = "Crisp pixel grid", is_mono = true, is_vector = false, id = 30},
+		{name = "Inter Display", subtitle = "Headlines", badge = "UI · Sans", is_mono = false, is_vector = true, id = 40},
+	}
+}
+
+@(test)
+font_picker_layout_splits_and_stacks :: proc(t: ^testing.T) {
+	list_pane, spec_pane, is_split := font_picker_layout({10, 20, 640, 320})
+	testing.expect(t, is_split)
+	testing.expect(t, list_pane.x == 10 && list_pane.y == 20 && list_pane.height == 320)
+	testing.expect(t, spec_pane.x == list_pane.x + list_pane.width + FONT_PICKER_GAP)
+	testing.expect(t, spec_pane.x + spec_pane.width == 10 + 640)
+
+	list_narrow, spec_narrow, split_narrow := font_picker_layout({0, 0, 360, 400})
+	testing.expect(t, !split_narrow)
+	testing.expect(t, list_narrow.width == 360 && spec_narrow.width == 360)
+	testing.expect(t, spec_narrow.y == list_narrow.y + list_narrow.height + FONT_PICKER_GAP)
+	testing.expect(t, spec_narrow.y + spec_narrow.height == 400)
+}
+
+@(test)
+font_picker_filters_highlights_and_activates :: proc(t: ^testing.T) {
+	fonts := sample_fonts()
+	testing.expect(t, font_picker_matches(fonts[1], "mono"))
+	testing.expect(t, font_picker_matches(fonts[2], "bitmap"))
+	testing.expect(t, !font_picker_matches(fonts[0], "spleen"))
+	testing.expect_value(t, font_picker_entry_badge(fonts[0]), "Vector · UI")
+	testing.expect_value(t, font_picker_entry_badge(fonts[1]), "Vector · Mono")
+	testing.expect_value(t, font_picker_entry_badge(fonts[2]), "Bitmap · Mono")
+	testing.expect_value(t, font_picker_entry_badge(fonts[3]), "UI · Sans")
+
+	// Type "spleen" in search box and press Enter to choose Spleen 8x16 (id = 30).
+	memory: Font_Picker_Frame
+	picker: Font_Picker_State
+	memory.state.focus = identity("font_picker_search")
+	_ = input_add(&memory.input, {kind = .Key, character = 's', pressed = true})
+	_ = input_add(&memory.input, {kind = .Key, character = 'p', pressed = true})
+	_ = input_add(&memory.input, {kind = .Key, character = 'l', pressed = true})
+	_ = input_add(&memory.input, {kind = .Key, code = display.KEY_ENTER, pressed = true})
+	frame := font_picker_frame(&memory)
+	chosen_id, chosen := font_picker_draw(&frame, {0, 0, 640, 320}, &picker, fonts[:], 10)
+	frame_end(&frame)
+	testing.expect(t, chosen && chosen_id == 30)
+	testing.expect_value(t, string(picker.query[:picker.query_len]), "spl")
+	testing.expect_value(t, picker.query_caret, 3)
+
+	// Verify specimen viewer drew the specimen text and preview size labels without refusal.
+	testing.expect(t, !memory.table.refused)
+	drawn := string(memory.table.text[:memory.table.text_count])
+	testing.expect(t, strings.contains(drawn, "Spleen 8x16"))
+	testing.expect(t, strings.contains(drawn, "Aa Bb Cc 0O 1Il -> !="))
+	testing.expect(t, strings.contains(drawn, "12 px"))
+}
+
+@(test)
+font_picker_preview_size_selector_and_tiny_area :: proc(t: ^testing.T) {
+	fonts := sample_fonts()
+	testing.expect_value(t, font_picker_preview_size_px(-1), u16(12))
+	testing.expect_value(t, font_picker_preview_size_px(0), u16(12))
+	testing.expect_value(t, font_picker_preview_size_px(1), u16(16))
+	testing.expect_value(t, font_picker_preview_size_px(2), u16(24))
+	testing.expect_value(t, font_picker_preview_size_px(9), u16(24))
+
+	// Tiny area must not crash or set table.refused.
+	memory: Font_Picker_Frame
+	picker: Font_Picker_State
+	frame := font_picker_frame(&memory)
+	chosen_id, chosen := font_picker_draw(&frame, {0, 0, 80, 60}, &picker, fonts[:], 20)
+	frame_end(&frame)
+	testing.expect(t, !chosen && chosen_id == 0 && !memory.table.refused)
+}
+
+run_font_picker_test :: proc() -> int {
+	state: testing.T
+	font_picker_layout_splits_and_stacks(&state)
+	font_picker_filters_highlights_and_activates(&state)
+	font_picker_preview_size_selector_and_tiny_area(&state)
+	return state.failed
+}

@@ -594,8 +594,12 @@ clipboard_answer :: proc "contextless" (drawing: ^Window_Drawing, frame: ^Frame,
 		if frame.copy_given {
 			// A cut removes its selection only when its copy went: a
 			// refused copy loses no text.
-			if problem, _ := display.copy_send(window, frame.copied); problem == .None && input.copy_action == .Cut && frame.cut_area != nil {
-				text_area_cut_sent(frame.cut_area)
+			if problem, _ := display.copy_send(window, frame.copied); problem == .None && input.copy_action == .Cut {
+				if frame.cut_area != nil {
+					text_area_cut_sent(frame.cut_area)
+				} else if frame.cut_text_count != nil {
+					text_input_cut_sent(frame.cut_text_buf, frame.cut_text_count, frame.cut_text_lo, frame.cut_text_hi, frame.cut_text_state)
+				}
 			}
 		} else {
 			display.copy_decline(window)
@@ -609,6 +613,7 @@ clipboard_answer :: proc "contextless" (drawing: ^Window_Drawing, frame: ^Frame,
 		input.paste, input.paste_window = {}, nil
 	}
 	frame.copied, frame.copy_given, frame.paste_taken, frame.cut_area = nil, false, false, nil
+	frame.cut_text_buf, frame.cut_text_count, frame.cut_text_lo, frame.cut_text_hi, frame.cut_text_state = nil, nil, 0, 0, nil
 }
 
 // draw_whole_window_next makes the next frame of each picture of the

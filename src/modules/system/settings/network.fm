@@ -1,0 +1,630 @@
+#module settings_process
+
+// The Network tab: real multi-adapter manager backed by the `network` service
+// (`modus:contract/network_mgmt`). All RPCs run on the worker thread in
+// `live.fm`. When the network service is offline, a read-only fallback view
+// of `eth0` and `lo` is shown.
+
+#import "modus:contract/network_mgmt"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
+#import "modus:lucide"
+
+NET_ITEM_HEIGHT :: 32
+NET_LIST_HEIGHT :: 130
+NET_HEADER_HEIGHT :: 32
+NET_GRAPH_HEIGHT :: 96
+NET_FIELD_ROW_HEIGHT :: 28
+NET_FIELD_COUNT :: 4
+NET_FIELD_LABEL_WIDTH :: 96
+
+NET_OFFLINE_NOTE :: "The network service is offline: showing fallback adapters."
+NET_TRAFFIC_TITLE :: "Live traffic"
+NET_TRAFFIC_SUBTITLE :: "60-second rolling RX and TX throughput"
+NET_CONFIG_TITLE :: "IPv4 configuration"
+NET_CONFIG_SUBTITLE :: "DHCP automatic lease or static IPv4 settings"
+
+net_fallback: Network_Snapshot
+net_fallback_ready: bool
+net_list_state: interface.List_View_State
+net_selected_id: i64 = 1
+
+// Editable IPv4 configuration state for the selected adapter.
+net_edit_adapter_id: i64
+net_edit_dhcp: bool = true
+net_edit_ipv4: [20]u8
+net_edit_ipv4_len: int
+net_edit_prefix: [8]u8
+net_edit_prefix_len: int
+net_edit_gw: [20]u8
+net_edit_gw_len: int
+net_edit_dns: [20]u8
+net_edit_dns_len: int
+
+// Per-row subtitle buffers for the adapter List_View (zero-heap, valid for the frame).
+net_row_subtitles: [network_mgmt.MAX_ADAPTERS][96]u8
+net_row_subtitle_lens: [network_mgmt.MAX_ADAPTERS]int
+
+// network_view returns the live snapshot from `network`, or a fallback snapshot
+// containing `eth0` and `lo` when offline.
+network_view :: proc "contextless" () -> ^Network_Snapshot {
+	view := live_network()
+	if view.connected && view.adapter_count > 0 {
+		return view
+	}
+	if !net_fallback_ready {
+		net_fallback_ready = true
+		net_fallback.adapter_count = 2
+		eth := &net_fallback.adapters[0]
+		eth.id = 1
+		copy(eth.name[:], "eth0")
+		eth.kind = i64(network_mgmt.Adapter_Kind.Ethernet)
+		eth.state = i64(network_mgmt.Adapter_State.Up)
+		eth.enabled = 1
+		eth.dhcp = 1
+		eth.ipv4 = {10, 0, 2, 15}
+		eth.prefix_len = 24
+		eth.gateway = {10, 0, 2, 2}
+		eth.dns = {10, 0, 2, 3}
+		eth.mac = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56}
+		eth.link_speed_mbps = 1000
+		eth.signal_percent = network_mgmt.SIGNAL_WIRED
+
+		lo := &net_fallback.adapters[1]
+		lo.id = 2
+		copy(lo.name[:], "lo")
+		lo.kind = i64(network_mgmt.Adapter_Kind.Loopback)
+		lo.state = i64(network_mgmt.Adapter_State.Up)
+		lo.enabled = 1
+		lo.dhcp = 0
+		lo.ipv4 = {127, 0, 0, 1}
+		lo.prefix_len = 8
+		lo.signal_percent = network_mgmt.SIGNAL_WIRED
+	}
+	return &net_fallback
+}
+
+net_adapter_name :: proc "contextless" (adapter: ^network_mgmt.Adapter_Snapshot) -> string {
+	n := 0
+	for n < len(adapter.name) && adapter.name[n] != 0 {
+		n += 1
+	}
+	return string(adapter.name[:n])
+}
+
+net_adapter_kind_label :: proc "contextless" (kind_word: i64) -> string {
+	switch network_mgmt.Adapter_Kind(kind_word) {
+	case .Ethernet:
+		return "Ethernet"
+	case .Wireless:
+		return "Wireless"
+	case .Loopback:
+		return "Loopback"
+	case .Virtual:
+		return "Virtual"
+	}
+	return "Adapter"
+}
+
+net_adapter_state_label :: proc "contextless" (state_word: i64) -> string {
+	switch network_mgmt.Adapter_State(state_word) {
+	case .Up:
+		return "Up"
+	case .Connecting:
+		return "Connecting"
+	case .Down:
+		return "Down"
+	}
+	return "Down"
+}
+
+net_put_ipv4 :: proc "contextless" (builder: ^interface.Text_Builder, addr: [4]u8) {
+	for octet, i in addr {
+		if i > 0 {
+			interface.text_put(builder, ".")
+		}
+		interface.text_put_number(builder, u64(octet))
+	}
+}
+
+net_format_ipv4 :: proc "contextless" (dst: []u8, addr: [4]u8) -> int {
+	b: interface.Text_Builder
+	net_put_ipv4(&b, addr)
+	s := interface.text_of(&b)
+	n := min(len(s), len(dst))
+	copy(dst[:n], s[:n])
+	return n
+}
+
+net_format_u8 :: proc "contextless" (dst: []u8, val: u8) -> int {
+	b: interface.Text_Builder
+	interface.text_put_number(&b, u64(val))
+	s := interface.text_of(&b)
+	n := min(len(s), len(dst))
+	copy(dst[:n], s[:n])
+	return n
+}
+
+// net_parse_ipv4 parses a dotted-quad IPv4 address "a.b.c.d" into [4]u8.
+net_parse_ipv4 :: proc "contextless" (text: string) -> (addr: [4]u8, ok: bool) {
+	if len(text) == 0 {
+		return {}, false
+	}
+	octet_idx := 0
+	val: u32 = 0
+	digits := 0
+	for i in 0 ..< len(text) {
+		ch := text[i]
+		if ch == '.' {
+			if digits == 0 || octet_idx >= 3 || val > 255 {
+				return {}, false
+			}
+			addr[octet_idx] = u8(val)
+			octet_idx += 1
+			val = 0
+			digits = 0
+		} else if ch >= '0' && ch <= '9' {
+			if digits >= 3 {
+				return {}, false
+			}
+			val = val * 10 + u32(ch - '0')
+			digits += 1
+		} else {
+			return {}, false
+		}
+	}
+	if octet_idx != 3 || digits == 0 || val > 255 {
+		return {}, false
+	}
+	addr[3] = u8(val)
+	return addr, true
+}
+
+// net_parse_prefix parses an IPv4 CIDR prefix length in 0..32.
+net_parse_prefix :: proc "contextless" (text: string) -> (prefix: u8, ok: bool) {
+	if len(text) == 0 || len(text) > 2 {
+		return 0, false
+	}
+	val: u32 = 0
+	for i in 0 ..< len(text) {
+		ch := text[i]
+		if ch < '0' || ch > '9' {
+			return 0, false
+		}
+		val = val * 10 + u32(ch - '0')
+	}
+	if val > 32 {
+		return 0, false
+	}
+	return u8(val), true
+}
+
+// net_put_rate formats bytes/sec as KB/s (or MB/s above 1024 KB/s).
+net_put_rate :: proc "contextless" (builder: ^interface.Text_Builder, bps: i64) {
+	rate := max(bps, 0)
+	if rate >= 1024 * 1024 {
+		whole := u64(rate / (1024 * 1024))
+		tenth := u64((rate % (1024 * 1024)) * 10 / (1024 * 1024))
+		interface.text_put_number(builder, whole)
+		interface.text_put(builder, ".")
+		interface.text_put_number(builder, tenth)
+		interface.text_put(builder, " MB/s")
+	} else {
+		whole := u64(rate / 1024)
+		tenth := u64((rate % 1024) * 10 / 1024)
+		interface.text_put_number(builder, whole)
+		if whole < 100 && tenth != 0 {
+			interface.text_put(builder, ".")
+			interface.text_put_number(builder, tenth)
+		}
+		interface.text_put(builder, " KB/s")
+	}
+}
+
+net_selected_adapter_index :: proc "contextless" (view: ^Network_Snapshot) -> int {
+	if view.adapter_count <= 0 {
+		return -1
+	}
+	for i in 0 ..< view.adapter_count {
+		if view.adapters[i].id == net_selected_id {
+			return i
+		}
+	}
+	net_selected_id = view.adapters[0].id
+	return 0
+}
+
+net_sync_edit_fields :: proc "contextless" (adapter: ^network_mgmt.Adapter_Snapshot) {
+	net_edit_adapter_id = adapter.id
+	net_edit_dhcp = adapter.dhcp != 0
+	net_edit_ipv4_len = net_format_ipv4(net_edit_ipv4[:], adapter.ipv4)
+	net_edit_prefix_len = net_format_u8(net_edit_prefix[:], adapter.prefix_len)
+	net_edit_gw_len = net_format_ipv4(net_edit_gw[:], adapter.gateway)
+	net_edit_dns_len = net_format_ipv4(net_edit_dns[:], adapter.dns)
+}
+
+Net_List_View_Ctx :: struct {
+	view:        ^Network_Snapshot,
+	selected_id: i64,
+}
+
+@(private = "file")
+net_adapter_row_at :: proc "contextless" (user: rawptr, index: int) -> interface.List_View_Row {
+	ctx := (^Net_List_View_Ctx)(user)
+	if index < 0 || index >= ctx.view.adapter_count {
+		return {}
+	}
+	adapter := &ctx.view.adapters[index]
+	sub: interface.Text_Builder
+	interface.text_put(&sub, net_adapter_kind_label(adapter.kind))
+	if network_mgmt.ipv4_to_word(adapter.ipv4) != 0 {
+		interface.text_put(&sub, " · ")
+		net_put_ipv4(&sub, adapter.ipv4)
+		if adapter.prefix_len > 0 {
+			interface.text_put(&sub, "/")
+			interface.text_put_number(&sub, u64(adapter.prefix_len))
+		}
+	}
+	if adapter.link_speed_mbps > 0 {
+		interface.text_put(&sub, " · ")
+		interface.text_put_number(&sub, u64(adapter.link_speed_mbps))
+		interface.text_put(&sub, " Mbps")
+	}
+	if adapter.kind == i64(network_mgmt.Adapter_Kind.Wireless) && adapter.signal_percent >= 0 {
+		interface.text_put(&sub, " · ")
+		interface.text_put_number(&sub, u64(clamp(adapter.signal_percent, 0, 100)))
+		interface.text_put(&sub, "%")
+	}
+	s := interface.text_of(&sub)
+	n := min(len(s), len(net_row_subtitles[index]))
+	copy(net_row_subtitles[index][:n], s[:n])
+	net_row_subtitle_lens[index] = n
+
+	return interface.List_View_Row {
+		label    = net_adapter_name(adapter),
+		subtitle = string(net_row_subtitles[index][:n]),
+		badge    = net_adapter_state_label(adapter.state),
+		active   = adapter.id == ctx.selected_id,
+	}
+}
+
+// net_wireless_bars_draw renders 4 ascending signal strength bars for Wi-Fi adapters.
+net_wireless_bars_draw :: proc "contextless" (table: ^interface.Draw_Table, theme: interface.Widget_Theme, x, y, height: int, signal_percent: i64) -> int {
+	pct := clamp(signal_percent, 0, 100)
+	lit := 0
+	switch {
+	case pct >= 75:
+		lit = 4
+	case pct >= 50:
+		lit = 3
+	case pct >= 25:
+		lit = 2
+	case pct > 0:
+		lit = 1
+	}
+	bar_w := 4
+	bar_gap := 2
+	max_h := min(height, 16)
+	base_y := y + (height + max_h) / 2
+	active_col := pct >= 50 ? theme.ok : (pct >= 25 ? theme.warning : theme.danger)
+	for i in 0 ..< 4 {
+		bh := max((max_h * (i + 1)) / 4, 3)
+		bx := x + i * (bar_w + bar_gap)
+		by := base_y - bh
+		col := i < lit ? active_col : graphics.colors.track
+		interface.draw_rectangle(table, bx, by, bar_w, bh, col)
+	}
+	return 4 * bar_w + 3 * bar_gap
+}
+
+// net_traffic_graph_draw renders the 60-sample TX/RX sparkline/area graph.
+net_traffic_graph_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, view: ^Network_Snapshot) {
+	if area.width <= 4 || area.height <= 4 {
+		return
+	}
+	table := frame.table
+	theme := interface.theme_current(frame)
+	interface.draw_bordered_box(table, area.x, area.y, area.width, area.height, graphics.colors.recess, graphics.colors.edge)
+
+	inner := interface.Area{area.x + 1, area.y + 1, area.width - 2, area.height - 2}
+	if inner.width <= 4 || inner.height <= 4 {
+		return
+	}
+	interface.draw_clip_push(table, inner.x, inner.y, inner.width, inner.height)
+	defer interface.draw_clip_pop(table)
+
+	pad := 6
+	legend_h := interface.line_height(interface.FONT_CAPTION) + 4
+	plot_x := inner.x + pad
+	plot_y := inner.y + pad
+	plot_w := max(inner.width - 2 * pad, 1)
+	plot_h := max(inner.height - 2 * pad - legend_h, 8)
+
+	// Horizontal guide lines at 25%, 50%, 75%.
+	for q in 1 ..= 3 {
+		gy := plot_y + (plot_h * q) / 4
+		interface.draw_rectangle(table, plot_x, gy, plot_w, 1, graphics.colors.track)
+	}
+
+	// Find peak throughput across stored samples (minimum 1 KB/s scale).
+	peak_bps: i64 = 1024
+	count := clamp(view.history_count, 0, network_mgmt.TRAFFIC_HISTORY_LEN)
+	for i in 0 ..< count {
+		peak_bps = max(peak_bps, view.history[i].rx_bps, view.history[i].tx_bps)
+	}
+
+	// Render 60 columns (right-aligned so newest sample is at the right edge).
+	slots := network_mgmt.TRAFFIC_HISTORY_LEN
+	rx_fill := graphics.shade(theme.chosen, 68)
+	rx_top := theme.chosen
+	tx_top := theme.ok
+	for i in 0 ..< count {
+		slot := slots - count + i
+		x0 := plot_x + (slot * plot_w) / slots
+		x1 := plot_x + ((slot + 1) * plot_w) / slots
+		col_w := max(x1 - x0, 1)
+		sample := view.history[i]
+		rx_h := int(clamp(sample.rx_bps, 0, peak_bps) * i64(plot_h) / peak_bps)
+		tx_h := int(clamp(sample.tx_bps, 0, peak_bps) * i64(plot_h) / peak_bps)
+		if rx_h > 0 {
+			ry := plot_y + plot_h - rx_h
+			interface.draw_rectangle(table, x0, ry, col_w, rx_h, rx_fill)
+			interface.draw_rectangle(table, x0, ry, col_w, min(2, rx_h), rx_top)
+		}
+		if tx_h > 0 {
+			ty := plot_y + plot_h - tx_h
+			interface.draw_rectangle(table, x0, ty, col_w, min(2, tx_h), tx_top)
+		}
+	}
+
+	// Bottom legend: RX swatch, TX swatch, and right-aligned peak scale.
+	leg_y := plot_y + plot_h + 4
+	cap_h := interface.line_height(interface.FONT_CAPTION)
+	swatch_y := leg_y + (cap_h - 8) / 2
+	cx := plot_x
+	interface.draw_rectangle(table, cx, swatch_y, 8, 8, rx_top)
+	cx += 12
+	interface.draw_text(table, cx, leg_y, "RX", graphics.colors.dim, interface.FONT_CAPTION)
+	cx += interface.text_measured_width(table, interface.FONT_CAPTION, "RX") + 12
+	interface.draw_rectangle(table, cx, swatch_y, 8, 8, tx_top)
+	cx += 12
+	interface.draw_text(table, cx, leg_y, "TX", graphics.colors.dim, interface.FONT_CAPTION)
+
+	scale_b: interface.Text_Builder
+	interface.text_put(&scale_b, "Scale: ")
+	net_put_rate(&scale_b, peak_bps)
+	scale_str := interface.text_of(&scale_b)
+	sw := interface.text_measured_width(table, interface.FONT_CAPTION, scale_str)
+	if plot_x + plot_w - sw > cx + 28 {
+		interface.draw_text(table, plot_x + plot_w - sw, leg_y, scale_str, graphics.colors.dim, interface.FONT_CAPTION)
+	}
+}
+
+// network_tab_draw renders the multi-adapter Network Manager cards.
+network_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Settings_Boxes, focus_area: ^interface.Area) -> (draw_again: bool) {
+	if boxes.net_adapter_list == layout.NO_BOX {
+		return false
+	}
+	tree := &layout_tree
+	table := frame.table
+	theme := interface.theme_current(frame)
+	view := network_view()
+	sel_idx := net_selected_adapter_index(view)
+	live_network_want(sel_idx >= 0 ? view.adapters[sel_idx].id : 0)
+
+	// Card 1: Adapter List_View + selected adapter header + Enable/Disable toggle.
+	list_area := area_of(tree, boxes.net_adapter_list)
+	ctx := Net_List_View_Ctx{view = view, selected_id = net_selected_id}
+	list_el := interface.identity("network adapter list")
+	style := interface.LIST_VIEW_STYLE_DEFAULT
+	style.row_height = NET_ITEM_HEIGHT
+	picked, list_changed := interface.list_view_draw(frame, list_area, &net_list_state, view.adapter_count, net_adapter_row_at, &ctx, style, frame.state.focus == list_el)
+	list_res := interface.element_interact(frame, list_el, list_area, .List)
+	interface.element_name(frame, list_area, "Network adapters")
+	if list_res.focused {
+		focus_area^ = list_area
+	}
+	if list_changed {
+		draw_again = true
+	}
+	if picked >= 0 && picked < view.adapter_count && view.adapters[picked].id != net_selected_id {
+		net_selected_id = view.adapters[picked].id
+		sel_idx = picked
+		net_sync_edit_fields(&view.adapters[sel_idx])
+		live_network_want(net_selected_id)
+		draw_again = true
+	}
+
+	if sel_idx < 0 {
+		return draw_again
+	}
+	adapter := &view.adapters[sel_idx]
+	if net_edit_adapter_id != adapter.id {
+		net_sync_edit_fields(adapter)
+	}
+
+	// Selected adapter status bar + wireless signal bars + Enable/Disable button.
+	if boxes.net_selected_header != layout.NO_BOX {
+		hdr := area_of(tree, boxes.net_selected_header)
+		is_loopback := adapter.kind == i64(network_mgmt.Adapter_Kind.Loopback)
+		is_enabled := adapter.enabled != 0
+		right := hdr.x + hdr.width
+		if !is_loopback {
+			btn_label := is_enabled ? "Disable" : "Enable"
+			btn_w := button_width(table, "Disable", 64)
+			btn_area := interface.Area{right - btn_w, hdr.y + (hdr.height - BUTTON_HEIGHT) / 2, btn_w, BUTTON_HEIGHT}
+			btn_res := interface.button(frame, btn_area, interface.identity("network toggle adapter"), btn_label)
+			if btn_res.focused {
+				focus_area^ = btn_area
+			}
+			if btn_res.activated {
+				_ = live_action_push({kind = .Net_Toggle, node = adapter.id, value = is_enabled ? 0 : 1})
+				draw_again = true
+			}
+			right = btn_area.x - 8
+		}
+		state_label := net_adapter_state_label(adapter.state)
+		state_col := theme.warning
+		switch network_mgmt.Adapter_State(adapter.state) {
+		case .Up:
+			state_col = theme.ok
+		case .Connecting:
+			state_col = theme.warning
+		case .Down:
+			state_col = graphics.colors.dim
+		}
+		badge_h := 20
+		badge_w := interface.text_measured_width(table, interface.FONT_CAPTION, state_label) + 16
+		if right - badge_w > hdr.x + 60 {
+			interface.badge(frame, {right - badge_w, hdr.y + (hdr.height - badge_h) / 2, badge_w, badge_h}, state_label, state_col)
+			right -= badge_w + 8
+		}
+		cx := hdr.x
+		if adapter.kind == i64(network_mgmt.Adapter_Kind.Wireless) && adapter.signal_percent >= 0 {
+			bars_w := net_wireless_bars_draw(table, theme, cx, hdr.y, hdr.height, adapter.signal_percent)
+			cx += bars_w + 8
+		}
+		title_b: interface.Text_Builder
+		interface.text_put(&title_b, net_adapter_name(adapter))
+		interface.text_put(&title_b, " · ")
+		interface.text_put(&title_b, net_adapter_kind_label(adapter.kind))
+		if adapter.link_speed_mbps > 0 {
+			interface.text_put(&title_b, " · ")
+			interface.text_put_number(&title_b, u64(adapter.link_speed_mbps))
+			interface.text_put(&title_b, " Mbps")
+		}
+		fitted := interface.text_fit(table, interface.FONT_INTERFACE_BOLD, interface.text_of(&title_b), max(right - cx, 0))
+		interface.draw_text(table, cx, hdr.y + (hdr.height - interface.LINE) / 2, fitted, graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+	}
+
+	if boxes.net_offline_note != layout.NO_BOX {
+		note := area_of(tree, boxes.net_offline_note)
+		interface.draw_caption(frame, note.x, note.y, note.width, NET_OFFLINE_NOTE)
+	}
+
+	// Card 2: Live Traffic graph + throughput & packet/error counters.
+	if boxes.net_traffic_card != layout.NO_BOX {
+		tc := area_of(tree, boxes.net_traffic_card)
+		interface.draw_section_card(table, tc.x, tc.y, tc.width, tc.height, lucide.ZAP, NET_TRAFFIC_TITLE, NET_TRAFFIC_SUBTITLE)
+		if boxes.net_graph != layout.NO_BOX {
+			net_traffic_graph_draw(frame, area_of(tree, boxes.net_graph), view)
+		}
+		if boxes.net_throughput_row != layout.NO_BOX {
+			tb: interface.Text_Builder
+			interface.text_put(&tb, "RX ")
+			net_put_rate(&tb, adapter.rx_bps)
+			interface.text_put(&tb, " · TX ")
+			net_put_rate(&tb, adapter.tx_bps)
+			info_row_draw(table, area_of(tree, boxes.net_throughput_row), "Throughput", interface.text_of(&tb))
+		}
+		if boxes.net_packets_row != layout.NO_BOX {
+			pb: interface.Text_Builder
+			interface.text_put(&pb, "RX ")
+			interface.text_put_number(&pb, u64(max(adapter.rx_packets, 0)))
+			interface.text_put(&pb, " (")
+			interface.text_put_number(&pb, u64(max(adapter.rx_errors, 0)))
+			interface.text_put(&pb, " err) · TX ")
+			interface.text_put_number(&pb, u64(max(adapter.tx_packets, 0)))
+			interface.text_put(&pb, " (")
+			interface.text_put_number(&pb, u64(max(adapter.tx_errors, 0)))
+			interface.text_put(&pb, " err)")
+			info_row_draw(table, area_of(tree, boxes.net_packets_row), "Packets & Errors", interface.text_of(&pb))
+		}
+	}
+
+	// Card 3: IPv4 Configuration (DHCP vs Static + editable fields + Apply).
+	if boxes.net_config_card != layout.NO_BOX {
+		cc := area_of(tree, boxes.net_config_card)
+		interface.draw_section_card(table, cc.x, cc.y, cc.width, cc.height, lucide.SLIDERS_HORIZONTAL, NET_CONFIG_TITLE, NET_CONFIG_SUBTITLE)
+		is_loopback := adapter.kind == i64(network_mgmt.Adapter_Kind.Loopback)
+
+		if boxes.net_mode_control != layout.NO_BOX {
+			mode_area := area_of(tree, boxes.net_mode_control)
+			mode_labels := [2]string{"DHCP", "Static IPv4"}
+			mode_idx := net_edit_dhcp ? 0 : 1
+			hovered := -1
+			if !is_loopback && frame.input.pointer_known {
+				hovered = interface.segmented_hit_index(mode_area.x, mode_area.y, mode_area.width, mode_area.height, 2, frame.input.pointer_x, frame.input.pointer_y)
+				if frame.input.pressed {
+					hit := interface.segmented_hit_index(mode_area.x, mode_area.y, mode_area.width, mode_area.height, 2, frame.input.press_x, frame.input.press_y)
+					if hit >= 0 && hit != mode_idx {
+						net_edit_dhcp = hit == 0
+						draw_again = true
+					}
+				}
+			}
+			_ = interface.draw_segmented_control(table, mode_area.x, mode_area.y, mode_area.width, mode_area.height, mode_labels[:], mode_idx, hovered)
+		}
+
+		field_labels := [NET_FIELD_COUNT]string{"IPv4 address", "Prefix length", "Gateway", "DNS server"}
+		field_placeholders := [NET_FIELD_COUNT]string{"192.168.1.42", "24", "192.168.1.1", "1.1.1.1"}
+		field_bufs := [NET_FIELD_COUNT][]u8{net_edit_ipv4[:], net_edit_prefix[:], net_edit_gw[:], net_edit_dns[:]}
+		field_lens := [NET_FIELD_COUNT]^int{&net_edit_ipv4_len, &net_edit_prefix_len, &net_edit_gw_len, &net_edit_dns_len}
+		for idx in 0 ..< NET_FIELD_COUNT {
+			if boxes.net_field_rows[idx] == layout.NO_BOX {
+				continue
+			}
+			row := area_of(tree, boxes.net_field_rows[idx])
+			if net_edit_dhcp || is_loopback {
+				info_row_draw(table, row, field_labels[idx], string(field_bufs[idx][:field_lens[idx]^]))
+			} else {
+				label_w := min(NET_FIELD_LABEL_WIDTH, max(row.width / 3, 60))
+				ty := row.y + (row.height - interface.LINE) / 2
+				fitted_l := interface.text_fit(table, interface.FONT_INTERFACE_BOLD, field_labels[idx], max(label_w - 8, 0))
+				interface.draw_text(table, row.x, ty, fitted_l, graphics.colors.dim, interface.FONT_INTERFACE_BOLD)
+				in_area := interface.Area{row.x + label_w, row.y, max(row.width - label_w, 1), row.height}
+				res := interface.text_input(frame, in_area, interface.identity_with(interface.identity("net field"), idx), field_bufs[idx], field_lens[idx], field_placeholders[idx], name = field_labels[idx])
+				if res.focused {
+					focus_area^ = in_area
+				}
+			}
+		}
+
+		if boxes.net_apply_btn != layout.NO_BOX && !is_loopback {
+			apply_area := area_of(tree, boxes.net_apply_btn)
+			apply_res := interface.button(frame, apply_area, interface.identity("network apply config"), "Apply")
+			if apply_res.focused {
+				focus_area^ = apply_area
+			}
+			if apply_res.activated {
+				cfg := network_mgmt.Adapter_Config{dhcp = net_edit_dhcp}
+				valid := true
+				if !net_edit_dhcp {
+					ipv4, ip_ok := net_parse_ipv4(string(net_edit_ipv4[:net_edit_ipv4_len]))
+					prefix, pfx_ok := net_parse_prefix(string(net_edit_prefix[:net_edit_prefix_len]))
+					gw, gw_ok := net_parse_ipv4(string(net_edit_gw[:net_edit_gw_len]))
+					dns, dns_ok := net_parse_ipv4(string(net_edit_dns[:net_edit_dns_len]))
+					if !ip_ok || network_mgmt.ipv4_to_word(ipv4) == 0 {
+						live_net_status_set("Invalid IPv4 address (expected a.b.c.d).")
+						valid = false
+					} else if !pfx_ok || prefix == 0 {
+						live_net_status_set("Invalid prefix length (expected 1..32).")
+						valid = false
+					} else {
+						cfg.ipv4 = ipv4
+						cfg.prefix_len = prefix
+						if gw_ok {
+							cfg.gateway = gw
+						}
+						if dns_ok {
+							cfg.dns = dns
+						}
+					}
+				}
+				if valid {
+					_ = live_action_push({kind = .Net_Configure, node = adapter.id, net_cfg = cfg})
+					live_net_status_set("Applying IPv4 configuration...")
+				}
+				draw_again = true
+			}
+		}
+
+		if boxes.net_status_note != layout.NO_BOX {
+			st := area_of(tree, boxes.net_status_note)
+			interface.draw_caption(frame, st.x, st.y, st.width, live_net_status_text())
+		}
+	}
+
+	return draw_again
+}

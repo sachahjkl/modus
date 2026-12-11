@@ -7,6 +7,7 @@
 #import "modus:contract/isolated"
 #import "modus:contract/module"
 #import "modus:contract/module_file_writer"
+#import "modus:contract/network_mgmt"
 #import "modus:contract/scale_factor"
 #import "modus:contract/settings"
 #import "modus:graphics"
@@ -721,11 +722,144 @@ settings_nine_categories_keyboard_and_volume :: proc(t: ^testing.T) {
 	// Control discipline: every segmented control has at most 4 choices.
 	for category in Navigation_Category {
 		for setting in settings_of_category(category) {
-			if setting == .Scale || setting_is_toggle(setting) || setting_is_slider(setting) {
+			if setting == .Scale || setting == .Font || setting == .Window_Gap || setting_is_toggle(setting) || setting_is_slider(setting) {
 				continue
 			}
 			testing.expect(t, settings.descriptions[setting].value_count <= 4, "segmented control exceeds 4 choices")
 		}
+	}
+}
+
+@(private = "file")
+settings_phase2b_overhaul_tests :: proc(t: ^testing.T) {
+	sync.spin_lock_acquire(&layout_tree_lock)
+	defer sync.spin_lock_release(&layout_tree_lock)
+
+	// 1. Display Font Picker & Specimen Viewer mapping and responsive layout.
+	font_picker_selected_id = 0
+	testing.expect_value(t, font_picker_active_id(.Vector), u32(0))
+	testing.expect_value(t, font_picker_active_id(.Spleen), FONT_ENTRY_SPLEEN_ID)
+	testing.expect_value(t, font_picker_font_of_id(0), settings.Font.Vector)
+	testing.expect_value(t, font_picker_font_of_id(1), settings.Font.Vector)
+	testing.expect_value(t, font_picker_font_of_id(FONT_ENTRY_SPLEEN_ID), settings.Font.Spleen)
+
+	// 2. Window Manager continuous Window Gap parser & formatter (0..64 px).
+	gap_buf: [8]u8
+	testing.expect_value(t, string(gap_buf[:window_gap_format(gap_buf[:], 0)]), "0")
+	testing.expect_value(t, string(gap_buf[:window_gap_format(gap_buf[:], 16)]), "16")
+	testing.expect_value(t, string(gap_buf[:window_gap_format(gap_buf[:], 64)]), "64")
+	testing.expect_value(t, string(gap_buf[:window_gap_format(gap_buf[:], 99)]), "64")
+
+	px0, ok0 := window_gap_parse("0")
+	testing.expect(t, ok0 && px0 == 0)
+	px24, ok24 := window_gap_parse("24")
+	testing.expect(t, ok24 && px24 == 24)
+	px_hi, ok_hi := window_gap_parse("120")
+	testing.expect(t, ok_hi && px_hi == settings.WINDOW_GAP_MAX)
+	_, ok_empty := window_gap_parse("")
+	testing.expect(t, !ok_empty)
+	_, ok_bad := window_gap_parse("12px")
+	testing.expect(t, !ok_bad)
+
+	// 3. Network IPv4 / prefix parsers and fallback adapter view.
+	ip, ip_ok := net_parse_ipv4("192.168.1.42")
+	testing.expect(t, ip_ok && ip == [4]u8{192, 168, 1, 42})
+	_, ip_bad1 := net_parse_ipv4("256.0.0.1")
+	testing.expect(t, !ip_bad1)
+	_, ip_bad2 := net_parse_ipv4("10.0.1")
+	testing.expect(t, !ip_bad2)
+	pfx, pfx_ok := net_parse_prefix("24")
+	testing.expect(t, pfx_ok && pfx == 24)
+	_, pfx_bad := net_parse_prefix("33")
+	testing.expect(t, !pfx_bad)
+
+	net := network_view()
+	testing.expect(t, net.adapter_count >= 2, "fallback network view missing eth0/lo")
+	testing.expect_value(t, net_adapter_name(&net.adapters[0]), "eth0")
+	testing.expect_value(t, net_adapter_name(&net.adapters[1]), "lo")
+
+	// 4. Zero-overflow layout verification at 640x480, 900x640, and 1280x800
+	// for Display (Font Picker), Window Manager (Continuous Gap), and Network (3 cards).
+	tokens, _ := layout.tokens_for(.Dark, .Standard)
+	table: interface.Draw_Table
+	texts: Frame_Texts
+	frame_texts_of(&texts, settings.choice_default())
+	resolutions := [?][2]int{{640, 480}, {900, 640}, {1280, 800}}
+	for res in resolutions {
+		// Display: Font Picker fits inside Display card.
+		d_boxes, d_ok := settings_layout(&table, &texts, res[0], res[1], 0, tokens, nil, .Display)
+		testing.expect(t, d_ok)
+		d_card := card_content(area_of(&layout_tree, d_boxes.cards[.Display]))
+		fp_area := area_of(&layout_tree, d_boxes.setting_boxes[.Font].control)
+		testing.expect(t, area_inside(fp_area, d_card), "font picker overflows Display card")
+
+		// Window Manager: slider, input, and unit fit inside Window Manager card without overlap.
+		wm_boxes, wm_ok := settings_layout(&table, &texts, res[0], res[1], 0, tokens, nil, .Window_Manager)
+		testing.expect(t, wm_ok)
+		wm_card := card_content(area_of(&layout_tree, wm_boxes.cards[.Window_Manager]))
+		s_area := area_of(&layout_tree, wm_boxes.window_gap_slider)
+		i_area := area_of(&layout_tree, wm_boxes.window_gap_input)
+		u_area := area_of(&layout_tree, wm_boxes.window_gap_unit)
+		testing.expect(t, area_inside(s_area, wm_card) && area_inside(i_area, wm_card) && area_inside(u_area, wm_card), "window gap controls overflow card")
+		testing.expect(t, areas_apart(s_area, i_area) && areas_apart(i_area, u_area), "window gap controls overlap")
+
+		// Network: all 3 cards (Adapters, Traffic, IPv4 Config) are disjoint and fit inside view.
+		n_boxes, n_ok := settings_layout(&table, &texts, res[0], res[1], 0, tokens, nil, .Network)
+		testing.expect(t, n_ok)
+		n_view := area_of(&layout_tree, n_boxes.view)
+		c1 := area_of(&layout_tree, n_boxes.cards[.Network])
+		c2 := area_of(&layout_tree, n_boxes.net_traffic_card)
+		c3 := area_of(&layout_tree, n_boxes.net_config_card)
+		testing.expect(t, areas_apart(c1, c2) && areas_apart(c2, c3) && areas_apart(c1, c3), "network cards overlap")
+		testing.expect(t, c1.x >= n_view.x && c1.x + c1.width <= n_view.x + n_view.width, "network adapter card overflows view")
+		testing.expect(t, c2.x >= n_view.x && c2.x + c2.width <= n_view.x + n_view.width, "network traffic card overflows view")
+		testing.expect(t, c3.x >= n_view.x && c3.x + c3.width <= n_view.x + n_view.width, "network config card overflows view")
+		testing.expect(t, area_inside(area_of(&layout_tree, n_boxes.net_graph), card_content(c2)), "network graph overflows traffic card")
+		testing.expect(t, area_inside(area_of(&layout_tree, n_boxes.net_apply_btn), card_content(c3)), "network apply button overflows config card")
+	}
+
+	// 5. Deep-link category launch mapping and atomic consumption.
+	saved_page := page
+	saved_cat := navigation_category
+	saved_search := search_length
+	saved_scroll := view_scroll
+	defer {
+		page = saved_page
+		navigation_category = saved_cat
+		search_length = saved_search
+		view_scroll = saved_scroll
+	}
+	test_page: settings.Page
+	settings.page_defaults_write(&test_page)
+	page = &test_page
+
+	_, def_ok := open_category_to_navigation(.Default)
+	testing.expect(t, !def_ok)
+	testing.expect(t, !apply_requested_category(), "default category must not trigger switch")
+
+	deep_cases := [?]struct {
+		req: settings.Open_Category,
+		nav: Navigation_Category,
+	}{
+		{.Display, .Display},
+		{.Keyboard, .Keyboard},
+		{.Pointer, .Pointer_And_Input},
+		{.Window_Manager, .Window_Manager},
+		{.Accessibility, .Accessibility},
+		{.Sound, .Sound},
+		{.Network, .Network},
+		{.Region, .Region_And_Language},
+		{.System, .System},
+	}
+	for tc in deep_cases {
+		search_length = 4
+		view_scroll = 120
+		settings.request_category(&test_page, tc.req)
+		testing.expect(t, apply_requested_category(), "deep-link category request was not applied")
+		testing.expect_value(t, navigation_category, tc.nav)
+		testing.expect_value(t, search_length, 0)
+		testing.expect_value(t, view_scroll, 0)
+		testing.expect(t, !apply_requested_category(), "deep-link category was not cleared atomically")
 	}
 }
 
@@ -745,5 +879,6 @@ run_settings_tests :: proc() -> int {
 	settings_names_are_complete_words_and_menu_has_title(&t)
 	settings_resize_coalescing_and_width_cache(&t)
 	settings_nine_categories_keyboard_and_volume(&t)
+	settings_phase2b_overhaul_tests(&t)
 	return t.failed
 }

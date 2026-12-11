@@ -247,12 +247,12 @@ test_live_settings_window_gap_and_focus_policy :: proc(t: ^testing.T) {
 	testing.expect(t, wm_map_surface(&w, 10, "terminal", "left"))
 	testing.expect(t, wm_map_surface(&w, 20, "editor", "right"))
 
-	// Prepare a valid settings page with Medium (8px) gap and Click focus policy.
+	// Prepare a valid settings page with 8px gap and Click focus policy.
 	page: settings.Page
 	settings.page_defaults_write(&page)
 	choice, ok := settings.read(&page)
 	testing.expect(t, ok)
-	choice.window_gap = .Medium
+	choice.window_gap = 8
 	choice.focus_policy = .Click
 	settings.write(&page, choice, choice.zone_offset_minutes, choice.appearance_in_force)
 
@@ -278,9 +278,9 @@ test_live_settings_window_gap_and_focus_policy :: proc(t: ^testing.T) {
 	}))
 	testing.expect_value(t, w.workspaces[0].focused_surface, u64(20))
 
-	// Switch to Follow_Pointer and Large (12px) gap on the live settings page.
+	// Switch to Follow_Pointer and 12px gap on the live settings page.
 	choice.focus_policy = .Follow_Pointer
-	choice.window_gap = .Large
+	choice.window_gap = 12
 	settings.write(&page, choice, choice.zone_offset_minutes, choice.appearance_in_force)
 	testing.expect(t, wm_sync_settings(&w, &page))
 	testing.expect(t, w.config.focus_follows_mouse)

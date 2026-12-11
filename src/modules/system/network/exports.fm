@@ -1,0 +1,225 @@
+#module network_service
+
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/network_mgmt"
+#import "modus:system"
+
+// Management exports of the network service: live adapter inventory, rolling
+// 60-second TX/RX throughput history, adapter enable/disable, and IPv4/DHCP/DNS
+// configuration. They run in the single-threaded loop of the service
+// (system.service_run), so a call never observes a half-applied state.
+//
+// **Grant.** Listing adapters and reading traffic history are open to any
+// caller. Toggling or configuring an adapter requires a caller that acts for
+// the principal.
+
+service: system.Service
+adapter_table: network_mgmt.Adapter_Table
+eth0_id: i64
+lo_id: i64
+eth0_enabled: bool = true
+dns_address: u32 = 0x0A00_0203 // QEMU user-net default DNS (10.0.2.3)
+next_traffic_sample_ms: u64
+
+TRAFFIC_SAMPLE_INTERVAL_MS :: 1000
+
+@(private = "file")
+acts_for_principal :: proc "contextless" () -> bool {
+	caller := system.service_caller()
+	return caller == nil || caller.grant & isolated.CALLER_ACTS_FOR_PRINCIPAL != 0
+}
+
+@(private = "file")
+no_grant :: proc "contextless" (error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) {
+	return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
+}
+
+@(private = "file")
+mgmt_refused :: proc "contextless" (error: ^errors.Error_Record, refusal: network_mgmt.Mgmt_Refusal, argument: i64, value: i64) -> (call_outcome.Call_Outcome, i64) {
+	switch refusal {
+	case .None:
+		return .Succeeded, 1
+	case .Table_Full:
+		return call_outcome.fail(error, .Callee_Busy, .Full, .Records, argument, value, network_mgmt.MAX_ADAPTERS)
+	case .No_Such_Adapter:
+		return call_outcome.fail(error, .Argument_Refused, .Absent, .Records, argument, value)
+	case .Bad_Prefix, .Bad_Address:
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Counts, argument, value)
+	case .Loopback_Immutable:
+		return call_outcome.fail(error, .Wrong_State, .State, .None, argument, value)
+	}
+	return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, argument, value)
+}
+
+// adapters_init seeds the adapter table with the real VirtIO-Net adapter (eth0)
+// and the loopback adapter (lo, 127.0.0.1/8), and takes the initial 0-bps
+// baseline sample.
+adapters_init :: proc "contextless" (now: u64) {
+	adapter_table = {}
+	eth0_enabled = true
+	eth0_id, _ = network_mgmt.adapter_add(&adapter_table, "eth0", .Ethernet, hardware, 1000, network_mgmt.SIGNAL_WIRED)
+	network_mgmt.adapter_set_link(&adapter_table, eth0_id, link_up)
+	adapters_sync_eth0()
+
+	lo_id, _ = network_mgmt.adapter_add(&adapter_table, "lo", .Loopback, {}, 0, network_mgmt.SIGNAL_WIRED)
+	network_mgmt.adapter_sync_address(&adapter_table, lo_id, false, 0x7F00_0001, 8, 0, 0)
+
+	network_mgmt.table_sample_tick(&adapter_table, now)
+	next_traffic_sample_ms = now + TRAFFIC_SAMPLE_INTERVAL_MS
+}
+
+// adapters_sync_eth0 mirrors the active IPv4/DHCP/DNS/link state into eth0's
+// entry in adapter_table.
+adapters_sync_eth0 :: proc "contextless" () {
+	if eth0_id == 0 {
+		return
+	}
+	network_mgmt.adapter_set_link(&adapter_table, eth0_id, link_up)
+	network_mgmt.adapter_sync_address(&adapter_table, eth0_id, dhcp_in_use, local_address, address_prefix, gateway_address, dns_address)
+}
+
+// adapters_sample_step advances the 1 Hz throughput ring buffer when due and
+// returns the next sample deadline.
+adapters_sample_step :: proc "contextless" (now: u64) -> u64 {
+	if next_traffic_sample_ms == 0 {
+		next_traffic_sample_ms = now + TRAFFIC_SAMPLE_INTERVAL_MS
+		return next_traffic_sample_ms
+	}
+	if now >= next_traffic_sample_ms {
+		network_mgmt.table_sample_tick(&adapter_table, now)
+		next_traffic_sample_ms = now + TRAFFIC_SAMPLE_INTERVAL_MS
+	}
+	return next_traffic_sample_ms
+}
+
+// eth0_active reports whether eth0 has both physical link and administrative enable.
+eth0_active :: proc "contextless" () -> bool {
+	return link_up && eth0_enabled
+}
+
+// Local row record shapes matching network_mgmt.Adapter_Snapshot and
+// Traffic_Sample byte-for-byte so modustool's module descriptor emits table
+// metadata for list_adapters and traffic_history.
+Adapter_Row :: struct {
+	id:              i64,
+	name:            [16]u8,
+	kind:            i64,
+	state:           i64,
+	enabled:         i64,
+	dhcp:            i64,
+	ipv4:            [4]u8,
+	prefix_len:      u8,
+	gateway:         [4]u8,
+	dns:             [4]u8,
+	mac:             [6]u8,
+	link_speed_mbps: i64,
+	signal_percent:  i64,
+	rx_bytes:        i64,
+	tx_bytes:        i64,
+	rx_packets:      i64,
+	tx_packets:      i64,
+	rx_errors:       i64,
+	tx_errors:       i64,
+	rx_bps:          i64,
+	tx_bps:          i64,
+}
+#assert(size_of(Adapter_Row) == size_of(network_mgmt.Adapter_Snapshot))
+
+Traffic_Row :: struct {
+	rx_bps: i64,
+	tx_bps: i64,
+}
+#assert(size_of(Traffic_Row) == size_of(network_mgmt.Traffic_Sample))
+
+// list_adapters returns one Adapter_Row per network adapter. The
+// return value is the total count of adapters.
+//
+// **Grant**: none.
+@(export, link_name = "list_adapters")
+list_adapters :: proc "c" (result: ^[]Adapter_Row, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	snaps: [network_mgmt.MAX_ADAPTERS]network_mgmt.Adapter_Snapshot
+	count := network_mgmt.table_snapshots(&adapter_table, snaps[:])
+	for i in 0 ..< count {
+		if i < len(result^) {
+			result[i] = transmute(Adapter_Row)snaps[i]
+		}
+	}
+	return .Succeeded, i64(count)
+}
+
+// traffic_history returns up to 60 rolling 1 Hz Traffic_Row rows (oldest
+// first) for adapter_id. The return value is the number of stored samples.
+//
+// **Grant**: none.
+@(export, link_name = "traffic_history")
+traffic_history :: proc "c" (adapter_id: i64, result: ^[]Traffic_Row, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	samples: [network_mgmt.TRAFFIC_HISTORY_LEN]network_mgmt.Traffic_Sample
+	count, ok := network_mgmt.table_traffic_history(&adapter_table, adapter_id, samples[:])
+	if !ok {
+		return mgmt_refused(error, .No_Such_Adapter, 1, adapter_id)
+	}
+	for i in 0 ..< count {
+		if i < len(result^) {
+			result[i] = transmute(Traffic_Row)samples[i]
+		}
+	}
+	return .Succeeded, i64(count)
+}
+
+// toggle_adapter enables (enabled != 0) or disables (enabled == 0) an adapter.
+//
+// **Grant**: the caller must **act for the principal**.
+@(export, link_name = "toggle_adapter")
+toggle_adapter :: proc "c" (adapter_id: i64, enabled: i64, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if !acts_for_principal() {
+		return no_grant(error)
+	}
+	refusal := network_mgmt.adapter_toggle(&adapter_table, adapter_id, enabled != 0)
+	if refusal != .None {
+		return mgmt_refused(error, refusal, 1, adapter_id)
+	}
+	if adapter_id == eth0_id {
+		eth0_enabled = enabled != 0
+	}
+	return .Succeeded, 1
+}
+
+// configure_adapter sets DHCP or static IPv4/prefix/gateway/DNS for an adapter.
+// IPv4 addresses are passed as packed host-order u32 words (a<<24 | b<<16 | c<<8 | d).
+//
+// **Grant**: the caller must **act for the principal**.
+@(export, link_name = "configure_adapter")
+configure_adapter :: proc "c" (adapter_id: i64, dhcp: i64, ipv4_word: i64, prefix_len: i64, gw_word: i64, dns_word: i64, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if !acts_for_principal() {
+		return no_grant(error)
+	}
+	if prefix_len < 0 || prefix_len > 32 {
+		return mgmt_refused(error, .Bad_Prefix, 4, prefix_len)
+	}
+	cfg := network_mgmt.Adapter_Config {
+		dhcp       = dhcp != 0,
+		ipv4       = network_mgmt.ipv4_from_word(u32(ipv4_word)),
+		prefix_len = u8(prefix_len),
+		gateway    = network_mgmt.ipv4_from_word(u32(gw_word)),
+		dns        = network_mgmt.ipv4_from_word(u32(dns_word)),
+	}
+	refusal := network_mgmt.adapter_configure(&adapter_table, adapter_id, cfg)
+	if refusal != .None {
+		return mgmt_refused(error, refusal, 1, adapter_id)
+	}
+	if adapter_id == eth0_id {
+		if dns_word != 0 {
+			dns_address = u32(dns_word)
+		}
+		if cfg.dhcp {
+			dhcp_restart(system.time())
+		} else {
+			dhcp_in_use = false
+			mask := network_mgmt.prefix_to_mask(cfg.prefix_len)
+			address_take(u32(ipv4_word), mask, cfg.prefix_len, u32(gw_word))
+		}
+	}
+	return .Succeeded, 1
+}

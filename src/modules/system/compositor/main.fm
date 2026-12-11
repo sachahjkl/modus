@@ -1060,9 +1060,6 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if wake := palette_wake(); wake != 0 {
 			deadline = min(deadline, wake) // A held arrow button of the scroll bar of the palette takes its next step.
 		}
-		if wake := window_zoom_wake(); wake != 0 {
-			deadline = min(deadline, wake) // Transient per-window zoom pill expiry.
-		}
 		deadline = window_close_wait(&wait, deadline) // The bound of the close of a window, and the room for its stop.
 		if display.settings_page != nil {
 			system.wait_word(&wait, &display.settings_page.change_count, settings_seen)
@@ -1078,7 +1075,6 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		gpu_scanout_poll(now)
 		display_choices_step()
 		desktop_features_tick(now) // desktop_features.odin
-		window_zoom_tick(now) // window_zoom.fm
 		quality_turn_start() // quality_measures.odin
 		if display.settings_page != nil {
 			// The root service changes the appearance in force alone, with
@@ -2054,7 +2050,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 	capture_popover_pointer_move(pointer_x, pointer_y)
 	tiling_bar_pointer_move(pointer_x, pointer_y) // tiling_shell.fm
 	desktop_notifications_pointer_move(pointer_x, pointer_y) // desktop_features.odin
-	tray_widgets_pointer_move(pointer_x, pointer_y) // tray_widgets.odin: the bar of an i3 session has the same tray.
+	tray_widgets_pointer_move(pointer_x, pointer_y, new_buttons & display.BUTTON_LEFT != 0) // tray_widgets.odin: the bar of an i3 session has the same tray.
 	live_focus_follow(buttons) // live_settings.fm
 	if !i3_session {
 		desktop_taskbar_pointer_move(pointer_x, pointer_y)
@@ -2085,7 +2081,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		if position >= 0 {
 			_, _, on_window_surface = surface_point(&clients[order[position]], pointer_x, pointer_y)
 		}
-		overlay_open := menu_open != .None || tray_state.open != .None || capture_viewer_popover.open
+		overlay_open := menu_open != .None || tray_state.open != .None || tray_popover_is_open() || capture_viewer_popover.open
 		in_bar := i3_session ? tiling_i3bar_contains(pointer_x, pointer_y) : bar.inside_bar(bar_layout, pointer_x, pointer_y)
 		switch bar.right_click_decide(false, overlay_open, in_bar, position, on_window_surface) {
 		case .Open_Desktop_Menu:
@@ -2418,6 +2414,14 @@ surface_point :: proc "contextless" (client: ^Client, x, y: int) -> (surface_x, 
 	hit_w := min(client.width, content_w)
 	hit_h := min(client.height, content_h)
 	on_surface = inside(local_x, local_y, 0, 0, hit_w, hit_h)
+	eff_eighths := window_effective_eighths(client)
+	if eff_eighths != u32(scale) && eff_eighths >= WINDOW_ZOOM_MIN_EIGHTHS {
+		dx_screen := screen_pixel_of(x) - screen_pixel_of(content_x)
+		dy_screen := screen_pixel_of(y) - screen_pixel_of(content_y)
+		surface_x = (dx_screen * int(scale_factor.EIGHTHS_OF_ONE)) / int(eff_eighths)
+		surface_y = (dy_screen * int(scale_factor.EIGHTHS_OF_ONE)) / int(eff_eighths)
+		return surface_x, surface_y, on_surface
+	}
 	if client.surface_scale != scale && client.surface_scale >= .Eight_Eighths {
 		dx_screen := screen_pixel_of(x) - screen_pixel_of(content_x)
 		dy_screen := screen_pixel_of(y) - screen_pixel_of(content_y)
@@ -2663,13 +2667,13 @@ frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Clie
 		// focused: #285577 fill / #4c7899 border / #ffffff text;
 		// focused-inactive: #5f676a fill / #333333 border / #ffffff text;
 		// unfocused: #222222 fill / #333333 border / #888888 text.
-		fill_col := focus ? I3_FOCUSED_BG : (focused_inactive ? I3_INACTIVE_BG : I3_UNFOCUSED_BG)
-		border_col := focus ? I3_FOCUSED_BORDER : (focused_inactive ? I3_INACTIVE_BORDER : I3_UNFOCUSED_BORDER)
+		theme := tiling_theme_colors()
+		fill_col := focus ? theme.focused_bg : (focused_inactive ? theme.inactive_bg : theme.unfocused_bg)
+		border_col := focus ? theme.focused_border : (focused_inactive ? theme.inactive_border : theme.unfocused_border)
 		if live_high_contrast {
-			// High contrast: a white border on the window in focus, a mid grey on the others.
-			border_col = focus ? graphics.COLOR_WHITE : graphics.Color(0x999999)
+			border_col = focus ? graphics.colors.text_strong : graphics.colors.dim
 		}
-		title_text_color = (focus || focused_inactive) ? I3_FOCUSED_TEXT : I3_UNFOCUSED_TEXT
+		title_text_color = focus ? theme.focused_text : (focused_inactive ? theme.inactive_text : theme.unfocused_text)
 		interface.draw_rectangle(table, title_part.left, title_part.top, title_part.right - title_part.left, title_part.bottom - title_part.top, fill_col)
 		interface.draw_rectangle(table, bottom_part.left, bottom_part.top, bottom_part.right - bottom_part.left, bottom_part.bottom - bottom_part.top, border_col)
 		interface.draw_rectangle(table, left_part.left, left_part.top, left_part.right - left_part.left, left_part.bottom - left_part.top, border_col)
@@ -2901,6 +2905,11 @@ Screen_Part :: struct {
 	// Picture record is the pixels of the surface at their place on the
 	// screen, copied as they are.
 	scaled:         bool,
+	// When scaled_blit is true, screen_draw blits scaled_src into scaled_dst
+	// clipped to each damage rectangle (for 50%..400% zoom and blink-free holds).
+	scaled_blit:    bool,
+	scaled_src:     graphics.Canvas,
+	scaled_dst:     Rectangle,
 }
 
 // The parts of the screen: up to three for each window (its frame, its
@@ -3025,6 +3034,12 @@ screen_draw :: proc "contextless" (areas: []Rectangle) {
 			count += 1
 		}
 		if count > 0 {
+			if part.scaled_blit {
+				for r in rectangles[:count] {
+					window_zoom_blit_scaled(frame, part.scaled_dst, part.scaled_src, {r.left, r.top, r.right, r.bottom})
+				}
+				continue
+			}
 			screen_table.scale = nil
 			if part.scaled {
 				screen_table.scale = scale
@@ -3104,29 +3119,73 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 			frame_records(table, client, win_x, win_y, content_w, content_h, title_h, focus, client == pointer_close, is_tiled, is_focused_inactive)
 		}
 		screen_part_end(first, nil, outer, true, true)
-		shows_surface := client.presents > 0 && client.surface.pixels != nil && !client_hides_stale_tiled_surface(client, is_tiled)
-		if !shows_surface {
+		eff_eighths := window_effective_eighths(client)
+		hold_canvas, has_hold := window_zoom_hold_canvas(win_idx)
+		has_live_surface := client.presents > 0 && client.surface.pixels != nil && !client_hides_stale_tiled_surface(client, is_tiled)
+		has_held_surface := !has_live_surface && client.released && has_hold && !client_hides_stale_tiled_surface(client, is_tiled)
+		if !has_live_surface && !has_held_surface {
 			continue
 		}
-		// Blit client.surface 1:1 (never stretched), strictly cropped to the
-		// assigned tile content box AND the screen work area.
-		surface_first := table.record_count
-		memory := client.surface.pixels[:client.surface.stride * client.surface.height]
-		origin_x, origin_y := screen_pixel_of(content_x), screen_pixel_of(content_y)
 		box := surface_screen_box(client)
 		blit_w := box.right - box.left
 		blit_h := box.bottom - box.top
-		src_x := max(0, box.left - origin_x)
-		src_y := max(0, box.top - origin_y)
-		if blit_w > 0 && blit_h > 0 && src_x < client.surface.width && src_y < client.surface.height {
-			blit_w = min(blit_w, client.surface.width - src_x)
-			blit_h = min(blit_h, client.surface.height - src_y)
-			if blit_w > 0 && blit_h > 0 {
-				view := client.surface
-				view.pixels = client.surface.pixels[src_y * client.surface.stride + src_x:]
-				view.width, view.height = blit_w, blit_h
-				screen_picture_append(box.left, box.top, view, memory, 0)
-				screen_part_end(surface_first, memory, {box.left, box.top, box.left + blit_w, box.top + blit_h}, true, false)
+		if has_held_surface {
+			if blit_w > 0 && blit_h > 0 && screen_part_count < len(screen_parts) {
+				dst_rect := Rectangle{box.left, box.top, box.right, box.bottom}
+				screen_parts[screen_part_count] = {
+					bounds      = dst_rect,
+					bounded     = true,
+					scaled_blit = true,
+					scaled_src  = hold_canvas,
+					scaled_dst  = dst_rect,
+				}
+				screen_part_count += 1
+			}
+		} else if eff_eighths != u32(client.surface_scale) && client.surface_scale > 0 {
+			// Scaled compositor presentation for 50%..88%, 213%..400%, or while
+			// waiting for a client to commit its rescaled frame (blink-free).
+			if blit_w > 0 && blit_h > 0 && screen_part_count < len(screen_parts) {
+				dst_rect := Rectangle{box.left, box.top, box.right, box.bottom}
+				src_view := client.surface
+				if eff_eighths > u32(client.surface_scale) {
+					// Zoomed in (>200%): crop source top-left so content magnifies cleanly inside the slot.
+					crop_w := max(1, (client.surface.width * int(client.surface_scale)) / int(eff_eighths))
+					crop_h := max(1, (client.surface.height * int(client.surface_scale)) / int(eff_eighths))
+					src_view.width = min(client.surface.width, crop_w)
+					src_view.height = min(client.surface.height, crop_h)
+				} else if eff_eighths < u32(client.surface_scale) {
+					// Zoomed out (<100%): shrink destination rect proportionally within the window slot.
+					scaled_w := max(1, min(blit_w, (client.surface.width * int(eff_eighths)) / int(client.surface_scale)))
+					scaled_h := max(1, min(blit_h, (client.surface.height * int(eff_eighths)) / int(client.surface_scale)))
+					dst_rect = {box.left, box.top, box.left + scaled_w, box.top + scaled_h}
+				}
+				screen_parts[screen_part_count] = {
+					bounds      = dst_rect,
+					bounded     = true,
+					scaled_blit = true,
+					scaled_src  = src_view,
+					scaled_dst  = dst_rect,
+				}
+				screen_part_count += 1
+			}
+		} else {
+			// Blit client.surface 1:1 (never stretched), strictly cropped to the
+			// assigned tile content box AND the screen work area.
+			surface_first := table.record_count
+			memory := client.surface.pixels[:client.surface.stride * client.surface.height]
+			origin_x, origin_y := screen_pixel_of(content_x), screen_pixel_of(content_y)
+			src_x := max(0, box.left - origin_x)
+			src_y := max(0, box.top - origin_y)
+			if blit_w > 0 && blit_h > 0 && src_x < client.surface.width && src_y < client.surface.height {
+				blit_w = min(blit_w, client.surface.width - src_x)
+				blit_h = min(blit_h, client.surface.height - src_y)
+				if blit_w > 0 && blit_h > 0 {
+					view := client.surface
+					view.pixels = client.surface.pixels[src_y * client.surface.stride + src_x:]
+					view.width, view.height = blit_w, blit_h
+					screen_picture_append(box.left, box.top, view, memory, 0)
+					screen_part_end(surface_first, memory, {box.left, box.top, box.left + blit_w, box.top + blit_h}, true, false)
+				}
 			}
 		}
 		if client.resizable && client.decoration != .Client && !is_tiled {
@@ -3168,10 +3227,6 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 	keyboard_first := table.record_count
 	if keyboard_box, keyboard_drawn := keyboard_window_records(table); keyboard_drawn { // keyboard_desktop.odin
 		screen_part_end(keyboard_first, nil, keyboard_box, true, true)
-	}
-	zoom_pill_first := table.record_count
-	if zoom_pill_box, zoom_pill_drawn := window_zoom_pill_records(table); zoom_pill_drawn { // window_zoom.fm
-		screen_part_end(zoom_pill_first, nil, zoom_pill_box, true, true)
 	}
 
 	// In i3 session mode, draw ONLY the authentic bottom 24 px #000000 i3bar

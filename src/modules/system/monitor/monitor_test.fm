@@ -280,6 +280,94 @@ process_header_column_at_hit_tests_each_column :: proc(t: ^testing.T) {
 	// Outside header band vertically -> no hit.
 	_, hit = process_header_column_at(&p, int(p.columns[.Name].x) + 4, p.table_header.y - 5)
 	testing.expect(t, !hit)
+
+	// PID header and search box hit-test cleanly.
+	col, hit = process_header_column_at(&p, int(p.columns[.Pid].x) + 4, mid_y)
+	testing.expect(t, hit && col == .Pid)
+	testing.expect(t, p.table_search.width > 0)
+	testing.expect(t, search_box_hit(&p, p.table_search.x + 4, p.table_search.y + 4))
+	testing.expect(t, !search_box_hit(&p, p.table_search.x - 4, p.table_search.y + 4))
+}
+
+// Layout stays zero-overflow and non-overlapping at 784x624 and 1920x1050.
+@(private = "file")
+monitor_layout_clean_at_784x624_and_1920x1050 :: proc(t: ^testing.T) {
+	tokens, _ := layout.tokens_for(.Dark, .Standard)
+	sizes := [?][2]int{{784, 624}, {1920, 1050}}
+	for sz in sizes {
+		result, ok := monitor_layout(sz[0], sz[1], tokens)
+		testing.expect(t, ok, "layout must succeed at target desktop sizes")
+		window := interface.Area{0, 0, sz[0], sz[1]}
+		cards: [len(Metric) + len(Graph) + 1]interface.Area
+		card_count := 0
+		for metric in Metric {
+			cards[card_count] = result.metric_cards[metric]
+			card_count += 1
+		}
+		for graph in Graph {
+			card := result.graph_cards[graph]
+			cards[card_count] = card
+			card_count += 1
+			box := result.graph_boxes[graph]
+			testing.expect(t, sample_history.box_valid(box))
+			testing.expect(t, area_inside({box.left, box.top, box.width, box.height}, card))
+			testing.expect(t, area_inside(result.graph_headers[graph], card))
+			testing.expect(t, area_inside(result.graph_subbars[graph], card))
+		}
+		cards[card_count] = result.table_card
+		card_count += 1
+		for i in 0 ..< card_count {
+			testing.expect(t, area_inside(cards[i], window), "card leaves window")
+			for j in i + 1 ..< card_count {
+				testing.expect(t, areas_apart(cards[i], cards[j]), "cards overlap")
+			}
+		}
+		testing.expect(t, area_inside(result.table_search, result.table_title))
+		testing.expect(t, int(result.columns[.Processor_Bar].width) >= BAR_LEAST + int(tokens.gap))
+	}
+}
+
+// Process table search filters case-insensitively and PID sort works in both directions.
+@(private = "file")
+process_table_search_and_pid_sort :: proc(t: ^testing.T) {
+	make_row :: proc(slot: u64, name: string) -> Process_Row {
+		row := Process_Row{slot = slot}
+		row.name_len = copy(row.name[:], name)
+		return row
+	}
+	tbl: Process_Table
+	process_table_add(&tbl, make_row(12, "compositor"))
+	process_table_add(&tbl, make_row(3, "network"))
+	process_table_add(&tbl, make_row(7, "Monitor"))
+
+	// Sort by PID ascending then descending.
+	process_table_toggle_sort(&tbl, .Pid)
+	testing.expect_value(t, tbl.sort_column, Process_Sort_Column.Pid)
+	testing.expect_value(t, tbl.sort_direction, Sort_Direction.Ascending)
+	process_table_sort(&tbl)
+	testing.expect_value(t, tbl.rows[0].slot, u64(3))
+	testing.expect_value(t, tbl.rows[1].slot, u64(7))
+	testing.expect_value(t, tbl.rows[2].slot, u64(12))
+
+	process_table_toggle_sort(&tbl, .Pid)
+	process_table_sort(&tbl)
+	testing.expect_value(t, tbl.rows[0].slot, u64(12))
+
+	// Search query filtering.
+	testing.expect_value(t, process_table_visible_count(&tbl), 3)
+	process_table_search_push_char(&tbl, 'n')
+	process_table_search_push_char(&tbl, 'e')
+	process_table_search_push_char(&tbl, 't')
+	testing.expect_value(t, process_table_visible_count(&tbl), 1)
+	process_table_search_clear(&tbl)
+	process_table_search_push_char(&tbl, 'm')
+	process_table_search_push_char(&tbl, 'o')
+	process_table_search_push_char(&tbl, 'n')
+	testing.expect_value(t, process_table_visible_count(&tbl), 1)
+	process_table_search_backspace(&tbl)
+	process_table_search_backspace(&tbl)
+	process_table_search_backspace(&tbl)
+	testing.expect_value(t, process_table_visible_count(&tbl), 3)
 }
 
 run_monitor_tests :: proc() -> int {
@@ -291,5 +379,7 @@ run_monitor_tests :: proc() -> int {
 	live_sample_from_kernel_computes_live_metrics(&t)
 	process_table_sorts_by_cpu_memory_and_name(&t)
 	process_header_column_at_hit_tests_each_column(&t)
+	monitor_layout_clean_at_784x624_and_1920x1050(&t)
+	process_table_search_and_pid_sort(&t)
 	return t.failed
 }

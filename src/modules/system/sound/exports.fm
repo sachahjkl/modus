@@ -51,6 +51,33 @@ no_grant :: proc "contextless" (error: ^errors.Error_Record) -> (call_outcome.Ca
 	return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
 }
 
+// Local row record shapes matching sound_graph.Node_Snapshot and Link_Snapshot
+// byte-for-byte so modustool's module descriptor emits table metadata for
+// list_nodes and list_links.
+Node_Row :: struct {
+	id:             i64,
+	media_class:    i64,
+	channels:       i64,
+	channel_map:    i64,
+	sample_rate:    i64,
+	volume_percent: i64,
+	balance:        i64,
+	muted:          i64,
+	state:          i64,
+	peak_l:         i64,
+	peak_r:         i64,
+	is_default:     i64,
+	name:           [32]u8,
+}
+#assert(size_of(Node_Row) == size_of(sound_graph.Node_Snapshot))
+
+Link_Row :: struct {
+	source:      i64,
+	destination: i64,
+	automatic:   i64,
+}
+#assert(size_of(Link_Row) == size_of(sound_graph.Link_Snapshot))
+
 // list_nodes gives one row for each node of the audio graph: the id, the media
 // class (1 sink, 2 source, 3 playback stream, 4 capture stream), the channels,
 // the sample rate, the volume in percent (0 to 150), the balance (-100 to 100),
@@ -65,12 +92,12 @@ no_grant :: proc "contextless" (error: ^errors.Error_Record) -> (call_outcome.Ca
 // sound.list_nodes()
 // ```
 @(export, link_name = "list_nodes")
-list_nodes :: proc "c" (result: ^[]sound_graph.Node_Snapshot, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+list_nodes :: proc "c" (result: ^[]Node_Row, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	snapshot: sound_graph.Graph_Snapshot
 	sound_graph.graph_snapshot(&audio_graph, &snapshot)
 	for row in 0 ..< int(snapshot.node_count) {
 		if row < len(result^) {
-			result[row] = snapshot.nodes[row]
+			result[row] = transmute(Node_Row)snapshot.nodes[row]
 		}
 	}
 	return .Succeeded, i64(snapshot.node_count)
@@ -87,12 +114,12 @@ list_nodes :: proc "c" (result: ^[]sound_graph.Node_Snapshot, error: ^errors.Err
 // sound.list_links()
 // ```
 @(export, link_name = "list_links")
-list_links :: proc "c" (result: ^[]sound_graph.Link_Snapshot, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+list_links :: proc "c" (result: ^[]Link_Row, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	snapshot: sound_graph.Graph_Snapshot
 	sound_graph.graph_snapshot(&audio_graph, &snapshot)
 	for row in 0 ..< int(snapshot.link_count) {
 		if row < len(result^) {
-			result[row] = snapshot.links[row]
+			result[row] = transmute(Link_Row)snapshot.links[row]
 		}
 	}
 	return .Succeeded, i64(snapshot.link_count)
@@ -185,9 +212,10 @@ unlink_nodes :: proc "c" (source: i64, destination: i64, error: ^errors.Error_Re
 	return refused(error, sound_graph.link_remove(&audio_graph, u32(source), u32(destination)), 1, source)
 }
 
-// play_test_tone plays a 440 Hz tone for 500 ms in a node of its own, through
-// the default sink, and gives 1. It gives the failure `State` while the
-// stream of a client is not started, or while a tone plays.
+// play_test_tone plays a 440 Hz stereo sine chime for 400 ms in a node of its
+// own, through the default sink, and gives 1. It starts the virtio-snd PCM
+// stream on demand if no timed_stream client is attached yet. It gives the
+// failure `State` while another tone plays or if the device refuses PCM_START.
 //
 // **Grant**: the caller must **act for the principal**.
 //
@@ -200,7 +228,12 @@ play_test_tone :: proc "c" (error: ^errors.Error_Record) -> (outcome: call_outco
 	if !acts_for_principal() {
 		return no_grant(error)
 	}
-	if !started || !sound_tone_start() {
+	if !sound_tone_start() {
+		return call_outcome.fail(error, .Wrong_State, .State, .None)
+	}
+	pcm_ok, _, _ := pcm_stream_ensure_started()
+	if !pcm_ok {
+		sound_tone_cancel()
 		return call_outcome.fail(error, .Wrong_State, .State, .None)
 	}
 	return .Succeeded, 1

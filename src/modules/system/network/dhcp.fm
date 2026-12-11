@@ -50,10 +50,17 @@ address_start :: proc "contextless" (ctx: ^system.Context, now: u64) {
 	dhcp_in_use = true
 }
 
-// address_take makes an address the address in force.
-@(private = "file")
+// address_take makes an address the address in force and mirrors it to eth0.
 address_take :: proc "contextless" (address, mask: u32, prefix: u8, gateway: u32) {
 	local_address, network_mask, address_prefix, gateway_address = address, mask, prefix, gateway
+	adapters_sync_eth0()
+}
+
+// dhcp_restart restarts the DHCP client on eth0 when switched back to DHCP.
+dhcp_restart :: proc "contextless" (now: u64) {
+	dhcp_client.client_start(&dhcp, hardware, now)
+	dhcp_in_use = true
+	adapters_sync_eth0()
 }
 
 // dhcp_step runs the client at the time now and gives the time of its

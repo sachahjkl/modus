@@ -9,6 +9,7 @@
 #import "modus:contract/bridge_requester"
 #import "modus:contract/entropy_service"
 #import "modus:contract/frame"
+#import "modus:contract/isolated"
 op :: #import "modus:contract/operation"
 #import "modus:contract/ring"
 rd :: #import "modus:contract/root_delegation"
@@ -73,6 +74,12 @@ gpu_device_started: ^Started
 usb_xhci_client_ring_memory: system.Handle
 usb_xhci_device_started: ^Started
 usb_hid_service_started: ^Started
+// The sound service receives its Serve ring in pci.GRANT_FIRMWARE (slot 13)
+// because pci.GRANT_BAR occupies slots 5..10 and collides with system.GRANT_SERVICE (5).
+SOUND_SERVICE_RING_SLOT :: pci.GRANT_FIRMWARE
+sound_client_ring_memory: system.Handle
+sound_device_started: ^Started
+sound_stream_client: ^Started
 #assert(timed_stream.GRANT_RING == system.GRANT_DEVICE_RING)
 #assert(usb.GRANT_RING == system.GRANT_DEVICE_RING)
 
@@ -103,9 +110,50 @@ network_device_place :: proc "contextless" () -> pci.Place {
 	return fixed
 }
 
+// sound_device_place gives the place of the classified sound device: its fixed
+// slot pci.SOUND_DEVICE on bus 0 when classified, or the first classified
+// Sound_Device on any PCI bus.
+sound_device_place :: proc "contextless" () -> (place: pci.Place, found: bool) {
+	fixed := pci.Place{device = pci.SOUND_DEVICE}
+	if _, ok := classified_identity_at(fixed, .Sound_Device); ok {
+		return fixed, true
+	}
+	for item in classified_devices[:classified_device_count] {
+		if item.role == .Sound_Device {
+			return item.place, true
+		}
+	}
+	return {}, false
+}
+
+// sound_driver_start starts the sound service persistently at boot when a
+// Sound_Device (virtio-sound-pci) is classified and the sound module is in the
+// boot image, so settings and compositor can connect to "sound" immediately.
+sound_driver_start :: proc "contextless" () -> bool {
+	if sound_device_started != nil && sound_device_started.process != 0 {
+		return true
+	}
+	if len(image_file_checked("sound")) == 0 {
+		return false
+	}
+	place, found := sound_device_place()
+	if !found {
+		return false
+	}
+	driver, ring_mem, status := driver_start(place, DRIVER_SOUND)
+	if status != .Succeeded {
+		return false
+	}
+	sound_device_started = driver
+	sound_client_ring_memory = ring_mem
+	sound_stream_client = nil
+	return true
+}
+
 // usb_xhci_driver_start starts usb_xhci automatically when an xHCI USB host
 // controller is present on the PCI bus and usb_xhci is in the boot image.
 usb_xhci_driver_start :: proc "contextless" () -> bool {
+	_ = sound_driver_start()
 	if usb_xhci_client_ring_memory != 0 {
 		return true
 	}
@@ -659,12 +707,34 @@ driver_start :: proc "contextless" (
 	ring_memory, status = system.memory_create(ring.pages(kind.ring_capacity))
 	if status == .Succeeded {
 		system.grant_put(&context_grants, kind.ring_role, {ring_memory, {.Read, .Write}})
-		driver_mappings: [2]system.Mapping
+		driver_mappings: [3]system.Mapping
 		driver_mapping_count := 0
 		fresh_bytes_page_give(driver, driver_mappings[:], &driver_mapping_count, &values)
-		// The sound service follows the master volume and mute of the machine settings, read-only.
+		// The sound service follows the master volume and mute of the machine settings, read-only,
+		// and serves its control exports (list_nodes, set_node_volume, set_node_mute, play_test_tone).
 		if kind.role == .Sound_Device {
 			text_settings_give(driver_mappings[:], &driver_mapping_count, &values, .Machine)
+			if firmware_memory == 0 && .Serve in start_grant_set.grants {
+				for &item in system.image_entries(image) {
+					if system.name_of(item.name[:]) == service_name && item.offset % system.PAGE_SIZE == 0 && item.offset <= u64(len(image)) && item.size <= u64(len(image)) - item.offset {
+						file_mapping, given := image_entry_mapping(&item, isolated.FILE_ADDRESS)
+						if given && driver_mapping_count < len(driver_mappings) {
+							svc_mem, svc_ring, svc_status := system.ring_create()
+							if svc_status == .Succeeded {
+								driver.service_memory = svc_mem
+								driver.service = svc_ring
+								driver.hash = item.hash
+								system.grant_put(&context_grants, SOUND_SERVICE_RING_SLOT, {svc_mem, {.Read, .Write}})
+								system.value_put(&values, system.GRANT_VALUE_FILE_ADDRESS, isolated.FILE_ADDRESS)
+								system.value_put(&values, system.GRANT_VALUE_FILE_SIZE, item.size)
+								driver_mappings[driver_mapping_count] = file_mapping
+								driver_mapping_count += 1
+							}
+						}
+						break
+					}
+				}
+			}
 		}
 		budget_ok: bool
 		if context_refused(service_name, &context_grants, &values) {
@@ -677,6 +747,12 @@ driver_start :: proc "contextless" (
 	}
 	if status != .Succeeded {
 		fresh_bytes_forget(driver)
+		if driver.service.head != nil {
+			system.ring_close(&driver.service)
+		}
+		if driver.service_memory != 0 {
+			system.close(driver.service_memory)
+		}
 		device_arm_undo(&armed)
 		if ring_memory != 0 {
 			system.close(ring_memory)
@@ -1103,6 +1179,14 @@ first_stop_ask_record :: proc "contextless" (item: ^Started) {
 // Process_Stop and kernel IOMMU teardown) when FLR-capable, then closes the
 // memory of its queues so it returns to the budget.
 driver_end :: proc "contextless" (driver: ^Started) {
+	if sound_device_started == driver {
+		sound_device_started = nil
+		if sound_client_ring_memory != 0 {
+			system.close(sound_client_ring_memory)
+			sound_client_ring_memory = 0
+		}
+		sound_stream_client = nil
+	}
 	devices_release_tell(driver)
 	actions := device_stop.reap_decide(driver.is_driver, &driver.bus_master_active, driver.flr_capable)
 	if actions.disable_bus_master {
