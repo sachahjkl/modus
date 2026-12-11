@@ -1,0 +1,483 @@
+#module toolbox
+
+// A program's build, test and check commands, from its Project and a Build_Options: the same steps in every program, on a
+// laptop and in the CI (src/md/infrastructure/build-commands.md). The program gives only its own part.
+
+#import "base:runtime"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+base :: #import "../base"
+cli :: #import "../cli"
+#import "std:collections"
+#import "std:memory"
+#import "base:target"
+
+// Where the tests' executables go, and the folder Formula is given for the program's.
+BUILD_DIR :: "build"
+
+// What a program's build, test and check are made of beyond its Project. Its slices and procedures must live as long as
+// the tool: package arrays (a slice literal in a procedure lives on its stack).
+Build_Options :: struct {
+	using project:     Project,
+	// the project's `changelog` command (changelog.command(project)): check runs its `check`, the fragments and the
+	// roadmap (trame:changelog imports this package, which cannot call it)
+	changelog_command: Command,
+	tests:             []Test_Package,              // the test packages (nil: the program's package alone)
+	tool:              string,                      // the tool's package ("": tools/<name>tool): checked, and tested when in tests
+	catalogues:        I18n_Catalogues,             // the texts' catalogues (folder "": none); each <folder>/<language>.txt checked
+	notices:           bool,                        // NOTICES_FILE checked up to date: a program that ships it
+	prepare:           proc(p: Project) -> bool,    // after build_native, before a Formula build or test: what the program builds itself
+	checks:            []Build_Check,               // the program's own checks
+	iterate:           Build_Mode,                  // the build with no word (.Debug; .Dev: -o:minimal)
+	// built into <dir>/<name>-new, then swapped in (swap_in): a running program's file is never written, which
+	// Windows refuses
+	fresh:             bool,
+	pinned_formula:    bool,                        // `formula version` must hold the text of FORMULA_PIN_FILE (formula_pin_says)
+}
+
+// How the program is compiled.
+Build_Mode :: enum u8 {
+	Debug,     // -debug -o:none: the fastest build, its debug information, a console on Windows
+	Dev,       // dev mode: keeps modules apart between builds; no console on Windows
+	Release,   // -o:speed: what ships, what alone is measured for speed
+}
+
+// Beside the program, its mode ("<program>.mode"): the binary says nothing about how it was built.
+MODE_SUFFIX :: ".mode"
+// The project's pinned Formula (Build_Options.pinned_formula), and the variable that builds with another one anyway.
+FORMULA_PIN_FILE :: "formula.version"
+ANY_FORMULA_ENV  :: "TRAME_ANY_FORMULA"
+
+// A program's own check: true when it holds; else it said why.
+Build_Check :: proc(p: Project) -> bool
+
+// A package with tests.
+Test_Package :: struct {
+	path:       string,   // "src/history"
+	// its tests one after the other, each said as it starts: those that take the toolkit's one test session (the CI's
+	// log names the test that hangs)
+	one_thread: bool,
+}
+
+// A step of a program's check, in the order check runs them (cheapest first).
+Check_Step :: enum u8 {
+	Changelog,       // the fragments and the roadmap (Build_Options.changelog_command)
+	Scopes,          // check_scopes of the program's package
+	Checks,          // the program's own (Build_Options.checks)
+	Catalogues,      // every catalogue of Build_Options.catalogues
+	Notices,         // NOTICES_FILE up to date
+	Flake_Toolkit,   // flake.lock's toolkit is the submodule's commit (nothing to check without one)
+	Formula_Check,   // formula check of the program for this system
+	Check_Windows,   // the same for Windows, from another system, when the program is built for it (Project.systems)
+	Check_Darwin,    // the same for macOS, from another system, when the program is built for it
+	Tool,            // formula check of the tool
+	Tests,           // program_test
+	Release_Build,   // program_build, release
+	Launcher,        // Windows: check_launcher of the release build
+}
+Check_Steps :: bit_set[Check_Step; u16]
+
+// The `build`, `test` and `check` commands of a program's tool, over `o` (copied).
+build_commands :: proc(o: Build_Options) -> [3]Command {
+	kept, _ := memory.new_clone(o, context.allocator)
+	return {
+		{name = "build", usage = fmt.to_string("[release|debug]: what the program needs built first, then {} (release: optimised, what ships; debug: its debug information)", o.program, allocator = context.allocator),
+			run_with = build_run, user = kept, checked = true, positionals = -1},
+		{name = "test", usage = "[names]: the tests of the program, its packages and its tool (names, pkg.test_a,pkg.test_b: those tests of the program alone, in that order)",
+			run_with = test_run, user = kept, checked = true, positionals = -1},
+		{name = "check", usage = ": the changelog and the roadmap, the scopes, the program's own checks, the catalogues, the notices, formula check for this system and the others and of this tool, the tests, a release build, on Windows its launcher",
+			run_with = check_run, user = kept, checked = true},
+	}
+}
+
+@(private = "file")
+build_run :: proc(args: []string, user: rawptr) -> cli.Exit {
+	word := len(args) > 0 ? args[0] : ""
+	if word != "" && word != "release" && word != "debug" { _ = os.write_standard_error(fmt.temp("build: {:q} is not release or debug\n", word)); return .Usage }
+	return ended(program_build((^Build_Options)(user)^, release = word == "release", debug = word == "debug"))
+}
+
+@(private = "file")
+test_run :: proc(args: []string, user: rawptr) -> cli.Exit {
+	return ended(program_test((^Build_Options)(user)^, len(args) > 0 ? args[0] : ""))
+}
+
+@(private = "file")
+check_run :: proc(args: []string, user: rawptr) -> cli.Exit { return ended(program_check((^Build_Options)(user)^)) }
+
+// The program built: a release, a debug build, else the mode of Build_Options.iterate; its mode written beside it
+// (build_mode_of). With Build_Options.fresh, built beside it, then swapped in. Each step says why it fails.
+program_build :: proc(o: Build_Options, release: bool = false, debug: bool = false) -> bool {
+	mode := release ? Build_Mode.Release : debug ? Build_Mode.Debug : o.iterate
+	// (the line after what program_prepare makes: the Lucide subset's define names a file that must be there, and a line
+	// made before it in a fresh tree, Nix's or the CI's, left it out: the whole font, 860 KB, went into the program)
+	if !program_prepare(o, mode == .Release) { return false }
+	line := build_line(o, mode)
+	if why := build_line_refused(o, line, mode); why != "" { _ = os.write_standard_error(fmt.temp("build: {}\n", why)); return false }
+	out := o.program
+	if o.fresh { out, _ = fresh_paths(o.project) }
+	extra_flags := collections.array_make(string, 2, context.temp_allocator)
+	win_id: Windows_Identity
+	#if target.OS == .Linux {
+		if mode == .Release && o.link.strip { collections.append(&extra_flags, "-s") }
+	} else #if target.OS == .Windows {
+		if o.link.static_vcruntime { collections.append(&extra_flags, WINDOWS_STATIC_VCRUNTIME) }
+		if o.link.force_multiple { collections.append(&extra_flags, WINDOWS_FORCE_MULTIPLE) }
+		id_why: string
+		win_id, id_why = windows_identity(o.project)
+		if id_why != "" {
+			_ = os.write_standard_error(fmt.temp("{}: {}\n", o.project.name, id_why))
+			return false
+		}
+	}
+	defs := collections.array_make(string, 12, context.temp_allocator)
+	collections.append_slice(&defs, project_defines(o.project, target.OS, linked = true, lucide = lucide_subset_path()))
+	if mode == .Debug {
+		collections.append(&defs, "DEBUG=true")
+	}
+	opts := Formula_Build_Options{
+		pkg              = project_src(o.project),
+		out              = out,
+		root             = toolkit_dir(o.project),
+		collections      = project_collections(o.project),
+		defines          = collections.to_slice(&defs),
+		release          = mode == .Release,
+		link_native      = true,
+		link_vt          = .Vt in o.features,
+		link_fontconfig  = target.OS == .Linux,
+		windows_gui      = mode != .Debug && target.OS == .Windows,
+		windows_system32 = target.OS == .Windows,
+		windows_identity = win_id,
+		extra_link_flags = collections.to_slice(&extra_flags),
+	}
+	if !formula_build_exe(opts, {echo = true}) { return false }
+	if o.fresh {
+		fresh, old := fresh_paths(o.project)
+		if !swap_in(fresh, o.program, old) { return false }
+	}
+	mode_file := fmt.temp("{}{}", o.program, MODE_SUFFIX)
+	if !write_if_changed(mode_file, build_mode_name(mode)) { _ = os.write_standard_error(fmt.temp("build: {} cannot be written\n", mode_file)); return false }
+	_ = os.write_standard_output(fmt.temp("built {}, {}\n", o.program, build_mode_name(mode)))
+	return true
+}
+
+// The mode the program at `program` was built in, as its build wrote it beside it; known = false: built otherwise.
+build_mode_of :: proc(program: string) -> (mode: Build_Mode, known: bool) {
+	data := os.read_entire_file(fmt.temp("{}{}", program, MODE_SUFFIX), context.temp_allocator) or { return }
+	text := strings.trim_space(string(data))
+	for m in Build_Mode {
+		if text == build_mode_name(m) { return m, true }
+	}
+	return
+}
+
+// The word of a mode: its mode file's text and the build's.
+build_mode_name :: proc(mode: Build_Mode) -> string {
+	switch mode {
+	case .Debug:   return "debug"
+	case .Dev:     return "dev"
+	case .Release: return "release"
+	}
+	return ""
+}
+
+// Where a fresh build goes and where the program it replaces waits: <dir>/<name>-new and <dir>/<name>-old, beside the
+// program, with its suffix.
+@(private)
+fresh_paths :: proc(p: Project) -> (fresh, old: string) {
+	dir := dir_of(p.program)
+	return fmt.temp("{}/{}-new{}", dir, p.name, EXE_SUFFIX), fmt.temp("{}/{}-old{}", dir, p.name, EXE_SUFFIX)
+}
+
+// The file at `fresh` in the place of `program`. Windows refuses to write a running executable but lets it be
+// renamed: the program goes to `old` first, removed when nothing runs it (else by the next build). The same renames on
+// every system: one path.
+@(private)
+swap_in :: proc(fresh, program, old: string) -> bool {
+	if !os.exists(fresh) { _ = os.write_standard_error(fmt.temp("build: no {}: the build wrote nothing\n", fresh)); return false }
+	_ = os.remove(old)
+	if os.exists(program) {
+		os.rename(program, old) or err {
+			_ = os.write_standard_error(fmt.temp("build: {} cannot make way for {} ({}): does {} still run?\n", program, fresh, int(err), old))
+			return false
+		}
+	}
+	os.rename(fresh, program) or err { _ = os.write_standard_error(fmt.temp("build: {} cannot become {} ({})\n", fresh, program, int(err))); return false }
+	// (a running program keeps its file on Windows: the next build removes it)
+	_ = os.remove(old)
+	return true
+}
+
+// "" when `found`, what `formula version` printed, holds the version `pinned` (the text of FORMULA_PIN_FILE), else why. A
+// pinned version that is the start of the found one holds (dev-2026-11 in dev-2026-11a): opencode native's tool did so.
+formula_pin_says :: proc(pinned, found: string) -> string {
+	want := strings.trim_space(pinned)
+	if want != "" && strings.contains(found, want) { return "" }
+	return fmt.temp("this project needs Formula {} ({}); found: {}. Install that release, or set {}=1 to build anyway.", want, FORMULA_PIN_FILE, strings.trim_space(found), ANY_FORMULA_ENV)
+}
+
+// The compiler on the path is the project's pinned one (Build_Options.pinned_formula), unless ANY_FORMULA_ENV is set.
+@(private = "file")
+formula_is_pinned :: proc() -> bool {
+	if os.get_env(ANY_FORMULA_ENV, context.temp_allocator) != "" { return true }
+	pinned := os.read_entire_file(FORMULA_PIN_FILE, context.temp_allocator) or { _ = os.write_standard_error(fmt.temp("build: no {}, the Formula version this project pins\n", FORMULA_PIN_FILE)); return false }
+	found, code := capture({formula_bin(), "version"})
+	if why := formula_pin_says(string(pinned), code == 0 ? found : ""); why != "" { _ = os.write_standard_error(fmt.temp("build: {}\n", why)); return false }
+	return true
+}
+
+// The tests of every test package; `names` given: runs the program's package tests.
+program_test :: proc(o: Build_Options, names: string = "") -> bool {
+	if !program_prepare(o) { return false }
+	env := test_env()
+	cols := project_collections(o.project)
+	gt := toolkit_dir(o.project)
+	if names != "" {
+		exe := fmt.temp("{}/test_some{}", BUILD_DIR, EXE_SUFFIX)
+		defs := collections.array_make(string, 8, context.temp_allocator)
+		collections.append_slice(&defs, project_defines(o.project, target.OS, linked = false, lucide = lucide_subset_path()))
+		collections.append(&defs, "TOOLKIT_BLOCKING_CHECK=true")
+		opts := Formula_Build_Options{
+			pkg             = project_src(o.project),
+			out             = exe,
+			root            = gt,
+			collections     = cols,
+			defines         = collections.to_slice(&defs),
+			test            = true,
+			link_native     = true,
+			link_vt         = .Vt in o.features,
+			link_fontconfig = target.OS == .Linux,
+		}
+		if !formula_build_exe(opts, {echo = true}) { return false }
+		return run({exe}, {echo = true, env = env})
+	}
+	packages := o.tests
+	if len(packages) == 0 { packages = []Test_Package{{path = project_src(o.project)}} }
+	for t in packages {
+		name, _ := strings.replace_all(t.path, "/", "_", context.temp_allocator)
+		exe := fmt.temp("{}/test_{}{}", BUILD_DIR, name, EXE_SUFFIX)
+		is_tool := t.path == tool_package(o)
+		defs := collections.array_make(string, 8, context.temp_allocator)
+		if !is_tool {
+			collections.append_slice(&defs, project_defines(o.project, target.OS, linked = false, lucide = lucide_subset_path()))
+			collections.append(&defs, "TOOLKIT_BLOCKING_CHECK=true")
+		}
+		opts := Formula_Build_Options{
+			pkg             = t.path,
+			out             = exe,
+			root            = gt,
+			collections     = cols,
+			defines         = collections.to_slice(&defs),
+			test            = true,
+			link_native     = !is_tool,
+			link_vt         = !is_tool && (.Vt in o.features),
+			link_fontconfig = !is_tool && target.OS == .Linux,
+		}
+		if !formula_build_exe(opts, {echo = true}) { return false }
+		if !run({exe}, {echo = true, env = env}) { return false }
+	}
+	return true
+}
+
+// The tests' environment: this process's, with Mesa's lavapipe as the Vulkan driver unless it is one already, as a
+// tool's program session has it (base.isolated_env). A machine with no graphics driver of its own (a server, a CI
+// runner) then draws the tests' windows, and a person's machine keeps its graphics card out of them. nil: as it is (no
+// lavapipe found, or another system).
+@(private)
+test_env :: proc() -> []string {
+	#if target.OS != .Linux { return nil }
+	given, _ := os.lookup_env("VK_DRIVER_FILES", context.temp_allocator)
+	if strings.contains(given, "lvp_icd") { return nil }   // (lavapipe's manifest already)
+	lvp := base.software_vulkan_driver() or { return nil }
+	return env_with({"VK_ICD_FILENAMES"}, (strings.concatenate([]string{"VK_DRIVER_FILES=", lvp}, context.temp_allocator) or_else ""))
+}
+
+// Every step of check_steps for this system, in order; the first that fails ends it.
+program_check :: proc(o: Build_Options) -> bool {
+	for step in check_steps(o, target.OS) {
+		if !check_step(o, step) { return false }
+	}
+	return true
+}
+
+// The steps of a program's check on `system`: another system's check only for a system the program is built for
+// (project_systems).
+check_steps :: proc(o: Build_Options, system: target.Os) -> Check_Steps {
+	steps := Check_Steps{.Changelog, .Scopes, .Flake_Toolkit, .Formula_Check, .Tool, .Tests, .Release_Build}
+	if len(o.checks) > 0 { steps += {.Checks} }
+	if o.catalogues.folder != "" { steps += {.Catalogues} }
+	if o.notices { steps += {.Notices} }
+	systems := project_systems(o.project)
+	if system != .Windows {
+		if .Windows in systems { steps += {.Check_Windows} }
+		if system != .Darwin && .Darwin in systems { steps += {.Check_Darwin} }
+	}
+	// (only a Windows build has a launcher and a resource to check)
+	if system == .Windows { steps += {.Launcher} }
+	return steps
+}
+
+@(private = "file")
+check_step :: proc(o: Build_Options, step: Check_Step) -> bool {
+	p := o.project
+	switch step {
+	case .Changelog:
+		c := o.changelog_command
+		if c.run_with != nil { return c.run_with({"check"}, c.user) == .Done }
+		if c.run != nil { return c.run({"check"}) == .Done }
+		_ = os.write_standard_error("check: no changelog command (Build_Options.changelog_command: changelog.command(project))\n")
+		return false
+	case .Scopes:
+		return check_scopes(project_src(p), fmt.temp("{}/src", toolkit_dir(p)))
+	case .Checks:
+		for c in o.checks {
+			if !c(p) { return false }
+		}
+		return true
+	case .Catalogues:
+		return catalogues_check(o.catalogues)
+	case .Notices:
+		if why := third_party_notices(p, NOTICES_FILE, check_only = true); why != "" { _ = os.write_standard_error(fmt.temp("check: {}\n", why)); return false }
+		return true
+	case .Flake_Toolkit:
+		return flake_toolkit_check(p)
+	case .Formula_Check:
+		return formula_check({pkg = project_src(p), collections = project_collections(p), defines = project_defines(p, target.OS)}, {echo = true})
+	case .Check_Windows:
+		return check_windows(p)
+	case .Check_Darwin:
+		return check_darwin(p)
+	case .Tool:
+		return formula_check({pkg = tool_package(o), collections = project_collections(p)}, {echo = true})
+	case .Tests:
+		return program_test(o)
+	case .Release_Build:
+		return program_build(o, release = true)
+	case .Launcher:
+		return check_launcher(p)
+	}
+	return false
+}
+
+// Every <folder>/<language>.txt checked against the code: a language added to the folder is checked from then on.
+@(private = "file")
+catalogues_check :: proc(c: I18n_Catalogues) -> bool {
+	entries := os.read_directory(c.folder, context.temp_allocator) or { _ = os.write_standard_error(fmt.temp("check: {} cannot be read\n", c.folder)); return false }
+	files := collections.array_make(string, 0, context.temp_allocator)
+	for e in entries {
+		if e.type != .Directory && strings.has_suffix(e.name, ".txt") { collections.append(&files, e.name) }
+	}
+	if files.count == 0 { _ = os.write_standard_error(fmt.temp("check: no catalogue in {}\n", c.folder)); return false }
+	// (in one order whatever the folder's: the same output on every system)
+	slice.sort(collections.to_slice(&files))
+	for name in collections.to_slice(&files) {
+		if why := i18n_catalogue(c.dirs, fmt.temp("{}/{}", c.folder, name), strings.trim_suffix(name, ".txt"), check = true); why != "" {
+			_ = os.write_standard_error(fmt.temp("{}\n", why))
+			return false
+		}
+	}
+	return true
+}
+
+// The pinned Formula version, build_native, the program's own part, the build folder: what a build or test of the
+// program needs first (`release`: what is built for it is optimised too, the thumbnail provider).
+@(private = "file")
+program_prepare :: proc(o: Build_Options, release: bool = false) -> bool {
+	// (first: a wrong compiler fails later in a way that does not name it)
+	if o.pinned_formula && !formula_is_pinned() { return false }
+	if !build_native(o.project, release) { return false }
+	if o.prepare != nil && !o.prepare(o.project) { return false }
+	// (after prepare: a carried Rust library is the program's, built there)
+	if !vt_dedup(o.project) { return false }
+	// (the compiler makes no folder for its output)
+	_ = os.make_directory_all(BUILD_DIR)
+	_ = os.make_directory_all(dir_of(o.program))
+	return true
+}
+
+// Why a release's build line is refused ("": it is not). A release never carries TRAME_ELEVATED_UNRESTRICTED: elevated,
+// the program would start, install and load what a user can change (src/md/features/elevated-process.md).
+@(private)
+// Why the line of a build of `o` in `mode` must not run (""): a release with the define that lifts an elevated program's
+// restriction, or a project with the Lucide subset whose line does not name it (its file not made).
+build_line_refused :: proc(o: Build_Options, line: []string, mode: Build_Mode) -> string {
+	if mode == .Release {
+		if why := release_line_refused(line); why != "" { return why }
+	}
+	if .Lucide_Subset in o.features {
+		named := false
+		for arg in line { if strings.has_prefix(arg, "-define:LUCIDE_SUBSET=") { named = true } }
+		if !named { return fmt.temp("the Lucide subset ({}) is not there: the whole font would be built in", LUCIDE_SUBSET_FILE) }
+	}
+	return ""
+}
+
+release_line_refused :: proc(line: []string) -> string {
+	for arg in line {
+		if strings.contains(arg, "TRAME_ELEVATED_UNRESTRICTED") { return "a release never carries TRAME_ELEVATED_UNRESTRICTED (an elevated program would run what a user can change)" }
+	}
+	return ""
+}
+
+// The compiler command of the program's build in `mode`: to the program's path, or to its fresh path (fresh_paths).
+@(private)
+build_line :: proc(o: Build_Options, mode: Build_Mode) -> []string {
+	out := o.program
+	if o.fresh { out, _ = fresh_paths(o.project) }
+	extra := collections.array_make(string, 0, context.temp_allocator)
+	collections.append(&extra, fmt.temp("-out:{}", out))
+	switch mode {
+	case .Debug:   collections.append_slice(&extra, []string{"-debug", "-o:none"})
+	case .Dev:     collections.append(&extra, "-o:minimal")
+	case .Release: collections.append(&extra, "-o:speed")
+	}
+	// (no console of its own: a command line's text goes through the console launcher, <name>.com; a debug build keeps
+	// its console for what the debugger and the program print)
+	if mode != .Debug && target.OS == .Windows { collections.append(&extra, "-subsystem:windows") }
+	return formula_command(o.project, "build", "", collections.to_slice(&extra), release = mode == .Release)
+}
+
+// The compiler commands of the tests, one per test package (names given: one, of the program's package).
+@(private)
+test_lines :: proc(o: Build_Options, names: string = "") -> [][]string {
+	lines := collections.array_make([]string, 0, context.temp_allocator)
+	if names != "" {
+		extra := collections.array_make(string, 0, context.temp_allocator)
+		collections.append_slice(&extra, []string{fmt.temp("-out:{}/test_some{}", BUILD_DIR, EXE_SUFFIX), fmt.temp("-define:TRAME_TEST_NAMES={}", names)})
+		one_thread_defines(&extra)
+		collections.append(&lines, formula_command(o.project, "test", "", collections.to_slice(&extra)))
+		return collections.to_slice(&lines)
+	}
+	packages := o.tests
+	if len(packages) == 0 { packages = []Test_Package{{path = project_src(o.project)}} }
+	for t in packages {
+		name, _ := strings.replace_all(t.path, "/", "_", context.temp_allocator)
+		extra := collections.array_make(string, 0, context.temp_allocator)
+		collections.append(&extra, fmt.temp("-out:{}/test_{}{}", BUILD_DIR, name, EXE_SUFFIX))
+		if t.one_thread { one_thread_defines(&extra) }
+		collections.append(&lines, t.path == tool_package(o) ? tool_command(o, "test", collections.to_slice(&extra)) : formula_command(o.project, "test", t.path, collections.to_slice(&extra)))
+	}
+	return collections.to_slice(&lines)
+}
+
+@(private = "file")
+one_thread_defines :: proc(extra: ^collections.Array(string)) {
+	collections.append_slice(extra, []string{"-define:TRAME_TEST_THREADS=1", "-define:TRAME_TEST_LOG_STATE_CHANGES=true"})
+}
+
+// The tool's package: Build_Options.tool, else tools/<name>tool.
+@(private)
+tool_package :: proc(o: Build_Options) -> string { return o.tool != "" ? o.tool : fmt.temp("tools/{}tool", o.name) }
+
+// A compiler command of the tool: the collections alone (it links no native library, takes no define of the
+// program's).
+@(private)
+tool_command :: proc(o: Build_Options, verb: string, extra: []string = nil) -> []string {
+	cmd := collections.array_make(string, 0, context.temp_allocator)
+	collections.append_slice(&cmd, []string{formula_bin(), verb, tool_package(o)})
+	collection_flags(o.project, &cmd)
+	collections.append_slice(&cmd, extra)
+	return collections.to_slice(&cmd)
+}

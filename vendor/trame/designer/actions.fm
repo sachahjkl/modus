@@ -1,0 +1,1278 @@
+// Node-based Actions workflow catalog, starter workflows, target resolution, and live execution engine for `trame:designer`.
+#module designer
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:memory"
+#import "std:text/strconv"
+#import "std:strings"
+ascii :: #import "std:text/ascii"
+flowgraph :: #import "../flowgraph"
+lucide :: #import "../lucide"
+#import "../ui"
+
+// Typed port kinds matching `ui.node_graph` color slots:
+// 0 = Yellow (Flow), 1 = Blue (Text), 2 = Green (Number), 3 = Purple (Bool).
+ACTION_PORT_FLOW   :: flowgraph.ACTION
+ACTION_PORT_TEXT   :: flowgraph.Port_Kind(1)
+ACTION_PORT_NUMBER :: flowgraph.Port_Kind(2)
+ACTION_PORT_BOOL   :: flowgraph.Port_Kind(3)
+
+ACTION_NODE_COUNT :: 19
+ACTION_MAX_STEPS  :: 64
+
+// Indices into `ACTION_CATALOG.nodes` (keep in exact catalog order).
+Action_Node_Kind :: enum int {
+	// Triggers
+	On_Click,
+	On_Toggle,
+	On_Change,
+	On_Select,
+	// State & UI
+	Set_Text,
+	Set_Value,
+	Toggle_Flag,
+	Set_Intent,
+	Set_Hue,
+	Reset_Form,
+	// Feedback
+	Show_Toast,
+	Copy_Clipboard,
+	Set_Theme,
+	Open_Url,
+	Log_Message,
+	// Logic
+	If_Condition,
+	Format_Text,
+	Call_Proc,
+	// Navigation (grouped under "State & UI" in the palette)
+	Navigate_Screen,
+}
+
+ACTION_CATALOG := flowgraph.Catalog{
+	kinds = {
+		{name = "flow"},
+		{name = "text"},
+		{name = "number"},
+		{name = "bool"},
+	},
+	nodes = {
+		// Triggers
+		{
+			name    = "on_click",
+			title   = "On Click",
+			group   = "Triggers",
+			icon    = lucide.MOUSE_POINTER_CLICK,
+			tags    = {"trigger", "button", "click", "press"},
+			outputs = {{name = "when", kind = ACTION_PORT_FLOW, on = .Done}},
+			params  = {
+				{name = "target", title = "Target", type = .List, placeholder = "Select button..."},
+			},
+		},
+		{
+			name    = "on_toggle",
+			title   = "On Toggle",
+			group   = "Triggers",
+			icon    = lucide.TOGGLE_RIGHT,
+			tags    = {"trigger", "switch", "checkbox", "bool"},
+			outputs = {
+				{name = "when", kind = ACTION_PORT_FLOW, on = .Done},
+				{name = "value", kind = ACTION_PORT_BOOL},
+			},
+			params = {
+				{name = "target", title = "Target", type = .List, placeholder = "Select toggle..."},
+			},
+		},
+		{
+			name    = "on_change",
+			title   = "On Change",
+			group   = "Triggers",
+			icon    = lucide.SLIDERS_HORIZONTAL,
+			tags    = {"trigger", "slider", "number", "input", "change"},
+			outputs = {
+				{name = "when", kind = ACTION_PORT_FLOW, on = .Done},
+				{name = "number", kind = ACTION_PORT_NUMBER},
+				{name = "text", kind = ACTION_PORT_TEXT},
+			},
+			params = {
+				{name = "target", title = "Target", type = .List, placeholder = "Select control..."},
+			},
+		},
+		{
+			name    = "on_select",
+			title   = "On Select",
+			group   = "Triggers",
+			icon    = lucide.LIST_CHECKS,
+			tags    = {"trigger", "dropdown", "segmented", "tabs", "radio"},
+			outputs = {
+				{name = "when", kind = ACTION_PORT_FLOW, on = .Done},
+				{name = "index", kind = ACTION_PORT_NUMBER},
+				{name = "choice", kind = ACTION_PORT_TEXT},
+			},
+			params = {
+				{name = "target", title = "Target", type = .List, placeholder = "Select control..."},
+			},
+		},
+		// State & UI
+		{
+			name    = "set_text",
+			title   = "Set Text",
+			group   = "State & UI",
+			icon    = lucide.TYPE,
+			tags    = {"label", "text", "badge", "heading"},
+			effect  = true,
+			inputs  = {
+				{name = "when", kind = ACTION_PORT_FLOW, multiple = true},
+				{name = "text", kind = ACTION_PORT_TEXT},
+			},
+			outputs = {{name = "done", kind = ACTION_PORT_FLOW, on = .Done}},
+			params  = {
+				{name = "target", title = "Target", type = .List, placeholder = "Select widget..."},
+				{name = "text", title = "Text", type = .Text, placeholder = "New text..."},
+			},
+		},
+		{
+			name    = "set_value",
+			title   = "Set Value",
+			group   = "State & UI",
+			icon    = lucide.HASH,
+			tags    = {"number", "slider", "progress", "value"},
+			effect  = true,
+			inputs  = {
+				{name = "when", kind = ACTION_PORT_FLOW, multiple = true},
+				{name = "value", kind = ACTION_PORT_NUMBER},
+			},
+			outputs = {{name = "done", kind = ACTION_PORT_FLOW, on = .Done}},
+			params  = {
+				{name = "target", title = "Target", type = .List, placeholder = "Select widget..."},
+				{name = "value", title = "Value", type = .Float, lo = 0, hi = 100, step = 1, default_number = 50},
+			},
+		},
+		{
+			name    = "toggle_flag",
+			title   = "Toggle Flag",
+			group   = "State & UI",
+			icon    = lucide.CHECK_SQUARE,
+			tags    = {"checkbox", "switch", "bool", "toggle"},
+			effect  = true,
+			inputs  = {
+				{name = "when", kind = ACTION_PORT_FLOW, multiple = true},
+				{name = "flag", kind = ACTION_PORT_BOOL},
+			},
+			outputs = {{name = "done", kind = ACTION_PORT_FLOW, on = .Done}},
+			params  = {
+				{name = "target", title = "Target", type = .List, placeholder = "Select toggle..."},
+				{name = "mode", title = "Mode", type = .Choice, choices = {"Toggle", "Enable", "Disable"}},
+			},
+		},
+		{
+			name    = "set_intent",
+			title   = "Set Intent",
+			group   = "State & UI",
+			icon    = lucide.PALETTE,
+			tags    = {"intent", "button", "style", "color"},
+			effect  = true,
+			inputs  = {{name = "when", kind = ACTION_PORT_FLOW, multiple = true}},
+			outputs = {{name = "done", kind = ACTION_PORT_FLOW, on = .Done}},
+			params  = {
+				{name = "target", title = "Target", type = .List, placeholder = "Select widget..."},
+				{name = "intent", title = "Intent", type = .Choice, choices = {"Neutral", "Primary", "Info", "Success", "Warning", "Danger"}, default_number = 3},
+			},
+		},
+		{
+			name    = "set_hue",
+			title   = "Set Hue",
+			group   = "State & UI",
+			icon    = lucide.SPARKLES,
+			tags    = {"hue", "badge", "stat", "alert", "color"},
+			effect  = true,
+			inputs  = {{name = "when", kind = ACTION_PORT_FLOW, multiple = true}},
+			outputs = {{name = "done", kind = ACTION_PORT_FLOW, on = .Done}},
+			params  = {
+				{name = "target", title = "Target", type = .List, placeholder = "Select widget..."},
+				{name = "hue", title = "Hue", type = .Choice, choices = {"Accent", "Blue", "Purple", "Green", "Yellow", "Red", "Cyan", "Rose"}, default_number = 3},
+			},
+		},
+		{
+			name    = "reset_form",
+			title   = "Reset Form",
+			group   = "State & UI",
+			icon    = lucide.ROTATE_CCW,
+			tags    = {"reset", "clear", "defaults"},
+			effect  = true,
+			inputs  = {{name = "when", kind = ACTION_PORT_FLOW, multiple = true}},
+			outputs = {{name = "done", kind = ACTION_PORT_FLOW, on = .Done}},
+		},
+		// Feedback
+		{
+			name    = "show_toast",
+			title   = "Show Toast",
+			group   = "Feedback",
+			icon    = lucide.BELL,
+			tags    = {"toast", "notify", "announce", "alert"},
+			effect  = true,
+			inputs  = {
+				{name = "when", kind = ACTION_PORT_FLOW, multiple = true},
+				{name = "text", kind = ACTION_PORT_TEXT},
+			},
+			outputs = {{name = "done", kind = ACTION_PORT_FLOW, on = .Done}},
+			params  = {
+				{name = "intent", title = "Intent", type = .Choice, choices = {"Info", "Success", "Warning", "Danger"}, default_number = 1},
+				{name = "message", title = "Message", type = .Text, placeholder = "Toast message...", default_text = "Action complete"},
+			},
+		},
+		{
+			name    = "copy_clipboard",
+			title   = "Copy Clipboard",
+			group   = "Feedback",
+			icon    = lucide.CLIPBOARD,
+			tags    = {"clipboard", "copy"},
+			effect  = true,
+			inputs  = {
+				{name = "when", kind = ACTION_PORT_FLOW, multiple = true},
+				{name = "text", kind = ACTION_PORT_TEXT},
+			},
+			outputs = {{name = "done", kind = ACTION_PORT_FLOW, on = .Done}},
+			params  = {
+				{name = "text", title = "Text", type = .Text, placeholder = "Text to copy..."},
+			},
+		},
+		{
+			name    = "set_theme",
+			title   = "Switch Theme",
+			group   = "Feedback",
+			icon    = lucide.SUN,
+			tags    = {"theme", "finish", "dark", "light"},
+			effect  = true,
+			inputs  = {{name = "when", kind = ACTION_PORT_FLOW, multiple = true}},
+			outputs = {{name = "done", kind = ACTION_PORT_FLOW, on = .Done}},
+			params  = {
+				{name = "theme", title = "Theme", type = .List, placeholder = "Keep current"},
+				{name = "finish", title = "Finish", type = .Choice, choices = {"Keep", "Flat", "Gradient", "Machined", "Edged"}},
+				{name = "mode", title = "Mode", type = .Choice, choices = {"Keep", "Dark", "Light", "Toggle"}},
+			},
+		},
+		{
+			name    = "open_url",
+			title   = "Open URL",
+			group   = "Feedback",
+			icon    = lucide.EXTERNAL_LINK,
+			tags    = {"url", "link", "browser", "open"},
+			effect  = true,
+			inputs  = {{name = "when", kind = ACTION_PORT_FLOW, multiple = true}},
+			outputs = {{name = "done", kind = ACTION_PORT_FLOW, on = .Done}},
+			params  = {
+				{name = "url", title = "URL", type = .Text, placeholder = "https://...", default_text = "https://trame.dev"},
+			},
+		},
+		{
+			name    = "log_message",
+			title   = "Log Event",
+			group   = "Feedback",
+			icon    = lucide.TERMINAL,
+			tags    = {"log", "trace", "console"},
+			effect  = true,
+			inputs  = {
+				{name = "when", kind = ACTION_PORT_FLOW, multiple = true},
+				{name = "text", kind = ACTION_PORT_TEXT},
+			},
+			outputs = {{name = "done", kind = ACTION_PORT_FLOW, on = .Done}},
+			params  = {
+				{name = "message", title = "Message", type = .Text, placeholder = "Log message...", default_text = "Event logged"},
+			},
+		},
+		// Logic
+		{
+			name    = "if_condition",
+			title   = "If Condition",
+			group   = "Logic",
+			icon    = lucide.GIT_BRANCH,
+			tags    = {"if", "branch", "condition", "compare"},
+			inputs  = {
+				{name = "when", kind = ACTION_PORT_FLOW, multiple = true},
+				{name = "value", kind = ACTION_PORT_NUMBER},
+				{name = "flag", kind = ACTION_PORT_BOOL},
+			},
+			outputs = {
+				{name = "then", kind = ACTION_PORT_FLOW, on = .Done},
+				{name = "else", kind = ACTION_PORT_FLOW, on = .Done},
+			},
+			params = {
+				{name = "op", title = "Operator", type = .Choice, choices = {"Is True", "Is False", ">=", "<=", "==", "!="}},
+				{name = "compare", title = "Compare", type = .Float, lo = -1000, hi = 1000, step = 1, default_number = 50},
+			},
+		},
+		{
+			name    = "format_text",
+			title   = "Format Text",
+			group   = "Logic",
+			icon    = lucide.FILE_TEXT,
+			tags    = {"format", "template", "string", "text"},
+			inputs  = {
+				{name = "text", kind = ACTION_PORT_TEXT},
+				{name = "number", kind = ACTION_PORT_NUMBER},
+			},
+			outputs = {{name = "text", kind = ACTION_PORT_TEXT}},
+			params  = {
+				{name = "template", title = "Template", type = .Text, placeholder = "Value: {value}", default_text = "Value: {value}"},
+			},
+		},
+		{
+			name    = "call_proc",
+			title   = "Call Proc",
+			group   = "Logic",
+			icon    = lucide.CODE,
+			tags    = {"proc", "code", "handler", "formula"},
+			effect  = true,
+			inputs  = {{name = "when", kind = ACTION_PORT_FLOW, multiple = true}},
+			outputs = {{name = "done", kind = ACTION_PORT_FLOW, on = .Done}},
+			params  = {
+				{name = "proc_name", title = "Procedure", type = .Text, placeholder = "handle_action", default_text = "handle_action"},
+				{name = "args", title = "Arguments", type = .Text, placeholder = "s", default_text = "s"},
+			},
+		},
+		{
+			name    = "navigate_screen",
+			title   = "Navigate Screen",
+			group   = "State & UI",
+			icon    = lucide.ARROW_RIGHT_CIRCLE,
+			tags    = {"screen", "navigate", "route", "page", "switch"},
+			effect  = true,
+			inputs  = {{name = "when", kind = ACTION_PORT_FLOW, multiple = true}},
+			outputs = {{name = "done", kind = ACTION_PORT_FLOW, on = .Done}},
+			params  = {
+				{name = "screen", title = "Screen", type = .List, placeholder = "Select screen..."},
+			},
+		},
+	},
+}
+
+Action_Trigger_Payload :: struct {
+	number: f64,
+	flag:   bool,
+	text:   string,
+}
+
+Action_Effect_Kind :: enum u8 {
+	Toast,
+	Clipboard,
+	Open_Url,
+	Set_Theme,
+	Log,
+	Call_Proc,
+	Navigate_Screen,
+}
+
+Action_Effect :: struct {
+	kind:       Action_Effect_Kind,
+	toast_kind: ui.Toast_Kind,
+	title:      string,
+	text:       string,
+	theme_name: string,
+	finish:     int, // 0=Keep, 1=Flat, 2=Gradient, 3=Machined, 4=Edged
+	mode:       int, // 0=Keep, 1=Dark, 2=Light, 3=Toggle
+}
+
+Action_Node_Trace :: struct {
+	node_id: u64,
+	kind:    Action_Node_Kind,
+	state:   ui.Graph_Node_State,
+	message: string,
+}
+
+Action_Run_Result :: struct {
+	fired:     bool,
+	mutated:   bool,
+	effects:   collections.Array(Action_Effect),
+	traces:    collections.Array(Action_Node_Trace),
+	allocator: Allocator,
+}
+
+// Releases all strings and arrays owned by `res`.
+action_run_result_destroy :: proc(res: ^Action_Run_Result) {
+	if res == nil do return
+	a := res.allocator
+	for ef in collections.to_slice(&res.effects) {
+		if len(ef.title) > 0 do memory.free(ef.title, a)
+		if len(ef.text) > 0 do memory.free(ef.text, a)
+		if len(ef.theme_name) > 0 do memory.free(ef.theme_name, a)
+	}
+	collections.destroy(&res.effects)
+	for tr in collections.to_slice(&res.traces) {
+		if len(tr.message) > 0 do memory.free(tr.message, a)
+	}
+	collections.destroy(&res.traces)
+	res^ = {}
+}
+
+// Finds the last-run state and message for `node_id` in `res`.
+action_run_trace_for :: proc(res: ^Action_Run_Result, node_id: u64) -> (state: ui.Graph_Node_State, msg: string, found: bool) {
+	if res == nil do return .Idle, "", false
+	for tr in collections.to_slice(&res.traces) {
+		if tr.node_id == node_id {
+			return tr.state, tr.message, true
+		}
+	}
+	return .Idle, "", false
+}
+
+// Returns true when `kind` is one of the 4 trigger node kinds.
+action_is_trigger :: proc(kind: Action_Node_Kind) -> bool {
+	#partial switch kind {
+	case .On_Click, .On_Toggle, .On_Change, .On_Select:
+		return true
+	}
+	return false
+}
+
+// Returns true when blueprint node `n` can be targeted by action node `ak`.
+action_widget_matches_kind :: proc(ak: Action_Node_Kind, nk: Node_Kind) -> bool {
+	#partial switch ak {
+	case .On_Click:
+		return nk == .Button || nk == .Primary_Button
+	case .On_Toggle:
+		return nk == .Checkbox || nk == .Switch
+	case .On_Change:
+		return nk == .Slider || nk == .Range || nk == .Stepper || nk == .Input || nk == .Text_Area
+	case .On_Select:
+		return nk == .Dropdown || nk == .Segmented || nk == .Tabs || nk == .Radio
+	case .Set_Text:
+		return nk == .Badge || nk == .Heading || nk == .Text || nk == .Button || nk == .Primary_Button || nk == .Stat || nk == .Alert || nk == .Input || nk == .Text_Area || nk == .Progress || nk == .Spinner || nk == .Card
+	case .Set_Value:
+		return nk == .Slider || nk == .Range || nk == .Stepper || nk == .Progress
+	case .Toggle_Flag:
+		return nk == .Checkbox || nk == .Switch
+	case .Set_Intent:
+		return nk == .Button || nk == .Primary_Button || nk == .Progress
+	case .Set_Hue:
+		return nk == .Badge || nk == .Stat || nk == .Alert
+	}
+	return nk != .Root
+}
+
+// Builds the live dropdown list of target widget names in `doc` for action node kind `ak`.
+// Duplicate widget labels receive a ` (#id)` suffix so every widget remains uniquely selectable.
+action_target_options :: proc(doc: ^Blueprint, ak: Action_Node_Kind, allocator: Allocator = context.temp_allocator) -> []string {
+	if doc == nil do return nil
+	out := collections.array_make(string, 8, allocator)
+	seen := collections.map_make(string, int, 16, context.temp_allocator)
+	for n in collections.to_slice(&doc.nodes) {
+		if n.kind == .Root || !action_widget_matches_kind(ak, n.kind) do continue
+		base := n.label != "" ? n.label : blueprint_kind_label(n.kind)
+		cnt := (collections.get(&seen, base) or_else {})
+		collections.set(&seen, base, cnt + 1)
+		name := cnt == 0 ? base : fmt.to_string("{} (#{})", base, n.id, allocator = allocator)
+		collections.append(&out, name)
+	}
+	return collections.to_slice(&out)
+}
+
+// Resolves a target selector string (`"Ship v1.0"` or `"green (#16)"`) to a widget `Blueprint_Node.id` (0 if none).
+action_resolve_target :: proc(doc: ^Blueprint, target: string, ak: Action_Node_Kind) -> i32 {
+	if doc == nil || target == "" do return 0
+
+	// Check explicit ` (#id)` suffix first.
+	if strings.has_suffix(target, ")") && len(target) >= 5 {
+		pos := -1
+		for i := len(target) - 4; i >= 0; i -= 1 {
+			if target[i] == ' ' && target[i + 1] == '(' && target[i + 2] == '#' {
+				pos = i
+				break
+			}
+		}
+		if pos >= 0 {
+			num_str := target[pos + 3 : len(target) - 1]
+			if parsed, ok := strconv.parse_int(num_str); ok {
+				if n := blueprint_find(doc, i32(parsed)); n != nil {
+					return n.id
+				}
+			}
+		}
+	}
+
+	// Exact label match among widgets matching `ak`.
+	for n in collections.to_slice(&doc.nodes) {
+		if n.kind == .Root || !action_widget_matches_kind(ak, n.kind) do continue
+		lbl := n.label != "" ? n.label : blueprint_kind_label(n.kind)
+		if lbl == target do return n.id
+	}
+	// Case-insensitive ASCII fallback among matching widgets.
+	for n in collections.to_slice(&doc.nodes) {
+		if n.kind == .Root || !action_widget_matches_kind(ak, n.kind) do continue
+		lbl := n.label != "" ? n.label : blueprint_kind_label(n.kind)
+		if ascii.equal_fold(lbl, target) do return n.id
+	}
+	// Any non-root widget with exact label match.
+	for n in collections.to_slice(&doc.nodes) {
+		if n.kind == .Root do continue
+		if n.label == target do return n.id
+	}
+	return 0
+}
+
+// Resolves a node's `"target"` parameter to a widget `Blueprint_Node.id`, using `param.text` first
+// and falling back to the cached widget ID in `param.number` when runtime `Set_Text` has changed the widget's live label.
+action_resolve_node_target :: proc(doc: ^Blueprint, n: ^flowgraph.Node, ak: Action_Node_Kind) -> i32 {
+	if doc == nil || n == nil do return 0
+	p := flowgraph.param(&ACTION_CATALOG, n, "target")
+	if p == nil do return 0
+	if tid := action_resolve_target(doc, p.text, ak); tid > 0 {
+		p.number = f64(tid)
+		return tid
+	}
+	if p.number > 0 {
+		if bn := blueprint_find(doc, i32(p.number)); bn != nil {
+			return bn.id
+		}
+	}
+	return 0
+}
+
+// Updates target parameters in `doc.actions` when a widget's label is renamed so existing wires keep working.
+action_graph_rename_target :: proc(doc: ^Blueprint, node_id: i32, old_label, new_label: string, allocator: Allocator) {
+	if doc == nil || old_label == "" || new_label == "" || old_label == new_label do return
+	ctx := context
+	ctx.allocator = allocator
+	push_context ctx {
+		old_suffixed := fmt.temp("{} (#{})", old_label, node_id)
+		new_suffixed := fmt.temp("{} (#{})", new_label, node_id)
+		for &n in collections.to_slice(&doc.actions.nodes) {
+			_, idx := flowgraph.param_def(&ACTION_CATALOG, &n, "target")
+			if idx < 0 do continue
+			p := n.params[idx]
+			if p.number > 0 && i32(p.number) != node_id do continue
+			if p.text == old_label {
+				p.text = new_label
+				p.number = f64(node_id)
+				flowgraph.param_set(&n, idx, p)
+			} else if p.text == old_suffixed {
+				p.text = new_suffixed
+				p.number = f64(node_id)
+				flowgraph.param_set(&n, idx, p)
+			}
+		}
+	}
+}
+
+// Updates screen parameters in `doc.actions` when a project screen is renamed.
+action_graph_rename_screen :: proc(doc: ^Blueprint, old_name, new_name: string, allocator: Allocator) {
+	if doc == nil || old_name == "" || new_name == "" || old_name == new_name do return
+	ctx := context
+	ctx.allocator = allocator
+	push_context ctx {
+		for &n in collections.to_slice(&doc.actions.nodes) {
+			if Action_Node_Kind(n.kind) != .Navigate_Screen do continue
+			_, idx := flowgraph.param_def(&ACTION_CATALOG, &n, "screen")
+			if idx < 0 do continue
+			p := n.params[idx]
+			if p.text == old_name {
+				p.text = new_name
+				flowgraph.param_set(&n, idx, p)
+			}
+		}
+	}
+}
+
+// Concise subtitle summary rendered under a node's title in `ui.node_graph`.
+action_node_subtitle :: proc(n: ^flowgraph.Node, allocator: Allocator = context.temp_allocator) -> string {
+	if n == nil || n.kind < 0 || n.kind >= ACTION_NODE_COUNT do return ""
+	switch Action_Node_Kind(n.kind) {
+	case .On_Click, .On_Toggle, .On_Change, .On_Select:
+		t := flowgraph.param_text(&ACTION_CATALOG, n, "target")
+		return t != "" ? t : "no target"
+	case .Set_Text:
+		t := flowgraph.param_text(&ACTION_CATALOG, n, "target")
+		v := flowgraph.param_text(&ACTION_CATALOG, n, "text")
+		if t != "" && v != "" do return fmt.to_string("{} -> {}", t, v, allocator = allocator)
+		if t != "" do return t
+		return v != "" ? v : "no target"
+	case .Set_Value:
+		t := flowgraph.param_text(&ACTION_CATALOG, n, "target")
+		v := flowgraph.param_float(&ACTION_CATALOG, n, "value")
+		if t != "" do return fmt.to_string("{} = {:.0f}", t, v, allocator = allocator)
+		return fmt.to_string("{:.0f}", v, allocator = allocator)
+	case .Toggle_Flag:
+		t := flowgraph.param_text(&ACTION_CATALOG, n, "target")
+		m := flowgraph.param_choice_text(&ACTION_CATALOG, n, "mode")
+		return t != "" ? fmt.to_string("{}: {}", m, t, allocator = allocator) : m
+	case .Set_Intent:
+		t := flowgraph.param_text(&ACTION_CATALOG, n, "target")
+		it := flowgraph.param_choice_text(&ACTION_CATALOG, n, "intent")
+		return t != "" ? fmt.to_string("{} -> {}", t, it, allocator = allocator) : it
+	case .Set_Hue:
+		t := flowgraph.param_text(&ACTION_CATALOG, n, "target")
+		hu := flowgraph.param_choice_text(&ACTION_CATALOG, n, "hue")
+		return t != "" ? fmt.to_string("{} -> {}", t, hu, allocator = allocator) : hu
+	case .Reset_Form:
+		return "reset controls"
+	case .Show_Toast:
+		msg := flowgraph.param_text(&ACTION_CATALOG, n, "message")
+		return msg != "" ? msg : flowgraph.param_choice_text(&ACTION_CATALOG, n, "intent")
+	case .Copy_Clipboard:
+		txt := flowgraph.param_text(&ACTION_CATALOG, n, "text")
+		return txt != "" ? txt : "from input"
+	case .Set_Theme:
+		th := flowgraph.param_text(&ACTION_CATALOG, n, "theme")
+		md := flowgraph.param_choice_text(&ACTION_CATALOG, n, "mode")
+		if th != "" && md != "Keep" do return fmt.to_string("{} ({})", th, md, allocator = allocator)
+		if th != "" do return th
+		return md != "Keep" ? md : "keep current"
+	case .Open_Url:
+		return flowgraph.param_text(&ACTION_CATALOG, n, "url")
+	case .Log_Message:
+		msg := flowgraph.param_text(&ACTION_CATALOG, n, "message")
+		return msg != "" ? msg : "from input"
+	case .If_Condition:
+		op := flowgraph.param_choice_text(&ACTION_CATALOG, n, "op")
+		if flowgraph.param_int(&ACTION_CATALOG, n, "op") >= 2 {
+			cmp := flowgraph.param_float(&ACTION_CATALOG, n, "compare")
+			return fmt.to_string("value {} {:.0f}", op, cmp, allocator = allocator)
+		}
+		return op
+	case .Format_Text:
+		return flowgraph.param_text(&ACTION_CATALOG, n, "template")
+	case .Call_Proc:
+		pn := flowgraph.param_text(&ACTION_CATALOG, n, "proc_name")
+		ar := flowgraph.param_text(&ACTION_CATALOG, n, "args")
+		return fmt.to_string("{}({})", pn, ar, allocator = allocator)
+	case .Navigate_Screen:
+		sc := flowgraph.param_text(&ACTION_CATALOG, n, "screen")
+		return sc != "" ? fmt.to_string("-> {}", sc, allocator = allocator) : "no screen"
+	}
+	return ""
+}
+
+// Helper for setting a named parameter on a node in `g`.
+@(private = "file")
+set_param_text :: proc(g: ^flowgraph.Graph, id: u64, name: string, text: string) {
+	n := flowgraph.graph_node(g, id)
+	if n == nil do return
+	_, idx := flowgraph.param_def(&ACTION_CATALOG, n, name)
+	if idx < 0 do return
+	p := n.params[idx]
+	p.text = text
+	flowgraph.param_set(n, idx, p)
+}
+
+@(private = "file")
+set_param_number :: proc(g: ^flowgraph.Graph, id: u64, name: string, num: f64) {
+	n := flowgraph.graph_node(g, id)
+	if n == nil do return
+	_, idx := flowgraph.param_def(&ACTION_CATALOG, n, name)
+	if idx < 0 do return
+	p := n.params[idx]
+	p.number = num
+	flowgraph.param_set(n, idx, p)
+}
+
+@(private = "file")
+set_param_target :: proc(doc: ^Blueprint, g: ^flowgraph.Graph, id: u64, target: string, ak: Action_Node_Kind) {
+	n := flowgraph.graph_node(g, id)
+	if n == nil do return
+	_, idx := flowgraph.param_def(&ACTION_CATALOG, n, "target")
+	if idx < 0 do return
+	p := n.params[idx]
+	p.text = target
+	p.number = f64(action_resolve_target(doc, target, ak))
+	flowgraph.param_set(n, idx, p)
+}
+
+// Populates `doc.actions` with a clean, pre-wired starter workflow matching `tpl`.
+action_graph_populate_template :: proc(doc: ^Blueprint, tpl: Template_Kind, allocator: Allocator) {
+	if doc == nil do return
+	ctx := context
+	ctx.allocator = allocator
+	push_context ctx {
+		flowgraph.graph_destroy(&doc.actions)
+		action_graph_populate_template_inner(doc, tpl)
+	}
+}
+
+@(private = "file")
+action_graph_populate_template_inner :: proc(doc: ^Blueprint, tpl: Template_Kind) {
+	g := &doc.actions
+
+	switch tpl {
+	case .Dashboard:
+		// Lane 1: On Click ("Send") -> Set Intent ("Send" -> Success) -> Show Toast ("Release shipped")
+		//                           -> Set Text ("green" -> "SHIPPED") -> Log Event ("Release shipped")
+		n_click := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.On_Click), {0, 60})
+		set_param_target(doc, g, n_click, "Send", .On_Click)
+
+		n_intent := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Set_Intent), {250, 0})
+		set_param_target(doc, g, n_intent, "Send", .Set_Intent)
+		set_param_number(g, n_intent, "intent", 3) // Success
+
+		n_toast := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Show_Toast), {500, 0})
+		set_param_number(g, n_toast, "intent", 1) // Success
+		set_param_text(g, n_toast, "message", "Release shipped")
+
+		n_text := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Set_Text), {250, 130})
+		set_param_target(doc, g, n_text, "green", .Set_Text)
+		set_param_text(g, n_text, "text", "SHIPPED")
+
+		n_log1 := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Log_Message), {500, 130})
+		set_param_text(g, n_log1, "message", "Release shipped")
+
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_click, 0, n_intent, 0})
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_intent, 0, n_toast, 0})
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_click, 0, n_text, 0})
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_text, 0, n_log1, 0})
+
+		// Lane 2: On Change ("Quality") -> Format Text ("Quality: {value}%") -> Log Event
+		// Format Text sits below the flow lane so the yellow flow wire arches cleanly above it.
+		n_chg := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.On_Change), {0, 265})
+		set_param_target(doc, g, n_chg, "Quality", .On_Change)
+
+		n_fmt := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Format_Text), {250, 355})
+		set_param_text(g, n_fmt, "template", "Quality: {value}%")
+
+		n_log2 := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Log_Message), {500, 265})
+		set_param_text(g, n_log2, "message", "Quality changed")
+
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_chg, 0, n_log2, 0})
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_chg, 1, n_fmt, 1})
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_fmt, 0, n_log2, 1})
+
+	case .App_Shell:
+		n_click := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.On_Click), {0, 20})
+		set_param_target(doc, g, n_click, "New File", .On_Click)
+
+		n_toast := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Show_Toast), {260, 20})
+		set_param_number(g, n_toast, "intent", 0) // Info
+		set_param_text(g, n_toast, "message", "Created new document")
+
+		n_log := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Log_Message), {520, 20})
+		set_param_text(g, n_log, "message", "New file initialized")
+
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_click, 0, n_toast, 0})
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_toast, 0, n_log, 0})
+
+		n_sel := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.On_Select), {0, 190})
+		set_param_target(doc, g, n_sel, "Workspace Tabs", .On_Select)
+
+		n_fmt := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Format_Text), {260, 200})
+		set_param_text(g, n_fmt, "template", "Tab: {text}")
+
+		n_log2 := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Log_Message), {520, 190})
+		set_param_text(g, n_log2, "message", "Tab switched")
+
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_sel, 0, n_log2, 0})
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_sel, 2, n_fmt, 0})
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_fmt, 0, n_log2, 1})
+
+	case .Settings:
+		n_save := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.On_Click), {0, 20})
+		set_param_target(doc, g, n_save, "Save", .On_Click)
+
+		n_toast := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Show_Toast), {260, 20})
+		set_param_number(g, n_toast, "intent", 1) // Success
+		set_param_text(g, n_toast, "message", "Preferences saved")
+
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_save, 0, n_toast, 0})
+
+		n_reset := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.On_Click), {0, 170})
+		set_param_target(doc, g, n_reset, "Reset Defaults", .On_Click)
+
+		n_rf := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Reset_Form), {260, 170})
+
+		n_warn := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Show_Toast), {520, 170})
+		set_param_number(g, n_warn, "intent", 2) // Warning
+		set_param_text(g, n_warn, "message", "Defaults restored")
+
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_reset, 0, n_rf, 0})
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_rf, 0, n_warn, 0})
+
+	case .Dialog:
+		n_exp := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.On_Click), {0, 20})
+		set_param_target(doc, g, n_exp, "Export .fm", .On_Click)
+
+		n_cp := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Copy_Clipboard), {260, 20})
+		set_param_text(g, n_cp, "text", "#module designed_view")
+
+		n_toast := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Show_Toast), {520, 20})
+		set_param_number(g, n_toast, "intent", 1) // Success
+		set_param_text(g, n_toast, "message", "Module copied")
+
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_exp, 0, n_cp, 0})
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_cp, 0, n_toast, 0})
+
+		n_tog := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.On_Toggle), {0, 190})
+		set_param_target(doc, g, n_tog, "Include standalone entry point", .On_Toggle)
+
+		n_if := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.If_Condition), {260, 190})
+		set_param_number(g, n_if, "op", 0) // Is True
+
+		n_then := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Set_Text), {520, 140})
+		set_param_target(doc, g, n_then, "ready", .Set_Text)
+		set_param_text(g, n_then, "text", "standalone")
+
+		n_else := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Set_Text), {520, 270})
+		set_param_target(doc, g, n_else, "ready", .Set_Text)
+		set_param_text(g, n_else, "text", "module")
+
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_tog, 0, n_if, 0})
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_tog, 1, n_if, 2})
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_if, 0, n_then, 0})
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_if, 1, n_else, 0})
+
+	case .Blank:
+		// Empty canvas starts with an empty workflow graph.
+
+	case .Form:
+		n_sub := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.On_Click), {0, 30})
+		set_param_target(doc, g, n_sub, "Submit", .On_Click)
+		n_toast := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Show_Toast), {260, 30})
+		set_param_number(g, n_toast, "intent", 1)
+		set_param_text(g, n_toast, "message", "Request submitted")
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_sub, 0, n_toast, 0})
+
+		n_rst := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.On_Click), {0, 170})
+		set_param_target(doc, g, n_rst, "Reset", .On_Click)
+		n_rf := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Reset_Form), {260, 170})
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_rst, 0, n_rf, 0})
+
+	case .Auth:
+		n_in := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.On_Click), {0, 30})
+		set_param_target(doc, g, n_in, "Sign In", .On_Click)
+		n_toast := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Show_Toast), {260, 30})
+		set_param_number(g, n_toast, "intent", 1)
+		set_param_text(g, n_toast, "message", "Signed in")
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_in, 0, n_toast, 0})
+	}
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Live Execution Engine
+
+@(private = "file")
+Exec_Ctx :: struct {
+	doc:       ^Blueprint,
+	doc_alloc: Allocator,
+	res_alloc: Allocator,
+	payload:   Action_Trigger_Payload,
+	fired_ids: collections.Map(u64, bool),
+	states:    collections.Map(u64, ui.Graph_Node_State),
+	messages:  collections.Map(u64, string),
+}
+
+@(private = "file")
+find_in_link :: proc(g: ^flowgraph.Graph, to_node: u64, to_port: u32) -> (flowgraph.Link, bool) {
+	for l in collections.to_slice(&g.links) {
+		if l.to_node == to_node && l.to_port == to_port do return l, true
+	}
+	return {}, false
+}
+
+@(private = "file")
+fmt_action_number :: proc(v: f64) -> string {
+	if math.absolute(v - math.round(v)) < 0.0005 {
+		return fmt.temp("{:.0f}", math.round(v))
+	}
+	return fmt.temp("{:.1f}", v)
+}
+
+@(private = "file")
+eval_number_port :: proc(ctx: ^Exec_Ctx, to_node: u64, to_port: u32, depth: int = 0) -> (f64, bool) {
+	if depth > 8 do return 0, false
+	l := find_in_link(&ctx.doc.actions, to_node, to_port) or { return 0, false }
+	src := flowgraph.graph_node(&ctx.doc.actions, l.from_node)
+	if src == nil do return 0, false
+	#partial switch Action_Node_Kind(src.kind) {
+	case .On_Change, .On_Select:
+		if l.from_port == 1 && (collections.get(&ctx.fired_ids, src.id) or_else {}) {
+			return ctx.payload.number, true
+		}
+	}
+	return 0, false
+}
+
+@(private = "file")
+eval_bool_port :: proc(ctx: ^Exec_Ctx, to_node: u64, to_port: u32, depth: int = 0) -> (bool, bool) {
+	if depth > 8 do return false, false
+	l := find_in_link(&ctx.doc.actions, to_node, to_port) or { return false, false }
+	src := flowgraph.graph_node(&ctx.doc.actions, l.from_node)
+	if src == nil do return false, false
+	if Action_Node_Kind(src.kind) == .On_Toggle && l.from_port == 1 && (collections.get(&ctx.fired_ids, src.id) or_else {}) {
+		return ctx.payload.flag, true
+	}
+	return false, false
+}
+
+@(private = "file")
+eval_text_port :: proc(ctx: ^Exec_Ctx, to_node: u64, to_port: u32, depth: int = 0) -> (string, bool) {
+	if depth > 8 do return "", false
+	l := find_in_link(&ctx.doc.actions, to_node, to_port) or { return "", false }
+	src := flowgraph.graph_node(&ctx.doc.actions, l.from_node)
+	if src == nil do return "", false
+	#partial switch Action_Node_Kind(src.kind) {
+	case .On_Change, .On_Select:
+		if l.from_port == 2 && (collections.get(&ctx.fired_ids, src.id) or_else {}) {
+			return ctx.payload.text, true
+		}
+	case .Format_Text:
+		in_txt, has_txt := eval_text_port(ctx, src.id, 0, depth + 1)
+		in_num, has_num := eval_number_port(ctx, src.id, 1, depth + 1)
+		tmpl := flowgraph.param_text(&ACTION_CATALOG, src, "template")
+		out := tmpl
+		num_s := fmt_action_number(in_num)
+		if has_num {
+			out, _ = strings.replace_all(out, "{value}", num_s, context.temp_allocator)
+			out, _ = strings.replace_all(out, "{number}", num_s, context.temp_allocator)
+		} else if has_txt {
+			out, _ = strings.replace_all(out, "{value}", in_txt, context.temp_allocator)
+		}
+		if has_txt {
+			out, _ = strings.replace_all(out, "{text}", in_txt, context.temp_allocator)
+		} else if has_num {
+			out, _ = strings.replace_all(out, "{text}", num_s, context.temp_allocator)
+		}
+		collections.set(&ctx.states, src.id, ui.Graph_Node_State.Done)
+		collections.set(&ctx.messages, src.id, out)
+		return out, true
+	}
+	return "", false
+}
+
+@(private = "file")
+enqueue_flow_out :: proc(g: ^flowgraph.Graph, from_node: u64, from_port: u32, queue: ^collections.Array(u64)) {
+	for l in collections.to_slice(&g.links) {
+		if l.from_node == from_node && l.from_port == from_port {
+			collections.append(queue, l.to_node)
+		}
+	}
+}
+
+@(private = "file")
+toast_kind_of :: proc(choice: int) -> ui.Toast_Kind {
+	switch choice {
+	case 0: return .Info
+	case 1: return .Good
+	case 2: return .Warn
+	case 3: return .Bad
+	}
+	return .Info
+}
+
+// Executes every workflow in `doc.actions` whose trigger matches `(trigger, widget_id)`.
+// Evaluates data nodes on demand, applies UI/state mutations to `doc`, and collects side effects and per-node run traces.
+action_graph_trigger :: proc(
+	doc: ^Blueprint,
+	trigger: Action_Node_Kind,
+	widget_id: i32,
+	payload: Action_Trigger_Payload = {},
+	doc_allocator: Allocator = context.allocator,
+	result_allocator: Allocator = context.allocator,
+) -> Action_Run_Result {
+	res := Action_Run_Result{
+		effects   = collections.array_make(Action_Effect, 4, result_allocator),
+		traces    = collections.array_make(Action_Node_Trace, 8, result_allocator),
+		allocator = result_allocator,
+	}
+	if doc == nil || !action_is_trigger(trigger) do return res
+	widget := blueprint_find(doc, widget_id)
+	if widget == nil do return res
+
+	ctx := Exec_Ctx{
+		doc       = doc,
+		doc_alloc = doc_allocator,
+		res_alloc = result_allocator,
+		payload   = payload,
+		fired_ids = collections.map_make(u64, bool, 8, context.temp_allocator),
+		states    = collections.map_make(u64, ui.Graph_Node_State, 16, context.temp_allocator),
+		messages  = collections.map_make(u64, string, 16, context.temp_allocator),
+	}
+
+	flow_q := collections.array_make(u64, 16, context.temp_allocator)
+	skip_q := collections.array_make(u64, 8, context.temp_allocator)
+	executed := collections.map_make(u64, bool, 16, context.temp_allocator)
+
+	// Find matching trigger nodes.
+	for &n in collections.to_slice(&doc.actions.nodes) {
+		if Action_Node_Kind(n.kind) != trigger do continue
+		if action_resolve_node_target(doc, &n, trigger) == widget.id {
+			collections.set(&ctx.fired_ids, n.id, true)
+			collections.append(&flow_q, n.id)
+			res.fired = true
+		}
+	}
+	if !res.fired do return res
+
+	steps := 0
+	q_head := 0
+	for q_head < flow_q.count && steps < ACTION_MAX_STEPS {
+		nid := flow_q.data[q_head]
+		q_head += 1
+		if (collections.get(&executed, nid) or_else {}) do continue
+		n := flowgraph.graph_node(&doc.actions, nid)
+		if n == nil || n.kind < 0 || n.kind >= ACTION_NODE_COUNT do continue
+		collections.set(&executed, nid, true)
+		steps += 1
+
+		ak := Action_Node_Kind(n.kind)
+		switch ak {
+		case .On_Click:
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.set(&ctx.messages, nid, widget.label)
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .On_Toggle:
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.set(&ctx.messages, nid, payload.flag ? "On" : "Off")
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .On_Change:
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			msg := payload.text != "" ? payload.text : fmt_action_number(payload.number)
+			collections.set(&ctx.messages, nid, msg)
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .On_Select:
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			msg := payload.text != "" ? payload.text : fmt_action_number(payload.number)
+			collections.set(&ctx.messages, nid, msg)
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .Set_Text:
+			txt, linked := eval_text_port(&ctx, nid, 1)
+			if !linked do txt = flowgraph.param_text(&ACTION_CATALOG, n, "text")
+			tid := action_resolve_node_target(doc, n, .Set_Text)
+			if tid > 0 {
+				if blueprint_set_label(doc, tid, txt, doc_allocator, sync_actions = false) {
+					res.mutated = true
+				}
+			}
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.set(&ctx.messages, nid, txt)
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .Set_Value:
+			val, linked := eval_number_port(&ctx, nid, 1)
+			if !linked do val = flowgraph.param_float(&ACTION_CATALOG, n, "value")
+			tid := action_resolve_node_target(doc, n, .Set_Value)
+			if tn := blueprint_find(doc, tid); tn != nil {
+				hi := max(tn.max_value, tn.min_value + 1)
+				tn.value = clamp(f32(val), tn.min_value, hi)
+				doc.serial += 1
+				res.mutated = true
+			}
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.set(&ctx.messages, nid, fmt_action_number(val))
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .Toggle_Flag:
+			flg, linked := eval_bool_port(&ctx, nid, 1)
+			tid := action_resolve_node_target(doc, n, .Toggle_Flag)
+			msg := "Done"
+			if tn := blueprint_find(doc, tid); tn != nil {
+				if linked {
+					tn.checked = flg
+				} else {
+					switch flowgraph.param_int(&ACTION_CATALOG, n, "mode") {
+					case 0: tn.checked = !tn.checked
+					case 1: tn.checked = true
+					case 2: tn.checked = false
+					}
+				}
+				doc.serial += 1
+				res.mutated = true
+				msg = tn.checked ? "On" : "Off"
+			}
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.set(&ctx.messages, nid, msg)
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .Set_Intent:
+			it := ui.Intent(clamp(flowgraph.param_int(&ACTION_CATALOG, n, "intent"), 0, 5))
+			tid := action_resolve_node_target(doc, n, .Set_Intent)
+			if tn := blueprint_find(doc, tid); tn != nil {
+				tn.intent = it
+				doc.serial += 1
+				res.mutated = true
+			}
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.set(&ctx.messages, nid, blueprint_intent_label(it))
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .Set_Hue:
+			hu := ui.Hue(clamp(flowgraph.param_int(&ACTION_CATALOG, n, "hue"), 0, 7))
+			tid := action_resolve_node_target(doc, n, .Set_Hue)
+			if tn := blueprint_find(doc, tid); tn != nil {
+				tn.hue = hu
+				doc.serial += 1
+				res.mutated = true
+			}
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.set(&ctx.messages, nid, blueprint_hue_label(hu))
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .Reset_Form:
+			for &bn in collections.to_slice(&doc.nodes) {
+				#partial switch bn.kind {
+				case .Checkbox, .Switch:
+					bn.checked = false
+				case .Slider, .Stepper, .Progress:
+					bn.value = bn.min_value + (max(bn.max_value, bn.min_value + 1) - bn.min_value) * 0.5
+				case .Dropdown, .Segmented, .Radio, .Tabs:
+					bn.selected_index = 0
+				}
+			}
+			doc.serial += 1
+			res.mutated = true
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.set(&ctx.messages, nid, "Form reset")
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .Show_Toast:
+			msg, linked := eval_text_port(&ctx, nid, 1)
+			if !linked do msg = flowgraph.param_text(&ACTION_CATALOG, n, "message")
+			if msg == "" do msg = "Action complete"
+			tk := toast_kind_of(flowgraph.param_int(&ACTION_CATALOG, n, "intent"))
+			collections.append(&res.effects, Action_Effect{
+				kind       = .Toast,
+				toast_kind = tk,
+				title      = (strings.clone(msg, result_allocator) or_else ""),
+			})
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.set(&ctx.messages, nid, msg)
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .Copy_Clipboard:
+			txt, linked := eval_text_port(&ctx, nid, 1)
+			if !linked do txt = flowgraph.param_text(&ACTION_CATALOG, n, "text")
+			collections.append(&res.effects, Action_Effect{
+				kind = .Clipboard,
+				text = (strings.clone(txt, result_allocator) or_else ""),
+			})
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.set(&ctx.messages, nid, txt)
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .Set_Theme:
+			th := flowgraph.param_text(&ACTION_CATALOG, n, "theme")
+			fin := flowgraph.param_int(&ACTION_CATALOG, n, "finish")
+			md := flowgraph.param_int(&ACTION_CATALOG, n, "mode")
+			if th != "" {
+				_ = blueprint_set_theme_name(doc, th, doc_allocator)
+				res.mutated = true
+			}
+			if fin >= 1 && fin <= 4 {
+				doc.finish = ui.Finish(fin - 1)
+				doc.serial += 1
+				res.mutated = true
+			}
+			switch md {
+			case 1: doc.dark_mode = true; doc.serial += 1; res.mutated = true
+			case 2: doc.dark_mode = false; doc.serial += 1; res.mutated = true
+			case 3: doc.dark_mode = !doc.dark_mode; doc.serial += 1; res.mutated = true
+			}
+			collections.append(&res.effects, Action_Effect{
+				kind       = .Set_Theme,
+				theme_name = (strings.clone(th, result_allocator) or_else ""),
+				finish     = fin,
+				mode       = md,
+			})
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.set(&ctx.messages, nid, th != "" ? th : "Theme updated")
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .Open_Url:
+			url := flowgraph.param_text(&ACTION_CATALOG, n, "url")
+			collections.append(&res.effects, Action_Effect{
+				kind = .Open_Url,
+				text = (strings.clone(url, result_allocator) or_else ""),
+			})
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.set(&ctx.messages, nid, url)
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .Log_Message:
+			msg, linked := eval_text_port(&ctx, nid, 1)
+			if !linked do msg = flowgraph.param_text(&ACTION_CATALOG, n, "message")
+			collections.append(&res.effects, Action_Effect{
+				kind = .Log,
+				text = (strings.clone(msg, result_allocator) or_else ""),
+			})
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.set(&ctx.messages, nid, msg)
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .If_Condition:
+			val, _ := eval_number_port(&ctx, nid, 1)
+			flg, has_flg := eval_bool_port(&ctx, nid, 2)
+			op := flowgraph.param_int(&ACTION_CATALOG, n, "op")
+			cmp := flowgraph.param_float(&ACTION_CATALOG, n, "compare")
+			cond := false
+			switch op {
+			case 0: cond = has_flg ? flg : (val != 0)
+			case 1: cond = has_flg ? !flg : (val == 0)
+			case 2: cond = val >= cmp
+			case 3: cond = val <= cmp
+			case 4: cond = math.absolute(val - cmp) < 0.0001
+			case 5: cond = math.absolute(val - cmp) >= 0.0001
+			}
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.set(&ctx.messages, nid, cond ? "then" : "else")
+			if cond {
+				enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+				enqueue_flow_out(&doc.actions, nid, 1, &skip_q)
+			} else {
+				enqueue_flow_out(&doc.actions, nid, 1, &flow_q)
+				enqueue_flow_out(&doc.actions, nid, 0, &skip_q)
+			}
+
+		case .Format_Text:
+			_, _ = eval_text_port(&ctx, nid, 0)
+
+		case .Call_Proc:
+			pn := flowgraph.param_text(&ACTION_CATALOG, n, "proc_name")
+			ar := flowgraph.param_text(&ACTION_CATALOG, n, "args")
+			collections.append(&res.effects, Action_Effect{
+				kind  = .Call_Proc,
+				title = (strings.clone(pn, result_allocator) or_else ""),
+				text  = (strings.clone(ar, result_allocator) or_else ""),
+			})
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.set(&ctx.messages, nid, fmt.temp("{}({})", pn, ar))
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .Navigate_Screen:
+			scr := flowgraph.param_text(&ACTION_CATALOG, n, "screen")
+			collections.append(&res.effects, Action_Effect{
+				kind = .Navigate_Screen,
+				text = (strings.clone(scr, result_allocator) or_else ""),
+			})
+			collections.set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.set(&ctx.messages, nid, scr != "" ? scr : "No screen")
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+		}
+	}
+
+	// Mark untaken branch nodes as Skipped unless reached via an active branch.
+	skip_steps := 0
+	s_head := 0
+	for s_head < skip_q.count && skip_steps < ACTION_MAX_STEPS {
+		nid := skip_q.data[s_head]
+		s_head += 1
+		if (collections.get(&executed, nid) or_else {}) do continue
+		if (collections.get(&ctx.states, nid) or_else {}) == .Skipped do continue
+		collections.set(&ctx.states, nid, ui.Graph_Node_State.Skipped)
+		skip_steps += 1
+		enqueue_flow_out(&doc.actions, nid, 0, &skip_q)
+		enqueue_flow_out(&doc.actions, nid, 1, &skip_q)
+	}
+
+	for n in collections.to_slice(&doc.actions.nodes) {
+		if n.kind < 0 || n.kind >= ACTION_NODE_COUNT do continue
+		st := (collections.get(&ctx.states, n.id) or_else {})
+		msg := (collections.get(&ctx.messages, n.id) or_else {})
+		collections.append(&res.traces, Action_Node_Trace{
+			node_id = n.id,
+			kind    = Action_Node_Kind(n.kind),
+			state   = st,
+			message = (strings.clone(msg, result_allocator) or_else ""),
+		})
+	}
+	return res
+}

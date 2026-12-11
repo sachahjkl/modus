@@ -1,0 +1,91 @@
+#module config
+
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// The search of a settings UI made of pages: which preferences a query shows, and where each page's heading goes. The UI keeps
+// its own layout and draws; this only says what shows. A frame of a search:
+//
+//   search_begin(&s, query)                  (the field's text; "": no search, everything shows)
+//   for each page:
+//       search_page(&s, page_title)          (a page whose title has every word of the query shows all its preferences)
+//       for each preference row:
+//           show, heading := search_shows(&s, &prefs, name)
+//           if heading != "" { draw the page's heading }     (before its first preference that shows, once)
+//           if show { draw the row }
+//   if searching(&s) && s.found == 0 { say that nothing matches }
+//
+// A preference matches when every word of the query is in its name, its title, its description, its tags or the titles of
+// its groups (matches). An advanced preference shows as any other: the UI unfolds its group's "Advanced" part to show it.
+Search :: struct {
+	query:      string,   // lower case, trimmed (temp memory)
+	page_whole: bool,     // the current page's title matches: all of it shows
+	heading:    string,   // the current page's title, until its first preference shows
+	found:      int,      // preferences shown since search_begin
+}
+
+search_begin :: proc(s: ^Search, query: string) {
+	s^ = {query = (strings.to_lower(strings.trim_space(query), context.temp_allocator) or_else "")}
+}
+
+// Whether a query is typed (the UI shows the results of every page instead of one page).
+searching :: proc(s: ^Search) -> bool { return s.query != "" }
+
+search_page :: proc(s: ^Search, title: string) {
+	s.heading = title
+	s.page_whole = false
+	if s.query == "" { return }
+	t := (strings.to_lower(title, context.temp_allocator) or_else "")
+	q := s.query
+	for word in strings.fields_iterator(&q) { if !strings.contains(t, word) { return } }
+	s.page_whole = true
+}
+
+// Whether the preference `name` shows. `heading`: the page's title, the first time one of its preferences shows in a search ("" else).
+search_shows :: proc(s: ^Search, p: ^Prefs, name: string) -> (show: bool, heading: string) {
+	if s.query == "" { return true, "" }
+	if !s.page_whole {
+		r := ref_of(p, name)
+		if r == NO_REF || !matches(p, entry(p, r).def, s.query) { return false, "" }
+	}
+	s.found += 1
+	heading, s.heading = s.heading, ""
+	return true, heading
+}
+
+// Whether every word of `query` (separated by spaces, in any case) is in one of `fields` (in any case): a search over several
+// fields of one thing, each word in any of them ("kernel ses_e3" finds a session by its title and its id). Words between
+// double quotes are one, spaces and all ("\"Session 2\"" is not in "Session 12"); a quote left open runs to the end. An empty
+// query matches everything.
+words_match :: proc(query: string, fields: ..string) -> bool {
+	q := (strings.to_lower(query, context.temp_allocator) or_else "")
+	low := (memory.make_slice(string, len(fields), context.temp_allocator) or_else nil)
+	for f, i in fields { low[i] = (strings.to_lower(f, context.temp_allocator) or_else "") }
+	for word in query_words(q) {
+		found := false
+		for f in low { if strings.contains(f, word) { found = true; break } }
+		if !found { return false }
+	}
+	return true
+}
+
+// The words of a query: what is between double quotes is one (its spaces at its ends dropped; nothing in them: no word).
+@(private = "file")
+query_words :: proc(q: string) -> []string {
+	out := collections.array_make(string, 0, context.temp_allocator)
+	rest := q
+	for len(rest) > 0 {
+		quote := strings.index_byte(rest, '"')
+		plain := quote < 0 ? rest : rest[:quote]
+		for word in strings.fields_iterator(&plain) { collections.append(&out, word) }
+		if quote < 0 { break }
+		rest = rest[quote + 1:]
+		end := strings.index_byte(rest, '"')
+		phrase := end < 0 ? rest : rest[:end]
+		if p := strings.trim_space(phrase); p != "" { collections.append(&out, p) }
+		rest = end < 0 ? "" : rest[end + 1:]
+	}
+	return collections.to_slice(&out)
+}

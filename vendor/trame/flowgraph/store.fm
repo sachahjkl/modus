@@ -1,0 +1,294 @@
+#module flowgraph
+
+// A set of graphs as JSON text: what a program keeps in its file. The program reads the file and writes it (on a worker:
+// it is disk); this is the text, both ways.
+//
+//   {"version": 1, "graphs": [{"id": 1, "name": "Screenshot", "labels": ["region"], "next_id": 5,
+//     "nodes": [{"id": 1, "kind": "resize", "x": 0, "y": 120, "params": {"percent": 50, "color": "#000000ff"}}],
+//     "links": [{"from": 1, "from_port": 0, "to": 2, "to_port": 0}]}]}
+//
+// A node's kind is its Node_Def.name; a parameter is written under its name: a number (Int, Float, Choice), true / false
+// (Bool), "#rrggbbaa" (Color), a string (Text, Folder, List). What the text lacks takes its default; what it has that the
+// catalog does not know is dropped (a node of an unknown kind, a link that is not valid).
+
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// A graph of the set, with the program's words about it.
+Graph_Entry :: struct {
+	id:     u64,                // unique in the set, never reused (Graph_Set.next_id)
+	name:   string,             // owned
+	labels: collections.Array(string),    // owned: the program's words for it (the triggers that run it)
+	graph:  Graph,
+}
+
+Graph_Set :: struct {
+	list:    collections.Array(Graph_Entry),
+	next_id: u64,
+}
+
+// The names in the text: a program keeps those of its file ("workflows", "triggers"). "" takes the default.
+Store_Format :: struct {
+	version: int,      // written; a text of a newer one is refused (0: 1)
+	list:    string,   // the key of the list ("graphs")
+	labels:  string,   // the key of each graph's labels ("labels")
+}
+
+entry_destroy :: proc(e: ^Graph_Entry) {
+	memory.free(e.name, context.allocator)
+	for l in collections.to_slice(&e.labels) { memory.free(l, context.allocator) }
+	collections.destroy(&e.labels)
+	graph_destroy(&e.graph)
+	e^ = {}
+}
+
+entry_clone :: proc(e: Graph_Entry, allocator: Allocator = context.allocator) -> Graph_Entry {
+	out := e
+	out.name = (strings.clone(e.name, allocator) or_else "")
+	out.labels = (proc(_a: Allocator, _n: int) -> collections.Array(string) { _arr := collections.array_make(string, _n, _a); _ = collections.resize(&_arr, _n); return _arr })(allocator, e.labels.count)
+	for l, i in collections.to_slice(&e.labels) { out.labels.data[i] = (strings.clone(l, allocator) or_else "") }
+	out.graph = graph_clone(e.graph, allocator)
+	return out
+}
+
+set_destroy :: proc(s: ^Graph_Set) {
+	for &e in collections.to_slice(&s.list) { entry_destroy(&e) }
+	collections.destroy(&s.list)
+	s^ = {}
+}
+
+// The entry `id` (nil: none).
+set_find :: proc(s: ^Graph_Set, id: u64) -> ^Graph_Entry {
+	for &e in collections.to_slice(&s.list) { if e.id == id { return &e } }
+	return nil
+}
+
+// `e` (taken) at the end of the set, with a new id. Returns it.
+set_add :: proc(s: ^Graph_Set, e: Graph_Entry) -> u64 {
+	e := e
+	s.next_id += 1
+	e.id = s.next_id
+	collections.append(&s.list, e)
+	return e.id
+}
+
+set_remove :: proc(s: ^Graph_Set, id: u64) -> bool {
+	for &e, i in collections.to_slice(&s.list) {
+		if e.id != id { continue }
+		entry_destroy(&e)
+		collections.ordered_remove(&s.list, i)
+		return true
+	}
+	return false
+}
+
+@(private = "file")
+format_defaults :: proc(f: Store_Format) -> Store_Format {
+	f := f
+	if f.version <= 0 { f.version = 1 }
+	if f.list == "" { f.list = "graphs" }
+	if f.labels == "" { f.labels = "labels" }
+	return f
+}
+
+////////////////////////////////
+// Writing
+
+// The text of `s` (owned).
+set_text :: proc(s: ^Graph_Set, cat: ^Catalog, format: Store_Format = {}) -> string {
+	f := format_defaults(format)
+	b := strings.builder_make(0, context.allocator)
+	strings.builder_write_string(&b, "{\n  \"version\": ")
+	strings.builder_write_i64(&b, i64(i64(f.version)))
+	strings.builder_write_string(&b, ",\n  ")
+	json.quote_into(&b, f.list)
+	strings.builder_write_string(&b, ": [")
+	for &e, ei in collections.to_slice(&s.list) {
+		strings.builder_write_string(&b, ei == 0 ? "\n    {" : ",\n    {")
+		strings.builder_write_string(&b, "\"id\": ")
+		strings.builder_write_u64(&b, u64(u64(e.id)))
+		strings.builder_write_string(&b, ", \"name\": ")
+		json.quote_into(&b, e.name)
+		strings.builder_write_string(&b, ", ")
+		json.quote_into(&b, f.labels)
+		strings.builder_write_string(&b, ": [")
+		for l, li in collections.to_slice(&e.labels) {
+			if li > 0 { strings.builder_write_string(&b, ", ") }
+			json.quote_into(&b, l)
+		}
+		strings.builder_write_string(&b, "], \"next_id\": ")
+		strings.builder_write_u64(&b, u64(u64(e.graph.next_id)))
+		strings.builder_write_string(&b, ",\n      \"nodes\": [")
+		for &n, ni in collections.to_slice(&e.graph.nodes) {
+			strings.builder_write_string(&b, ni == 0 ? "\n        " : ",\n        ")
+			node_write(&b, cat, &n)
+		}
+		strings.builder_write_string(&b, e.graph.nodes.count > 0 ? "\n      ],\n      \"links\": [" : "],\n      \"links\": [")
+		for l, li in collections.to_slice(&e.graph.links) {
+			if li > 0 { strings.builder_write_string(&b, ", ") }
+			strings.builder_write_string(&b, "{\"from\": ")
+			strings.builder_write_u64(&b, u64(u64(l.from_node)))
+			strings.builder_write_string(&b, ", \"from_port\": ")
+			strings.builder_write_u64(&b, u64(u64(u64(l.from_port))))
+			strings.builder_write_string(&b, ", \"to\": ")
+			strings.builder_write_u64(&b, u64(u64(l.to_node)))
+			strings.builder_write_string(&b, ", \"to_port\": ")
+			strings.builder_write_u64(&b, u64(u64(u64(l.to_port))))
+			strings.builder_write_byte(&b, '}')
+		}
+		strings.builder_write_string(&b, "]}")
+	}
+	strings.builder_write_string(&b, s.list.count > 0 ? "\n  ]\n}\n" : "]\n}\n")
+	return strings.to_string(&b)
+}
+
+@(private = "file")
+write_json_float :: proc(b: ^strings.Builder, f: f64) {
+	if math.is_nan(f) || math.is_inf(f) { strings.builder_write_string(b, "null"); return }
+	buf: [64]u8
+	strings.builder_write_string(b, (strconv.format_f64(buf[:], f, .Shortest, -1) or_else "0"))
+}
+
+@(private = "file")
+node_write :: proc(b: ^strings.Builder, cat: ^Catalog, n: ^Node) {
+	def := node_def(cat, n)
+	strings.builder_write_string(b, "{\"id\": ")
+	strings.builder_write_u64(b, u64(u64(n.id)))
+	strings.builder_write_string(b, ", \"kind\": ")
+	json.quote_into(b, def != nil ? def.name : "")
+	strings.builder_write_string(b, ", \"x\": ")
+	write_json_float(b, f64(n.pos.x))
+	strings.builder_write_string(b, ", \"y\": ")
+	write_json_float(b, f64(n.pos.y))
+	strings.builder_write_string(b, ", \"params\": {")
+	if def != nil {
+		for d, i in def.params {
+			if i >= PARAMS_MAX { break }
+			if i > 0 { strings.builder_write_string(b, ", ") }
+			json.quote_into(b, d.name)
+			strings.builder_write_string(b, ": ")
+			p := n.params[i]
+			switch d.type {
+			case .Int, .Choice: strings.builder_write_i64(b, i64(i64(i64(p.number))))
+			case .Float:        write_json_float(b, p.number)
+			case .Bool:         strings.builder_write_string(b, p.number != 0 ? "true" : "false")
+			case .Color:        json.quote_into(b, color_text(p.color))
+			case .Text, .Folder, .List, .Hotkey: json.quote_into(b, p.text)
+			}
+		}
+	}
+	strings.builder_write_string(b, "}}")   // (its parameters, then the node)
+}
+
+// "#rrggbbaa" (temp allocator).
+color_text :: proc(c: [4]u8) -> string {
+	hex := "0123456789abcdef"
+	out := (memory.make_slice(u8, 9, context.temp_allocator) or_else nil)
+	out[0] = '#'
+	for v, i in c {
+		out[1 + i * 2] = hex[int(v) >> 4]
+		out[2 + i * 2] = hex[int(v) & 0xf]
+	}
+	return string(out)
+}
+
+// "#rrggbb" or "#rrggbbaa".
+color_parse :: proc(s: string) -> (c: [4]u8, ok: bool) {
+	if !strings.has_prefix(s, "#") || (len(s) != 7 && len(s) != 9) { return }
+	c.a = 255
+	for i in 0 ..< (len(s) - 1) / 2 {
+		v := strconv.parse_uint(s[1 + i * 2:][:2], 16) or { return {}, false }
+		c[i] = u8(v)
+	}
+	return c, true
+}
+
+////////////////////////////////
+// Reading
+
+// The set of `text`. why: "" when it reads; else what is wrong (temp allocator), and `s` holds what was read so far (to
+// free). Ids taken twice get new ones; links are made through `link`, so one that is not valid is dropped.
+set_parse :: proc(text: string, cat: ^Catalog, format: Store_Format = {}) -> (s: Graph_Set, why: string) {
+	f := format_defaults(format)
+	root, err := json.parse(transmute([]u8)(text), {}, context.temp_allocator)
+	if err.kind != .None { return s, fmt.temp("not JSON: {}", int(err.kind)) }
+	top := root.(json.Object) or { return s, "not an object" }
+	if v, has := json.object_get(&top, "version"); has {
+		if version := max(json.integer(v), 0); version > i64(f.version) { return s, fmt.temp("version {} is newer than this program's", version) }
+	}
+	list := (json.object_get(&top, f.list) or_else nil).(json.Array) or { return s, fmt.temp("no list {:q}", f.list) }
+	for item in json.array_slice(&list) {
+		o := item.(json.Object) or { return s, "a graph is not an object" }
+		e := Graph_Entry{id = count_of(o, "id"), name = (strings.clone(json.text(o, "name"), context.allocator) or_else "")}
+		_ra_0 := json.array(o, f.labels); for l in json.array_slice(&_ra_0) {
+			if t := json.text(l); t != "" { collections.append(&e.labels, (strings.clone(t, context.allocator) or_else "")) }
+		}
+		if nodes, has := (json.object_get(&o, "nodes") or_else nil).(json.Array); has {
+			for node_item in json.array_slice(&nodes) {
+				no := node_item.(json.Object) or { continue }
+				n := node_parse(no, cat) or { continue }
+				if n.id == 0 || graph_node(&e.graph, n.id) != nil { node_params_destroy(&n); continue }
+				collections.append(&e.graph.nodes, n)
+				e.graph.next_id = max(e.graph.next_id, n.id)
+			}
+		}
+		e.graph.next_id = max(e.graph.next_id, count_of(o, "next_id"))
+		if links, has := (json.object_get(&o, "links") or_else nil).(json.Array); has {
+			for link_item in json.array_slice(&links) {
+				lo := link_item.(json.Object) or { continue }
+				l := Link{
+					from_node = count_of(lo, "from"), from_port = u32(count_of(lo, "from_port")),
+					to_node = count_of(lo, "to"), to_port = u32(count_of(lo, "to_port")),
+				}
+				_, _ = link(&e.graph, cat, l)   // (one that is not valid is dropped)
+			}
+		}
+		if e.id == 0 || set_find(&s, e.id) != nil { e.id = s.next_id + 1 }
+		s.next_id = max(s.next_id, e.id)
+		collections.append(&s.list, e)
+	}
+	return s, ""
+}
+
+// A node of the text. known false: its kind is not the catalog's.
+@(private = "file")
+node_parse :: proc(o: json.Object, cat: ^Catalog) -> (n: Node, known: bool) {
+	n.kind = kind_named(cat, json.text(o, "kind"))
+	if n.kind < 0 { return {}, false }
+	known = true
+	n.id = count_of(o, "id")
+	n.pos = {f32(json.number(o, "x")), f32(json.number(o, "y"))}
+	node_params_default(cat, &n)
+	params := (json.object_get(&o, "params") or_else nil).(json.Object) or { return }
+	for d, i in cat.nodes[n.kind].params {
+		if i >= PARAMS_MAX { break }
+		v := json.object_get(&params, d.name) or { continue }
+		p := &n.params[i]
+		switch d.type {
+		case .Int, .Choice, .Float:
+			p.number = json.number(v, default = p.number)
+		case .Bool:
+			if x, is_bool := v.(json.Boolean); is_bool { p.number = x ? 1 : 0 }
+		case .Color:
+			if c, read := color_parse(json.text(v)); read { p.color = c }
+		case .Text, .Folder, .List, .Hotkey:
+			if x, is_string := v.(json.String); is_string {
+				memory.free(p.text, context.allocator)
+				p.text = (strings.clone(string(x), context.allocator) or_else "")
+			}
+		}
+	}
+	return
+}
+
+// An id or a port of the text: a negative one is none (0).
+@(private = "file")
+count_of :: proc(o: json.Object, name: string) -> u64 {
+	return u64(max(json.integer(o, name), 0))
+}

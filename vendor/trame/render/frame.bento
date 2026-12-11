@@ -1,0 +1,161 @@
+// The entry points of the frame's main pass: the instanced quads (rect.bento) and Slug's text (slug.bento). Their
+// resources, the same for every entry point, numbered as Shokado maps them (src/md/infrastructure/shaders.md): set 0 the
+// constant buffers then the storage tables, set 1 the textures, set 2 the samplers on Vulkan; b, u, t and s registers in
+// spaces 0, 1 and 2 on Direct3D 12.
+import std;
+import rect;
+import slug;
+
+struct Frame {
+	[[constant(0)]] g:           rect::Globals,
+	[[constant(1)]] rp:          rect::Replay,
+	[[storage(0)]]  xforms:      [array; _]rect::Xform,
+	[[storage(1)]]  clips:       [array; _]rect::ClipShape,
+	[[storage(2)]]  points:      [array; _]f32x2,
+	[[storage(3)]]  grads:       [array; _]f32x4,
+	[[storage(4)]]  slots:       [array; _]rect::Slot,
+	[[storage(5)]]  rclips:      [array; _]rect::ClipShape,
+	[[storage(6)]]  rpoints:     [array; _]f32x2,
+	[[storage(7)]]  rgrads:      [array; _]f32x4,
+	[[texture(0)]]  atlas:       [texture; 2]f32,
+	[[texture(1)]]  image:       [texture; 2]f32,
+	[[texture(2)]]  backdrop:    [texture; 2]f32,
+	[[texture(3)]]  slug_curves: [texture; 2]f32,
+	[[texture(4)]]  slug_bands:  [texture; 2]u32,
+	[[sampler(0)]]  samp:        sampler,
+	[[sampler(1)]]  samp_img:    sampler,
+	[[sampler(2)]]  samp_wrap:   sampler,
+}
+
+// An instance (render.Rect_Inst), one per quad.
+struct Instance {
+	[[attribute(0)]] dst:   f32x4,
+	[[attribute(1)]] src:   f32x4,
+	[[attribute(2)]] c0:    f32x4,
+	[[attribute(3)]] c1:    f32x4,
+	[[attribute(4)]] c2:    f32x4,
+	[[attribute(5)]] c3:    f32x4,
+	[[attribute(6)]] radii: f32x4,
+	[[attribute(7)]] style: f32x4,
+	[[attribute(8)]] extra: u32x4,
+}
+
+struct Varyings {
+	[[location(0)]]                         rect_pos:  f32x2,
+	[[location(1), interpolate(.Flat)]]     half_size: f32x2,
+	[[location(2)]]                         uv:        f32x2,
+	[[location(3)]]                         color:     f32x4,
+	[[location(4), interpolate(.Flat)]]     radii:     f32x4,
+	[[location(5), interpolate(.Flat)]]     style:     f32x4,
+	[[location(6), interpolate(.Flat)]]     src:       f32x4,
+	[[location(7), interpolate(.Flat)]]     extra:     u32x4,
+	[[location(8)]]                         lpos:      f32x2,
+	[[location(9), interpolate(.Flat)]]     p0:        f32x4,
+	[[location(10), interpolate(.Flat)]]    p1:        f32x4,
+	[[location(11), interpolate(.Flat)]]    p2:        f32x4,
+	[[location(12), interpolate(.Flat)]]    ca:        f32x4,
+	[[location(13), interpolate(.Flat)]]    cb:        f32x4,
+}
+
+struct VSIn { ...Instance, ...Frame }
+struct VSOut { [[position]] pos: f32x4, ...Varyings }
+struct PSIn { ...Varyings, ...Frame }
+struct Out { [[color(0)]] color: f32x4 }
+// (dual-source blending: the second colour is what the first is blended by, per channel)
+struct DualOut { [[color(0)]] color: f32x4, [[color(0, 1)]] factor: f32x4 }
+
+[[stage(.Vertex)]]
+fn vs_main(i: VSIn) -> VSOut with (v: std::Vertex) {
+	with rect::Uniforms = { i.g, i.rp };
+	let (pos, o) = rect::vertex(&i.xforms, &i.slots,
+		rect::VSIn { i.dst, i.src, i.c0, i.c1, i.c2, i.c3, i.radii, i.style, i.extra, v.index as u32 });
+	return { pos, o.rect_pos, o.half_size, o.uv, o.color, o.radii, o.style, o.src, o.extra, o.lpos, o.p0, o.p1, o.p2, o.ca, o.cb };
+}
+
+[[stage(.Fragment)]]
+fn ps_main(i: PSIn) -> Out with (frag: std::Fragment) {
+	with rect::Uniforms = { i.g, i.rp };
+	let (color, _) = rect::shade(&i.clips, &i.points, &i.grads, &i.slots, &i.rclips, &i.rpoints, &i.rgrads,
+		rect::Textures { i.atlas, i.image, i.backdrop, i.samp, i.samp_img, i.samp_wrap },
+		rect::PSIn { i.rect_pos, i.half_size, i.uv, i.color, i.radii, i.style, i.src, i.extra, i.lpos, i.p0, i.p1, i.p2, i.ca, i.cb }, frag.coord);
+	return { color };
+}
+
+// The instanced-quad pixel shader for a target that keeps a blend factor per channel: text with a coverage per colour
+// stripe. The second colour is what the first is blended by: anything else has its alpha there on all three channels,
+// which is what blending by the alpha does.
+[[stage(.Fragment)]]
+fn ps_main_dual(i: PSIn) -> DualOut with (frag: std::Fragment) {
+	with rect::Uniforms = { i.g, i.rp };
+	let (color, lcd_weight) = rect::shade(&i.clips, &i.points, &i.grads, &i.slots, &i.rclips, &i.rpoints, &i.rgrads,
+		rect::Textures { i.atlas, i.image, i.backdrop, i.samp, i.samp_img, i.samp_wrap },
+		rect::PSIn { i.rect_pos, i.half_size, i.uv, i.color, i.radii, i.style, i.src, i.extra, i.lpos, i.p0, i.p1, i.p2, i.ca, i.cb }, frag.coord);
+	// (a stripe's weight goes up to 3: its factor past 1 weighed what is under it below zero in a half-float target, which
+	// does not clamp it as an 8-bit one does)
+	return { color, std::saturate(f32x4 { color.a * lcd_weight, color.a }) };
+}
+
+// Slug's glyphs: the same instances, their own varyings (slug.bento).
+struct SlugVaryings {
+	[[location(0)]]                      tex:       f32x2,
+	[[location(1), interpolate(.Flat)]]  color:     f32x4,
+	[[location(2), interpolate(.Flat)]]  banding:   f32x4,
+	[[location(3), interpolate(.Flat)]]  glyph:     i32x4,
+	[[location(4), interpolate(.Flat)]]  clip:      u32,
+	[[location(5), interpolate(.Flat)]]  corr:      f32x4,
+	[[location(6), interpolate(.Flat)]]  corr_meta: f32x2,
+	[[location(7), interpolate(.Flat)]]  small:     f32x4,
+}
+
+struct SlugVSOut { [[position]] pos: f32x4, ...SlugVaryings }
+struct SlugPSIn { ...SlugVaryings, ...Frame }
+
+[[stage(.Vertex)]]
+fn vs_slug(i: VSIn) -> SlugVSOut with (v: std::Vertex) {
+	with rect::Uniforms = { i.g, i.rp };
+	let (pos, o) = slug::vertex(&i.xforms, &i.slots,
+		rect::VSIn { i.dst, i.src, i.c0, i.c1, i.c2, i.c3, i.radii, i.style, i.extra, v.index as u32 });
+	return { pos, o.tex, o.color, o.banding, o.glyph, o.clip, o.corr, o.corr_meta, o.small };
+}
+
+[[stage(.Fragment)]]
+fn ps_slug(i: SlugPSIn) -> Out with (frag: std::Fragment) {
+	with rect::Uniforms = { i.g, i.rp };
+	// derivatives first, before anything that can branch away
+	let e = std::fwidth(i.tex);
+	let s = slug::SlugPS { i.tex, i.color, i.banding, i.glyph, i.clip, i.corr, i.corr_meta, i.small };
+	let cov = slug::shade(slug::Textures { i.slug_curves, i.slug_bands }, s, e);
+	let color = i.color;
+	color.a = color.a * slug::slug_text_coverage(cov, s);
+	if i.clip != 0 || i.rp.misc.y != 0 {
+		color.a = color.a * rect::any_clip_coverage(&i.clips, &i.points, &i.slots, &i.rclips, &i.rpoints, frag.coord.xy + i.g.target_origin, i.clip);
+	}
+	return { std::saturate(color) };   // (as ps_main: a half-float target keeps what is past [0, 1])
+}
+
+// Slug text with a coverage per colour stripe, for a target that keeps a blend factor per channel. The coverage of a sample
+// is over a box a pixel wide: taken a third of a pixel to each side, it is three stripes each filtered over their
+// neighbours, what keeps the colours of the edges faint. No filter of its own.
+[[stage(.Fragment)]]
+fn ps_slug_dual(i: SlugPSIn) -> DualOut with (frag: std::Fragment) {
+	with rect::Uniforms = { i.g, i.rp };
+	// derivatives first, before anything that can branch away
+	let e = std::fwidth(i.tex);
+	let ppe = 1.0 / e;
+	let s = slug::SlugPS { i.tex, i.color, i.banding, i.glyph, i.clip, i.corr, i.corr_meta, i.small };
+	let tx = slug::Textures { i.slug_curves, i.slug_bands };
+	let side = i.small.z / 3.0;   // (the first stripe is at -1/3 of a pixel, -: blue first. 0: not along the pixels' rows)
+	let c3 = rect::splat3(slug::slug_stripe(tx, s, 0.0, e, ppe));
+	if side != 0.0 {
+		c3.x = slug::slug_stripe(tx, s, -side, e, ppe);
+		c3.z = slug::slug_stripe(tx, s, side, e, ppe);
+	}
+	c3 = f32x3 { slug::slug_text_coverage(c3.x, s), slug::slug_text_coverage(c3.y, s), slug::slug_text_coverage(c3.z, s) };
+	let a = i.color.a;
+	if i.clip != 0 || i.rp.misc.y != 0 {
+		a = a * rect::any_clip_coverage(&i.clips, &i.points, &i.slots, &i.rclips, &i.rpoints, frag.coord.xy + i.g.target_origin, i.clip);
+	}
+	// (in [0, 1], as an 8-bit target clamps them: a half-float one keeps what is past it)
+	let factor = std::saturate(f32x4 { a * c3, a * (c3.x + c3.y + c3.z) / 3.0 });
+	return { std::saturate(f32x4 { i.color.rgb, factor.a }), factor };
+}

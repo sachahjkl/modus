@@ -1,0 +1,686 @@
+#+build windows
+#module desktop
+
+// Windows: an install for the person is in their profile (their Start menu folder, HKEY_CURRENT_USER), and needs no
+// administrator.
+//
+//   Start menu          <Programs>\<name>.lnk  made with IShellLinkW + IPersistFile: the executable, its own icon,
+//                       and the AppUserModelID (IPropertyStore, PKEY_AppUserModel_ID) that the program's windows also
+//                       declare (set_process_identity), so that pinning the shortcut to the taskbar and grouping the
+//                       windows under it work.
+//   Desktop shortcut    <Desktop>\<name>.lnk, the same shortcut
+//   PATH                the executable's folder in HKCU\Environment\Path, with the console
+//                       launcher beside the executable
+//   Candidate browser   (register_browser) Windows does not let a program make itself the default browser: the user
+//                       picks one in Settings > Apps > Default apps. Registering is what lists the program there:
+//                         Software\Clients\StartMenuInternet\<key>        (name, icon, command, Capabilities: the
+//                                                                          URL schemes and file types it can open)
+//                         Software\RegisteredApplications                 (<key> -> its Capabilities key)
+//                         Software\Classes\<key>HTML                      (the ProgID: `"<exe>" "%1"`)
+//                         Software\Classes\<scheme>                      (Identity.url_schemes: `URL Protocol`,
+//                                                                          `"<exe>" <url_flag> "%1"`)
+//                       then SHChangeNotify(SHCNE_ASSOCCHANGED), so open windows of Settings notice.
+//   File manager        (default_file_manager) what opens folders, in HKCU\Software\Classes over the system's:
+//                         CLSID\{52205fd8-...}\shell\opennewwindow\command  (`"<exe>"`, DelegateExecute empty: Win+E and
+//                                                                          the File Explorer shortcut run it)
+//                         Directory\shell\<key>.open\command               (`"<exe>" "%1"`), and Directory\shell's
+//                                                                          default verb set to it (a folder's double click)
+//                         Drive\shell\<key>.open\command, Drive\shell      (the same for a drive, `%1` unquoted)
+//                         Directory\shell\open, Directory\shell\explore,   (the verbs that programs name: ShellExecute
+//                         Drive\shell\open, Drive\shell\explore             "open" or "explore"; ProgrammaticAccessOnly,
+//                                                                          DelegateExecute empty; one that another
+//                                                                          program made is left to it)
+//                       Removal puts back what the system had: the keys go, and a default verb that names ours.
+//   Documents           (open_documents) a ProgID per document type and the lists that name it
+//   Task manager        (task_manager) the Debugger of taskmgr.exe in HKLM, which runs the program of an install for
+//                       everyone
+//
+// An install for everyone (scope System) puts the parts of machine_parts() in HKLM and the Start
+// menu of every account, from the elevated verb; the others stay the person's.
+//   Thumbnails          (thumbnails) the program's thumbnail provider, a COM DLL beside the executable, and the keys
+//                       that make Explorer ask it for the document types
+//
+// Marks: the shortcut carries the AppUserModelID; the keys carry `Identity.registry_mark` (set to the AppUserModelID)
+// or run the executable. Removal deletes what has a mark and nothing else.
+
+#import "base:runtime"
+#import "std:os"
+#import "std:strings"
+win :: #import "std:sys/windows"
+#import "../process"
+ascii :: #import "std:text/ascii"
+base :: #import "../base"
+#import "std:memory"
+
+@(private = "file")
+WINDOWS_BACKEND := Backend{
+	name = "windows",
+	// (no Default_Documents: Windows keeps the default in a UserChoice that only the shell may write)
+	parts = {.Launcher, .Desktop_Shortcut, .Registration, .Path, .Autostart, .File_Manager, .Documents, .Thumbnails, .Task_Manager},
+	status = windows_status,
+	install = windows_install,
+	remove = windows_remove,
+	open_defaults = windows_open_defaults,
+	default_install_dir = windows_default_install_dir,
+	locate = windows_locate,
+	record = windows_record,
+	unrecord = windows_unrecord,
+	cleanup_later = windows_cleanup_later,
+	path_remove = windows_path_remove,
+}
+
+@(private)
+platform_backend :: proc() -> ^Backend { return &WINDOWS_BACKEND }
+
+// The name Windows groups this process's windows under: call before the first window exists.
+set_process_identity :: proc(id: Identity) {
+	if aumid := identity_aumid(id); aumid != "" { SetCurrentProcessExplicitAppUserModelID(wide(aumid)) }
+}
+
+////////////////////////////////
+// Where things are
+
+@(private = "file")
+Layout :: struct {
+	menu_dir:     string,
+	lnk:          string,   // the shortcut's path
+	desktop_lnk:  string,   // the shortcut on the desktop ("" when the Desktop folder is unknown)
+	capabilities: string,   // Software\Clients\StartMenuInternet\<key>\Capabilities (relative to HKCU)
+	client:       string,   // Software\Clients\StartMenuInternet\<key>
+	progid:       string,   // Software\Classes\<key>HTML
+	registered:   string,   // Software\RegisteredApplications
+	progid_name:  string,   // <key>HTML
+	links:        []string, // Software\Classes\<scheme> for each of Identity.url_schemes
+	// the File_Manager part
+	explorer:     string,     // Software\Classes\CLSID\{52205fd8-...}: File Explorer's object
+	new_window:   string,     // <explorer>\shell\opennewwindow: what Win+E runs
+	verb_name:    string,     // <key>.open
+	shells:       [2]string,  // Software\Classes\Directory\shell, Software\Classes\Drive\shell
+	verbs:        [2]string,  // <shell>\<key>.open
+	named:        [4]string,  // <shell>\open, <shell>\explore of each: the verbs a program names (2 * shell + verb)
+}
+
+// File Explorer's shell object: Win+E and the taskbar's File Explorer open a new window through its `opennewwindow` verb
+// (the CLSID Windows itself registers in HKLM; a key of the user's in HKCU\Software\Classes overrides it).
+@(private = "file")
+FILE_EXPLORER_CLSID :: "{52205fd8-5dfb-447d-801a-d0b52f2e83e1}"
+
+@(private = "file")
+layout_of :: proc(o: ^Integration_Options) -> (l: Layout, ok: bool) {
+	root := registry_root_of(o)
+	// (the machine half: the Start menu of every account; the person's own otherwise)
+	l.menu_dir = in_machine(o) ? machine_programs_folder(o) : o.menu_dir != "" ? o.menu_dir : programs_folder()
+	if l.menu_dir == "" { return {}, false }
+	l.lnk = (strings.concatenate([]string{l.menu_dir, "\\", o.identity.name, ".lnk"}, context.temp_allocator) or_else "")
+	desktop := o.desktop_dir != "" ? o.desktop_dir : known_folder(win.FOLDERID_Desktop)
+	if desktop != "" { l.desktop_lnk = (strings.concatenate([]string{desktop, "\\", o.identity.name, ".lnk"}, context.temp_allocator) or_else "") }
+	l.client = reg_join(root, "Clients", "StartMenuInternet", o.identity.key)
+	l.capabilities = reg_join(l.client, "Capabilities")
+	l.progid_name = (strings.concatenate([]string{o.identity.key, "HTML"}, context.temp_allocator) or_else "")
+	l.progid = reg_join(root, "Classes", l.progid_name)
+	l.registered = reg_join(root, "RegisteredApplications")
+	names := o.identity.url_schemes
+	l.links = (memory.make_slice(string, len(names), context.temp_allocator) or_else nil)
+	for n, i in names { l.links[i] = reg_join(root, "Classes", n) }
+	l.explorer = reg_join(root, "Classes", "CLSID", FILE_EXPLORER_CLSID)
+	l.new_window = reg_join(l.explorer, "shell", "opennewwindow")
+	l.verb_name = (strings.concatenate([]string{o.identity.key, ".open"}, context.temp_allocator) or_else "")
+	for kind, i in ([2]string{"Directory", "Drive"}) {
+		l.shells[i] = reg_join(root, "Classes", kind, "shell")
+		l.verbs[i] = reg_join(l.shells[i], l.verb_name)
+		l.named[2 * i] = reg_join(l.shells[i], "open")
+		l.named[2 * i + 1] = reg_join(l.shells[i], "explore")
+	}
+	return l, true
+}
+
+// The user's Start menu Programs folder (%APPDATA%\Microsoft\Windows\Start Menu\Programs).
+programs_folder :: proc() -> string { return known_folder(win.FOLDERID_Programs) }   // (shared within desktop: the Windows watcher watches it)
+
+// A folder of the user's profile by its known-folder id ("" when the system cannot say).
+known_folder :: proc(folder: win.GUID) -> string {
+	id := folder
+	path: win.LPWSTR
+	if win.SHGetKnownFolderPath(&id, 0, nil, &path) < 0 || path == nil { return "" }
+	defer win.CoTaskMemFree(rawptr(path))
+	n := 0
+	for (cast([^]u16)path)[n] != 0 { n += 1 }
+	s, err := base.utf16_to_utf8((cast([^]u16)path)[:n], context.temp_allocator)
+	return err == nil ? s : ""
+}
+
+////////////////////////////////
+// Status
+
+@(private = "file")
+windows_status :: proc(o: ^Integration_Options, allocator: Allocator) -> Status {
+	s: Status
+	l := layout_of(o) or { s.error = .System; return s }
+	com := com_enter()
+	defer com_leave(com)
+
+	// the shortcuts: ours when they carry the AppUserModelID or run the executable
+	s.parts[.Launcher] = shortcut_status(o, l.lnk, allocator)
+	if l.desktop_lnk != "" { s.parts[.Desktop_Shortcut] = shortcut_status(o, l.desktop_lnk, allocator) }
+
+	// the folder of the program on the user's PATH
+	// (and, when the program ships a console launcher, the launcher beside it: without it a terminal gets no output)
+	if dir := exe_dir(o.exe); dir != "" && path_contains(o, dir) {
+		s.parts[.Path].present = true
+		s.parts[.Path].partial = o.add_to_path && len(launcher_bytes(o)) > 0 && !launcher_current(o)
+	}
+
+	// the start with the session: the value of Run named by the key (partial: other arguments)
+	if cmd, found := reg_get(run_key(o), o.identity.key); found {
+		ps := &s.parts[.Autostart]
+		prog := command_program(cmd)
+		ps.present, ps.target, ps.stale = true, clone_or_empty(prog, allocator), !same_path(prog, o.exe)
+		ps.partial = o.autostart && !ps.stale && cmd != autostart_command(o)
+	}
+
+	// the registration: three pieces; each one is ours when it has the mark or runs the executable
+	client_cmd, client_cmd_ok := reg_get(reg_join(l.client, "shell", "open", "command"), "")
+	client_mark, _ := reg_get(l.client, o.identity.registry_mark)
+	progid_cmd, progid_cmd_ok := reg_get(reg_join(l.progid, "shell", "open", "command"), "")
+	progid_mark, _ := reg_get(reg_join(l.progid, "Application"), "AppUserModelId")
+	registered, registered_ok := reg_get(l.registered, o.identity.key)
+
+	client_prog, progid_prog := command_program(client_cmd), command_program(progid_cmd)
+	client_mine := client_mark == identity_aumid(o.identity) || (client_cmd_ok && same_path(client_prog, o.exe))
+	progid_mine := progid_mark == identity_aumid(o.identity) || (progid_cmd_ok && same_path(progid_prog, o.exe))
+	registered_mine := registered_ok && strings.equal_fold(registered, l.capabilities)
+	links_mine, links_all, links_prog := false, true, ""   // (any of the link schemes is the program's, all of them are, the other program one runs)
+	for key in l.links {
+		cmd, cmd_ok, mine := link_key_status(o, key)
+		links_mine ||= mine
+		links_all &&= mine && cmd_ok
+		if mine && cmd_ok && !same_path(command_program(cmd), o.exe) { links_prog = command_program(cmd) }
+	}
+	if client_mine || progid_mine || registered_mine || links_mine {
+		ps := &s.parts[.Registration]
+		ps.present = true
+		ps.partial = !(client_mine && client_cmd_ok && progid_mine && progid_cmd_ok && registered_mine && reg_key_exists(l.capabilities) && links_all)
+		if client_mine && client_cmd_ok && !same_path(client_prog, o.exe) { ps.stale, ps.target = true, clone_or_empty(client_prog, allocator) }
+		if progid_mine && progid_cmd_ok && !same_path(progid_prog, o.exe) {
+			if ps.target == "" { ps.target = clone_or_empty(progid_prog, allocator) }
+			ps.stale = true
+		}
+		if links_prog != "" {
+			if ps.target == "" { ps.target = clone_or_empty(links_prog, allocator) }
+			ps.stale = true
+		}
+		if ps.target == "" && client_cmd_ok { ps.target = clone_or_empty(client_prog, allocator) }
+	}
+
+	s.parts[.File_Manager] = file_manager_status(o, l, allocator)
+	s.parts[.Documents] = documents_status(o, allocator)
+	s.parts[.Thumbnails] = thumbnails_status(o, allocator)
+	// (the machine's, for an install for everyone only: a user install has no such part, whatever another account set)
+	if o.scope == .System { s.parts[.Task_Manager] = task_manager_status(o, allocator) }
+	return s
+}
+
+// The File_Manager part: present when one of its keys is the program's (its mark, or its executable in the command);
+// whole when Win+E, the folders' verb and the drives' verb all run it and are the default verbs.
+@(private = "file")
+file_manager_status :: proc(o: ^Integration_Options, l: Layout, allocator: Allocator) -> (ps: Part_Status) {
+	any_mine, all := false, true
+	target := ""
+	window_cmd, window_ok, window_mine := verb_status(o, l.new_window)
+	_, delegate_ok := reg_get(reg_join(l.new_window, "command"), "DelegateExecute")
+	any_mine ||= window_mine
+	all &&= window_mine && window_ok && delegate_ok
+	if window_mine && window_ok { target = command_program(window_cmd) }
+	for i in 0 ..< len(l.verbs) {
+		cmd, cmd_ok, mine := verb_status(o, l.verbs[i])
+		default, _ := reg_get(l.shells[i], "")
+		any_mine ||= mine
+		all &&= mine && cmd_ok && ascii.equal_fold(default, l.verb_name)
+		if mine && cmd_ok && (target == "" || same_path(target, o.exe)) { target = command_program(cmd) }
+	}
+	// (a named verb that another program made is its own: the part neither takes it nor misses it)
+	for key in l.named {
+		if !reg_key_exists(key) { all = false; continue }
+		cmd, cmd_ok, mine := verb_status(o, key)
+		if !mine { continue }
+		any_mine = true
+		all &&= cmd_ok
+		if cmd_ok && (target == "" || same_path(target, o.exe)) { target = command_program(cmd) }
+	}
+	if !any_mine { return }
+	ps.present, ps.partial = true, !all
+	ps.target = clone_or_empty(target, allocator)
+	ps.stale = target != "" && !same_path(target, o.exe)
+	return
+}
+
+// A verb's key: its command (`<key>\command`), and whether it is the program's (the mark on the key, or the executable
+// in the command).
+@(private = "file")
+verb_status :: proc(o: ^Integration_Options, key: string) -> (command: string, command_ok, mine: bool) {
+	command, command_ok = reg_get(reg_join(key, "command"), "")
+	mark, _ := reg_get(key, o.identity.registry_mark)
+	mine = mark == identity_aumid(o.identity) || (command_ok && same_path(command_program(command), o.exe))
+	return
+}
+
+@(private = "file")
+shortcut_status :: proc(o: ^Integration_Options, lnk: string, allocator: Allocator) -> (ps: Part_Status) {
+	if !os.is_file(lnk) { return }
+	target, aumid, read := read_shortcut(lnk)
+	if !(read && (aumid == identity_aumid(o.identity) || same_path(target, o.exe))) { return }
+	ps.present = true
+	ps.target = clone_or_empty(target, allocator)
+	ps.stale = !same_path(target, o.exe)
+	ps.partial = aumid != identity_aumid(o.identity)   // a shortcut without the AppUserModelID does not group with the windows
+	return
+}
+
+// What a shortcut runs and its AppUserModelID; read = false when the file is not a shortcut the shell can load.
+@(private)
+read_shortcut :: proc(path: string) -> (target, aumid: string, read: bool) {
+	link: ^IShellLinkW
+	if win.CoCreateInstance(&CLSID_ShellLink, nil, win.CLSCTX_INPROC_SERVER, &IID_IShellLinkW, cast(^rawptr)&link) < 0 || link == nil { return }
+	defer link.Release(link)
+	file: ^IPersistFile
+	if link.QueryInterface(link, &IID_IPersistFile, cast(^rawptr)&file) < 0 || file == nil { return }
+	defer file.Release(file)
+	if file.Load(file, wide(path), STGM_READ) < 0 { return }
+	buf: [win.MAX_PATH_WIDE]u16
+	if link.GetPath(link, raw_data(buf[:]), i32(len(buf)), nil, SLGP_RAWPATH) >= 0 { target = narrow(buf[:]) }
+	read = true
+	store: ^IPropertyStore
+	if link.QueryInterface(link, &IID_IPropertyStore, cast(^rawptr)&store) >= 0 && store != nil {
+		defer store.Release(store)
+		pv: Prop_Variant
+		if store.GetValue(store, &PKEY_AppUserModel_ID, &pv) >= 0 {
+			if pv.vt == VT_LPWSTR && pv.pointer != nil {
+				w := cast([^]u16)pv.pointer
+				n := 0
+				for w[n] != 0 { n += 1 }
+				aumid = narrow(w[:n + 1])
+			}
+			PropVariantClear(&pv)
+		}
+	}
+	return
+}
+
+////////////////////////////////
+// Install
+
+@(private = "file")
+windows_install :: proc(o: ^Integration_Options) -> Result {
+	l := layout_of(o) or { return {.System, "the Start menu folder is unknown"} }
+	com := com_enter()
+	defer com_leave(com)
+
+	// each part the options have is written, each one they do not have is taken away (when it is ours): applying a
+	// change of options is the same call as installing. A system install's call writes the parts of its half only
+	// (touches): the machine's in HKLM and the Start menu of every account, the person's in HKCU
+	if touches(o, .Launcher) {
+		if o.start_menu {
+			if !ensure_dir(l.menu_dir) { return {.Io, (strings.concatenate([]string{"cannot create ", l.menu_dir}, context.temp_allocator) or_else "")} }
+			if r := write_shortcut(o, l.lnk); r.error != .None { return r }
+		} else if r := remove_shortcut(o, l.lnk); r.error != .None { return r }
+	}
+
+	if touches(o, .Desktop_Shortcut) {
+		if o.desktop_shortcut {
+			if l.desktop_lnk == "" { return {.System, "the Desktop folder is unknown"} }
+			if !ensure_dir(process.parent_dir(l.desktop_lnk)) { return {.Io, (strings.concatenate([]string{"cannot create ", process.parent_dir(l.desktop_lnk)}, context.temp_allocator) or_else "")} }
+			if r := write_shortcut(o, l.desktop_lnk); r.error != .None { return r }
+		} else if l.desktop_lnk != "" {
+			if r := remove_shortcut(o, l.desktop_lnk); r.error != .None { return r }
+		}
+	}
+
+	if touches(o, .Registration) {
+		if o.register_browser {
+			if r := write_registration(o, l); r.error != .None { return r }
+		} else {
+			remove_registration(o, l)   // an earlier install that registered: the option says it should not
+		}
+	}
+
+	if touches(o, .File_Manager) {
+		if o.default_file_manager {
+			if r := write_file_manager(o, l); r.error != .None { return r }
+		} else if r := remove_file_manager(o, l); r.error != .None { return r }
+	}
+
+	if touches(o, .Documents) {
+		if opens_documents(o) {
+			if r := documents_write(o); r.error != .None { return r }
+		} else if r := documents_remove(o); r.error != .None { return r }
+	}
+
+	// (after the Documents part: the provider goes under the ProgIDs that part made)
+	if touches(o, .Thumbnails) {
+		if thumbnails_wanted(o) {
+			if r := thumbnails_write(o); r.error != .None { return r }
+		} else if r := thumbnails_remove(o); r.error != .None { return r }
+	}
+
+	path_changed := false
+	if dir := exe_dir(o.exe); dir != "" && touches(o, .Path) {
+		if o.add_to_path {
+			had := path_contains(o, dir)
+			if r := path_add(o, dir); r.error != .None { return r }
+			path_changed = !had
+			if r := launcher_write(o); r.error != .None { return r }
+		} else {
+			had := path_contains(o, dir)
+			if r := path_take_out(o, dir, force = false); r.error != .None { return r }
+			path_changed = had && !path_contains(o, dir)
+			if r := launcher_remove(o, o.exe); r.error != .None { return r }
+		}
+	}
+	// the start with the session: the value written when the option is on, taken out when it is off
+	if touches(o, .Autostart) {
+		if o.autostart {
+			if !reg_set(run_key(o), o.identity.key, autostart_command(o)) { return {.System, (strings.concatenate([]string{"cannot write HKCU\\", run_key(o)}, context.temp_allocator) or_else "")} }
+		} else if _, found := reg_get(run_key(o), o.identity.key); found {
+			_ = reg_delete_value(run_key(o), o.identity.key)
+		}
+	}
+	// (the machine's half of a system install only: the Debugger runs the installed program in Program Files)
+	if touches(o, .Task_Manager) && o.scope == .System {
+		if r := task_manager_apply(o, o.task_manager && o.scope == .System, removing = false); r.error != .None { return r }
+	}
+	if o.notify_system {
+		notify_associations()
+		if path_changed { broadcast_environment() }
+		// (Windows lets only the person make a program the default: Settings at its page, when some type is another's;
+		// not for scratch roots, whose install shows no window)
+		if !in_machine(o) && o.default_documents && opens_documents(o) && documents_default_elsewhere(o) { _ = documents_open_defaults(o) }
+	}
+	return {}
+}
+
+// Deletes a shortcut when it is the program's (its AppUserModelID or its executable); another file of that name stays.
+@(private = "file")
+remove_shortcut :: proc(o: ^Integration_Options, lnk: string) -> Result {
+	if !os.is_file(lnk) { return {} }
+	target, aumid, read := read_shortcut(lnk)
+	if !(read && (aumid == identity_aumid(o.identity) || same_path(target, o.exe))) { return {} }
+	os.remove(lnk) or { return {.Io, (strings.concatenate([]string{"cannot delete ", lnk}, context.temp_allocator) or_else "")} }
+	return {}
+}
+
+@(private = "file")
+write_shortcut :: proc(o: ^Integration_Options, path: string) -> Result {
+	link: ^IShellLinkW
+	if win.CoCreateInstance(&CLSID_ShellLink, nil, win.CLSCTX_INPROC_SERVER, &IID_IShellLinkW, cast(^rawptr)&link) < 0 || link == nil { return {.System, "the shell link class is not available"} }
+	defer link.Release(link)
+	dir := exe_dir(o.exe)
+	failed :: proc(what: string) -> Result { return {.System, (strings.concatenate([]string{"IShellLink: ", what}, context.temp_allocator) or_else "")} }
+	if link.SetPath(link, wide(o.exe)) < 0 { return failed("SetPath") }
+	if dir != "" { link.SetWorkingDirectory(link, wide(dir)) }   // (the program's own folder, as when it is started from Explorer)
+	if link.SetIconLocation(link, wide(o.exe), 0) < 0 { return failed("SetIconLocation") }
+	if o.identity.description != "" { link.SetDescription(link, wide(o.identity.description)) }
+	link.SetShowCmd(link, win.SW_SHOWNORMAL)
+
+	store: ^IPropertyStore
+	if link.QueryInterface(link, &IID_IPropertyStore, cast(^rawptr)&store) < 0 || store == nil { return failed("IPropertyStore") }
+	defer store.Release(store)
+	pv := Prop_Variant{vt = VT_LPWSTR}
+	pv.pointer = co_string(identity_aumid(o.identity))
+	if pv.pointer == nil { return failed("out of memory") }
+	hr := store.SetValue(store, &PKEY_AppUserModel_ID, &pv)
+	PropVariantClear(&pv)   // frees the string
+	if hr < 0 { return failed("PKEY_AppUserModel_ID") }
+	if store.Commit(store) < 0 { return failed("Commit") }
+
+	file: ^IPersistFile
+	if link.QueryInterface(link, &IID_IPersistFile, cast(^rawptr)&file) < 0 || file == nil { return failed("IPersistFile") }
+	defer file.Release(file)
+	if file.Save(file, wide(path), true) < 0 { return {.Io, (strings.concatenate([]string{"cannot write ", path}, context.temp_allocator) or_else "")} }
+	return {}
+}
+
+// A string in COM's allocator (what a PROPVARIANT of type VT_LPWSTR owns).
+@(private = "file")
+co_string :: proc(s: string) -> rawptr {
+	w := base.utf8_to_wstring(s, context.temp_allocator)
+	units := 0
+	for (cast([^]u16)w)[units] != 0 { units += 1 }
+	p := win.CoTaskMemAlloc(win.SIZE_T((units + 1) * 2))
+	if p == nil { return nil }
+	copy((cast([^]u16)p)[:units + 1], (cast([^]u16)w)[:units + 1])
+	return p
+}
+
+@(private = "file")
+exe_dir :: proc(exe: string) -> string {
+	i := max(strings.last_index_byte(exe, '\\'), strings.last_index_byte(exe, '/'))
+	return i > 0 ? exe[:i] : ""
+}
+
+@(private = "file")
+write_registration :: proc(o: ^Integration_Options, l: Layout) -> Result {
+	id := o.identity
+	exe := o.exe
+	icon := (strings.concatenate([]string{exe, ",0"}, context.temp_allocator) or_else "")
+	command := (strings.concatenate([]string{"\"", exe, "\""}, context.temp_allocator) or_else "")
+	open_one := (strings.concatenate([]string{"\"", exe, "\" \"%1\""}, context.temp_allocator) or_else "")
+	open_link := (strings.concatenate([]string{"\"", exe, "\" ", id.url_flag, " \"%1\""}, context.temp_allocator) or_else "")   // (the address is the last argument)
+	caps := l.capabilities
+	failed :: proc(path: string) -> Result { return {.System, (strings.concatenate([]string{"cannot write HKCU\\", path}, context.temp_allocator) or_else "")} }
+
+	// the browser entry
+	if !reg_set(l.client, "", id.name) || !reg_set(l.client, o.identity.registry_mark, identity_aumid(id)) { return failed(l.client) }
+	if !reg_set(reg_join(l.client, "DefaultIcon"), "", icon) { return failed(l.client) }
+	if !reg_set(reg_join(l.client, "shell", "open", "command"), "", command) { return failed(l.client) }
+	if !reg_set(caps, "ApplicationName", id.name) || !reg_set(caps, "ApplicationIcon", icon) { return failed(caps) }
+	if !reg_set(caps, "ApplicationDescription", id.description != "" ? id.description : id.name) { return failed(caps) }
+	if !reg_set(reg_join(caps, "Startmenu"), "StartMenuInternet", id.key) { return failed(caps) }
+	// a rewrite starts from empty association lists: a type taken out of the preference goes away
+	reg_delete_tree(reg_join(caps, "URLAssociations"))
+	reg_delete_tree(reg_join(caps, "FileAssociations"))
+	for scheme in ([]string{"http", "https"}) {
+		if !reg_set(reg_join(caps, "URLAssociations"), scheme, l.progid_name) { return failed(caps) }
+	}
+	for ft in o.file_types {
+		ext := normalize_extension(ft)
+		if ext == "" { continue }
+		if !reg_set(reg_join(caps, "FileAssociations"), ext, l.progid_name) { return failed(caps) }
+	}
+
+	// the ProgID the associations name
+	if !reg_set(l.progid, "", (strings.concatenate([]string{id.name, " HTML Document"}, context.temp_allocator) or_else "")) { return failed(l.progid) }
+	if !reg_set(reg_join(l.progid, "DefaultIcon"), "", icon) { return failed(l.progid) }
+	if !reg_set(reg_join(l.progid, "shell", "open", "command"), "", open_one) { return failed(l.progid) }
+	app := reg_join(l.progid, "Application")
+	if !reg_set(app, "ApplicationName", id.name) || !reg_set(app, "ApplicationIcon", icon) || !reg_set(app, "AppUserModelId", identity_aumid(id)) { return failed(app) }
+	if id.vendor != "" && !reg_set(app, "ApplicationCompany", id.vendor) { return failed(app) }
+	if id.description != "" && !reg_set(app, "ApplicationDescription", id.description) { return failed(app) }
+
+	// the program's own URL schemes
+	for key in l.links {
+		if !reg_set(key, "", (strings.concatenate([]string{"URL:", id.name}, context.temp_allocator) or_else "")) || !reg_set(key, "URL Protocol", "") || !reg_set(key, o.identity.registry_mark, identity_aumid(id)) { return failed(key) }
+		if !reg_set(reg_join(key, "DefaultIcon"), "", icon) || !reg_set(reg_join(key, "shell", "open", "command"), "", open_link) { return failed(key) }
+	}
+
+	// and the list Settings reads
+	if !reg_set(l.registered, id.key, caps) { return failed(l.registered) }
+	return {}
+}
+
+// The File_Manager part: Win+E's new window, and the default verb of folders and drives, run the program.
+@(private = "file")
+write_file_manager :: proc(o: ^Integration_Options, l: Layout) -> Result {
+	id := o.identity
+	failed :: proc(path: string) -> Result { return {.System, (strings.concatenate([]string{"cannot write HKCU\\", path}, context.temp_allocator) or_else "")} }
+	window := (strings.concatenate([]string{"\"", o.exe, "\""}, context.temp_allocator) or_else "")
+	// a folder's path quoted (it may hold spaces); a drive's not: "C:\" ends in a backslash, which the command line's
+	// rules read with the closing quote as a quote (C:"), and a drive's root has no space
+	opens := [2]string{
+		(strings.concatenate([]string{"\"", o.exe, "\" \"%1\""}, context.temp_allocator) or_else ""),
+		(strings.concatenate([]string{"\"", o.exe, "\" %1"}, context.temp_allocator) or_else ""),
+	}
+	icon := (strings.concatenate([]string{o.exe, ",0"}, context.temp_allocator) or_else "")
+
+	// (DelegateExecute empty: the shell runs the command rather than File Explorer's own handler of the verb)
+	command := reg_join(l.new_window, "command")
+	if !reg_set(l.new_window, id.registry_mark, identity_aumid(id)) { return failed(l.new_window) }
+	if !reg_set(command, "", window) || !reg_set(command, "DelegateExecute", "") { return failed(command) }
+
+	for i in 0 ..< len(l.verbs) {
+		verb := l.verbs[i]
+		if !reg_set(verb, "", id.name) || !reg_set(verb, "Icon", icon) || !reg_set(verb, id.registry_mark, identity_aumid(id)) { return failed(verb) }
+		if !reg_set(reg_join(verb, "command"), "", opens[i]) { return failed(verb) }
+		// the default verb: a double click on a folder or a drive opens it with the program
+		if !reg_set(l.shells[i], "", l.verb_name) { return failed(l.shells[i]) }
+		// the verbs a program names (ShellExecute "open", "explore"), which the shell would take from Folder (File
+		// Explorer): hidden from the context menu, where the program's own verb says its name
+		for k in 0 ..< 2 {
+			named := l.named[2 * i + k]
+			if reg_key_exists(named) {
+				if _, _, mine := verb_status(o, named); !mine { continue }
+			}
+			if !reg_set(named, id.registry_mark, identity_aumid(id)) || !reg_set(named, "ProgrammaticAccessOnly", "") { return failed(named) }
+			named_command := reg_join(named, "command")
+			if !reg_set(named_command, "", opens[i]) || !reg_set(named_command, "DelegateExecute", "") { return failed(named_command) }
+		}
+	}
+	return {}
+}
+
+// Takes the File_Manager part away: the keys that are the program's, the default verbs that name its verb (the system's
+// own verb is the default again), and the parents it made that are left empty.
+@(private = "file")
+remove_file_manager :: proc(o: ^Integration_Options, l: Layout) -> Result {
+	res: Result
+	failed :: proc(path: string) -> Result { return {.System, (strings.concatenate([]string{"cannot delete HKCU\\", path}, context.temp_allocator) or_else "")} }
+	if _, _, mine := verb_status(o, l.new_window); mine {
+		if !reg_delete_tree(l.new_window) { res = failed(l.new_window) }
+		_ = reg_delete_if_empty(reg_join(l.explorer, "shell"))
+		_ = reg_delete_if_empty(l.explorer)
+	}
+	for i in 0 ..< len(l.verbs) {
+		if _, _, mine := verb_status(o, l.verbs[i]); mine && !reg_delete_tree(l.verbs[i]) && res.error == .None { res = failed(l.verbs[i]) }
+		for k in 0 ..< 2 {
+			named := l.named[2 * i + k]
+			if !reg_key_exists(named) { continue }
+			if _, _, mine := verb_status(o, named); mine && !reg_delete_tree(named) && res.error == .None { res = failed(named) }
+		}
+		if default, ok := reg_get(l.shells[i], ""); ok && ascii.equal_fold(default, l.verb_name) {
+			if !reg_delete_value(l.shells[i], "") && res.error == .None { res = failed(l.shells[i]) }
+		}
+		if reg_delete_if_empty(l.shells[i]) { _ = reg_delete_if_empty(l.shells[i][:strings.last_index_byte(l.shells[i], '\\')]) }
+	}
+	return res
+}
+
+// Tells the shell that file associations changed (Settings and Explorer read them again).
+@(private = "file")
+notify_associations :: proc() { win.SHChangeNotify(win.SHCNE_ASSOCCHANGED, 0, nil, nil) }
+
+////////////////////////////////
+// Remove
+
+@(private = "file")
+windows_remove :: proc(o: ^Integration_Options) -> Result {
+	l := layout_of(o) or { return {.System, "the Start menu folder is unknown"} }
+	com := com_enter()
+	defer com_leave(com)
+	// (first, and alone when it fails: the install stays whole, so that the person can try again; the Debugger never
+	// runs a program whose install is gone)
+	if touches(o, .Task_Manager) && o.scope == .System {
+		if r := task_manager_apply(o, false, removing = true); r.error != .None { return r }
+	}
+	res: Result
+	if touches(o, .Launcher) {
+		if r := remove_shortcut(o, l.lnk); r.error != .None { res = r }
+	}
+	if l.desktop_lnk != "" && touches(o, .Desktop_Shortcut) {
+		if r := remove_shortcut(o, l.desktop_lnk); r.error != .None && res.error == .None { res = r }
+	}
+	if touches(o, .Registration) {
+		if r := remove_registration(o, l); r.error != .None && res.error == .None { res = r }
+	}
+	if touches(o, .File_Manager) {
+		if r := remove_file_manager(o, l); r.error != .None && res.error == .None { res = r }
+	}
+	if touches(o, .Documents) {
+		if r := documents_remove(o); r.error != .None && res.error == .None { res = r }
+	}
+	if touches(o, .Thumbnails) {
+		if r := thumbnails_remove(o); r.error != .None && res.error == .None { res = r }
+	}
+	path_changed := false
+	if dir := exe_dir(o.exe); dir != "" && touches(o, .Path) {
+		had := path_contains(o, dir)
+		if r := path_take_out(o, dir, force = false); r.error != .None && res.error == .None { res = r }
+		path_changed = had && !path_contains(o, dir)
+		if r := launcher_remove(o, o.exe); r.error != .None && res.error == .None { res = r }
+	}
+	// the start with the session: the value is named by the key (the program's own name)
+	if _, found := reg_get(run_key(o), o.identity.key); touches(o, .Autostart) && found && !reg_delete_value(run_key(o), o.identity.key) && res.error == .None {
+		res = {.System, (strings.concatenate([]string{"cannot delete a value of HKCU\\", run_key(o)}, context.temp_allocator) or_else "")}
+	}
+	if o.notify_system {
+		notify_associations()
+		if path_changed { broadcast_environment() }
+	}
+	return res
+}
+
+// Deletes the keys that are the program's (a mark, or its executable in the command) and the list entry that names
+// its Capabilities key.
+@(private = "file")
+remove_registration :: proc(o: ^Integration_Options, l: Layout) -> Result {
+	res: Result
+	failed :: proc(path: string) -> Result { return {.System, (strings.concatenate([]string{"cannot delete HKCU\\", path}, context.temp_allocator) or_else "")} }
+
+	client_cmd, client_cmd_ok := reg_get(reg_join(l.client, "shell", "open", "command"), "")
+	client_mark, _ := reg_get(l.client, o.identity.registry_mark)
+	if client_mark == identity_aumid(o.identity) || (client_cmd_ok && same_path(command_program(client_cmd), o.exe)) {
+		if !reg_delete_tree(l.client) { res = failed(l.client) }
+	}
+	progid_cmd, progid_cmd_ok := reg_get(reg_join(l.progid, "shell", "open", "command"), "")
+	progid_mark, _ := reg_get(reg_join(l.progid, "Application"), "AppUserModelId")
+	if progid_mark == identity_aumid(o.identity) || (progid_cmd_ok && same_path(command_program(progid_cmd), o.exe)) {
+		if !reg_delete_tree(l.progid) && res.error == .None { res = failed(l.progid) }
+	}
+	if registered, ok := reg_get(l.registered, o.identity.key); ok && strings.equal_fold(registered, l.capabilities) {
+		if !reg_delete_value(l.registered, o.identity.key) && res.error == .None { res = failed(l.registered) }
+	}
+	for key in l.links {
+		if _, _, mine := link_key_status(o, key); mine && !reg_delete_tree(key) && res.error == .None { res = failed(key) }
+	}
+	return res
+}
+
+// A link scheme's key: its command, and whether it is the program's (the mark, or the executable in the command).
+@(private = "file")
+link_key_status :: proc(o: ^Integration_Options, key: string) -> (command: string, command_ok, mine: bool) {
+	command, command_ok = reg_get(reg_join(key, "shell", "open", "command"), "")
+	mark, _ := reg_get(key, o.identity.registry_mark)
+	mine = mark == identity_aumid(o.identity) || (command_ok && same_path(command_program(command), o.exe))
+	return
+}
+
+////////////////////////////////
+// The system's page of default programs
+
+@(private = "file")
+windows_open_defaults :: proc() -> bool {
+	// (ms-settings: is a protocol whose handler HKCU can override: the fodhelper bypass of UAC; base.restricted)
+	if base.restricted() { return false }
+	r := win.ShellExecuteW(nil, base.utf8_to_wstring("open"), base.utf8_to_wstring("ms-settings:defaultapps"), nil, nil, win.SW_SHOWNORMAL)
+	return uintptr(r) > 32
+}
+
+// HKCU\<registry root>\Microsoft\Windows\CurrentVersion\Run: the programs that start with the session, one value each.
+@(private = "file")
+run_key :: proc(o: ^Integration_Options) -> string { return reg_join(registry_root_of(o), "Microsoft", "Windows", "CurrentVersion", "Run") }
+
+// The command of the program's Run value: the executable, quoted, and `autostart_arguments`.
+@(private = "file")
+autostart_command :: proc(o: ^Integration_Options) -> string {
+	c := (strings.concatenate([]string{"\"", o.exe, "\""}, context.temp_allocator) or_else "")
+	if o.autostart_arguments != "" { c = (strings.concatenate([]string{c, " ", o.autostart_arguments}, context.temp_allocator) or_else "") }
+	return c
+}

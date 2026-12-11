@@ -1,0 +1,135 @@
+#module render
+
+vk :: #import "vendor:vulkan"
+#import "std:collections"
+
+// Vulkan backend: GPU time of frame_submit (gpu_ms) and of each of its steps (set_gpu_profile).
+// A timestamp query pool of GPU_QUERY_FRAMES slots: a timed submit resets its slot and writes the submit's start, one timestamp
+// after each step, and the end, in the frame's command buffer. A slot is read GPU_QUERY_FRAMES timed submits later without the
+// wait flag (vkGetQueryPoolResults): the CPU never waits; a slot whose results are not there yet is read at the next look, and
+// a submit that finds its slot still unread is not timed.
+
+@(private) VKPROF_QUERIES :: 1024   // per slot: the start, then one after each step; later steps are counted in the last
+
+@(private)
+Vk_Prof :: struct {
+	pool:    vk.QueryPool,
+	count:   [GPU_QUERY_FRAMES]int,    // timestamps written in the slot (0: free)
+	frame:   [GPU_QUERY_FRAMES]int,    // the submit the slot measured (gpu_frame at the time)
+	serial:  [GPU_QUERY_FRAMES]u64,    // command buffer serial that recorded this slot (must be <= v.submitted before querying)
+	recs:    [GPU_QUERY_FRAMES]collections.Array(Prof_Rec),
+	trunc:   [GPU_QUERY_FRAMES]bool,
+	slot:    int,                      // the slot being recorded (-1: none)
+}
+
+@(private)
+vkprof_init :: proc(r: ^Renderer) -> bool {
+	v := &r.vk
+	if !v.can_timestamp { return false }
+	if v.pf.pool != 0 { return true }
+	info := vk.QueryPoolCreateInfo{sType = .QUERY_POOL_CREATE_INFO, queryType = .TIMESTAMP, queryCount = GPU_QUERY_FRAMES * VKPROF_QUERIES}
+	if vk.CreateQueryPool(v.device, &info, nil, &v.pf.pool) != .SUCCESS { v.pf.pool = 0; return false }
+	v.pf.count = {}
+	v.pf.serial = {}
+	v.pf.slot = -1
+	return true
+}
+
+@(private)
+vkprof_release :: proc(v: ^Vk_State) {
+	if v.pf.pool != 0 && v.device != nil { vk.DestroyQueryPool(v.device, v.pf.pool, nil) }
+	for &recs in v.pf.recs { collections.destroy(&recs) }
+	v.pf = {slot = -1}
+}
+
+// Reads the slots whose results arrived: the latest becomes gpu_ms / gpu_profile.
+@(private)
+vkprof_collect :: proc(r: ^Renderer) {
+	v := &r.vk
+	if v.pf.pool == 0 || r.lost { return }
+	data: [VKPROF_QUERIES]u64
+	mask := v.timestamp_mask
+	for slot in 0 ..< GPU_QUERY_FRAMES {
+		n := v.pf.count[slot]
+		// Skip unsubmitted slots: querying a slot whose command buffer has not been submitted is invalid in Vulkan.
+		if n < 2 || slot == v.pf.slot || v.pf.serial[slot] == 0 || v.pf.serial[slot] > v.submitted { continue }
+		res := vk.GetQueryPoolResults(v.device, v.pf.pool, u32(slot * VKPROF_QUERIES), u32(n), size_of(u64) * n, &data[0], size_of(u64), {._64})
+		if res == .NOT_READY { continue }
+		v.pf.count[slot] = 0
+		v.pf.serial[slot] = 0
+		if res != .SUCCESS { continue }
+		for i in 0 ..< n { data[i] &= mask }
+		frame := v.pf.frame[slot]
+		ms_per_tick := f64(v.timestamp_period) / NS_PER_MS
+		ms := data[n - 1] >= data[0] ? f32(f64(data[n - 1] - data[0]) * ms_per_tick) : 0
+		if frame >= r.gpu_last_frame - 1 {
+			r.gpu_last_ms = ms
+			r.gpu_last_frame = frame + 1
+		}
+		if r.prof.on && (!r.prof.have || frame >= r.prof.last.frame) {
+			p := Gpu_Profile{frame = frame, total_ms = ms, truncated = v.pf.trunc[slot]}
+			prev := data[0]
+			for rec, i in collections.to_slice(&v.pf.recs[slot]) {
+				if i + 1 >= n { break }
+				if rec.kind == .Draw_Frame || rec.kind == .Draw_Layer { p.target_changes += 1 }
+				profile_add(&p, rec, data[i + 1], &prev, ms_per_tick)
+			}
+			r.prof.last = p
+			r.prof.have = true
+		}
+	}
+}
+
+// Start of a timed submit: its slot reset, the first timestamp. No rendering is open.
+@(private)
+vkprof_begin :: proc(r: ^Renderer, cmd: vk.CommandBuffer) {
+	v := &r.vk
+	v.pf.slot = -1
+	if !vkprof_init(r) { return }
+	vkprof_collect(r)
+	slot := r.gpu_frame % GPU_QUERY_FRAMES
+	if v.pf.count[slot] != 0 { return }   // (its previous results are not read yet: this submit is not timed)
+	v.pf.slot = slot
+	v.pf.frame[slot] = r.gpu_frame
+	v.pf.serial[slot] = v.serial
+	v.pf.trunc[slot] = false
+	collections.clear(&v.pf.recs[slot])
+	vk.CmdResetQueryPool(cmd, v.pf.pool, u32(slot * VKPROF_QUERIES), VKPROF_QUERIES)
+	vk.CmdWriteTimestamp2(cmd, {.ALL_COMMANDS}, v.pf.pool, u32(slot * VKPROF_QUERIES))
+	v.pf.count[slot] = 1
+}
+
+// A step was just recorded: a timestamp after it (the profile on), or nothing.
+@(private)
+vkprof_step :: proc(r: ^Renderer, cmd: vk.CommandBuffer, kind: Gpu_Step, w, h: int, pixels, bytes: int) {
+	v := &r.vk
+	slot := v.pf.slot
+	if slot < 0 || !r.prof.on { return }
+	n := v.pf.count[slot]
+	if n >= VKPROF_QUERIES - 1 {   // (the last query is the end's)
+		if v.pf.recs[slot].count > 0 {
+			last := &v.pf.recs[slot].data[v.pf.recs[slot].count - 1]
+			last.pixels += pixels
+			last.bytes += bytes
+		}
+		v.pf.trunc[slot] = true
+		return
+	}
+	vk.CmdWriteTimestamp2(cmd, {.ALL_COMMANDS}, v.pf.pool, u32(slot * VKPROF_QUERIES + n))
+	v.pf.count[slot] = n + 1
+	_ = collections.append(&v.pf.recs[slot], Prof_Rec{kind = kind, w = i32(w), h = i32(h), pixels = pixels, bytes = bytes, detail = Gpu_Step_Rec{batch = -1}})
+}
+
+// End of a timed submit: the last timestamp (with steps, the last one ended the frame). Its results come with the command buffer.
+@(private)
+vkprof_end :: proc(r: ^Renderer, cmd: vk.CommandBuffer) {
+	v := &r.vk
+	slot := v.pf.slot
+	if slot < 0 { return }
+	if v.pf.count[slot] < 2 {
+		vk.CmdWriteTimestamp2(cmd, {.ALL_COMMANDS}, v.pf.pool, u32(slot * VKPROF_QUERIES + 1))
+		v.pf.count[slot] = 2
+	}
+	v.pf.slot = -1
+	r.gpu_frame += 1
+}

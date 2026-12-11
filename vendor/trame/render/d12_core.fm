@@ -1,0 +1,1502 @@
+#+build windows
+#module render
+
+@(require) #import "base:runtime"
+@(require) fmt :: #import "std:format"
+@(require) #import "std:log"
+@(require) bits :: #import "std:math"
+@(require) #import "std:os"
+@(require) time :: #import "std:temporal"
+@(require) win :: #import "std:sys/windows"
+base :: #import "../base"
+@(require) d3d12 :: #import "vendor:directx/d3d12"
+@(require) #import "vendor:directx/dxgi"
+#import "std:collections"
+#import "std:memory"
+#import "base:intrinsics"
+
+// Direct3D 12 backend (TOOLKIT_RENDER=d3d12), our own: src/md/infrastructure/gpu-backends.md, "Step 4 as built".
+//
+//   * The device, the queue, the frames in flight, memory, descriptors, textures, retained heaps, root signatures, pipelines,
+//     loss: this file. The frame's walk, its operations and passes, read-back and capture: d12_frame. Swap chains and
+//     presents: d12_window.
+//   * A frame's uploads, tables, instances and constants are written into its slot's upload ring and used there where they
+//     are, until its fence. Textures and heaps are committed resources: one goes after the last submit that used it
+//     (d12_garbage).
+//   * Commands go into one list, opened at the first command of a slot; frame_end submits it, a read-back's wait too.
+//   * States are tracked on the CPU (d12_state): one queue, so what is recorded first runs first.
+#if HAS_D3D12 {
+
+// The info queue's errors since the last flush, as errors of the caller's logger (a test fails), as Vulkan's validation.
+@(private)
+d12_debug_flush :: proc(r: ^Renderer, loc := #caller_location) {
+	q := r.d12.info
+	if q == nil { return }
+	n := q.GetNumStoredMessages(q)
+	if n == 0 { return }
+	errors := 0
+	first: string
+	for i in 0 ..< n {
+		size: d3d12.SIZE_T
+		if hr_failed(q.GetMessageA(q, i, nil, &size)) || size == 0 { continue }
+		buf, _ := memory.make_slice(u8, int(size), context.temp_allocator)
+		m := (^d3d12.MESSAGE)(raw_data(buf))
+		if hr_failed(q.GetMessageA(q, i, m, &size)) { continue }
+		text := m.pDescription != nil ? string(m.pDescription) : "(no message)"
+		if m.Severity != .ERROR && m.Severity != .CORRUPTION {
+			if m.Severity == .WARNING && d12_debug_all() { fmt.eprint("render: d3d12 debug layer ({}): {}\n", u32(m.Severity), text) }
+			continue
+		}
+		fmt.eprint("render: d3d12 debug layer ({}): {}\n", u32(m.Severity), text)
+		if errors == 0 { first = text }
+		errors += 1
+	}
+	q.ClearStoredMessages(q)
+	if errors > 0 { log.errorf("render: the Direct3D 12 debug layer said {} error(s); the first: {}", errors, first, location = loc) }
+}
+
+// TOOLKIT_D3D12_DEBUG=all: the debug layer's warnings are said too.
+@(private)
+d12_debug_all :: proc() -> bool { return os.get_env("TOOLKIT_D3D12_DEBUG", context.temp_allocator) == "all" }
+
+// Whether the debug layer is asked: a debug build (D3D_DEBUG), or TOOLKIT_D3D12_DEBUG in the environment. d12_debug_enable then
+// turns it on where it is installed.
+@(private)
+d12_debug_wanted :: proc() -> bool {
+	return D3D_DEBUG || os.get_env("TOOLKIT_D3D12_DEBUG", context.temp_allocator) != ""
+}
+
+////////////////////////////////
+// Device
+
+@(private)
+d12_init_offscreen :: proc(r: ^Renderer, size: [2]int, software: bool = false, space: Blend_Space = Blend_Space.Linear) -> bool {
+	defer d12_debug_flush(r)
+	r.size = size
+	r.space = space
+	r.software = software
+	if !take_preloaded_device(r, software, .D3D12) && !d12_create_device(r, software) {
+		// (never fall back to WARP when hardware exists but lacks Shader Model 6.9: Vulkan handles that)
+		if software || r.failure.error == .Shader_Model || !d12_create_device(r, true) { return false }
+		r.failure = {}   // (the hardware's refusal: WARP draws)
+	}
+	d12_frame_formats(r, r.half_float_offscreen)
+	if !d12_init_pipeline(r) { return init_fail(r, .Failed, "the shaders cannot be made") }
+	if !d12_create_frame(r) { return init_fail(r, .Failed, "the offscreen image cannot be made") }
+	return true
+}
+
+// Fast DXGI-only adapter enumeration (no Agility extraction, no CreateDevice, no pipeline cache disk read): unblocks
+// cpu_stage_begin on the UI thread immediately while the worker creates the device and pipelines.
+// Prefers display-driving hardware adapters over display-less ones (avoiding Optimus dGPU wake and cross-adapter present).
+@(private)
+d12_probe_adapter :: proc(software: bool) -> (name: string, is_software: bool, ok: bool) {
+	if fault_armed(.D3D_Device) { return "", false, false }
+	factory: ^dxgi.IFactory4
+	if hr_failed(dxgi.CreateDXGIFactory2({}, dxgi.IFactory4_UUID, (^rawptr)(&factory))) || factory == nil { return "", false, false }
+	defer factory.Release(factory)
+	adapter: ^dxgi.IAdapter1
+	if software {
+		if hr_failed(factory.EnumWarpAdapter(factory, dxgi.IAdapter1_UUID, (^rawptr)(&adapter))) { adapter = nil }
+	} else {
+		adapters := d12_enumerate_hardware_adapters(factory, context.temp_allocator)
+		if len(adapters) > 0 {
+			adapter = adapters[0]
+			for a in adapters[1:] { a.Release(a) }
+		} else {
+			if hr_failed(factory.EnumWarpAdapter(factory, dxgi.IAdapter1_UUID, (^rawptr)(&adapter))) { adapter = nil }
+		}
+	}
+	if adapter == nil { return "", false, false }
+	defer adapter.Release(adapter)
+	desc: dxgi.ADAPTER_DESC1
+	if hr_ok(adapter.GetDesc1(adapter, &desc)) {
+		n := 0
+		for n < len(desc.Description) && desc.Description[n] != 0 { n += 1 }
+		if s, err := base.utf16_to_utf8(desc.Description[:n], context.temp_allocator); err == nil { name = s }
+		is_software = d12_is_software_adapter(desc)
+	}
+	return name, is_software, true
+}
+
+// A device on a hardware adapter (preferring display-driving adapters before display-less ones so sleeping Optimus dGPUs are
+// not woken and cross-adapter presentation is avoided), or WARP when `software` is true. False: init_fail says why.
+@(private)
+d12_create_device :: proc(r: ^Renderer, software: bool) -> bool {
+	v := &r.d12
+	d12_release_device(r, nil)   // (what a failed try left)
+	if fault_hit(.D3D_Device) { return init_fail(r, .No_Driver, "Direct3D 12 gives no device (fault)") }
+	debug := d12_debug_wanted() && d12_debug_enable()
+	if hr_failed(dxgi.CreateDXGIFactory2(debug ? {.DEBUG} : {}, dxgi.IFactory4_UUID, (^rawptr)(&v.factory))) || v.factory == nil {
+		v.factory = nil
+		return init_fail(r, .No_Driver, "DXGI gives no factory")
+	}
+	highest: i32
+	if software {
+		if hr_failed(v.factory.EnumWarpAdapter(v.factory, dxgi.IAdapter1_UUID, (^rawptr)(&v.adapter))) { v.adapter = nil }
+		if v.adapter == nil { return init_fail(r, .No_Driver, "DXGI has no WARP adapter") }
+		if hr := d12_device_make(v.adapter, &v.device); hr_failed(hr) || v.device == nil {
+			v.device = nil
+			return init_fail(r, .No_Driver, fmt.temp("D3D12CreateDevice: 0x{:x}", u32(hr)))
+		}
+		fits: bool
+		highest, fits = d12_shader_model(v.device)
+		if fault_hit(.D3D_Shader_Model) || d12_force_no_sm69() { highest, fits = 0x68, false }
+		if !fits { return init_fail(r, .Shader_Model, fmt.temp("its shader model is {}, the program's {}", d12_model_text(highest), d12_model_text(D12_SHADER_MODEL))) }
+	} else {
+		// (hardware adapters only: display-driving first, then display-less. The Microsoft Basic Render Driver is WARP's to
+		// make; D3D12CreateDevice on it raises an exception it catches, which Formula's test runner takes first)
+		adapters := d12_enumerate_hardware_adapters(v.factory, context.temp_allocator)
+		if len(adapters) == 0 { return init_fail(r, .No_Driver, "DXGI has no hardware adapter") }
+		last_err := Init_Error.No_Driver
+		last_detail := "Direct3D 12 gives no device"
+		picked := -1
+		for a, idx in adapters {
+			dev: ^d3d12.IDevice
+			if hr := d12_device_make(a, &dev); hr_failed(hr) || dev == nil {
+				if last_err != .Shader_Model { last_detail = fmt.temp("D3D12CreateDevice: 0x{:x}", u32(hr)) }
+				continue
+			}
+			sm, fits := d12_shader_model(dev)
+			if fault_hit(.D3D_Shader_Model) || d12_force_no_sm69() { sm, fits = 0x68, false }
+			if fits {
+				v.adapter, v.device, highest, picked = a, dev, sm, idx
+				break
+			}
+			dev.Release(dev)
+			last_err = .Shader_Model
+			last_detail = fmt.temp("its shader model is {}, the program's {}", d12_model_text(sm), d12_model_text(D12_SHADER_MODEL))
+		}
+		for a, idx in adapters { if idx != picked { a.Release(a) } }
+		if v.device == nil { return init_fail(r, last_err, last_detail) }
+	}
+	desc: dxgi.ADAPTER_DESC1
+	if hr_ok(v.adapter.GetDesc1(v.adapter, &desc)) {
+		n := 0
+		for n < len(desc.Description) && desc.Description[n] != 0 { n += 1 }
+		if name, err := base.utf16_to_utf8(desc.Description[:n], context.temp_allocator); err == nil { v.adapter_name_len = copy(v.adapter_name[:], name) }
+		v.vendor, v.device_id = desc.VendorId, desc.DeviceId
+		v.software = d12_is_software_adapter(desc)
+	}
+	umd: dxgi.LARGE_INTEGER
+	if hr_ok(v.adapter.CheckInterfaceSupport(v.adapter, dxgi.IDevice_UUID, &umd)) { v.driver_ver = u64(umd) }
+	arch: d3d12.FEATURE_DATA_ARCHITECTURE
+	if hr_ok(v.device.CheckFeatureSupport(v.device, .ARCHITECTURE, &arch, size_of(arch))) { v.uma = bool(arch.UMA) }
+	r.software = v.software || software
+	if debug {
+		if hr_ok(v.device.QueryInterface(v.device, d3d12.IInfoQueue_UUID, (^rawptr)(&v.info))) && v.info != nil {
+			v.info.SetMessageCountLimit(v.info, 4096)
+			// (read from the queue, not said to a debugger: OutputDebugString raises an exception Formula's test runner takes first)
+			v.info.SetMuteDebugOutput(v.info, true)
+			// (no break into a debugger there is not: the process would end; d12_debug_flush says them)
+			for sev in ([3]d3d12.MESSAGE_SEVERITY{.CORRUPTION, .ERROR, .WARNING}) { v.info.SetBreakOnSeverity(v.info, sev, false) }
+		} else {
+			v.info = nil
+		}
+	}
+	if render_trace() { fmt.eprint("render: d3d12: device {} ({:04x}:{:04x}{}), shader model {}\n", d12_adapter_name(r), v.vendor, v.device_id, v.software ? ", software" : "", d12_model_text(highest)) }
+	v.max_tex = d3d12.REQ_TEXTURE2D_U_OR_V_DIMENSION
+	qd := d3d12.COMMAND_QUEUE_DESC{Type = .DIRECT}
+	if hr_failed(v.device.CreateCommandQueue(v.device, &qd, d3d12.ICommandQueue_UUID, (^rawptr)(&v.queue))) { v.queue = nil; return init_fail(r, .Failed, "no command queue") }
+	if hr_failed(v.device.CreateFence(v.device, 0, {}, d3d12.IFence_UUID, (^rawptr)(&v.fence))) { v.fence = nil; return init_fail(r, .Failed, "no fence") }
+	v.event = win.CreateEventW(nil, false, false, nil)
+	if v.event == nil { return init_fail(r, .Failed, "no event") }
+	for &s in v.slots {
+		if hr_failed(v.device.CreateCommandAllocator(v.device, .DIRECT, d3d12.ICommandAllocator_UUID, (^rawptr)(&s.alloc))) { s.alloc = nil; return init_fail(r, .Failed, "no command allocator") }
+	}
+	if hr_failed(v.device.CreateCommandList(v.device, 0, .DIRECT, v.slots[0].alloc, nil, d3d12.IGraphicsCommandList_UUID, (^rawptr)(&v.list))) { v.list = nil; return init_fail(r, .Failed, "no command list") }
+	v.list.Close(v.list)
+	v.views = {type = .CBV_SRV_UAV, inc = uint(v.device.GetDescriptorHandleIncrementSize(v.device, .CBV_SRV_UAV))}
+	v.rtvs = {type = .RTV, inc = uint(v.device.GetDescriptorHandleIncrementSize(v.device, .RTV))}
+	v.dsvs = {type = .DSV, inc = uint(v.device.GetDescriptorHandleIncrementSize(v.device, .DSV))}
+	v.serial, v.done = 1, 0
+	d12_cache_open(r, d12_cache_dir(context.temp_allocator))
+	return true
+}
+
+@(private)
+d12_adapter_name :: proc(r: ^Renderer) -> string { return string(r.d12.adapter_name[:r.d12.adapter_name_len]) }
+
+// The device's adapter (render.adapter_info).
+@(private)
+d12_adapter_info :: proc(r: ^Renderer) -> Adapter_Info {
+	return {api = "Direct3D 12", name = d12_adapter_name(r), software = r.d12.software || r.software}
+}
+
+// The frame's formats: half floats (init_offscreen's half_float, a translucent window in linear light), else B8G8R8A8 stored
+// typeless and drawn through a view in the blend space (sRGB-encoded by the view in linear light).
+@(private)
+d12_frame_formats :: proc(r: ^Renderer, fp16: bool) {
+	if fp16 {
+		r.frame_format, r.frame_view = .R16G16B16A16_FLOAT, .R16G16B16A16_FLOAT
+	} else {
+		r.frame_format = .B8G8R8A8_TYPELESS
+		r.frame_view = r.space == .Srgb ? .B8G8R8A8_UNORM : .B8G8R8A8_UNORM_SRGB
+	}
+}
+
+// The allocation of a size-bound image (the frame, its side image, the depth image) for asked when it has have: a window's
+// never shrinks, and grows per axis to max(asked, 1.5 x have) rounded up to 256; an offscreen renderer's is asked.
+@(private)
+d12_frame_allocation :: proc(r: ^Renderer, have, asked: [2]int) -> [2]int {
+	if r.hwnd == nil { return asked }
+	out := have
+	for k in 0 ..< 2 {
+		if asked[k] <= have[k] { continue }
+		out[k] = align_up(max(asked[k], have[k] * 3 / 2), 256)
+	}
+	return out
+}
+
+// The frame image at the allocation the size asks; the frame is drawn in its top-left r.size.
+@(private)
+d12_create_frame :: proc(r: ^Renderer) -> bool {
+	w := &r.d12_window
+	alloc := d12_frame_allocation(r, w.frame_size, r.size)
+	t := d12_texture_make(r, alloc, 1, r.frame_format, r.frame_view, true) or { return false }
+	copy_view: dxgi.FORMAT = r.frame_format == .R16G16B16A16_FLOAT ? .R16G16B16A16_FLOAT : .B8G8R8A8_UNORM
+	w.copy_srv = d12_srv_make(r, t.res, copy_view, 0, 1)
+	if w.copy_srv == 0 { d12_texture_free(r, &t); return false }
+	w.frame, w.frame_ready, w.frame_size = t, false, alloc
+	if r.hwnd == nil { r.buffer_size, r.source_size = r.size, r.size }
+	if render_trace() { fmt.eprint("render: d3d12: frame image {}x{} for {}x{}\n", alloc.x, alloc.y, r.size.x, r.size.y) }
+	return true
+}
+
+// Exchanges the frame with the image a frame is drawn into on the side (verify), made at the frame's allocation.
+@(private)
+d12_damage_side_swap :: proc(r: ^Renderer) {
+	w := &r.d12_window
+	if w.side.res == nil {
+		if t, ok := d12_texture_make(r, w.frame_size, 1, r.frame_format, r.frame_view, true); ok { w.side = t }
+	}
+	w.frame, w.side = w.side, w.frame
+	w.frame_ready, w.side_ready = w.side_ready, w.frame_ready
+}
+
+////////////////////////////////
+// Descriptors
+
+@(private)
+d12_cpu_alloc :: proc(r: ^Renderer, h: ^D12_Cpu_Heap) -> i32 {
+	if n := h.free.count; n > 0 { v, _ := collections.pop(&h.free); return v }
+	if h.next == h.blocks.count * D12_CPU_BLOCK {
+		desc := d3d12.DESCRIPTOR_HEAP_DESC{Type = h.type, NumDescriptors = D12_CPU_BLOCK}
+		heap: ^d3d12.IDescriptorHeap
+		if hr_failed(r.d12.device.CreateDescriptorHeap(r.d12.device, &desc, d3d12.IDescriptorHeap_UUID, (^rawptr)(&heap))) || heap == nil { return 0 }
+		start: d3d12.CPU_DESCRIPTOR_HANDLE
+		heap.GetCPUDescriptorHandleForHeapStart(heap, &start)
+		_ = collections.append(&h.blocks, heap)
+		_ = collections.append(&h.starts, start.ptr)
+	}
+	h.next += 1
+	return i32(h.next)
+}
+
+@(private)
+d12_cpu_handle :: proc(h: ^D12_Cpu_Heap, index: i32) -> d3d12.CPU_DESCRIPTOR_HANDLE {
+	i := int(index) - 1
+	return {ptr = h.starts.data[i / D12_CPU_BLOCK] + uint(i % D12_CPU_BLOCK) * h.inc}
+}
+
+// (a CPU descriptor is read when a command names it, or copied into the slot's heap: it is free again at once)
+@(private)
+d12_cpu_free :: proc(h: ^D12_Cpu_Heap, index: ^i32) {
+	if index^ > 0 { _ = collections.append(&h.free, index^) }
+	index^ = 0
+}
+
+@(private)
+d12_cpu_heap_release :: proc(h: ^D12_Cpu_Heap) {
+	for b in collections.to_slice(&h.blocks) { b.Release(b) }
+	collections.destroy(&h.blocks); collections.destroy(&h.starts); collections.destroy(&h.free)
+	h^ = {type = h.type}
+}
+
+// A view of levels [base, base + count) of a texture, in the CPU heap of views.
+@(private)
+d12_srv_make :: proc(r: ^Renderer, res: ^d3d12.IResource, format: dxgi.FORMAT, base, count: int) -> i32 {
+	index := d12_cpu_alloc(r, &r.d12.views)
+	if index == 0 { return 0 }
+	desc := d3d12.SHADER_RESOURCE_VIEW_DESC{Format = format, ViewDimension = .TEXTURE2D, Shader4ComponentMapping = d3d12.DEFAULT_SHADER_4_COMPONENT_MAPPING}
+	desc.Texture2D = {MostDetailedMip = u32(base), MipLevels = u32(count)}
+	r.d12.device.CreateShaderResourceView(r.d12.device, res, &desc, d12_cpu_handle(&r.d12.views, index))
+	return index
+}
+
+// A render target view of one level of a texture.
+@(private)
+d12_rtv_make :: proc(r: ^Renderer, res: ^d3d12.IResource, format: dxgi.FORMAT, level: int) -> i32 {
+	index := d12_cpu_alloc(r, &r.d12.rtvs)
+	if index == 0 { return 0 }
+	desc := d3d12.RENDER_TARGET_VIEW_DESC{Format = format, ViewDimension = .TEXTURE2D}
+	desc.Texture2D.MipSlice = u32(level)
+	r.d12.device.CreateRenderTargetView(r.d12.device, res, &desc, d12_cpu_handle(&r.d12.rtvs, index))
+	return index
+}
+
+// The views of a batch's empty texture slots: null descriptors, which read zeros.
+@(private)
+d12_null_views :: proc(r: ^Renderer) -> bool {
+	v := &r.d12
+	if v.null_srv != 0 { return true }
+	v.null_srv = d12_cpu_alloc(r, &v.views)
+	v.null_srv_uint = d12_cpu_alloc(r, &v.views)
+	if v.null_srv == 0 || v.null_srv_uint == 0 { return false }
+	desc := d3d12.SHADER_RESOURCE_VIEW_DESC{Format = .R8G8B8A8_UNORM, ViewDimension = .TEXTURE2D, Shader4ComponentMapping = d3d12.DEFAULT_SHADER_4_COMPONENT_MAPPING}
+	desc.Texture2D.MipLevels = 1
+	v.device.CreateShaderResourceView(v.device, nil, &desc, d12_cpu_handle(&v.views, v.null_srv))
+	desc.Format = .R16G16_UINT
+	v.device.CreateShaderResourceView(v.device, nil, &desc, d12_cpu_handle(&v.views, v.null_srv_uint))
+	return true
+}
+
+// n descriptors of the open slot's shader-visible heap: a reservation (d12_views_reserve) made room for them.
+@(private)
+d12_views_take :: proc(r: ^Renderer, n: int) -> (cpu: d3d12.CPU_DESCRIPTOR_HANDLE, gpu: d3d12.GPU_DESCRIPTOR_HANDLE) {
+	h := &r.d12.slots[r.d12.cur].views
+	at := h.used
+	ensure(at + n <= h.size, "d12_views_take: shader-visible descriptor heap reservation undercounted")
+	h.used = at + n
+	inc := r.d12.views.inc
+	return {ptr = h.cpu + uint(at) * inc}, {ptr = h.gpu + u64(at) * u64(inc)}
+}
+
+// Copies the CPU views of src (0: the null view, or that of null_views at the same place) into descriptors of the slot's heap:
+// the table that binds them.
+@(private)
+d12_views_table :: proc(r: ^Renderer, src: []i32, null_views: []i32 = nil) -> d3d12.GPU_DESCRIPTOR_HANDLE {
+	v := &r.d12
+	cpu, gpu := d12_views_take(r, len(src))
+	for s, i in src {
+		index := s
+		if index == 0 { index = i < len(null_views) && null_views[i] != 0 ? null_views[i] : v.null_srv }
+		dst := d3d12.CPU_DESCRIPTOR_HANDLE{ptr = cpu.ptr + uint(i) * v.views.inc}
+		v.device.CopyDescriptorsSimple(v.device, 1, dst, d12_cpu_handle(&v.views, index), .CBV_SRV_UAV)
+	}
+	return gpu
+}
+
+// Room for n descriptors in the open slot's shader-visible heap, what one frame binds: the slot is submitted first when it
+// holds others, and its heap made larger when it is too small.
+@(private)
+d12_views_reserve :: proc(r: ^Renderer, n: int) -> bool {
+	if !d12_slot_ready(r) { return false }
+	v := &r.d12
+	h := &v.slots[v.cur].views
+	if h.heap != nil && h.used + n <= h.size { return true }
+	if h.used > 0 {
+		d12_flush(r)
+		if !d12_slot_ready(r) { return false }
+		h = &v.slots[v.cur].views
+	}
+	if h.heap != nil && n <= h.size { return true }
+	if fault_hit(.Alloc_Buffer) { return false }
+	size := max(D12_VIEWS_MIN, h.size)
+	for size < n { size *= 2 }
+	desc := d3d12.DESCRIPTOR_HEAP_DESC{Type = .CBV_SRV_UAV, NumDescriptors = u32(size), Flags = {.SHADER_VISIBLE}}
+	heap: ^d3d12.IDescriptorHeap
+	if hr := v.device.CreateDescriptorHeap(v.device, &desc, d3d12.IDescriptorHeap_UUID, (^rawptr)(&heap)); hr_failed(hr) || heap == nil {
+		if is_device_loss(hr) { d12_lost(r, "CreateDescriptorHeap", hr) }
+		return false
+	}
+	if h.heap != nil { d12_garbage(r, (^win.IUnknown)(h.heap)) }
+	cpu: d3d12.CPU_DESCRIPTOR_HANDLE
+	gpu: d3d12.GPU_DESCRIPTOR_HANDLE
+	heap.GetCPUDescriptorHandleForHeapStart(heap, &cpu)
+	heap.GetGPUDescriptorHandleForHeapStart(heap, &gpu)
+	h^ = {heap = heap, cpu = cpu.ptr, gpu = gpu.ptr, size = size}
+	// (the open list names the slot's heap: the new one from now on)
+	if v.open { heaps := [1]^d3d12.IDescriptorHeap{heap}; v.list.SetDescriptorHeaps(v.list, 1, &heaps[0]) }
+	return true
+}
+
+////////////////////////////////
+// Resources, states, garbage
+
+// Moves a resource (every subresource) to a state, unless it is in it.
+@(private)
+d12_state :: proc(r: ^Renderer, res: ^D12_Resource, state: d3d12.RESOURCE_STATES) {
+	if res.res == nil || res.state == state { return }
+	cmd := d12_cmd(r)
+	if cmd == nil { return }
+	b := d3d12.RESOURCE_BARRIER{Type = .TRANSITION}
+	b.Transition = {pResource = res.res, Subresource = d3d12.RESOURCE_BARRIER_ALL_SUBRESOURCES, StateBefore = res.state, StateAfter = state}
+	cmd.ResourceBarrier(cmd, 1, &b)
+	res.state = state
+}
+
+// The state a texture is read in by the shaders.
+@(private) D12_READ :: d3d12.RESOURCE_STATE_ALL_SHADER_RESOURCE
+
+// What the commands recorded so far may still use goes once they have run (presents: and once the device made
+// D12_RETIRED_PRESENTS presents more, what a window's present may read).
+@(private)
+d12_garbage :: proc(r: ^Renderer, obj: ^win.IUnknown, presents: bool = false) {
+	if obj == nil { return }
+	v := &r.d12
+	_ = collections.append(&v.garbage, D12_Garbage{serial = v.serial, presents = presents && r.hwnd != nil ? v.presents + D12_RETIRED_PRESENTS : 0, obj = obj})
+}
+
+// Frees what waited for serials that have completed (all: everything, the device idle).
+@(private)
+d12_garbage_collect :: proc(v: ^D12_State, all: bool = false) {
+	for i := v.garbage.count - 1; i >= 0; i -= 1 {
+		g := v.garbage.data[i]
+		if !all && (g.serial > v.done || v.presents < g.presents) { continue }
+		g.obj.Release(g.obj)
+		_ = collections.unordered_remove(&v.garbage, i)
+	}
+	for i := v.retired.count - 1; i >= 0; i -= 1 {
+		ret := v.retired.data[i]
+		if !all && (ret.serial > v.done || v.presents < ret.presents + D12_RETIRED_PRESENTS) { continue }
+		ret.swapchain.Release(ret.swapchain)
+		_ = collections.unordered_remove(&v.retired, i)
+	}
+}
+
+// A committed resource of desc in a heap of kind, in state.
+@(private)
+d12_committed :: proc(r: ^Renderer, kind: d3d12.HEAP_TYPE, desc: ^d3d12.RESOURCE_DESC, state: d3d12.RESOURCE_STATES, clear: ^d3d12.CLEAR_VALUE = nil) -> ^d3d12.IResource {
+	props := d3d12.HEAP_PROPERTIES{Type = kind}
+	res: ^d3d12.IResource
+	if hr := r.d12.device.CreateCommittedResource(r.d12.device, &props, {}, desc, state, clear, d3d12.IResource_UUID, (^rawptr)(&res)); hr_failed(hr) {
+		if is_device_loss(hr) { d12_lost(r, "CreateCommittedResource", hr) }
+		return nil
+	}
+	return res
+}
+
+// A buffer of size bytes: UPLOAD (mapped for good), READBACK (mapped when read), or DEFAULT (VRAM storage tables and vertices).
+// A storage buffer is a UAV (Bento's storage(n)): DEFAULT buffers allow it so shaders always read from VRAM on discrete GPUs.
+@(private)
+d12_buffer_make :: proc(r: ^Renderer, size: int, kind: d3d12.HEAP_TYPE) -> (b: D12_Buffer, ok: bool) {
+	if fault_hit(.Alloc_Buffer) { return {}, false }
+	desc := d3d12.RESOURCE_DESC{
+		Dimension = .BUFFER, Width = u64(max(size, 16)), Height = 1, DepthOrArraySize = 1, MipLevels = 1,
+		Format = .UNKNOWN, SampleDesc = {Count = 1}, Layout = .ROW_MAJOR,
+	}
+	state: d3d12.RESOURCE_STATES
+	#partial switch kind {
+	case .UPLOAD: state = d3d12.RESOURCE_STATE_GENERIC_READ
+	case .READBACK: state = {.COPY_DEST}
+	case .DEFAULT: desc.Flags = {.ALLOW_UNORDERED_ACCESS}
+	}
+	b.res = d12_committed(r, kind, &desc, state)
+	if b.res == nil { return {}, false }
+	b.size, b.state = size, state
+	b.gpu = u64(b.res.GetGPUVirtualAddress(b.res))
+	if kind == .UPLOAD {
+		p: rawptr
+		empty := d3d12.RANGE{}
+		if hr := b.res.Map(b.res, 0, &empty, &p); hr_failed(hr) {
+			if is_device_loss(hr) { d12_lost(r, "Map", hr) }
+			b.res.Release(b.res)
+			return {}, false
+		}
+		b.mapped = ([^]u8)(p)
+	}
+	return b, true
+}
+
+@(private)
+d12_buffer_free :: proc(b: ^D12_Buffer) {
+	if b.res != nil { b.res.Release(b.res) }
+	b^ = {}
+}
+
+@(private)
+d12_garbage_buffer :: proc(r: ^Renderer, b: ^D12_Buffer) {
+	if b.res != nil { d12_garbage(r, (^win.IUnknown)(b.res)) }
+	b^ = {}
+}
+
+// A texture of size and levels mip levels in the resource format, sampled through view (every level). target: it can be drawn
+// into (an RTV of level 0 in view); mips_drawn: its levels are drawn (d12_fill_mips). Its texels start at zero: a committed
+// resource is zeroed, and one drawn into is cleared (a compressed render target must be initialized by a clear).
+@(private)
+d12_texture_make :: proc(r: ^Renderer, size: [2]int, levels: int, format, view: dxgi.FORMAT, target: bool, mips_drawn: bool = false) -> (t: D12_Texture, ok: bool) {
+	v := &r.d12
+	if size.x <= 0 || size.y <= 0 || v.device == nil { return }
+	desc := d3d12.RESOURCE_DESC{
+		Dimension = .TEXTURE2D, Width = u64(size.x), Height = u32(size.y), DepthOrArraySize = 1, MipLevels = u16(levels),
+		Format = format, SampleDesc = {Count = 1}, Layout = .UNKNOWN,
+	}
+	drawn := target || mips_drawn
+	if drawn { desc.Flags += {.ALLOW_RENDER_TARGET} }
+	state := drawn ? d3d12.RESOURCE_STATES{.RENDER_TARGET} : d3d12.RESOURCE_STATES{.COPY_DEST}
+	clear := d3d12.CLEAR_VALUE{Format = view}   // (transparent: what layers and passes are cleared to)
+	t.res = d12_committed(r, .DEFAULT, &desc, state, drawn ? &clear : nil)
+	if t.res == nil { return {}, false }
+	t.state, t.format, t.levels, t.size = state, format, levels, size
+	t.srv = d12_srv_make(r, t.res, view, 0, levels)
+	if target { t.rtv = d12_rtv_make(r, t.res, view, 0) }
+	if t.srv == 0 || (target && t.rtv == 0) { d12_texture_free(r, &t); return {}, false }
+	if drawn {
+		if cmd := d12_cmd(r); cmd != nil {
+			zero := [4]f32{}
+			for level in 0 ..< levels {
+				rtv := level == 0 && t.rtv != 0 ? t.rtv : d12_rtv_make(r, t.res, view, level)
+				if rtv == 0 { continue }
+				cmd.ClearRenderTargetView(cmd, d12_cpu_handle(&v.rtvs, rtv), &zero, 0, nil)
+				if rtv != t.rtv { d12_cpu_free(&v.rtvs, &rtv) }
+			}
+		}
+	}
+	return t, true
+}
+
+// The texture's resource and views go now (nothing uses them: a failed make, the device idle).
+@(private)
+d12_texture_free :: proc(r: ^Renderer, t: ^D12_Texture) {
+	d12_cpu_free(&r.d12.views, &t.srv)
+	d12_cpu_free(&r.d12.rtvs, &t.rtv)
+	if t.res != nil { t.res.Release(t.res) }
+	t^ = {}
+}
+
+// The texture's views go now, its resource once the commands recorded so far have run (presents: and once the device made
+// D12_RETIRED_PRESENTS presents more: a window's size-bound image).
+@(private)
+d12_garbage_texture :: proc(r: ^Renderer, t: ^D12_Texture, presents: bool = false) {
+	d12_cpu_free(&r.d12.views, &t.srv)
+	d12_cpu_free(&r.d12.rtvs, &t.rtv)
+	if t.res != nil { d12_garbage(r, (^win.IUnknown)(t.res), presents) }
+	t^ = {}
+}
+
+////////////////////////////////
+// Frames in flight: the open list, the rings, submission
+
+// Whether the current slot can safely record commands (device alive and slot's allocator not pending on the GPU).
+@(private)
+d12_slot_ready :: proc(r: ^Renderer) -> bool {
+	return !r.lost && r.d12.device != nil && !r.d12.slots[r.d12.cur].pending
+}
+
+// The command list being recorded (opened on first use, with the slot's descriptor heap). nil when the device is lost or the
+// current slot is still pending on the GPU.
+@(private)
+d12_cmd :: proc(r: ^Renderer) -> ^d3d12.IGraphicsCommandList {
+	v := &r.d12
+	if !v.open {
+		if !d12_slot_ready(r) { return nil }
+		s := &v.slots[v.cur]
+		if hr := v.list.Reset(v.list, s.alloc, nil); hr_failed(hr) {
+			d12_lost(r, "Reset", hr)
+			return nil
+		}
+		v.open = true
+		if s.views.heap != nil { heaps := [1]^d3d12.IDescriptorHeap{s.views.heap}; v.list.SetDescriptorHeaps(v.list, 1, &heaps[0]) }
+	}
+	return v.list
+}
+
+// A device gone (or a fence it never reaches): the renderer is lost, and says so once.
+@(private)
+d12_lost :: proc(r: ^Renderer, what: string, hr: win.HRESULT) {
+	r.lost = true
+	if !r.d12.lost_said {
+		r.d12.lost_said = true
+		reason: win.HRESULT = r.d12.device != nil ? r.d12.device.GetDeviceRemovedReason(r.d12.device) : 0
+		fmt.eprint("render: d3d12: {}: 0x{:x} (removed: 0x{:x}): the device is lost\n", what, u32(hr), u32(reason))
+		if hr_failed(reason) { d12_dred_report(r.d12.device) }
+	}
+}
+
+// Submits what is recorded (nothing open: nothing) and moves to the next slot, which waits for its last submit. wait: until
+// the GPU has run everything.
+@(private)
+d12_flush :: proc(r: ^Renderer, wait: bool = false) {
+	v := &r.d12
+	if v.device == nil { return }
+	if v.open {
+		d12_submit(r)
+		d12_advance(r)
+	}
+	if wait { for i in 0 ..< D12_FRAMES { d12_slot_wait(r, i) } }
+	d12_garbage_collect(v)
+}
+
+// Closes and submits the open list; its fence value is the slot's serial. The slot stays current: d12_advance moves on.
+@(private)
+d12_submit :: proc(r: ^Renderer) {
+	v := &r.d12
+	s := &v.slots[v.cur]
+	if d12_cmd(r) == nil { return }
+	hr := v.list.Close(v.list)
+	v.open = false
+	if r.lost { return }
+	if hr_failed(hr) { d12_lost(r, "Close", hr); return }
+	lists := [1]^d3d12.ICommandList{(^d3d12.ICommandList)(v.list)}
+	v.queue.ExecuteCommandLists(v.queue, 1, &lists[0])
+	if shr := v.queue.Signal(v.queue, v.fence, v.serial); hr_failed(shr) {
+		d12_lost(r, "Signal", shr)
+		return
+	}
+	s.pending, s.serial = true, v.serial
+	// (every buffer decays to COMMON once the lists that used it ran: the next use starts from there)
+	for &h in r.heaps { h.d12.state = {} }
+	for &sl in v.slots { sl.tables.state = {} }
+	if reason := v.device.GetDeviceRemovedReason(v.device); hr_failed(reason) { d12_lost(r, "ExecuteCommandLists", reason) }
+}
+
+// The next slot becomes current once its last submit has run (D12_FRAMES frames in flight).
+@(private)
+d12_advance :: proc(r: ^Renderer) {
+	v := &r.d12
+	v.open = false
+	v.serial += 1
+	v.cur = (v.cur + 1) % D12_FRAMES
+	d12_slot_wait(r, v.cur)
+	n := &v.slots[v.cur]
+	if n.pending { return }   // (a fence never reached: the device is taken as lost, nothing more is recorded into it)
+	n.used, n.views.used, n.tables_used = 0, 0, 0
+	n.alloc.Reset(n.alloc)
+}
+
+// The fence's value, kept in done: UINT64_MAX says the device is removed.
+@(private)
+d12_completed :: proc(r: ^Renderer) -> u64 {
+	v := &r.d12
+	value := v.fence.GetCompletedValue(v.fence)
+	if value == max(u64) {
+		d12_lost(r, "GetCompletedValue", v.device.GetDeviceRemovedReason(v.device))
+		return v.done
+	}
+	v.done = max(v.done, value)
+	return value
+}
+
+// Whether the system removed the device (its fences will not move again).
+@(private)
+d12_removed :: proc(r: ^Renderer) -> bool {
+	return r.d12.device == nil || hr_failed(r.d12.device.GetDeviceRemovedReason(r.d12.device))
+}
+
+// How long a fence wait allows before taking the device as lost (120 s on WARP, matching Vulkan's lavapipe timeout).
+@(private)
+d12_fence_timeout :: proc(r: ^Renderer) -> u32 {
+	return r.d12.software || r.software ? D12_FENCE_WAIT_SOFTWARE_MS : D12_FENCE_WAIT_MS
+}
+
+// Waits until the fence reaches target, resetting the auto-reset event before SetEventOnCompletion and looping until the
+// deadline in case of a stale signal. False when the device was removed or timed out.
+@(private)
+d12_fence_wait :: proc(r: ^Renderer, target: u64) -> bool {
+	v := &r.d12
+	if d12_completed(r) >= target { return true }
+	deadline := time.monotonic_advance(time.monotonic_now(), time.from_milliseconds(i64(d12_fence_timeout(r))))
+	for d12_completed(r) < target {
+		if d12_removed(r) {
+			d12_lost(r, "a fence of a removed device", v.device.GetDeviceRemovedReason(v.device))
+			return false
+		}
+		rem := time.monotonic_diff(time.monotonic_now(), deadline)
+		if rem <= 0 {
+			d12_lost(r, "a fence the GPU did not reach", 0)
+			return false
+		}
+		rem_ms := u32(max(time.duration_milliseconds(rem), 1))
+		win.ResetEvent(v.event)
+		if hr := v.fence.SetEventOnCompletion(v.fence, target, v.event); hr_failed(hr) {
+			d12_lost(r, "SetEventOnCompletion", hr)
+			return false
+		}
+		res := win.WaitForSingleObject(v.event, rem_ms)
+		if d12_completed(r) >= target { return true }
+		if res != win.WAIT_OBJECT_0 {
+			d12_lost(r, "a fence the GPU did not reach", 0)
+			return false
+		}
+	}
+	return v.done >= target
+}
+
+// Waits for everything the queue was given, the presents DXGI queued after the last submit included (a value of the fence
+// signalled now, behind them); the device removed: nothing to wait for. Nothing may be open.
+@(private)
+d12_idle :: proc(r: ^Renderer) {
+	v := &r.d12
+	if v.device == nil || v.queue == nil || v.open { return }
+	if !d12_removed(r) && hr_ok(v.queue.Signal(v.queue, v.fence, v.serial)) {
+		d12_fence_wait(r, v.serial)
+		v.serial += 1
+	}
+	for &s in v.slots { if s.pending && s.serial <= v.done { s.pending = false } }
+	d12_garbage_collect(v)
+}
+
+// Waits for a slot's submit, if it has one.
+@(private)
+d12_slot_wait :: proc(r: ^Renderer, i: int) {
+	v := &r.d12
+	s := &v.slots[i]
+	if !s.pending { return }
+	// (waited for even when the renderer says it is lost: a loss simulated, or said by another call, leaves the GPU running what
+	// was submitted. Only a device the system removed has nothing to wait for)
+	if !d12_fence_wait(r, s.serial) { return }   // (still pending: what it holds is never freed early)
+	s.pending = false
+}
+
+// Waits until the commands of serial have run (what is still recorded is submitted first).
+@(private)
+d12_serial_wait :: proc(r: ^Renderer, serial: u64) {
+	v := &r.d12
+	if serial <= v.done { return }
+	if serial >= v.serial && v.open { d12_flush(r) }
+	for i in 0 ..< D12_FRAMES { if v.slots[i].pending && v.slots[i].serial <= serial { d12_slot_wait(r, i) } }
+}
+
+// Whether the commands of serial have run, without waiting. What is still recorded is submitted, so that it runs.
+@(private)
+d12_serial_done :: proc(r: ^Renderer, serial: u64) -> bool {
+	v := &r.d12
+	if serial <= v.done { return true }
+	if serial >= v.serial && v.open { d12_flush(r) }
+	d12_completed(r)
+	for &s in v.slots { if s.pending && s.serial <= v.done { s.pending = false } }
+	d12_garbage_collect(v)
+	return serial <= v.done
+}
+
+// Room for n bytes in the open slot's ring, what one frame writes: the slot is submitted first when it holds other work, and its
+// ring made larger when it is too small.
+@(private)
+d12_ring_reserve :: proc(r: ^Renderer, n: int) -> bool {
+	if !d12_slot_ready(r) { return false }
+	v := &r.d12
+	s := &v.slots[v.cur]
+	if s.ring.res != nil && align_up(s.used, D12_TEXEL_ALIGN) + n <= s.ring.size { return true }
+	if s.used > 0 {
+		d12_flush(r)
+		if !d12_slot_ready(r) { return false }
+		s = &v.slots[v.cur]
+	}
+	if s.ring.res != nil && n <= s.ring.size { return true }
+	// (nothing of this slot's ring is used by the commands recorded: it goes after them)
+	d12_garbage_buffer(r, &s.ring)
+	size := D12_RING_MIN_BYTES
+	for size < n { size *= 2 }
+	ring := d12_buffer_make(r, size, .UPLOAD) or { return false }
+	s.ring = ring
+	return true
+}
+
+// Room for n bytes in the open slot's VRAM storage tables buffer and its CPU-mapped UPLOAD staging buffer.
+@(private)
+d12_tables_reserve :: proc(r: ^Renderer, n: int) -> bool {
+	if !d12_slot_ready(r) { return false }
+	s := &r.d12.slots[r.d12.cur]
+	if s.tables.res != nil && s.tables_upload.res != nil && s.tables_used + n <= s.tables.size { return true }
+	if s.tables_used > 0 {
+		d12_flush(r)
+		if !d12_slot_ready(r) { return false }
+		s = &r.d12.slots[r.d12.cur]
+	}
+	if s.tables.res != nil && s.tables_upload.res != nil && n <= s.tables.size { return true }
+	d12_garbage_buffer(r, &s.tables)
+	d12_garbage_buffer(r, &s.tables_upload)
+	size := D12_RING_MIN_BYTES
+	for size < n { size *= 2 }
+	t := d12_buffer_make(r, size, .DEFAULT) or { return false }
+	u := d12_buffer_make(r, size, .UPLOAD) or { d12_buffer_free(&t); return false }
+	s.tables, s.tables_upload, s.tables_used = t, u, 0
+	return true
+}
+
+// Copies bytes [start, end) written into the slot's UPLOAD table staging buffer into its DEFAULT VRAM UAV buffer and
+// transitions the VRAM buffer to UNORDERED_ACCESS so shaders never read tables over PCIe.
+@(private)
+d12_tables_upload :: proc(r: ^Renderer, start, end: int) {
+	s := &r.d12.slots[r.d12.cur]
+	if s.tables.res == nil || s.tables_upload.res == nil { return }
+	cmd := d12_cmd(r)
+	if cmd == nil { return }
+	if end > start {
+		d12_buffer_state(r, &s.tables, {.COPY_DEST})
+		cmd.CopyBufferRegion(cmd, s.tables.res, u64(start), s.tables_upload.res, u64(start), u64(end - start))
+	}
+	d12_buffer_state(r, &s.tables, {.UNORDERED_ACCESS})
+}
+
+// n bytes of the open slot's ring, align aligned: their offset. A reservation made room for them.
+@(private)
+d12_ring_take :: proc(r: ^Renderer, n, align: int) -> (offset: int) {
+	s := &r.d12.slots[r.d12.cur]
+	offset = align_up(s.used, align)
+	s.used = offset + n
+	return
+}
+
+// Copies n bytes into the ring (data nil: only takes them): where they are. ok false: no room could be made.
+@(private)
+d12_upload :: proc(r: ^Renderer, data: rawptr, n: int, align := D12_ALIGN) -> (ring: ^D12_Buffer, offset: int, ok: bool) {
+	if !d12_ring_reserve(r, n + align) { return nil, 0, false }
+	s := &r.d12.slots[r.d12.cur]
+	offset = d12_ring_take(r, n, align)
+	if n > 0 && data != nil { intrinsics.mem_copy(s.ring.mapped[offset:], data, n) }
+	return &s.ring, offset, true
+}
+
+////////////////////////////////
+// Textures
+
+// The storage of a texture described by td (kind, size, mips, space), zeroed.
+@(private)
+d12_texture_objects :: proc(r: ^Renderer, td: ^Texture_Data) -> bool {
+	if td.canvas != 0 { return canvas_texture_objects(r, td) }   // (a canvas is drawn into: d12_canvas)
+	format := dxgi.FORMAT.R8_UNORM
+	levels := 1
+	mips := false
+	#partial switch td.kind {
+	case .RGBA:
+		format = td.space == .Srgb ? .R8G8B8A8_UNORM : .R8G8B8A8_UNORM_SRGB
+		mips = td.mips
+	case .Slug_Curves: format = .R16G16B16A16_FLOAT
+	case .Slug_Bands: format = .R16G16_UINT
+	case .Data:
+		format = td.data_format == .R8 ? .R8_UNORM : .R8G8B8A8_UNORM
+		mips = td.mips
+	}
+	if mips { levels = int((proc "contextless" (_v: u64) -> u64 { if _v == 0 do return 0; return 63 - intrinsics.count_leading_zeros(_v) })(u64(u32(max(td.w, td.h))))) + 1 }
+	t := d12_texture_make(r, {td.w, td.h}, levels, format, format, false, mips) or { return false }
+	td.d12 = t
+	td.mip_count = levels
+	td.mips_dirty = false
+	return true
+}
+
+// A pooled layer target (fp16 or 8-bit, mips when asked) or a snapshot of the frame (its storage, sampled in its blend space).
+@(private)
+d12_target_objects :: proc(r: ^Renderer, td: ^Texture_Data) -> bool {
+	if td.kind == .Snapshot {
+		t := d12_texture_make(r, {td.w, td.h}, 1, r.frame_format, r.frame_view, false) or { return false }
+		td.d12 = t
+		return true
+	}
+	format: dxgi.FORMAT = td.unorm ? .R8G8B8A8_UNORM : .R16G16B16A16_FLOAT
+	levels := 1
+	if td.mips {
+		for s := max(td.w, td.h); s > 1; s /= 2 { levels += 1 }
+		td.mip_count = levels
+	}
+	t := d12_texture_make(r, {td.w, td.h}, levels, format, format, true, td.mips) or { return false }
+	td.d12 = t
+	return true
+}
+
+@(private)
+d12_max_texture_size :: proc(r: ^Renderer) -> int { return r.d12.max_tex > 0 ? r.d12.max_tex : d3d12.REQ_TEXTURE2D_U_OR_V_DIMENSION }
+
+@(private)
+d12_create_texture_r8 :: proc(r: ^Renderer, size: int) -> Texture {
+	defer d12_debug_flush(r)
+	if size <= 0 || size > d12_max_texture_size(r) || r.d12.device == nil { return 0 }
+	td := Texture_Data{size = size, w = size, h = size, kind = .R8}
+	if !d12_texture_objects(r, &td) { return 0 }
+	return add_texture(r, td)
+}
+
+@(private)
+d12_create_texture_rgba :: proc(r: ^Renderer, w, h: int, mips: bool = true) -> Texture {
+	defer d12_debug_flush(r)
+	limit := d12_max_texture_size(r)
+	if w <= 0 || h <= 0 || w > limit || h > limit || r.d12.device == nil { return 0 }
+	td := Texture_Data{w = w, h = h, size = max(w, h), kind = .RGBA, space = r.space}
+	td.mips = mips && (w > 1 || h > 1)
+	if !d12_texture_objects(r, &td) { return 0 }
+	return add_texture(r, td)
+}
+
+@(private)
+d12_create_texture_data :: proc(r: ^Renderer, w, h: int, format: Data_Format, mips: bool) -> Texture {
+	defer d12_debug_flush(r)
+	limit := d12_max_texture_size(r)
+	if w <= 0 || h <= 0 || w > limit || h > limit || r.d12.device == nil { return 0 }
+	td := Texture_Data{w = w, h = h, size = max(w, h), kind = .Data, data_format = format}
+	td.mips = mips && (w > 1 || h > 1)
+	if !d12_texture_objects(r, &td) { return 0 }
+	return add_texture(r, td)
+}
+
+// Writes a w x h block at (x, y) of level 0: rows of w * texel bytes, pitch bytes apart in data. Through the ring, at the
+// pitch a copy asks (D12_PITCH_ALIGN).
+@(private)
+d12_write_texels :: proc(r: ^Renderer, t: ^D12_Texture, x, y, w, h: int, data: rawptr, pitch, texel: int) {
+	if t.res == nil || r.lost || w <= 0 || h <= 0 { return }
+	row := w * texel
+	stride := align_up(row, D12_PITCH_ALIGN)
+	ring, offset, ok := d12_upload(r, nil, stride * h, D12_TEXEL_ALIGN)
+	if !ok { return }
+	src := ([^]u8)(data)
+	for k in 0 ..< h { intrinsics.mem_copy(ring.mapped[offset + k * stride:], src[k * pitch:], row) }
+	cmd := d12_cmd(r)
+	if cmd == nil { return }
+	d12_state(r, &t.resource, {.COPY_DEST})
+	dst := d3d12.TEXTURE_COPY_LOCATION{pResource = t.res, Type = .SUBRESOURCE_INDEX}
+	from := d3d12.TEXTURE_COPY_LOCATION{pResource = ring.res, Type = .PLACED_FOOTPRINT}
+	from.PlacedFootprint = {Offset = u64(offset), Footprint = {Format = t.format, Width = u32(w), Height = u32(h), Depth = 1, RowPitch = u32(stride)}}
+	cmd.CopyTextureRegion(cmd, &dst, u32(x), u32(y), 0, &from, nil)
+}
+
+@(private)
+d12_update_texture_r8 :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: []u8, pitch: int) {
+	defer d12_debug_flush(r)
+	if int(t) <= 0 || int(t) >= r.textures.count || w <= 0 || h <= 0 { return }
+	td := &r.textures.data[int(t)]
+	if td.d12.res == nil || len(pixels) < pitch * (h - 1) + w || x < 0 || y < 0 || x + w > td.w || y + h > td.h { return }
+	d12_write_texels(r, &td.d12, x, y, w, h, raw_data(pixels), pitch, 1)
+}
+
+@(private)
+d12_update_texture_rgba :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: []u8, stride: int = 0) {
+	defer d12_debug_flush(r)
+	if int(t) <= 0 || int(t) >= r.textures.count { return }
+	td := &r.textures.data[int(t)]
+	if td.kind != .RGBA || td.d12.res == nil || w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > td.w || y + h > td.h { return }
+	pitch := stride > 0 ? stride : w * 4
+	if len(pixels) < pitch * (h - 1) + w * 4 { return }
+	data, row, _ := premultiply_upload(r, td, w, h, pixels, pitch)
+	d12_write_texels(r, &td.d12, x, y, w, h, data, row, 4)
+	if td.mips { td.mips_dirty = true }
+}
+
+@(private)
+d12_update_texture_data :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: []u8, stride: int) {
+	defer d12_debug_flush(r)
+	if int(t) <= 0 || int(t) >= r.textures.count { return }
+	td := &r.textures.data[int(t)]
+	texel := td.data_format == .R8 ? 1 : 4
+	if td.kind != .Data || td.d12.res == nil || w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > td.w || y + h > td.h { return }
+	pitch := stride > 0 ? stride : w * texel
+	if len(pixels) < pitch * (h - 1) + w * texel { return }
+	d12_write_texels(r, &td.d12, x, y, w, h, raw_data(pixels), pitch, texel)
+	if td.mips { td.mips_dirty = true }
+}
+
+@(private)
+d12_destroy_texture :: proc(r: ^Renderer, t: Texture) {
+	if int(t) <= 0 || int(t) >= r.textures.count { return }
+	if r.textures.data[int(t)].kind == .None { return }
+	canvas_state_free(r, t)   // (a canvas's clip masks go back to the pool)
+	td := &r.textures.data[int(t)]
+	d12_garbage_texture(r, &td.d12)
+	td^ = {}
+	_ = collections.append(&r.free_textures, t)
+}
+
+// The two glyph data textures of Slug text: rows rows each, one per glyph page.
+@(private)
+d12_create_slug_textures :: proc(r: ^Renderer, rows: int) -> (curves, bands: Texture) {
+	defer d12_debug_flush(r)
+	if rows <= 0 || rows > d12_max_texture_size(r) || r.d12.device == nil { return 0, 0 }
+	cd := Texture_Data{w = SLUG_TEXTURE_WIDTH, h = rows, size = SLUG_TEXTURE_WIDTH, kind = .Slug_Curves}
+	if !d12_texture_objects(r, &cd) { return 0, 0 }
+	bd := Texture_Data{w = SLUG_TEXTURE_WIDTH, h = rows, size = SLUG_TEXTURE_WIDTH, kind = .Slug_Bands}
+	if !d12_texture_objects(r, &bd) { d12_garbage_texture(r, &cd.d12); return 0, 0 }
+	return add_texture(r, cd), add_texture(r, bd)
+}
+
+// Writes the used texels of a glyph page (that row of both textures).
+@(private)
+d12_update_slug_page :: proc(r: ^Renderer, curves, bands: Texture, page: int, c: [][4]bits.Float16, b: [][2]u16) {
+	defer d12_debug_flush(r)
+	put :: proc(r: ^Renderer, t: Texture, kind: Texture_Kind, page: int, data: rawptr, n, texel: int) {
+		if int(t) <= 0 || int(t) >= r.textures.count || n <= 0 { return }
+		td := &r.textures.data[int(t)]
+		if td.kind != kind || page < 0 || page >= td.h || n > td.w { return }
+		d12_write_texels(r, &td.d12, 0, page, n, 1, data, n * texel, texel)
+	}
+	put(r, curves, .Slug_Curves, page, raw_data(c), len(c), TEXEL_BYTES_FP16)
+	put(r, bands, .Slug_Bands, page, raw_data(b), len(b), 4)
+}
+
+////////////////////////////////
+// Retained heaps
+
+@(private)
+d12_heap_read_state :: proc(kind: Heap_Kind) -> d3d12.RESOURCE_STATES {
+	return kind == .Insts ? {.VERTEX_AND_CONSTANT_BUFFER} : {.UNORDERED_ACCESS}
+}
+
+@(private)
+d12_heap_write :: proc(r: ^Renderer, kind: Heap_Kind, offset: int, data: rawptr, n: int) {
+	defer d12_debug_flush(r)
+	h := &r.heaps[kind]
+	if n <= 0 || h.d12.res == nil || offset < 0 || offset + n > h.cap || r.lost { return }
+	stride := HEAP_STRIDE[kind]
+	ring, at, ok := d12_upload(r, data, n * stride, 16)
+	if !ok { return }
+	cmd := d12_cmd(r)
+	if cmd == nil { return }
+	d12_buffer_state(r, &h.d12, {.COPY_DEST})
+	cmd.CopyBufferRegion(cmd, h.d12.res, u64(offset * stride), ring.res, u64(at), u64(n * stride))
+}
+
+// Moves a DEFAULT buffer to a state (a buffer has one subresource).
+@(private)
+d12_buffer_state :: proc(r: ^Renderer, b: ^D12_Buffer, state: d3d12.RESOURCE_STATES) {
+	if b.res == nil || b.state == state { return }
+	cmd := d12_cmd(r)
+	if cmd == nil { return }
+	barrier := d3d12.RESOURCE_BARRIER{Type = .TRANSITION}
+	barrier.Transition = {pResource = b.res, Subresource = d3d12.RESOURCE_BARRIER_ALL_SUBRESOURCES, StateBefore = b.state, StateAfter = state}
+	cmd.ResourceBarrier(cmd, 1, &barrier)
+	b.state = state
+}
+
+@(private)
+d12_heap_grow :: proc(r: ^Renderer, kind: Heap_Kind, need: int) -> bool {
+	defer d12_debug_flush(r)
+	v := &r.d12
+	h := &r.heaps[kind]
+	stride := HEAP_STRIDE[kind]
+	if v.device == nil || r.lost { return false }
+	room := elements_within(int(max(u32)), stride)
+	if h.cap + need > room {
+		fmt.eprint("render: the retained heap {} cannot hold {} elements\n", kind, h.cap + need)
+		return false
+	}
+	ncap := min(max(h.cap * 2, h.cap + need, HEAP_MIN), room)
+	buf := d12_buffer_make(r, ncap * stride, .DEFAULT) or {
+		fmt.eprint("render: cannot grow the retained heap {} to {} bytes\n", kind, ncap * stride)
+		return false
+	}
+	if h.d12.res != nil {
+		if cmd := d12_cmd(r); cmd != nil {
+			d12_buffer_state(r, &h.d12, {.COPY_SOURCE})
+			d12_buffer_state(r, &buf, {.COPY_DEST})
+			cmd.CopyBufferRegion(cmd, buf.res, 0, h.d12.res, 0, u64(h.cap * stride))
+		}
+		d12_garbage_buffer(r, &h.d12)
+	}
+	old := h.cap
+	h.d12, h.cap = buf, ncap
+	insert_free(h, old, ncap - old)
+	return true
+}
+
+@(private)
+d12_heaps_destroy :: proc(r: ^Renderer) {
+	for &h in r.heaps {
+		d12_garbage_buffer(r, &h.d12)
+		collections.destroy(&h.free)
+		h = {}
+	}
+}
+
+////////////////////////////////
+// Root signatures, pipelines
+
+@(private)
+d12_init_pipeline :: proc(r: ^Renderer) -> bool {
+	if r.textures.count == 0 {
+		_ = collections.append(&r.textures, Texture_Data{})   // dummy slot 0
+		r.corner_smoothing = 1
+		r.blur_sigma_limit = DEFAULT_BLUR_SIGMA_LIMIT
+		r.text = text_rendering_default(r.space)
+	}
+	return d12_make_shaders(r)
+}
+
+@(private) D12_LOD_MAX :: d3d12.FLOAT32_MAX
+
+// A static sampler of register s(reg), space2 (Bento's samplers): bilinear (trilinear up to max_lod), clamped or repeated.
+@(private)
+d12_sampler :: proc(reg: u32, wrap: bool, max_lod: f32) -> d3d12.STATIC_SAMPLER_DESC {
+	mode: d3d12.TEXTURE_ADDRESS_MODE = wrap ? .WRAP : .CLAMP
+	return {Filter = .MIN_MAG_MIP_LINEAR, AddressU = mode, AddressV = mode, AddressW = .CLAMP, MaxLOD = max_lod, ShaderRegister = reg, RegisterSpace = 2, ShaderVisibility = .ALL, ComparisonFunc = .NEVER}
+}
+
+// A root signature from its parameters and static samplers.
+@(private)
+d12_root_signature :: proc(r: ^Renderer, params: []d3d12.ROOT_PARAMETER, samplers: []d3d12.STATIC_SAMPLER_DESC, input: bool) -> ^d3d12.IRootSignature {
+	desc := d3d12.ROOT_SIGNATURE_DESC{
+		NumParameters = u32(len(params)), pParameters = raw_data(params),
+		NumStaticSamplers = u32(len(samplers)), pStaticSamplers = raw_data(samplers),
+		Flags = input ? {.ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT} : {},
+	}
+	blob, errors: ^d3d12.IBlob
+	defer if errors != nil { errors.Release(errors) }
+	if hr_failed(d3d12.SerializeRootSignature(&desc, ._1_0, &blob, &errors)) {
+		if errors != nil {
+			fmt.eprint("render: d3d12: a root signature: {}\n", string(([^]u8)(errors.GetBufferPointer(errors))[:errors.GetBufferSize(errors)]))
+		}
+		return nil
+	}
+	defer blob.Release(blob)
+	rs: ^d3d12.IRootSignature
+	if hr_failed(r.d12.device.CreateRootSignature(r.d12.device, 0, blob.GetBufferPointer(blob), blob.GetBufferSize(blob), d3d12.IRootSignature_UUID, (^rawptr)(&rs))) { return nil }
+	return rs
+}
+
+@(private)
+d12_cbv :: proc(reg: u32) -> d3d12.ROOT_PARAMETER {
+	p := d3d12.ROOT_PARAMETER{ParameterType = .CBV, ShaderVisibility = .ALL}
+	p.Descriptor = {ShaderRegister = reg}
+	return p
+}
+
+@(private)
+d12_table :: proc(ranges: []d3d12.DESCRIPTOR_RANGE) -> d3d12.ROOT_PARAMETER {
+	p := d3d12.ROOT_PARAMETER{ParameterType = .DESCRIPTOR_TABLE, ShaderVisibility = .ALL}
+	p.DescriptorTable = {NumDescriptorRanges = u32(len(ranges)), pDescriptorRanges = raw_data(ranges)}
+	return p
+}
+
+// The root signatures of the shader families, on Bento's bindings, and the views of
+// empty texture slots: what every pipeline and frame of the device needs, made once per device.
+@(private)
+d12_make_shaders :: proc(r: ^Renderer) -> bool {
+	v := &r.d12
+	if v.rs_main != nil { return true }
+	if !d12_null_views(r) { return false }
+	// rect, Slug, per stripe: b0 Globals, b1 Replay, the frame's eight storage tables (u0-u7), the batch's five
+	// textures (t0-t4 of space1); s0 atlas (level 0), s1 images, s2 tiled
+	tables := [1]d3d12.DESCRIPTOR_RANGE{{RangeType = .UAV, NumDescriptors = D12_MAIN_TABLES, BaseShaderRegister = 0, RegisterSpace = 0}}
+	textures := [1]d3d12.DESCRIPTOR_RANGE{{RangeType = .SRV, NumDescriptors = D12_MAIN_TEXTURES, BaseShaderRegister = 0, RegisterSpace = 1}}
+	main := [4]d3d12.ROOT_PARAMETER{d12_cbv(0), d12_cbv(1), d12_table(tables[:]), d12_table(textures[:])}
+	main_samplers := [3]d3d12.STATIC_SAMPLER_DESC{d12_sampler(0, false, 0), d12_sampler(1, false, D12_LOD_MAX), d12_sampler(2, true, D12_LOD_MAX)}
+	v.rs_main = d12_root_signature(r, main[:], main_samplers[:], true)
+	// filter passes: b0 the pass, t0 t1 its sources; s0 bilinear, level 0 (the shader makes the transparent border)
+	fx_range := [1]d3d12.DESCRIPTOR_RANGE{{RangeType = .SRV, NumDescriptors = 2, BaseShaderRegister = 0, RegisterSpace = 1}}
+	fx := [2]d3d12.ROOT_PARAMETER{d12_cbv(0), d12_table(fx_range[:])}
+	fx_samplers := [1]d3d12.STATIC_SAMPLER_DESC{d12_sampler(0, false, 0)}
+	v.rs_fx = d12_root_signature(r, fx[:], fx_samplers[:], false)
+	// mips and the copy into a back buffer: t0 the level above (the frame); s0 bilinear
+	mip_range := [1]d3d12.DESCRIPTOR_RANGE{{RangeType = .SRV, NumDescriptors = 1, BaseShaderRegister = 0, RegisterSpace = 1}}
+	mip := [1]d3d12.ROOT_PARAMETER{d12_table(mip_range[:])}
+	mip_samplers := [1]d3d12.STATIC_SAMPLER_DESC{d12_sampler(0, false, D12_LOD_MAX)}
+	v.rs_mip = d12_root_signature(r, mip[:], mip_samplers[:], false)
+	// video: b0 the picture's parameters, t0 t1 t2 its planes; s0 bilinear
+	video_range := [1]d3d12.DESCRIPTOR_RANGE{{RangeType = .SRV, NumDescriptors = 3, BaseShaderRegister = 0, RegisterSpace = 1}}
+	video := [2]d3d12.ROOT_PARAMETER{d12_cbv(0), d12_table(video_range[:])}
+	video_samplers := [1]d3d12.STATIC_SAMPLER_DESC{d12_sampler(0, false, 0)}
+	v.rs_video = d12_root_signature(r, video[:], video_samplers[:], false)
+	// application shaders: the main bindings, then storage(8) their parameters (u8) and texture(5..8) their textures (t5-t8)
+	app_tables := [1]d3d12.DESCRIPTOR_RANGE{{RangeType = .UAV, NumDescriptors = D12_MAIN_TABLES + 1, BaseShaderRegister = 0, RegisterSpace = 0}}
+	app_textures := [1]d3d12.DESCRIPTOR_RANGE{{RangeType = .SRV, NumDescriptors = D12_MAIN_TEXTURES + MAX_APP_TEXTURES, BaseShaderRegister = 0, RegisterSpace = 1}}
+	app := [4]d3d12.ROOT_PARAMETER{d12_cbv(0), d12_cbv(1), d12_table(app_tables[:]), d12_table(app_textures[:])}
+	v.rs_app = d12_root_signature(r, app[:], main_samplers[:], true)
+	return v.rs_main != nil && v.rs_fx != nil && v.rs_mip != nil && v.rs_video != nil && v.rs_app != nil
+}
+
+@(private)
+d12_bytecode :: proc(id: D12_Shader) -> d3d12.SHADER_BYTECODE {
+	blob := d12_shader_code(id)
+	return {pShaderBytecode = raw_data(blob), BytecodeLength = d3d12.SIZE_T(len(blob))}
+}
+
+@(private)
+d12_blend_premultiplied :: proc() -> d3d12.RENDER_TARGET_BLEND_DESC {
+	return {
+		BlendEnable = true,
+		SrcBlend = .SRC_ALPHA, DestBlend = .INV_SRC_ALPHA, BlendOp = .ADD,
+		SrcBlendAlpha = .ONE, DestBlendAlpha = .INV_SRC_ALPHA, BlendOpAlpha = .ADD,
+		LogicOp = .NOOP, RenderTargetWriteMask = 0xF,
+	}
+}
+
+// A graphics pipeline into one target of format: instanced reads Rect_Inst per instance (rect, Slug), else a full-screen
+// triangle (filter, mip, copy, video).
+@(private)
+d12_pipeline_create :: proc(r: ^Renderer, rs: ^d3d12.IRootSignature, vs, ps: D12_Shader, format: dxgi.FORMAT, instanced: bool, blend: d3d12.RENDER_TARGET_BLEND_DESC, depth: Depth_Mode = Depth_Mode.None) -> ^d3d12.IPipelineState {
+	return d12_pipeline_make(r, rs, vs, d12_shader_code(ps), fmt.temp("{}", ps), format, instanced, blend, depth)
+}
+
+// d12_pipeline_create with the pixel shader's code given (an application shader's), named by ps_name in the cache.
+@(private)
+d12_pipeline_make :: proc(r: ^Renderer, rs: ^d3d12.IRootSignature, vs: D12_Shader, ps: []u8, ps_name: string, format: dxgi.FORMAT, instanced: bool, blend: d3d12.RENDER_TARGET_BLEND_DESC, depth: Depth_Mode = Depth_Mode.None) -> ^d3d12.IPipelineState {
+	elems: [9]d3d12.INPUT_ELEMENT_DESC
+	for i in 0 ..< 8 { elems[i] = {SemanticName = "TEXCOORD", SemanticIndex = u32(i), Format = .R32G32B32A32_FLOAT, AlignedByteOffset = u32(i * 16), InputSlotClass = .PER_INSTANCE_DATA, InstanceDataStepRate = 1} }
+	elems[8] = {SemanticName = "TEXCOORD", SemanticIndex = 8, Format = .R32G32B32A32_UINT, AlignedByteOffset = 128, InputSlotClass = .PER_INSTANCE_DATA, InstanceDataStepRate = 1}
+	desc := d3d12.GRAPHICS_PIPELINE_STATE_DESC{
+		pRootSignature = rs, VS = d12_bytecode(vs), PS = {pShaderBytecode = raw_data(ps), BytecodeLength = d3d12.SIZE_T(len(ps))},
+		SampleMask = max(u32),
+		RasterizerState = {FillMode = .SOLID, CullMode = .NONE, DepthClipEnable = true},
+		PrimitiveTopologyType = .TRIANGLE, NumRenderTargets = 1, SampleDesc = {Count = 1},
+	}
+	desc.BlendState.RenderTarget[0] = blend
+	desc.RTVFormats[0] = format
+	if instanced { desc.InputLayout = {pInputElementDescs = &elems[0], NumElements = len(elems)} }
+	if depth != .None {
+		desc.DSVFormat = .D32_FLOAT
+		desc.DepthStencilState = {DepthEnable = true, DepthWriteMask = depth == .Opaque ? .ALL : .ZERO, DepthFunc = .LESS}
+	}
+	b := blend
+	key := fmt.temp("{}.{}.{}.{}.{}.{}.{}.{}.{}.{}", vs, ps_name, u32(format), instanced, depth, bool(b.BlendEnable), u32(b.SrcBlend), u32(b.DestBlend), u32(b.SrcBlendAlpha), u32(b.DestBlendAlpha))
+	pso, hr := d12_cache_pipeline(r, &desc, key)
+	if pso == nil {
+		fmt.eprint("render: d3d12: a pipeline ({}, {}, {}) was refused: 0x{:x}\n", vs, ps_name, u32(format), u32(hr))
+		return nil
+	}
+	return pso
+}
+
+@(private)
+d12_pipe_find :: proc(list: []D12_Pipe, key: D12_Pipe) -> ^d3d12.IPipelineState {
+	for p in list { if p.format == key.format && p.replace == key.replace && p.depth == key.depth && p.dual == key.dual { return p.pso } }
+	return nil
+}
+
+// The instanced-quad pipeline (rect; slug: Slug's) for a target of the RTV format; replace: no blending (FLAG_BLEND composites
+// write their result, the opaque depth pass); dual: blended per colour stripe (atlas text; Slug has none here, as on
+// Direct3D 11).
+@(private)
+d12_instance_pipeline :: proc(r: ^Renderer, format: dxgi.FORMAT, replace, slug, want_dual: bool, depth: Depth_Mode = Depth_Mode.None) -> ^d3d12.IPipelineState {
+	v := &r.d12
+	if slug && r.slug.failed { return nil }
+	dual := want_dual && !replace && !slug && depth != .Opaque
+	key := D12_Pipe{format = format, replace = replace, depth = depth, dual = dual}
+	list := slug ? &v.slug_pipes : &v.pipes
+	if p := d12_pipe_find(collections.to_slice(list), key); p != nil { return p }
+	blend := d12_blend_premultiplied()
+	if dual { blend.SrcBlend, blend.DestBlend = .SRC1_COLOR, .INV_SRC1_COLOR }
+	if replace || depth == .Opaque { blend.BlendEnable = false }
+	vs: D12_Shader = slug ? .Slug_VS : .Rect_VS
+	ps: D12_Shader = slug ? .Slug_PS : (dual ? .Rect_Dual_PS : .Rect_PS)
+	key.pso = d12_pipeline_create(r, v.rs_main, vs, ps, format, true, blend, depth)
+	if key.pso == nil {
+		if slug { r.slug.failed = true }
+		return nil
+	}
+	_ = collections.append(list, key)
+	return key.pso
+}
+
+// A full-screen pipeline (filter, mip, copy) into format, writing what the shader returns.
+@(private)
+d12_full_pipeline :: proc(r: ^Renderer, list: ^collections.Array(D12_Pipe), rs: ^d3d12.IRootSignature, vs, ps: D12_Shader, format: dxgi.FORMAT) -> ^d3d12.IPipelineState {
+	key := D12_Pipe{format = format}
+	if p := d12_pipe_find(collections.to_slice(list), key); p != nil { return p }
+	key.pso = d12_pipeline_create(r, rs, vs, ps, format, false, {LogicOp = .NOOP, RenderTargetWriteMask = 0xF})
+	if key.pso != nil { _ = collections.append(list, key) }
+	return key.pso
+}
+
+// The pipelines of a window's first frame (the thread of the device made early): its frame's view format follows the blend
+// space, or half floats for a translucent window in linear light.
+@(private)
+d12_preload_pipelines :: proc(r: ^Renderer, transparent: bool, space: Blend_Space) {
+	format: dxgi.FORMAT = transparent && space == .Linear ? .R16G16B16A16_FLOAT : (space == .Srgb ? .B8G8R8A8_UNORM : .B8G8R8A8_UNORM_SRGB)
+	d12_instance_pipeline(r, format, false, false, false)
+	d12_instance_pipeline(r, format, false, true, false)
+}
+
+// A D32 depth image for the depth pass of a frame of size (d12_frame_allocation: a window's may be larger).
+@(private)
+d12_ensure_depth :: proc(r: ^Renderer, size: [2]int) -> bool {
+	v := &r.d12
+	if size.x <= 0 || size.y <= 0 || v.device == nil { return false }
+	alloc := d12_frame_allocation(r, v.depth_size, size)
+	if v.depth.res != nil && v.depth_size == alloc { return true }
+	d12_cpu_free(&v.dsvs, &v.depth.rtv)
+	if v.depth.res != nil { d12_garbage(r, (^win.IUnknown)(v.depth.res), true) }
+	v.depth, v.depth_size = {}, {}
+	desc := d3d12.RESOURCE_DESC{
+		Dimension = .TEXTURE2D, Width = u64(alloc.x), Height = u32(alloc.y), DepthOrArraySize = 1, MipLevels = 1,
+		Format = .D32_FLOAT, SampleDesc = {Count = 1}, Flags = {.ALLOW_DEPTH_STENCIL, .DENY_SHADER_RESOURCE},
+	}
+	clear := d3d12.CLEAR_VALUE{Format = .D32_FLOAT}
+	clear.DepthStencil = {Depth = 1}
+	res := d12_committed(r, .DEFAULT, &desc, {.DEPTH_WRITE}, &clear)
+	if res == nil { return false }
+	dsv := d12_cpu_alloc(r, &v.dsvs)
+	if dsv == 0 { res.Release(res); return false }
+	dd := d3d12.DEPTH_STENCIL_VIEW_DESC{Format = .D32_FLOAT, ViewDimension = .TEXTURE2D}
+	v.device.CreateDepthStencilView(v.device, res, &dd, d12_cpu_handle(&v.dsvs, dsv))
+	v.depth = {resource = {res = res, state = {.DEPTH_WRITE}}, format = .D32_FLOAT, rtv = dsv, levels = 1, size = alloc}
+	v.depth_size = alloc
+	return true
+}
+
+////////////////////////////////
+// Sizes, blend space, teardown, loss
+
+@(private)
+d12_resize_offscreen :: proc(r: ^Renderer, size: [2]int) -> bool {
+	defer d12_debug_flush(r)
+	if r.d12.device == nil { return false }
+	w := &r.d12_window
+	old, old_size, old_copy := w.frame, r.size, w.copy_srv
+	r.size = size
+	w.copy_srv = 0
+	if !d12_create_frame(r) {
+		w.frame, r.size, w.copy_srv = old, old_size, old_copy
+		return false
+	}
+	d12_garbage_texture(r, &old)
+	d12_cpu_free(&r.d12.views, &old_copy)
+	d12_garbage_texture(r, &w.side)
+	w.side_ready = false
+	return true
+}
+
+@(private)
+d12_set_blend_space :: proc(r: ^Renderer, space: Blend_Space) {
+	defer d12_debug_flush(r)
+	if space == r.space { return }
+	r.space = space
+	r.text = text_rendering_default(space)
+	release_targets(r)
+	r.space_epoch += 1
+	d12_retarget(r)
+	r.swap_space = r.space_epoch
+}
+
+// The frame's formats follow the blend space: the frame image and its views are made again (a window's swap chain too).
+@(private)
+d12_retarget :: proc(r: ^Renderer) {
+	w := &r.d12_window
+	if r.d12.device == nil { return }
+	d12_garbage_texture(r, &w.frame, true)
+	d12_garbage_texture(r, &w.side, true)
+	d12_cpu_free(&r.d12.views, &w.copy_srv)
+	w.frame_ready, w.side_ready = false, false
+	if r.hwnd == nil {
+		d12_frame_formats(r, r.half_float_offscreen)
+		d12_create_frame(r)
+		return
+	}
+	d12_window_retarget(r)
+}
+
+// Everything made on the device and the device itself, once the GPU is idle (a device lost answers at once). The textures of
+// textures and the current window's objects go with it. release_apps: false when discarding a failed recovery candidate so the
+// old device's application shader pipelines stay intact.
+@(private)
+d12_release_device :: proc(r: ^Renderer, textures: []Texture_Data, release_apps: bool = true) {
+	v := &r.d12
+	if v.device != nil {
+		d12_flush(r)   // (a lost renderer's open list is closed, not run)
+		d12_idle(r)
+	}
+	for &td in textures { d12_texture_free(r, &td.d12) }
+	if v.device != nil { d12_window_release_device_objects(r) }
+	d12_garbage_collect(v, all = true)
+	// (v.depth.rtv is a DSV in v.dsvs, not an RTV in v.rtvs)
+	d12_cpu_free(&v.dsvs, &v.depth.rtv)
+	if v.depth.res != nil { v.depth.res.Release(v.depth.res) }
+	v.depth = {}
+	for list in ([5]^collections.Array(D12_Pipe){&v.pipes, &v.slug_pipes, &v.fx_pipes, &v.mip_pipes, &v.copy_pipes}) {
+		for p in collections.to_slice(list) { p.pso.Release(p.pso) }
+		collections.destroy(list)
+	}
+	for rs in ([5]^d3d12.IRootSignature{v.rs_main, v.rs_fx, v.rs_mip, v.rs_video, v.rs_app}) { if rs != nil { rs.Release(rs) } }
+	if release_apps {
+		for &d in collections.to_slice(&r.apps) { for p in collections.to_slice(&d.d12_pipes) { p.pso.Release(p.pso) }; collections.clear(&d.d12_pipes) }
+	}
+	for &s in v.slots {
+		d12_buffer_free(&s.ring)
+		d12_buffer_free(&s.tables)
+		d12_buffer_free(&s.tables_upload)
+		if s.views.heap != nil { s.views.heap.Release(s.views.heap) }
+		if s.alloc != nil { s.alloc.Release(s.alloc) }
+	}
+	d12_cache_close(r)
+	d12prof_release(v)
+	d12_video_release(r)
+	d12_cpu_heap_release(&v.views)
+	d12_cpu_heap_release(&v.rtvs)
+	d12_cpu_heap_release(&v.dsvs)
+	collections.destroy(&v.garbage)
+	collections.destroy(&v.retired)
+	if v.list != nil { v.list.Release(v.list) }
+	if v.fence != nil { v.fence.Release(v.fence) }
+	if v.event != nil { win.CloseHandle(v.event) }
+	if v.queue != nil { v.queue.Release(v.queue) }
+	if v.info != nil { v.info.Release(v.info) }
+	if v.device != nil { v.device.Release(v.device) }
+	if v.adapter != nil { v.adapter.Release(v.adapter) }
+	if v.factory != nil { v.factory.Release(v.factory) }
+	inst_page := v.inst_page
+	v^ = {inst_page = inst_page}
+}
+
+// A new device for a lost one: the new one first, and the old one stays when there is none. Texture handles stay, their
+// contents zeroed (device_generation changes); pooled targets go; the retained heaps are emptied.
+@(private)
+d12_recover :: proc(r: ^Renderer) -> bool {
+	if !r.lost { return true }
+	old := r.d12
+	old_window := r.d12_window
+	failure := r.failure
+	r.d12 = {inst_page = old.inst_page}
+	r.d12_window = {}
+	made := !fault_hit(.Create_Device) && d12_create_device(r, r.software)
+	r.failure = failure   // (a recovery says why through lost, not through init's failure)
+	if !made {
+		d12_release_device(r, nil, release_apps = false)
+		r.d12, r.d12_window = old, old_window
+		return false
+	}
+	fresh := r.d12
+	r.d12, r.d12_window = old, old_window
+	d12_flush(r)
+	d12_idle(r)                                 // (what is still running uses what is released below)
+	canvas_pipeline_release(r)                  // (its masks, layers and pools are not made again)
+	readback_device_lost(r)                     // (their buffers are the old device's)
+	capture_release_device_objects(&r.capture)
+	for &h in r.heaps { d12_buffer_free(&h.d12); collections.destroy(&h.free); h = {} }
+	d12_release_device(r, collections.to_slice(&r.textures))
+	r.d12 = fresh
+	r.lost = false
+	collections.clear(&r.targets)
+	r.targets_gen += 1
+	r.slug.failed = false
+	ok := d12_init_pipeline(r)
+	if r.hwnd == nil {
+		d12_frame_formats(r, r.half_float_offscreen)
+		ok = ok && d12_create_frame(r)
+	} else {
+		ok = ok && d12_window_remake(r)
+	}
+	if ok {
+		for i in 1 ..< r.textures.count {
+			td := &r.textures.data[i]
+			#partial switch td.kind {
+			case .R8, .RGBA, .Slug_Curves, .Slug_Bands, .Data:
+				if fault_hit(.Recreate_Texture) || !d12_texture_objects(r, td) { fmt.eprint("render: texture {} could not be recreated\n", i); td^ = {kind = .Failed} }
+			case .None, .Failed:
+			case:
+				td^ = {}
+				_ = collections.append(&r.free_textures, Texture(i))
+			}
+		}
+	}
+	// (the application shaders' pipelines went with the device: made again at their first draw, as long as the DXIL is the
+	// source's)
+	for &d in collections.to_slice(&r.apps) { if d.live { d.d12_ready = d12_app_dxil_holds(&d) } }
+	r.heap_generation += 1
+	r.device_generation += 1
+	r.swap_gen, r.swap_space = r.device_generation, r.space_epoch
+	r.gpu_frame, r.gpu_last_frame = 0, 0
+	r.lost = !ok
+	d12_debug_flush(r)
+	return ok
+}
+
+@(private)
+d12_destroy :: proc(r: ^Renderer) {
+	if r.d12.device != nil {
+		d12_debug_flush(r)
+		d12_flush(r)
+		d12_idle(r)   // (first: what is released below may still be read by the GPU)
+	}
+	readback_renderer_gone(r)
+	capture_destroy(r)
+	app_shaders_destroy(r)
+	canvas_pipeline_release(r)
+	for &h in r.heaps { d12_buffer_free(&h.d12); collections.destroy(&h.free) }
+	d12_release_device(r, collections.to_slice(&r.textures))
+	canvas_pipeline_free(r)
+	d12_window_release(r)
+	present_destroy(r)
+	depth_plan_destroy(&r.depth)
+	collections.destroy(&r.inst_diff_tmp)
+	collections.destroy(&r.textures); collections.destroy(&r.free_textures); collections.destroy(&r.targets); collections.destroy(&r.scratch)
+	r^ = {}
+}
+
+}   // when HAS_D3D12

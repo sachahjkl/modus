@@ -1,0 +1,169 @@
+#module term
+
+// A program's terminal grids and its windows' events: routes keys and pointer events across any set of `^View`s
+// (local terminals, remote shells, command outputs) before the interface sees them.
+//
+// Rules:
+// - Keys go to the focused grid of window `st`, never while a menu is open. `pass_key` lets an application shortcut
+//   (such as a shortcut that hides the terminal panel) pass through to the interface.
+// - Pointer events go to the grid holding a press, else to the grid under `e.pos` with nothing over it
+//   (`ui.pointer_on_at`: a floating window or modal scrim blocks pointer events to grids underneath).
+// - When the window is covered by a dialog or menu (`is_covered`, defaulting to `st.modals_open.count > 0 || st.menus.count > 0`),
+//   an active press is ended unless `v.read_only` or `keeps_press_when_covered` says the grid belongs to the overlay
+//   (for example, a shell shown inside a dialog).
+// - A grid not built in its window's last build (`group_begin` .. `group_end`) loses keyboard focus and any active press.
+
+#import "../platform"
+#import "../ui"
+#import "std:collections"
+
+Group :: struct {
+	list:    collections.Array(^View),
+	focused: ^View,   // the grid whose box has the keyboard
+	pressed: ^View,   // the grid that holds a press of the pointer
+	// Optional hooks; `user` is passed to every callback.
+	user:                     rawptr,
+	on_menu:                  proc(user: rawptr, v: ^View, at: [2]f32),
+	on_copy:                  proc(user: rawptr, v: ^View, text: string),             // nil: platform.set_clipboard(st.window, text)
+	on_focus:                 proc(user: rawptr, v: ^View),                           // called in build when `v` holds keyboard focus
+	pass_key:                 proc(user: rawptr, v: ^View, e: platform.Event) -> bool, // true: leave key event for the application
+	is_covered:               proc(user: rawptr, st: ^ui.State) -> bool,              // nil: st.modals_open.count > 0 || st.menus.count > 0
+	keeps_press_when_covered: proc(user: rawptr, v: ^View) -> bool,                   // true: keep press even when window is covered (read_only always keeps)
+}
+
+// Adds `v` to `g` so `group_events` routes input to it. `destroy(v)` removes it automatically.
+group_add :: proc(g: ^Group, v: ^View) {
+	if g == nil || v == nil || v.group == g { return }
+	if v.group != nil { group_remove(v.group, v) }
+	v.group = g
+	collections.append(&g.list, v)
+}
+
+// Removes `v` from `g`, clearing focus and ending any active press on it.
+group_remove :: proc(g: ^Group, v: ^View) {
+	if g == nil || v == nil { return }
+	for x, i in collections.to_slice(&g.list) {
+		if x == v { collections.ordered_remove(&g.list, i); break }
+	}
+	if g.focused == v { g.focused = nil }
+	if g.pressed == v {
+		press_end(v)
+		g.pressed = nil
+	}
+	if v.group == g { v.group = nil }
+}
+
+// Detaches every view from `g` and frees the group's list (does not destroy the views themselves).
+group_destroy :: proc(g: ^Group) {
+	if g == nil { return }
+	for v in collections.to_slice(&g.list) {
+		if v.group == g { v.group = nil }
+	}
+	collections.destroy(&g.list)
+	g^ = {}
+}
+
+// Ends any pointer press held by a grid in `g`.
+group_press_end :: proc(g: ^Group) {
+	if g == nil { return }
+	v := g.pressed
+	g.pressed = nil
+	if v != nil { press_end(v) }
+}
+
+// Before a window's build: every grid last built in `st` is marked unshown until built again.
+group_begin :: proc(g: ^Group, st: ^ui.State) {
+	if g == nil { return }
+	for v in collections.to_slice(&g.list) {
+		if v.group_built_in == st { v.group_shown = false }
+	}
+}
+
+// After a window's build (its late views too): a grid of `st` that was not built loses focus and any press.
+group_end :: proc(g: ^Group, st: ^ui.State) {
+	if g == nil { return }
+	if v := g.pressed; v != nil && v.group_built_in == st && (!v.group_shown || ui.active_key() != v.box) {
+		group_press_end(g)
+	}
+	if v := g.focused; v != nil && v.group_built_in == st && !v.group_shown {
+		g.focused = nil
+	}
+}
+
+// Whether `v`, built in `st`, is under `at` with no floating window or scrim above it.
+@(private = "file")
+view_under :: proc(st: ^ui.State, v: ^View, at: [2]f32) -> bool {
+	if v == nil || !v.group_shown || v.group_built_in != st || !contains(v, at) { return false }
+	b := ui.box_of(st, v.box)
+	return b == nil || ui.pointer_on_at(b, at)
+}
+
+// The grid of window `st` under `at` with nothing over it (nil: none).
+group_at :: proc(g: ^Group, st: ^ui.State, at: [2]f32) -> ^View {
+	if g == nil { return nil }
+	for v in collections.to_slice(&g.list) {
+		if view_under(st, v, at) { return v }
+	}
+	return nil
+}
+
+// Routes window `st`'s events before its interface sees them. Events taken by a grid are removed from `events`
+// (in place); returns the remaining slice.
+group_events :: proc(g: ^Group, st: ^ui.State, events: []platform.Event) -> []platform.Event {
+	if g == nil { return events }
+	keyboard := g.focused
+	if keyboard != nil && (keyboard.group_built_in != st || st.menus.count > 0) { keyboard = nil }
+	pressed := g.pressed
+	if pressed != nil && pressed.group_built_in != st { pressed = nil }
+
+	covered := g.is_covered != nil ? g.is_covered(g.user, st) : (st.modals_open.count > 0 || st.menus.count > 0)
+	if pressed != nil && covered {
+		keep := pressed.read_only || (g.keeps_press_when_covered != nil && g.keeps_press_when_covered(g.user, pressed))
+		if !keep {
+			group_press_end(g)
+			pressed = nil
+		}
+	}
+
+	kept := 0
+	for e in events {
+		out := Outcome.Ignored
+		v: ^View
+		#partial switch e.kind {
+		case .Key_Press, .Key_Release, .Text:
+			v = keyboard
+			if v == nil { break }
+			if g.pass_key != nil && g.pass_key(g.user, v, e) { break }
+			out = event(v, e)
+		case .Scroll, .Mouse_Press:
+			v = group_at(g, st, e.pos)
+			if v == nil { break }
+			out = event(v, e)
+			if v.press != .None && g.pressed != v {
+				group_press_end(g)
+				g.pressed, pressed = v, v
+			}
+		case .Mouse_Release, .Mouse_Move:
+			v = pressed
+			if v == nil { v = group_at(g, st, e.pos) }
+			if v == nil { break }
+			out = event(v, e)
+			if g.pressed == v && v.press == .None { g.pressed, pressed = nil, nil }
+		}
+		switch out {
+		case .Ignored, .Taken:
+		case .Copy:
+			text := selection_text(v)
+			if g.on_copy != nil { g.on_copy(g.user, v, text) } else { platform.set_clipboard(st.window, text) }
+		case .Paste:
+			ui.paste_request(v.box)
+		case .Menu:
+			if g.on_menu != nil { g.on_menu(g.user, v, e.pos) }
+		}
+		if out == .Ignored {
+			events[kept] = e
+			kept += 1
+		}
+	}
+	return events[:kept]
+}

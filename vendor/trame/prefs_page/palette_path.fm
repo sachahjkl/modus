@@ -1,0 +1,194 @@
+#module prefs_page
+
+// A path completes in the palette's run mode (src/md/features/everything-palette.md, "A path completes"): under the
+// field, the entries of the folder typed whose names start with the last part of it; Up and Down choose one, Tab puts it
+// in the field (a folder with its separator, so the next Tab goes on inside it), Enter keeps the field's text as the
+// value. The folder is read on a chore, as the file browser reads: never on the interface's thread, never at each build
+// (only when the folder typed changes).
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
+#import "std:strings"
+#import "std:text/ascii"
+#import "../fsx"
+i18n :: #import "../i18n"
+lucide :: #import "../lucide"
+#import "../platform"
+#import "../ui"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "base:target"
+
+// The entries of the folder last read for a path's run, and the read on its way.
+@(private)
+Path_Completion :: struct {
+	dir:     string,               // (owned) the folder as typed ("~/Doc" gives "~/"): what the entries are of
+	names:   collections.Array(string),      // (owned) its entries, folders first, each group by name
+	folders: collections.Array(bool),        // ... whether each is a folder
+	reading: ^Path_Read,           // the chore's job while it runs (nil: none)
+	failed:  bool,                 // the folder cannot be read
+	rows:    collections.Array(int),         // the entries the last part keeps
+	rows_for: string,              // (owned) the field's text they were kept for
+	sub:     ui.Palette_Sublist,
+}
+
+// One read of a folder on a chore. Its run may end before it does: `orphan` says so, and the job frees itself.
+@(private = "file")
+Path_Read :: struct {
+	owner:   ^Path_Completion,
+	dir:     string,               // (owned) as typed
+	read_at: string,               // (owned) as read ("~" expanded)
+	names:   collections.Array(string),
+	folders: collections.Array(bool),
+	failed:  bool,
+	orphan:  bool,
+}
+
+// The run ends: its entries go; a read still on the chores is left to free itself.
+@(private)
+path_completion_end :: proc(c: ^Path_Completion) {
+	if c.reading != nil { c.reading.orphan = true }
+	path_entries_clear(c)
+	memory.free(c.dir, context.allocator)
+	collections.destroy(&c.rows)
+	memory.free(c.rows_for, context.allocator)
+	c^ = {}
+}
+
+@(private = "file")
+path_entries_clear :: proc(c: ^Path_Completion) {
+	for n in collections.to_slice(&c.names) { memory.free(n, context.allocator) }
+	collections.clear(&c.names)
+	collections.clear(&c.folders)
+}
+
+// Where the folder part of `text` ends: after its last separator ("/" everywhere, "\" too on Windows).
+@(private = "file")
+path_split :: proc(text: string) -> (dir, last: string) {
+	i := strings.last_index_byte(text, '/')
+	#if target.OS == .Windows { i = max(i, strings.last_index_byte(text, '\\')) }
+	return text[:i + 1], text[i + 1:]
+}
+
+// The control of a path in the run mode: the entries that complete the field's last part, Tab takes the one selected.
+@(private)
+path_build :: proc(p: ^ui.Command_Palette, c: ^Path_Completion, query: string, keys: ui.Palette_Run_Keys, height: f32) {
+	em := ui.font_size()
+	dir, last := path_split(query)
+	if dir != "" && dir != c.dir && (c.reading == nil || c.reading.dir != dir) { path_read(c, dir) }
+	if dir == "" {
+		if ui.tags("weak") {
+			ui.next({width = ui.fill(), height = ui.px(math.round(em * 2)), text_pad = em * 0.9})
+			ui.label(fmt.temp("{}###path_hint", i18n.tr("Type a folder, then Tab completes its entries")))
+		}
+		return
+	}
+	if c.dir != dir {   // (the folder typed is on its way)
+		if ui.tags("weak") {
+			ui.next({width = ui.fill(), height = ui.px(math.round(em * 2)), text_pad = em * 0.9})
+			ui.label(fmt.temp("{}###path_reading", i18n.tr("Reading the folder…")))
+		}
+		return
+	}
+	// (the entries the last part keeps: made when the field's text changes, never at each build)
+	if c.rows_for != query {
+		memory.free(c.rows_for, context.allocator)
+		c.rows_for, _ = strings.clone(query, context.allocator)
+		collections.clear(&c.rows)
+		hidden := strings.has_prefix(last, ".")
+		for n, i in collections.to_slice(&c.names) {
+			if !hidden && strings.has_prefix(n, ".") { continue }
+			if len(n) < len(last) || !ascii.equal_fold(n[:len(last)], last) { continue }
+			collections.append(&c.rows, i)
+		}
+		c.sub.sel, c.sub.reveal = 0, true
+	}
+	if c.failed || c.rows.count == 0 {
+		if ui.tags("weak") {
+			ui.next({width = ui.fill(), height = ui.px(math.round(em * 2)), text_align = .Center})
+			ui.label(fmt.temp("{}###path_none", c.failed ? i18n.tr("This folder cannot be read") : i18n.tr("Nothing matches")))
+		}
+		return
+	}
+	_, clicked := ui.palette_sublist("###path_rows", &c.sub, c.rows.count, keys.step, height, path_row, c)
+	if (keys.tab || clicked >= 0) && c.sub.sel >= 0 && c.sub.sel < c.rows.count {
+		i := c.rows.data[c.sub.sel]
+		sep := target.OS == .Windows ? "\\" : "/"
+		ui.palette_run_set_text(p, fmt.temp("{}{}{}", dir, c.names.data[i], c.folders.data[i] ? sep : ""))
+	}
+}
+
+// One entry: a folder's or a file's icon, its name with the part typed marked.
+@(private = "file")
+path_row :: proc(user: rawptr, k: int, selected: bool) {
+	c := (^Path_Completion)(user)
+	em := ui.font_size()
+	i := c.rows.data[k]
+	ui.spacer(ui.px(math.round(em * 0.9)))
+	ui.next({width = ui.px(em * 1.4), height = ui.pct(1), font = ui.lucide_icons(), font_size = em * 0.9, text_align = .Center, text_pad = 0})
+	ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###i", c.folders.data[i] ? lucide.FOLDER : lucide.FILE))
+	ui.space(ui.ICON_GAP)
+	ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0})
+	_, last := path_split(c.rows_for)
+	ranges := len(last) > 0 ? []ui.Fuzzy_Range{{0, len(last)}} : nil
+	ui.matched_label("###t", c.names.data[i], ranges)
+	ui.spacer(ui.px(math.round(em * 0.9)))
+}
+
+// Reads the folder `dir` (as typed) on a chore; its answer replaces the entries at the interface's next turn.
+@(private = "file")
+path_read :: proc(c: ^Path_Completion, dir: string) {
+	if c.reading != nil { c.reading.orphan = true }
+	j, _ := memory.new(Path_Read, context.allocator)
+	j.owner = c
+	j.dir, _ = strings.clone(dir, context.allocator)
+	at := dir
+	if strings.has_prefix(at, "~") {
+		home := platform.known_folder_path(.Home, context.temp_allocator)
+		at, _ = strings.concatenate([]string{home, at[1:]}, context.temp_allocator)
+	}
+	j.read_at, _ = strings.clone(at, context.allocator)
+	c.reading = j
+	ui.task(ui.current_state(), proc(data: rawptr) {
+		j := (^Path_Read)(data)
+		entries := fsx.read_folder(j.read_at, context.temp_allocator) or { j.failed = true; return }
+		// (folders first: the next Tab goes on inside one; each group by name, as the file picker orders them)
+		slice.sort_by(entries, proc(a, b: fsx.Folder_Entry) -> bool {
+			fa, fb := a.kind == .Directory, b.kind == .Directory
+			if fa != fb { return fa }
+			return ascii.compare_natural(a.name, b.name) < 0
+		})
+		for e in entries {
+			name_copy, _ := strings.clone(e.name, context.allocator)
+			collections.append(&j.names, name_copy)
+			collections.append(&j.folders, e.kind == .Directory)
+		}
+	}, proc(data: rawptr, _: u64) {
+		j := (^Path_Read)(data)
+		if !j.orphan {
+			c := j.owner
+			path_entries_clear(c)
+			collections.destroy(&c.names)
+			collections.destroy(&c.folders)
+			memory.free(c.dir, context.allocator)
+			c.names, c.folders, c.dir, c.failed = j.names, j.folders, j.dir, j.failed
+			j.names, j.folders, j.dir = {}, {}, ""
+			memory.free(c.rows_for, context.allocator)
+			c.rows_for = ""
+			c.reading = nil
+		}
+		path_read_free(j)
+	}, j, proc(data: rawptr) { path_read_free((^Path_Read)(data)) })
+}
+
+@(private = "file")
+path_read_free :: proc(j: ^Path_Read) {
+	for n in collections.to_slice(&j.names) { memory.free(n, context.allocator) }
+	collections.destroy(&j.names)
+	collections.destroy(&j.folders)
+	memory.free(j.dir, context.allocator)
+	memory.free(j.read_at, context.allocator)
+	memory.free(j, context.allocator)
+}

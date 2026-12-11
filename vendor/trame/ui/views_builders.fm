@@ -1,0 +1,994 @@
+#module ui
+
+// The presentations' builders (src/md/features/views.md, sections 2.5, 3.4 and 5): at the end of each build, the settle
+// of every view, then the internal windows (back to front), then the dialogs (the last opened on top). Layers, from the
+// bottom: the page, the internal windows, the dialogs, the menus, the toasts.
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "../draw"
+#import "../font"
+i18n :: #import "../i18n"
+lucide :: #import "../lucide"
+#import "../platform"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// What the press of a header or of an internal window's grip keeps (press_data): where the window was when it began.
+@(private = "file")
+// (cancelled: Escape ended its drag; the same press, still held, starts no other one)
+View_Move_Press :: struct { from: Vec2, taken, cancelled: bool }
+@(private = "file")
+View_Grip_Press :: struct { from: Rect, taken: bool }
+
+// end_build: the views of `s`.
+@(private)
+views_build :: proc(s: ^State) {
+	// (a view's build may attach another Views to `s`: only these hold their records in place)
+	n := s.views_attached.count
+	for vs in collections.to_slice(&s.views_attached)[:n] { vs.building += 1 }
+	defer {
+		for vs in collections.to_slice(&s.views_attached)[:n] { vs.building -= 1 }
+		for vs in collections.to_slice(&s.views_attached) { views_sweep(vs) }
+	}
+
+	views_settle_all(s)
+	// every view is built in the frame it opens, in every presentation of this window: its focus is there before the
+	// next keys. The internal windows views_frame did not build (opened since, or no views_frame), then the panels opened
+	// after their space was built
+	views_build_internals(s)
+	views_build_late_panels(s)
+
+	// the dialogs, in their order; a view opened by a view's build is built after it, in this build
+	for vi := 0; vi < s.views_attached.count; vi += 1 {
+		vs := s.views_attached.data[vi]
+		for i := 0; i < vs.records.count; i += 1 {
+			r := vs.records.data[i]
+			if r.owner == s && view_builds_dialog(r.machine) { view_dialog_build(vs, r) }
+		}
+	}
+	// while a view is dragged, the dock targets of the spaces built this frame, over everything
+	views_build_targets(s)
+	// (F6 last: only when nothing of the build took it; a dialog holds the keys, key_press says none then)
+	views_f6_end(s)
+	// a window refused between two frames (views_windows_step): said here, in a build of its owner
+	for vs in collections.to_slice(&s.views_attached) {
+		for r in collections.to_slice(&vs.records) {
+			if r.owner != s || !r.announce { continue }
+			r.announce = false
+			toast_add(.Warn, nil, nil, i18n.tr("No window: the system refused it."))
+		}
+	}
+}
+
+// The settle of each view of `s`, once per build, before any is built: its old place and its new never show in one
+// frame. views_frame does it first; end_build again, for what opened since (each view settles once per build).
+@(private)
+views_settle_all :: proc(s: ^State) {
+	for vi := 0; vi < s.views_attached.count; vi += 1 {
+		vs := s.views_attached.data[vi]
+		for r in collections.to_slice(&vs.records) {
+			if r.owner != s || r.machine.state == .Closed || r.settled_build == s.build_index { continue }
+			r.settled_build = s.build_index
+			view_settle(vs, r)
+		}
+	}
+}
+
+// The internal windows of `s`, back to front; a press on one brings it to the front first.
+@(private)
+views_build_internals :: proc(s: ^State) {
+	n := s.views_attached.count
+	Internal :: struct { vs: ^Views, r: ^View_Record, unseen: bool }
+	internals := collections.array_make(Internal, 4, context.temp_allocator)
+	for vs in collections.to_slice(&s.views_attached)[:n] {
+		for r in collections.to_slice(&vs.records) {
+			// (each once per build: views_frame's, then end_build's for what opened since)
+			if r.owner != s || r.ibuilt == s.build_index { continue }
+			yes, unseen := view_builds_internal(r.machine)
+			// (a panel whose space is not built: a floating window until it is, at once)
+			if !yes && view_builds_panel(r.machine) && r.pbuilt != s.build_index && view_panel_floats(vs, r, s) { yes, unseen = true, false }
+			if yes { collections.append(&internals, Internal{vs, r, unseen}) }
+		}
+	}
+	if mouse_pressed(.Left) {
+		top: ^Internal
+		for &x in collections.to_slice(&internals) {
+			f := collections.get(&s.boxes, x.r.iframe) or_else nil
+			if x.unseen || f == nil || !draw.rect_contains(f.rect, mouse_pos()) { continue }
+			if top == nil || x.r.z > top.r.z { top = &x }
+		}
+		if top != nil { view_raise(top.vs, top.r) }
+	}
+	for i in 1 ..< internals.count {   // (a few windows: insertion by z)
+		x := internals.data[i]
+		j := i - 1
+		for j >= 0 && internals.data[j].r.z > x.r.z { internals.data[j + 1] = internals.data[j]; j -= 1 }
+		internals.data[j + 1] = x
+	}
+	for x in collections.to_slice(&internals) {
+		if x.r.machine.state != .Closed { view_internal_build(x.vs, x.r, x.unseen) }
+	}
+}
+
+
+// Where a view is built this frame as an internal window, and whether unseen (measured before it shows).
+@(private)
+view_builds_internal :: proc(m: View_Machine) -> (yes, unseen: bool) {
+	#partial switch m.state {
+	case .Opening:          return view_built_as(m.as) == .Internal, true
+	case .Shown, .Dragged:  return view_built_as(m.as) == .Internal, false
+	case .Moving:
+		if view_built_as(m.from) == .Internal { return true, false }
+		return view_built_as(m.as) == .Internal, true
+	}
+	return false, false
+}
+
+// Whether a view is built this frame as a dialog (unseen or not: the modal's own measure says).
+@(private)
+view_builds_dialog :: proc(m: View_Machine) -> bool {
+	#partial switch m.state {
+	case .Opening, .Shown, .Dragged: return view_built_as(m.as) == .Dialog
+	case .Moving: return view_built_as(m.from) == .Dialog || view_built_as(m.as) == .Dialog
+	}
+	return false
+}
+
+// A view that opens or moves settles here, from the last layout: a dialog when its modal shows, an internal window when
+// its layout is the same two builds in a row (or after MODAL_MEASURES_MAX), a move between two presentations built
+// alike at once.
+@(private = "file")
+view_settle :: proc(vs: ^Views, r: ^View_Record) {
+	s := gs()
+	m := r.machine
+	if m.state != .Opening && m.state != .Moving { return }
+	if m.state == .Moving && view_built_as(m.as) == view_built_as(m.from) {
+		view_apply(vs, r, {kind = .Settled})
+		view_space_activate(vs, r)   // (a panel to another zone: its tab is the one shown there)
+		return
+	}
+	switch view_built_as(m.as) {
+	case .Dialog:
+		// (Ready: this build shows it; the old place is not built in it)
+		phase, last := modal_phase(s, modal_key(s, r.modal_name))
+		if phase != .Opening && last.show != .Measuring { view_apply(vs, r, {kind = .Settled}) }
+	case .Internal:
+		s.anim_busy = true   // (each unseen build at once)
+		f := collections.get(&s.boxes, r.iframe) or_else nil
+		if f == nil || f.last_build + 1 != s.build_index { return }
+		// (its content waits for an answer: unseen until it says ready, MODAL_READY_WAIT_MS at most, as a dialog)
+		if r.inot_ready && build_now_ms() - r.iopen_ms < MODAL_READY_WAIT_MS {
+			r.imeasures, r.ilayout = 0, 0
+			return
+		}
+		sig := modal_layout_signature(f)
+		settled := r.imeasures > 0 && sig == r.ilayout
+		r.ilayout = sig
+		r.imeasures += 1
+		if !settled && r.imeasures < MODAL_MEASURES_MAX { return }
+		r.imeasures, r.ilayout = 0, 0
+		// (as tall as what is in it, its first time: its height is the one it settled at)
+		if r.irect.max.y <= r.irect.min.y { r.irect.max.y = r.irect.min.y + (f.rect.max.y - f.rect.min.y) }
+		if m.state == .Moving && view_built_as(m.from) == .Dialog {
+			// (what the dialog took the focus from gets it back when the window closes)
+			if _, last := modal_phase(s, modal_key(s, r.modal_name)); last.focus != 0 { r.focus_back = last.focus }
+		}
+		view_apply(vs, r, {kind = .Settled})
+	case .Panel:
+		// (a panel's size is its zone's: nothing to measure; in a space not built, it waits there, Shown)
+		s.anim_busy = true   // (settled after its space was built: the next build shows it)
+		view_apply(vs, r, {kind = .Settled})
+		view_space_activate(vs, r)
+	case .External:
+		// (no backend: nothing will open a window, refused now: it floats inside its owner, or stays where it was)
+		if !views_windows_ready(vs) {
+			view_apply(vs, r, {kind = .Window_Refused})
+			return
+		}
+		// (its window shown, and a frame of it drawn since: the old place goes in this build; until then it shows)
+		s.anim_busy = true
+		if w := r.w_state; w != nil && r.w_shown_build != 0 && w.build_index > r.w_shown_build {
+			view_apply(vs, r, {kind = .Settled})
+		}
+	}
+}
+
+////////////////////////////////
+// What floats over a view
+
+// A view that floats over the window's content: where it is (window px, as the last layout made it), its layer (0: an
+// internal window, 1: a dialog) and its place in that layer (an internal window's z; a dialog's rank, the top last).
+@(private = "file")
+View_Floating :: struct {
+	rect:  Rect,
+	r:     ^View_Record,
+	layer: int,
+	order: u64,
+}
+
+@(private = "file")
+views_floating :: proc(vs: ^Views, s: ^State, allocator: Allocator = context.temp_allocator) -> collections.Array(View_Floating) {
+	out := collections.array_make(View_Floating, 4, allocator)
+	for r, i in collections.to_slice(&vs.records) {
+		if r.owner != s || r.machine.state == .Closed { continue }
+		p := view_shown_in(r.machine)
+		if p != .Internal && p != .Dialog { continue }
+		b := collections.get(&s.boxes, r.roots[p]) or_else nil
+		// (built in the last build or this one, and seen: one measured unseen covers nothing yet)
+		if b == nil || r.roots[p] == 0 || b.last_build + 1 < s.build_index || b.transparency >= 1 { continue }
+		collections.append(&out, View_Floating{rect = b.rect, r = r, layer = p == .Dialog ? 1 : 0, order = p == .Dialog ? u64(i) : r.z})
+	}
+	// (bottom to top: a few at most, an insertion)
+	for i in 1 ..< out.count {
+		x := out.data[i]
+		j := i - 1
+		for j >= 0 && (out.data[j].layer > x.layer || (out.data[j].layer == x.layer && out.data[j].order > x.order)) { out.data[j + 1] = out.data[j]; j -= 1 }
+		out.data[j + 1] = x
+	}
+	return out
+}
+
+// The rects of the views of `vs` that float over the content of window `s`: its internal windows and its dialogs shown,
+// bottom to top, in window pixels as the last layout made them. A page under a native child window (a web view, which
+// the toolkit cannot draw over) steps aside from them or clips to them.
+views_floating_rects :: proc(vs: ^Views, s: ^State, allocator: Allocator = context.temp_allocator) -> []Rect {
+	all := views_floating(vs, s, context.temp_allocator)
+	out := (memory.make_slice(Rect, all.count, allocator) or_else nil)
+	for f, i in collections.to_slice(&all) { out[i] = f.rect }
+	return out[:]
+}
+
+// Inside a build: the rects of the views that float over `v` where it is now (window pixels of the State it is built
+// in, as the last layout made them): over the content or a panel, every internal window and dialog; over an internal
+// window, those above it and the dialogs; over a dialog, the dialogs above it; in a window of its own, its own window's
+// floating views (its dialogs). A view with a native child window clips or moves it by them.
+view_occluders :: proc(v: ^View, allocator: Allocator = context.temp_allocator) -> []Rect {
+	r := v.record
+	s := gs()
+	all := views_floating(r.vs, s, context.temp_allocator)
+	out := collections.array_make(Rect, all.count, allocator)
+	at := -1   // (its own place among them: what is above it covers it)
+	for f, i in collections.to_slice(&all) { if f.r == r { at = i } }
+	for f, i in collections.to_slice(&all) {
+		if at >= 0 && i <= at { continue }
+		collections.append(&out, f.rect)
+	}
+	return collections.to_slice(&out)
+}
+
+// It comes to the front of the internal windows.
+@(private)
+view_raise :: proc(vs: ^Views, r: ^View_Record) {
+	vs.z_next += 1
+	r.z = vs.z_next
+}
+
+////////////////////////////////
+// The Dialog presentation
+
+// The view as a dialog: the toolkit's modal (its first frames measured unseen, its fade, its grips, Escape and the
+// scrim), the header strip, then the body.
+@(private = "file")
+view_dialog_build :: proc(vs: ^Views, r: ^View_Record) {
+	s := gs()
+	k := r.kind
+	key := modal_key(s, r.modal_name)
+	o := Modal_Options{width_em = k.o.width_em, height_em = k.o.height_em, min_width_em = k.o.min_width_em, min_height_em = k.o.min_height_em, top = k.o.top, quick = k.o.quick}
+	// (view_size of this opening: a non-resizable dialog of a width asked past DIALOG_MAX_WIDTH_EM keeps it, modal's `most`)
+	if r.asked.x > 0 { o.width_em = r.asked.x }
+	if r.asked.y > 0 { o.height_em = r.asked.y }
+	// (this opening's least, the kind's at least: modal holds its size, its fit and its grips at it)
+	o.min_width_em = max(o.min_width_em, r.least_w)
+	o.maximised = r.maximised   // (its sizes stay as asked: Restore is the flag going off)
+	if r.dialog_back {
+		// (a drag of its header cancelled: it was laid out a moment ago, at this rect; it shows in this build, with no
+		// unseen layout, where it was)
+		r.dialog_back = false
+		scrim := key_from_string(s.root.key, fmt.temp("###modal_scrim_{}", r.modal_name))
+		collections.append(&s.modals_open, Modal_Open{panel = key, scrim = scrim, focus = r.focus_back, show = .Ready, measures = MODAL_MEASURES_MAX})
+		o.first_h = r.dialog_rect.max.y - r.dialog_rect.min.y
+	}
+	phase, last := modal_phase(s, key)
+	r.flag, r.ending, r.tools, r.header = true, nil, 0, 0
+	if k.o.resizable { o.size = &r.size }
+	v := View{id = k.id, instance = r.instance, presentation = .Dialog, place = r.machine.place, record = r}
+	v.shown = phase != .Opening && (last.show == .Showing || last.show == .Shown)
+	if modal(r.modal_name, &r.flag, o) {
+		r.panel = parent_box().key
+		r.roots[.Dialog] = r.panel
+		if k.o.backdrop != nil { k.o.backdrop(&v, r.data) }
+		if !k.o.no_header { view_header_begin(vs, r, .Dialog) }
+		k.build(&v, r.data)
+		if !k.o.no_header { view_header_end(vs, r, .Dialog) }
+		// (Ctrl+W closes the dialog on top, as Escape does)
+		if r.flag && r.ending == nil && phase == .Top && key_press(.W, {.Ctrl}) { r.flag = false }
+	}
+	view_build_ended(vs, r)
+	if r.machine.state == .Closed { return }
+	// (the size the user gave it, kept once the grip is let go)
+	if k.o.resizable && r.size != r.size_kept && s.active_key[.Left] == 0 {
+		m := views_memory_of(vs, k.id)
+		m.dialog = r.size
+		views_memory_write(vs, k.id, m)
+		r.size_kept = r.size
+	}
+}
+
+// After a build: view_end's answer, or the user's close (Escape, the scrim, a close button, the menu).
+@(private)
+view_build_ended :: proc(vs: ^Views, r: ^View_Record) {
+	if code, ended := r.ending.?; ended {
+		view_apply(vs, r, {kind = .End, code = code})
+	} else if !r.flag {
+		view_apply(vs, r, {kind = .User_Close})
+	}
+}
+
+////////////////////////////////
+// The Internal presentation
+
+// The view as an internal window: a floating frame of the owner window, the header strip (it moves the window), the
+// body, the grips of its edges and corners. Unseen: built at its place, not drawn, taking no input of its own.
+@(private)
+view_internal_build :: proc(vs: ^Views, r: ^View_Record, unseen: bool) {
+	s := gs()
+	k := r.kind
+	em := font_size()
+	r.flag, r.ending, r.tools, r.header = true, nil, 0, 0
+	if unseen {
+		if r.iopen_ms == 0 { r.iopen_ms = build_now_ms() }
+	} else {
+		r.iopen_ms = 0
+	}
+	r.inot_ready = false   // (its build says it again while its content waits)
+	// (view_refit: this build is as tall as what is in it, the next one keeps the height it was laid out at)
+	switch r.irefit {
+	case .None:
+	case .Asked:
+		r.irect.max.y = r.irect.min.y
+		r.irefit = .Measured
+	case .Measured:
+		if f := collections.get(&s.boxes, r.iframe) or_else nil; f != nil && f.last_build + 1 == s.build_index && r.irect.max.y <= r.irect.min.y {
+			r.irect.max.y = r.irect.min.y + (f.rect.max.y - f.rect.min.y)
+		}
+		r.irefit = .None
+	}
+	rect := view_internal_place(vs, r, em)
+	w, h := rect.max.x - rect.min.x, rect.max.y - rect.min.y
+	title := view_title_shown(r)
+
+	push_parent(s.root)
+	push_tags_isolated("floating")   // (a window is a window, whatever the tags where it is built)
+	push_style_copy()
+	// (a square window: its frame, its header and its body, no rounded corner)
+	if k.o.square { s.square_depth += 1 }
+	next({fixed_x = rect.min.x, fixed_y = rect.min.y, width = px(w), height = h > 0 ? px(h) : children_sum(), axis = .Y,
+		radius = shape_of(.Dialog) * em, transparency = unseen ? 1 : 0})
+	frame := build_box({.Clickable, .Press_Stop, .Draw_Background, .Draw_Border, .Draw_Shadow, .Plate, .Clip}, fmt.temp("###internal_{}", r.modal_name))
+	frame.cursor = .Arrow
+	frame.square_corners = {.Bottom_Right}   // (the grip's corner, as a floating panel's)
+	_ = signal(frame)
+	a11y_default(frame, {role = .Dialog, name = title, role_description = i18n.tr("floating window")})
+	r.iframe, r.panel = frame.key, frame.key
+	r.roots[.Internal] = frame.key
+	r.ibuilt = s.build_index
+	view_input_arrive(r, !unseen)   // (a window of its own refused: the keys held for it are this one's)
+	push_parent(frame)
+	v := View{id = k.id, instance = r.instance, presentation = .Internal, place = r.machine.place, shown = !unseen, record = r}
+	if k.o.backdrop != nil { k.o.backdrop(&v, r.data) }
+	// (an internal window always has its header: it is what moves it, whatever a dialog of `no_header` draws)
+	view_header_begin(vs, r, .Internal)
+	next({width = fill(), height = h > 0 ? fill() : children_sum(), axis = .Y})
+	body := build_box({.Clip}, "###view_body")
+	push_parent(body)
+	// (its keys only while the focus is in it: section 6.5)
+	keys_root := s.view_keys_root
+	s.view_keys_root = r.iframe
+	k.build(&v, r.data)
+	s.view_keys_root = keys_root
+	pop_parent()
+	view_header_end(vs, r, .Internal)
+	w = view_internal_fit(r, frame, w)
+	if !unseen {
+		r.ifit = false   // (shown: its width is the user's from now on, never under what is in it)
+		view_internal_grips(r, frame, w, h, em)
+	}
+	pop_parent()   // frame
+	if k.o.square { s.square_depth -= 1 }
+	(collections.pop(&s.style_stack) or_else {})
+	pop_tags_isolated()
+	pop_parent()   // root
+
+	if !unseen {
+		// (its keys while the focus is in it: Escape and Ctrl+W close it; a dialog on top holds them)
+		inside := view_focus_inside(s, r.iframe)
+		if inside && r.flag && r.ending == nil && (key_press(.Escape) || key_press(.W, {.Ctrl})) { r.flag = false }
+		if r.focus_in {
+			r.focus_in = false
+			if !inside { if first := view_first_stop(collections.get(&s.boxes, r.iframe) or_else nil); first != 0 { s.focus_key = first } }
+		}
+	} else {
+		s.anim_busy = true
+	}
+	view_build_ended(vs, r)
+	if r.machine.state == .Closed { return }
+	// (its rect, kept once a move or a resize is let go: logical pixels)
+	if !unseen && r.irect != r.irect_kept && s.active_key[.Left] == 0 && r.irect.max.y > r.irect.min.y {
+		m := views_memory_of(vs, k.id)
+		sc := max(s.scale, 0.01)
+		m.internal = {i32(math.round(r.irect.min.x / sc)), i32(math.round(r.irect.min.y / sc)), i32(math.round((r.irect.max.x - r.irect.min.x) / sc)), i32(math.round((r.irect.max.y - r.irect.min.y) / sc))}
+		views_memory_write(vs, k.id, m)
+		r.irect_kept = r.irect
+	}
+}
+
+// Where the internal window is this frame, in window pixels: its rect (what the user made it), else the memory's, else
+// centred over the program's content (view_content_area), as tall as what is in it (a height of 0). Kept inside the
+// window, the rect itself unchanged.
+@(private = "file")
+view_internal_place :: proc(vs: ^Views, r: ^View_Record, em: f32) -> Rect {
+	s := gs()
+	win := s.window_size
+	if r.irect == {} {
+		m := views_memory_of(vs, r.kind.id)
+		if m.internal[2] > 0 {
+			sc := s.scale
+			r.irect = {{f32(m.internal[0]) * sc, f32(m.internal[1]) * sc}, {f32(m.internal[0] + m.internal[2]) * sc, f32(m.internal[1] + m.internal[3]) * sc}}
+			r.irect_kept = r.irect
+		} else {
+			w := math.round((r.kind.o.width_em > 0 ? r.kind.o.width_em : DIALOG_WIDTH_EM) * em)
+			hh := math.round(r.kind.o.height_em * em)
+			// (over the content, not the whole window: the panels stay seen; its unseen builds centre it again once its
+			// width and its height are known, view_internal_fit)
+			r.iarea = view_content_area(vs, s)
+			r.irect = view_first_rect(r, w, hh)
+			if hh <= 0 { r.irect.max.y = r.irect.min.y }
+			r.ifit = true   // (width_em is its least: its unseen builds widen it to what is in it)
+		}
+	}
+	rect := r.irect
+	w := min(rect.max.x - rect.min.x, win.x)
+	h := min(rect.max.y - rect.min.y, win.y)
+	x := clamp(rect.min.x, 0, max(win.x - w, 0))
+	y := clamp(rect.min.y, 0, max(win.y - max(h, em * DIALOG_HEADER_EM), 0))
+	return {{x, y}, {x + w, y + max(h, 0)}}
+}
+
+// In the build, before its layout: what is in the window needs `need` on one line (natural_width, the measure of a
+// dialog that grows to what is in it: a label on one line, a row of controls, what has a width of its own). That is its
+// least width: a label the user must read is never cut. A window that opened with no rect of its own (r.ifit, until it
+// shows) grows to it, centred again over the content (r.iarea), at its height once a layout gave it one; any other (the memory's, the dialog's or the panel's rect it came from, the user's
+// resize) is never narrower than it. Its height is the user's: what does not fit is clipped (the program's scroll
+// regions scroll). Returns its width now.
+@(private = "file")
+view_internal_fit :: proc(r: ^View_Record, frame: ^Box, w: f32) -> f32 {
+	s := gs()
+	// (its forms' label columns first: a row is measured with its form's column; capped by the most it can be: the
+	// window's width while it fits, else the person's width)
+	form_columns(s, frame, (r.ifit ? s.window_size.x : w) - 2 * border_inset(frame))
+	need: f32
+	for c := frame.first; c != nil; c = c.next {
+		if !is_floating(c, .X) { need = max(need, natural_width(c)) }
+	}
+	need = min(math.ceiling(need + 2 * border_inset(frame)), s.window_size.x)
+	r.inatural = need
+	if r.ifit {
+		// (its first place: centred over the content at the width of what is in it, and at its height once a layout
+		// gave it one: the last unseen layout's)
+		nw := max(w, need)
+		hh := r.irect.max.y - r.irect.min.y
+		h := hh > 0 ? hh : frame.rect.max.y - frame.rect.min.y
+		at := view_first_rect(r, nw, h)
+		if h <= 0 { at.min.y = r.irect.min.y }   // (no height known yet: where it was put)
+		r.irect = {at.min, {at.min.x + nw, at.min.y + hh}}
+		frame.fixed_pos = at.min
+		frame.pref[.X] = px(nw)
+		return nw
+	}
+	if w >= need { return w }
+	r.irect.max.x = r.irect.min.x + need
+	frame.fixed_pos.x = min(frame.fixed_pos.x, max(s.window_size.x - need, 0))
+	frame.pref[.X] = px(need)
+	return need
+}
+
+// The program's content in window `s` (the frame's content leaf, views_frame, as its last layout made it), where an
+// internal window of no rect opens: over it, not over the panels. No frame built: the whole window.
+@(private = "file")
+view_content_area :: proc(vs: ^Views, s: ^State) -> Rect {
+	whole := Rect{{0, 0}, s.window_size}
+	sp, ok := collections.get(&vs.spaces, "")
+	if !ok || sp.state != s || !sp.has_content || sp.built + 1 < s.build_index { return whole }
+	b := collections.get(&s.boxes, sp.content) or_else nil
+	if b == nil || b.rect.max.x - b.rect.min.x <= 0 || b.rect.max.y - b.rect.min.y <= 0 { return whole }
+	return clip_rect(b.rect, whole)
+}
+
+// The first place of an internal window of no rect of its own, `w` × `h` (h 0: not known yet): centred over the
+// content it opened over (r.iarea), or against the edge its kind asks (View_Options.float_edge), MODAL_MARGIN_EM in;
+// along that edge, centred, but at the left and the right: at the top (a tool window beside what it acts on).
+@(private = "file")
+view_first_rect :: proc(r: ^View_Record, w, h: f32) -> Rect {
+	at := view_centred(r.iarea, w, h)
+	e, ok := r.kind.o.float_edge.?
+	if !ok { return at }
+	a := r.iarea
+	m := math.round(font_size() * MODAL_MARGIN_EM)
+	hh := max(h, 0)
+	x, y := at.min.x, at.min.y
+	switch e {
+	case .Right:  x, y = max(a.max.x - m - w, a.min.x), a.min.y + m
+	case .Left:   x, y = a.min.x + m, a.min.y + m
+	case .Top:    y = a.min.y + m
+	case .Bottom: y = max(a.max.y - m - hh, a.min.y)
+	case .Center:
+	}
+	x, y = math.round(x), math.round(y)
+	return {{x, y}, {x + w, y + hh}}
+}
+
+// A rect of `w` × `h` centred in `area` (its top left at the area's when it does not fit there; h 0: centred as a
+// point). Whole pixels.
+@(private = "file")
+view_centred :: proc(area: Rect, w, h: f32) -> Rect {
+	aw, ah := area.max.x - area.min.x, area.max.y - area.min.y
+	x := math.round(area.min.x + max((aw - w) * 0.5, 0))
+	y := math.round(area.min.y + max((ah - max(h, 0)) * 0.5, 0))
+	return {{x, y}, {x + w, y + max(h, 0)}}
+}
+
+// The edges and corners of an internal window: the side held follows the pointer, the opposite one stays.
+@(private = "file")
+view_internal_grips :: proc(r: ^View_Record, frame: ^Box, w, h, em: f32) {
+	e, c := math.round(em * 0.4), math.round(em * 0.9)
+	lo := DOCK_FLOAT_MIN_EM * em
+	lo.x = max(lo.x, r.inatural)   // (what is in it on one line: a resize never cuts a label)
+	Grip :: struct { dir: Vec2, cursor: platform.Cursor }
+	grips := [8]Grip{
+		{{0, -1}, .Resize_N}, {{0, 1}, .Resize_S}, {{-1, 0}, .Resize_W}, {{1, 0}, .Resize_E},
+		{{-1, -1}, .Resize_NW}, {{1, -1}, .Resize_NE}, {{-1, 1}, .Resize_SW}, {{1, 1}, .Resize_SE},
+	}
+	if h <= 0 { return }   // (as tall as what is in it, until its first settled layout)
+	for g, i in grips {
+		corner := g.dir.x != 0 && g.dir.y != 0
+		t := corner ? c : e
+		if g.dir == {1, 1} { t = c + RESIZE_GRIP_BEVEL_PAST_PX * scale() }
+		if g.dir.y < 0 { t = min(t, e) }   // (the top's grips stay thin: the header under them moves the window)
+		gw := g.dir.x != 0 ? t : w - 2 * c
+		gh := g.dir.y != 0 ? t : h - 2 * c
+		gx := g.dir.x < 0 ? 0 : g.dir.x > 0 ? w - gw : c
+		gy := g.dir.y < 0 ? 0 : g.dir.y > 0 ? h - gh : c
+		next({fixed_x = gx, fixed_y = gy, width = px(gw), height = px(gh), cursor = g.cursor})
+		b := build_box({.Clickable}, fmt.temp("###view_grip{}", i))
+		a11y_default(b, {ignore = true})
+		sig := signal(b)
+		if g.dir == {1, 1} { resize_grip_paint(b, sig) }
+		p := press_data(View_Grip_Press, b.key)
+		if p != nil && !p.taken { p^ = {from = r.irect, taken = true} }
+		if !sig.dragging || p == nil { continue }
+		r.isized = true   // (the person's size from now on: view_refit leaves it)
+		nr, d := p.from, sig.drag_delta
+		if g.dir.x < 0 { nr.min.x = min(p.from.min.x + d.x, p.from.max.x - lo.x) }
+		if g.dir.x > 0 { nr.max.x = max(p.from.max.x + d.x, p.from.min.x + lo.x) }
+		if g.dir.y < 0 { nr.min.y = min(p.from.min.y + d.y, p.from.max.y - lo.y) }
+		if g.dir.y > 0 { nr.max.y = max(p.from.max.y + d.y, p.from.min.y + lo.y) }
+		r.irect = {{math.round(nr.min.x), math.round(nr.min.y)}, {math.round(nr.max.x), math.round(nr.max.y)}}
+	}
+}
+
+// Whether the focus is on a box under `root` (as the last build laid them out).
+@(private)
+view_focus_inside :: proc(s: ^State, root: Key) -> bool {
+	if root == 0 || s.focus_key == 0 { return false }
+	for b := collections.get(&s.boxes, s.focus_key) or_else nil; b != nil; b = b.parent {
+		if b.key == root { return true }
+	}
+	return false
+}
+
+// The first stop of Tab under `b` (0: none).
+@(private)
+view_first_stop :: proc(b: ^Box) -> Key {
+	if b == nil { return 0 }
+	if .Focusable in b.flags && .Disabled not_in b.flags { return b.key }
+	for c := b.first; c != nil; c = c.next {
+		if k := view_first_stop(c); k != 0 { return k }
+	}
+	return 0
+}
+
+////////////////////////////////
+// The header: two steps
+
+// The title, as this opening shows it: view_title's, a ready-made view's, else the kind's.
+@(private)
+view_title_shown :: proc(r: ^View_Record) -> string {
+	return r.title != "" ? r.title : i18n.tr(r.kind.o.title)
+}
+
+// A view's icon as it shows now, and its font: this opening's (view_icon), else its kind's; "": none.
+@(private)
+view_icon_shown :: proc(r: ^View_Record) -> (icon: string, icon_font: font.Font_Id) {
+	k := r.kind
+	// (a ready-made view's icon for this opening is Lucide's)
+	icon = r.icon != "" ? r.icon : k.o.icon
+	icon_font = k.o.icon_font != 0 ? k.o.icon_font : gs().icon_font
+	if r.icon_set {
+		if r.icon_font != 0 { icon_font = r.icon_font }   // (view_icon's, in its font)
+	} else if r.icon != "" {
+		icon_font = lucide_icons()   // (a ready-made view's)
+	}
+	return
+}
+
+// The first step, before the body: the strip, its icon and its title (never cut: it wraps). The buttons come after the
+// body (view_header_end), and the box of the program's tools only if the body asks for it (view_header_tools).
+@(private)
+view_header_begin :: proc(vs: ^Views, r: ^View_Record, p: View_Presentation) {
+	s := gs()
+	em := font_size()
+	labels := view_labels(vs)
+	title := view_title_shown(r)
+	icon, icon_font := view_icon_shown(r)
+	panel := parent_box()
+	h := math.round(dense(em * DIALOG_HEADER_EM))
+	// (an instrument's floating window: a strip as tall as a dense body's tabs, debug-panel.md)
+	small := view_header_dense(r, p)
+	if small { em = math.round(em * DENSE_FONT_SCALE); h = math.round(em * DENSE_HEADER_EM) }
+	if p == .Dialog {
+		// (the close cross in the dialog's corner, the same margin from its top and right edges: modal_end builds it)
+		m := &s.modal_stack.data[s.modal_stack.count - 1]
+		border := border_inset(box_from_key(m.panel))
+		m.corner_side = math.round(min(em * DIALOG_CLOSE_EM, h))
+		m.corner_inset = border + math.round((h - m.corner_side) * 0.5)
+		m.close, m.close_label = true, labels.close
+	}
+	shade := frame_new(Color)
+	// (a dense strip wears the well, as the dense headers under it: a dialog's dark step is a block in a light theme)
+	shade^ = small ? color("well") : srgb_step(panel.bg, {0, 0, 0, panel.bg.a}, DIALOG_HEADER_DARKEN)
+	// (Clickable: it is dragged; its right click opens its menu. In a window of its own with the program's decorations,
+	// it is the window's title bar instead: a caption the system drags and maximises, rule 2c)
+	caption := p == .External && view_window_integrated(r)
+	tall := children_sum()
+	tall.least = h
+	// (a title bar has its height: the window's buttons are as tall as their row, so a row as tall as its children
+	// took the whole window and left the view's body nothing)
+	next({width = fill(), height = caption ? px(h) : tall, radius = 0, axis = .X, cross = .Center})
+	b := build_box(caption ? Box_Flags{.Window_Caption} : Box_Flags{.Clickable}, "###view_header")
+	b.custom, b.custom_user = top_strip_draw, shade
+	a11y_default(b, {role = caption ? A11y_Role.Title_Bar : A11y_Role.Heading, name = title})
+	r.header = b.key
+	push_parent(b)
+	if small {
+		// (dedicated drag handle grip: always present and rigid so tabs never consume the header's draggable zone;
+		// non-clickable so presses and drags go straight to the clickable header box)
+		b.custom = dense_header_draw
+		push_tags("weak")
+		next({width = px(math.round(em * VIEW_DRAG_GRIP_EM)), height = px(h), font = lucide_icons(), font_size = math.round(em * 0.9), text_align = .Center, text_pad = 0})
+		grip := build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###view_drag_grip", lucide.GRIP_VERTICAL))
+		pop_tags()
+		a11y_default(grip, {ignore = true})
+		pop_parent()
+		return
+	}
+	spacer(px(em * 1.0))
+	if icon != "" {
+		next({width = px(em * 1.4), height = px(h), font = icon_font, font_size = em * 1.1, text_align = .Center, text_pad = 0, fg = color("accent")})
+		build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###view_header_icon", icon))
+		spacer(px(em * 0.55))
+	}
+	// (its width is its words on one line: a dialog grows to it, up to its most, then it wraps. It gives way to the tools
+	// and the close cross: a title of one long word, a path, wrapped between its characters and never ran under them)
+	next({width = text_size(strictness = 0), height = text_size(math.round(em * DIALOG_TITLE_MARGIN_EM)), font_size = em * 1.05, text_pad = 0, text_align = .Left})
+	build_box({.Draw_Text, .Text_Wrap, .No_Text_Trunc}, fmt.temp("{}###view_header_title", text_shown(title)))
+	spacer(fill())
+	pop_parent()
+}
+
+// A dense header (a window's strip of tabs): its ground and no line: the tabs in it are an Underline's (tab-styles.md),
+// a line under them was a border over the body's.
+@(private)
+dense_header_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) { top_strip_draw(b, user, dc) }
+
+// The second step, after the body: the buttons of this presentation, its drag, its menu.
+@(private)
+view_header_end :: proc(vs: ^Views, r: ^View_Record, p: View_Presentation) {
+	s := gs()
+	em := font_size()
+	hb := box_from_key(r.header)
+	if hb == nil || r.header == 0 { return }
+	labels := view_labels(vs)
+	at_home := view_machine_at_home(r.machine) && r.machine.state != .Dragged
+	push_parent(hb)
+	switch p {
+	case .Dialog:
+		if view_header_icon("view_detach", lucide.PICTURE_IN_PICTURE_2, labels.floating, true) { view_float(vs, r) }
+		// (just left of the close cross, built before it: the cross stays the last Tab stop)
+		if r.kind.o.resizable {
+			glyph, word := r.maximised ? lucide.MINIMIZE_2 : lucide.MAXIMIZE_2, r.maximised ? labels.restore : labels.maximize
+			if view_header_icon("view_maximise", glyph, word, true) { view_maximise_record(r, !r.maximised) }
+		}
+		dialog_header_end()   // (clear of the close cross; pops the strip)
+	case .Internal:
+		// (a dense strip: when the body placed tools they fill the middle; otherwise a spacer pushes the moves right)
+		small := view_header_dense(r, p)
+		if small {
+			if r.tools == 0 { spacer(fill()) }
+			push_style_copy()
+			top_style().font_size = math.round(em * DENSE_FONT_SCALE)
+		}
+		if !at_home && view_header_icon("view_reattach", lucide.UNDO_2, labels.reattach, true) { view_apply(vs, r, {kind = .Reattach}) }
+		if view_header_icon("view_window", lucide.EXTERNAL_LINK, labels.window, views_windows_ready(vs)) {
+			view_apply(vs, r, {kind = .Present, as = .External})
+		}
+		if view_header_icon("view_close", lucide.X, labels.close, true) { r.flag = false }
+		spacer(px(math.round(em * (small ? 0.25 : 0.5))))
+		if small { (collections.pop(&s.style_stack) or_else {}) }
+		pop_parent()
+	case .External:
+		view_window_header_buttons(vs, r, at_home)
+		spacer(px(em * 0.5))
+		// (the program's decorations: the window's minimise, maximise and close at the header's right end, the main
+		// window's code and look; that close is the system's close of the window: it re-attaches, view_window_close_asked)
+		if view_window_integrated(r) { _, _ = window_buttons() }
+		pop_parent()
+	case .Panel:
+		pop_parent()
+	}
+	if p == .External {
+		if view_window_integrated(r) {
+			// (the system drags the caption: the menu opens on a right click of its empty part)
+			if at, ok := caption_right_clicked(); ok { menu_open(view_menu_id(r), at, hb.key) }
+			view_header_menu(vs, r, p)
+			return
+		}
+		// (its own drag: the window of the system follows the pointer, where the system tells positions)
+		sig := signal(hb)
+		view_window_header_drag(vs, r, hb, sig, em)
+		if sig.right_clicked { menu_open(view_menu_id(r), mouse_pos(), hb.key) }
+		view_header_menu(vs, r, p)
+		return
+	}
+
+	// the drag: a dialog's header detaches it under the pointer; an internal window's moves it
+	if p == .Internal && r.hand_from != 0 {
+		// (the press of the dialog's header goes on here: the same gesture)
+		// (from where the dialog was when the press began: the pointer may have moved since the threshold)
+		if press_hand(r.hand_from, hb.key) {
+			if pd := press_data(View_Move_Press, hb.key); pd != nil { pd^ = {from = r.hand_origin, taken = true} }
+		}
+		r.hand_from = 0
+	}
+	if p == .Internal && r.machine.state == .Dragged {
+		if s.active_key[.Left] != hb.key {
+			// released: on a dock target, a panel there (built from the next frame: the window shows this one);
+			// elsewhere, an internal window where it is
+			if target, ok := view_target_at(s, mouse_pos()); ok {
+				view_target_drop(vs, r, target)
+			} else if view_drop_outside(vs, r) {
+				// (outside the window, where the system says so: a window of its own there; this one shows until it does)
+			} else {
+				view_apply(vs, r, {kind = .Drop, as = .Internal})
+				view_raise(vs, r)
+				r.focus_in = true
+			}
+		} else if key_press(.Escape) {
+			// back where it was, nothing remembered: a dialog shows in this build at its rect, the window is not drawn; a
+			// panel shows from the next frame, the window drawn in this one
+			from := r.machine.from
+			view_apply(vs, r, {kind = .Drag_Cancel})
+			r.irect = r.irect_kept
+			if pd := press_data(View_Move_Press, hb.key); pd != nil { pd.cancelled = true }
+			if from == .Dialog {
+				r.dialog_back = true
+				if f := box_from_key(r.iframe); f != nil { f.transparency = 1 }
+			}
+		}
+	}
+	sig := signal(hb)
+	// (a double click on its free part maximises a resizable dialog, or restores it: as a window's title bar does)
+	if p == .Dialog && sig.double_clicked && r.kind.o.resizable && r.machine.state == .Shown { view_maximise_record(r, !r.maximised) }
+	if sig.dragging {
+		if pd := press_data(View_Move_Press, hb.key); pd != nil {
+			if !pd.taken { pd^ = {from = r.irect.min, taken = true} }
+			d := sig.drag_delta
+			// (maximised, it stays: a floating window of the window's size under the pointer would cover the program)
+			if p == .Dialog && r.machine.state == .Shown && !r.maximised && math.sqrt(d.x * d.x + d.y * d.y) >= DOCK_DRAG_EM * em {
+				// past the threshold: an internal window at the dialog's place, moved by the pointer from now on
+				if panel := box_from_key(r.panel); panel != nil {
+					r.irect = {panel.rect.min + d, panel.rect.max + d}
+					r.hand_from, r.hand_origin, r.dialog_rect = hb.key, panel.rect.min, panel.rect
+					// (what the dialog took the focus from: the window gives it back, or the dialog if the drag is cancelled)
+					if _, last := modal_phase(s, modal_key(s, r.modal_name)); last.focus != 0 { r.focus_back = last.focus }
+					view_apply(vs, r, {kind = .Drag_Start})
+				}
+			} else if p == .Internal && view_built_as(r.machine.as) == .Internal && !pd.cancelled {
+				size := r.irect.max - r.irect.min
+				at := Vec2{math.round(pd.from.x + d.x), math.round(pd.from.y + d.y)}
+				r.irect = {at, at + size}
+				// (past the threshold, a drag: the dock targets show; its release docks it or leaves it where it is)
+				if r.machine.state == .Shown && math.sqrt(d.x * d.x + d.y * d.y) >= DOCK_DRAG_EM * em {
+					r.irect_kept = {pd.from, pd.from + size}
+					view_apply(vs, r, {kind = .Drag_Start})
+				}
+			}
+		}
+	}
+	if sig.right_clicked { menu_open(view_menu_id(r), mouse_pos(), hb.key) }
+	view_header_menu(vs, r, p)
+}
+
+// A small icon button of a header, in the weak colour. `active` false: drawn, not clickable.
+@(private)
+view_header_icon :: proc(id, glyph, label: string, active: bool) -> (clicked: bool) {
+	em := font_size()
+	side := math.round(em * VIEW_DETACH_EM)
+	spacer(px(em * 0.3))
+	push_tags("ghost_button", "button", "weak")
+	defer pop_tags()
+	flags := Box_Flags{.Draw_Text, .No_Text_Trunc}
+	if active { flags += {.Clickable, .Focusable, .Draw_Background, .Draw_Hot_Effects} } else { flags += {.Disabled} }
+	next({width = px(side), height = px(side), font = lucide_icons(), font_size = em * 0.85, text_pad = 0, text_align = .Center, radius = em * 0.3})
+	b := build_box(flags, fmt.temp("{}###{}", glyph, id))
+	a11y_default(b, {role = .Button, name = label})
+	sig := signal(b)
+	if active && hovered_for(sig) { if tooltip() { tooltip_text(label) } }
+	return active && sig.clicked
+}
+
+@(private)
+view_menu_id :: proc(r: ^View_Record) -> string { return fmt.temp("###view_menu_{}", r.modal_name) }
+
+// The view's right-click menu, one builder for every place that opens it (src/md/features/views.md, section 2.5, rule
+// 3): a dialog's, a floating window's and a window's header, a stack's tab, a panel's free top area, the fold button,
+// the icons' rail. Its moves are the palette's (view_acts, views_command_run): an act that does nothing where the
+// view is is absent, never disabled, as in the palette.
+@(private)
+view_header_menu :: proc(vs: ^Views, r: ^View_Record, p: View_Presentation) {
+	if menu(view_menu_id(r)) { view_header_menu_items(vs, r, p) }
+}
+
+@(private = "file")
+view_header_menu_items :: proc(vs: ^Views, r: ^View_Record, p: View_Presentation) {
+	labels := view_labels(vs)
+	acts := view_acts(vs, r)
+	cmd := View_Command{id = r.kind.id, instance = r.instance}
+	Item :: struct { act: View_Act, word, glyph, id: string }
+	moves := [6]Item{
+		{.Window, labels.window, lucide.EXTERNAL_LINK, "vm_window"},
+		{.Float, labels.floating, lucide.PICTURE_IN_PICTURE_2, "vm_float"},
+		{.Dock_Left, labels.dock_left, lucide.PANEL_LEFT, "vm_left"},
+		{.Dock_Right, labels.dock_right, lucide.PANEL_RIGHT, "vm_right"},
+		{.Dock_Bottom, labels.dock_bottom, lucide.PANEL_BOTTOM, "vm_bottom"},
+		{.Reattach, labels.reattach, lucide.UNDO_2, "vm_reattach"},
+	}
+	if .New_Tab in acts {
+		if menu_item(fmt.temp("{}###vm_new_tab", view_new_tab_label(vs, r.kind)), icon = lucide.PLUS, icon_font = lucide_icons()).clicked {
+			cmd.act = .New_Tab
+			views_command_run(vs, cmd)
+		}
+		menu_separator()
+	}
+	shown := false
+	for it in moves {
+		if it.act not_in acts { continue }
+		shown = true
+		if menu_item(fmt.temp("{}###{}", it.word, it.id), icon = it.glyph, icon_font = lucide_icons()).clicked {
+			cmd.act = it.act
+			views_command_run(vs, cmd)
+		}
+	}
+	if shown { menu_separator() }
+	// (the size acts of this presentation: a panel's stack's, as its strip's buttons; a resizable dialog's, as its
+	// header's Maximise)
+	if p == .Panel { view_panel_menu_items(vs, r) }
+	if p == .Dialog && r.kind.o.resizable {
+		word, glyph := labels.maximize, lucide.MAXIMIZE_2
+		if r.maximised { word, glyph = labels.restore, lucide.MINIMIZE_2 }
+		if menu_item(fmt.temp("{}###vm_maximise", word), icon = glyph, icon_font = lucide_icons()).clicked { view_maximise_record(r, !r.maximised) }
+	}
+	if menu_item(fmt.temp("{}###vm_close", labels.close), icon = lucide.X, icon_font = lucide_icons()).clicked {
+		// (a panel's menu is built after its body, past the check of its flag, so it closes as the palette does; the
+		// other presentations build it before view_build_ended, which reads the flag as their close button's)
+		if p == .Panel { cmd.act = .Close; views_command_run(vs, cmd) } else { r.flag = false }
+	}
+}
+
+// Open as a floating window: Internal, at its last rect, else where the dialog is now.
+@(private)
+view_float :: proc(vs: ^Views, r: ^View_Record) {
+	// (an external window's rect is its own window's, not the owner's: the memory's, else centred)
+	// (a maximised dialog's rect is the window's: the floating window opens at its default place instead)
+	if r.irect == {} && views_memory_of(vs, r.kind.id).internal[2] <= 0 && r.machine.as != .External && !r.maximised {
+		if panel := box_from_key(r.panel); panel != nil && r.panel != 0 {
+			r.irect = panel.rect
+			// (a panel can be the window's height: a floating window of it is the dock's default size at most)
+			if r.machine.as == .Panel {
+				fs := font_size()
+				most := DOCK_FLOAT_DEFAULT_EM * fs
+				r.irect.max = r.irect.min + {min(r.irect.max.x - r.irect.min.x, most.x), min(r.irect.max.y - r.irect.min.y, most.y)}
+			}
+		}
+	}
+	view_apply(vs, r, {kind = .Present, as = .Internal})
+}
+
+// The words of the views' header and menu, in the language in use.
+@(private)
+view_labels :: proc(vs: ^Views) -> View_Labels {
+	d := view_default_labels()
+	l := vs.labels
+	// (a word the program gave is its source word, translated now: a language changed during the session shows at once;
+	// one left empty is the toolkit's)
+	word :: proc(w: ^string, d: string) { w^ = w^ == "" ? d : i18n.tr(w^) }
+	word(&l.detach, d.detach)
+	word(&l.close, d.close)
+	word(&l.reattach, d.reattach)
+	word(&l.close_view, d.close_view)
+	word(&l.window, d.window)
+	word(&l.floating, d.floating)
+	word(&l.dock_left, d.dock_left)
+	word(&l.dock_right, d.dock_right)
+	word(&l.dock_bottom, d.dock_bottom)
+	word(&l.minimize, d.minimize)
+	word(&l.maximize, d.maximize)
+	word(&l.restore, d.restore)
+	word(&l.close_stack, d.close_stack)
+	word(&l.new_tab, d.new_tab)
+	word(&l.menu_hint, d.menu_hint)
+	return l
+}
+
+// The words of a kind's "+" (its new_tab_label, else the labels' new_tab), in the language in use now: the program's
+// source words, translated when shown.
+@(private)
+view_new_tab_label :: proc(vs: ^Views, k: ^View_Kind) -> string {
+	return k.o.new_tab_label != "" ? i18n.tr(k.o.new_tab_label) : view_labels(vs).new_tab
+}
+
+// How long a "+" waits for the instance its new_tab asked for (a shell a server makes): an instance of that kind
+// opened later than this opens where its memory says, not in that stack (the user may have gone elsewhere since).
+NEW_TAB_WAIT_MS :: 10_000
+
+// A new tab of `r`'s kind, by the program's new_tab. When `r` is a panel, its stack waits for it: the next instance of
+// that kind that opens, during the call or frames later (a server's answer), within NEW_TAB_WAIT_MS, joins that stack,
+// its tab last and shown (view_open, view_new_tab_take). Each "+" awaits one instance.
+@(private)
+view_new_tab :: proc(vs: ^Views, r: ^View_Record) {
+	k := r.kind
+	if k.o.new_tab == nil { return }
+	if view_builds_panel(r.machine) && r.owner != nil {
+		now := clock_ms(r.owner)
+		if k.tab_wanted > 0 && (now > k.tab_until || k.tab_place != r.machine.place) { k.tab_wanted = 0 }
+		k.tab_place, k.tab_until = r.machine.place, now + NEW_TAB_WAIT_MS
+		k.tab_wanted += 1
+	}
+	k.o.new_tab(r.data)
+	if r.owner != nil { r.owner.anim_busy = true }
+}
+
+// view_open of a new instance `r` of `k`: whether a "+" awaits it (in time, its stack still there). Either way, an
+// instance that opens takes one of the "+" awaited (one "+", one tab).
+@(private)
+view_new_tab_take :: proc(vs: ^Views, k: ^View_Kind, r: ^View_Record, now: f64) -> bool {
+	if k.tab_wanted <= 0 { return false }
+	if now > k.tab_until {
+		k.tab_wanted = 0
+		return false
+	}
+	k.tab_wanted -= 1
+	// (its stack: an open panel of this Views there; one closed meanwhile leaves nothing to join)
+	for x in collections.to_slice(&vs.records) {
+		if x == r || x.machine.state == .Closed || !view_builds_panel(x.machine) { continue }
+		if x.machine.place == k.tab_place { return true }
+	}
+	return false
+}
+
+// The side of a header's small icons (Detach, Re-attach, Close of an internal window), in ems: smaller than the close
+// cross of a dialog (DIALOG_CLOSE_EM).
+VIEW_DETACH_EM :: f32(1.5)
+// The width of a dense floating window's or lone panel's dedicated drag handle grip, in its text's ems.
+VIEW_DRAG_GRIP_EM :: f32(1.4)

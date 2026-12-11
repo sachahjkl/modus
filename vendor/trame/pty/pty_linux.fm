@@ -1,0 +1,142 @@
+#+build linux
+#module pty
+
+// Linux: /dev/ptmx's primary end stays here; its secondary end, opened by TIOCGPTPEER (no path to look up between the
+// open and the unlock, so no other process takes it), becomes the child's three ends and controlling terminal through
+// process.tree_start_terminal, then closes here. A read waits on the primary end and on a wake pipe that stop writes:
+// close alone does not wake a thread blocked in read.
+
+#import "std:os"
+#import "std:sys/linux"
+base :: #import "../base"
+process :: #import "../process"
+#import "std:memory"
+
+@(private = "file") TIOCSWINSZ :: 0x5414
+@(private = "file") TIOCSPTLCK :: 0x40045431
+@(private = "file") TIOCGPTPEER :: 0x5441
+@(private = "file") SIZE_MOST :: int(max(u16))
+
+@(private)
+Sys :: struct {
+	primary: i32,
+	wake:    [2]i32,   // stop writes one byte on [1]; a read that sees [0] readable returns 0
+}
+
+@(private = "file")
+Winsize :: struct { rows, cols, x_pixels, y_pixels: u16 }
+
+// Starts `o.command` on a new pseudo-terminal of o.cols by o.rows. A command not found is os.General_Error.Not_Exist;
+// nothing is left open on an error. A blocking call.
+start :: proc(o: Start_Options, loc := #caller_location) -> (p: ^Pty, err: Error) {
+	base.blocking("pty.start", loc)
+	if len(o.command) == 0 { return nil, .Invalid_Command }
+	primary, oerr := linux.open("/dev/ptmx", {.RDWR, .NOCTTY, .CLOEXEC})
+	if oerr != .NONE { return nil, errno_to_error(oerr) }
+	ok := false
+	defer if !ok { linux.close(primary) }
+	unlock: i32 = 0
+	if e := ioctl(primary, TIOCSPTLCK, uintptr(&unlock)); e != .NONE { return nil, errno_to_error(e) }
+	flags := linux.Open_Flags{.RDWR, .NOCTTY, .CLOEXEC}
+	secondary_raw := linux.ioctl(primary, TIOCGPTPEER, uintptr(transmute(u32)flags))
+	if int(secondary_raw) < 0 { return nil, errno_to_error(linux.Errno(-int(secondary_raw))) }
+	secondary := i32(secondary_raw)
+	defer linux.close(secondary)
+	if e := set_size(primary, o.cols, o.rows); e != .NONE { return nil, errno_to_error(e) }
+	wake: [2]i32
+	if e := linux.pipe2(&wake, {.CLOEXEC}); e != .NONE { return nil, errno_to_error(e) }
+	tree := process.tree_start_terminal({command = o.command, working_dir = o.dir, env = o.env}, uintptr(secondary), loc) or terr {
+		linux.close(wake[0]); linux.close(wake[1])
+		return nil, terr
+	}
+	ok = true
+	p, _ = memory.new(Pty, context.allocator)
+	p^ = {tree = tree, sys = {primary = primary, wake = wake}}
+	return p, .None
+}
+
+// What the child wrote, into `buf`: waits until there is some. 0 with no error: the child's terminal closed (it ended)
+// or stop was called. A blocking call, on the reader's own thread.
+read :: proc(p: ^Pty, buf: []u8, loc := #caller_location) -> (n: int, err: Error) {
+	base.blocking("pty.read", loc)
+	if len(buf) == 0 { return 0, .None }
+	fds := [2]linux.Poll_Fd{{fd = p.sys.primary, events = {.IN}}, {fd = p.sys.wake[0], events = {.IN}}}
+	for {
+		_, pe := linux.poll(fds[:], -1)
+		if pe == .EINTR { continue }
+		if pe != .NONE { return 0, errno_to_error(pe) }
+		if fds[1].revents != {} { return 0, .None }
+		if fds[0].revents == {} { continue }
+		r, e := linux.read(p.sys.primary, buf)
+		#partial switch e {
+		case .NONE:          return r, .None
+		case .EINTR, .EAGAIN: continue
+		// (every secondary end closed: the child and what it started are gone)
+		case .EIO:           return 0, .None
+		case:                return 0, errno_to_error(e)
+		}
+	}
+}
+
+// Writes `data` for the child, as typed bytes; returns how much went (all, unless an error). Waits while the
+// terminal's input is full (a child that does not read). A blocking call, never on the interface's thread.
+write :: proc(p: ^Pty, data: []u8, loc := #caller_location) -> (n: int, err: Error) {
+	base.blocking("pty.write", loc)
+	for n < len(data) {
+		r, e := linux.write(p.sys.primary, data[n:])
+		if e == .EINTR { continue }
+		if e == .EIO { return n, .Broken_Pipe }
+		if e != .NONE { return n, errno_to_error(e) }
+		n += r
+	}
+	return n, .None
+}
+
+// The terminal's new size in cells; the kernel sends SIGWINCH to the child's foreground group. A blocking call.
+resize :: proc(p: ^Pty, cols, rows: int, loc := #caller_location) -> Error {
+	base.blocking("pty.resize", loc)
+	if e := set_size(p.sys.primary, cols, rows); e != .NONE { return errno_to_error(e) }
+	return .None
+}
+
+@(private)
+sys_stop :: proc(p: ^Pty) {
+	b := [1]u8{1}
+	_, _ = linux.write(p.sys.wake[1], b[:])
+}
+
+@(private)
+sys_release :: proc(p: ^Pty) {
+	linux.close(p.sys.primary)
+	linux.close(p.sys.wake[0])
+	linux.close(p.sys.wake[1])
+	p.sys = {}
+}
+
+@(private = "file")
+set_size :: proc(fd: i32, cols, rows: int) -> linux.Errno {
+	c, r := clamp_size(cols, rows, SIZE_MOST)
+	ws := Winsize{rows = u16(r), cols = u16(c)}
+	return ioctl(fd, TIOCSWINSZ, uintptr(&ws))
+}
+
+// (std:sys/linux's ioctl returns the raw result: a negative errno on an error)
+@(private = "file")
+ioctl :: proc(fd: i32, request: u32, arg: uintptr) -> linux.Errno {
+	r := int(linux.ioctl(fd, request, arg))
+	return r < 0 ? linux.Errno(-r) : .NONE
+}
+
+@(private = "file")
+errno_to_error :: proc(e: linux.Errno) -> Error {
+	#partial switch e {
+	case .NONE:            return .None
+	case .ENOENT, .ESRCH:  return .Not_Found
+	case .EACCES, .EPERM:  return .Permission_Denied
+	case .EINVAL:          return .Invalid_Argument
+	case .ENOMEM:          return .Out_Of_Memory
+	case .EPIPE:           return .Broken_Pipe
+	case .ENOSYS:          return .Unsupported
+	}
+	return .IO_Error
+}

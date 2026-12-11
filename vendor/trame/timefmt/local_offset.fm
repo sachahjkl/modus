@@ -1,0 +1,45 @@
+#module timefmt
+
+// The machine's local time offset, for every program and every widget of the toolkit: one thread reads it (a system
+// call, which may read the zone's file on Linux) at once and then every LOCAL_OFFSET_EVERY, and stores it atomically;
+// the interface's thread only loads it. ui.init starts the watch, so a program of the toolkit has it with no call.
+
+#import "base:runtime"
+#import "std:sync"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
+#import "std:os"
+
+// How often the watch reads the offset again: a zone changed, or the daylight saving time began, during a run.
+LOCAL_OFFSET_EVERY :: time.Minute
+
+@(private = "file") offset_minutes: Atomic(int)    // the last reading
+@(private = "file") offset_known: Atomic(bool)     // a reading was stored
+@(private = "file") offset_watching: Atomic(bool)  // the watch's thread started
+
+// The local clock's offset from UTC now, in minutes (daylight saving included): the watch's last reading, 0 until its
+// first one. An atomic load: any thread, any build.
+local_offset_minutes :: proc() -> int { return offset_minutes.load() }
+
+// Whether the watch has stored its first reading (a test waits for it; a program needs not).
+local_offset_read_once :: proc() -> bool { return offset_known.load() }
+
+// Starts the watch: the first call starts its thread, which reads the offset at once, then every LOCAL_OFFSET_EVERY,
+// for the process's life. Any later call does nothing. Never reads the offset on the caller's thread.
+local_offset_watch :: proc() {
+	if _, first := offset_watching.compare_exchange(false, true); !first { return }
+	watch :: proc() {
+		for {
+			offset_minutes.store(local_offset_read())
+			offset_known.store(true)
+			thread.sleep(LOCAL_OFFSET_EVERY)
+		}
+	}
+	// (the process's own memory, for the thread and in it: not the caller's allocator, which may be a frame's or a
+	// test's tracker)
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	c := Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+	c.allocator = os.heap_allocator()
+	// (never joined: it lives as long as the process, as the zone it watches)
+	_ = thread.create_and_start(watch, init_context = c, self_cleanup = true)
+}

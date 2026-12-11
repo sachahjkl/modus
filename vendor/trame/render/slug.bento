@@ -1,0 +1,317 @@
+/// Text drawn by the Slug algorithm (Eric Lengyel, https://github.com/EricLengyel/Slug, MIT License, Copyright 2017 by
+/// Eric Lengyel): the coverage of a glyph is computed per pixel from its quadratic Bezier outline, with no bitmap. The
+/// reference shaders are pinned in font/slug_ref (commit and SHA-256 in PINNED.md); SlugRender, the root solvers and the
+/// dilation below are theirs, adapted: typed textures, the instance layout of rect.bento instead of five vertex attributes, an
+/// affine transform instead of an MVP matrix.
+///
+/// It uses rect.bento's uniform buffers, the transform / slot tables, the clip shapes and the text correction, and draws the
+/// same Rect_Inst instances through its own entry points (frame.bento: vs_slug, ps_slug, ps_slug_dual), so a glyph is
+/// transformed, clipped, faded and corrected exactly as an atlas glyph is.
+///
+/// A Slug instance (KIND_SLUG, see Rect_Inst):
+///   dst     the glyph's box in the instance's units (local units under a transform): x0 y0 x1 y1, y down
+///   src     the same box in em units, y up: x0 y0 x1 y1 (dst.x0 <-> src.x0, dst.y0 <-> src.y1)
+///   colors  [0] the text color (linear, straight)
+///   radii   band scale x, y and offset x, y (em coordinate -> band index)
+///   extra   x: transform, y: clip, z: band max x | band max y << 8, w: glyph location in the band texture, x | y << 16
+///
+/// Textures (a glyph's data lies in one row of each, built by trame:font):
+///   curves, RGBA16F: texel j of a contour = (p1, p2) of curve j, texel j+1 = (p3, ...)
+///   bands, RG16UI: (curve count, list offset) per horizontal band, then per vertical band, then the lists of curve locations
+module slug;
+
+import std;
+import rect;
+
+export struct Textures {
+	curves: [texture; 2]f32,
+	bands:  [texture; 2]u32,
+}
+
+const kLogBandTextureWidth: u32 = 12;
+const NOT_2: u32 = 0xFFFFFFFD;   // ~2
+const NOT_4: u32 = 0xFFFFFFFB;   // ~4
+
+fn CalcRootCode(y1: f32, y2: f32, y3: f32) -> u32 {
+	// Root eligibility of a sample-relative quadratic Bezier curve, from the signs of the y coordinates of its control points.
+	let i1 = std::float_bits_to_uint(y1) >> 31;
+	let i2 = std::float_bits_to_uint(y2) >> 30;
+	let i3 = std::float_bits_to_uint(y3) >> 29;
+
+	let shift = (i2 & 2) | (i1 & NOT_2);
+	shift = (i3 & 4) | (shift & NOT_4);
+
+	// Eligibility is returned in bits 0 and 8.
+	return (0x2E74 >> shift) & 0x0101;
+}
+
+fn SolveHorizPoly(p12: f32x4, p3: f32x2) -> f32x2 {
+	// The values of t where the curve crosses y = 0, then its x coordinates there. The polynomial in t is
+	// a t^2 - 2b t + c with a = p1.y - 2 p2.y + p3.y, b = p1.y - p2.y, c = p1.y; the discriminant is clamped to zero
+	// (imaginary roots become a double root at the minimum).
+	let a = p12.xy - p12.zw * 2.0 + p3;
+	let b = p12.xy - p12.zw;
+	let ra = 1.0 / a.y;
+	let rb = 0.5 / b.y;
+
+	let d = std::sqrt(std::max(b.y * b.y - a.y * p12.y, 0.0));
+	let t1 = (b.y - d) * ra;
+	let t2 = (b.y + d) * ra;
+
+	// nearly linear: solve -2b t + c = 0
+	if std::abs(a.y) < 1.0 / 65536.0 { t1 = p12.y * rb; t2 = t1; }
+
+	return f32x2 { (a.x * t1 - b.x * 2.0) * t1 + p12.x, (a.x * t2 - b.x * 2.0) * t2 + p12.x };
+}
+
+fn SolveVertPoly(p12: f32x4, p3: f32x2) -> f32x2 {
+	let a = p12.xy - p12.zw * 2.0 + p3;
+	let b = p12.xy - p12.zw;
+	let ra = 1.0 / a.x;
+	let rb = 0.5 / b.x;
+
+	let d = std::sqrt(std::max(b.x * b.x - a.x * p12.x, 0.0));
+	let t1 = (b.x - d) * ra;
+	let t2 = (b.x + d) * ra;
+
+	if std::abs(a.x) < 1.0 / 65536.0 { t1 = p12.x * rb; t2 = t1; }
+
+	return f32x2 { (a.y * t1 - b.y * 2.0) * t1 + p12.y, (a.y * t2 - b.y * 2.0) * t2 + p12.y };
+}
+
+fn CalcBandLoc(glyphLoc: i32x2, offset: u32) -> i32x2 {
+	// A glyph's lists do not cross a row in this renderer's cache; the wrap is kept for data laid out as the reference does.
+	let bandLoc = i32x2 { glyphLoc.x + offset as i32, glyphLoc.y };
+	bandLoc.y += bandLoc.x >> kLogBandTextureWidth as i32;
+	bandLoc.x &= (1 << kLogBandTextureWidth as i32) - 1;
+	return bandLoc;
+}
+
+fn CalcCoverage(xcov: f32, ycov: f32, xwgt: f32, ywgt: f32) -> f32 {
+	// The coverages of the horizontal and vertical rays combined by their weights; absolute values make either winding
+	// direction work. Nonzero fill rule.
+	let coverage = std::max(std::abs(xcov * xwgt + ycov * ywgt) / std::max(xwgt + ywgt, 1.0 / 65536.0), std::min(std::abs(xcov), std::abs(ycov)));
+	return std::saturate(coverage);
+}
+
+// pixelsPerEm: the pixel dimensions of the em square, per axis (from the derivatives of the em-space coordinate, taken by
+// the caller: a sample of a supersampled pixel passes twice as many, its own half-pixel box). dk: stem darkening, the
+// pixels every edge moves outwards, signed by the outline's winding (+ for clockwise outer contours, y up): for those a
+// horizontal ray's + root is a right edge and its - root a left one, a vertical ray's + root a top edge.
+// dk: how far the edges move out (pixels), x: those a horizontal ray crosses (the stems' sides), y: those a vertical one crosses
+// (the baseline, the x-height, the tops): a weight only across keeps the letters on their lines.
+export fn SlugRender(tx: Textures, renderCoord: f32x2, bandTransform: f32x4, glyphData: i32x4, pixelsPerEm: f32x2, dk2: f32x2) -> f32 {
+
+	let bandMax = glyphData.zw;
+	bandMax.y &= 0x00FF;
+
+	// The bands the pixel lies in: scale and offset of the render coordinates, clamped to [0, bandMax].
+	let bandIndex = std::clamp((renderCoord * bandTransform.xy + bandTransform.zw) as i32x2, i32x2 { 0, 0 }, bandMax);
+	let glyphLoc = glyphData.xy;
+
+	let dk = dk2.x;
+	let xcov: f32 = 0.0;
+	let xwgt: f32 = 0.0;
+
+	// The horizontal band: how many curves touch it (x) and where their list is (y).
+	let hbandData = tx.bands[glyphLoc.x + bandIndex.y, glyphLoc.y].xy;
+	let hbandLoc = CalcBandLoc(glyphLoc, hbandData.y);
+
+	for let curveIndex: i32 = 0; curveIndex < hbandData.x as i32; curveIndex += 1 {
+		let curveLoc = tx.bands[hbandLoc.x + curveIndex, hbandLoc.y].xy as i32x2;
+
+		// p1 and p2 of the curve in one texel, p3 in the first two channels of the next one, relative to the sample.
+		let p12 = tx.curves[...curveLoc] - f32x4 { renderCoord, renderCoord };
+		let p3 = tx.curves[curveLoc.x + 1, curveLoc.y].xy - renderCoord;
+
+		// The curves are sorted by descending largest x: once one lies left of the pixel, so do the rest.
+		if std::max(std::max(p12.x, p12.z), p3.x) * pixelsPerEm.x < -0.5 - std::abs(dk) { break; }
+
+		let code = CalcRootCode(p12.y, p12.w, p3.y);
+		if code != 0 {
+			let r = SolveHorizPoly(p12, p3) * pixelsPerEm.x;
+
+			if (code & 1) != 0 {
+				xcov += std::saturate(r.x + 0.5 + dk);
+				xwgt = std::max(xwgt, std::saturate(1.0 - std::abs(r.x + dk) * 2.0));
+			}
+
+			if code > 1 {
+				xcov -= std::saturate(r.y + 0.5 - dk);
+				xwgt = std::max(xwgt, std::saturate(1.0 - std::abs(r.y - dk) * 2.0));
+			}
+		}
+	}
+
+	dk = dk2.y;
+	let ycov: f32 = 0.0;
+	let ywgt: f32 = 0.0;
+
+	// The vertical band follows the horizontal ones in the header.
+	let vbandData = tx.bands[glyphLoc.x + bandMax.y + 1 + bandIndex.x, glyphLoc.y].xy;
+	let vbandLoc = CalcBandLoc(glyphLoc, vbandData.y);
+
+	for let curveIndex: i32 = 0; curveIndex < vbandData.x as i32; curveIndex += 1 {
+		let curveLoc = tx.bands[vbandLoc.x + curveIndex, vbandLoc.y].xy as i32x2;
+		let p12 = tx.curves[...curveLoc] - f32x4 { renderCoord, renderCoord };
+		let p3 = tx.curves[curveLoc.x + 1, curveLoc.y].xy - renderCoord;
+
+		// sorted by descending largest y
+		if std::max(std::max(p12.y, p12.w), p3.y) * pixelsPerEm.y < -0.5 - std::abs(dk) { break; }
+
+		let code = CalcRootCode(p12.x, p12.z, p3.x);
+		if code != 0 {
+			let r = SolveVertPoly(p12, p3) * pixelsPerEm.y;
+
+			if (code & 1) != 0 {
+				ycov -= std::saturate(r.x + 0.5 - dk);
+				ywgt = std::max(ywgt, std::saturate(1.0 - std::abs(r.x - dk) * 2.0));
+			}
+
+			if code > 1 {
+				ycov += std::saturate(r.y + 0.5 + dk);
+				ywgt = std::max(ywgt, std::saturate(1.0 - std::abs(r.y + dk) * 2.0));
+			}
+		}
+	}
+
+	return CalcCoverage(xcov, ycov, xwgt, ywgt);
+}
+
+/// What the vertex stage hands the pixel stage (frame.bento gives each field its location; all but tex are flat).
+export struct SlugPS {
+	tex:       f32x2,   // em-space sample coordinates
+	color:     f32x4,   // straight, in the target's space
+	banding:   f32x4,
+	glyph:     i32x4,   // location x y, band max x, band max y
+	clip:      u32,
+	corr:      f32x4,   // text correction: ls, ld, bd, 1 / (bs - bd)
+	corr_meta: f32x2,   // contrast * ld, enabled
+	small:     f32x4,   // stem darkening (pixels, signed), 1: four samples per pixel, stripes (ps_slug_dual), weight across only (pixels, signed)
+}
+
+// The edges' moves of a glyph: its darkening on both axes, its weight across only.
+export fn slug_dk(i: SlugPS) -> f32x2 { return f32x2 { i.small.x + i.small.w, i.small.x }; }
+
+// Dynamic dilation (reference vertex shader): the vertex moves along its normal so that the glyph's box grows by half a
+// pixel on screen, whatever the matrix; returns the em-space coordinate of the moved vertex (xy) and its position (zw).
+// pos.xy: the vertex, pos.zw: its normal (the direction away from the box); tex: its em coordinate; jac: em units per
+// unit of pos (00 01 10 11); m0, m1, m3: rows of the matrix to clip space (x, y, w); dim: the viewport.
+fn SlugDilate(pos: f32x4, tex: f32x4, jac: f32x4, m0: f32x4, m1: f32x4, m3: f32x4, dim: f32x2) -> f32x4 {
+	let n = std::normalize(pos.zw);
+	let s = std::dot(m3.xy, pos.xy) + m3.w;
+	let t = std::dot(m3.xy, n);
+
+	let u = (s * std::dot(m0.xy, n) - t * (std::dot(m0.xy, pos.xy) + m0.w)) * dim.x;
+	let v = (s * std::dot(m1.xy, n) - t * (std::dot(m1.xy, pos.xy) + m1.w)) * dim.y;
+
+	let s2 = s * s;
+	let st = s * t;
+	let uv = u * u + v * v;
+	let d = pos.zw * (s2 * (st + std::sqrt(uv)) / std::max(uv - st * st, 1e-20));
+
+	let vpos = pos.xy + d;
+	return f32x4 { tex.x + std::dot(d, jac.xy), tex.y + std::dot(d, jac.zw), vpos };
+}
+
+/// The vertex stage of a Slug glyph: the clip position and what the pixel stage reads.
+export fn vertex(xforms: &storage [array; _]rect::Xform, slots: &storage [array; _]rect::Slot, i: rect::VSIn) -> (f32x4, SlugPS) with (u: rect::Uniforms) {
+	let corner = f32x2 { (i.vid >> 1) as f32, (i.vid & 1) as f32 };   // 0: (0,0) 1: (0,1) 2: (1,0) 3: (1,1) as a triangle strip
+	let m = rect::mat_make(f32x4 { 1.0, 0.0, 0.0, 1.0 }, f32x2 { 0.0, 0.0 });
+	if rect::is_retained() {
+		m = rect::replay_mat();
+		if i.extra.x != 0 {
+			let s = slots[u.rp.base.x + i.extra.x];
+			m = rect::mat_mul(m, rect::mat_make(s.abcd, s.ef.xy));
+		}
+	} else if i.extra.x != 0 {
+		let x = xforms[i.extra.x];
+		m = rect::mat_make(x.abcd, x.ef.xy);
+	}
+
+	// the box corner, its outward normal, its em coordinate (em y is up, local y down)
+	let lp = std::mix(i.dst.xy, i.dst.zw, corner);
+	let nrm = corner * 2.0 - 1.0;
+	let dsz = std::max(i.dst.zw - i.dst.xy, rect::splat2(1e-6));
+	let esz = i.src.zw - i.src.xy;
+	let em = f32x2 { std::mix(i.src.x, i.src.z, corner.x), std::mix(i.src.w, i.src.y, corner.y) };
+	let jac = f32x4 { esz.x / dsz.x, 0.0, 0.0, -esz.y / dsz.y };
+
+	// local units -> clip space, as the rows the reference takes
+	let g = u.g;
+	let t = m.ef - g.target_origin;
+	let m0 = f32x4 { 2.0 * m.abcd.x / g.viewport_size.x, 2.0 * m.abcd.z / g.viewport_size.x, 0.0, 2.0 * t.x / g.viewport_size.x - 1.0 };
+	let m1 = f32x4 { -2.0 * m.abcd.y / g.viewport_size.y, -2.0 * m.abcd.w / g.viewport_size.y, 0.0, 1.0 - 2.0 * t.y / g.viewport_size.y };
+	let m3 = f32x4 { 0.0, 0.0, 0.0, 1.0 };
+
+	let o: SlugPS;
+	let dil = SlugDilate(f32x4 { lp, nrm }, f32x4 { em, 0.0, 0.0 }, jac, m0, m1, m3, g.viewport_size);
+	let p = dil.zw;
+	o.tex = dil.xy;
+	let pos = f32x4 { p.x * m0.x + p.y * m0.y + m0.w, p.x * m1.x + p.y * m1.y + m1.w, rect::depth_from_clip(i.extra.y), 1.0 };
+
+	o.banding = i.radii;
+	o.glyph = i32x4 { (i.extra.w & 0xFFFF) as i32, (i.extra.w >> 16) as i32, (i.extra.z & 0xFF) as i32, ((i.extra.z >> 8) & 0xFF) as i32 };
+	o.clip = i.extra.y & 0xFFFF;
+	o.small = i.c1;
+	if m.abcd.y != 0.0 || m.abcd.z != 0.0 { o.small.z = 0.0; }   // (turned: the text no longer runs along the stripes)
+
+	let c = i.c0;
+	c.a = c.a * u.rp.m1.z;   // the replay's alpha (1 for immediate instances)
+	if g.target_space == rect::SPACE_SRGB { c = f32x4 { rect::srgb_encode(c.rgb), c.a }; }
+	o.color = c;
+
+	// the text correction of rect.bento's vertex (Skia's SkMaskGamma): the text's luminance and the background guessed as
+	// its opposite, prepared per glyph for slug_text_coverage
+	o.corr = rect::splat4(0.0);
+	o.corr_meta = rect::splat2(0.0);
+	if g.text_gamma != 0.0 {
+		let s = rect::text_from_luma(std::dot(f32x3 { 0.2126, 0.7152, 0.0722 }, rect::text_to_luma3(rect::srgb_encode(i.c0.rgb))));
+		let d = 1.0 - s;
+		if std::abs(s - d) >= 1.0 / 256.0 {
+			let ls = rect::text_to_luma(s);
+			let ld = rect::text_to_luma(d);
+			let bs = std::select(g.target_space == rect::SPACE_LINEAR, rect::srgb_decode1(s), s);
+			let bd = std::select(g.target_space == rect::SPACE_LINEAR, rect::srgb_decode1(d), d);
+			o.corr = f32x4 { ls, ld, bd, 1.0 / (bs - bd) };
+			o.corr_meta = f32x2 { g.text_contrast * ld, 1.0 };
+		}
+	}
+	return pos, o;
+}
+
+// rect.bento's text_coverage on a Slug coverage (the exponent, then Skia's correction).
+export fn slug_text_coverage(a0: f32, i: SlugPS) -> f32 with (u: rect::Uniforms) {
+	let a = a0;
+	if u.g.text_exponent != 1.0 { a = std::pow(std::max(a, 0.0), u.g.text_exponent); }
+	if i.corr_meta.y < 0.5 { return a; }
+	let boosted = a + (1.0 - a) * i.corr_meta.x * a;
+	let lin = i.corr.x * boosted + (1.0 - boosted) * i.corr.y;
+	let o = rect::text_from_luma(lin);
+	if u.g.target_space == rect::SPACE_LINEAR { o = rect::srgb_decode1(o); }
+	return std::saturate((o - i.corr.z) * i.corr.w);
+}
+
+/// The coverage of a Slug glyph at the pixel; `e`: em units per pixel, the derivatives the entry point takes first.
+export fn shade(tx: Textures, i: SlugPS, e: f32x2) -> f32 {
+	let ppe = 1.0 / e;
+	if i.small.y > 0.5 {
+		// four samples on a rotated grid, each over its own half-pixel box: the coverage of thin stems and tight curves
+		// is measured rather than estimated from the two rays of one sample
+		return 0.25 * (SlugRender(tx, i.tex + f32x2 { -0.125, -0.375 } * e, i.banding, i.glyph, ppe * 2.0, slug_dk(i) * 2.0) +
+		               SlugRender(tx, i.tex + f32x2 { 0.375, -0.125 } * e, i.banding, i.glyph, ppe * 2.0, slug_dk(i) * 2.0) +
+		               SlugRender(tx, i.tex + f32x2 { 0.125, 0.375 } * e, i.banding, i.glyph, ppe * 2.0, slug_dk(i) * 2.0) +
+		               SlugRender(tx, i.tex + f32x2 { -0.375, 0.125 } * e, i.banding, i.glyph, ppe * 2.0, slug_dk(i) * 2.0));
+	}
+	return SlugRender(tx, i.tex, i.banding, i.glyph, ppe, slug_dk(i));
+}
+
+// The coverage around the pixel's centre moved by `dx` pixels. Small text: two samples over half-pixel boxes, side by side, which
+// together span the same pixel's width (ps_slug's four, for each stripe, would be twelve).
+export fn slug_stripe(tx: Textures, i: SlugPS, dx: f32, e: f32x2, ppe: f32x2) -> f32 {
+	if i.small.y > 0.5 {
+		return 0.5 * (SlugRender(tx, i.tex + f32x2 { dx - 0.25, -0.25 } * e, i.banding, i.glyph, ppe * 2.0, slug_dk(i) * 2.0) +
+		              SlugRender(tx, i.tex + f32x2 { dx + 0.25, 0.25 } * e, i.banding, i.glyph, ppe * 2.0, slug_dk(i) * 2.0));
+	}
+	return SlugRender(tx, i.tex + f32x2 { dx, 0.0 } * e, i.banding, i.glyph, ppe, slug_dk(i));
+}

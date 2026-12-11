@@ -1,0 +1,208 @@
+#module marks
+
+// An arrow's path: straight from a to b, bent through its middle handle (a quadratic Bézier), or freehand (the pointer's
+// points, simplified, through a centripetal Catmull–Rom spline). arrow_trace keeps it flattened in Shape.curve, which
+// the figures, the box and the hit test read. The design: src/md/features/mark-editor.md.
+
+#import "std:math"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// How far an arrow's flattened curve strays from the curve, picture pixels: a third of a window pixel at ZOOM_MAX, so
+// one polyline serves every zoom and the file.
+CURVE_FINE :: 0.02
+// (the most pieces one Bézier is cut into: a curve larger than any picture)
+@(private = "file") CURVE_PIECES_MOST :: 4096
+
+@(private)
+dot :: proc(a, b: Vec) -> f32 { return a.x * b.x + a.y * b.y }
+
+// Whether an arrow was drawn freehand.
+freehand :: proc(s: ^Shape) -> bool { return s.kind == .Arrow && s.points.count >= 2 }
+
+// Where a bend puts the middle handle of an arrow from a to b (picture pixels).
+bend_point :: proc(a, b, bend: Vec) -> Vec {
+	d := b - a
+	n := Vec{-d.y, d.x}
+	return (a + b) * 0.5 + d * bend.x + n * bend.y
+}
+
+// The bend that puts the middle handle at p; a chord of no length bends nothing.
+bend_of :: proc(a, b, p: Vec) -> Vec {
+	d := b - a
+	l2 := dot(d, d)
+	if l2 < 1e-6 { return {} }
+	off := p - (a + b) * 0.5
+	return {dot(off, d) / l2, dot(off, Vec{-d.y, d.x}) / l2}
+}
+
+// The control point of the quadratic Bézier from a to b that passes through h at its middle.
+@(private)
+bend_control :: proc(a, b, h: Vec) -> Vec { return 2 * h - (a + b) * 0.5 }
+
+// The arrow's path flattened again into s.curve, from its ends and bend, or its points.
+@(private)
+arrow_trace :: proc(s: ^Shape) {
+	collections.clear(&s.curve)
+	if freehand(s) {
+		collections.append(&s.curve, s.points.data[0])
+		for i in 0 ..< s.points.count - 1 { cubic_flatten(&s.curve, catmull_rom_segment(collections.to_slice(&s.points), i)) }
+		return
+	}
+	if s.bend == {} {
+		collections.append_slice(&s.curve, []Vec{s.a, s.b})
+		return
+	}
+	c := bend_control(s.a, s.b, bend_point(s.a, s.b, s.bend))
+	collections.append(&s.curve, s.a)
+	quad_flatten(&s.curve, s.a, c, s.b)
+}
+
+// The directions of the path at its start and at its end, both forward (from the start towards the end): the heads
+// point along them (the start's head backwards).
+arrow_tangents :: proc(s: ^Shape) -> (start, end: Vec) {
+	start, end = s.b - s.a, s.b - s.a
+	if freehand(s) {
+		n := s.points.count
+		first := catmull_rom_segment(collections.to_slice(&s.points), 0)
+		last := catmull_rom_segment(collections.to_slice(&s.points), n - 2)
+		start = tangent_or(first[1] - first[0], first[3] - first[0])
+		end = tangent_or(last[3] - last[2], last[3] - last[0])
+	} else if s.bend != {} {
+		c := bend_control(s.a, s.b, bend_point(s.a, s.b, s.bend))
+		start, end = tangent_or(c - s.a, s.b - s.a), tangent_or(s.b - c, s.b - s.a)
+	}
+	return unit(start), unit(end)
+}
+
+@(private = "file")
+tangent_or :: proc(v, other: Vec) -> Vec { return dot(v, v) > 1e-8 ? v : other }
+
+@(private)
+unit :: proc(v: Vec) -> Vec {
+	l := length(v)
+	return l > 0 ? v / l : Vec{1, 0}
+}
+
+// Wang's bound: the pieces a Bézier of degree whose second differences reach most is cut into, within tolerance.
+@(private = "file")
+bezier_pieces :: proc(degree: f32, most: f32, tolerance: f32) -> int {
+	n := math.sqrt(degree * (degree - 1) / 8 * most / tolerance)
+	return clamp(int(math.ceiling(n)), 1, CURVE_PIECES_MOST)
+}
+
+// The quadratic Bézier a-c-b, without its first point, appended to out.
+@(private = "file")
+quad_flatten :: proc(out: ^collections.Array(Vec), a, c, b: Vec) {
+	n := bezier_pieces(2, length(a - 2 * c + b), CURVE_FINE)
+	for i in 1 ..= n {
+		t := f32(i) / f32(n)
+		u := 1 - t
+		collections.append(out, a * (u * u) + c * (2 * u * t) + b * (t * t))
+	}
+}
+
+// The cubic Bézier p, without its first point, appended to out.
+@(private = "file")
+cubic_flatten :: proc(out: ^collections.Array(Vec), p: [4]Vec) {
+	most := max(length(p[0] - 2 * p[1] + p[2]), length(p[1] - 2 * p[2] + p[3]))
+	n := bezier_pieces(3, most, CURVE_FINE)
+	for i in 1 ..= n {
+		t := f32(i) / f32(n)
+		u := 1 - t
+		collections.append(out, p[0] * (u * u * u) + p[1] * (3 * u * u * t) + p[2] * (3 * u * t * t) + p[3] * (t * t * t))
+	}
+}
+
+// The gap from pts[i] to pts[i + 1] (no two the same) of the centripetal Catmull–Rom spline through pts, as a cubic
+// Bézier. The ends take a neighbour mirrored: the spline starts and ends
+// along its first and last gaps. Centripetal (alpha 1/2): no loop and no cusp where the points come close (Yuksel,
+// Schaefer and Keyser, "Parameterization and applications of Catmull–Rom curves").
+@(private)
+catmull_rom_segment :: proc(pts: []Vec, i: int) -> [4]Vec {
+	n := len(pts)
+	p1, p2 := pts[i], pts[i + 1]
+	p0 := i > 0 ? pts[i - 1] : 2 * p1 - p2
+	p3 := i + 2 < n ? pts[i + 2] : 2 * p2 - p1
+	d1 := max(length(p1 - p0), 1e-4)
+	d2 := max(length(p2 - p1), 1e-4)
+	d3 := max(length(p3 - p2), 1e-4)
+	r1, r2, r3 := math.sqrt(d1), math.sqrt(d2), math.sqrt(d3)
+	b1 := (d1 * p2 - d2 * p0 + (2 * d1 + 3 * r1 * r2 + d2) * p1) / (3 * r1 * (r1 + r2))
+	b2 := (d3 * p1 - d2 * p3 + (2 * d3 + 3 * r3 * r2 + d2) * p2) / (3 * r3 * (r3 + r2))
+	return {p1, b1, b2, p2}
+}
+
+// The points of pts that Ramer–Douglas–Peucker keeps: every point of pts is within tolerance of the polyline they
+// make. The first and the last stay. Without recursion: a long stroke has thousands of points.
+simplify :: proc(pts: []Vec, tolerance: f32, allocator: Allocator = context.allocator) -> collections.Array(Vec) {
+	out := collections.array_make(Vec, 0, allocator)
+	n := len(pts)
+	if n <= 2 {
+		collections.append_slice(&out, pts)
+		return out
+	}
+	keep := (memory.make_slice(bool, int(n), context.temp_allocator) or_else nil)
+	keep[0], keep[n - 1] = true, true
+	stack := collections.array_make([2]int, 0, context.temp_allocator)
+	collections.append(&stack, [2]int{0, n - 1})
+	for stack.count > 0 {
+		r := (collections.pop(&stack) or_else {})
+		far, at := f32(0), -1
+		for k in r[0] + 1 ..< r[1] {
+			d := segment_distance(pts[k], pts[r[0]], pts[r[1]])
+			if d > far { far, at = d, k }
+		}
+		if at < 0 || far <= tolerance { continue }
+		keep[at] = true
+		collections.append_slice(&stack, [][2]int{[2]int{r[0], at}, [2]int{at, r[1]}})
+	}
+	for p, k in pts {
+		// (a point on the last one kept adds nothing: the spline needs gaps of some length)
+		if keep[k] && (out.count == 0 || length(p - out.data[out.count - 1]) > 1e-3) { collections.append(&out, p) }
+	}
+	if out.count == 1 { collections.append(&out, pts[n - 1]) }
+	return out
+}
+
+// The distance from p to a polyline.
+@(private)
+polyline_distance :: proc(p: Vec, pts: []Vec) -> f32 {
+	if len(pts) == 0 { return math.F32_MAX }
+	if len(pts) == 1 { return length(p - pts[0]) }
+	best := f32(math.F32_MAX)
+	for i in 1 ..< len(pts) { best = min(best, segment_distance(p, pts[i - 1], pts[i])) }
+	return best
+}
+
+@(private)
+polyline_length :: proc(pts: []Vec) -> f32 {
+	l: f32
+	for i in 1 ..< len(pts) { l += length(pts[i] - pts[i - 1]) }
+	return l
+}
+
+// The polyline with from_start cut off its start and from_end off its end, along it (allocator).
+@(private)
+polyline_trim :: proc(pts: []Vec, from_start, from_end: f32, allocator: Allocator = context.allocator) -> []Vec {
+	if len(pts) < 2 { return nil }
+	total := polyline_length(pts)
+	lo, hi := max(from_start, 0), total - max(from_end, 0)
+	if hi <= lo { return nil }
+	out := collections.array_make(Vec, len(pts), allocator)
+	at: f32
+	for i in 1 ..< len(pts) {
+		p, q := pts[i - 1], pts[i]
+		l := length(q - p)
+		next := at + l
+		// Strict bounds (next > lo && at < hi) avoid duplicating vertices when lo == next or at == hi.
+		if next > lo && at < hi && l > 0 {
+			if out.count == 0 { collections.append(&out, p + (q - p) * (max(lo - at, 0) / l)) }
+			if next <= hi { collections.append(&out, q) } else { collections.append(&out, p + (q - p) * ((hi - at) / l)) }
+		}
+		at = next
+		if at >= hi { break }
+	}
+	return collections.to_slice(&out)
+}

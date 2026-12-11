@@ -1,0 +1,10 @@
+#+build !windows
+#+build !linux
+#module platform
+
+// The trash on the systems that have no implementation yet: nothing moves, so a
+// program written for them builds and says the trash failed.
+
+move_to_trash :: proc(path: string, allocator: Allocator = context.allocator, loc := #caller_location) -> (in_trash: string, ok: bool) { return }
+
+put_back :: proc(in_trash, to: string, loc := #caller_location) -> bool { return false }

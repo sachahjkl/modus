@@ -1,0 +1,262 @@
+#module render
+
+#import "std:collections"
+#import "std:memory"
+
+// 2D canvas drawing on the GPU: Direct3D 12 (D12_Canvas; canvas.bento has the shaders and the design, Canvas_Inst and
+// Canvas_List hold the recorded data). Vulkan has no 2D canvas yet: the public procedures answer "not supported" there. The states, the pools and the
+// layers' bookkeeping are here.
+//
+// A canvas is a render target texture (canvas_texture_create: RGBA8, premultiplied sRGB-encoded values, kept for as long as
+// the canvas lives). The owner of the canvas records its drawing calls in a Canvas_List and canvas_submit replays it: the
+// instances are uploaded once and drawn in as few draw calls as the state allows (a batch is a run of instances with the
+// same operator, source texture, clip mask and scissor). Clip masks, layers (shadows, filters), copies of the backdrop (the
+// blend modes) and read-backs live here, with the pools of the textures they need.
+
+CANVAS_POOL_IDLE :: 240        // submits an unused pooled texture survives
+CANVAS_BLUR_DIRECT_SIGMA :: 24 // a blur above this runs on an image reduced by 2, 4, 8...
+@(private) CANVAS_BLUR_MAX_REDUCTIONS :: 4
+@(private) CANVAS_BLUR_MIN_SIGMA :: 0.01   // at or below it a blur is a copy
+@(private) CANVAS_MAX_ANISOTROPY :: 16
+// The Composite_Op of the canvas2d package: Source_Over = 0 .. Xor = 10 are blend states; from 11 on the blend modes read
+// the backdrop and the shader writes the result.
+@(private) CANVAS_COMPOSITE_OPS :: 26
+@(private) CANVAS_PORTER_DUFF_LAST :: 10
+@(private) CANVAS_BLEND_MODE_FIRST :: 11
+// Instances of a blend-mode batch that share one copy of the backdrop, and how far back each is tested for an overlap.
+@(private) CANVAS_BACKDROP_GROUP_MAX :: 32
+// Canvas_Fx_Constants.mode: FX_* in canvas.bento.
+@(private) CANVAS_FX_MATRIX :: 0
+@(private) CANVAS_FX_BLUR :: 1
+@(private) CANVAS_FX_DOWN :: 2
+// Texture_Data.canvas
+@(private) CANVAS_TEX_SOURCE :: 1    // a source of canvas pixels
+@(private) CANVAS_TEX_TARGET :: 2    // a canvas (render target, kept)
+@(private) CANVAS_TEX_MASK :: 3      // a R8 clip mask / layer
+@(private) CANVAS_TEX_SCRATCH :: 4   // an RGBA scratch target (not a canvas: no state)
+
+@(private)
+Canvas_Pool_Tex :: struct {
+	tex:  Texture,
+	w, h: int,
+	r8:   bool,
+	used: bool,
+	idle: int,
+}
+
+// Per canvas texture: the live clip masks and what the canvas is.
+@(private)
+Canvas_State :: struct {
+	masks:  collections.Map(i32, Texture),
+	opaque: bool,
+}
+
+// A layer open. `tex` 0: it could not be made, or was freed while open: what is drawn into it goes nowhere, not on what lies under it.
+@(private)
+Canvas_Open :: struct {
+	tex:    Texture,
+	origin: [2]i32,
+}
+
+@(private)
+Canvas_Layer :: struct {
+	tex:  Texture,
+	box:  [4]i32,
+	live: bool,
+}
+
+@(private)
+Canvas_Fx_Constants :: struct #packed {
+	mode, ntaps, _p0, _p1: u32,
+	dir:     [2]f32,
+	src_dim: [2]f32,
+	m:       [5][4]f32,
+	taps:    [32][4]f32,
+}
+#assert(size_of(Canvas_Fx_Constants) == 624)
+
+@(private)
+Canvas_Globals :: struct #packed {
+	viewport: [2]f32,
+	origin:   [2]f32,
+	back_dim: [2]f32,
+	_:        [2]f32,
+}
+#assert(size_of(Canvas_Globals) == 32)
+
+Canvas_Pipeline :: struct {
+	pool:    collections.Array(Canvas_Pool_Tex),
+	states:  collections.Map(Texture, ^Canvas_State),
+	layers:  collections.Map(i32, Canvas_Layer),
+	submits: int,
+	failed:  bool,
+	stats:   Canvas_Stats,
+	d12:     D12_Canvas,   // Direct3D 12 root signature and pipelines
+}
+
+////////////////////////////////
+// Textures
+
+// Creates a texture of canvas pixels: `target` makes it a render target a canvas draws into (canvas_submit), else it is a source
+// canvas_upload fills. `mips`: a full mip chain, rebuilt before the next draw that samples it after it changed. 0 when the
+// size is out of range or the device refuses it.
+canvas_texture_create :: proc(r: ^Renderer, w, h: int, target: bool, mips: bool = true) -> Texture {
+	#if HAS_D3D12 { if is_d3d12(r) { return d12_canvas_texture_create(r, w, h, target, mips) } }
+	return 0
+}
+
+// Replaces a w x h block at (x, y) of a canvas texture with premultiplied sRGB-encoded RGBA8 `pixels` (rows of `stride` bytes,
+// 0: w * 4).
+canvas_upload :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: []u8, stride: int = 0) -> bool {
+	texture_written(r, t)
+	#if HAS_D3D12 { if is_d3d12(r) { return d12_canvas_upload(r, t, x, y, w, h, pixels, stride) } }
+	return false
+}
+
+// Is the canvas renderer available on this backend (and has it not failed)?
+canvas_supported :: proc(r: ^Renderer) -> bool {
+	#if HAS_D3D12 { if is_d3d12(r) { return r.d12.device != nil && !r.lost && !r.canvas.failed } }
+	return false
+}
+
+// Declares that a canvas texture has no alpha channel (getContext("2d", { alpha: false })): draws leave alpha alone.
+canvas_set_opaque :: proc(r: ^Renderer, t: Texture, opaque: bool) {
+	#if HAS_D3D12 {
+		if !is_d3d12(r) || int(t) <= 0 || int(t) >= r.textures.count { return }
+		s := canvas_state(r, t)
+		s.opaque = opaque
+	}
+}
+
+#if HAS_D3D12 {
+@(private)
+canvas_state :: proc(r: ^Renderer, t: Texture) -> ^Canvas_State {
+	cp := &r.canvas
+	if s, ok := collections.get(&cp.states, t); ok { return s }
+	s, _ := memory.new(Canvas_State, context.allocator)
+	_ = collections.set(&cp.states, t, s)
+	return s
+}
+
+@(private)
+canvas_state_free :: proc(r: ^Renderer, t: Texture) {
+	cp := &r.canvas
+	s := collections.get(&cp.states, t) or { return }
+	for _me0 in s.masks.entries { if _me0.state != .Occupied do continue; m := _me0.value; pool_release(r, m) }
+	collections.destroy(&s.masks)
+	memory.free(s, context.allocator)
+	_ = collections.remove(&cp.states, t)
+}
+
+// Frees the CPU side of the canvas renderer (renderer teardown, after its device objects went).
+@(private)
+canvas_pipeline_free :: proc(r: ^Renderer) {
+	cp := &r.canvas
+	for _me0 in cp.states.entries { if _me0.state != .Occupied do continue; s := _me0.value; collections.destroy(&s.masks); memory.free(s, context.allocator) }
+	collections.destroy(&cp.states)
+	collections.destroy(&cp.pool)
+	collections.destroy(&cp.layers)
+	cp^ = {}
+}
+
+// A texture of exactly w x h (R8 or RGBA8, a render target) from the pool, empty and not yet cleared.
+@(private)
+pool_acquire :: proc(r: ^Renderer, w, h: int, r8: bool) -> Texture {
+	cp := &r.canvas
+	for &p in collections.to_slice(&cp.pool) {
+		if !p.used && p.w == w && p.h == h && p.r8 == r8 { p.used, p.idle = true, 0; return p.tex }
+	}
+	td := Texture_Data{w = w, h = h, size = max(w, h), kind = .RGBA, space = .Srgb, canvas = r8 ? CANVAS_TEX_MASK : CANVAS_TEX_SCRATCH}
+	if !canvas_texture_objects(r, &td) { return 0 }
+	t := add_texture(r, td)
+	_ = collections.append(&cp.pool, Canvas_Pool_Tex{tex = t, w = w, h = h, r8 = r8, used = true})
+	return t
+}
+
+@(private)
+pool_release :: proc(r: ^Renderer, t: Texture) {
+	for &p in collections.to_slice(&r.canvas.pool) { if p.tex == t { p.used, p.idle = false, 0; return } }
+}
+
+@(private)
+pool_recycle :: proc(r: ^Renderer) {
+	cp := &r.canvas
+	for i := cp.pool.count - 1; i >= 0; i -= 1 {
+		p := &cp.pool.data[i]
+		if p.used { continue }
+		p.idle += 1
+		if p.idle > CANVAS_POOL_IDLE {
+			destroy_texture(r, p.tex)
+			_ = collections.unordered_remove(&cp.pool, i)
+		}
+	}
+}
+}   // when HAS_D3D12
+
+canvas_stats :: proc(r: ^Renderer) -> Canvas_Stats { return r.canvas.stats }
+canvas_stats_reset :: proc(r: ^Renderer) { r.canvas.stats = {} }
+
+////////////////////////////////
+// Submit
+
+// Replays `list` into the canvas texture `target`. false: nothing was drawn (not a canvas, or the device is lost).
+canvas_submit :: proc(r: ^Renderer, target: Texture, list: ^Canvas_List) -> bool {
+	texture_written(r, target)
+	#if HAS_D3D12 { if is_d3d12(r) { return d12_canvas_submit(r, target, list) } }
+	return false
+}
+
+// The whole canvas to one premultiplied color (a new canvas that is opaque black, reset()).
+canvas_clear :: proc(r: ^Renderer, t: Texture, color: [4]f32) {
+	texture_written(r, t)
+	#if HAS_D3D12 { if is_d3d12(r) { d12_canvas_clear(r, t, color) } }
+}
+
+////////////////////////////////
+// Read-back
+
+// The coverage (0..255, canvas size, rows packed) of clip mask `id` of a canvas, from the last submit that made it and not yet
+// freed. false: there is no such mask.
+canvas_read_mask :: proc(r: ^Renderer, t: Texture, id: i32, out: []u8) -> bool {
+	#if HAS_D3D12 { if is_d3d12(r) { return d12_canvas_read_mask(r, t, id, out) } }
+	return false
+}
+
+// Premultiplied sRGB-encoded RGBA8 of a w x h block at (x, y) of a canvas texture into `out` (w * h * 4 bytes, rows packed);
+// what lies outside the texture reads as transparent. Waits for the GPU: the caller reads as late and as rarely as it can.
+// false: the device is lost or the texture is not a canvas.
+canvas_read :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, out: []u8) -> bool {
+	#if HAS_D3D12 { if is_d3d12(r) { return d12_canvas_read(r, t, x, y, w, h, out) } }
+	return false
+}
+
+// An asynchronous read-back (toBlob and the like): canvas_read_begin copies the block into a read-back buffer of its own and
+// returns at once; canvas_read_ready says whether the GPU is done; canvas_read_finish copies the pixels out and frees it.
+Canvas_Read :: struct {
+	d12:        D12_Buffer,   // the READBACK buffer, rows d12_row bytes apart, filled by the submit of d12_serial
+	d12_row:    int,
+	d12_serial: u64,
+	w, h:       int,
+	generation: u64,          // the device_generation they are of: a later device answers nothing about them
+}
+
+canvas_read_begin :: proc(r: ^Renderer, t: Texture, x, y, w, h: int) -> (rd: Canvas_Read, ok: bool) {
+	#if HAS_D3D12 { if is_d3d12(r) { return d12_canvas_read_begin(r, t, x, y, w, h) } }
+	return {}, false
+}
+
+canvas_read_ready :: proc(r: ^Renderer, rd: Canvas_Read) -> bool {
+	#if HAS_D3D12 { if is_d3d12(r) { return d12_canvas_read_ready(r, rd) } }
+	return true
+}
+
+canvas_read_finish :: proc(r: ^Renderer, rd: ^Canvas_Read, out: []u8) -> bool {
+	#if HAS_D3D12 { if is_d3d12(r) { return d12_canvas_read_finish(r, rd, out) } }
+	return false
+}
+
+// (the renderer: the buffer goes once the GPU no longer writes it)
+canvas_read_cancel :: proc(r: ^Renderer, rd: ^Canvas_Read) {
+	#if HAS_D3D12 { if is_d3d12(r) { d12_canvas_read_cancel(r, rd) } }
+	rd^ = {}
+}

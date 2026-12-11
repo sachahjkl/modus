@@ -1,0 +1,55 @@
+#+build linux
+#module process
+
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:collections"
+#import "std:memory"
+
+// /proc's names: one read of a few hundred processes; a path of an executable.
+@(private = "file") PROC_LIST_BYTES :: 32 * 1024
+@(private = "file") EXE_PATH_BYTES :: 4096
+
+// The processes whose /proc/<pid>/exe is `exe`. Another user's processes cannot be read: they are not this user's
+// programs, and they are left out. A process whose file was replaced since it started reads "<path> (deleted)": it no
+// longer holds the file at `exe`, and it is left out too.
+processes_of :: proc(exe: string, allocator: Allocator = context.allocator) -> []Process_Ref {
+	found := collections.array_make(Process_Ref, 0, allocator)
+	if exe == "" { return collections.to_slice(&found) }
+	dir, err := linux.open("/proc", {.DIRECTORY, .CLOEXEC})
+	if err != .NONE { return collections.to_slice(&found) }
+	defer linux.close(dir)
+	self := i32(os.pid())
+	names: [PROC_LIST_BYTES]u8
+	for {
+		n, derr := linux.getdents(dir, names[:])
+		if derr != .NONE || n <= 0 { break }
+		off := 0
+		for d in linux.dirent_iterate_buf(names[:n], &off) {
+			pid, is_num := strconv.parse_int(linux.dirent_name(d), 10)
+			if !is_num || i32(pid) == self { continue }
+			if !same_executable(exe_of(i32(pid)), exe) { continue }
+			// (a process that ended since it was listed: nothing to name)
+			if start, ok := process_start_time(i32(pid)); ok { _ = collections.append(&found, Process_Ref{i32(pid), start}) }
+		}
+	}
+	return collections.to_slice(&found)
+}
+
+same_executable :: proc(found, exe: string) -> bool { return found != "" && found == exe }
+
+// The executable of the process `pid` (temp memory; "" when it cannot be read).
+@(private = "file")
+exe_of :: proc(pid: i32) -> string {
+	b := strings.builder_make(0, context.temp_allocator)
+	_, _ = strings.builder_write_string(&b, "/proc/")
+	_, _ = strings.builder_write_i64(&b, i64(int(pid)))
+	_, _ = strings.builder_write_string(&b, "/exe")
+	path := strings.to_cstring(&b)
+	buf, _ := memory.make_slice(u8, int(EXE_PATH_BYTES), context.temp_allocator)
+	n, err := linux.readlink(path, buf)
+	if err != .NONE || n <= 0 || n >= len(buf) { return "" }
+	return string(buf[:n])
+}

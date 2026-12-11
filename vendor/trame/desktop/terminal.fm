@@ -1,0 +1,13 @@
+#module desktop
+
+base :: #import "../base"
+
+// A terminal opened in a folder ("Open a terminal here"). Linux: $TERMINAL, else xdg-terminal-exec, else the first of
+// the common terminals found on the PATH, started in the folder (they open their shell where they start). Windows:
+// Windows Terminal (wt -d), else the command prompt in the folder.
+
+// Opens a terminal in `dir`. False when none can start.
+open_terminal :: proc(dir: string) -> bool {
+	if base.restricted() { return false }   // (an administrator's terminal from a click: never; base.restricted)
+	return open_terminal_native(dir)
+}

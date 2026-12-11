@@ -1,0 +1,263 @@
+// Modus display host driver for Trame (`trame:platform`).
+// Connects `platform.Modus_Driver` to `modus:display.Window`: opens a native
+// Modus compositor window, translates `display.Event` into `platform.Event`,
+// and blits Trame's CPU-stage premultiplied BGRA frames directly into the
+// window's `graphics.Canvas` with zero channel conversion.
+#module trame_host
+
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:system"
+#import "std:memory"
+#import "std:os"
+#import "trame:font"
+#import "trame:platform"
+
+@(private = "file")
+Modus_Window_State :: struct {
+	win:          display.Window,
+	last_buttons: u32,
+	last_x:       f32,
+	last_y:       f32,
+}
+
+@(private = "file")
+host_ctx: ^system.Context
+
+// Installs the Modus display driver into `trame:platform` and sets up the
+// process heap allocator in `context` before a Trame app opens a window.
+install :: proc(ctx: ^system.Context) {
+	host_ctx = ctx
+	font.register_text_backend(&modus_text_backend)
+	platform.modus_driver_register(platform.Modus_Driver{
+		open        = driver_open,
+		destroy     = driver_destroy,
+		poll        = driver_poll,
+		show_pixels = driver_show_pixels,
+		set_title   = driver_set_title,
+		dark_mode   = driver_dark_mode,
+	})
+}
+
+@(private = "file")
+sync_window_size :: proc(w: ^platform.Window, st: ^Modus_Window_State) {
+	pw := max(st.win.canvas.width, 1)
+	ph := max(st.win.canvas.height, 1)
+	w.size = {pw, ph}
+	w.dpi_scale = st.win.width > 0 ? f32(pw) / f32(st.win.width) : 1
+}
+
+@(private = "file")
+driver_open :: proc(w: ^platform.Window, title: string, size: [2]int) -> bool {
+	if host_ctx == nil || w == nil { return false }
+	st, err := memory.new(Modus_Window_State, os.heap_allocator())
+	if err != .None || st == nil { return false }
+
+	req_w := max(size.x, 320)
+	req_h := max(size.y, 240)
+	win, ok := display.open(host_ctx, req_w, req_h, title)
+	if !ok {
+		memory.free(st, os.heap_allocator())
+		return false
+	}
+	st.win = win
+	_, _ = display.resizable_set(&st.win, {
+		least_width    = 320,
+		least_height   = 240,
+		largest_width  = 2560,
+		largest_height = 1440,
+	})
+	_ = title
+	w.modus_handle = rawptr(st)
+	sync_window_size(w, st)
+	w.focused = true
+	w.active = true
+	return true
+}
+
+@(private = "file")
+driver_destroy :: proc(w: ^platform.Window) {
+	if w == nil || w.modus_handle == nil { return }
+	st := (^Modus_Window_State)(w.modus_handle)
+	memory.free(st, os.heap_allocator())
+	w.modus_handle = nil
+}
+
+@(private = "file")
+driver_set_title :: proc(w: ^platform.Window, title: string) {
+	_ = w
+	_ = title
+}
+
+@(private = "file")
+driver_dark_mode :: proc() -> bool {
+	return true
+}
+
+@(private = "file")
+translate_mods :: proc(m: u32) -> platform.Modifiers {
+	out: platform.Modifiers
+	if (m & display.MODIFIER_SHIFT) != 0 { out += {.Shift} }
+	if (m & display.MODIFIER_CONTROL) != 0 { out += {.Ctrl} }
+	if (m & display.MODIFIER_ALT) != 0 { out += {.Alt} }
+	return out
+}
+
+@(private = "file")
+translate_buttons :: proc(b: u32) -> platform.Mouse_Buttons {
+	out: platform.Mouse_Buttons
+	if (b & display.BUTTON_LEFT) != 0 { out += {.Left} }
+	if (b & display.BUTTON_RIGHT) != 0 { out += {.Right} }
+	return out
+}
+
+@(private = "file")
+translate_key :: proc(code: u32, ch: rune) -> platform.Key {
+	switch code {
+	case display.KEY_ENTER:     return .Return
+	case display.KEY_ESCAPE:    return .Escape
+	case display.KEY_BACKSPACE: return .Backspace
+	case display.KEY_TAB:       return .Tab
+	case display.KEY_DELETE:    return .Delete
+	case display.KEY_LEFT:      return .Left
+	case display.KEY_RIGHT:     return .Right
+	case display.KEY_UP:        return .Up
+	case display.KEY_DOWN:      return .Down
+	case display.KEY_HOME:      return .Home
+	case display.KEY_END:       return .End
+	case display.KEY_PAGE_UP:   return .Page_Up
+	case display.KEY_PAGE_DOWN: return .Page_Down
+	}
+	if ch == ' ' { return .Space }
+	if ch >= 'a' && ch <= 'z' { return platform.Key(int(platform.Key.A) + int(ch - 'a')) }
+	if ch >= 'A' && ch <= 'Z' { return platform.Key(int(platform.Key.A) + int(ch - 'A')) }
+	if ch >= '0' && ch <= '9' { return platform.Key(int(platform.Key.N0) + int(ch - '0')) }
+	return .None
+}
+
+@(private = "file")
+drain_events :: proc(w: ^platform.Window, st: ^Modus_Window_State) -> bool {
+	got_any := false
+	for ev in display.next_event(&st.win) {
+		got_any = true
+		switch ev.kind {
+		case .Resized:
+			if ev.width > 0 && ev.height > 0 {
+				_ = display.surface_resize(&st.win, ev.width, ev.height)
+				sync_window_size(w, st)
+				w.paint_requested = true
+			}
+		case .Surface_Answer:
+			sync_window_size(w, st)
+			w.paint_requested = true
+		case .Close_Asked:
+			w.closed = true
+			platform.modus_push_event(w, platform.Event{kind = .Close})
+		case .Pointer:
+			// Modus display pointer coordinates are in logical pixels; Trame expects physical pixels.
+			pos := [2]f32{f32(ev.x) * w.dpi_scale, f32(ev.y) * w.dpi_scale}
+			btns := translate_buttons(ev.buttons)
+			if pos.x != st.last_x || pos.y != st.last_y {
+				st.last_x = pos.x
+				st.last_y = pos.y
+				platform.modus_push_event(w, platform.Event{
+					kind    = .Mouse_Move,
+					pos     = pos,
+					buttons = btns,
+				})
+			}
+			// Emit button press/release edges for Left and Right.
+			btn_masks := [2]u32{display.BUTTON_LEFT, display.BUTTON_RIGHT}
+			btn_enums := [2]platform.Mouse_Button{.Left, .Right}
+			for i in 0 ..< 2 {
+				was := (st.last_buttons & btn_masks[i]) != 0
+				now := (ev.buttons & btn_masks[i]) != 0
+				if now && !was {
+					platform.modus_push_event(w, platform.Event{
+						kind    = .Mouse_Press,
+						button  = btn_enums[i],
+						pos     = pos,
+						buttons = btns,
+					})
+				} else if !now && was {
+					platform.modus_push_event(w, platform.Event{
+						kind    = .Mouse_Release,
+						button  = btn_enums[i],
+						pos     = pos,
+						buttons = btns,
+					})
+				}
+			}
+			st.last_buttons = ev.buttons
+			if ev.wheel != 0 {
+				platform.modus_push_event(w, platform.Event{
+					kind    = .Scroll,
+					pos     = pos,
+					delta   = {0, f32(ev.wheel)},
+					buttons = btns,
+				})
+			}
+		case .Key:
+			mods := translate_mods(ev.modifiers)
+			k := translate_key(ev.code, ev.character)
+			platform.modus_push_event(w, platform.Event{
+				kind = ev.pressed ? .Key_Press : .Key_Release,
+				key  = k,
+				mods = mods,
+			})
+			if ev.pressed && ev.character >= 32 && ev.character != 127 && (.Ctrl not_in mods) && (.Alt not_in mods) {
+				platform.modus_push_event(w, platform.Event{
+					kind = .Text,
+					text = ev.character,
+					mods = mods,
+				})
+			}
+			if ev.pressed && ev.key_serial != 0 {
+				display.key_shown(&st.win, ev.key_serial)
+			}
+		case .None, .Pointer_Delta, .Pointer_Lock_Changed, .Presentation, .Go_To, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Work_Area, .Capture_Opened:
+		}
+	}
+	return got_any
+}
+
+@(private = "file")
+driver_poll :: proc(w: ^platform.Window, wait: bool, timeout_ms: int) {
+	if w == nil || w.modus_handle == nil { return }
+	st := (^Modus_Window_State)(w.modus_handle)
+	if drain_events(w, st) || !wait {
+		return
+	}
+	w_set: system.Wait
+	display.wait_events(&w_set, &st.win)
+	deadline := system.WAIT_FOREVER
+	if timeout_ms > 0 {
+		deadline = system.time() + u64(timeout_ms)
+	}
+	_ = system.wait_end(&w_set, deadline)
+	_ = drain_events(w, st)
+}
+
+@(private = "file")
+driver_show_pixels :: proc(w: ^platform.Window, bgra: []u8, size: [2]int, opaque: bool) -> bool {
+	_ = opaque
+	if w == nil || w.modus_handle == nil || size.x <= 0 || size.y <= 0 { return false }
+	if len(bgra) < size.x * size.y * 4 { return false }
+	st := (^Modus_Window_State)(w.modus_handle)
+	if !display.canvas_wait(&st.win) {
+		return false
+	}
+	canvas := st.win.canvas
+	if canvas.pixels == nil || canvas.width <= 0 || canvas.height <= 0 {
+		return false
+	}
+	copy_w := min(size.x, canvas.width)
+	copy_h := min(size.y, canvas.height)
+	src_u32 := ([^]graphics.Color)(raw_data(bgra))
+	for y in 0 ..< copy_h {
+		dst_row := canvas.pixels[y * canvas.stride : y * canvas.stride + copy_w]
+		src_row := src_u32[y * size.x : y * size.x + copy_w]
+		copy(dst_row, src_row)
+	}
+	return display.present(&st.win)
+}

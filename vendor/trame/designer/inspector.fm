@@ -1,0 +1,579 @@
+// Dense `@(...)`-driven inspector panel and live `.fm` Source Morph diff pane for `trame:designer`.
+#module designer
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:memory"
+#import "std:os"
+#import "std:reflect"
+#import "std:strings"
+#import "../draw"
+lucide :: #import "../lucide"
+#import "../ui"
+
+// Renders the dense note-driven inspector panel for `sess` (header, Undo/Redo/Reset/Save, collapsible sections,
+// typed controls, and dirty indicators).
+inspector :: proc(sess: ^Session) {
+	if sess == nil do return
+	session_poll(sess)
+
+	// Commit any active continuous drag once the left mouse button is released.
+	st := ui.current_state()
+	mouse_down := st != nil && (.Left in st.buttons_down)
+	if sess.drag_active && !mouse_down {
+		_ = session_commit_field_edit(sess, sess.drag_field)
+		sess.drag_active = false
+		sess.drag_field = -1
+		sess.active_handle_field = -1
+	}
+
+	if ui.dense_scope() {
+		gap := ui.dense_gap()
+		em := ui.font_size()
+		pad := math.round(em * 0.6)
+
+		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
+		if ui.column(id = "###designer_inspector") {
+			// Header: schema title + sync state pill.
+			ui.next({width = ui.fill(), height = ui.px(math.round(em * 2.2)), axis = .X, cross = .Center, bg = ui.color("well")})
+			if ui.row(.Center, {.Draw_Background, .Draw_Side_Bottom}, "###designer_hdr") {
+				ui.spacer(ui.px(pad))
+				ui.icon(lucide.SLIDERS_HORIZONTAL, math.round(em * 1.15), icon_font = ui.lucide_icons())
+				ui.spacer(ui.px(gap * 2))
+				ui.next({width = ui.fill(), height = ui.pct(1)})
+				ui.build_box({.Draw_Text}, fmt.temp("{}###title", sess.schema.label))
+				render_sync_pill(sess)
+				ui.spacer(ui.px(pad))
+			}
+
+			// Toolbar: Undo, Redo, Reset, Save / Resolve Conflict, Auto-save toggle.
+			ui.next({width = ui.fill(), height = ui.px(math.round(em * 2.15)), axis = .X, cross = .Center})
+			if ui.row(.Center, {.Draw_Side_Bottom}, "###designer_bar") {
+				ui.spacer(ui.px(pad))
+				if ui.button("###designer_undo", "Undo", lucide.UNDO_2, {
+					size = .Small, face = .Ghost, disabled = !session_can_undo(sess), icon_font = ui.lucide_icons(),
+				}).clicked {
+					_ = session_undo(sess)
+				}
+				ui.spacer(ui.px(gap))
+				if ui.button("###designer_redo", "Redo", lucide.REDO_2, {
+					size = .Small, face = .Ghost, disabled = !session_can_redo(sess), icon_font = ui.lucide_icons(),
+				}).clicked {
+					_ = session_redo(sess)
+				}
+				ui.spacer(ui.px(gap))
+				if ui.button("###designer_reset", "Reset", lucide.ROTATE_CCW, {
+					size = .Small, face = .Ghost, disabled = !session_is_dirty(sess), icon_font = ui.lucide_icons(),
+				}).clicked {
+					_ = session_reset(sess)
+				}
+				ui.spacer(ui.fill())
+
+				if sess.sync_state == .Conflict {
+					if ui.button("###designer_reload", "Reload", lucide.REFRESH_CW, {
+						size = .Small, intent = .Warning, icon_font = ui.lucide_icons(),
+					}).clicked {
+						_ = session_reload(sess)
+					}
+					ui.spacer(ui.px(gap))
+					if ui.button("###designer_force", "Force Save", lucide.SAVE, {
+						size = .Small, intent = .Danger, icon_font = ui.lucide_icons(),
+					}).clicked {
+						_ = session_save(sess, ignore_conflict = true)
+					}
+				} else {
+					dirty := session_is_dirty(sess)
+					if ui.button("###designer_save", "Save", lucide.SAVE, {
+						size      = .Small,
+						intent    = dirty ? .Primary : .Neutral,
+						disabled  = !dirty || sess.in_flight || sess.source_path == "",
+						busy      = sess.sync_state == .Writing,
+						icon_font = ui.lucide_icons(),
+					}).clicked {
+						_ = session_save(sess)
+					}
+				}
+				ui.spacer(ui.px(gap * 2))
+				if ui.button("###designer_auto", "Auto", "", {
+					size = .Small,
+					face = sess.auto_save ? ui.Button_Face.Toggled : ui.Button_Face.Ghost,
+					tip  = "Automatically patch .fm source on disk after edits",
+				}).clicked {
+					sess.auto_save = !sess.auto_save
+				}
+				ui.spacer(ui.px(pad))
+			}
+
+			// Inline error or conflict banner when present.
+			if (sess.sync_state == .Error || sess.sync_state == .Conflict) && sess.last_error != "" {
+				tint := sess.sync_state == .Conflict ? ui.hue(.Yellow) : ui.hue(.Red)
+				ui.next({width = ui.fill(), height = ui.children_sum(), bg = tint * {1, 1, 1, 0.14}, border = tint * {1, 1, 1, 0.45}})
+				if ui.row(.Center, {.Draw_Background, .Draw_Side_Bottom}, "###designer_err") {
+					ui.spacer(ui.px(pad))
+					ui.next({width = ui.fill(), height = ui.text_size(em * 0.4), fg = tint})
+					ui.build_box({.Draw_Text, .Text_Wrap, .No_Text_Trunc}, fmt.temp("{}###msg", sess.last_error))
+					ui.spacer(ui.px(pad))
+				}
+			}
+
+			// Scrollable field inspector body.
+			ui.next({width = ui.fill(), height = ui.fill()})
+			if ui.scroll_y("###designer_fields") {
+				ui.dense_labels_begin(&sess.labels)
+				defer ui.dense_labels_end(&sess.labels)
+
+				section_open := true
+				in_section := false
+				for i in 0 ..< sess.schema.field_count {
+					spec := &sess.schema.fields[i]
+					if spec.hidden || !sess.field_valid[i] || spec.kind == .Unsupported do continue
+
+					if spec.starts_section {
+						if i > 0 do ui.spacer(ui.px(math.round(em * 0.45)))
+						section_open = ui.tree_header(
+							fmt.temp("###designer_sec_{}", i),
+							spec.section,
+							&sess.section_open[i],
+						)
+						in_section = true
+					}
+					if !section_open do continue
+
+					ui.spacer(ui.px(gap))
+					render_field_row(sess, i, in_section, mouse_down)
+				}
+				ui.spacer(ui.px(pad))
+			}
+		}
+	}
+}
+
+// Renders the live `.fm` Source Morph diff preview pane showing the exact AST-patched lines.
+code_preview :: proc(sess: ^Session, show_header: bool = true) {
+	if sess == nil do return
+	session_poll(sess)
+
+	if ui.dense_scope() {
+		gap := ui.dense_gap()
+		em := ui.font_size()
+		pad := math.round(em * 0.6)
+
+		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
+		if ui.column(id = "###designer_code_pane") {
+			if show_header {
+				// Header bar with file basename, target symbol, and dirty count.
+				ui.next({width = ui.fill(), height = ui.px(math.round(em * 2.1)), axis = .X, cross = .Center, bg = ui.color("well")})
+				if ui.row(.Center, {.Draw_Background, .Draw_Side_Bottom, .Draw_Side_Top}, "###designer_code_hdr") {
+					ui.spacer(ui.px(pad))
+					ui.icon(lucide.CODE_2, math.round(em * 1.1), icon_font = ui.lucide_icons())
+					ui.spacer(ui.px(gap * 2))
+					ui.next({width = ui.text_size(0), height = ui.pct(1)})
+					ui.build_box({.Draw_Text, .No_Text_Trunc}, "Source Morph###label")
+					ui.spacer(ui.px(gap * 2))
+					sym := sess.schema.source_symbol != "" ? sess.schema.source_symbol : sess.schema.type_name
+					if sym != "" {
+						ui.pill("morph_sym", sym, "", ui.color("accent"), {mono = true})
+					}
+					ui.spacer(ui.fill())
+					base_name := path_basename(sess.source_path)
+					if base_name != "" {
+						ui.next({width = ui.text_size(0), height = ui.pct(1), font = ui.mono_font()})
+						if ui.tags("weak") {
+							ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###file", base_name))
+						}
+						ui.spacer(ui.px(gap * 2))
+					}
+					dirty_n := session_dirty_count(sess)
+					if dirty_n > 0 {
+						lbl := dirty_n == 1 ? "1 edit" : fmt.temp("{} edits", dirty_n)
+						ui.pill("morph_dirty", lbl, lucide.PENCIL, ui.hue(.Yellow))
+					} else {
+						ui.pill("morph_clean", "Synced", lucide.CHECK, ui.hue(.Green))
+					}
+					ui.spacer(ui.px(pad))
+				}
+			}
+
+			// Diff content body.
+			ui.next({width = ui.fill(), height = ui.fill(), bg = ui.color("well")})
+			if ui.scroll_y("###designer_diff_scroll") {
+				ui.spacer(ui.px(math.round(em * 0.35)))
+				if sess.last_diff == "" {
+					ui.next({width = ui.fill(), height = ui.text_size(em * 0.6)})
+					if ui.tags("weak") {
+						ui.build_box(
+							{.Draw_Text, .Text_Wrap, .No_Text_Trunc},
+							"No pending source changes. Drag a handle or adjust a property to preview the live .fm AST patch.###empty",
+						)
+					}
+				} else {
+					rest := sess.last_diff
+					line_idx := 0
+					line_h := math.round(em * 1.42)
+					red := ui.hue(.Red)
+					green := ui.hue(.Green)
+					accent := ui.color("accent")
+					for raw in strings.lines_iterator(&rest) {
+						line := strings.trim_right(raw, "\r")
+						row_flags := ui.Box_Flags{.Draw_Text, .No_Text_Trunc}
+						mod := ui.Style_Mod{
+							width     = ui.fill(),
+							height    = ui.px(line_h),
+							font      = ui.mono_font(),
+							font_size = math.round(em * 0.94),
+							text_pad  = math.round(em * 0.65),
+						}
+						if strings.has_prefix(line, "@@") {
+							row_flags += {.Draw_Background}
+							mod.bg = accent * {1, 1, 1, 0.10}
+							mod.fg = accent
+						} else if strings.has_prefix(line, "-") {
+							row_flags += {.Draw_Background}
+							mod.bg = red * {1, 1, 1, 0.16}
+							mod.fg = draw.mix(red, ui.color("text"), 0.25)
+						} else if strings.has_prefix(line, "+") {
+							row_flags += {.Draw_Background}
+							mod.bg = green * {1, 1, 1, 0.16}
+							mod.fg = draw.mix(green, ui.color("text"), 0.25)
+						} else {
+							mod.fg = ui.color("weak text")
+						}
+						ui.next(mod)
+						ui.build_box(row_flags, fmt.temp("{}###dl_{}", ui.text_shown(line), line_idx))
+						line_idx += 1
+					}
+				}
+				ui.spacer(ui.px(math.round(em * 0.4)))
+			}
+		}
+	}
+}
+
+@(private = "file")
+render_sync_pill :: proc(sess: ^Session) {
+	switch sess.sync_state {
+	case .Clean:
+		ui.pill("sync_state", "Clean", lucide.CHECK, ui.hue(.Green))
+	case .Dirty:
+		n := session_dirty_count(sess)
+		text := n > 0 ? fmt.temp("Dirty ({})", n) : "Dirty"
+		ui.pill("sync_state", text, lucide.PENCIL, ui.hue(.Yellow))
+	case .Writing:
+		ui.pill("sync_state", "Writing", lucide.LOADER, ui.color("accent"))
+	case .Conflict:
+		ui.pill("sync_state", "Conflict", lucide.ALERT_TRIANGLE, ui.hue(.Red))
+	case .Error:
+		ui.pill("sync_state", "Error", lucide.ALERT_CIRCLE, ui.hue(.Red))
+	}
+}
+
+@(private = "file")
+render_field_row :: proc(sess: ^Session, idx: int, in_section: bool, mouse_down: bool) {
+	spec := &sess.schema.fields[idx]
+	ptr := session_field_ptr(sess, idx)
+	if ptr == nil do return
+
+	em := ui.font_size()
+	gap := ui.dense_gap()
+	row_h := ui.dense_row_height()
+	dirty := session_field_dirty(sess, idx)
+	label := field_display_label(spec)
+	indent := in_section ? math.round(em * 0.55) : 0
+	col_w := ui.dense_label_column(&sess.labels, label, indent)
+
+	ui.next({width = ui.fill(), height = ui.px(row_h), axis = .X, cross = .Center})
+	if ui.row(.Center, {}, fmt.temp("###df_row_{}", idx)) {
+		ui.spacer(ui.px(math.round(em * 0.35) + indent))
+
+		// Dirty indicator gutter: 6px accent dot when modified from baseline.
+		dot_size := math.round(max(5, em * 0.45))
+		ui.next({width = ui.px(dot_size + 4), height = ui.pct(1), axis = .X, cross = .Center})
+		if ui.row(.Center, {}, fmt.temp("###df_dot_box_{}", idx)) {
+			if dirty {
+				ui.next({width = ui.px(dot_size), height = ui.px(dot_size), bg = ui.color("accent"), radius = dot_size * 0.5})
+				ui.build_box({.Draw_Background, .Fixed_Radius}, fmt.temp("###df_dot_{}", idx))
+			}
+		}
+
+		// Field label cell.
+		ui.next({width = ui.px(col_w), height = ui.pct(1)})
+		if dirty {
+			ui.build_box({.Draw_Text}, fmt.temp("{}###df_lbl_{}", label, idx))
+		} else if ui.tags("weak") {
+			ui.build_box({.Draw_Text}, fmt.temp("{}###df_lbl_{}", label, idx))
+		}
+		ui.spacer(ui.px(gap))
+
+		if spec.read_only {
+			lit := format_field_literal(context.temp_allocator, spec.kind, ptr, sess.field_types[idx], spec)
+			ui.next({width = ui.fill(), height = ui.pct(1), font = ui.mono_font(), text_align = .Right})
+			if ui.tags("weak") {
+				ui.build_box({.Draw_Text}, fmt.temp("{}###df_ro_{}", ui.text_shown(lit), idx))
+			}
+			ui.spacer(ui.px(math.round(em * 0.45)))
+			return
+		}
+
+		changed := false
+		continuous := false
+
+		switch spec.kind {
+		case .Float:
+			continuous = true
+			v := read_float_value(ptr, sess.field_types[idx])
+			lo: Maybe(f64) = nil
+			hi: Maybe(f64) = nil
+			step: f64 = 0
+			if spec.has_range {
+				if spec.range.max > spec.range.min {
+					lo = spec.range.min
+					hi = spec.range.max
+				}
+				step = spec.range.step
+			}
+			ui.next({width = ui.fill(), height = ui.pct(1)})
+			if ui.drag_number(fmt.temp("###df_f_{}", idx), &v, lo, hi, step) {
+				write_float_value(ptr, sess.field_types[idx], v)
+				changed = true
+			}
+			render_unit_suffix(spec)
+
+		case .Int:
+			continuous = true
+			signed, sv, uv := read_int_value(ptr, sess.field_types[idx])
+			iv := signed ? int(sv) : int(uv)
+			lo: Maybe(int) = nil
+			hi: Maybe(int) = nil
+			step := 1
+			if spec.has_range {
+				if spec.range.max > spec.range.min {
+					lo = int(math.round(spec.range.min))
+					hi = int(math.round(spec.range.max))
+				}
+				if spec.range.step >= 1 do step = int(math.round(spec.range.step))
+			}
+			ui.next({width = ui.fill(), height = ui.pct(1)})
+			if ui.drag_number(fmt.temp("###df_i_{}", idx), &iv, lo, hi, step) {
+				write_int_value(ptr, sess.field_types[idx], i64(iv))
+				changed = true
+			}
+			render_unit_suffix(spec)
+
+		case .Bool:
+			bv := read_bool_value(ptr, sess.field_types[idx])
+			if ui.check_mark(fmt.temp("###df_b_{}", idx), &bv) {
+				write_bool_value(ptr, sess.field_types[idx], bv)
+				changed = true
+			}
+			ui.spacer(ui.fill())
+
+		case .String:
+			sptr := (^string)(ptr)
+			edit := &sess.line_edits[idx]
+			if !sess.line_edit_focused[idx] && ui.line_edit_string(edit) != sptr^ {
+				ui.line_edit_set(edit, sptr^)
+			}
+			ui.next({width = ui.fill(), height = ui.pct(1)})
+			res := ui.line_edit(fmt.temp("###df_s_{}", idx), edit)
+			sess.line_edit_focused[idx] = res.focused
+			if res.changed {
+				session_set_string_field(sess, idx, ui.line_edit_string(edit))
+				changed = true
+			}
+
+		case .Color:
+			continuous = true
+			c := (^ui.Color)(ptr)
+			if color_picker_row(c, idx, row_h, gap, em, "df", &sess.has_open_color, &sess.open_color_field, &sess.open_color_build, &sess.color_pick) {
+				changed = true
+			}
+
+		case .Vec2, .Vec3, .Vec4:
+			continuous = true
+			n := spec.kind == .Vec2 ? 2 : (spec.kind == .Vec3 ? 3 : 4)
+			lo: Maybe(f32) = nil
+			hi: Maybe(f32) = nil
+			step: f32 = 0
+			if spec.has_range {
+				if spec.range.max > spec.range.min {
+					lo = f32(spec.range.min)
+					hi = f32(spec.range.max)
+				}
+				step = f32(spec.range.step)
+			}
+			axes := [4]ui.Hue{.Red, .Green, .Blue, .Accent}
+			vals := ([^]f32)(ptr)
+			for ch in 0 ..< n {
+				if ch > 0 do ui.spacer(ui.px(gap))
+				ui.next({width = ui.fill(), height = ui.pct(1)})
+				v := vals[ch]
+				opts := ui.Drag_Options{mark = ch < 3 ? ui.hue(axes[ch]) : ui.Color{}}
+				if ui.drag_number(fmt.temp("###df_v_{}_{}", idx, ch), &v, lo, hi, step, opts) {
+					vals[ch] = v
+					changed = true
+				}
+			}
+
+		case .Enum:
+			if spec.enum_variant_count > 0 {
+				names := (memory.make_slice(string, spec.enum_variant_count, context.temp_allocator) or_else nil)
+				cur_val := read_enum_value(ptr, sess.field_types[idx])
+				sel := 0
+				for k in 0 ..< spec.enum_variant_count {
+					names[k] = spec.enum_variants[k].name
+					if spec.enum_variants[k].value == cur_val do sel = k
+				}
+				ui.next({width = ui.fill(), height = ui.pct(1)})
+				if ui.dropdown(fmt.temp("###df_e_{}", idx), names, &sel) {
+					if sel >= 0 && sel < spec.enum_variant_count {
+						write_enum_value(ptr, sess.field_types[idx], spec.enum_variants[sel].value)
+						changed = true
+					}
+				}
+			}
+
+		case .Unsupported:
+		}
+
+		if changed {
+			if continuous && mouse_down {
+				sess.drag_active = true
+				sess.drag_field = idx
+				session_mark_dirty(sess)
+			} else {
+				_ = session_commit_field_edit(sess, idx)
+			}
+		}
+
+		ui.spacer(ui.px(math.round(em * 0.45)))
+	}
+}
+
+@(private = "file")
+rect_contains :: proc(r: ui.Rect, at: [2]f32) -> bool {
+	return at.x >= r.min.x && at.x < r.max.x && at.y >= r.min.y && at.y < r.max.y
+}
+
+// Closes the open color popover on Escape or any mouse press outside both the popover and its swatch anchor.
+@(private = "file")
+color_popover_should_close :: proc(pop_id: string, anchor: ui.Rect) -> bool {
+	if ui.key_press(.Escape) { return true }
+	pressed := ui.mouse_pressed(.Left) || ui.mouse_pressed(.Right) || ui.mouse_pressed(.Middle)
+	if !pressed { return false }
+	pr := ui.popover_rect(pop_id) or { return false }
+	at := ui.mouse_pos()
+	return !rect_contains(pr, at) && !rect_contains(anchor, at)
+}
+
+// Shared swatch + RGBA drag fields + dismissible color-picker popover used by both inspectors.
+@(private)
+color_picker_row :: proc(
+	c:          ^ui.Color,
+	idx:        int,
+	row_h, gap, em: f32,
+	id_prefix:  string,
+	open:       ^bool,
+	open_field: ^int,
+	open_build: ^u64,
+	color_pick: ^ui.Color_Pick,
+) -> (changed: bool) {
+	st := ui.current_state()
+	cur_build := st != nil ? st.build_index : 0
+	if open^ && open_field^ == idx && open_build^ != 0 && open_build^ + 1 < cur_build {
+		open^ = false
+		open_field^ = -1
+	}
+
+	ui.next({width = ui.px(row_h), height = ui.pct(1), bg = c^, radius = math.round(row_h * 0.22), cursor = .Hand})
+	sw := ui.build_box({.Clickable, .Draw_Background, .Draw_Border, .Fixed_Radius}, fmt.temp("###{}_sw_{}", id_prefix, idx))
+
+	for ch in 0 ..< 4 {
+		ui.spacer(ui.px(gap))
+		ui.next({width = ui.fill(), height = ui.pct(1)})
+		v := c[ch]
+		if ui.drag_number(fmt.temp("###{}_c_{}_{}", id_prefix, idx, ch), &v, f32(0), f32(1), f32(0.01)) {
+			c[ch] = v
+			changed = true
+		}
+	}
+
+	pop_id := fmt.temp("###{}_cp_{}", id_prefix, idx)
+	is_open := open^ && open_field^ == idx
+	if ui.signal(sw).clicked {
+		if is_open {
+			ui.color_pick_keep(color_pick)
+			open^ = false
+			open_field^ = -1
+			is_open = false
+		} else {
+			open^ = true
+			open_field^ = idx
+			is_open = true
+			ui.color_pick_set(color_pick, ui.Srgba{c[0], c[1], c[2], c[3]}, ui.Color_Style{format = .Hex})
+		}
+	} else if is_open && color_popover_should_close(pop_id, sw.rect) {
+		ui.color_pick_keep(color_pick)
+		open^ = false
+		open_field^ = -1
+		is_open = false
+	}
+
+	if is_open {
+		open_build^ = cur_build
+		pop_w := ui.color_picker_width(.Square) + 2 * math.round(em * ui.INNER_PAD)
+		if ui.popover(pop_id, sw.rect, pop_w, .Below, true) {
+			ui.space(ui.INNER_PAD)
+			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
+			if ui.row(id = fmt.temp("###{}_cp_pad_{}", id_prefix, idx)) {
+				ui.space(ui.INNER_PAD)
+				if ui.color_picker(fmt.temp("###{}_cpw_{}", id_prefix, idx), color_pick, true, .Square) {
+					rgba := ui.color_pick_rgba(color_pick)
+					c^ = ui.Color{rgba[0], rgba[1], rgba[2], rgba[3]}
+					changed = true
+				}
+				ui.space(ui.INNER_PAD)
+			}
+			ui.space(ui.INNER_PAD)
+		}
+	}
+	return changed
+}
+
+@(private = "file")
+render_unit_suffix :: proc(spec: ^Field_Spec) {
+	if !spec.has_range || spec.range.unit == "" do return
+	ui.spacer(ui.px(ui.dense_gap()))
+	ui.next({width = ui.text_size(2), height = ui.pct(1), font = ui.mono_font(), text_pad = 1})
+	if ui.tags("weak") {
+		ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###unit", spec.range.unit))
+	}
+}
+
+// Returns the `@(Label)` text when present, otherwise prettifies snake_case field names ("corner_radius" -> "Corner radius").
+@(private)
+field_display_label :: proc(spec: ^Field_Spec) -> string {
+	if spec.has_label && len(spec.label) > 0 do return spec.label
+	if len(spec.name) == 0 do return ""
+	b := strings.builder_make(len(spec.name), context.temp_allocator)
+	for i in 0 ..< len(spec.name) {
+		ch := spec.name[i]
+		if ch == '_' {
+			strings.builder_write_byte(&b, ' ')
+		} else if i == 0 && ch >= 'a' && ch <= 'z' {
+			strings.builder_write_byte(&b, ch - ('a' - 'A'))
+		} else {
+			strings.builder_write_byte(&b, ch)
+		}
+	}
+	return strings.to_string(&b)
+}
+
+@(private = "file")
+path_basename :: proc(path: string) -> string {
+	if path == "" do return ""
+	last := -1
+	for i in 0 ..< len(path) {
+		if path[i] == '/' || path[i] == '\\' do last = i
+	}
+	return last >= 0 ? path[last + 1:] : path
+}

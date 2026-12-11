@@ -1,0 +1,157 @@
+#+build windows
+#module platform
+
+win :: #import "std:sys/windows"
+base :: #import "../base"
+
+// A picture drawn on the CPU, shown before the renderer has a device (the cpu stage renderer,
+// src/md/infrastructure/cpu-first-frames.md): a layered popup the window owns, over its client area, filled by
+// UpdateLayeredWindow. The same for every window:
+//   - a window made transparent has no GDI redirection surface (WS_EX_NOREDIRECTIONBITMAP: its content is a DirectComposition
+//     visual), so GDI shows nothing in it, and a layered child of it is not composited either (measured: the screen kept
+//     what was under the window);
+//   - UpdateLayeredWindow on the window itself would replace its frame too;
+//   - a layered child needs a manifest that names Windows 8 or later, which a program built without the toolbox lacks.
+// An owned popup is composited by itself, stays above its owner, and goes with it when it is minimised. It follows the
+// client area (pixels_sync: moved, clipped, shown and hidden with the window), lets input through (WS_EX_TRANSPARENT,
+// disabled), reuses its DIBSection across CPU frames, and goes once the first GPU frame is ready and composed (drop_pixels).
+
+@(private = "file") PIXELS_CLASS_NAME :: "trame_toolkit_pixels"
+@(private = "file") ULW_ALPHA :: 0x2
+@(private = "file") ULW_OPAQUE :: 0x4
+@(private = "file") AC_SRC_OVER :: 0
+
+@(private)
+Pixels_Surface :: struct {
+	dc:      win.HDC,
+	bmp:     win.HBITMAP,
+	old:     win.HGDIOBJ,
+	bits:    rawptr,
+	size:    [2]int,
+	clipped: bool,
+}
+
+user32_pixels :: #foreign "system:User32.lib"
+@(default_calling_convention = "system", private = "file")
+#foreign user32_pixels {
+	UpdateLayeredWindow :: proc(hwnd: win.HWND, dst: win.HDC, at: ^win.POINT, size: ^win.SIZE, src: win.HDC, from: ^win.POINT, key: win.COLORREF, blend: ^win.BLENDFUNCTION, flags: win.DWORD) -> win.BOOL ---
+	SetWindowRgn        :: proc(hwnd: win.HWND, rgn: win.HRGN, redraw: win.BOOL) -> i32 ---
+}
+
+gdi32_pixels :: #foreign "system:Gdi32.lib"
+@(default_calling_convention = "system", private = "file")
+#foreign gdi32_pixels {
+	CreateRectRgn :: proc(left, top, right, bottom: i32) -> win.HRGN ---
+}
+
+// The popup's class, registered with the windows' (window_class_register).
+@(private)
+pixels_class_register :: proc(instance: win.HINSTANCE) {
+	wc := win.WNDCLASSEXW{cbSize = size_of(win.WNDCLASSEXW), lpfnWndProc = win.DefWindowProcW, hInstance = instance, lpszClassName = base.utf8_to_wstring(PIXELS_CLASS_NAME)}
+	win.RegisterClassExW(&wc)
+}
+
+// Whether the window shows on the screen now: its picture with it.
+@(private = "file")
+pixels_visible :: proc(w: ^Window) -> bool { return bool(win.IsWindowVisible(w.hwnd)) && !bool(win.IsIconic(w.hwnd)) }
+
+@(private = "file")
+pixels_surface_release :: proc(s: ^Pixels_Surface) {
+	if s.dc != nil && s.old != nil { win.SelectObject(s.dc, s.old) }
+	if s.bmp != nil { win.DeleteObject(win.HGDIOBJ(s.bmp)) }
+	if s.dc != nil { win.DeleteDC(s.dc) }
+	s^ = {}
+}
+
+@(private = "file")
+pixels_surface_ensure :: proc(s: ^Pixels_Surface, screen: win.HDC, size: [2]int) -> bool {
+	if s.bmp != nil && s.bits != nil && s.dc != nil && s.size == size { return true }
+	pixels_surface_release(s)
+	dc := win.CreateCompatibleDC(screen)
+	if dc == nil { return false }
+	info := win.BITMAPINFO{bmiHeader = {biSize = size_of(win.BITMAPINFOHEADER), biWidth = i32(size.x), biHeight = -i32(size.y), biPlanes = 1, biBitCount = 32, biCompression = win.BI_RGB}}
+	bits: rawptr
+	bmp := win.CreateDIBSection(screen, &info, win.DIB_RGB_COLORS, &bits, nil, 0)
+	if bmp == nil || bits == nil {
+		if bmp != nil { win.DeleteObject(win.HGDIOBJ(bmp)) }
+		win.DeleteDC(dc)
+		return false
+	}
+	old := win.SelectObject(dc, win.HGDIOBJ(bmp))
+	s.dc, s.bmp, s.old, s.bits, s.size = dc, bmp, old, bits, size
+	return true
+}
+
+// Clips the popup to the owner's current client rect so shrinking or DPI-changing the owner never leaves an overhang.
+@(private = "file")
+pixels_clip :: proc(w: ^Window) {
+	if w.pixels == nil { return }
+	rc: win.RECT
+	if !win.GetClientRect(w.hwnd, &rc) { return }
+	cw, ch := max(int(rc.right - rc.left), 0), max(int(rc.bottom - rc.top), 0)
+	if w.pixels_surface.size.x > cw || w.pixels_surface.size.y > ch {
+		rgn := CreateRectRgn(0, 0, i32(cw), i32(ch))
+		if rgn != nil {
+			if SetWindowRgn(w.pixels, rgn, true) == 0 { win.DeleteObject(win.HGDIOBJ(rgn)) } else { w.pixels_surface.clipped = true }
+		}
+	} else if w.pixels_surface.clipped {
+		SetWindowRgn(w.pixels, nil, true)
+		w.pixels_surface.clipped = false
+	}
+}
+
+// Shows a picture drawn on the CPU on the window, until the renderer presents its own. bgra: premultiplied B, G, R, A rows
+// of size pixels, packed; opaque: its alpha is not read. A window not shown yet shows it when it is shown. False: nothing
+// shown (an offscreen window, a popup or a bitmap the system refused).
+show_pixels :: proc(w: ^Window, bgra: []u8, size: [2]int, opaque: bool) -> bool {
+	if !can_show_pixels(w) || size.x <= 0 || size.y <= 0 || len(bgra) < size.x * size.y * 4 { return false }
+	at := win.POINT{}
+	win.ClientToScreen(w.hwnd, &at)
+	if w.pixels == nil {
+		style := win.WS_POPUP | win.WS_DISABLED
+		if pixels_visible(w) { style |= win.WS_VISIBLE }
+		w.pixels = win.CreateWindowExW(win.WS_EX_LAYERED | win.WS_EX_TRANSPARENT | win.WS_EX_NOACTIVATE | win.WS_EX_TOOLWINDOW, base.utf8_to_wstring(PIXELS_CLASS_NAME), nil,
+			style, at.x, at.y, i32(size.x), i32(size.y), w.hwnd, nil, win.HINSTANCE(win.GetModuleHandleW(nil)), nil)
+		if w.pixels == nil { return false }
+	}
+	screen := win.GetDC(nil)
+	defer win.ReleaseDC(nil, screen)
+	if !pixels_surface_ensure(&w.pixels_surface, screen, size) { return false }
+	copy(([^]u8)(w.pixels_surface.bits)[:size.x * size.y * 4], bgra)
+	extent := win.SIZE{i32(size.x), i32(size.y)}
+	from := win.POINT{}
+	blend := win.BLENDFUNCTION{BlendOp = AC_SRC_OVER, SourceConstantAlpha = 255, AlphaFormat = win.AC_SRC_ALPHA}
+	// (the place and the size given: the client area's, a frame at the size the window has now)
+	ok := bool(UpdateLayeredWindow(w.pixels, screen, &at, &extent, w.pixels_surface.dc, &from, 0, &blend, opaque ? ULW_OPAQUE : ULW_ALPHA))
+	if ok { pixels_clip(w) }
+	return ok
+}
+
+// Whether show_pixels can show anything on this window.
+can_show_pixels :: proc(w: ^Window) -> bool { return w != nil && !w.offscreen && w.hwnd != nil }
+
+// The picture follows the window: over its client area, clipped to it, shown when it shows. shown: WM_SHOWWINDOW's word,
+// which comes before the window is visible; else whether it is.
+@(private)
+pixels_sync :: proc(w: ^Window, shown: Maybe(bool) = nil) {
+	if w == nil || w.pixels == nil { return }
+	visible := shown.? or_else bool(win.IsWindowVisible(w.hwnd))
+	if !visible || win.IsIconic(w.hwnd) {
+		win.ShowWindow(w.pixels, win.SW_HIDE)
+		return
+	}
+	at := win.POINT{}
+	win.ClientToScreen(w.hwnd, &at)
+	win.SetWindowPos(w.pixels, nil, at.x, at.y, 0, 0, win.SWP_NOSIZE | win.SWP_NOZORDER | win.SWP_NOACTIVATE | win.SWP_SHOWWINDOW)
+	pixels_clip(w)
+}
+
+// The picture of show_pixels goes, once the renderer has presented its own (or the window goes).
+drop_pixels :: proc(w: ^Window) {
+	if w == nil { return }
+	if w.pixels != nil {
+		win.DestroyWindow(w.pixels)
+		w.pixels = nil
+	}
+	pixels_surface_release(&w.pixels_surface)
+}

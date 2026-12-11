@@ -1,0 +1,181 @@
+#module devtools
+
+#import "base:runtime"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "../platform"
+#import "../ui"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:threads"
+
+// Answers that wait for the interface: Toolkit.waitFor (a box there, or gone), Toolkit.waitIdle (nothing moving) and
+// Toolkit.click (the box at rest: a dialog that is still taking its place, centred once it is measured, would take the
+// click on its scrim, which closes it). A script says what it waits for instead of sleeping a guess. Checked at each frame; while one waits, the ticker keeps
+// the window waking, so a timeout comes on time in a program that is not drawing. A timeout never comes before the window
+// made the builds that could answer it (wait_ripe): a window that stalled longer than the wait is judged on a fresh tree.
+
+@(private)
+Wait_Kind :: enum { Box, Idle, Click }
+
+@(private)
+Wait :: struct {
+	to:       Reply_To,    // (its session and the strings below are held: the server's heap)
+	kind:     Wait_Kind,
+	name:     string,
+	text:     string,
+	gone:     bool,
+	first:    u64,         // the build from which an answer counts: input sent before the wait has been through it
+	ripe:     u64,         // the build until which the time cannot run out: the builds the wait needs to answer
+	seen:     u64,         // the last build looked at (Idle)
+	quiet:    int,         // builds in a row with nothing moving (Idle)
+	deadline: time.Monotonic_Instant,
+	timeout:  f64,
+	params:   json.Value,   // (Click) the call's parameters, the server's heap
+	at:       ui.Rect,      // (Click) where the box was at the last build looked at
+	key:      ui.Key,
+}
+
+// Builds in a row a box must keep its place in before it is clicked.
+@(private)
+CLICK_REST_BUILDS :: 2
+
+// What input sent just before needs: the press in the next build, a release the one after.
+@(private)
+WAIT_BUILDS :: 2
+// Builds in a row without animation that make "idle": an app may react to a frame with one more frame.
+@(private)
+IDLE_BUILDS :: 3
+@(private)
+WAIT_DEFAULT_MS :: 5000.0
+@(private)
+TICK_INTERVAL :: 8 * time.Millisecond
+
+@(private)
+wait_add :: proc(srv: ^Server, s: ^ui.State, to: Reply_To, kind: Wait_Kind, p: json.Object) {
+	h := os.heap_allocator()
+	ms := num((json.object_get(&p, "timeout") or_else nil), WAIT_DEFAULT_MS)
+	params: json.Value
+	if kind == .Click { params, _ = json.clone(json.Value(p), h) }
+	collections.append(&srv.waits, Wait{
+		params = params,
+		to = hold(to), kind = kind,
+		name = (strings.clone(str((json.object_get(&p, "name") or_else nil)), h) or_else ""), text = (strings.clone(str((json.object_get(&p, "text") or_else nil)), h) or_else ""), gone = bool_of((json.object_get(&p, "gone") or_else nil)),
+		first = s.build_index + WAIT_BUILDS, ripe = wait_ripe(kind, s.build_index), seen = s.build_index, timeout = ms,
+		deadline = time.monotonic_advance(time.monotonic_now(), time.Duration(ms * f64(time.Millisecond))),
+	})
+}
+
+// The build a wait added after `build` needs to have looked at before it may fail: a window that stalled (its first
+// frames, a slow device) past the deadline is answered from what it shows now, not from the tree it had before the stall.
+@(private)
+wait_ripe :: proc(kind: Wait_Kind, build: u64) -> u64 {
+	switch kind {
+	case .Box:   return build + WAIT_BUILDS
+	case .Idle:  return build + WAIT_BUILDS + IDLE_BUILDS
+	case .Click: return build + 1 + CLICK_REST_BUILDS
+	}
+	return build
+}
+
+@(private)
+wait_free :: proc(w: Wait) {
+	h := os.heap_allocator()
+	release(w.to)
+	params := w.params
+	json.destroy(&params, h)
+	memory.free(w.name, h)
+	memory.free(w.text, h)
+}
+
+// Each frame: answers the waits that are over. (The tree read is the last build's.)
+@(private)
+waits_poll :: proc(srv: ^Server, s: ^ui.State) {
+	if srv.waits.count == 0 { return }
+	now := time.monotonic_now()
+	#reverse for &w, i in collections.to_slice(&srv.waits) {
+		over := false
+		switch {
+		case conn_gone(w.to.conn):
+			over = true
+		case w.kind == .Box:
+			over = wait_box(srv, s, &w)
+		case w.kind == .Idle:
+			over = wait_idle(srv, s, &w)
+		case w.kind == .Click:
+			over = wait_click(srv, s, &w)
+		}
+		if !over && time.monotonic_diff(now, w.deadline) <= 0 && s.build_index >= w.ripe {
+			over = true
+			if w.kind == .Idle {
+				reply(w.to, fmt.temp(`{{"idle":false,"build":{}}}`, s.build_index))   // (something moves for good: not an error)
+			} else if w.kind == .Click {
+				error_reply(w.to, CDP_ERROR_SERVER, w.key == 0 ? "no box with that name or text" : "the box never came to rest")
+			} else {
+				error_reply(w.to, CDP_ERROR_SERVER, fmt.temp("waitFor: {} after {:.0f} ms", w.gone ? "still there" : "not there", w.timeout))
+			}
+		}
+		if over {
+			wait_free(w)
+			collections.ordered_remove(&srv.waits, i)
+		}
+	}
+}
+
+@(private)
+wait_box :: proc(srv: ^Server, s: ^ui.State, w: ^Wait) -> bool {
+	if s.build_index < w.first { return false }
+	ms := matches_of(s, w.name, w.text)
+	if w.gone {
+		if ms.count > 0 { return false }
+		reply(w.to, `{"nodes":[]}`)
+		return true
+	}
+	if ms.count == 0 { return false }
+	sb := strings.builder_make(0, context.temp_allocator)
+	write_matches(&sb, srv, ms)
+	reply(w.to, strings.to_string(&sb))
+	return true
+}
+
+@(private)
+wait_idle :: proc(srv: ^Server, s: ^ui.State, w: ^Wait) -> bool {
+	if s.build_index == w.seen { return false }
+	w.seen = s.build_index
+	if s.build_index < w.first { return false }
+	w.quiet = ui.needs_frame(s) || srv.later.count > 0 ? 0 : w.quiet + 1
+	if w.quiet < IDLE_BUILDS { return false }
+	reply(w.to, fmt.temp(`{{"idle":true,"build":{}}}`, s.build_index))
+	return true
+}
+
+// A click asked for: the box found and at the same place for CLICK_REST_BUILDS builds, then clicked at its middle.
+@(private)
+wait_click :: proc(srv: ^Server, s: ^ui.State, w: ^Wait) -> bool {
+	if s.build_index == w.seen { return false }
+	w.seen = s.build_index
+	p, _ := w.params.(json.Object)
+	b := find_one(s, p)
+	if b == nil { w.quiet = 0; return false }
+	if b.key == w.key && b.rect == w.at { w.quiet += 1 } else { w.key, w.at, w.quiet = b.key, b.rect, 0 }
+	if w.quiet < CLICK_REST_BUILDS { return false }
+	cast_touch(srv)
+	x, y := click(srv, b, p)
+	reply(w.to, fmt.temp(`{{"x":{:.1f},"y":{:.1f},"key":"{:x}"}}`, x, y, u64(b.key)))
+	return true
+}
+
+// Wakes the window while something waits (a program at rest draws nothing and would never look). As long as it waits, not once:
+// a wake that comes between `service` and the frame's poll_events is taken by that poll, and the window would then sleep with the
+// command in its inbox, until anything else wakes it.
+@(private)
+ticker :: proc(srv: ^Server) {
+	for !srv.stopping.load(.Acquire) {
+		threads.sleep(TICK_INTERVAL)
+		if srv.waiting.load(.Acquire) > 0 || srv.asked.load(.Acquire) || srv.ended.load(.Acquire) || srv.cast_same.load(.Acquire) != 0 { platform.wake(srv.win) }
+	}
+}

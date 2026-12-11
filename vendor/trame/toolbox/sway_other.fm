@@ -1,0 +1,23 @@
+#+build !linux
+#module toolbox
+
+// The sway session of the sway module is Linux's: elsewhere it does not start.
+
+#import "std:os"
+time :: #import "std:temporal"
+
+cgroup_memory_limit :: proc() -> (bytes: u64, bounded: bool) { return 0, false }
+
+systemd_user_available :: proc() -> bool { return false }
+
+sway_start :: proc(s: ^Sway, dir: string, o: Sway_Options = Sway_Options{}) -> (why: string) { return "a sway session runs on Linux only" }
+
+sway_program :: proc(s: ^Sway, command: []string, env: []string = nil, log: string = "") -> (p: os.Process, why: string) { return {}, "no session" }
+
+sway_program_pid :: proc(s: ^Sway, p: os.Process) -> int { return 0 }
+
+sway_program_reaped :: proc(s: ^Sway, p: os.Process) {}
+
+sway_wait :: proc(s: ^Sway, p: os.Process, limit: time.Duration) -> (state: os.Process_State, ended: bool) { return {}, false }
+
+sway_stop :: proc(s: ^Sway) { s^ = {} }

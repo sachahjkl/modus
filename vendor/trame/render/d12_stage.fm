@@ -1,0 +1,153 @@
+#+build windows
+#module render
+
+@(require) fmt :: #import "std:format"
+@(require) win :: #import "std:sys/windows"
+#import "std:collections"
+
+// Direct3D 12 and the CPU stage (src/md/infrastructure/cpu-first-frames.md) and the device at rest
+// (device-rest.md): the end of a start's stage, a rest, the end of a rest. What the stage held on the CPU moves to
+// the device in the same texture slots and heaps; a window keeps its HWND while it rests, so its swap chain is made again on
+// it whether it shows or not.
+#if HAS_D3D12 {
+
+// The end of a start's stage: the device made early (waited for), the window's swap chain and frame image, then what the
+// stage held. False: no device (init_failure says why); the frames stay on the CPU.
+@(private)
+d12_cpu_stage_end :: proc(r: ^Renderer, in_: Cpu_Stage_Init, size: [2]int) -> bool {
+	#if !CPU_FIRST { return true } else {
+		if !d12_init(r, in_.surface, size, in_.transparent, in_.space, r.under_children) {
+			if r.failure.error == .None { r.failure.error = .Failed }
+			inst_page := r.d12.inst_page
+			d12_release_device(r, nil)
+			r.d12.inst_page = inst_page
+			r.cpu.failed = true
+			fmt.eprint("render: the graphics device did not come: the frames stay on the CPU\n")
+			return false
+		}
+		d12_stage_upload(r)
+		cpu_stage_ended(r)
+		return true
+	}
+}
+
+// What the CPU stage held (a start's, a rest's), moved to the device just made: each texture's resource in its slot, with
+// its CPU copy when it has one (one written during a rest without one comes back empty: its owner uploads it again,
+// device_generation), the heaps. A target or a snapshot (a rest's) goes: its owner asks for another. The application
+// shaders' pipelines are made at their first draw.
+@(private)
+d12_stage_upload :: proc(r: ^Renderer) {
+	#if CPU_FIRST {
+		defer d12_debug_flush(r)
+		for i in 1 ..< r.textures.count {
+			td := &r.textures.data[i]
+			#partial switch td.kind {
+			case .R8, .RGBA, .Slug_Curves, .Slug_Bands, .Data:
+				if !d12_texture_objects(r, td) { fmt.eprint("render: texture {} could not be made\n", i); td^ = {kind = .Failed}; continue }
+				if i < r.cpu.texels.count && r.cpu.texels.data[i] != nil {
+					bpp := cpu_texel_bytes(td)
+					d12_write_texels(r, &td.d12, 0, 0, td.w, td.h, raw_data(r.cpu.texels.data[i]), td.w * bpp, bpp)
+					if td.mips { td.mips_dirty = true }
+				}
+			case .None, .Failed:
+			case:
+				td^ = {}
+				_ = collections.append(&r.free_textures, Texture(i))
+			}
+		}
+		for kind in Heap_Kind {
+			h := &r.heaps[kind]
+			if h.cap == 0 { continue }
+			stride := HEAP_STRIDE[kind]
+			buf := d12_buffer_make(r, h.cap * stride, .DEFAULT) or { fmt.eprint("render: the retained heap {} could not be made\n", kind); continue }
+			h.d12 = buf
+			data := r.cpu.heaps[kind]
+			if n := min(data.count / stride, h.cap); n > 0 { d12_heap_write(r, kind, 0, data.data, n) }
+		}
+		for &d in collections.to_slice(&r.apps) { if d.live { d.d12_ready = d12_app_dxil_holds(&d) } }
+	}
+}
+
+// A window's objects of the device going (a rest): its back buffers, frame images and swap chain, now (the device is idle).
+// Its surface_refresh makes them again on the next device.
+@(private)
+d12_window_drop :: proc(r: ^Renderer) {
+	w := &r.d12_window
+	for i in 0 ..< w.buffer_count { if w.buffers[i].res != nil { w.buffers[i].res.Release(w.buffers[i].res) } }
+	for t in ([2]^D12_Texture{&w.frame, &w.side}) { if t.res != nil { t.res.Release(t.res) } }
+	w^ = {}
+	d12_presentation_release(r)
+}
+
+// Lets the device go (rest): what the GPU was given runs first; the other windows' swap chains, the canvas's pools, the
+// read-backs, the heaps and every resource go with it. The texture slots stay, empty.
+@(private)
+d12_rest :: proc(r: ^Renderer, others: []^Surface) {
+	d12_flush(r)
+	d12_idle(r)
+	for s in others {
+		if s == nil || !s.valid { continue }
+		exchange(r, s)
+		d12_window_drop(r)
+		exchange(r, s)
+	}
+	canvas_pipeline_release(r)
+	readback_device_lost(r)
+	capture_release_device_objects(&r.capture)
+	d12_heaps_destroy(r)
+	collections.clear(&r.targets)
+	r.targets_gen += 1
+	inst_page := r.d12.inst_page
+	d12_release_device(r, collections.to_slice(&r.textures))
+	r.d12.inst_page = inst_page
+}
+
+// The end of a rest: the device made early (wake), or one made now; its shaders; the window's swap chain (a hidden window
+// keeps its HWND) or the offscreen frame; then what the stage held. False: no device; the renderer still rests.
+@(private)
+d12_rest_end :: proc(r: ^Renderer) -> bool {
+	inst_page := r.d12.inst_page
+	if !take_preloaded_device(r, r.software, .D3D12) {
+		r.d12 = {inst_page = inst_page}
+		if !d12_create_device(r, r.software) && (r.software || r.failure.error == .Shader_Model || !d12_create_device(r, true)) {
+			d12_release_device(r, nil)
+			r.d12.inst_page = inst_page
+			return false
+		}
+	}
+	r.d12.inst_page = inst_page
+	if r.hwnd == nil && r.surface_handles.hwnd != nil { r.hwnd = win.HWND(r.surface_handles.hwnd) }
+	// Clear r.lost for the fresh device so frame clears and stage uploads (textures, heaps) are not skipped.
+	r.lost = false
+	ok := d12_init_pipeline(r)
+	if ok {
+		if r.hwnd == nil {
+			d12_frame_formats(r, r.half_float_offscreen)
+			ok = d12_create_frame(r)
+		} else {
+			ok = d12_window_remake(r)
+		}
+	}
+	ok = ok && !r.lost
+	if !ok {
+		d12_release_device(r, collections.to_slice(&r.textures))
+		r.d12.inst_page = inst_page
+		r.lost = true
+		return false
+	}
+	d12_stage_upload(r)
+	r.swap_gen, r.swap_space = r.device_generation, r.space_epoch
+	return true
+}
+
+// Wait until the first GPU frame after the CPU stage has finished rendering and DWM has composed it before hiding the
+// layered CPU popup, preventing a blank-frame flash across the CPU -> GPU handoff.
+@(private)
+d12_before_drop_pixels :: proc(r: ^Renderer) {
+	if r.d12.device != nil && r.d12_window.swap_serial > 0 {
+		d12_serial_wait(r, r.d12_window.swap_serial)
+		win.DwmFlush()
+	}
+}
+
+}   // when HAS_D3D12

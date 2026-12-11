@@ -1,0 +1,97 @@
+#module ui
+
+// What a search found, shown: in a list filtered by what is typed (the palette, a menu that searches, a settings page, a
+// program's own list), the parts of each line that match are drawn in the theme's "match" colour (the text's) on its
+// "match_bg" (a tint of the accent).
+//
+//	ranges := ui.word_ranges(line, query)                   // each word (or "phrase") of a query, where it is in the line
+//	_, ranges, _ = ui.fuzzy_words(query, line)              // or what a fuzzy search found
+//	ui.next({width = ui.fill()})
+//	ui.matched_label("###t", line, ranges)                  // one line, cut with "…" when it is too long
+
+#import "std:slice"
+#import "std:strings"
+#import "std:collections"
+#import "std:os"
+
+// Where each word of `query` is in `text`, in any case: every place, merged where they touch, in order. A phrase between
+// double quotes is one word, spaces and all (as config.words_match reads a query).
+word_ranges :: proc(text, query: string, allocator: Allocator = context.temp_allocator) -> []Fuzzy_Range {
+	out := collections.array_make(Fuzzy_Range, 0, allocator)
+	if text == "" || query == "" { return collections.to_slice(&out) }
+	low := fold_lower(text)
+	q := fold_lower(query)
+	words := collections.array_make(string, 0, context.temp_allocator)
+	rest := q
+	for len(rest) > 0 {
+		quote := strings.index_byte(rest, '"')
+		plain := quote < 0 ? rest : rest[:quote]
+		for w in strings.fields_iterator(&plain) { collections.append(&words, w) }
+		if quote < 0 { break }
+		rest = rest[quote + 1:]
+		end := strings.index_byte(rest, '"')
+		phrase := end < 0 ? rest : rest[:end]
+		if p := strings.trim_space(phrase); p != "" { collections.append(&words, p) }
+		rest = end < 0 ? "" : rest[end + 1:]
+	}
+	for w in collections.to_slice(&words) {
+		at := 0
+		for at < len(low) {
+			i := strings.index_string(low[at:], w)
+			if i < 0 { break }
+			collections.append(&out, Fuzzy_Range{at + i, at + i + len(w)})
+			at += i + len(w)
+		}
+	}
+	slice.sort_by(collections.to_slice(&out), proc(a, b: Fuzzy_Range) -> bool { return a[0] < b[0] })
+	// (merged where they overlap or touch: one highlight, not two)
+	merged := collections.array_make(Fuzzy_Range, out.count, allocator)
+	for r in collections.to_slice(&out) {
+		if n := merged.count; n > 0 && r[0] <= merged.data[n - 1][1] { merged.data[n - 1][1] = max(merged.data[n - 1][1], r[1]); continue }
+		collections.append(&merged, r)
+	}
+	return collections.to_slice(&merged)
+}
+
+// `text` as runs of `style`, the ranges in the theme's "match" colour on its "match_bg" (the ranges in order, inside the
+// text; the text's own bytes, no copy). In a selected row (the box built in has an ink) the ranges are underlined in the
+// row's ink instead: a tint of the accent on a selection that is itself a tint of the accent is not seen
+// (selection-contrast.md).
+match_runs :: proc(text: string, ranges: []Fuzzy_Range, style: Rich_Style, runs: ^collections.Array(Rich_Run)) {
+	lit := style
+	if match_on_selection() {
+		lit.underline = true
+	} else {
+		lit.color = color("match")
+		lit.background = color("match_bg")
+	}
+	at := 0
+	for r in ranges {
+		from, to := clamp(r[0], at, len(text)), clamp(r[1], at, len(text))
+		if to <= from { continue }
+		if from > at { collections.append(runs, Rich_Run{text = text[at:from], style = style}) }
+		collections.append(runs, Rich_Run{text = text[from:to], style = lit})
+		at = to
+	}
+	if at < len(text) { collections.append(runs, Rich_Run{text = text[at:], style = style}) }
+}
+
+// A line of `text` with its ranges lit, cut with "…" when it is longer than its box (as wide as `next` says; else it
+// fills). With no ranges, a plain label.
+matched_label :: proc(id, text: string, ranges: []Fuzzy_Range) -> ^Box {
+	if len(ranges) == 0 { return label(text_with_id(text, id)).box }
+	runs := collections.array_make(Rich_Run, 0, context.temp_allocator)
+	match_runs(text, ranges, {}, &runs)
+	// (a row's name: the row's press and its list's Ctrl+A, not a selection: text-selection.md)
+	return rich_paragraph(id, collections.to_slice(&runs), max_lines = 1, selectable = false).box
+}
+
+// Whether what is built now is on a selection: its parent gives an ink (a selected row's, down to a face of its own).
+@(private)
+match_on_selection :: proc() -> bool { return parent_box().ink.a > 0 }
+
+// `text` shown, `id` its key ("###k"): the label's own id-string.
+@(private = "file")
+text_with_id :: proc(text, id: string) -> string {
+	return (strings.concatenate([]string{text_shown(text), id}, frame_allocator()) or_else "")
+}

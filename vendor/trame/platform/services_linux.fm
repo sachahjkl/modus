@@ -1,0 +1,25 @@
+#+build linux
+#module platform
+
+#import "base:target"
+
+// Smaller desktop services, behind a neutral API used on every system (the Windows forms live in platform_win32
+// where present; here is the Linux side): keeping the screen awake (idle inhibition). The recent-files list is
+// recent_files. Open a URL is open_url (dialogs). These are thin and degrade to no-ops when the service is absent.
+
+// A handle to an active screen-wake request (sleep_inhibit); 0 means none.
+Idle_Inhibit :: distinct u64
+
+// Asks the system not to blank the screen or sleep while something important is on screen (a video playing, a
+// presentation). `reason` is shown to the user by some desktops. Returns a handle to release with idle_uninhibit; 0
+// when the service is unavailable. Re-entrant: several inhibitions stack.
+idle_inhibit :: proc(w: ^Window, reason: string = "Playing media") -> Idle_Inhibit {
+	#if target.OS == .Linux { return idle_inhibit_linux(w, reason) }
+	return 0
+}
+
+// Releases a screen-wake request from idle_inhibit.
+idle_uninhibit :: proc(h: Idle_Inhibit) {
+	#if target.OS == .Linux { idle_uninhibit_linux(h) }
+}
+

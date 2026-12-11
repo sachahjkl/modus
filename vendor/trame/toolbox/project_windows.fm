@@ -1,0 +1,112 @@
+#+build windows
+#module toolbox
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:collections"
+
+// What an executable's file name ends with.
+EXE_SUFFIX :: ".exe"
+
+// Validates the program's Windows identity (`windows_identity`: icon, version, and `pe.resources_layout`) and builds
+// its console launcher (`build_launcher`).
+build_windows :: proc(p: Project) -> bool {
+	if _, why := windows_identity(p); why != "" { _ = os.write_standard_error(fmt.temp("{}: {}\n", p.name, why)); return false }
+	return build_launcher(p)
+}
+
+// The program's console launcher, launcher_path(p), built from the toolkit's tools/console_launcher with the rules of
+// Project.launcher, unless the stamp beside it (<launcher>.stamp) says it is made of these sources and rules; the
+// program embeds it, so it comes before a check or a build.
+build_launcher :: proc(p: Project) -> bool {
+	l, out, gt := p.launcher, launcher_path(p), toolkit_dir(p)
+	rule := l.default_rule != "" ? l.default_rule : "detach"
+	others := l.others != "" ? l.others : LAUNCHER_OTHERS_DEFAULT
+	opts := Formula_Build_Options{
+		pkg         = fmt.temp("{}/tools/console_launcher", gt),
+		out         = out,
+		root        = gt,
+		target      = "windows",
+		collections = toolkit_collections(gt),
+		defines     = {
+			fmt.temp("LAUNCHER_MARK={}", launcher_mark(p)),
+			fmt.temp("LAUNCHER_DEFAULT={}", rule),
+			fmt.temp("LAUNCHER_OTHERS={}", others),
+		},
+		release     = true,
+	}
+	plan := formula_build_plan(opts)
+	sources := collections.array_make(string, 0, context.temp_allocator)
+	for dir in ([]string{fmt.temp("{}/tools/console_launcher", gt), fmt.temp("{}/src/console_launcher", gt)}) {
+		entries, _ := os.read_directory(dir, context.temp_allocator)
+		for e in entries { if strings.has_suffix(e.name, ".fm") { collections.append(&sources, e.fullpath) } }
+	}
+	// (in one order whatever the folder's: the same sources, the same stamp)
+	for i in 1 ..< sources.count {
+		for j := i; j > 0 && sources.data[j] < sources.data[j - 1]; j -= 1 { sources.data[j], sources.data[j - 1] = sources.data[j - 1], sources.data[j] }
+	}
+	stamp, ok := c_lib_stamp(collections.to_slice(&sources), plan.compile_cmd)
+	stamp_file := fmt.temp("{}.stamp", out)
+	if ok && stamp_holds(out, stamp_file, stamp) { return true }
+	_ = os.make_directory_all(dir_of(out))
+	if !formula_build_exe(opts, {echo = true}) { return false }
+	if ok { _ = write_stamp(stamp_file, stamp) }
+	return true
+}
+
+// The program's thumbnail provider, thumbnailer_path(p), built from Project.thumbnailer before any
+// build of the program, which embeds it. Built each time: it imports the program's renderer and the toolkit, so
+// a stamp of its own sources would miss a change. Nothing for a program without one.
+build_thumbnailer :: proc(p: Project, release: bool) -> bool {
+	if p.thumbnailer == "" { return true }
+	_ = os.make_directory_all(dir_of(thumbnailer_path(p)))
+	defs := collections.array_make(string, 8, context.temp_allocator)
+	for d in feature_defines(p.features, .Windows, "") { collections.append(&defs, strip_define_prefix(d)) }
+	for d in p.defines { collections.append(&defs, strip_define_prefix(d)) }
+	if !release { collections.append(&defs, "DEBUG=true") }
+	opts := Formula_Build_Options{
+		pkg              = p.thumbnailer,
+		out              = thumbnailer_path(p),
+		root             = toolkit_dir(p),
+		target           = "windows",
+		collections      = project_collections(p),
+		defines          = collections.to_slice(&defs),
+		release          = release,
+		link_native      = true,
+		link_vt          = .Vt in p.features,
+		windows_dll      = true,
+		extra_link_flags = {"/EXPORT:DllGetClassObject", "/EXPORT:DllCanUnloadNow"},
+	}
+	return formula_build_exe(opts, {echo = true})
+}
+
+// Beside a release build: the executable carries its icon (resource 1, exe_has_icon), and the launcher gives the
+// program's output and exit code through: `<launcher> --version` says "<name> <version>", and an unknown command ends
+// with Launcher.refuses_exit when it is set.
+check_launcher :: proc(p: Project) -> bool {
+	// (a full path with backslashes, as LoadLibraryEx asks)
+	exe, _ := os.absolute_path(p.program, context.temp_allocator)
+	exe, _ = strings.replace_all(exe, "/", "\\", context.temp_allocator)
+	if !exe_has_icon(exe) { _ = os.write_standard_error(fmt.temp("{} has no icon (resource 1 from {})\n", p.program, project_icon(p))); return false }
+	l, launcher := p.launcher, launcher_path(p)
+	// (--version, not `version`: trame:cli's form, the one every program answers; a bare word is a program's own command)
+	out, code := capture({launcher, "--version"})
+	want := fmt.temp("{} {}", p.name, project_version(p))
+	if code != 0 || strings.trim_space(out) != want {
+		_ = os.write_standard_error(fmt.temp("{} --version gave {:q} (exit code {}), not {:q}\n", launcher, strings.trim_space(out), code, want))
+		return false
+	}
+	if l.refuses_exit != 0 {
+		_, bad := capture({launcher, "no-such-command"})
+		if bad != l.refuses_exit { _ = os.write_standard_error(fmt.temp("{} no-such-command ended with {}, not {}\n", launcher, bad, l.refuses_exit)); return false }
+	}
+	_ = os.write_standard_output(fmt.temp("{}: its icon; {}: the program's output and exit code\n", p.program, launcher))
+	return true
+}
+
+// The options that this system adds: the launcher, the thumbnailer, the AppUserModelID, and vt_dedup flags (windows_flags).
+@(private)
+system_formula_flags :: proc(p: Project, verb, pkg: string, cmd: ^collections.Array(string)) {
+	collections.append_slice(cmd, windows_flags(p, (verb == "build" || verb == "run") && pkg == ""))
+}

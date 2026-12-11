@@ -1,0 +1,7 @@
+#+build !windows
+#module ui
+
+@(private)
+watch_thread_name_set :: proc(name: string) {
+	_ = name
+}

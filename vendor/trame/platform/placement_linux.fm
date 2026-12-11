@@ -1,0 +1,53 @@
+#+build linux
+#module platform
+
+// Where a window is on the screen (the placement module has the shared types and fit_rect_to_work). On X11 the position is
+// read from the server and set on the window (xcb_configure_window); Wayland does not let a client know or set
+// its absolute position (the compositor places windows), so there a window reports {0,0} for its origin and move is a
+// no-op, which is correct for the protocol — an app saves and restores its *size* and maximized state, which both
+// backends support.
+
+outer_rect :: proc(w: ^Window) -> [4]int {
+	if w.offscreen { return w.off_place }
+	switch w.backend {
+	case .X11:     return x11_outer_rect(w)
+	case .Wayland: return {0, 0, w.size.x, w.size.y}
+	case .None:
+	}
+	return {0, 0, w.size.x, w.size.y}
+}
+
+client_origin :: proc(w: ^Window) -> [2]int {
+	if w.offscreen { return {w.off_place[0], w.off_place[1]} }
+	if w.backend == .X11 { return x11_client_origin(w) }
+	return {}   // Wayland: the compositor keeps it from the client
+}
+
+// Whether the system tells this window where it and the pointer are on the screen, and lets it move itself: X11 and an
+// offscreen window yes, Wayland no (the compositor keeps positions from clients). Asked at run time: one build runs on both.
+positions_known :: proc(w: ^Window) -> bool {
+	if w == nil { return false }
+	return w.offscreen || w.backend == .X11
+}
+
+move_window :: proc(w: ^Window, x, y: int) {
+	if w.offscreen { w.off_place[0], w.off_place[1] = x, y; return }
+	if w.backend == .X11 { x11_move(w, x, y) }   // Wayland: the compositor owns placement
+}
+
+get_placement :: proc(w: ^Window) -> Placement {
+	if w.offscreen { return {w.off_place, w.show == .Maximized} }
+	return {outer_rect(w), is_maximized(w)}
+}
+
+set_placement :: proc(w: ^Window, p: Placement) {
+	if w.offscreen { w.off_place = p.rect; w.show = p.maximized ? .Maximized : .Normal; return }
+	if is_maximized(w) != p.maximized { set_maximized(w, p.maximized) }
+	if w.backend == .X11 {
+		x11_move(w, p.rect[0], p.rect[1])
+		x11_set_size(w, {p.rect[2], p.rect[3]})
+	} else {
+		// Wayland: restore the size (position is the compositor's)
+		wl_set_size(w, {p.rect[2], p.rect[3]})
+	}
+}

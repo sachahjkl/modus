@@ -1,0 +1,11 @@
+#+build linux
+#module update
+
+#import "base:target"
+
+// The platform of this program ("": none that updates itself).
+#if target.ARCH == .amd64 {
+	PLATFORM :: PLATFORM_LINUX_X64
+} else {
+	PLATFORM :: ""
+}

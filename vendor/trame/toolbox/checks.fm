@@ -1,0 +1,46 @@
+#module toolbox
+
+// Shared check counter and uniform report for live integration tests:
+//
+//   c: toolbox.Checks
+//   toolbox.check(&c, ok, "the window opens ({})", port)
+//   return toolbox.checks_report(&c, "live")
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+cli :: #import "../cli"
+
+Checks :: struct {
+	checks:   int,
+	failures: int,
+	sink:     ^strings.Builder,   // nil: writes to standard output; non-nil: appends for tests
+}
+
+@(private = "file")
+checks_emit :: proc(c: ^Checks, line: string) {
+	if c.sink != nil {
+		_, _ = strings.builder_write_string(c.sink, line)
+		return
+	}
+	_ = os.write_standard_output(line)
+}
+
+// Records one check, prints an "  ok    ..." or "  FAIL  ..." line, and returns `ok`.
+check :: proc(c: ^Checks, ok: bool, what: string, args: ..any) -> bool {
+	c.checks += 1
+	msg := fmt.temp(what, ..args)
+	if ok {
+		checks_emit(c, fmt.temp("  ok    {}\n", msg))
+	} else {
+		c.failures += 1
+		checks_emit(c, fmt.temp("  FAIL  {}\n", msg))
+	}
+	return ok
+}
+
+// Prints the summary line ("<label>: <checks> checks, <failures> failed") and returns `.Done` or `.Failed`.
+checks_report :: proc(c: ^Checks, label: string = "live") -> cli.Exit {
+	checks_emit(c, fmt.temp("{}: {} checks, {} failed\n", label, c.checks, c.failures))
+	return ended(c.failures == 0)
+}

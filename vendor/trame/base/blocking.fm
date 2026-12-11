@@ -1,0 +1,58 @@
+#module base
+
+// The interface's thread makes no system call (docs/tasks.md): a disk asleep, a network share, polkit or a D-Bus peer
+// that does not answer would freeze the window. Every procedure of the toolkit that waits on the system (a file read or
+// written, a process started, a dialog, a D-Bus call, the clipboard read at once) calls blocking first; on a thread that
+// builds an interface (ui.begin_build marks it), in a build with the check (TOOLKIT_BLOCKING_CHECK, on in debug builds),
+// it is said on the standard error once per call site, and counted (a test reads blocking_count).
+
+#import "base:runtime"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:sync"
+#import "std:collections"
+#import "std:memory"
+
+BLOCKING_CHECK :: bool(#config(TOOLKIT_BLOCKING_CHECK, #config(DEBUG, false)))
+
+@(private = "file", thread_local) interface_thread: bool
+@(private = "file", thread_local) blocking_seen_here: int   // (this thread's: a test reads its own, whatever runs beside it)
+@(private = "file") blocking_seen: Atomic(int)
+@(private = "file") blocking_lock: sync.Mutex
+@(private = "file") blocking_sites: collections.Map(Source_Place, struct{})
+
+// This thread builds an interface: what blocks is said from now on (ui.begin_build calls it).
+interface_thread_mark :: proc "contextless" () { interface_thread = true }
+
+// Whether this thread builds an interface.
+on_interface_thread :: proc "contextless" () -> bool { return interface_thread }
+
+// A call that waits on the system is about to be made (`what`: its name). On an interface's thread, with the check, it
+// is said once per call site of the caller and counted.
+#if BLOCKING_CHECK {
+	blocking :: proc(what: string, loc := #caller_location) {
+		if !interface_thread { return }
+		_ = blocking_seen.add(1, .Relaxed)
+		blocking_seen_here += 1
+		sync.mutex_lock(&blocking_lock)
+		defer sync.mutex_unlock(&blocking_lock)
+		if (blocking_sites.entries == nil) { blocking_sites = collections.map_make(Source_Place, struct{}, 0, os.heap_allocator()) }
+		if collections.has(&blocking_sites, loc) { return }
+		collections.set(&blocking_sites, loc, {})
+		msg := fmt.to_string("toolkit: {} on the interface's thread ({}:{}): it can freeze the window; make it a task (ui.task)\n", what, loc.file, loc.line, allocator = os.heap_allocator())
+		defer memory.free(msg, os.heap_allocator())
+		_ = os.write_standard_error(msg)
+		_ = os.flush(os.stderr)
+	}
+} else {
+	blocking :: #force_inline proc(what: string, loc := #caller_location) {}
+	_ :: fmt
+	_ :: os
+	_ :: memory
+}
+
+// How many blocking calls the interface's threads made (with the check; 0 without).
+blocking_count :: proc "contextless" () -> int { return blocking_seen.load(.Relaxed) }
+
+// How many blocking calls this thread made (with the check; 0 without).
+blocking_count_here :: proc "contextless" () -> int { return blocking_seen_here }

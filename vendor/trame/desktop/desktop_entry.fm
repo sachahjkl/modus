@@ -1,0 +1,309 @@
+#module desktop
+
+// The text of a freedesktop.org Desktop Entry (https://specifications.freedesktop.org/desktop-entry-spec/latest/): made
+// and read here, whatever the platform, so the Linux backend's output is checked by the tests on any machine. Nothing in
+// this file touches the disk.
+
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:collections"
+#import "std:os"
+
+// The file's marker line is `Identity.entry_marker`: the Linux backend writes it and trusts only files that carry it (or
+// that run the executable) when it removes or repairs one. Keys that begin with X- are for applications' own use.
+
+Content_Type :: struct { ext, mime: string }
+
+// The web documents a browser may be offered for. The extension is what Windows registers, the MIME type what the
+// desktop entry lists.
+CONTENT_TYPES := [15]Content_Type{
+	{".htm", "text/html"}, {".html", "text/html"}, {".shtml", "text/html"},
+	{".xhtml", "application/xhtml+xml"}, {".xht", "application/xhtml+xml"},
+	{".svg", "image/svg+xml"}, {".webp", "image/webp"}, {".avif", "image/avif"},
+	{".png", "image/png"}, {".jpg", "image/jpeg"}, {".jpeg", "image/jpeg"}, {".gif", "image/gif"},
+	{".pdf", "application/pdf"}, {".txt", "text/plain"}, {".xml", "text/xml"},
+}
+
+SCHEME_MIME_TYPES :: [2]string{"x-scheme-handler/http", "x-scheme-handler/https"}
+SCHEME_MIME_PREFIX :: "x-scheme-handler/"
+
+mime_of_extension :: proc(ext: string) -> string {
+	e := normalize_extension(ext)
+	for c in CONTENT_TYPES { if c.ext == e { return c.mime } }
+	return ""
+}
+
+// The MIME types a browser's entry lists: the two web schemes, the program's own URL schemes, then those of the file
+// types (each once, in order).
+mime_types :: proc(file_types: []string, url_schemes: []string = nil, allocator: Allocator = context.temp_allocator) -> []string {
+	out := collections.array_make(string, 0, allocator)
+	for s in SCHEME_MIME_TYPES { collections.append(&out, s) }
+	for s in url_schemes { collections.append(&out, (strings.concatenate([]string{SCHEME_MIME_PREFIX, s}, allocator) or_else "")) }
+	for ft in file_types {
+		m := mime_of_extension(ft)
+		if m == "" { continue }
+		seen := false
+		for o in collections.to_slice(&out) { if o == m { seen = true; break } }
+		if !seen { collections.append(&out, m) }
+	}
+	return collections.to_slice(&out)
+}
+
+// A string value of the file: backslash, newline, tab and carriage return are escaped.
+escape_value :: proc(s: string, allocator: Allocator = context.temp_allocator) -> string {
+	if !strings.contains_any(s, "\\\n\t\r") { return s }
+	sb := strings.builder_make(0, allocator)
+	for r in s {
+		switch r {
+		case '\\': strings.builder_write_string(&sb, "\\\\")
+		case '\n': strings.builder_write_string(&sb, "\\n")
+		case '\t': strings.builder_write_string(&sb, "\\t")
+		case '\r': strings.builder_write_string(&sb, "\\r")
+		case:      strings.builder_write_rune(&sb, r)
+		}
+	}
+	return strings.to_string(&sb)
+}
+
+unescape_value :: proc(s: string, allocator: Allocator = context.temp_allocator) -> string {
+	if strings.index_byte(s, '\\') < 0 { return s }
+	sb := strings.builder_make(0, allocator)
+	for i := 0; i < len(s); i += 1 {
+		if s[i] != '\\' || i + 1 >= len(s) { strings.builder_write_byte(&sb, s[i]); continue }
+		i += 1
+		switch s[i] {
+		case 's':  strings.builder_write_byte(&sb, ' ')
+		case 'n':  strings.builder_write_byte(&sb, '\n')
+		case 't':  strings.builder_write_byte(&sb, '\t')
+		case 'r':  strings.builder_write_byte(&sb, '\r')
+		case '\\': strings.builder_write_byte(&sb, '\\')
+		case:      strings.builder_write_byte(&sb, '\\'); strings.builder_write_byte(&sb, s[i])
+		}
+	}
+	return strings.to_string(&sb)
+}
+
+// One argument of an Exec line, as the specification quotes it: any of the reserved characters puts it in double
+// quotes, with the backslash, quote, dollar and backtick escaped; `%` is doubled (a field code otherwise). The result
+// is still to be escaped as a string value (`escape_value`).
+quote_exec_argument :: proc(arg: string, allocator: Allocator = context.temp_allocator) -> string {
+	reserved := strings.contains_any(arg, " \t\n\"'\\><~|&;$*?#()`") || arg == ""
+	sb := strings.builder_make(0, allocator)
+	if reserved { strings.builder_write_byte(&sb, '"') }
+	for r in arg {
+		switch r {
+		case '"', '`', '$', '\\':
+			if reserved { strings.builder_write_byte(&sb, '\\') }
+			strings.builder_write_rune(&sb, r)
+		case '%': strings.builder_write_string(&sb, "%%")
+		case:     strings.builder_write_rune(&sb, r)
+		}
+	}
+	if reserved { strings.builder_write_byte(&sb, '"') }
+	return strings.to_string(&sb)
+}
+
+// The program an Exec value launches (its first argument, unquoted); "" for an empty value.
+exec_program :: proc(exec_value: string, allocator: Allocator = context.temp_allocator) -> string {
+	args := exec_arguments(exec_value, context.temp_allocator)
+	if len(args) == 0 { return "" }
+	program, _ := strings.replace_all(args[0].text, "%%", "%", allocator)
+	return program
+}
+
+// One argument of an Exec value, unquoted. `quoted`: some of it was in double quotes, where the specification forbids
+// field codes (exec_expand refuses them there: a file name put in `sh -c "viewer %f"` would be read by the shell).
+Exec_Argument :: struct {
+	text:   string,
+	quoted: bool,
+}
+
+// The arguments of an Exec value, unquoted as the specification says: a string value first (unescape_value), then
+// arguments apart by spaces, a double-quoted one with `\"`, `` \` ``, `\$` and `\\` escaped. A field code stays as it is
+// (`%f`), and `%%` stays `%%`: exec_expand reads them.
+exec_arguments :: proc(exec_value: string, allocator: Allocator = context.temp_allocator) -> []Exec_Argument {
+	v := unescape_value(exec_value)
+	out := collections.array_make(Exec_Argument, 0, allocator)
+	sb := strings.builder_make(0, context.temp_allocator)
+	in_arg, quoted, was_quoted := false, false, false
+	for i := 0; i < len(v); i += 1 {
+		c := v[i]
+		switch {
+		case quoted && c == '"': quoted = false
+		case quoted && c == '\\' && i + 1 < len(v):
+			i += 1
+			strings.builder_write_byte(&sb, v[i])
+		case !quoted && c == '"': quoted, in_arg, was_quoted = true, true, true
+		case !quoted && (c == ' ' || c == '\t'):
+			if in_arg { collections.append(&out, Exec_Argument{(strings.clone(strings.to_string(&sb), allocator) or_else ""), was_quoted}) }
+			strings.clear(&sb)
+			in_arg, was_quoted = false, false
+		case:
+			strings.builder_write_byte(&sb, c)
+			in_arg = true
+		}
+	}
+	if in_arg { collections.append(&out, Exec_Argument{(strings.clone(strings.to_string(&sb), allocator) or_else ""), was_quoted}) }
+	return collections.to_slice(&out)
+}
+
+// The command an application's Exec value runs to open `path`: its field codes replaced (%f %F %u %U the path, %c the
+// name, %k the desktop file, %i "--icon" and the icon when there is one, %% a %; the deprecated ones dropped). A value
+// with no file code gets the path at its end. Not `ok`, as the specification says, for: an unknown field code (a `%`
+// at the end too), a field code other than %% in a quoted argument, %F %U or %i inside an argument, more than one
+// file code, no program.
+exec_expand :: proc(exec_value, path, name, icon, desktop_file: string, allocator: Allocator = context.temp_allocator) -> (args: []string, ok: bool) {
+	out := collections.array_make(string, 0, allocator)
+	placed := false
+	for a in exec_arguments(exec_value, context.temp_allocator) {
+		if !a.quoted {
+			switch a.text {
+			case "%f", "%F", "%u", "%U":
+				if placed { return nil, false }
+				collections.append(&out, (strings.clone(path, allocator) or_else ""))
+				placed = true
+				continue
+			case "%i":
+				if icon != "" { collections.append_slice(&out, []string{(strings.clone("--icon", allocator) or_else ""), (strings.clone(icon, allocator) or_else "")}) }
+				continue
+			case "%d", "%D", "%n", "%N", "%v", "%m":
+				continue
+			}
+		}
+		sb := strings.builder_make(0, allocator)
+		for i := 0; i < len(a.text); i += 1 {
+			if a.text[i] != '%' { strings.builder_write_byte(&sb, a.text[i]); continue }
+			if i + 1 >= len(a.text) { return nil, false }
+			i += 1
+			code := a.text[i]
+			if code == '%' { strings.builder_write_byte(&sb, '%'); continue }
+			if a.quoted { return nil, false }
+			switch code {
+			case 'c': strings.builder_write_string(&sb, name)
+			case 'k': strings.builder_write_string(&sb, desktop_file)
+			case 'f', 'u':
+				if placed { return nil, false }
+				strings.builder_write_string(&sb, path)
+				placed = true
+			case 'd', 'D', 'n', 'N', 'v', 'm':
+			case: return nil, false   // %F %U %i inside an argument, or a code the specification does not list
+			}
+		}
+		collections.append(&out, strings.to_string(&sb))
+	}
+	if out.count == 0 { return nil, false }
+	if !placed { collections.append(&out, (strings.clone(path, allocator) or_else "")) }
+	return collections.to_slice(&out), true
+}
+
+// The value of `key` in the [Desktop Entry] group ("" when absent). Comments, blank lines, other groups and
+// localized keys (Name[fr]) are skipped; the value is returned as written (not unescaped).
+entry_value :: proc(text, key: string) -> (value: string, found: bool) {
+	return group_value(text, "[Desktop Entry]", key)
+}
+
+// The value of `key` in the group whose header is `group` ("[Thumbnailer Entry]"), as entry_value reads it.
+@(private)
+group_value :: proc(text, group, key: string) -> (value: string, found: bool) {
+	in_group := false
+	rest := text
+	for len(rest) > 0 {
+		line: string
+		if i := strings.index_byte(rest, '\n'); i >= 0 { line, rest = rest[:i], rest[i + 1:] } else { line, rest = rest, "" }
+		line = strings.trim_right(line, "\r")
+		trimmed := strings.trim_space(line)
+		if trimmed == "" || trimmed[0] == '#' { continue }
+		if trimmed[0] == '[' { in_group = trimmed == group; continue }
+		if !in_group { continue }
+		eq := strings.index_byte(trimmed, '=')
+		if eq < 0 { continue }
+		if strings.trim_space(trimmed[:eq]) == key { return strings.trim_left_space(trimmed[eq + 1:]), true }
+	}
+	return "", false
+}
+
+// The desktop entry of an integration of `o`. Lines are LF-terminated and in the order the specification's own examples
+// use; every value is escaped, the Exec line quoted. A program that opens addresses (a browser, URL schemes of its own)
+// takes them as `%U`, a file manager its folders as `%F`, a handler of documents one file as `%f`. `no_display`: the
+// menu does not list the entry, and "Open with" still does (the Documents part without the Launcher).
+desktop_entry_text :: proc(o: ^Integration_Options, no_display: bool = false, allocator: Allocator = context.temp_allocator) -> string {
+	id := o.identity
+	sb := strings.builder_make(0, allocator)
+	line :: proc(sb: ^strings.Builder, key, value: string) { fmt.write(sb, "{}={}\n", key, value) }
+	strings.builder_write_string(&sb, "[Desktop Entry]\n")
+	line(&sb, "Type", "Application")
+	line(&sb, "Version", "1.0")
+	line(&sb, "Name", escape_value(id.name))
+	if id.generic_name != "" { line(&sb, "GenericName", escape_value(id.generic_name)) }
+	if id.description != "" { line(&sb, "Comment", escape_value(id.description)) }
+	opens := o.register_browser || len(id.url_schemes) > 0
+	documents := opens_documents(o)
+	// (a folder as a path, %F: a file manager opens local folders, and a file:// address would be one more form to read;
+	// a document as one path, %f: one process per file, as Windows runs "%1", so a program that takes one path needs
+	// nothing more. One file code per line: the wider one wins)
+	code := opens ? " %U" : o.default_file_manager ? " %F" : documents ? " %f" : ""
+	line(&sb, "Exec", escape_value((strings.concatenate([]string{quote_exec_argument(o.exe), code}, context.temp_allocator) or_else "")))
+	line(&sb, "TryExec", escape_value(o.exe))
+	line(&sb, "Icon", id.slug)
+	line(&sb, "Terminal", "false")
+	if no_display { line(&sb, "NoDisplay", "true") }
+	line(&sb, "StartupNotify", "true")
+	// (the window's class is the slug: a launcher and a dock match the window to this entry by it, on X11 and Wayland)
+	line(&sb, "StartupWMClass", id.slug)
+	if id.categories != "" { line(&sb, "Categories", escape_value(id.categories)) }
+	if id.keywords != "" { line(&sb, "Keywords", escape_value(id.keywords)) }
+	if o.register_browser || o.default_file_manager || documents {
+		listed := collections.array_make(string, 0, context.temp_allocator)
+		add :: proc(listed: ^collections.Array(string), m: string) {
+			for x in collections.to_slice(listed) { if x == m { return } }
+			collections.append(listed, m)
+		}
+		if o.register_browser {
+			for m in mime_types(o.file_types, id.url_schemes) { add(&listed, m) }
+		}
+		// (the default of a type counts only for an entry associated with it: the MIME Applications specification)
+		if o.default_file_manager { add(&listed, DIRECTORY_MIME) }
+		if documents { for m in document_mimes(o) { add(&listed, m) } }
+		sb2 := strings.builder_make(0, context.temp_allocator)
+		for m in collections.to_slice(&listed) { strings.builder_write_string(&sb2, m); strings.builder_write_byte(&sb2, ';') }
+		line(&sb, "MimeType", strings.to_string(&sb2))
+	}
+	if len(id.actions) > 0 {
+		ids := strings.builder_make(0, context.temp_allocator)
+		for a in id.actions { strings.builder_write_string(&ids, a.id); strings.builder_write_byte(&ids, ';') }
+		line(&sb, "Actions", strings.to_string(&ids))
+	}
+	for kv in id.entry_extra { line(&sb, kv[0], escape_value(kv[1])) }
+	line(&sb, id.entry_marker, id.slug)
+	// (the actions' groups after the main one: a key after a group's header is that group's)
+	for a in id.actions {
+		fmt.write(&sb, "\n[Desktop Action {}]\n", a.id)
+		line(&sb, "Name", escape_value(a.name))
+		exec := quote_exec_argument(o.exe)
+		if a.arguments != "" { exec = (strings.concatenate([]string{exec, " ", a.arguments}, context.temp_allocator) or_else "") }
+		line(&sb, "Exec", escape_value(exec))
+	}
+	return strings.to_string(&sb)
+}
+
+// The autostart entry of `o` (the XDG Autostart specification): the program with `autostart_arguments`, at the start of
+// the session, marked as the program's as its desktop entry is.
+autostart_entry_text :: proc(o: ^Integration_Options, allocator: Allocator = context.temp_allocator) -> string {
+	id := o.identity
+	sb := strings.builder_make(0, allocator)
+	line :: proc(sb: ^strings.Builder, key, value: string) { fmt.write(sb, "{}={}\n", key, value) }
+	strings.builder_write_string(&sb, "[Desktop Entry]\n")
+	line(&sb, "Type", "Application")
+	line(&sb, "Version", "1.0")
+	line(&sb, "Name", escape_value(id.name))
+	if id.description != "" { line(&sb, "Comment", escape_value(id.description)) }
+	exec := quote_exec_argument(o.exe)
+	if o.autostart_arguments != "" { exec = (strings.concatenate([]string{exec, " ", o.autostart_arguments}, context.temp_allocator) or_else "") }
+	line(&sb, "Exec", escape_value(exec))
+	line(&sb, "TryExec", escape_value(o.exe))
+	line(&sb, "Icon", id.slug)
+	line(&sb, "Terminal", "false")
+	line(&sb, "X-GNOME-Autostart-enabled", "true")
+	line(&sb, id.entry_marker, id.slug)
+	return strings.to_string(&sb)
+}

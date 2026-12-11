@@ -1,0 +1,125 @@
+#module ui
+
+// Calls posted from other threads, run by the interface's thread at the start of begin_build (docs/post.md). A network
+// thread reading a stream posts each line; the window wakes, the next build runs the calls before it reads the input,
+// so the line is in the app's data when the frame is built. The queue is a Post Queue (lock-free)
+// ring).
+
+#import "base:intrinsics"
+#import "std:sync"
+#import "../platform"
+#import "std:collections"
+
+// The ring's size and how many calls a build runs at most (the rest wait for the next frame: needs_frame says so).
+POST_CAPACITY_DEFAULT :: 1024
+POST_PER_BUILD_DEFAULT :: 512
+
+// Posts a call from any thread: `fn(data, word)` runs on the interface's thread at the start of the next build (or
+// the next drain_posts). False when the queue is closed (the State is being destroyed, or gone) or full with .Fail. The
+// call changes the app's data, and builds nothing: no box can be made before the build's root.
+post :: proc{post_state, post_window}
+
+post_state :: proc(s: ^State, fn: Post_Proc, data: rawptr = nil, word: u64 = 0) -> bool {
+	return post_queue_push(&s.posts, fn, data, word)
+}
+
+// The same through the window the State is built for (Build_Params.window): false when no State has been built for it
+// yet, or after ui.destroy.
+post_window :: proc(w: ^platform.Window, fn: Post_Proc, data: rawptr = nil, word: u64 = 0) -> bool {
+	q := (^Post_Queue)(intrinsics.atomic_load(&w.post_queue))
+	if q == nil { return false }
+	return post_queue_push(q, fn, data, word)
+}
+
+// Sizes the queue and says what a full ring does (default: 1024 slots, Block, 512 calls per build). Call it on the
+// interface's thread before any thread posts: every call waiting is run first, whatever the budget. A closed queue stays
+// closed. `on_drop` gets the calls that will never run (Drop_Oldest, or left when the State is destroyed), to free their
+// data.
+post_configure :: proc(s: ^State, capacity := POST_CAPACITY_DEFAULT, overflow: Post_Overflow = Post_Overflow.Block, per_build := POST_PER_BUILD_DEFAULT, on_drop: Post_Proc = nil) {
+	post_queue_set_owner(&s.posts, sync.current_thread_id())
+	_, s.posts_more = post_queue_drain(&s.posts)
+	wake, user := s.posts.wake, intrinsics.atomic_load(&s.posts.wake_user)
+	closed := intrinsics.atomic_load(&s.posts.closed)
+	post_queue_destroy(&s.posts)
+	s.posts = {}
+	post_queue_init(&s.posts, capacity, overflow, wake, user, on_drop)
+	if closed { post_queue_close(&s.posts) }
+	s.post_budget = per_build
+}
+
+// Who to wake when a call is posted. By default the window of Build_Params.window (platform.wake); an app whose loop
+// waits on something else (its own event, a socket) gives its own, called with `user` (nil too). `wake` nil: back to the
+// window. Call it before any thread posts.
+set_post_wake :: proc(s: ^State, wake: proc(user: rawptr), user: rawptr) {
+	s.post_wake_own = wake != nil
+	s.posts.wake = wake != nil ? wake : wake_window
+	post_queue_set_wake_user(&s.posts, wake != nil ? user : rawptr(s.window))
+}
+
+// Runs the calls posted so far (at most `budget`, < 0: the State's per-build budget, 0: none), on the interface's thread.
+// begin_build does it; an app that runs the calls elsewhere in its loop (before reading its own data) calls it there.
+drain_posts :: proc(s: ^State, budget := -1) -> int {
+	post_queue_set_owner(&s.posts, sync.current_thread_id())
+	n := budget < 0 ? s.post_budget : budget
+	ran, more := post_queue_drain(&s.posts, n)
+	s.posts_more = more
+	return ran
+}
+
+// Refuses further posts (they return false) and releases the threads waiting on a full ring. Shutting down: close,
+// join the posting threads, then ui.destroy (which runs on_drop on the calls never run). Calls already queued still run
+// at the next builds.
+post_close :: proc(s: ^State) { post_queue_close(&s.posts) }
+
+// Whether posted calls wait (the last drain left some, or more came since): another frame should run them.
+posts_pending :: proc(s: ^State) -> bool { return post_queue_pending(&s.posts) }
+
+post_stats :: proc(s: ^State) -> Post_Stats { return post_queue_stats(&s.posts) }
+
+@(private)
+post_init :: proc(s: ^State) {
+	post_queue_init(&s.posts, POST_CAPACITY_DEFAULT, .Block, wake_window, nil)
+	s.post_budget = POST_PER_BUILD_DEFAULT
+}
+
+@(private)
+post_destroy :: proc(s: ^State) {
+	for w in collections.to_slice(&s.post_windows) {
+		_, _ = intrinsics.atomic_compare_exchange_strong(&w.post_queue, rawptr(&s.posts), nil)
+		platform.window_on_destroy(w, nil, nil)
+	}
+	collections.destroy(&s.post_windows)
+	post_queue_destroy(&s.posts)
+}
+
+// A window the State was built for is destroyed, or another State is built for it: nothing here points to it any more.
+@(private)
+post_window_gone :: proc(w: ^platform.Window, user: rawptr) {
+	s := (^State)(user)
+	for k, i in collections.to_slice(&s.post_windows) { if k == w { collections.unordered_remove(&s.post_windows, i); break } }
+	_, _ = intrinsics.atomic_compare_exchange_strong(&w.post_queue, rawptr(&s.posts), nil)
+	// (a window that stays takes over, until the next build says which)
+	next := s.post_windows.count > 0 ? rawptr(s.post_windows.data[0]) : nil
+	_, _ = intrinsics.atomic_compare_exchange_strong(&s.posts.wake_user, rawptr(w), next)
+	if s.window == w { s.window = nil }
+}
+
+// begin_build: the window to wake follows Build_Params.window, then the calls run.
+@(private)
+post_begin_build :: proc(s: ^State, w: ^platform.Window) {
+	if w != nil {
+		known := false
+		for k in collections.to_slice(&s.post_windows) { if k == w { known = true; break } }
+		if !known {
+			collections.append(&s.post_windows, w)
+			// (another State built for this window before: it no longer holds it)
+			if prev, prev_user := platform.window_on_destroy(w, post_window_gone, s); prev == post_window_gone { post_window_gone(w, prev_user) }
+		}
+		intrinsics.atomic_store(&w.post_queue, rawptr(&s.posts))
+		if !s.post_wake_own { post_queue_set_wake_user(&s.posts, w) }
+	}
+	s.posts_ran = drain_posts(s) > 0
+}
+
+@(private)
+wake_window :: proc(user: rawptr) { platform.wake((^platform.Window)(user)) }

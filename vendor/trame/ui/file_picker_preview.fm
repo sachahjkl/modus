@@ -1,0 +1,259 @@
+#module ui
+
+// The file picker's preview (docs/file-browser.md): the selected file's start, read through the source
+// (File_Source.read) and made ready on the chores: a picture decoded (trame:image: PNG, JPEG, BMP, WebP), a text cut at
+// its last whole character and coloured by its kind (syntax). Only the latest selection counts: a reading has a ticket
+// (remote), and an older one answers nothing. A picture's texture is made at the first draw that shows it (the draw
+// has the renderer) and freed when another file is selected or the dialog closes.
+
+#import "base:runtime"
+#import "std:strings"
+#import "std:text/utf8"
+#import "../draw"
+i18n :: #import "../i18n"
+img :: #import "../image"
+#import "../render"
+#import "../fsx"
+remote :: #import "../remote"
+syntax :: #import "../syntax"
+timefmt :: #import "../timefmt"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// The preview's width at first, its least, and the room the list and the preview need for it to show, in ems.
+FILE_PREVIEW_DEFAULT_EM :: 18
+FILE_PREVIEW_MIN_EM :: 10
+FILE_PREVIEW_SHOWN_EM :: 44
+// The lines of a text shown at most (a long file's start is what tells it).
+FILE_PREVIEW_LINES :: 300
+// A file with a zero byte in its first bytes is no text.
+@(private = "file") FILE_PREVIEW_BINARY_PROBE :: 8000
+
+@(private)
+File_Preview :: struct {
+	reading:  remote.Remote,
+	path:     string,     // the file previewed ("": none)
+	name:     string,
+	look:     File_Look,
+	size:     i64,
+	modified: i64,
+	// what was read
+	text:     string,
+	spans:    collections.Array(syntax.Span),
+	coloured: bool,       // its kind is known: the spans colour it
+	version:  u64,        // counts the texts (rich_paragraph's version: laid out once)
+	binary:   bool,       // neither a picture nor a text: its icon, its size, its date
+	pixels:   []u8,       // RGBA8
+	width:    int,
+	height:   int,
+	kept:     render.Kept_Texture,   // its texture (refused: too large, the picture is not shown)
+	zoom:     Preview,
+}
+
+@(private)
+file_preview_clear :: proc(fp: ^File_Picker) {
+	p := &fp.preview
+	a := os.heap_allocator()
+	render.kept_release(&p.kept)
+	memory.free(p.path, a); memory.free(p.name, a); memory.free(p.text, a); memory.free(p.pixels, a)
+	collections.clear(&p.spans)
+	p.path, p.name, p.text, p.pixels = "", "", "", nil
+	p.binary, p.coloured = false, false
+	p.width, p.height, p.size, p.modified = 0, 0, -1, 0
+	remote.reset(&p.reading)
+	preview_reset(&p.zoom)
+}
+
+@(private)
+file_preview_destroy :: proc(fp: ^File_Picker) {
+	file_preview_clear(fp)
+	collections.destroy(&fp.preview.spans)
+	remote.destroy(&fp.preview.reading)
+}
+
+// The preview follows the selection: a single file selected is read (`shown`: the preview is on screen and the source
+// reads), anything else shows nothing. Compared at each build, read only when it changed.
+@(private)
+file_preview_follow :: proc(fp: ^File_Picker, shown: bool) {
+	want := ""
+	e: ^File_Entry
+	if shown && .Read in fp.source.caps && fp.source.read != nil && list_selected_count(&fp.table.vl) <= 1 {
+		e = file_row_entry(fp, table_selected(&fp.table))
+		if e != nil && e.kind == .File { want = fsx.path_join(fp.folder, e.name, fp.sep) }
+	}
+	if want == fp.preview.path { return }
+	file_preview_clear(fp)
+	if want == "" { return }
+	p := &fp.preview
+	a := os.heap_allocator()
+	p.path, p.name = (strings.clone(want, a) or_else ""), (strings.clone(e.name, a) or_else "")
+	p.look, p.size, p.modified = file_entry_look(e^), e.size, e.modified
+	if p.look == .Image && e.size > FILE_PREVIEW_IMAGE_BYTES {
+		p.binary = true   // (too large to read for a glance: its size and its date)
+		return
+	}
+	most := p.look == .Image ? FILE_PREVIEW_IMAGE_BYTES : FILE_PREVIEW_BYTES
+	ticket := remote.begin(&p.reading)
+	fp.source.read(&fp.source, (strings.clone(want, context.temp_allocator) or_else ""), most, {state = fp.state, picker = fp.id, serial = fp.serial, ticket = ticket, kind = .Read})
+}
+
+// What a preview's bytes become, on the chores.
+@(private = "file")
+Preview_Job :: struct {
+	state:    ^State,
+	picker:   u64,
+	serial:   u64,
+	ticket:   u64,
+	name:     string,
+	image:    bool,
+	bytes:    []u8,
+	// made
+	text:     string,
+	spans:    collections.Array(syntax.Span),
+	coloured: bool,
+	binary:   bool,
+	pixels:   []u8,
+	width:    int,
+	height:   int,
+}
+
+@(private)
+file_picker_read :: proc(fp: ^File_Picker, ticket: u64, bytes: []u8, size: i64) {
+	p := &fp.preview
+	if !remote.current(&p.reading, ticket) { return }
+	if size >= 0 { p.size = size }
+	a := os.heap_allocator()
+	j := (memory.new(Preview_Job, a) or_else nil)
+	j^ = {state = fp.state, picker = fp.id, serial = fp.serial, ticket = ticket, name = (strings.clone(p.name, a) or_else ""), image = p.look == .Image, bytes = (memory.make_slice(u8, len(bytes), a) or_else nil)}
+	copy(j.bytes, bytes)
+	j.spans = collections.array_make(syntax.Span, 0, a)
+	task(fp.state, preview_job_work, preview_job_done, j, preview_job_lost)
+}
+
+@(private = "file")
+preview_job_work :: proc(d: rawptr) {
+	j := (^Preview_Job)(d)
+	a := os.heap_allocator()
+	if j.image {
+		if im, _, ok := img.decode(j.bytes, a); ok {
+			j.pixels, j.width, j.height = im.pixels, im.width, im.height
+			return
+		}
+	}
+	probe := j.bytes[:min(len(j.bytes), FILE_PREVIEW_BINARY_PROBE)]
+	for b in probe { if b == 0 { j.binary = true; return } }
+	// (cut at its last whole character: the read stopped where it stopped)
+	n := len(j.bytes)
+	for k := 1; k <= min(utf8.UTF_MAX, n); k += 1 {
+		b := j.bytes[n - k]
+		if b < 0x80 { break }
+		if b >= 0xC0 {
+			if !utf8.full_rune(j.bytes[n - k:n]) { n -= k }
+			break
+		}
+	}
+	text := string(j.bytes[:n])
+	lines := 0
+	for c, i in text {
+		if c != '\n' { continue }
+		lines += 1
+		if lines == FILE_PREVIEW_LINES { text = text[:i]; break }
+	}
+	j.text = (strings.clone(text, a) or_else "")
+	if l, ok := syntax.language_of_file(j.name); ok {
+		syntax.spans(j.text, l, &j.spans)
+		j.coloured = true
+	}
+}
+
+@(private = "file")
+preview_job_done :: proc(d: rawptr, _: u64) {
+	j := (^Preview_Job)(d)
+	defer preview_job_free(j)
+	fp := file_picker_by_id(j.state, j.picker, j.serial)
+	if fp == nil { return }
+	p := &fp.preview
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	if !remote.answer(&p.reading, j.ticket, .Ready) { return }
+	// (taken over: the job frees what is left, the preview's old spans with it)
+	p.text, j.text = j.text, ""
+	p.spans, j.spans = j.spans, p.spans
+	p.pixels, j.pixels = j.pixels, nil
+	p.width, p.height, p.coloured = j.width, j.height, j.coloured
+	p.binary = j.binary || (p.pixels == nil && p.text == "")
+	p.version += 1
+}
+
+@(private = "file")
+preview_job_lost :: proc(d: rawptr) { preview_job_free((^Preview_Job)(d)) }
+
+@(private = "file")
+preview_job_free :: proc(j: ^Preview_Job) {
+	a := os.heap_allocator()
+	memory.free(j.name, a); memory.free(j.bytes, a); memory.free(j.text, a); memory.free(j.pixels, a)
+	collections.destroy(&j.spans)
+	memory.free(j, a)
+}
+
+@(private)
+file_preview_failed :: proc(fp: ^File_Picker, ticket: u64, message: string) {
+	_ = remote.answer(&fp.preview.reading, ticket, .Failed, message)
+}
+
+// The preview's pane: the picture (zoomed and moved as ui.preview does), the text, or what is known of the file.
+@(private)
+file_preview_build :: proc(fp: ^File_Picker) {
+	p := &fp.preview
+	em := font_size()
+	if p.path == "" {
+		next({width = fill(), height = fill()})
+		empty_state("fb_preview_none", {icon = file_look_icon(.File), title = i18n.tr("No preview"), note = i18n.tr("Select a file to see it here.")})
+		return
+	}
+	if p.reading.state == .Ready && p.pixels != nil && !p.kept.refused {
+		d := frame_new(File_Image_Draw)
+		d.fp = fp
+		next({width = fill(), height = fill()})
+		_ = preview("###fb_preview_image", &p.zoom, {f32(p.width), f32(p.height)}, file_image_draw, d, {buttons = true})
+		return
+	}
+	if p.reading.state == .Ready && p.text != "" && !p.binary {
+		next({width = fill(), height = fill()})
+		if scroll_y("###fb_preview_text") {
+			runs := collections.array_make(Rich_Run, 0, context.temp_allocator)
+			style := Rich_Style{font = mono_font(), size = em * 0.9}
+			if p.coloured {
+				code_runs_of(p.text, collections.to_slice(&p.spans), style, &runs)
+			} else {
+				collections.append(&runs, Rich_Run{text = p.text, style = style})
+			}
+			next({width = fill(), text_pad = em * 0.6})
+			_ = rich_paragraph("###fb_preview_lines", collections.to_slice(&runs), version = p.version)
+		}
+		return
+	}
+	// what is known of it: its size and its date (a file that is no picture nor text, a reading that failed or is on
+	// its way)
+	details := collections.array_make(string, 0, context.temp_allocator)
+	if p.size >= 0 { collections.append(&details, timefmt.size(p.size)) }
+	if p.modified > 0 { collections.append(&details, timefmt.moment(f64(p.modified), f64(choice_now()), timefmt.local_offset_minutes())) }
+	switch {
+	case p.reading.state == .Loading: collections.append(&details, i18n.tr("Reading…"))
+	case remote.failed(&p.reading):   collections.append(&details, p.reading.message)
+	}
+	next({width = fill(), height = fill()})
+	empty_state("fb_preview_info", {icon = file_look_icon(p.look), title = p.name, note = (strings.join(collections.to_slice(&details), " · ", context.temp_allocator) or_else "")})
+}
+
+@(private = "file")
+File_Image_Draw :: struct { fp: ^File_Picker }
+
+// (the texture made at the first draw: the draw has the renderer, the build has not)
+@(private = "file")
+file_image_draw :: proc(dc: ^draw.Context, dst: Rect, user: rawptr) {
+	d := (^File_Image_Draw)(user)
+	p := &d.fp.preview
+	if p.pixels == nil || dc.renderer == nil { return }
+	if t := render.kept_texture(dc.renderer, &p.kept, p.pixels, p.width, p.height); t != 0 { draw.image(dc, t, dst) }
+}

@@ -1,0 +1,9 @@
+#+build !windows
+#+build !linux
+#+build !darwin
+#+build !freebsd
+#+build !openbsd
+#+build !netbsd
+#module process
+
+broken_pipe_ignore :: proc() {}

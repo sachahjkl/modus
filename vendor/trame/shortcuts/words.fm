@@ -1,0 +1,59 @@
+#module shortcuts
+
+// What a settings page says of a shortcut, plainly: the same words in every program (trame:prefs_page shows them under a
+// shortcut's line). Pure: `asked` is the keys the program asked for (its preference, as platform.hotkey_parse reads it;
+// "": none), `st` what the system said (status).
+
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:text/ascii"
+i18n :: #import "../i18n"
+#import "../platform"
+#import "std:os"
+
+// The state in words, for the weak line under the shortcut ("": nothing to say).
+status_text :: proc(asked: string, st: Status, allocator: Allocator = context.temp_allocator) -> string {
+	#partial switch st.state {
+	case .Waiting:
+		if asked == "" { return "" }
+		out, _ := strings.clone(i18n.tr("Waiting for the system's answer…"), allocator)
+		return out
+	case .Bound:
+		// (the keys in the language's words, whatever words the system used: "CTRL+SHIFT+a" reads "Ctrl+Maj+A")
+		if asked == "" || same_keys(asked, st.trigger) { return fmt.to_string(i18n.tr("Works in every program: {}."), platform.key_text(st.trigger), allocator = allocator) }
+		return fmt.to_string(i18n.tr("The system gave other keys: {}. Change them in its shortcut settings."), platform.key_text(st.trigger), allocator = allocator)
+	case .No_Keys:
+		if asked == "" { out, _ := strings.clone(i18n.tr("No keys."), allocator); return out }
+		out, _ := strings.clone(i18n.tr("The system gave no keys yet: choose them in its shortcut settings."), allocator)
+		return out
+	}
+	return ""
+}
+
+// What went wrong, for the red line under the shortcut ("": nothing).
+problem_text :: proc(asked: string, st: Status, allocator: Allocator = context.temp_allocator) -> string {
+	if asked != "" {
+		if _, parsed := platform.hotkey_parse(asked); !parsed {
+			return fmt.to_string(i18n.tr("{:q} is not a shortcut: click the field and press the keys."), asked, allocator = allocator)
+		}
+	}
+	#partial switch st.state {
+	case .Taken:   return fmt.to_string(i18n.tr("Another program holds {}: choose other keys."), platform.key_text(st.trigger), allocator = allocator)
+	case .Refused:
+		out, _ := strings.clone(i18n.tr("The system refused this shortcut."), allocator)
+		return out
+	case .Unavailable:
+		if asked == "" { return "" }
+		out, _ := strings.clone(i18n.tr("This desktop gives programs no shortcuts of their own: bind the keys in its own settings."), allocator)
+		return out
+	}
+	return ""
+}
+
+// The same keys, whatever the words: "Ctrl+Shift+4" and "CTRL+SHIFT+4", the portal's "Shift+Print".
+same_keys :: proc(a, b: string) -> bool {
+	ha, ok_a := platform.hotkey_parse(a)
+	hb, ok_b := platform.hotkey_parse(b)
+	if ok_a && ok_b { return ha == hb }
+	return ascii.equal_fold(a, b)   // (key names are ASCII)
+}

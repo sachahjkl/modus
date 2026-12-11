@@ -1,0 +1,33 @@
+#module render
+
+#import "vendor:directx/dxgi"
+
+// Whether a window's compositor reads the alpha of its frames (src/md/infrastructure/window-alpha.md). A window opened
+// translucent reads it, so that a translucent theme shows the desktop's backdrop through its page. A frame whose ground
+// is opaque needs no alpha: every blend of the renderer keeps alpha 1 over an opaque pixel, so its alpha says nothing
+// and a stray value (a pass that wrote less than 1) would be a hole where the desktop shows. Such a frame is presented
+// with its alpha ignored.
+
+// Whether the frame cleared to `clear` (frame_begin's colour: linear, premultiplied) is opaque everywhere. The clear is
+// the frame's ground: the interface paints none of its own, and a translucent theme's page is a clear of alpha < 1.
+frame_opaque :: proc(clear: [4]f32) -> bool { return clear.a >= 1 }
+
+// The alpha mode of a DirectComposition swap chain whose frames are `opaque` or not.
+composition_alpha_mode :: proc(opaque: bool) -> dxgi.ALPHA_MODE { return opaque ? .IGNORE : .PREMULTIPLIED }
+
+// Swap chain format of a translucent window: DWM composes scRGB (linear fp16) in linear light, and 8-bit buffers as
+// premultiplied sRGB values, which is exactly what each blend space produces.
+@(private)
+composition_format :: proc(space: Blend_Space) -> dxgi.FORMAT {
+	return space == .Srgb ? .B8G8R8A8_UNORM : .R16G16B16A16_FLOAT
+}
+
+// Tells DWM how to read a translucent window's buffers: a swap chain keeps its color space through ResizeBuffers, so an
+// fp16 chain switched to 8 bits would still be read as linear (and look washed out).
+@(private)
+set_composition_color_space :: proc(r: ^Renderer) {
+	sc3: ^dxgi.ISwapChain3
+	if r.swapchain == nil || hr_failed(r.swapchain.QueryInterface(r.swapchain, dxgi.ISwapChain3_UUID, (^rawptr)(&sc3))) { return }
+	sc3.SetColorSpace1(sc3, r.space == .Srgb ? .RGB_FULL_G22_NONE_P709 : .RGB_FULL_G10_NONE_P709)
+	sc3.Release(sc3)
+}

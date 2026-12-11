@@ -1,0 +1,657 @@
+#module ui
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "../font"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+
+////////////////////////////////
+// Layout helpers
+
+// The child axis of the next box, and its cross alignment. A `cross` left at its default (.Start) does not replace one
+// that a `next` gave first: `next({cross = .Center}); if row() {...}` centres its children, as it reads.
+@(private)
+set_next_axis :: proc(a: Axis, cross: Cross_Align = Cross_Align.Start) {
+	s := gs()
+	if !s.has_next { s.next_mod = {} }
+	s.next_mod.axis = a
+	if _, given := s.next_mod.cross.?; !given || cross != .Start { s.next_mod.cross = cross }
+	s.has_next = true
+}
+
+// Manual parent scope (prefer if parent(box) { ... }; pair with pop_parent).
+push_parent :: proc(b: ^Box) { collections.append(&gs().parent_stack, b) }
+
+// A box whose children lay out left to right, centered (no scope; pair with `if parent(b)`).
+row_box :: proc(flags: Box_Flags, id: string = "") -> ^Box {
+	set_next_axis(.X, .Center)
+	return build_box(flags, id)
+}
+
+// `if row() { ... }`: children are laid out left to right. Size comes from the style stack (or a preceding `next`).
+// Pass `flags` (e.g. {.Draw_Background}) and a stable `id` to make it a visible, persistent container.
+row :: proc(cross: Cross_Align = Cross_Align.Start, flags: Box_Flags = {}, id: string = "") -> bool #expand {
+	__deferred_r0 := __row_impl(cross, flags, id)
+	defer pop_parent()
+	return __deferred_r0
+}
+
+@(private = "file")
+__row_impl :: proc(cross: Cross_Align = Cross_Align.Start, flags: Box_Flags = {}, id: string = "") -> bool {
+	set_next_axis(.X, cross)
+	push_parent(build_box(flags, id))
+	return true
+}
+
+// `if input_frame(id) { ... }`: one surface for a field and what goes with it (a search icon, the field, a count), laid
+// out left to right. It has an input's background, border and corners (radius from `next` or the style), and one focus
+// ring around all of it while a box inside has the keyboard focus (.Focus_Within). Build the field inside under the tag
+// "bare": the field then draws no background, border or focus ring of its own.
+input_frame :: proc(id: string) -> bool #expand {
+	__deferred_r0 := __input_frame_impl(id)
+	defer pop_parent()
+	return __deferred_r0
+}
+
+@(private = "file")
+__input_frame_impl :: proc(id: string) -> bool {
+	set_next_axis(.X, .Center)
+	next_default({radius = font_size() * shape_of(.Control)})   // (a button's corners)
+	push_tags("input")
+	// (the frame is the field's face: it reacts while the pointer is on what it holds; the bare field inside draws no
+	// state, a face of its own was a second, smaller one inside the frame)
+	b := build_box({.Draw_Background, .Draw_Border, .Draw_Focus_Ring, .Focus_Within, .Sunken, .Draw_Hot_Effects, .Hot_Within}, id)
+	pop_tags()
+	push_parent(b)
+	return true
+}
+
+// `if column() { ... }`: children are laid out top to bottom.
+column :: proc(cross: Cross_Align = Cross_Align.Start, flags: Box_Flags = {}, id: string = "") -> bool #expand {
+	__deferred_r0 := __column_impl(cross, flags, id)
+	defer pop_parent()
+	return __deferred_r0
+}
+
+@(private = "file")
+__column_impl :: proc(cross: Cross_Align = Cross_Align.Start, flags: Box_Flags = {}, id: string = "") -> bool {
+	set_next_axis(.Y, cross)
+	push_parent(build_box(flags, id))
+	return true
+}
+
+// Empty space along the parent's layout axis. The off-axis size is None (0): a spacer must never drive the
+// cross-axis size of a children_sum parent (pct would resolve against a distant ancestor and explode it).
+// Vertical pixel gaps follow the density setting unless `exact` (e.g. the stand-ins for virtualized rows).
+spacer :: proc(size: Size, exact: bool = false) {
+	s := gs()
+	p := parent_box()
+	size := size
+	if !exact && p.layout_axis == .Y && size.kind == .Pixels { size.value = math.round(size.value * s.density) }
+	m: Style_Mod
+	if p.layout_axis == .X { m.width = size; m.height = Size{} } else { m.height = size; m.width = Size{} }
+	if s.has_next { m = merge_mod(s.next_mod, m) }
+	next(m)
+	build_box({.Gap})
+}
+
+// `a` with what it leaves unset taken from `b` (every field; flags are added together).
+merge_mod :: proc(a, b: Style_Mod) -> Style_Mod {
+	r := a
+	if r.width == nil { r.width = b.width }
+	if r.height == nil { r.height = b.height }
+	if r.font == nil { r.font = b.font }
+	if r.font_size == nil { r.font_size = b.font_size }
+	if r.text_pad == nil { r.text_pad = b.text_pad }
+	if r.text_align == nil { r.text_align = b.text_align }
+	if r.radius == nil { r.radius = b.radius }
+	if r.transparency == nil { r.transparency = b.transparency }
+	if r.squish == nil { r.squish = b.squish }
+	if r.cursor == nil { r.cursor = b.cursor }
+	if r.axis == nil { r.axis = b.axis }
+	if r.cross == nil { r.cross = b.cross }
+	if r.gap == nil { r.gap = b.gap }
+	if r.fixed_x == nil { r.fixed_x = b.fixed_x }
+	if r.fixed_y == nil { r.fixed_y = b.fixed_y }
+	if r.fixed_w == nil { r.fixed_w = b.fixed_w }
+	if r.fixed_h == nil { r.fixed_h = b.fixed_h }
+	if r.bg == nil { r.bg = b.bg }
+	if r.border == nil { r.border = b.border }
+	if r.fg == nil { r.fg = b.fg }
+	r.flags += b.flags
+	return r
+}
+
+// Like `next`, but on top of a `next` already given for the same box: what `m` sets wins, what it leaves unset keeps the
+// earlier value. For a helper that sizes its own box while its caller placed it (`next({fixed_x = ...})`, then the helper).
+next_merge :: proc(m: Style_Mod) {
+	if gs().has_next { next(merge_mod(m, gs().next_mod)) } else { next(m) }
+}
+
+// A box that draws itself via `draw_fn` (user data must live in the frame arena: see `frame_new`).
+custom :: proc(id: string, draw_fn: Custom_Draw, user: rawptr, flags: Box_Flags = {}) -> ^Box {
+	b := build_box(flags, id)
+	b.custom = draw_fn
+	b.custom_user = user
+	return b
+}
+
+// Allocates a value that stays valid until the end of this frame's draw.
+frame_new :: proc($T: typeid) -> ^T { return (memory.new(T, frame_allocator()) or_else nil) }
+
+////////////////////////////////
+// Basic widgets
+
+label :: proc(text: string) -> Signal {
+	b := build_box({.Draw_Text}, text)
+	return signal(b)
+}
+
+// A label whose whole text shows in a tooltip when its box cuts it ("...") and the pointer has rested on it for
+// Feel.tooltip_delay_ms. `text` follows the id-string rules, as label's. It takes no press: what is under it (a row) keeps its own.
+label_tip :: proc(text: string) -> Signal {
+	s := gs()
+	b := build_box({.Draw_Text}, text)
+	sig := signal(b)
+	key := key_from_u64(b.key, LABEL_TIP_SALT)
+	if b.text == "" || !text_cut_under_mouse(b, b.text, b.text_pad) {
+		collections.remove(&s.timers, key)
+		return sig
+	}
+	// (a timer of its own: a label is never the box under the pointer, hovered_for does not see it)
+	if _, waiting := collections.get(&s.timers, key); !waiting { timer_set(key, f64(s.feel.tooltip_delay_ms)) }
+	if timer_due(key) {
+		if tooltip() { tooltip_text(b.text) }
+	} else if t, ok := collections.get(&s.timers, key); ok {
+		wake_within(s, max(1, int(t.next_ms - s.time_ms) + WAKE_MARGIN_MS))
+	}
+	return sig
+}
+
+@(private = "file") LABEL_TIP_SALT :: 0x7175
+
+// How a button sits, apart from its colour (its colour is what it does: Intent).
+Button_Face :: enum u8 {
+	Raised,    // a face of its own: the theme's button, or its intent's soft pair
+	Ghost,     // no face until the pointer is over it (a tool among many); an intent colours its words
+	Toggled,   // held down: the option chosen (Box_Flag .Held)
+	Link,      // no face at all: words that say an act and do it, as a link: weak like a hint, lit under the pointer
+	Row,       // a line of a navigation (a sidebar's page): a row's face, inset and rounded, under the pointer; `selected`: the selected row's, with the accent's bar
+}
+
+// How a button looks and is laid out, apart from its id, its words and its glyph (button).
+// A button's size: every measure of it (its line, its room, its words, its glyph) is of the font size, so a size is a
+// font size for the button alone.
+Button_Size :: enum u8 {
+	Medium,   // the toolkit's: a control's height (CONTROL_HEIGHT_EM)
+	Small,    // a row's act among many rows (an "Open" in each line of a list)
+	Large,    // the one act of a page (a welcome screen's start)
+}
+
+// The font size of a Button_Size, of the current one.
+button_size_scale :: proc(s: Button_Size) -> f32 {
+	switch s {
+	case .Small: return 0.85
+	case .Large: return 1.2
+	case .Medium:
+	}
+	return 1
+}
+
+Button_Options :: struct {
+	intent:    Intent,               // what the act means, and so its colour (its soft pair: a tinted fill, its words of the same hue)
+	size:      Button_Size,          // its size, all its measures together (Medium: the toolkit's)
+	face:      Maybe(Button_Face),   // how it sits (nil: Raised, a glyph alone a Ghost)
+	width:     Size,                 // over `next`'s: {} as wide as what is in it; fill() a share of the row; px(...) its least
+	height:    f32,                  // over `next`'s, in pixels, a least (0: `next`'s, else the toolkit's line)
+	quiet:     bool,                 // a secondary act: smaller words, a Neutral one's weak until the pointer is over it
+	left:      bool,                 // what is in it at its left, whatever the style's text_align
+	lit:       bool,                 // drawn as under the pointer (while its menu is open)
+	selected:  bool,                 // the Row face: the place the user is (a sidebar's page shown)
+	disabled:  bool,                 // shown faded, not clickable
+	// its act is under way: the spinner turns in its glyph's place (a cell is made for it when it has none), its size
+	// stays, a click does nothing, a screen reader hears it busy. Not faded: it is not unavailable, it is working
+	busy:      bool,
+	tip:       string,               // a tooltip when the pointer rests on it ("" none), its description for a screen reader
+	tip_now:   bool,                 // show `tip` immediately on hover with no delay (always on for icon-only .Row rail buttons)
+	icon_font: font.Font_Id,         // the glyph's font (0: State.icon_font; lucide_icons() for Lucide's)
+	icon_color: Maybe(Color),        // the glyph's own colour (a mode it shows: a shield red in one mode); nil: the words'
+}
+
+// A button: `text`, its words (\"\" none), beside `icon`, a glyph of `o.icon_font` (\"\" none). `id` is its id (key)
+// "save", or "###save"); what it shows is `text` and `icon`, so changing them keeps its state. How it is laid out:
+//   - words (a glyph before them or not): one row. Its size: `o.width`, `o.height`, else `next`'s, else as wide as
+//     what is in it and a line of the toolkit's height. A text_size(pad) width is its words' and `pad` on each side; a
+//     text_pad given by `next` is the padding beside its words, else the toolkit's. Its words are never cut: a width or
+//     a height in pixels is a least (it grows to its words on one line), and given less room than its words need (a
+//     fill() share of a narrow row, a dialog, a column), its words wrap onto more lines (its padding stays) and it grows
+//     taller. A height that is a share of its parent's (pct) stays that. What is in a wider row is centred,
+//     or where a style or `next` aligns text (`o.left`: at its left). Its words take the style's font and size, and
+//     what `next` says of them (font, font_size, fg, text_pad). Its corners rounded unless `next` says otherwise. Tags
+//     used: "button", its intent's (intent_tag) or "ghost_button" (+ any tag you pushed). Drawn by the theme's finish
+//     (bevelled in the machined one).
+//   - a glyph alone (`text` ""): one box (a tool of a bar, a close cross), a Ghost unless `o.face` says otherwise, its
+//     size the style's or `next`'s (or `o.width`, `o.height`), the glyph centred unless a style or `next` aligns it. A
+//     screen reader calls it by its `o.tip` (else its id: a glyph says nothing). Tags used: "icon_button" (a ghost),
+//     else "button" and the intent's.
+//   - the Link face: its words (and glyph before them) and no face, weak until the pointer is over it; an intent
+//     colours them, a little quieter away from the pointer. As wide as they are and of a short line, unless `next` or
+//     `o.width`, `o.height` say otherwise.
+//
+//   if ui.button("save", "Save", lucide.SAVE, {intent = .Success, icon_font = ui.lucide_icons()}).clicked { save(app) }
+//   if ui.button("close", icon = ui.ICON_X, o = {tip = "Close"}).clicked { app.open = false }
+button :: proc(id: string, text: string = "", icon: string = "", o: Button_Options = Button_Options{}) -> Signal {
+	if o.size != .Medium {
+		// (one font size for the button alone: its line, its room and its corners are of it)
+		inner := o
+		inner.size = .Medium
+		if style({font_size = math.round(font_size() * button_size_scale(o.size))}) { return button(id, text, icon, inner) }
+		return {}
+	}
+	face := o.face.? or_else (text == "" && icon != "" ? Button_Face.Ghost : .Raised)
+	push_disabled(o.disabled)
+	defer pop_disabled()
+	sig: Signal = switch {
+	case face == .Link: button_link(id, text, icon, o)
+	case text == "":    button_glyph(id, icon, face, o)
+	case:               button_row(id, text, icon, face, o)
+	}
+	// (a busy button keeps its place and its look; only its act waits)
+	if o.busy { sig.clicked, sig.pressed, sig.pointer_clicked, sig.pointer_pressed, sig.double_clicked, sig.second_click = false, false, false, false, false, false }
+	return sig
+}
+
+// How a button sits, as its id: "###id" whether the caller wrote "id" or "###id".
+@(private = "file")
+button_key :: proc(shown, id: string) -> string { return fmt.temp("{}###{}", shown, hash_part(id)) }
+
+// The size the options give the next box, over what `next` said (a box that takes its size from the style or `next`).
+@(private = "file")
+next_size :: proc(width: Size, height: f32) {
+	s := gs()
+	if width == {} && height <= 0 { return }
+	if !s.has_next { s.next_mod, s.has_next = {}, true }
+	if width != {} { s.next_mod.width = width }
+	if height > 0 { s.next_mod.height = px(height) }
+}
+
+// (a glyph alone: the box's text is the glyph, its id alone decides the key)
+@(private = "file")
+button_glyph :: proc(id, icon: string, face: Button_Face, o: Button_Options) -> Signal {
+	s := gs()
+	push_button_tags(o.intent, face, face == .Ghost ? "icon_button" : "button", o.selected)
+	defer pop_tags()
+	if face == .Ghost { if ink, ok := button_ink(o.intent).?; ok { next_default({fg = ink}) } }
+	if c, ok := o.icon_color.?; ok { next_default({fg = c}) }
+	next_size(o.width, o.height)
+	if face == .Row { next_default({radius = font_size() * shape_of(.Row)}) }
+	if style({font = o.icon_font != 0 ? o.icon_font : s.icon_font}) {
+		aligned := text_align_given()
+		flags := button_flags(face, o) + {.No_Text_Trunc}
+		if !o.busy { flags += {.Draw_Text} }
+		if face != .Ghost && face != .Row { flags += {.Draw_Border} }
+		// (busy: the same box and key, its glyph not drawn, the spinner centred in it)
+		if o.busy { set_next_axis(.X, .Center) }
+		b := build_box(flags, button_key(icon, id))
+		if !aligned { b.text_align = .Center }
+		if face != .Ghost && face != .Row && !o.busy { b.squish = press_squish(b) }
+		if o.busy {
+			if parent(b) {
+				spacer(fill())
+				spinner("###spin", math.round(font_size() * 1.05))
+				spacer(fill())
+			}
+		}
+		button_a11y(b, face, o.tip != "" ? o.tip : hash_part(id), o.tip, o.busy)
+		sig := signal(b)
+		button_tip(sig, o.tip, immediate = o.tip_now || face == .Row)
+		return sig
+	}
+	return {}
+}
+
+// The toolkit's room beside a button's words (with their own text_pad), its line, its glyph's cell and its corners, in
+// font sizes.
+@(private = "file") BUTTON_PAD_EM :: 0.95
+// The height of every control, of the font size: a button, a field, a list to choose from, a segmented control, a
+// number, a tool bar's item. One height: two controls of one form side by side or one under the other line up, and a
+// row taller than its control (a form's row, a settings line) keeps room between two controls. control_height gives it
+// in pixels, with the density.
+CONTROL_HEIGHT_EM :: 2
+
+// A control's height in pixels at the current font size and density (CONTROL_HEIGHT_EM).
+control_height :: proc() -> f32 { return math.round(dense(font_size() * CONTROL_HEIGHT_EM)) }
+@(private = "file") BUTTON_GLYPH_EM :: 1.5
+// (The corners of a control, a button or a field, are the theme's: shape_of(.Control), one rounding for both, as a
+// square field beside a rounded button read as two kinds of thing. `next` gives another.)
+// A quiet button's words, of the font size.
+@(private = "file") BUTTON_QUIET_SCALE :: 0.9
+
+// The padding at a button's two ends and what the gap between its glyph and its words gains, by the rules of rounded
+// ends (spacing.md): the glyph's end concentric with it, the words' end given back what its round takes, the gap the one
+// seen between the glyph and the capitals. `pad` is the toolkit's padding, `height` the control's, `radius` its
+// corners', `line` and `cap` its words' line and capitals, `text_pad` the words' own padding, `cell` the glyph's
+// cell (0: no glyph) and `icon` the glyph's size in it. With no words, both ends are the padding (an icon button keeps
+// its shape).
+@(private = "file")
+button_ends :: proc(pad, height, radius, line, cap, text_pad, cell, icon: f32, has_text: bool) -> (lead, trail, gap: f32) {
+	if !has_text || pad <= 0 { return pad, pad, 0 }
+	trail = math.round(pad + round_end_edge(radius, height * 0.5))
+	if cell <= 0 { return trail, trail, 0 }
+	lead = math.round(concentric_end_inset(height, cell))
+	// (what is there already: the glyph's cell's blank beside the icon, and the words' own padding)
+	have := (cell - min(icon, cell)) * 0.5 + text_pad
+	gap = math.round(max(0, icon_gap((height - line) * 0.5, pad, line, cap) - have))
+	return
+}
+
+@(private = "file")
+button_row :: proc(id, text, icon: string, face: Button_Face, o: Button_Options) -> (sig: Signal) {
+	s := gs()
+	em := font_size()
+	// (what the caller's `next` says of the words: they are a box in the row, which `next` does not reach)
+	m := s.has_next ? s.next_mod : Style_Mod{}
+	pad := em * BUTTON_PAD_EM
+	// (the rules of rounded ends apply to the toolkit's own padding: one the caller gives is kept as given)
+	own_pad := true
+	if _, given := m.text_pad.?; given { pad, own_pad = 0, false }
+	w := o.width != {} ? o.width : m.width.? or_else {}
+	if w.kind == .Text {   // its words' width and this much on each side: the padding, the row as wide as what is in it
+		// (the row's border is inside that much: a row as wide as its children counts it on each side)
+		pad = max(0, w.value - max(1, math.round(s.scale)))
+		w, own_pad = {}, false
+	}
+	if w.kind == .Children_Sum { w = {} }
+	words_size := m.font_size.? or_else em
+	if o.quiet { words_size = math.round(words_size * BUTTON_QUIET_SCALE) }
+	words_font := m.font.? or_else top_style().font
+	lh := math.ceiling(font.metrics(s.fonts, words_font, words_size).line_height)
+	// Its height: a line of the toolkit's, or the one asked for, at least: words wrapped onto more lines make it taller.
+	// A share of its parent's height (pct) is the parent's to give.
+	line := dense(em * CONTROL_HEIGHT_EM)
+	words_text_h := true   // (the words as tall as their lines, centred in the row; else as tall as the row)
+	h := children_sum()
+	glyph_h := Size{}
+	if o.height > 0 {
+		line = o.height
+	} else if mh, given := m.height.?; given && mh.kind != .Children_Sum && mh.kind != .None {
+		switch mh.kind {
+		case .Pixels: line = mh.value
+		case .Percent: h, words_text_h = mh, false
+		case .Text:   // (its words' lines and that padding, the row's border inside it)
+			line = lh + 2 * max(0, mh.value - max(1, math.round(s.scale)))
+		case .None, .Children_Sum:
+		}
+	}
+	if h.kind == .Children_Sum { h.least = line }
+	glyph_h = words_text_h ? px(min(line, em * CONTROL_HEIGHT_EM)) : pct(1)
+	align := Text_Align.Center
+	if o.left { align = .Left } else if a, given := m.text_align.?; given { align = a } else if top_style().text_aligned { align = top_style().text_align }
+
+	push_button_tags(o.intent, face, selected = o.selected)
+	defer pop_tags()
+	set_next_axis(.X, .Center)
+	s.next_mod.width = w == {} ? children_sum() : w
+	s.next_mod.height = h
+	if s.next_mod.radius == nil { s.next_mod.radius = em * shape_of(face == .Row ? Shape_Role.Row : Shape_Role.Control) }
+	lead, trail, gap := pad, pad, f32(0)
+	if own_pad && face != .Row {
+		cap := font.metrics(s.fonts, words_font, words_size).cap_height
+		has_glyph := icon != "" || o.busy
+		lead, trail, gap = button_ends(pad, line, s.next_mod.radius.? or_else 0, lh, cap, m.text_pad.? or_else top_style().text_pad, has_glyph ? em * BUTTON_GLYPH_EM : 0, em, text != "")
+	}
+	ink := face == .Ghost ? button_ink(o.intent) : nil
+	fg := m.fg
+	if fg == nil { fg = ink }
+	flags := button_flags(face, o)
+	if face != .Row { flags += {.Draw_Border} }
+	b := build_box(flags, button_key("", id))
+	b.text_align = align
+	// (a row does not shrink pressed: it is a place, not a key)
+	if face != .Row && !o.busy { b.squish = press_squish(b) }
+	sig = signal(b)
+	button_a11y(b, face, "", o.tip, o.busy)
+	button_tip(sig, o.tip, immediate = o.tip_now || (face == .Row && text == "" && icon != ""))
+	// (a secondary act's words: weak until the pointer is over it, unless they say an intent)
+	weak := o.quiet && o.intent == .Neutral && !sig.hovering && !o.lit
+	if parent(b) {
+		if weak { push_tags("weak") }
+		defer if weak { pop_tags() }
+		wide := w != {}   // (wider than what is in it: that goes where it is aligned)
+		row_elide := face == .Row   // (a navigation or list row stays one sleek line: elides with "…" + tooltip)
+		label_fills := row_elide && wide && (align == .Left || (icon == "" && !o.busy))
+		// (the padding stays in a width too small: the words wrap or elide, they are never against the edge)
+		if lead > 0 { spacer(px(lead)) }
+		if wide && !label_fills && align != .Left { spacer(fill()) }
+		glyph_w: f32 = 0
+		if o.busy {
+			// (the spinner in the glyph's cell: the words do not move when the act starts or ends)
+			glyph_w = em * BUTTON_GLYPH_EM
+			next({width = px(glyph_w), height = glyph_h, axis = .X, cross = .Center})
+			if row(.Center, id = "###busy") {
+				spacer(fill())
+				spinner("###spin", math.round(em * 1.05))
+				spacer(fill())
+			}
+		} else if icon != "" {
+			glyph_w = em * BUTTON_GLYPH_EM
+			next({width = px(glyph_w), height = glyph_h, font = o.icon_font != 0 ? o.icon_font : s.icon_font, text_align = .Center, fg = o.icon_color != nil ? o.icon_color : ink})
+			build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###ico", icon))
+		}
+		if glyph_w > 0 && gap > 0 { spacer(px(gap)) }
+		// Non-row buttons never cut their words: they grow, or wrap onto more lines when narrow, keeping single-line
+		// vertical padding so wrapped text never sits flush against the pill edges. A .Row stays one sleek line and
+		// truncates with "…", showing its full words in a tooltip on hover (plus text_reveal on clicking "…").
+		lw := label_fills ? fill() : (row_elide ? text_size(0, 0) : text_size())
+		label_flags := row_elide ? Box_Flags{.Draw_Text} : Box_Flags{.Draw_Text, .Text_Wrap, .No_Text_Trunc}
+		label: ^Box
+		// Non-row buttons that wrap keep their single-line vertical breathing room via spacers around the label so
+		// wrapped text never sits flush against the pill edges, while 1-line buttons keep their exact height.
+		pad_y := !row_elide && words_text_h ? max(f32(0), math.floor((line - lh - 2 * max(1, math.round(s.scale))) * 0.5)) : 0
+		if pad_y > 0 {
+			next({width = children_sum(), height = children_sum(), axis = .Y})
+			if column() {
+				spacer(px(pad_y))
+				next({fg = fg, font = m.font, font_size = words_size, text_pad = m.text_pad, text_align = align, width = lw, height = text_size()})
+				label = build_box(label_flags, fmt.temp("{}###t", text_shown(text)))
+				label.pref[.Y] = text_size(-label.text_pad)
+				spacer(px(pad_y))
+			}
+		} else {
+			next({fg = fg, font = m.font, font_size = words_size, text_pad = m.text_pad, text_align = align, width = lw, height = words_text_h ? text_size() : pct(1)})
+			label = build_box(label_flags, fmt.temp("{}###t", text_shown(text)))
+			if words_text_h { label.pref[.Y] = text_size(-label.text_pad) }
+		}
+		if row_elide && o.tip == "" && label.ellipsis != {} && hovered_for(sig) {
+			if tooltip() { tooltip_text(text_shown(text)) }
+		}
+		if wide && !label_fills && align != .Right { spacer(fill()) }
+		if trail > 0 { spacer(px(trail)) }
+		// A width given in pixels is a least: the button grows to its words on one line when they need more. (A share of
+		// the row (fill) gives way to what is beside it; its words wrap or elide then.)
+		if w.kind == .Pixels && !row_elide {
+			border := 2 * max(1, math.round(s.scale))
+			b.pref[.X].value = max(w.value, math.ceiling(lead + trail + glyph_w + (glyph_w > 0 ? gap : 0) + label.text_dim.x + 2 * label.text_pad + border))
+		}
+	}
+	return
+}
+
+// The width a button of `text` takes on one line in the style in use, with the toolkit's padding (and a glyph's cell
+// with `glyph`): what a column of buttons (a sidebar) measures to be as wide as its longest. The same numbers as button_row.
+button_width :: proc(text: string, glyph: bool = false) -> f32 {
+	st := top_style()
+	em := st.font_size
+	s := gs()
+	line := dense(em * CONTROL_HEIGHT_EM)
+	m := font.metrics(s.fonts, st.font, em)
+	cell := glyph ? em * BUTTON_GLYPH_EM : 0
+	lead, trail, gap := button_ends(em * BUTTON_PAD_EM, line, em * shape_of(.Control), math.ceiling(m.line_height), m.cap_height, st.text_pad, cell, em, text != "")
+	w := lead + trail + cell + gap + text_width(st.font, em, display_part(text)) + 2 * st.text_pad + 2 * max(1, math.round(s.scale))
+	return math.ceiling(w)
+}
+
+// A link's words, away from the pointer: this much of their colour.
+@(private = "file") LINK_REST_ALPHA :: 0.75
+
+@(private = "file")
+button_link :: proc(id, text, icon: string, o: Button_Options) -> Signal {
+	s := gs()
+	em := font_size()
+	set_next_axis(.X, .Center)
+	if o.width != {} { s.next_mod.width = o.width } else if s.next_mod.width == nil { s.next_mod.width = children_sum() }
+	if o.height > 0 { s.next_mod.height = px(o.height) } else if s.next_mod.height == nil { s.next_mod.height = px(math.round(em * 1.4)) }
+	if s.next_mod.cursor == nil { s.next_mod.cursor = .Hand }
+	b := build_box({.Clickable, .Focusable}, button_key("", id))
+	sig := signal(b)
+	button_a11y(b, .Link, text != "" ? text : o.tip, o.tip)
+	button_tip(sig, o.tip)
+	hot := sig.hovering || o.lit
+	col := button_ink(o.intent)
+	if c, ok := col.?; ok && !hot {
+		c.a *= LINK_REST_ALPHA
+		col = c
+	}
+	weak := o.intent == .Neutral && !hot
+	if parent(b) {
+		if weak { push_tags("weak") }
+		defer if weak { pop_tags() }
+		if icon != "" {
+			next({width = px(math.round(em * 1.2)), height = pct(1), font = o.icon_font != 0 ? o.icon_font : s.icon_font, text_align = .Center, text_pad = 0, fg = o.icon_color != nil ? o.icon_color : col})
+			build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###ico", icon))
+			if text != "" { spacer(px(math.round(em * 0.3))) }
+		}
+		if text != "" {
+			next({width = text_size(0), height = pct(1), text_pad = 0, fg = col})
+			build_box({.Draw_Text}, fmt.temp("{}###t", text_shown(text)))
+		}
+	}
+	return sig
+}
+
+// Pushes the tags of a button's box, one group (pop_tags once): `base` ("button", "icon_button"), and the intent's
+// (intent_tag) or, for a ghost, "ghost_button": a ghost has no face at rest, whatever its intent (button_ink colours its
+// words).
+// A Row is a row of a navigation, not a button: its tags are a list's row's ("list_row", "nav", and "selected").
+@(private)
+push_button_tags :: proc(intent: Intent, face: Button_Face, base: string = "button", selected: bool = false) {
+	if face == .Row {
+		if selected { push_tags("list_row", "nav", "selected") } else { push_tags("list_row", "nav") }
+		return
+	}
+	tag := face == .Ghost ? (base == "button" ? "ghost_button" : "") : intent_tag(intent)
+	if tag != "" { push_tags(base, tag) } else { push_tags(base) }
+}
+
+// The words of a ghost button of `intent`, which stand on the page: its soft pair's ink (nil: Neutral, the theme's).
+@(private)
+button_ink :: proc(intent: Intent) -> Maybe(Color) {
+	if intent == .Neutral { return nil }
+	c := hue_color(intent_hue(intent))
+	c.a = 1
+	_, ink := soft_pair(c)
+	return ink
+}
+
+// What `m` sets for the next box, under what the caller's `next` said (that wins).
+@(private)
+next_default :: proc(m: Style_Mod) {
+	if gs().has_next { next(merge_mod(gs().next_mod, m)) } else { next(m) }
+}
+
+// Whether a style or the `next` of the box about to be built set text_align.
+@(private)
+text_align_given :: proc() -> bool {
+	s := gs()
+	return top_style().text_aligned || (s.has_next && s.next_mod.text_align != nil)
+}
+
+// The tooltip of a button (`tip`, "" none): immediately on hover when `immediate` (a collapsed icon rail whose tip is
+// its only label), else once the pointer has rested on it for Feel.tooltip_delay_ms.
+@(private)
+button_tip :: proc(sig: Signal, tip: string, immediate: bool = false) {
+	if tip == "" { return }
+	if immediate ? sig.hovering : hovered_for(sig) { if tooltip() { tooltip_text(tip) } }
+}
+
+// A button's node for a screen reader: `name` ("" its words), `tip` its description, pressed while Toggled.
+@(private)
+button_a11y :: proc(b: ^Box, face: Button_Face, name, tip: string, busy: bool = false) {
+	info := A11y_Info{role = .Button, name = name, description = tip != name ? tip : "", busy = busy}
+	if face == .Toggled { info.toggled = .True }
+	if face == .Row && .Chosen in b.flags { info.current = .Page }
+	a11y_default(b, info)
+}
+
+// A button's flags for its face (its border apart: the caller's): a Row is a row's, its background
+// only when selected.
+@(private = "file")
+button_flags :: proc(face: Button_Face, o: Button_Options) -> (flags: Box_Flags) {
+	flags = {.Clickable, .Focusable, .Draw_Hot_Effects}
+	if face == .Row {
+		flags += {.Row}
+		if o.selected { flags += {.Draw_Background, .Chosen} }
+	} else {
+		flags += {.Draw_Background}
+	}
+	if face == .Toggled { flags += {.Held} }
+	if o.lit { flags += {.Lit} }
+	return
+}
+
+// How much a pressed button shrinks: the theme's press_squish while the left button is held on it (at once), else 0.
+press_squish :: proc(b: ^Box) -> f32 {
+	s := gs()
+	if s.theme == nil || s.theme.press_squish <= 0 { return 0 }
+	return s.active_key[.Left] == b.key && s.hot_key == b.key ? s.theme.press_squish : 0
+}
+
+////////////////////////////////
+// Scrolling
+
+// Vertical scroll region: children are laid out in a column and clipped; the mouse wheel scrolls it.
+scroll_y :: proc(id: string) -> bool #expand {
+	__deferred_r0 := __scroll_y_impl(id)
+	defer pop_parent()
+	return __deferred_r0
+}
+
+@(private = "file")
+__scroll_y_impl :: proc(id: string) -> bool {
+	set_next_axis(.Y)
+	b := build_box({.Clip, .View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y}, id)
+	_ = signal(b)
+	push_parent(b)
+	return true
+}
+
+// `if flow({em * 0.5, em * 0.5}) { ... }`: children flow left to right and wrap onto new lines when the row is too
+// narrow, instead of overflowing. Full width and as tall as its lines unless `next` says otherwise. `align`: where each
+// line goes (.End: at the right, as a dialog's buttons). `items`: where an item of its own size sits in the height of its
+// line (.Start: at its top, cards of different heights); a share of the width (pct) is always at the top. An item wider
+// than the row on its own is as wide as the row, its words wrapped (a button's).
+flow :: proc(gap: Vec2 = {}, id: string = "", align: Cross_Align = Cross_Align.Start, items: Cross_Align = Cross_Align.Center) -> bool #expand {
+	__deferred_r0 := __flow_impl(gap, id, align, items)
+	defer pop_parent()
+	return __deferred_r0
+}
+
+@(private = "file")
+__flow_impl :: proc(gap: Vec2 = {}, id: string = "", align: Cross_Align = Cross_Align.Start, items: Cross_Align = Cross_Align.Center) -> bool {
+	s := gs()
+	m := s.has_next ? s.next_mod : Style_Mod{}
+	if m.width == nil { m.width = fill() }
+	if m.height == nil { m.height = children_sum() }
+	m.axis = .X
+	m.cross = align
+	m.gap = gap
+	s.next_mod = m
+	s.has_next = true
+	b := build_box({.Wrap}, id)
+	b.wrap_items = items
+	push_parent(b)
+	return true
+}

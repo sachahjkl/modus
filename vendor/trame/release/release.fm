@@ -1,0 +1,205 @@
+// Package release: what a program's release is made of, the same steps on a laptop and in a release workflow (a project's
+// own tool calls them, its Release_Options says what the program is).
+//
+//	package [version]   <dist>/<name>-<version>-linux-x64.tar.gz on Linux, <name>-<version>-windows-x64.zip on Windows:
+//	                    the program (on Windows with its console launcher, <name>.com) and the files beside it, its
+//	                    SHA-256 in <archive>.sha256; the version is the
+//	                    sources' when none is given, and a version given must be theirs (a tag). A program that
+//	                    updates itself (Release_Options.update): the program alone too, and its manifest signed by
+//	                    $UPDATE_SIGNING_KEY (a release, with its tag, needs the key)
+//	notes <version>     the changelog's section of that version (a GitHub release's notes)
+//	ship <patch|minor|major|x.y.z> [--dry-run]
+//	                    from a clean checkout: the next number after the last tag (publish), the fragments of
+//	                    changelog.d/ assembled into the changelog's section with today's date, the sources' version
+//	                    set, the project's checks, a commit, the tag v<version>, master and the tag pushed at once
+//
+// The changelog is made of fragments, one file per change in changelog.d/ beside CHANGELOG.md (trame:changelog,
+// docs/changelog.md); CHANGELOG.md follows Keep a Changelog: `## [x.y.z] - yyyy-mm-dd` sections, the versions' links at
+// its end. An [Unreleased] section written by hand is assembled with the fragments, then removed.
+#module release
+
+cli :: #import "../cli"
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:path"
+#import "std:text/strconv"
+#import "std:strings"
+changelog :: #import "../changelog"
+toolbox :: #import "../toolbox"
+update :: #import "../update"
+#import "../fsx"
+#import "std:collections"
+#import "std:memory"
+
+Release_Options :: struct {
+	// the program: its name (the archive's, the commit's and the tag's message), its repository (the versions' links), its
+	// changelog (its fragments in changelog.d/ beside it), where its version is (version_file, version_line), its release
+	// build (program)
+	using project: toolbox.Project,
+	dist:         string,        // where the archive goes ("build/dist")
+	files:        [][2]string,   // what goes beside the program: a file and its name in the archive
+	check:        proc() -> cli.Exit, // the project's checks, run by ship before it commits (.Done: they passed)
+	// a program that updates itself (trame:update; its name set): package_ writes the program alone, what an installed copy
+	// downloads, and its manifest signed by $UPDATE_SIGNING_KEY (toolbox.UPDATE_KEY_ENV)
+	update:       update.Product,
+}
+
+// The release's commands of a project's tool: package, notes and ship, over `o` (copied; the slices it holds must live as
+// long as the tool: a package's table, or main's frame, which tool_main never leaves).
+commands :: proc(o: Release_Options) -> [3]toolbox.Command {
+	copy, _ := memory.new_clone(o, context.allocator)
+	return {
+		{name = "package", usage = "[version]: the archive of a release build and its SHA-256 (and the signed update of a program that updates itself)", run_with = run_package, user = copy},
+		{name = "notes", usage = "<version>: the changelog's section of that version (a release's notes)", run_with = run_notes, user = copy},
+		{name = "ship", usage = "<patch|minor|major|x.y.z> [--dry-run]: from a clean checkout, the changelog, the version, the checks, a commit, the tag, the push", run_with = run_ship, user = copy},
+	}
+}
+
+@(private = "file") run_package :: proc(args: []string, user: rawptr) -> cli.Exit { return package_((^Release_Options)(user)^, args) }
+@(private = "file") run_notes :: proc(args: []string, user: rawptr) -> cli.Exit { return notes((^Release_Options)(user)^, args) }
+@(private = "file") run_ship :: proc(args: []string, user: rawptr) -> cli.Exit { return ship((^Release_Options)(user)^, args) }
+
+// The three numbers of "x.y.z"; ok = false for anything else.
+semver :: proc(v: string) -> (n: [3]int, ok: bool) {
+	parts, _ := strings.split(v, ".", context.temp_allocator)
+	if len(parts) != 3 { return }
+	for p, i in parts {
+		if p == "" || (len(p) > 1 && p[0] == '0') { return }
+		n[i] = strconv.parse_int(p, 10) or_return
+		if n[i] < 0 { return }
+	}
+	return n, true
+}
+
+// Whether `b` comes after `a`.
+semver_newer :: proc(a, b: string) -> bool {
+	x, ok1 := semver(a)
+	y, ok2 := semver(b)
+	if !(ok1 && ok2) { return false }
+	for i in 0 ..< 3 { if y[i] != x[i] { return y[i] > x[i] } }
+	return false
+}
+
+@(private = "file")
+read_text :: proc(path: string) -> (string, bool) {
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	return string(data), err == .None
+}
+
+// The folder of the changelog and its fragments, for trame:changelog. A bare "CHANGELOG.md" is in the current folder:
+// path.parent gives "." for it.
+@(private)
+changelog_options :: proc(o: Release_Options) -> changelog.Project_Options {
+	root := path.parent(o.changelog)
+	return {root = root, link = fmt.temp("{}/releases/tag/v{{}}", o.repository)}
+}
+
+// `notes <version>`: the changelog's section on the standard output.
+notes :: proc(o: Release_Options, args: []string) -> cli.Exit {
+	if len(args) != 1 { _ = os.write_standard_error(fmt.temp("{}: notes <version>\n", o.name)); return .Usage }
+	section := changelog.section(changelog_options(o).root, strings.trim_prefix(args[0], "v")) or { _ = os.write_standard_error(fmt.temp("{}: {} has no section {}\n", o.name, o.changelog, args[0])); return .Failed }
+	_ = os.write_standard_output(section)
+	return .Done
+}
+
+// `package [version]`: the archive of the release build and its SHA-256.
+package_ :: proc(o: Release_Options, args: []string) -> cli.Exit {
+	source, _ := read_text(o.version_file)
+	version := toolbox.version_of(source, o.version_line)
+	if len(args) > 0 {
+		asked := strings.trim_prefix(args[0], "v")
+		if asked != version { _ = os.write_standard_error(fmt.temp("{}: the tag says {}, the sources {}\n", o.name, asked, version)); return .Failed }
+	}
+	if !os.exists(o.program) { _ = os.write_standard_error(fmt.temp("{}: {} is not built (a release build first)\n", o.name, o.program)); return .Failed }
+	// (a release, with its tag: the copies installed update themselves from its signed manifest, which needs the key)
+	updates := o.update.name != ""
+	signed := os.get_env(toolbox.UPDATE_KEY_ENV, context.temp_allocator) != ""
+	if updates && len(args) > 0 && !signed { _ = os.write_standard_error(fmt.temp("{}: a release signs its update manifest: set {}\n", o.name, toolbox.UPDATE_KEY_ENV)); return .Failed }
+	name, exe, archive := package_names(o, version)   // OS-specific archive naming
+	stage := fmt.temp("{}/{}", o.dist, name)
+	_ = os.remove_all(o.dist)
+	if !fsx.make_dirs(stage) { _ = os.write_standard_error(fmt.temp("{}: {} cannot be made\n", o.name, stage)); return .Failed }
+	if !copy_file(o.name, o.program, fmt.temp("{}/{}", stage, exe)) { return .Failed }
+	if !stage_launcher(o, stage) { return .Failed }
+	for f in o.files {
+		if !copy_file(o.name, f[0], fmt.temp("{}/{}", stage, f[1])) { return .Failed }
+	}
+	if !pack(o, stage, name, exe, archive) { return .Failed }
+	// the program alone (stripped on Linux, as in the archive) and its signed manifest
+	program: []u8
+	if updates {
+		err: os.Error
+		program, err = os.read_entire_file(fmt.temp("{}/{}", stage, exe), context.temp_allocator)
+		if err != .None { _ = os.write_standard_error(fmt.temp("{}: {}/{} cannot be read\n", o.name, stage, exe)); return .Failed }
+	}
+	_ = os.remove_all(stage)
+	if updates {
+		alone := fmt.temp("{}/{}", o.dist, update.expected_file_name(o.update, version, update.PLATFORM, context.temp_allocator))
+		if os.write_entire_file(alone, program) != .None { _ = os.write_standard_error(fmt.temp("{}: {} cannot be written\n", o.name, alone)); return .Failed }
+		mark_executable(alone)
+		if signed {
+			manifest := fmt.temp("{}/{}", o.dist, update.manifest_name(update.PLATFORM, "", context.temp_allocator))
+			if why := toolbox.update_manifest(o.update, alone, version, "", manifest); why != "" { _ = os.write_standard_error(fmt.temp("{}: {}\n", o.name, why)); return .Failed }
+		}
+	}
+	sum := toolbox.sha256_file(fmt.temp("{}/{}", o.dist, archive)) or { return .Failed }
+	// (one file per archive: the Linux and the Windows jobs of a release each upload their own)
+	if os.write_entire_file(fmt.temp("{}/{}.sha256", o.dist, archive), transmute([]u8)(fmt.temp("{}  {}\n", sum, archive))) != .None { return .Failed }
+	_ = os.write_standard_output(fmt.temp("wrote {}/{} and {}/{}.sha256\n", o.dist, archive, o.dist, archive))
+	return .Done
+}
+
+@(private)
+copy_file :: proc(who, from, to: string) -> bool {
+	data := os.read_entire_file(from, context.temp_allocator) or { _ = os.write_standard_error(fmt.temp("{}: {} cannot be read\n", who, from)); return false }
+	if os.write_entire_file(to, data) != .None { _ = os.write_standard_error(fmt.temp("{}: {} cannot be written\n", who, to)); return false }
+	return true
+}
+
+// `ship <patch|minor|major|x.y.z> [--dry-run]`: the release made from a clean checkout (any branch, a worktree), its
+// number the next after the last tag, committed, tagged and pushed to master with its tag at once (publish); the
+// release workflow builds it.
+ship :: proc(o: Release_Options, args: []string) -> cli.Exit {
+	if len(args) == 0 { _ = os.write_standard_error(fmt.temp("{}: ship <patch|minor|major|x.y.z> [--dry-run]\n", o.name)); return .Usage }
+	asked := strings.trim_prefix(args[0], "v")
+	dry := len(args) > 1 && args[1] == "--dry-run"
+	source, _ := read_text(o.version_file)
+	current := toolbox.version_of(source, o.version_line)
+	if _, ok := version_next(current, asked); !ok { _ = os.write_standard_error(fmt.temp("{}: {} is not patch, minor, major or a version after {}\n", o.name, asked, current)); return .Usage }
+	changes := changelog_options(o)
+	problems, _ := changelog.check(changes)
+	for p in collections.to_slice(&problems) { _ = os.write_standard_error(fmt.temp("{}: {}\n", o.name, p)) }
+	if problems.count > 0 { return .Failed }
+	section, _ := changelog.preview(changes.root)
+	if section == "" { _ = os.write_standard_error(fmt.temp("{}: nothing to release: no fragment in changelog.d/ (and nothing under [Unreleased] in {})\n", o.name, o.changelog)); return .Failed }
+	if dry {
+		_ = os.write_standard_output(fmt.temp("ship {} (dry run, after {}): the section it releases\n{}\n", asked, current, section))
+		return .Done
+	}
+	o := o
+	version, why := publish({asked = asked, floor = current, write = ship_write, user = &o})
+	if why != "" { _ = os.write_standard_error(fmt.temp("{}: {}\n", o.name, why)); return .Failed }
+	_ = os.write_standard_output(fmt.temp("shipped v{}: the release workflow builds and publishes it ({}/actions)\n", version, o.repository))
+	return .Done
+}
+
+// The files of a program's release: the changelog's section, the version in the sources, then the project's checks.
+@(private = "file")
+ship_write :: proc(version: string, user: rawptr) -> (paths: []string, subject: string, why: string) {
+	o := (^Release_Options)(user)^
+	changes := changelog_options(o)
+	source, _ := read_text(o.version_file)
+	new_source := toolbox.version_set(source, o.version_line, version) or { return nil, "", fmt.temp("{} has no {} line", o.version_file, o.version_line) }
+	_, fragments := changelog.check(changes)
+	_, errors := changelog.assemble(changes, version)
+	for e in collections.to_slice(&errors) { _ = os.write_standard_error(fmt.temp("{}: {}\n", o.name, e)) }
+	if errors.count > 0 { return nil, "", "assembling the changelog failed" }
+	if os.write_entire_file(o.version_file, transmute([]u8)(new_source)) != .None { return nil, "", fmt.temp("{} cannot be written", o.version_file) }
+	if o.check != nil && o.check() != .Done { return nil, "", "the checks failed: nothing is committed" }
+	add := collections.array_make(string, 0, context.temp_allocator)
+	_ = collections.append_slice(&add, []string{o.changelog, o.version_file})
+	// (the fragments deleted: a project with only an [Unreleased] section may have no changelog.d/ to add)
+	if fragments > 0 { _ = collections.append(&add, fmt.temp("{}/changelog.d", changes.root)) }
+	return collections.to_slice(&add), fmt.temp("{} {}", o.name, version), ""
+}

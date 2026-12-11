@@ -1,0 +1,204 @@
+#+build windows
+#module platform
+
+// Win32 window occlusion detection.
+//
+// Listens to desktop window-order, foreground, move/size, show/hide, minimize and DWM-cloak
+// events via out-of-context SetWinEventHook (installed once per UI thread while any real
+// window is open, unhooked when the last closes). The hook only marks tracked windows dirty;
+// is_window_occluded lazily walks visible non-cloaked opaque top-level windows above our HWND
+// (bounded by OCCLUSION_WALK_MAX) and evaluates exact union coverage via occlusion_rect_covered.
+
+#import "base:runtime"
+win :: #import "std:sys/windows"
+#import "std:collections"
+#import "std:os"
+
+user32_occlusion :: #foreign "system:User32.lib"
+
+@(default_calling_convention = "system", private = "file")
+#foreign user32_occlusion {
+	GetLayeredWindowAttributes :: proc(hwnd: win.HWND, crKey: ^win.COLORREF, bAlpha: ^u8, dwFlags: ^win.DWORD) -> win.BOOL ---
+	GetWindowRgnBox            :: proc(hwnd: win.HWND, lprc: ^win.RECT) -> i32 ---
+}
+
+@(private = "file") EVENT_SYSTEM_FOREGROUND     :: win.DWORD(0x0003)
+@(private = "file") EVENT_SYSTEM_MOVESIZEEND    :: win.DWORD(0x000B)
+@(private = "file") EVENT_SYSTEM_MINIMIZESTART  :: win.DWORD(0x0016)
+@(private = "file") EVENT_SYSTEM_MINIMIZEEND    :: win.DWORD(0x0017)
+@(private = "file") EVENT_OBJECT_SHOW           :: win.DWORD(0x8002)
+@(private = "file") EVENT_OBJECT_HIDE           :: win.DWORD(0x8003)
+@(private = "file") EVENT_OBJECT_REORDER        :: win.DWORD(0x8004)
+@(private = "file") EVENT_OBJECT_LOCATIONCHANGE :: win.DWORD(0x800B)
+@(private = "file") EVENT_OBJECT_CLOAKED        :: win.DWORD(0x8017)
+@(private = "file") EVENT_OBJECT_UNCLOAKED      :: win.DWORD(0x8018)
+
+@(private = "file") OBJID_WINDOW    :: win.LONG(0)
+@(private = "file") CHILDID_SELF    :: win.LONG(0)
+@(private = "file") LWA_COLORKEY    :: win.DWORD(0x00000001)
+@(private = "file") LWA_ALPHA       :: win.DWORD(0x00000002)
+@(private = "file") COMPLEXREGION   :: i32(3)
+@(private = "file") ROUNDED_INSET   :: 8   // Windows 11 corner radius on non-maximized covering windows
+
+// Per-UI-thread hook handles and tracked real windows (SetWinEventHook callbacks run on this thread).
+@(private = "file")
+Occlusion_Thread :: struct {
+	hooks:   [3]win.HWINEVENTHOOK,
+	windows: collections.Array(^Window),
+}
+
+@(private = "file", thread_local)
+occlusion_thread: Occlusion_Thread
+
+// Tracks a newly opened real window and installs the thread's WinEvent hooks on the first window.
+@(private)
+occlusion_attach :: proc(w: ^Window) {
+	if w == nil || w.offscreen || w.hwnd == nil { return }
+	for existing in collections.to_slice(&occlusion_thread.windows) {
+		if existing == w { return }
+	}
+	before := occlusion_thread.windows.count
+	collections.append(&occlusion_thread.windows, w)
+	w.occlusion_dirty = true
+	_, action := occlusion_hook_register(before)
+	if action == .Install {
+		// Out-of-context hooks fire on this thread's message pump without DLL injection.
+		occlusion_thread.hooks[0] = win.SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, nil, occlusion_event_proc, 0, 0, {})
+		occlusion_thread.hooks[1] = win.SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_LOCATIONCHANGE, nil, occlusion_event_proc, 0, 0, {})
+		occlusion_thread.hooks[2] = win.SetWinEventHook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, nil, occlusion_event_proc, 0, 0, {})
+	}
+}
+
+// Removes a window from tracking and uninstalls the thread's WinEvent hooks when the last closes.
+@(private)
+occlusion_detach :: proc(w: ^Window) {
+	if w == nil { return }
+	found := -1
+	for existing, i in collections.to_slice(&occlusion_thread.windows) {
+		if existing == w { found = i; break }
+	}
+	if found < 0 { return }
+	before := occlusion_thread.windows.count
+	collections.unordered_remove(&occlusion_thread.windows, found)
+	_, action := occlusion_hook_unregister(before)
+	if action == .Uninstall {
+		for &h in occlusion_thread.hooks {
+			if h != nil {
+				win.UnhookWinEvent(h)
+				h = nil
+			}
+		}
+		collections.destroy(&occlusion_thread.windows)
+		occlusion_thread.windows = nil
+	}
+}
+
+// Marks every tracked window on this thread so its next is_window_occluded query re-evaluates z-order.
+@(private)
+occlusion_mark_all_dirty :: proc() {
+	for w in collections.to_slice(&occlusion_thread.windows) {
+		w.occlusion_dirty = true
+	}
+}
+
+@(private = "file")
+occlusion_event_proc :: proc "system" (
+	hook: win.HWINEVENTHOOK,
+	event: win.DWORD,
+	hwnd: win.HWND,
+	id_object: win.LONG,
+	id_child: win.LONG,
+	event_thread: win.DWORD,
+	event_time: win.DWORD,
+) {
+	// Reject non-window objects (cursor, caret, child controls) before touching thread-local state.
+	if id_object != OBJID_WINDOW || id_child != CHILDID_SELF || hwnd == nil { return }
+	switch event {
+	case EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND,
+	     EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, EVENT_OBJECT_REORDER, EVENT_OBJECT_LOCATIONCHANGE,
+	     EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED:
+		context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+		occlusion_mark_all_dirty()
+	}
+}
+
+// Whether the window cannot currently be seen on screen: hidden, minimized, DWM-cloaked
+// (another virtual desktop), or completely covered by opaque top-level windows above it.
+// An offscreen window or a window not yet shown for the first time is never occluded.
+is_window_occluded :: proc(w: ^Window) -> bool {
+	if w == nil || w.offscreen || w.hwnd == nil || !w.shown_once { return false }
+	if !w.occlusion_dirty { return w.occluded }
+	w.occlusion_dirty = false
+	was := w.occluded
+	now := hwnd_is_occluded(w.hwnd)
+	w.occluded = now
+	// Waking immediately on uncover ensures animations and repaints resume on the first frame.
+	if was && !now { w.paint_requested = true }
+	return now
+}
+
+@(private = "file")
+hwnd_is_cloaked :: proc(hwnd: win.HWND) -> bool {
+	cloaked: u32
+	hr := win.DwmGetWindowAttribute(hwnd, u32(win.DWMWINDOWATTRIBUTE.DWMWA_CLOAKED), &cloaked, size_of(cloaked))
+	return hr >= 0 && cloaked != 0
+}
+
+@(private = "file")
+hwnd_is_occluded :: proc(hwnd: win.HWND) -> bool {
+	if !win.IsWindow(hwnd) || !win.IsWindowVisible(hwnd) || win.IsIconic(hwnd) { return true }
+	if hwnd_is_cloaked(hwnd) { return true }
+
+	cr: win.RECT
+	if !win.GetClientRect(hwnd, &cr) { return false }
+	if cr.right <= cr.left || cr.bottom <= cr.top { return true }
+	tl := win.POINT{cr.left, cr.top}
+	br := win.POINT{cr.right, cr.bottom}
+	win.ClientToScreen(hwnd, &tl)
+	win.ClientToScreen(hwnd, &br)
+	target := Occlusion_Rect{int(tl.x), int(tl.y), int(br.x), int(br.y)}
+
+	occluders: [OCCLUSION_RECTS_MAX]Occlusion_Rect
+	count := 0
+	win11 := is_windows_11()
+
+	cur := win.GetWindow(hwnd, win.GW_HWNDPREV)
+	for steps := 0; cur != nil && steps < OCCLUSION_WALK_MAX; steps += 1 {
+		next := win.GetWindow(cur, win.GW_HWNDPREV)
+		defer cur = next
+
+		if !win.IsWindowVisible(cur) || win.IsIconic(cur) { continue }
+		if hwnd_is_cloaked(cur) { continue }
+
+		ex := u32(win.GetWindowLongW(cur, win.GWL_EXSTYLE))
+		// Ignore transparent, tool, and DirectComposition no-redirection windows that may let pixels through.
+		if (ex & (win.WS_EX_TRANSPARENT | win.WS_EX_TOOLWINDOW | win.WS_EX_NOREDIRECTIONBITMAP)) != 0 { continue }
+		if (ex & win.WS_EX_LAYERED) != 0 {
+			alpha: u8
+			flags: win.DWORD
+			// UpdateLayeredWindow (per-pixel alpha) fails GetLayeredWindowAttributes; treat as non-opaque.
+			if !GetLayeredWindowAttributes(cur, nil, &alpha, &flags) { continue }
+			if (flags & LWA_COLORKEY) != 0 { continue }
+			if (flags & LWA_ALPHA) != 0 && alpha < 255 { continue }
+		}
+		rgn_box: win.RECT
+		if GetWindowRgnBox(cur, &rgn_box) == COMPLEXREGION { continue }
+
+		wr: win.RECT
+		if win.DwmGetWindowAttribute(cur, u32(win.DWMWINDOWATTRIBUTE.DWMWA_EXTENDED_FRAME_BOUNDS), &wr, size_of(wr)) < 0 {
+			if !win.GetWindowRect(cur, &wr) { continue }
+		}
+		rect := Occlusion_Rect{int(wr.left), int(wr.top), int(wr.right), int(wr.bottom)}
+		// Non-maximized Windows 11 windows have rounded corners that can expose corner pixels underneath.
+		if win11 && !win.IsZoomed(cur) {
+			rect = occlusion_rect_inset(rect, ROUNDED_INSET)
+		}
+		if occlusion_rect_empty(rect) || !occlusion_rect_intersects(target, rect) { continue }
+		if occlusion_rect_contains(rect, target) { return true }
+		if count < OCCLUSION_RECTS_MAX {
+			occluders[count] = rect
+			count += 1
+		}
+	}
+	return occlusion_rect_covered(target, occluders[:count])
+}

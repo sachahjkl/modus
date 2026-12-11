@@ -1,0 +1,208 @@
+#+build windows
+#module platform
+
+// The Windows adapter: AccessKit's UI Automation provider (native/a11y, in build/native/trame_native.lib), compiled in with
+// -define:A11Y_ACCESSKIT=true. A program that has a Rust library of its own builds trame_a11y into it (as a dependency:
+// its trame_a11y_* functions stay exported) and builds with -define:A11Y_NATIVE_LINK=false (as for the text backend).
+
+fmt :: #import "std:format"
+#import "std:sync"
+win :: #import "std:sys/windows"
+#import "std:os"
+
+A11Y_ACCESSKIT :: #config(A11Y_ACCESSKIT, false)
+A11Y_NATIVE_LINK :: #config(A11Y_NATIVE_LINK, true)
+// The Rust library's path on Windows. With Feature.Vt the toolbox names the program's copy without libghostty-vt's builtins
+// (toolbox.vt_dedup_flags: -define:TRAME_NATIVE_LIB=trame_vt_dedup:trame_native.lib); the original is never stripped in place.
+TRAME_NATIVE_LIB :: #config(TRAME_NATIVE_LIB, "../../build/native/trame_native.lib")
+
+// The window message the adapter's wake posts (from any thread): the window procedure queues an .Accessibility event.
+@(private) A11Y_MESSAGE :: win.WM_APP + 0x3A2
+
+#if A11Y_ACCESSKIT {
+
+#if !A11Y_NATIVE_LINK {
+	trame_a11y :: #foreign "system:kernel32.lib"   // the symbols come from the program's own Rust library
+} else {
+	trame_a11y :: #foreign {
+		TRAME_NATIVE_LIB,
+		"system:ntdll.lib",
+		"system:userenv.lib",
+		"system:ws2_32.lib",
+		"system:bcrypt.lib",
+		"system:advapi32.lib",
+		"system:kernel32.lib",
+		"system:dbghelp.lib",
+		"system:Synchronization.lib",   // (WaitOnAddress: Rust's standard library locks with it)
+		"system:ole32.lib",
+		"system:oleaut32.lib",
+		"system:uiautomationcore.lib",
+		"system:user32.lib",
+		"system:rpcrt4.lib",
+		"system:shell32.lib",
+		"system:winhttp.lib",
+		"system:crypt32.lib",
+		"system:secur32.lib",
+	}
+}
+
+@(private) TRAME_A11Y_ABI :: 1
+
+@(private) Trame_Adapter :: struct {}
+
+@(private)
+Trame_Update :: struct {
+	nodes:       [^]A11y_Node,
+	node_count:  uint,
+	ids:         [^]u64,
+	id_count:    uint,
+	props:       [^]A11y_Prop,
+	prop_count:  uint,
+	bytes:       [^]u8,
+	byte_count:  uint,
+	floats:      [^]f32,
+	float_count: uint,
+	root, focus: u64,
+	tree_id:     [A11Y_TREE_ID_BYTES]u8,
+	tree_info:   u32,
+	_:           u32,
+	toolkit_name: [^]u8,
+	toolkit_name_len: uint,
+	toolkit_version: [^]u8,
+	toolkit_version_len: uint,
+}
+
+@(private)
+Trame_Action :: struct {
+	action:      u32,
+	data_kind:   u32,
+	target_node: u64,
+	tree_id:     [A11Y_TREE_ID_BYTES]u8,
+	num, x, y:   f64,
+	value:       [^]u8,
+	value_len:   uint,
+	sel:         [4]u64,
+}
+
+@(default_calling_convention = "c", private)
+#foreign _ {
+	trame_a11y_abi :: proc() -> u32 ---
+	trame_a11y_new :: proc(window: rawptr, focused: i32, wake: proc "c" (user: rawptr), wake_user: rawptr) -> ^Trame_Adapter ---
+	trame_a11y_free :: proc(a: ^Trame_Adapter) ---
+	trame_a11y_wm_getobject :: proc(a: ^Trame_Adapter, wparam: uint, lparam: int, result: ^int) -> i32 ---
+	trame_a11y_state :: proc(a: ^Trame_Adapter) -> i32 ---
+	trame_a11y_update :: proc(a: ^Trame_Adapter, u: ^Trame_Update) -> i32 ---
+	trame_a11y_window_focus :: proc(a: ^Trame_Adapter, focused: i32) ---
+	trame_a11y_take_action :: proc(a: ^Trame_Adapter, out: ^Trame_Action) -> i32 ---
+}
+
+// The process's: 0 not yet, 1 the library's ABI matches, -1 another ABI: the adapter stays off (atomic: every caller writes the same).
+@(private) a11y_abi_checked: Atomic(int)
+
+// Whether this build reads its windows to assistive technologies (the adapter is compiled in).
+a11y_available :: proc() -> bool { return true }
+
+@(private)
+a11y_wake :: proc "c" (user: rawptr) {
+	win.PostMessageW(win.HWND(user), A11Y_MESSAGE, 0, 0)
+}
+
+@(private)
+a11y_attach :: proc(w: ^Window) {
+	abi := a11y_abi_checked.load()
+	if abi == 0 {
+		abi = trame_a11y_abi() == TRAME_A11Y_ABI ? 1 : -1
+		a11y_abi_checked.store(abi)
+	}
+	if abi < 0 { return }
+	w.a11y = trame_a11y_new(rawptr(w.hwnd), w.focused ? 1 : 0, a11y_wake, rawptr(w.hwnd))
+}
+
+@(private)
+a11y_detach :: proc(w: ^Window) {
+	if w.a11y != nil { trame_a11y_free((^Trame_Adapter)(w.a11y)); w.a11y = nil }
+}
+
+@(private)
+a11y_wm_getobject :: proc(w: ^Window, wparam: win.WPARAM, lparam: win.LPARAM) -> (win.LRESULT, bool) {
+	if w.a11y == nil { return 0, false }
+	r: int
+	if trame_a11y_wm_getobject((^Trame_Adapter)(w.a11y), uint(wparam), int(lparam), &r) != 0 { return win.LRESULT(r), true }
+	return 0, false
+}
+
+@(private)
+a11y_window_focus :: proc(w: ^Window, focused: bool) {
+	if w.a11y != nil { trame_a11y_window_focus((^Trame_Adapter)(w.a11y), focused ? 1 : 0) }
+}
+
+// What the window's adapter needs now (see A11y_State). Cheap: call it every frame.
+a11y_state :: proc(w: ^Window) -> A11y_State {
+	if w == nil || w.a11y == nil { return .Off }
+	switch trame_a11y_state((^Trame_Adapter)(w.a11y)) {
+	case 1:
+		return .Full
+	case 2:
+		// (once a client asked, the tree is kept up to date: UiaClientsAreListening only tells of clients that subscribed
+		// to events, and one that only asks, such as Inspect or a test, would read a tree left behind)
+		return .Incremental
+	}
+	return .Off
+}
+
+// Hands an update over to the window's adapter (the toolkit's own name and version go with a whole tree).
+a11y_send :: proc(w: ^Window, u: ^A11y_Update, toolkit_name: string = "Trame", toolkit_version: string = "") -> A11y_Send {
+	if w == nil || w.a11y == nil { return .Inactive }
+	g := Trame_Update{
+		nodes = u.nodes.data, node_count = uint(u.nodes.count),
+		ids = u.ids.data, id_count = uint(u.ids.count),
+		props = u.props.data, prop_count = uint(u.props.count),
+		bytes = u.bytes.data, byte_count = uint(u.bytes.count),
+		floats = u.floats.data, float_count = uint(u.floats.count),
+		root = u.root, focus = u.focus, tree_id = ([A11Y_TREE_ID_BYTES]u8)(u.tree), tree_info = u.tree_info ? 1 : 0,
+		toolkit_name = raw_data(toolkit_name), toolkit_name_len = uint(len(toolkit_name)),
+		toolkit_version = raw_data(toolkit_version), toolkit_version_len = uint(len(toolkit_version)),
+	}
+	switch trame_a11y_update((^Trame_Adapter)(w.a11y), &g) {
+	case 1:  return .Applied
+	case 0:  return .Inactive
+	case -1:
+		#if #config(DEBUG, false) { _ = os.write_standard_error("a11y: an update was refused (it breaks the tree)\n") }
+		return .Invalid
+	}
+	return .Failed
+}
+
+// The oldest request of an assistive technology not taken yet (ok = false: none). Its value stays valid until the
+// next call.
+a11y_take_request :: proc(w: ^Window) -> (r: A11y_Request, ok: bool) {
+	if w == nil || w.a11y == nil { return }
+	a: Trame_Action
+	if trame_a11y_take_action((^Trame_Adapter)(w.a11y), &a) == 0 { return }
+	if a.action > u32(max(A11y_Action)) { return }
+	r.action = A11y_Action(a.action)
+	r.data = a.data_kind <= u32(max(A11y_Request_Data)) ? A11y_Request_Data(a.data_kind) : .None
+	r.target = a.target_node
+	r.tree = A11y_Tree_Id(a.tree_id)
+	r.num = a.num
+	r.point = {a.x, a.y}
+	if a.value != nil { r.value = string(a.value[:a.value_len]) }
+	r.sel = a.sel
+	return r, true
+}
+
+} else {
+
+a11y_available :: proc() -> bool { return false }
+@(private) a11y_attach :: proc(w: ^Window) {}
+@(private) a11y_detach :: proc(w: ^Window) {}
+@(private) a11y_wm_getobject :: proc(w: ^Window, wparam: win.WPARAM, lparam: win.LPARAM) -> (win.LRESULT, bool) { return 0, false }
+@(private) a11y_window_focus :: proc(w: ^Window, focused: bool) {}
+a11y_state :: proc(w: ^Window) -> A11y_State { return .Off }
+a11y_send :: proc(w: ^Window, u: ^A11y_Update, toolkit_name: string = "Trame", toolkit_version: string = "") -> A11y_Send { return .Inactive }
+a11y_take_request :: proc(w: ^Window) -> (r: A11y_Request, ok: bool) { return }
+
+}
+
+_ :: fmt
+_ :: sync

@@ -1,0 +1,40 @@
+#+build linux
+#module desktop
+
+#import "std:os"
+#import "std:strings"
+#import "../platform"
+#import "std:collections"
+
+// The terminals tried, most specific first: a desktop's own before the plain ones.
+@(private = "file", rodata)
+TERMINALS := [17]string{
+	"xdg-terminal-exec", "foot", "kitty", "alacritty", "wezterm", "ghostty", "gnome-terminal", "kgx", "konsole",
+	"xfce4-terminal", "tilix", "terminator", "lxterminal", "mate-terminal", "urxvt", "st", "xterm",
+}
+
+// The terminal to start: $TERMINAL when it is set, else the first of TERMINALS on the PATH. "" none.
+@(private)
+terminal_program :: proc(path_list: string, env_terminal: string) -> string {
+	if env_terminal != "" { return env_terminal }
+	for name in TERMINALS {
+		for dir in (strings.split(path_list, ":", context.temp_allocator) or_else nil) {
+			if dir == "" { continue }
+			if os.is_file((strings.concatenate([]string{dir, "/", name}, context.temp_allocator) or_else "")) { return name }
+		}
+	}
+	return ""
+}
+
+@(private)
+open_terminal_native :: proc(dir: string) -> bool {
+	path_list, _ := os.lookup_env("PATH", context.temp_allocator)
+	env_terminal, _ := os.lookup_env("TERMINAL", context.temp_allocator)
+	term := terminal_program(path_list, env_terminal)
+	if term == "" || !os.is_dir(dir) { return false }
+	// (started in the folder: a terminal opens its shell where it starts; $TERMINAL may hold arguments: "kitty -1")
+	args := collections.array_make(string, 0, context.temp_allocator)
+	collections.append_slice(&args, []string{"sh", "-c", `cd -- "$0" || exit 1; exec "$@"`, dir})
+	collections.append_slice(&args, (strings.fields(term, context.temp_allocator) or_else nil))
+	return platform.launch_detached(collections.to_slice(&args))
+}

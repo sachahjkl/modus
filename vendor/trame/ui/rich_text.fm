@@ -1,0 +1,881 @@
+#module ui
+
+#import "base:runtime"
+#import "std:math"
+#import "std:strings"
+#import "std:text/utf8"
+#import "../draw"
+#import "../font"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// Rich text: a paragraph of runs, each with its own face, size, colour, background, decorations, or a link. Lines break
+// at the font backend's line break opportunities computed on the whole text (UAX #14 across runs: a word that changes
+// style in the middle is not broken there), "\n" always breaks, a word wider than the line is cut between grapheme
+// clusters. Each run's pieces are shaped with its face. The layout of a paragraph is kept by content (its runs, width,
+// line limit): a paragraph of thousands of runs is laid out once, then looked up.
+//
+//   rich_paragraph(id, runs, max_lines = 0): the box (full width, as tall as its lines; `next` may say otherwise).
+//   rich_layout / rich_index_at / rich_caret / rich_range_rects / rich_link_at: the layout and its geometry.
+//   rich_links(text, style, &runs): plain text as runs, each web address in it a link.
+//   set_family(state, regular, bold, italic, bold_italic): the faces a family's bold and italic take, in runs and in every
+//   widget (styled_face); else the system's family, else the regular face with simulated bold / slant.
+
+Rich_Style :: struct {
+	font:       font.Font_Id,   // 0: the box's
+	size:       f32,            // 0: the box's
+	bold:       bool,           // the bold face of `font`: set_family, else the family's (font.styled_face), else simulated
+	italic:     bool,
+	code:       bool,           // inline code: the mono font, the theme's "code_bg" behind
+	color:      Color,          // alpha 0: the box's text colour (a link's: the theme's "link")
+	background: Color,
+	edge:       Color,          // alpha 0: none; a 1 px line round its background (what a search lit: find_match border)
+	underline:  bool,
+	strike:     bool,
+	link:       string,         // a link: its target (the result says when it is hovered, clicked or chosen)
+}
+
+Rich_Run :: struct {
+	text: string,
+	using style: Rich_Style,
+}
+
+// Appends `text` to `runs` as runs of `style`, each web address in it (http://, https://) a link run: the theme's "link"
+// colour, underlined. A mark that ends a sentence after an address (".", ",", ")" without its "("...) is not part of it.
+rich_links :: proc(text: string, style: Rich_Style, runs: ^collections.Array(Rich_Run)) {
+	start, i := 0, 0
+	for i < len(text) {
+		n := link_len(text, i)
+		if n == 0 { i += 1; continue }
+		if i > start { collections.append(runs, Rich_Run{text = text[start:i], style = style}) }
+		link := style
+		link.link, link.underline, link.color = text[i:i + n], true, {}
+		collections.append(runs, Rich_Run{text = text[i:i + n], style = link})
+		i += n
+		start = i
+	}
+	if start < len(text) { collections.append(runs, Rich_Run{text = text[start:], style = style}) }
+}
+
+// The program's link words (src/md/features/link-words.md): the prefixes of its own words that are links (a session's
+// id, "ses_"). Set once, before any text is read: the threads that build runs read them without a lock.
+@(private = "file") link_prefixes: []string
+
+// The words that start with one of `prefixes` become links, their target the word: once, at the program's start.
+link_words_set :: proc(prefixes: []string) {
+	assert(link_prefixes == nil, "ui: link_words_set is called once, before any text is read")
+	link_prefixes = (memory.make_slice(string, len(prefixes), context.allocator) or_else nil)
+	for p, i in prefixes { link_prefixes[i] = (strings.clone(p, context.allocator) or_else "") }
+}
+
+// The length of the link that starts at byte `i` of `text` (a web address, or one of the program's link words), 0 for
+// none. Its target is the text it covers.
+link_len :: proc(text: string, i: int) -> int {
+	if n := web_address_len(text, i); n > 0 { return n }
+	return link_word_len(text, i)
+}
+
+// The length of the program's link word that starts at byte `i` of `text`, 0 for none: one of the prefixes, not inside
+// another word, then letters, digits and "_" (at least one of them after the prefix).
+@(private = "file")
+link_word_len :: proc(text: string, i: int) -> int {
+	if len(link_prefixes) == 0 { return 0 }
+	word :: proc(c: u8) -> bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' }
+	if i > 0 && word(text[i - 1]) { return 0 }
+	rest := text[i:]
+	for p in link_prefixes {
+		if !strings.has_prefix(rest, p) { continue }
+		end := len(p)
+		for end < len(rest) && word(rest[end]) { end += 1 }
+		if end > len(p) { return end }
+	}
+	return 0
+}
+
+// The length of the web address that starts at byte `i` of `text`, 0 for none.
+web_address_len :: proc(text: string, i: int) -> int {
+	rest := text[i:]
+	scheme := 0
+	if strings.has_prefix(rest, "https://") { scheme = len("https://") } else if strings.has_prefix(rest, "http://") { scheme = len("http://") }
+	if scheme == 0 { return 0 }
+	if i > 0 {   // (not inside a word: "xhttp://")
+		c := text[i - 1]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' { return 0 }
+	}
+	end := scheme
+	for end < len(rest) {
+		c := rest[end]
+		if c <= ' ' || c == 0x7f || c == '<' || c == '>' || c == '"' || c == '`' { break }
+		end += 1
+	}
+	// a closing mark that ends the sentence, or a bracket that the address does not open
+	for end > scheme {
+		c := rest[end - 1]
+		if strings.index_byte(".,;:!?'*", c) >= 0 { end -= 1; continue }
+		if c == ')' && strings.count(rest[:end], "(") < strings.count(rest[:end], ")") { end -= 1; continue }
+		if c == ']' && strings.count(rest[:end], "[") < strings.count(rest[:end], "]") { end -= 1; continue }
+		break
+	}
+	return end > scheme ? end : 0
+}
+
+// A piece of a run on one line.
+Rich_Frag :: struct {
+	run:          int,
+	start, end:   int,      // bytes of the run's text
+	x, width:     f32,      // from the paragraph's left edge (alignment applied)
+	face:         font.Font_Id,
+	size:         f32,
+}
+
+Rich_Line :: struct {
+	first, count: int,      // its fragments
+	y, height:    f32,      // from the paragraph's top
+	baseline:     f32,      // from the paragraph's top
+	start, end:   int,      // bytes of the whole text (rich_text) the line shows (without a final "\n")
+	width:        f32,      // without trailing spaces
+	ellipsis_x:   f32,      // > 0: "…" drawn there (the text went on past max_lines)
+	ellipsis_face: font.Font_Id,
+	ellipsis_size: f32,
+}
+
+Rich_Layout :: struct {
+	lines:     []Rich_Line,
+	frags:     []Rich_Frag,
+	run_start: []int,       // byte offset of each run in the whole text
+	text_len:  int,
+	size:      Vec2,
+	truncated: bool,
+	links:     []int,       // runs that are links, in order
+	alloc:     Allocator,
+}
+
+rich_layout_destroy :: proc(l: ^Rich_Layout) {
+	memory.free(l.lines, l.alloc); memory.free(l.frags, l.alloc); memory.free(l.run_start, l.alloc); memory.free(l.links, l.alloc)
+	l^ = {}
+}
+
+// What a layout needs besides the runs.
+Rich_Context :: struct {
+	fonts:     ^font.State,
+	base_font: font.Font_Id,
+	base_size: f32,
+	mono:      font.Font_Id,   // inline code (0: the base font)
+	line_height: f32,          // frame pixels (0: each line as tall as its tallest run). Every line this tall, its baseline
+	                           // from the base font's metrics: a run in another face moves neither (CSS line-height)
+	faces:     ^collections.Map(font.Font_Id, [4]font.Font_Id),   // set_family (may be nil)
+}
+
+// The whole text of the runs, concatenated (what selection and copy see).
+rich_text :: proc(runs: []Rich_Run, allocator: Allocator = context.temp_allocator) -> string {
+	sb := strings.builder_make(0, allocator)
+	for r in runs { strings.builder_write_string(&sb, r.text) }
+	return strings.to_string(&sb)
+}
+
+// The face and size a run is drawn with.
+rich_face :: proc(c: Rich_Context, r: Rich_Style) -> (font.Font_Id, f32) {
+	base := r.font != 0 ? r.font : c.base_font
+	if r.code { base = c.mono != 0 ? c.mono : base }
+	size := r.size > 0 ? r.size : c.base_size
+	if !r.bold && !r.italic { return base, size }
+	k := (r.bold ? 1 : 0) + (r.italic ? 2 : 0)
+	if c.faces != nil {
+		if set, ok := collections.get(c.faces, base); ok && set[k] != 0 { return set[k], size }
+	}
+	return font.styled_face(c.fonts, base, r.bold, r.italic), size
+}
+
+// The bold and / or italic face of `face`, as the interface draws it: the family the program gave (set_family: an
+// embedded font's own bold, Hanken Grotesk 600), else the system's family, else simulated. A widget that wants a bold
+// title asks here: font.styled_face alone simulated the bold of an embedded face, its strokes thickened by an algorithm
+// (an e's bar lost its join at small sizes).
+// The faces are those of the state in use: outside a build (a custom draw of a picture, an export), `use` the window's.
+styled_face :: proc(face: font.Font_Id, bold, italic: bool) -> font.Font_Id {
+	if !bold && !italic { return face }
+	s := gs()
+	if set, ok := collections.get(state_families(s), face); ok {   // (a view's window: its owner's)
+		if f := set[(bold ? 1 : 0) + (italic ? 2 : 0)]; f != 0 { return f }
+	}
+	return font.styled_face(s.fonts, face, bold, italic)
+}
+
+// An ellipsis at the very start of a line: ellipsis_x > 0 is what marks one.
+@(private = "file") RICH_ELLIPSIS_AT_START_X :: 0.001
+
+// Lays the runs out at `width` (<= 0: no wrapping, only "\n" breaks), at most `max_lines` lines (0: no limit; the last
+// one ends with "…" when the text goes on), aligned. Everything is in `allocator`.
+rich_layout :: proc(runs: []Rich_Run, c: Rich_Context, width: f32, max_lines: int = 0, align: Text_Align = Text_Align.Left, allocator: Allocator = context.allocator) -> Rich_Layout {
+	l := Rich_Layout{alloc = allocator}
+	run_start := (memory.make_slice(int, len(runs) + 1, allocator) or_else nil)
+	faces := (memory.make_slice(font.Font_Id, len(runs), context.temp_allocator) or_else nil)
+	sizes := (memory.make_slice(f32, len(runs), context.temp_allocator) or_else nil)
+	links := collections.array_make(int, 4, allocator)
+	total := 0
+	for r, i in runs {
+		run_start[i] = total
+		total += len(r.text)
+		faces[i], sizes[i] = rich_face(c, r.style)
+		if r.link != "" { collections.append(&links, i) }
+	}
+	run_start[len(runs)] = total
+	l.run_start, l.text_len, l.links = run_start, total, collections.to_slice(&links)
+	full := rich_text(runs, context.temp_allocator)
+	run_of :: proc(run_start: []int, at: int) -> int {   // the run holding byte `at` (binary search)
+		lo, hi := 0, len(run_start) - 2
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			if run_start[mid] <= at { lo = mid } else { hi = mid - 1 }
+		}
+		return lo
+	}
+	// width of the whole text [a, b): each run's piece shaped with its face ("\n" not drawn)
+	measure :: proc(c: Rich_Context, runs: []Rich_Run, run_start: []int, faces: []font.Font_Id, sizes: []f32, a, b: int) -> f32 {
+		if b <= a || len(runs) == 0 { return 0 }
+		w: f32
+		for i := run_of(run_start, a); i < len(runs) && run_start[i] < b; i += 1 {
+			s, e := max(a, run_start[i]) - run_start[i], min(b, run_start[i + 1]) - run_start[i]
+			if e <= s { continue }
+			piece := runs[i].text[s:e]
+			if strings.index_byte(piece, '\n') >= 0 { piece, _ = strings.remove_all(piece, "\n", context.temp_allocator) }
+			w += font.measure(c.fonts, faces[i], sizes[i], piece)
+		}
+		return w
+	}
+	trim :: proc(full: string, a, b: int) -> int {
+		e := b
+		for e > a && (full[e - 1] == ' ' || full[e - 1] == '\n') { e -= 1 }
+		return e
+	}
+	breaks := font.line_breaks(c.fonts, full, context.temp_allocator)
+	lines := collections.array_make(Rich_Line, 4, allocator)
+	frags := collections.array_make(Rich_Frag, len(runs) + 4, allocator)
+	ls := 0
+	bi := 0
+	one_line_cut := false
+	for {
+		if max_lines > 0 && lines.count >= max_lines { l.truncated = ls < total; break }
+		for bi < len(breaks) && breaks[bi].at <= ls { bi += 1 }
+		// the end of this line: the next mandatory break, or the farthest opportunity that fits
+		hard := total
+		for k := bi; k < len(breaks); k += 1 { if breaks[k].mandatory { hard = breaks[k].at; break } }
+		le := hard
+		if width > 0 && max_lines == 1 && measure(c, runs, run_start, faces, sizes, ls, trim(full, ls, hard)) > width {
+			// (one line: cut between clusters by the ellipsis below, as a label's "…", never back at a word's start)
+			one_line_cut = true
+		} else if width > 0 && measure(c, runs, run_start, faces, sizes, ls, trim(full, ls, hard)) > width {
+			cut := -1
+			for k := bi; k < len(breaks) && breaks[k].at < hard; k += 1 {
+				if measure(c, runs, run_start, faces, sizes, ls, trim(full, ls, breaks[k].at)) > width { break }
+				cut = breaks[k].at
+			}
+			if cut < 0 {   // the first word alone is too wide: between grapheme clusters
+				limit := bi < len(breaks) ? min(breaks[bi].at, hard) : hard
+				cut = limit
+				it := utf8.decode_grapheme_iterator_make(full[ls:limit])
+				best := -1
+				for {
+					cl, gr, more := utf8.decode_grapheme_iterate(&it)
+					if !more { break }
+					e := ls + gr.byte_index + len(cl)
+					if best >= 0 && measure(c, runs, run_start, faces, sizes, ls, e) > width { break }
+					best = e
+				}
+				if best > ls { cut = best }
+			}
+			le = cut
+		}
+		// the line [ls, le): its pieces, its height and baseline
+		shown := le
+		if shown > ls && full[shown - 1] == '\n' { shown -= 1 }
+		line := Rich_Line{first = frags.count, start = ls, end = shown}
+		x: f32
+		asc, desc, gap: f32
+		for i := len(runs) > 0 ? run_of(run_start, ls) : 0; i < len(runs) && run_start[i] < max(shown, ls + 1); i += 1 {
+			s, e := max(ls, run_start[i]) - run_start[i], min(shown, run_start[i + 1]) - run_start[i]
+			m := font.metrics(c.fonts, faces[i], sizes[i])
+			if e > s || (shown == ls && i == run_of(run_start, ls)) {
+				asc, desc, gap = max(asc, m.ascent), max(desc, m.descent), max(gap, m.line_gap)
+			}
+			if e <= s { continue }
+			w := font.measure(c.fonts, faces[i], sizes[i], runs[i].text[s:e])
+			collections.append(&frags, Rich_Frag{run = i, start = s, end = e, x = x, width = w, face = faces[i], size = sizes[i]})
+			x += w
+		}
+		if asc == 0 && desc == 0 {
+			m := font.metrics(c.fonts, c.base_font, c.base_size)
+			asc, desc, gap = m.ascent, m.descent, m.line_gap
+		}
+		line.count = frags.count - line.first
+		line.width = measure(c, runs, run_start, faces, sizes, ls, trim(full, ls, shown))
+		line.height = math.ceiling(asc + desc + gap)
+		line.y = lines.count > 0 ? lines.data[lines.count - 1].y + lines.data[lines.count - 1].height : 0
+		line.baseline = line.y + math.round(gap * 0.5 + asc)
+		if c.line_height > 0 {
+			m := font.metrics(c.fonts, c.base_font, c.base_size)
+			line.height = c.line_height
+			line.baseline = line.y + math.round((c.line_height - m.ascent - m.descent) * 0.5 + m.ascent)
+		}
+		collections.append(&lines, line)
+		if le >= total { break }
+		ls = le
+	}
+	if lines.count == 0 {
+		m := font.metrics(c.fonts, c.base_font, c.base_size)
+		if c.line_height > 0 {
+			collections.append(&lines, Rich_Line{height = c.line_height, baseline = math.round((c.line_height - m.ascent - m.descent) * 0.5 + m.ascent)})
+		} else {
+			collections.append(&lines, Rich_Line{height = math.ceiling(m.line_height), baseline = math.round(m.line_gap * 0.5 + m.ascent)})
+		}
+	}
+	if one_line_cut { l.truncated = true }
+	// "…" on the last line when the text went on: pieces cut back until it fits
+	if l.truncated {
+		li := &lines.data[lines.count - 1]
+		ef, es := c.base_font, c.base_size
+		if li.count > 0 { lf := frags.data[li.first + li.count - 1]; ef, es = lf.face, lf.size }
+		ell := "…"
+		ew := font.measure(c.fonts, ef, es, ell)
+		limit := width > 0 ? width - ew : max(f32)
+		for li.count > 0 {
+			f := &frags.data[li.first + li.count - 1]
+			if f.x + f.width <= limit { break }
+			if f.x >= limit { li.count -= 1; continue }
+			// cut this piece between clusters
+			t := runs[f.run].text
+			e := f.start
+			it := utf8.decode_grapheme_iterator_make(t[f.start:f.end])
+			for {
+				cl, gr, more := utf8.decode_grapheme_iterate(&it)
+				if !more { break }
+				ne := f.start + gr.byte_index + len(cl)
+				if f.x + font.measure(c.fonts, f.face, f.size, t[f.start:ne]) > limit { break }
+				e = ne
+			}
+			if e == f.start { li.count -= 1; continue }
+			f.end = e
+			f.width = font.measure(c.fonts, f.face, f.size, t[f.start:e])
+			break
+		}
+		_ = collections.resize(&frags, li.first + li.count)
+		last := li.count > 0 ? frags.data[li.first + li.count - 1] : Rich_Frag{}
+		li.ellipsis_x = li.count > 0 ? last.x + last.width : 0
+		li.end = li.count > 0 ? run_start[last.run] + last.end : li.start
+		li.width = li.ellipsis_x + ew
+		li.ellipsis_face, li.ellipsis_size = ef, es
+		if li.ellipsis_x == 0 { li.ellipsis_x = RICH_ELLIPSIS_AT_START_X }   // > 0 marks the ellipsis
+	}
+	// size and alignment
+	for &li in collections.to_slice(&lines) { l.size.x = max(l.size.x, li.width) }
+	l.size.y = lines.data[lines.count - 1].y + lines.data[lines.count - 1].height
+	if width > 0 && align != .Left {
+		for &li in collections.to_slice(&lines) {
+			d := (width - li.width) * (align == .Center ? 0.5 : 1)
+			d = math.round(max(0, d))
+			for k in li.first ..< li.first + li.count { frags.data[k].x += d }
+			if li.ellipsis_x > 0 { li.ellipsis_x += d }
+		}
+	}
+	l.lines, l.frags = collections.to_slice(&lines), collections.to_slice(&frags)
+	return l
+}
+
+// The line under y (clamped).
+rich_line_at :: proc(l: ^Rich_Layout, y: f32) -> int {
+	for li, i in l.lines { if y < li.y + li.height { return i } }
+	return len(l.lines) - 1
+}
+
+// The byte index of the whole text nearest to point `p` (paragraph coordinates): a grapheme boundary.
+rich_index_at :: proc(l: ^Rich_Layout, fonts: ^font.State, runs: []Rich_Run, p: Vec2) -> int {
+	if len(l.lines) == 0 { return 0 }
+	li := l.lines[rich_line_at(l, p.y)]
+	if li.count == 0 { return li.start }
+	first := l.frags[li.first]
+	if p.x <= first.x { return l.run_start[first.run] + first.start }
+	for k in li.first ..< li.first + li.count {
+		f := l.frags[k]
+		if p.x < f.x + f.width || k == li.first + li.count - 1 {
+			t := runs[f.run].text[f.start:f.end]
+			return l.run_start[f.run] + f.start + font.index_from_x(fonts, f.face, f.size, t, p.x - f.x)
+		}
+	}
+	return li.end
+}
+
+// The caret before byte `index` of the whole text: its line and x (at a line's end, that line; `upstream` at a
+// boundary between two lines: the first one).
+rich_caret :: proc(l: ^Rich_Layout, fonts: ^font.State, runs: []Rich_Run, index: int, upstream: bool = false) -> (line: int, x: f32) {
+	for li, i in l.lines {
+		next_start := i + 1 < len(l.lines) ? l.lines[i + 1].start : max(int)
+		if index >= next_start && !(upstream && index == li.end) { continue }
+		if li.count == 0 { return i, 0 }
+		for k in li.first ..< li.first + li.count {
+			f := l.frags[k]
+			a := l.run_start[f.run] + f.start
+			b := l.run_start[f.run] + f.end
+			if index <= b || k == li.first + li.count - 1 {
+				t := runs[f.run].text[f.start:f.end]
+				return i, f.x + font.x_from_index(fonts, f.face, f.size, t, clamp(index - a, 0, len(t)))
+			}
+		}
+	}
+	last := len(l.lines) - 1
+	return last, l.lines[last].width
+}
+
+// The rectangles (paragraph coordinates) the bytes [lo, hi) of the whole text cover, line by line, piece by piece.
+rich_range_rects :: proc(l: ^Rich_Layout, fonts: ^font.State, runs: []Rich_Run, lo, hi: int, allocator: Allocator = context.temp_allocator) -> []Rect {
+	out := collections.array_make(Rect, 4, allocator)
+	if hi <= lo { return collections.to_slice(&out) }
+	for li in l.lines {
+		if li.end < lo || li.start >= hi { continue }
+		for k in li.first ..< li.first + li.count {
+			f := l.frags[k]
+			a := l.run_start[f.run] + f.start
+			b := l.run_start[f.run] + f.end
+			s, e := max(lo, a), min(hi, b)
+			if e <= s { continue }
+			t := runs[f.run].text[f.start:f.end]
+			for sp in font.x_spans_of_range(fonts, f.face, f.size, t, s - a, e - a) {
+				collections.append(&out, Rect{{f.x + sp[0], li.y}, {f.x + sp[1], li.y + li.height}})
+			}
+		}
+	}
+	return collections.to_slice(&out)
+}
+
+// The link run under point `p` (paragraph coordinates), -1 for none.
+rich_link_at :: proc(l: ^Rich_Layout, runs: []Rich_Run, p: Vec2) -> int {
+	if len(l.links) == 0 { return -1 }
+	k := rich_frag_at(l, p)
+	if k >= 0 && runs[l.frags[k].run].link != "" { return l.frags[k].run }
+	return -1
+}
+
+// The fragment under point `p` (paragraph coordinates), -1 for none.
+@(private)
+rich_frag_at :: proc(l: ^Rich_Layout, p: Vec2) -> int {
+	for li in l.lines {
+		if p.y < li.y || p.y >= li.y + li.height { continue }
+		for k in li.first ..< li.first + li.count {
+			f := l.frags[k]
+			if p.x >= f.x && p.x < f.x + f.width { return k }
+		}
+	}
+	return -1
+}
+
+// The faces of a family that its bold and italic take (rich text's runs, styled_face's widgets): `regular` is the family's.
+// Given to a view's window, it goes to the window it follows: the program's families are one map.
+set_family :: proc(s: ^State, regular, bold, italic, bold_italic: font.Font_Id) {
+	set := [4]font.Font_Id{regular, bold, italic, bold_italic}
+	families := state_families(s)
+	if old, ok := collections.get(families, regular); ok && old == set { return }
+	collections.set(families, regular, set)
+	rich_cache_clear(s)   // (laid out with the old faces)
+}
+
+////////////////////////////////
+// Layouts kept by content
+
+RICH_CACHE_KEEP :: 120
+// (The basis of the FNV hash with its halves swapped: a version's key does not meet a content hash.)
+@(private = "file") RICH_VERSION_HASH_SEED :: 0x84222325cbf29ce4
+
+@(private)
+Rich_Cache_Entry :: struct {
+	layout:     ^Rich_Layout,   // heap: stays where it is while the map grows
+	last_build: u64,
+}
+
+@(private)
+rich_hash :: proc(runs: []Rich_Run, c: Rich_Context, width: f32, max_lines: int, align: Text_Align) -> u64 {
+	h: u64 = FNV64_OFFSET_BASIS
+	for r in runs {
+		fnv64_mix(&h, transmute([]u8)r.text)
+		rich_hash_value(&h, r.font); rich_hash_value(&h, r.size)
+		rich_hash_value(&h, r.bold); rich_hash_value(&h, r.italic); rich_hash_value(&h, r.code)
+		rich_hash_value(&h, r.color); rich_hash_value(&h, r.background); rich_hash_value(&h, r.edge)
+		rich_hash_value(&h, r.underline); rich_hash_value(&h, r.strike)
+		fnv64_mix(&h, transmute([]u8)r.link)
+		h = (h ~ 0xff) * FNV64_PRIME   // run boundary
+	}
+	rich_hash_tail(&h, c, width, max_lines, align)
+	return h
+}
+
+// (Value by value: the padding bytes of a struct are no part of its content.)
+@(private = "file")
+rich_hash_value :: #force_inline proc(h: ^u64, v: $T) {
+	v := v
+	fnv64_mix(h, ([^]u8)(&v)[:size_of(T)])
+}
+
+// What a layout depends on besides the runs.
+@(private = "file")
+rich_hash_tail :: proc(h: ^u64, c: Rich_Context, width: f32, max_lines: int, align: Text_Align) {
+	rich_hash_value(h, width); rich_hash_value(h, max_lines); rich_hash_value(h, align)
+	rich_hash_value(h, c.line_height); rich_hash_value(h, c.base_font); rich_hash_value(h, c.base_size); rich_hash_value(h, c.mono); rich_hash_value(h, c.faces)
+}
+
+@(private)
+rich_hash_version :: proc(version: u64, c: Rich_Context, width: f32, max_lines: int, align: Text_Align) -> u64 {
+	h: u64 = RICH_VERSION_HASH_SEED ~ version
+	rich_hash_tail(&h, c, width, max_lines, align)
+	return h
+}
+
+// Whether the byte ranges of a layout are in `runs` (a text that grew under the same version still fits).
+@(private = "file")
+rich_layout_fits :: proc(l: ^Rich_Layout, runs: []Rich_Run) -> bool {
+	if len(l.run_start) != len(runs) + 1 { return false }
+	for r, i in runs { if l.run_start[i + 1] - l.run_start[i] > len(r.text) { return false } }
+	return true
+}
+
+// The layout of `runs` from the cache (laid out and kept the first time). Valid until the cache drops it: unused for
+// RICH_CACHE_KEEP builds.
+// `version` (not 0): the caller's name for this content (rich_paragraph's: the box and its version), looked up instead of
+// a hash of every run's text and style each time.
+rich_layout_cached :: proc(runs: []Rich_Run, c: Rich_Context, width: f32, max_lines: int = 0, align: Text_Align = Text_Align.Left, version: u64 = 0) -> ^Rich_Layout {
+	l, _ := rich_layout_keyed(runs, c, width, max_lines, align, version)
+	return l
+}
+
+// rich_layout_cached, and the layout's key in the cache: what outlives the build's memory (Rich_Hit).
+@(private)
+rich_layout_keyed :: proc(runs: []Rich_Run, c: Rich_Context, width: f32, max_lines: int = 0, align: Text_Align = Text_Align.Left, version: u64 = 0) -> (^Rich_Layout, u64) {
+	s := gs()
+	k := version != 0 ? rich_hash_version(version, c, width, max_lines, align) : rich_hash(runs, c, width, max_lines, align)
+	if e := collections.get_ptr(&s.rich_cache, k); e != nil {
+		if rich_layout_fits(e.layout, runs) {
+			e.last_build = s.build_index
+			return e.layout, k
+		}
+		// two contents with one hash, or a version given again for shorter runs: its ranges are not in these runs
+		rich_layout_destroy(e.layout)
+		memory.free(e.layout, os.heap_allocator())
+		collections.remove(&s.rich_cache, k)
+	}
+	l := (memory.new(Rich_Layout, os.heap_allocator()) or_else nil)
+	l^ = rich_layout(runs, c, width, max_lines, align, os.heap_allocator())
+	collections.set(&s.rich_cache, k, {layout = l, last_build = s.build_index})
+	return l, k
+}
+
+@(private)
+rich_cache_trim :: proc(s: ^State) {
+	if s.build_index % CACHE_TRIM_INTERVAL_BUILDS != 0 { return }
+	dead := collections.array_make(u64, 0, context.temp_allocator)
+	for _me0 in s.rich_cache.entries { if _me0.state != .Occupied do continue; k := _me0.key; e := _me0.value; if e.last_build + RICH_CACHE_KEEP < s.build_index { collections.append(&dead, k) } }
+	for k in collections.to_slice(&dead) {
+		e := (collections.get(&s.rich_cache, k) or_else {})
+		rich_layout_destroy(e.layout)
+		memory.free(e.layout, os.heap_allocator())
+		collections.remove(&s.rich_cache, k)
+	}
+}
+
+@(private = "file")
+rich_cache_clear :: proc(s: ^State) {
+	for _me0 in s.rich_cache.entries { if _me0.state != .Occupied do continue; e := _me0.value; rich_layout_destroy(e.layout); memory.free(e.layout, os.heap_allocator()) }
+	collections.clear(&s.rich_cache)
+}
+
+@(private)
+rich_cache_destroy :: proc(s: ^State) {
+	rich_cache_clear(s)
+	collections.destroy(&s.rich_cache)
+	collections.destroy(&s.families)
+	collections.destroy(&s.rich_link)
+	collections.destroy(&s.rich_hits)
+}
+
+// Layouts kept (tests, statistics).
+rich_cache_len :: proc(s: ^State) -> int { return s.rich_cache.count }
+
+////////////////////////////////
+// Widget
+
+Rich_Result :: struct {
+	using signal: Signal,
+	link_hovered: int,      // the run of the link under the pointer, -1
+	link_clicked: int,      // the run of the link clicked or chosen with Enter this build, -1
+	link_middle_clicked: int,   // the run of the link middle-clicked this build (a new tab), -1: no autoscroll starts on a link
+	link:         string,   // the target of the link clicked or middle-clicked
+	link_focused: int,      // the link the keyboard is on (Tab moves through the links), -1
+}
+
+@(private)
+Rich_Draw :: struct {
+	runs:     []Rich_Run,
+	colors:   []Color,      // per run: the colour drawn
+	ctx:      Rich_Context,
+	max_lines: int,
+	focused:  int,
+	link_color, code_bg: Color,
+	version:  u64,          // the layout cache's key for these runs (0: their hash): rich_paragraph's `version`
+}
+
+// Where a rich paragraph's text starts in its box, from its top left: inside its padding. One line (max_lines 1) in a
+// box taller than it is centred across, as a label's text is: matched_label stands for a label in a row, whose name
+// showed at the row's top while the labels beside it were centred.
+@(private)
+rich_inset :: proc(b: ^Box, d: ^Rich_Draw, l: ^Rich_Layout) -> Vec2 {
+	if d.max_lines == 1 {
+		room := (b.rect.max.y - b.rect.min.y) - l.size.y
+		if room > 2 * b.text_pad { return {b.text_pad, room / 2} }
+	}
+	return {b.text_pad, b.text_pad}
+}
+
+@(private)
+rich_ctx :: proc(b: ^Box) -> Rich_Context {
+	s := gs()
+	return {fonts = s.fonts, base_font = b.font, base_size = b.font_size, mono = state_text_face(s, .Mono), faces = state_families(s)}
+}
+
+// What a paragraph with links leaves for a middle press. The press is read before the next build, when the last
+// build's memory (its runs, Box.custom_user) is gone: the layout stays in the cache, found again by its key.
+@(private)
+Rich_Hit :: struct {
+	layout: u64,    // its key in State.rich_cache
+	inset:  Vec2,   // where the text starts in the box (rich_inset)
+}
+
+// Box.middle_at of a paragraph with links: the point (window coordinates) is on a link, in the layout the box was
+// last drawn with (the one the pointer sees). A layout gone from the cache (set_family) knows no link: autoscroll.
+@(private)
+rich_middle_at :: proc(b: ^Box, p: Vec2) -> bool {
+	s := gs()
+	h := collections.get(&s.rich_hits, b.key) or { return false }
+	e := collections.get(&s.rich_cache, h.layout) or { return false }
+	k := rich_frag_at(e.layout, p - b.rect.min - h.inset)
+	if k < 0 { return false }
+	run := e.layout.frags[k].run
+	for r in e.layout.links { if r == run { return true } }   // (the runs are gone: the layout's list of links says)
+	return false
+}
+
+@(private)
+rich_measure_y :: proc(b: ^Box) -> f32 {
+	d := (^Rich_Draw)(b.custom_user)
+	l := rich_layout_cached(d.runs, d.ctx, b.size.x - 2 * b.text_pad, d.max_lines, b.text_align, d.version)
+	b.rich_width = l.size.x
+	return l.size.y
+}
+
+@(private = "file") RICH_CODE_RADIUS_PX :: 3
+@(private = "file") RICH_LINK_RING_RADIUS_PX :: 3
+@(private = "file") RICH_LINK_RING_PX :: 1.5
+
+@(private)
+rich_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Rich_Draw)(user)
+	s := gs()
+	l := rich_layout_cached(d.runs, d.ctx, b.size.x - 2 * b.text_pad, d.max_lines, b.text_align, d.version)
+	b.rich_width = l.size.x   // (a paragraph given its height is not measured by the layout)
+	o := b.rect.min + rich_inset(b, d, l)
+	clip := draw.current_clip(dc)
+	// the runs' backgrounds first: the selection and the matches go over them, under the text (draw_box leaves both to here)
+	for li in l.lines {
+		if o.y + li.y > clip.max.y { break }
+		if o.y + li.y + li.height < clip.min.y { continue }
+		for k in li.first ..< li.first + li.count {
+			f := l.frags[k]
+			r := d.runs[f.run]
+			x0, x1 := o.x + f.x, o.x + f.x + f.width
+			bg := r.background
+			if r.code && bg.a == 0 { bg = d.code_bg }
+			at := Rect{{x0, o.y + li.y}, {x1, o.y + li.y + li.height}}
+			if r.edge.a > 0 { at = rect_whole_px(at) }   // (whole pixels: a 1 px edge across two would blur)
+			if bg.a > 0 { draw.rect(dc, at, bg, r.code ? RICH_CODE_RADIUS_PX * s.scale : 0) }
+			if r.edge.a > 0 { draw.rect(dc, at, r.edge, 0, border = max(math.round(s.scale), 1)) }
+		}
+	}
+	if .Selectable in b.flags { draw_selection(s, dc, b) }
+	if s.find.needle != "" { find_draw(s, dc, b) }
+	rich_paint_text(s, dc, b)
+	if .Selectable in b.flags { paint_selected(s, dc, b, rich_paint_text) }
+}
+
+// The text of a rich paragraph, what goes with it (its lines, the ring of the focused link).
+@(private = "file")
+rich_paint_text :: proc(s: ^State, dc: ^draw.Context, b: ^Box) {
+	d := (^Rich_Draw)(b.custom_user)
+	l := rich_layout_cached(d.runs, d.ctx, b.size.x - 2 * b.text_pad, d.max_lines, b.text_align, d.version)
+	o := b.rect.min + rich_inset(b, d, l)
+	clip := draw.current_clip(dc)
+	for li in l.lines {
+		if o.y + li.y > clip.max.y { break }
+		if o.y + li.y + li.height < clip.min.y { continue }
+		for k in li.first ..< li.first + li.count {
+			f := l.frags[k]
+			r := d.runs[f.run]
+			x0, x1 := o.x + f.x, o.x + f.x + f.width
+			col := d.colors[f.run]
+			if col.a == 0 || s.sel_painting { col = b.text_color }
+			// Keep exact subpixel x across adjacent runs on a line; draw.text snaps glyphs on the physical pixel grid.
+			base := Vec2{x0, o.y + li.baseline}
+			draw.text(dc, f.face, f.size, base, col, r.text[f.start:f.end])
+			m := font.metrics(s.fonts, f.face, f.size)
+			th := max(1, math.round(m.underline_thickness))
+			if r.underline || r.link != "" {
+				uy := math.round(base.y + m.underline_offset)
+				draw.rect(dc, {{x0, uy}, {x1, uy + th}}, col)
+			}
+			if r.strike {
+				sy := math.round(base.y - m.strike_offset)
+				draw.rect(dc, {{x0, sy}, {x1, sy + max(1, math.round(m.strike_thickness))}}, col)
+			}
+			if f.run == d.focused {
+				draw.rect(dc, {{x0 - 2 * s.scale, o.y + li.y}, {x1 + 2 * s.scale, o.y + li.y + li.height}}, color_from_tags(s, b.tags_key, "focus border"), RICH_LINK_RING_RADIUS_PX * s.scale, max(1, math.round(RICH_LINK_RING_PX * s.scale)))
+			}
+		}
+		if li.ellipsis_x > 0 {
+			draw.text(dc, li.ellipsis_face, li.ellipsis_size, {o.x + li.ellipsis_x, o.y + li.baseline}, b.text_color, "…")
+		}
+	}
+}
+
+// A paragraph of rich text runs: full width (unless `next` says otherwise), as tall as its lines, at most `max_lines`
+// (0: all; then "…"). Links answer hover and click (the pointer is a hand on them) and the keyboard: the paragraph is a
+// Tab stop when it has links, Tab / Shift+Tab move through them before leaving it, Enter chooses one.
+// `runs` (and their strings) need only live through the build: the box keeps a copy for drawing.
+// `version` (not 0): the runs are the same as at an earlier build with the same version (an application's counter of a
+// message's text, say): the layout is found by it, not by hashing every run (what a long document did at each frame).
+// Content, so selectable (src/md/features/text-selection.md); `selectable = false` for a control's part (a row's name).
+rich_paragraph :: proc(id: string, runs: []Rich_Run, max_lines: int = 0, version: u64 = 0, line_height: f32 = 0, selectable: bool = true) -> (res: Rich_Result) {
+	s := gs()
+	m := s.has_next ? s.next_mod : Style_Mod{}
+	if m.width == nil { m.width = fill() }
+	if m.height == nil { m.height = text_size() }
+	s.next_mod = m
+	s.has_next = true
+	has_links := false
+	for r in runs { if r.link != "" { has_links = true; break } }
+	flags := Box_Flags{.No_Text_Trunc}
+	if selectable { flags += {.Selectable} }
+	if has_links { flags += {.Clickable, .Focusable} }
+	b := build_box(flags, id)
+	b.text = ""
+	res.link_hovered, res.link_clicked, res.link_middle_clicked, res.link_focused = -1, -1, -1, -1
+
+	// a copy of the runs for drawing (frame memory: thousands of runs cost one allocation each for runs and strings)
+	d := frame_new(Rich_Draw)
+	d.runs = (memory.make_slice(Rich_Run, len(runs), frame_allocator()) or_else nil)
+	sb := strings.builder_make(0, frame_allocator())
+	strings.builder_write_string(&sb, rich_text(runs, context.temp_allocator))
+	all := strings.to_string(&sb)
+	off := 0
+	for r, i in runs {
+		d.runs[i] = r
+		d.runs[i].text = all[off:off + len(r.text)]
+		off += len(r.text)
+		if r.link != "" { d.runs[i].link = (strings.clone(r.link, frame_allocator()) or_else "") }
+	}
+	d.ctx = rich_ctx(b)
+	d.ctx.line_height = line_height
+	d.max_lines = max_lines
+	if version != 0 { d.version = ((u64(b.key) * HASH_GOLDEN_RATIO_64) ~ version) | 1 }
+	d.link_color = color("link")
+	d.code_bg = color("code_bg")
+	d.colors = (memory.make_slice(Color, len(runs), frame_allocator()) or_else nil)
+	for r, i in runs {
+		c := r.color
+		if c.a == 0 && r.link != "" { c = d.link_color }
+		d.colors[i] = c   // alpha 0: the box's text colour, when drawn
+	}
+	d.focused = -1
+	b.custom, b.custom_user, b.measure_y = rich_draw, d, rich_measure_y
+	// width when sized to its text: the longest line without wrapping
+	if b.pref[.X].kind == .Text {
+		b.text_dim.x = rich_layout_cached(d.runs, d.ctx, 0, max_lines, .Left, d.version).size.x
+	}
+
+	res.signal = signal(b)
+	if !has_links {
+		if s.rich_link.count > 0 { collections.remove(&s.rich_link, b.key) }   // (it had some: the link it was on went with them)
+		if s.rich_hits.count > 0 { collections.remove(&s.rich_hits, b.key) }
+		if s.a11y.wanted { a11y_default(b, {role = .Label, name = all}) }
+		return
+	}
+	// links: under the pointer (last frame's layout at the box's width), clicked, chosen with the keyboard
+	l, layout_key := rich_layout_keyed(d.runs, d.ctx, b.size.x - 2 * b.text_pad, max_lines, b.text_align, d.version)
+	// to screen readers: the text between the links, and the links (whose clicks and focus they may ask for)
+	part_run: []int
+	parts: collections.Array(A11y_Part)
+	if s.a11y.wanted {
+		parts = collections.array_make(A11y_Part, 0, frame_allocator())
+		runs_of := collections.array_make(int, 0, context.temp_allocator)
+		origin := b.rect.min + rich_inset(b, d, l)
+		lo := 0
+		for i := 0; i < len(runs); {
+			j, hi := i, lo
+			for j < len(runs) && runs[j].link == runs[i].link { hi += len(runs[j].text); j += 1 }
+			bounds: Rect
+			for r, k in rich_range_rects(l, s.fonts, d.runs, lo, hi) {
+				bounds = k == 0 ? r : Rect{{min(bounds.min.x, r.min.x), min(bounds.min.y, r.min.y)}, {max(bounds.max.x, r.max.x), max(bounds.max.y, r.max.y)}}
+			}
+			bounds = {bounds.min + origin, bounds.max + origin}
+			if strings.trim_space(all[lo:hi]) != "" || runs[i].link != "" {
+				collections.append(&parts, A11y_Part{id = a11y_part_id(b, parts.count), role = runs[i].link != "" ? .Link : .Label, name = all[lo:hi],
+					url = d.runs[i].link, bounds = bounds, actions = runs[i].link != "" ? {.Focus} : {}})
+				collections.append(&runs_of, i)
+			}
+			lo, i = hi, j
+		}
+		part_run = collections.to_slice(&runs_of)
+		for p, k in collections.to_slice(&parts) {
+			if p.role != .Link { continue }
+			if _, ok := a11y_request(Key(p.id), .Click); ok { res.link_clicked = part_run[k] }
+			if _, ok := a11y_request(Key(p.id), .Focus); ok { s.focus_key = b.key; s.focus_visible = true; res.focused = true; collections.set(&s.rich_link, b.key, part_run[k]) }
+		}
+	}
+	if res.hovering {
+		res.link_hovered = rich_link_at(l, d.runs, res.mouse - rich_inset(b, d, l))
+		if res.link_hovered >= 0 { s.cursor_request = .Hand }
+	}
+	// a middle press on a link is the link's (a new tab); on the plain text it starts autoscroll (middle-press.md)
+	b.middle_at = rich_middle_at
+	collections.set(&s.rich_hits, b.key, {layout = layout_key, inset = rich_inset(b, d, l)})
+	cur, known := collections.get(&s.rich_link, b.key)
+	if res.pointer_clicked {
+		if k := rich_link_at(l, d.runs, res.mouse - rich_inset(b, d, l)); k >= 0 { res.link_clicked = k }
+	}
+	if res.middle_clicked {
+		res.link_middle_clicked = rich_link_at(l, d.runs, res.mouse - rich_inset(b, d, l))
+	}
+	if res.focused {
+		pos := -1
+		for r, i in l.links { if r == cur { pos = i } }
+		if !known || pos < 0 {
+			pos = s.tab_dir < 0 ? len(l.links) - 1 : 0
+		} else if pos + 1 < len(l.links) && key_pressed_peek(.Tab) {
+			key_press(.Tab); pos += 1
+		} else if pos > 0 && key_pressed_peek(.Tab, {.Shift}) {
+			key_press(.Tab, {.Shift}); pos -= 1
+		}
+		if len(l.links) > 0 {
+			res.link_focused = l.links[pos]
+			collections.set(&s.rich_link, b.key, res.link_focused)
+			// Enter, Space or a screen reader on the paragraph: the link it is on, wherever the pointer is
+			if res.clicked && !res.pointer_clicked { res.link_clicked = res.link_focused }
+		}
+	} else if known {
+		collections.remove(&s.rich_link, b.key)
+	}
+	if res.link_clicked >= 0 {
+		res.link = runs[res.link_clicked].link
+	} else if res.link_middle_clicked >= 0 {
+		res.link = runs[res.link_middle_clicked].link
+	}
+	d.focused = s.focus_visible ? res.link_focused : -1
+	if s.a11y.wanted {
+		for &p, k in collections.to_slice(&parts) { p.focused = p.role == .Link && part_run[k] == res.link_focused }
+		a11y_default(b, {role = .Paragraph, parts = collections.to_slice(&parts)})
+	}
+	return
+}

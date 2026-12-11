@@ -1,0 +1,39 @@
+#module render
+
+#import "base:target"
+
+// The shaders of the Direct3D 12 backend: Shokado's DXIL of the Bento sources (SHADER_DXIL), behind one
+// procedure, d12_shader_code. Their bindings are Bento's (src/md/infrastructure/shaders.md), the same model as the Vulkan
+// backend's sets:
+//   constant(n) b(n) space0: 0 Globals, 1 Replay (a filter pass's, a video picture's constants: 0)
+//   storage(n)  u(n) space0: 0 xforms, 1 clips, 2 points, 3 grads, 4 slots, 5 rclips, 6 rpoints, 7 rgrads
+//   texture(n)  t(n) space1: 0 atlas, 1 image, 2 backdrop, 3 slug_curves, 4 slug_bands (a pass's src, src2; a picture's planes)
+//   sampler(n)  s(n) space2: 0 samp (level 0), 1 samp_img, 2 samp_wrap
+//   vertex attributes: TEXCOORD n
+// canvas.bento: constant(0) CGlobals, constant(1) Fx, storage(0..2) heap, paints, stops, texture(0..2) src, clip, back,
+// sampler(0..4) point, linear, anisotropic, linear wrap, point wrap.
+
+// The shader model Shokado's DXIL needs (D3D_SHADER_MODEL: 0x69 is 6.9; it writes vectors as vectors). A device below it draws
+// nothing of them: init fails with Init_Error.Shader_Model, and backend_choose names Vulkan.
+D12_SHADER_MODEL :: 0x69
+// The newest model the program asks a device about (a runtime refuses a model it does not know: asked from here down).
+D12_SHADER_MODEL_NEWEST :: 0x69
+
+D12_Shader :: enum u8 {
+	Rect_VS, Rect_PS, Rect_Dual_PS, Slug_VS, Slug_PS, Filter_VS, Filter_PS, Video_VS, Video_PS, Mip_VS, Mip_PS, Copy_PS,
+	Canvas_VS, Canvas_PS, Canvas_Full_VS, Canvas_Fx_PS,
+}
+
+// The Bento entry point of each.
+@(private, rodata)
+D12_ENTRY := [D12_Shader]Shader_Entry{
+	.Rect_VS = .Vs_Main, .Rect_PS = .Ps_Main, .Rect_Dual_PS = .Ps_Main_Dual, .Slug_VS = .Vs_Slug, .Slug_PS = .Ps_Slug,
+	.Filter_VS = .Vs_Fx, .Filter_PS = .Ps_Fx, .Video_VS = .Vs_Video, .Video_PS = .Ps_Video,
+	.Mip_VS = .Vs_Mip, .Mip_PS = .Ps_Mip, .Copy_PS = .Ps_Copy,
+	.Canvas_VS = .Vs_Canvas, .Canvas_PS = .Ps_Canvas, .Canvas_Full_VS = .Vs_Full, .Canvas_Fx_PS = .Ps_Canvas_Fx,
+}
+
+// The DXIL of a shader of the backend.
+d12_shader_code :: proc(id: D12_Shader) -> []u8 {
+	#if target.OS == .Windows { return SHADER_DXIL[D12_ENTRY[id]] } else { return nil }
+}

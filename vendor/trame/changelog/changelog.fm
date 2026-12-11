@@ -1,0 +1,472 @@
+// Package changelog: a CHANGELOG.md made of fragments, one file per change in changelog.d/, assembled into a version's section
+// when the version is published. Branches never touch CHANGELOG.md nor the version, so two merges never conflict on them.
+// tools/changelog and release.ship call it.
+//
+// A fragment is changelog.d/<yyyyMMdd-HHmmss>-<subject>.md (subject: lowercase letters, digits and '-'):
+//     type: Added                       (Added | Changed | Deprecated | Removed | Fixed | Security)
+//                                       (a blank line, optional)
+//     **What changed**: the one entry, as it will read in the list (no leading "- "); indented "  - " lines are sub-items.
+//
+// CHANGELOG.md follows Keep a Changelog: `## [x.y.z] - yyyy-mm-dd hh:mm` sections (UTC), newest first, the versions' links at its end.
+// An `## [Unreleased]` section written by hand (a project from before the fragments) is read too: assemble moves its entries
+// into the version, after the fragments', and removes it.
+#module changelog
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:text/ascii"
+#import "std:collections"
+
+// Keep a Changelog's, in the order of a version's subsections.
+TYPE_NAMES := [6]string{"Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"}
+// A subject in a fragment's name, at most, and from where it may be cut at a '-'.
+SLUG_MAX :: 48
+SLUG_CUT_MIN :: 16
+// yyyyMMdd-HHmmss-
+NAME_STAMP_BYTES :: 16
+// a badge's colour, after its version
+@(private = "file") BADGE_HEX_BYTES :: 6
+
+// What is particular to a project.
+Project_Options :: struct {
+	root:        string,   // the checkout: its CHANGELOG.md and changelog.d/ ("": the current folder)
+	link:        string,   // a version's link, {} for the version: "https://github.com/o/r/releases/tag/v{}" ("": none)
+	// where the project keeps its version (nil: nowhere the package knows). check says when it differs from the last
+	// released one (a branch never writes it); assemble writes the new one after CHANGELOG.md. Each gets `user`.
+	version:     proc(root: string, user: rawptr) -> string,
+	set_version: proc(root, version: string, user: rawptr) -> bool,
+	user:        rawptr,
+}
+
+// A change: a fragment's file, or an entry of a hand-written [Unreleased] section (no name, no path).
+Fragment :: struct {
+	name, path: string,
+	type:       string,
+	lines:      []string,
+	problems:   collections.Array(string),
+}
+
+Changelog :: struct {
+	nl:             string,
+	lines:          []string,
+	first_release:  int,      // the line of the newest version's heading (-1: none)
+	last_version:   string,
+	unreleased:     int,      // the line of a hand-written "## [Unreleased]" (-1: none)
+	unreleased_end: int,      // the line after its body
+}
+
+@(private = "file") is_digit :: proc(c: u8) -> bool { return c >= '0' && c <= '9' }
+
+// The canonical name of a type ("added" -> "Added"), "" when it is none.
+canonical_type :: proc(t: string) -> string {
+	for n in TYPE_NAMES { if ascii.equal_fold(n, strings.trim_space(t)) { return n } }
+	return ""
+}
+
+@(private)
+split_lines :: proc(s: string) -> []string {
+	t, _ := strings.replace_all(s, "\r\n", "\n", context.temp_allocator)
+	return (strings.split(t, "\n", context.temp_allocator) or_else nil)
+}
+
+@(private)
+read_text :: proc(path: string) -> (string, bool) {
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	return string(data), err == .None
+}
+
+@(private) write_text :: proc(path, text: string) -> bool { return os.write_entire_file(path, transmute([]byte)text) == .None }
+
+@(private = "file") root_of :: proc(o: Project_Options) -> string { return o.root != "" ? o.root : "." }
+
+// A link's definition at the end of the file: "[label]: url".
+@(private = "file") is_link :: proc(l: string) -> bool { return strings.has_prefix(l, "[") && strings.contains(l, "]: ") }
+
+name_is_good :: proc(name: string) -> bool {
+	if !strings.has_suffix(name, ".md") || len(name) <= NAME_STAMP_BYTES + len(".md") { return false }
+	for i in 0 ..< NAME_STAMP_BYTES {
+		c := name[i]
+		if i == 8 || i == 15 { if c != '-' { return false } } else if !is_digit(c) { return false }
+	}
+	subject := name[NAME_STAMP_BYTES:len(name) - len(".md")]
+	if subject[0] == '-' || subject[len(subject) - 1] == '-' || strings.contains(subject, "--") { return false }
+	for c in transmute([]u8)subject { if !(c == '-' || is_digit(c) || (c >= 'a' && c <= 'z')) { return false } }
+	return true
+}
+
+read_fragment :: proc(name, path: string) -> (f: Fragment) {
+	f.name, f.path = name, path
+	f.problems.allocator = context.temp_allocator
+	if !name_is_good(name) { collections.append(&f.problems, "its name is not <yyyyMMdd-HHmmss>-<subject>.md (subject: a-z, 0-9 and -)") }
+	text, _ := read_text(path)
+	lines := split_lines(text)
+	i := 0
+	for i < len(lines) && strings.trim_space(lines[i]) == "" { i += 1 }
+	if i >= len(lines) { collections.append(&f.problems, "it is empty"); return }
+	head := strings.trim_space(lines[i])
+	colon := strings.index_byte(head, ':')
+	if colon < 0 || !ascii.equal_fold(strings.trim_space(head[:colon]), "type") {
+		collections.append(&f.problems, "its first line is not 'type: Added|Changed|Deprecated|Removed|Fixed|Security'")
+		return
+	}
+	said := strings.trim_space(head[colon + 1:])
+	f.type = canonical_type(said)
+	if f.type == "" { collections.append(&f.problems, fmt.temp("unknown type '{}' (Added, Changed, Deprecated, Removed, Fixed or Security)", said)) }
+	body := collections.array_make(string, 0, context.temp_allocator)
+	for l in lines[i + 1:] { collections.append(&body, strings.trim_right_space(l)) }
+	for body.count > 0 && body.data[0] == "" { collections.ordered_remove(&body, 0) }
+	for body.count > 0 && body.data[body.count - 1] == "" { (collections.pop(&body) or_else {}) }
+	if body.count == 0 { collections.append(&f.problems, "it has a type but no text"); return }
+	body.data[0] = strings.trim_prefix(body.data[0], "- ")
+	if strings.trim_space(body.data[0]) == "" { collections.append(&f.problems, "its text is empty") }
+	for l in collections.to_slice(&body) {
+		if l == "" { collections.append(&f.problems, `a blank line inside its text (one entry: sub-items are indented "  - " lines)`); break }
+		if strings.has_prefix(l, "#") { collections.append(&f.problems, "a heading inside its text (the type gives the section)"); break }
+		if strings.has_prefix(l, "- ") { collections.append(&f.problems, `several entries in one fragment (one change per fragment; sub-items are indented "  - ")`); break }
+	}
+	f.lines = collections.to_slice(&body)
+	return
+}
+
+// Newest first: a version lists its latest changes at the top.
+read_fragments :: proc(root: string, errors: ^collections.Array(string)) -> []Fragment {
+	out := collections.array_make(Fragment, 0, context.temp_allocator)
+	dir := fmt.temp("{}/changelog.d", root)
+	entries := os.read_directory(dir, context.temp_allocator) or { return nil }
+	for e in entries {
+		if e.type == .Directory { collections.append(errors, fmt.temp("changelog.d/{}: a folder (fragments are files)", e.name)); continue }
+		if e.name == "README.md" { continue }
+		collections.append(&out, read_fragment(e.name, fmt.temp("{}/{}", dir, e.name)))
+	}
+	slice.sort_by(collections.to_slice(&out), proc(a, b: Fragment) -> bool { return a.name > b.name })
+	return collections.to_slice(&out)
+}
+
+// A released version's heading "## [x.y.z] - ...": its version ("": it is not one).
+heading_version :: proc(line: string) -> string {
+	if !strings.has_prefix(line, "## [") { return "" }
+	rest := line[len("## ["):]
+	end := strings.index_byte(rest, ']')
+	if end <= 0 || !is_digit(rest[0]) || strings.count(rest[:end], ".") < 2 { return "" }
+	return rest[:end]
+}
+
+@(private = "file")
+is_unreleased :: proc(line: string) -> bool {
+	rest := strings.trim_prefix(strings.trim_space(line), "## [")
+	end := strings.index_byte(rest, ']')
+	return len(rest) < len(strings.trim_space(line)) && end > 0 && ascii.equal_fold(rest[:end], "unreleased")
+}
+
+version_is_good :: proc(v: string) -> bool {
+	end := len(v)
+	if i := strings.index_any(v, "-+"); i >= 0 { end = i }
+	parts := (strings.split(v[:end], ".", context.temp_allocator) or_else nil)
+	if len(parts) != 3 { return false }
+	for p in parts {
+		if p == "" { return false }
+		for c in transmute([]u8)p { if !is_digit(c) { return false } }
+	}
+	return true
+}
+
+read_changelog :: proc(root: string) -> (c: Changelog) {
+	text, _ := read_text(fmt.temp("{}/CHANGELOG.md", root))
+	c.nl = strings.contains(text, "\r\n") ? "\r\n" : "\n"
+	c.lines = split_lines(text)
+	c.first_release, c.unreleased = -1, -1
+	for l, i in c.lines {
+		if c.unreleased < 0 && is_unreleased(l) { c.unreleased = i }
+		if v := heading_version(l); v != "" {
+			c.first_release, c.last_version = i, v
+			break
+		}
+	}
+	if c.unreleased >= 0 {
+		c.unreleased_end = len(c.lines)
+		for i in c.unreleased + 1 ..< len(c.lines) {
+			if strings.has_prefix(c.lines[i], "## ") || is_link(c.lines[i]) { c.unreleased_end = i; break }
+		}
+	}
+	return
+}
+
+// The entries of a hand-written [Unreleased] section, as fragments of its subsections' types, in their order.
+unreleased_entries :: proc(c: Changelog) -> (entries: []Fragment, problems: collections.Array(string)) {
+	problems.allocator = context.temp_allocator
+	if c.unreleased < 0 { return }
+	out := collections.array_make(Fragment, 0, context.temp_allocator)
+	type := ""
+	lines: collections.Array(string)
+	flush :: proc(into: ^collections.Array(Fragment), kind: string, entry: ^collections.Array(string)) {
+		if entry.count == 0 { return }
+		for entry.count > 0 && entry^.data[entry.count - 1] == "" { (collections.pop(entry) or_else {}) }
+		collections.append(into, Fragment{type = kind, lines = collections.to_slice(entry)})
+		entry^ = {}
+	}
+	for raw in c.lines[c.unreleased + 1:c.unreleased_end] {
+		l := strings.trim_right_space(raw)
+		switch {
+		case strings.has_prefix(l, "### "):
+			flush(&out, type, &lines)
+			said := strings.trim_space(l[len("### "):])
+			type = canonical_type(said)
+			if type == "" { collections.append(&problems, fmt.temp("CHANGELOG.md: [Unreleased] has a subsection '{}' (Added, Changed, Deprecated, Removed, Fixed or Security)", said)) }
+		case strings.has_prefix(l, "- "):
+			flush(&out, type, &lines)
+			if type == "" && problems.count == 0 { collections.append(&problems, "CHANGELOG.md: [Unreleased] has an entry outside a subsection ### Added, ### Fixed...") }
+			lines = collections.array_make(string, 0, context.temp_allocator)
+			collections.append(&lines, l[len("- "):])
+		case l == "":
+			// (kept: an indented line after it is still the entry's; flush drops the blank lines at its end)
+			if lines.count > 0 { collections.append(&lines, l) }
+		case:
+			if lines.count > 0 { collections.append(&lines, l) } else { collections.append(&problems, fmt.temp("CHANGELOG.md: [Unreleased] has text outside an entry: '{}'", l)) }
+		}
+	}
+	flush(&out, type, &lines)
+	return collections.to_slice(&out), problems
+}
+
+// The body of a version's section: its subsections in the order of TYPE_NAMES, each with its changes in the given order.
+render_body :: proc(frags: []Fragment) -> []string {
+	out := collections.array_make(string, 0, context.temp_allocator)
+	for t in TYPE_NAMES {
+		first_of := true
+		for f in frags {
+			if f.type != t { continue }
+			if first_of {
+				if out.count > 0 { collections.append(&out, "") }
+				collections.append(&out, fmt.temp("### {}", t))
+				first_of = false
+			}
+			for l, i in f.lines { collections.append(&out, i == 0 ? fmt.temp("- {}", l) : l) }
+		}
+	}
+	return collections.to_slice(&out)
+}
+
+// What identifies an entry: its spaces do not count.
+entry_key :: proc(first: string) -> string {
+	return (strings.join((strings.fields(first, context.temp_allocator) or_else nil), " ", context.temp_allocator) or_else "")
+}
+
+// A fragment's subject from a text: its `strong` part first when there is one.
+slug :: proc(s: string) -> string {
+	text := s
+	if a := strings.index_string(text, "**"); a >= 0 {
+		if b := strings.index_string(text[a + 2:], "**"); b > 0 { text = text[a + 2:][:b] }
+	}
+	sb := strings.builder_make(0, context.temp_allocator)
+	dash := true   // (no dash at the start)
+	for c in transmute([]u8)(ascii.lower(text, context.temp_allocator) or_else "") {
+		if is_digit(c) || (c >= 'a' && c <= 'z') {
+			strings.builder_write_byte(&sb, c)
+			dash = false
+		} else if !dash {
+			strings.builder_write_byte(&sb, '-')
+			dash = true
+		}
+	}
+	out := strings.trim(strings.to_string(&sb), "-")
+	if len(out) > SLUG_MAX {
+		cut := strings.last_index_byte(out[:SLUG_MAX + 1], '-')
+		out = strings.trim(out[:cut > SLUG_CUT_MIN ? cut : SLUG_MAX], "-")
+	}
+	return out != "" ? out : "change"
+}
+
+// When a version is published, as its heading says it: its day and its time, UTC ("2026-11-15 14:07"): several versions
+// come out the same day, the time tells them apart, in the program's What's new as on its site.
+@(private)
+stamp_of :: proc(when_: time.Instant) -> string {
+	y, mo, d := time.date(when_)
+	h, mi, _ := time.clock(when_)
+	return fmt.temp("{:04}-{:02}-{:02} {:02}:{:02}", y, int(mo), d, h, mi)
+}
+
+// The folder of the fragments of the checkout at `root` ("": the current folder, as Project_Options.root; "/changelog.d" was
+// written at the root of the disk).
+@(private)
+fragments_dir :: proc(root: string) -> string { return fmt.temp("{}/changelog.d", root != "" ? root : ".") }
+
+// Writes a fragment: its path, or why not. `root`: the checkout ("": the current folder).
+new_fragment :: proc(root, type, subject, text: string, when_: time.Instant = 0) -> (path: string, why: string) {
+	t := canonical_type(type)
+	if t == "" { return "", fmt.temp("the type is Added, Changed, Deprecated, Removed, Fixed or Security (got '{}')", type) }
+	entry := strings.trim_space(text)
+	if entry == "" { return "", "no text" }
+	entry = strings.trim_prefix(entry, "- ")
+	now := when_ == 0 ? time.instant_now() : when_
+	y, mo, d := time.date(now)
+	h, mi, s := time.clock(now)
+	stem := fmt.temp("{:04}{:02}{:02}-{:02}{:02}{:02}-{}", y, int(mo), d, h, mi, s, slug(subject != "" ? subject : text))
+	dir := fragments_dir(root)
+	_ = os.make_directory_all(dir)
+	name := fmt.temp("{}.md", stem)
+	for k := 2; os.exists(fmt.temp("{}/{}", dir, name)); k += 1 { name = fmt.temp("{}-{}.md", stem, k) }
+	path = fmt.temp("{}/{}", dir, name)
+	body := (strings.join(split_lines(entry), "\n", context.temp_allocator) or_else "")
+	write_text(path, fmt.temp("type: {}\n\n{}\n", t, body))
+	f := read_fragment(name, path)
+	if f.problems.count > 0 {
+		_ = os.remove(path)
+		return "", fmt.temp("not a fragment: {}", (strings.join(collections.to_slice(&f.problems), "; ", context.temp_allocator) or_else ""))
+	}
+	return
+}
+
+// Whether all is well: what is wrong in `errors`, the number of fragments. `release`: and ready to tag that version.
+check :: proc(o: Project_Options, release: string = "") -> (errors: collections.Array(string), fragments: int) {
+	errors.allocator = context.temp_allocator
+	root := root_of(o)
+	c := read_changelog(root)
+	frags := read_fragments(root, &errors)
+	fragments = len(frags)
+	_, hand_problems := unreleased_entries(c)
+	collections.append_slice(&errors, collections.to_slice(&hand_problems))
+	released := collections.map_make(string, bool, 0, context.temp_allocator)
+	for l, i in c.lines {
+		if c.unreleased >= 0 && i >= c.unreleased && i < c.unreleased_end { continue }
+		if strings.has_prefix(l, "- ") { collections.set(&released, entry_key(l[2:]), true) }
+	}
+	seen := collections.map_make(string, string, 0, context.temp_allocator)
+	for f in frags {
+		for p in collections.to_slice(&f.problems) { collections.append(&errors, fmt.temp("changelog.d/{}: {}", f.name, p)) }
+		if len(f.lines) == 0 { continue }
+		key := entry_key(f.lines[0])
+		if collections.has(&released, key) { collections.append(&errors, fmt.temp("changelog.d/{}: already in a released section of CHANGELOG.md (assembled but not deleted)", f.name)) }
+		if other, twice := collections.get(&seen, key); twice { collections.append(&errors, fmt.temp("changelog.d/{}: the same text as changelog.d/{}", f.name, other)) } else { collections.set(&seen, key, f.name) }
+	}
+	roadmap_check(root, &errors)
+	if o.version != nil {
+		said := o.version(root, o.user)
+		if said == "" {
+			collections.append(&errors, "the version is not found in the sources")
+		} else if c.last_version != "" && said != c.last_version {
+			collections.append(&errors, fmt.temp("the sources say version {}, the last released one is {}: the version is written when a version is published, never by a branch", said, c.last_version))
+		}
+		if release != "" && said != release { collections.append(&errors, fmt.temp("the sources say version {}, not {}", said, release)) }
+	}
+	if release != "" {
+		if len(frags) > 0 { collections.append(&errors, fmt.temp("{} fragments are not assembled into {}", len(frags), release)) }
+		if c.unreleased >= 0 { collections.append(&errors, fmt.temp("CHANGELOG.md still has an [Unreleased] section, not assembled into {}", release)) }
+		if c.last_version != release { collections.append(&errors, fmt.temp("the latest section of CHANGELOG.md is '{}', not {}", c.last_version, release)) }
+	}
+	return
+}
+
+// The changes of the next version: the fragments, newest first, then a hand-written [Unreleased] section's entries.
+@(private = "file")
+pending :: proc(root: string, c: Changelog) -> (changes: []Fragment, errors: collections.Array(string)) {
+	errors.allocator = context.temp_allocator
+	frags := read_fragments(root, &errors)
+	for f in frags { for p in collections.to_slice(&f.problems) { collections.append(&errors, fmt.temp("changelog.d/{}: {}", f.name, p)) } }
+	hand, problems := unreleased_entries(c)
+	collections.append_slice(&errors, collections.to_slice(&problems))
+	all := collections.array_make(Fragment, 0, context.temp_allocator)
+	collections.append_slice(&all, frags)
+	collections.append_slice(&all, hand)
+	return collections.to_slice(&all), errors
+}
+
+// What the next version brings ("": nothing).
+preview :: proc(root: string) -> (text: string, errors: collections.Array(string)) {
+	changes: []Fragment
+	changes, errors = pending(root, read_changelog(root))
+	body := render_body(changes)
+	if len(body) == 0 { return "", errors }
+	return fmt.temp("{}\n", (strings.join(body, "\n", context.temp_allocator) or_else "")), errors
+}
+
+// The release: the version's section above the last one, its link with the others, a hand-written [Unreleased] section
+// gone, the version written (Project_Options.set_version), the fragments deleted. `date` "": now (its day and time, UTC). `entries`: the changes.
+assemble :: proc(o: Project_Options, version: string, date: string = "") -> (entries: int, errors: collections.Array(string)) {
+	root := root_of(o)
+	c := read_changelog(root)
+	changes: []Fragment
+	changes, errors = pending(root, c)
+	if errors.count > 0 { return }
+	if !version_is_good(version) { collections.append(&errors, fmt.temp("the version is x.y.z (got '{}')", version)); return }
+	for l in c.lines {
+		if heading_version(l) == version { collections.append(&errors, fmt.temp("CHANGELOG.md already has a section {}", version)); return }
+	}
+	if len(changes) == 0 { collections.append(&errors, "nothing to publish: no fragment in changelog.d/"); return }
+	// (without the [Unreleased] section nor its link: the fragments are what is not released)
+	lines := collections.array_make(string, 0, context.temp_allocator)
+	first_release := -1
+	for l, i in c.lines {
+		if c.unreleased >= 0 && i >= c.unreleased && i < c.unreleased_end { continue }
+		if is_link(l) && is_unreleased(fmt.temp("## {}", l)) { continue }
+		if i == c.first_release { first_release = lines.count }
+		collections.append(&lines, l)
+	}
+	day := date != "" ? date : stamp_of(time.instant_now())
+	all := collections.array_make(string, 0, context.temp_allocator)
+	at := first_release >= 0 ? first_release : lines.count
+	collections.append_slice(&all, collections.to_slice(&lines)[:at])
+	if first_release < 0 {
+		for all.count > 0 && all.data[all.count - 1] == "" { (collections.pop(&all) or_else {}) }
+		collections.append(&all, "")
+	}
+	collections.append_slice(&all, []string{fmt.temp("## [{}] - {}", version, day), ""})
+	collections.append_slice(&all, render_body(changes))
+	collections.append(&all, "")
+	if first_release >= 0 { collections.append_slice(&all, collections.to_slice(&lines)[at:]) } else { collections.append(&all, "") }
+	if o.link != "" {
+		ref := fmt.temp("[{}]: {}", version, fmt.temp(o.link, version))
+		link_at := -1
+		for l, i in collections.to_slice(&all) {
+			if is_link(l) && len(l) > 1 && is_digit(l[1]) { link_at = i; break }
+		}
+		if link_at >= 0 {
+			collections.insert(&all, link_at, ref)
+		} else {
+			for all.count > 0 && all.data[all.count - 1] == "" { (collections.pop(&all) or_else {}) }
+			collections.append_slice(&all, []string{"", ref, ""})
+		}
+	}
+	if !write_text(fmt.temp("{}/CHANGELOG.md", root), (strings.join(collections.to_slice(&all), c.nl, context.temp_allocator) or_else "")) {
+		collections.append(&errors, "CHANGELOG.md cannot be written")
+		return
+	}
+	if o.set_version != nil && !o.set_version(root, version, o.user) { collections.append(&errors, fmt.temp("the version {} cannot be written in the sources", version)) }
+	for f in changes { if f.path != "" { _ = os.remove(f.path) } }
+	return len(changes), errors
+}
+
+// The body of a version's section (its ### parts). ok = false: it has none.
+section :: proc(root, version: string) -> (body: string, ok: bool) {
+	c := read_changelog(root)
+	start := -1
+	for l, i in c.lines { if heading_version(l) == version { start = i; break } }
+	if start < 0 { return }
+	end := len(c.lines)
+	for i in start + 1 ..< len(c.lines) { if strings.has_prefix(c.lines[i], "## ") || is_link(c.lines[i]) { end = i; break } }
+	return fmt.temp("{}\n", strings.trim_space((strings.join(c.lines[start + 1:end], "\n", context.temp_allocator) or_else ""))), true
+}
+
+// A README's version badge (shields.io): `badge/version-<v>-<hex6>` and `alt="version <v>"`, the version replaced. What a
+// project's set_version writes along with its sources.
+with_badge :: proc(text, version: string) -> string {
+	out := text
+	BADGE :: "badge/version-"
+	if at := strings.index_string(out, BADGE); at >= 0 {
+		rest := out[at + len(BADGE):]
+		if end := strings.index_byte(rest, '"'); end > BADGE_HEX_BYTES {
+			escaped, _ := strings.replace_all(version, "-", "--", context.temp_allocator)
+			out = fmt.temp("{}{}{}{}", out[:at + len(BADGE)], escaped, rest[end - BADGE_HEX_BYTES - 1:end], rest[end:])
+		}
+	}
+	ALT :: `alt="version `
+	if at := strings.index_string(out, ALT); at >= 0 {
+		rest := out[at + len(ALT):]
+		if end := strings.index_byte(rest, '"'); end >= 0 {
+			out = fmt.temp("{}{}{}", out[:at + len(ALT)], version, rest[end:])
+		}
+	}
+	return out
+}

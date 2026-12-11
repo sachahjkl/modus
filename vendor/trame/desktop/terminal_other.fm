@@ -1,0 +1,6 @@
+#+build !windows
+#+build !linux
+#module desktop
+
+@(private)
+open_terminal_native :: proc(dir: string) -> bool { return false }

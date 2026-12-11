@@ -1,0 +1,1404 @@
+#+build windows
+#module platform
+
+#import "base:runtime"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:text/utf16"
+#import "std:text/unicode"
+win :: #import "std:sys/windows"
+base :: #import "../base"
+i18n :: #import "../i18n"
+#import "std:collections"
+#import "std:memory"
+
+Native_Window :: struct {
+	hwnd:           win.HWND,
+	cursor:         Cursor,
+	tracking_mouse: bool,
+	high_surrogate: u16,
+	in_poll:        bool,
+	closed:         bool,
+	dark_title:     bool,
+	cursors:        Cursor_State,   // the win32 cursors module
+	keep_events:    bool,           // wait_handle took input: the next poll_events adds to it
+	paint_requested: bool,          // WM_PAINT came during poll_events: take_paint_request
+	modal:          int,            // inside a loop of the system (move / size, menu): it owns the messages, frames come from WM_PAINT
+	display:        Display_Info,   // display_info's cache
+	display_stale:  bool,
+	integrated:     bool,           // set_integrated_title: the client area covers the title bar
+	overlay:        bool,           // open_overlay: a topmost popup over one monitor
+	overlay_keyboard: Overlay_Keyboard,   // an overlay's: Exclusive takes the keyboard at each showing, not only the first
+	fullscreen:     bool,
+	nc_tracking:    bool,           // TrackMouseEvent asked for WM_NCMOUSELEAVE
+	saved_style:    i32,            // before full screen
+	saved_place:    win.WINDOWPLACEMENT,
+	injected:       collections.Array(Event), // inject_event: synthetic input, handed out by the next poll_events after the system's own
+	border_color:   u32,            // set_border_color: the COLORREF given to the compositor
+	border_color_set: bool,
+	buttons_down:   Mouse_Buttons,   // pressed in this window and not yet released: the mouse stays captured until none is
+	returned:       int,            // events the last poll_events handed out: dropped at the next one (those that came since are kept)
+	stats:          Pump_Stats,
+	in_def_proc:    int,            // depth of DefWindowProc calls of the window procedure: the system's loops run inside them
+	sizemove:       int,            // move / size loops of the system open (size_move_step)
+	want_maximized: bool,           // set_placement asked for it: show_window shows the window maximized
+	dnd:            ^Dnd_State,     // drag and drop, made on first use
+	no_redirection: bool,           // made with WS_EX_NOREDIRECTIONBITMAP (open_window's transparent): GDI shows nothing in it
+	pixels:         win.HWND,       // show_pixels' layered popup, until the renderer's first present
+	pixels_surface: Pixels_Surface, // reusable DIBSection for show_pixels
+	pointers:       Pointer_State,  // fingers and pens
+	trays:          collections.Array(^Tray), // icons of the notification area this window receives
+	notify:         Notify_State,   // the toasts it showed
+	taskbar_list:   ^win.ITaskbarList3,   // its taskbar button's, once Explorer said the button exists
+	taskbar_icon:   win.HICON,      // the count's overlay icon
+	taskbar_com:    bool,           // the taskbar joined COM on the window's thread: its end leaves it
+	clip_watch:     bool,           // clipboard_watch: the window hears WM_CLIPBOARDUPDATE
+	clip_seen:      u32,            // clipboard_changed: the clipboard's sequence number last told
+	a11y:           rawptr,         // the accessibility adapter, nil when not compiled in
+	input_shield:   win.HWND,       // invisible owned popup forwarding input over native child HWNDs
+	input_shield_shown: bool,
+	input_shield_tracking: bool,
+	input_shield_rects: collections.Array([4]int),
+	// Offscreen window (open_window_offscreen): no HWND at all, so it runs where there is no desktop session (a service,
+	// an SSH login, a CI runner). It renders to an offscreen target the app resizes; input comes only through
+	// inject_event; the window state (size, place, state) is emulated. `off_event` is an auto-reset event the loop waits
+	// on (wait_event) and that wake / inject_event signal, in place of the message queue a real window has.
+	offscreen:      bool,
+	off_event:      win.HANDLE,
+	off_state:      Off_State,      // emulated window state (normal / minimized / maximized / fullscreen)
+	off_place:      [4]int,         // emulated outer rectangle (left, top, width, height): what getBounds reports
+	altgr:           AltGr_State,    // filters synthetic Left Ctrl + Right Alt on AltGr layouts
+	shown_once:      bool,           // true after first show_window/hide_window/open_overlay (unshown first-frame windows are not occluded)
+	hidden:          bool,           // true while hidden by hide_window; show_window bumps shown_again so host_frame calls surface_remake
+	occluded:        bool,           // cached result of z-order / visibility / cloak check
+	occlusion_dirty: bool,           // true until is_window_occluded re-evaluates z-order
+}
+
+// The emulated state of an offscreen window.
+Off_State :: enum u8 { Normal, Minimized, Maximized, Fullscreen }
+
+// Windows of this thread inside poll_events / wait_handle: while a window pumps the thread's messages, a repaint of
+// another window of the thread is left to the app's own loop (see WM_PAINT).
+@(private, thread_local) pumping: int
+
+@(private)
+TIMER_MODAL_FRAME :: 2   // (id 1 is poll_events' wait timeout)
+@(private)
+MODAL_FRAME_MS :: 16
+
+@(private = "file") WINDOWS_11_FIRST_BUILD :: 22000
+@(private = "file") WINDOW_START_OFFSET_PX :: 48     // from the corner of the work area, before the window is centred
+@(private = "file") WINDOW_FIRST_WIDTH_PX :: 640     // only until the dpi is known: open_window sizes it right after
+@(private = "file") WINDOW_FIRST_HEIGHT_PX :: 480
+@(private = "file") WINDOW_MAX_WORK_WIDTH :: 0.94    // of the work area: the client area leaves room for the frame
+@(private = "file") WINDOW_MAX_WORK_HEIGHT :: 0.92   // and for the title bar
+@(private = "file") WINDOW_MIN_WIDTH_PX :: 320       // at a scale of 1
+@(private = "file") WINDOW_MIN_HEIGHT_PX :: 240
+@(private = "file") WHEEL_NOTCH_UNITS :: 120         // WHEEL_DELTA
+@(private = "file") KEYDOWN_WAS_DOWN_BIT :: 1 << 30  // lParam of WM_KEYDOWN: the key was already down (auto-repeat)
+@(private = "file") KEY_EXTENDED_BIT     :: 1 << 24  // lParam of WM_KEY*: Right Ctrl / Right Alt / nav keys
+@(private = "file") SURROGATE_HIGH_FIRST :: 0xD800
+@(private = "file") SURROGATE_LOW_FIRST :: 0xDC00
+@(private = "file") SURROGATE_LOW_END :: 0xE000
+
+// The process's: Windows build number (RtlGetVersion), 0 until asked (atomic: any thread asks, all write the same number).
+@(private) os_build: Atomic(u32)
+
+// Windows 11 (build 22000 or later): rounded corners, Snap Layouts, a frame drawn by the compositor around the window.
+is_windows_11 :: proc() -> bool { return windows_build() >= WINDOWS_11_FIRST_BUILD }
+
+// The Windows build number (10240: the first Windows 10).
+@(private)
+windows_build :: proc() -> u32 {
+	build := os_build.load()
+	if build == 0 {
+		vi := win.OSVERSIONINFOEXW{dwOSVersionInfoSize = size_of(win.OSVERSIONINFOEXW)}
+		win.RtlGetVersion(&vi)
+		build = max(vi.dwBuildNumber, 1)
+		os_build.store(build)
+	}
+	return build
+}
+
+@(private) WINDOW_CLASS_NAME :: "trame_window"
+// The process's window class, registered by the first window of any thread.
+@(private) window_class: sync.Once
+
+// The program's id on the desktop: Linux's app_id / WM_CLASS. Windows groups windows by the AppUserModelID, which the
+// program declares itself (SetCurrentProcessExplicitAppUserModelID).
+set_app_id :: proc(id: string) {}
+
+// Whether a window can exist unseen (made and never shown, its frames still rendered): on Windows, yes (a window that
+// show_window is never called for). See the linux platform.
+can_hide_windows :: proc() -> bool { return true }
+
+// Open a window. `size` is in logical pixels (96 dpi): it is scaled by the DPI of the monitor the window lands on
+// and clamped to the monitor work area (CW_USEDEFAULT can pick a non-primary monitor with another DPI).
+// `transparent`: no GDI redirection surface, for a renderer that presents with alpha (render.init `transparent`). When
+// gdi_presents() is true (Vulkan on Windows), the window keeps its GDI surface and is opaque.
+// `integrated_title`: the app draws the title bar (set_integrated_title); `size` is then the whole window's inside.
+// Returns nil when the system could not make the window.
+open_window :: proc(title: string, size: [2]int, user: rawptr = nil, on_frame: proc(user: rawptr) = nil, transparent: bool = false, integrated_title: bool = false) -> ^Window {
+	instance := window_class_register()
+
+	w, _ := memory.new(Window, context.allocator)
+	w.user = user
+	w.on_frame = on_frame
+	w.dpi_scale = 1
+	w.display_stale = true
+	w.integrated = integrated_title
+
+	// made on the monitor the user is on, so that it gets that monitor's DPI and refresh rate from the start: CW_USEDEFAULT puts it on the
+	// primary one whatever program launched it
+	at_x, at_y := i32(win.CW_USEDEFAULT), i32(win.CW_USEDEFAULT)
+	if start := start_monitor_work_area(); start.right > start.left { at_x, at_y = start.left + WINDOW_START_OFFSET_PX, start.top + WINDOW_START_OFFSET_PX }
+	wtitle := base.utf8_to_wstring(title_shown(title), context.temp_allocator)
+	w.no_redirection = transparent && !gdi_presents()
+	w.hwnd = win.CreateWindowExW(w.no_redirection ? win.WS_EX_NOREDIRECTIONBITMAP : 0, base.utf8_to_wstring(WINDOW_CLASS_NAME), wtitle, win.WS_OVERLAPPEDWINDOW,
+		at_x, at_y, WINDOW_FIRST_WIDTH_PX, WINDOW_FIRST_HEIGHT_PX, nil, nil, instance, w)
+	if w.hwnd == nil {   // out of resources (USER handles, memory): no window
+		memory.free(w, context.allocator)
+		return nil
+	}
+	taskbar_listen(w)
+	occlusion_attach(w)
+	return open_window_sized(w, size)
+}
+
+// The process's DPI awareness and window class, set once by the first window of any thread (open_window, open_overlay).
+@(private)
+window_class_register :: proc() -> win.HINSTANCE {
+	win.SetProcessDpiAwarenessContext(win.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+	sync.once_do(&window_class, proc() {
+		instance := win.HINSTANCE(win.GetModuleHandleW(nil))
+		app_identity_declare()
+		// (every window of the class, main or secondary: the exe's icon, resource 1, at the taskbar's and the title's size)
+		wc := win.WNDCLASSEXW{
+			cbSize        = size_of(win.WNDCLASSEXW),
+			style         = win.CS_HREDRAW | win.CS_VREDRAW | win.CS_DBLCLKS,
+			lpfnWndProc   = window_proc,
+			hInstance     = instance,
+			hIcon         = app_icon_load(instance, win.GetSystemMetrics(win.SM_CXICON)),
+			hIconSm       = app_icon_load(instance, win.GetSystemMetrics(win.SM_CXSMICON)),
+			hCursor       = nil,
+			lpszClassName = base.utf8_to_wstring(WINDOW_CLASS_NAME),
+		}
+		win.RegisterClassExW(&wc)
+		native_shield_class_register(instance)
+		pixels_class_register(instance)
+	})
+	return win.HINSTANCE(win.GetModuleHandleW(nil))
+}
+
+// The rest of open_window: the window's scale, then its size from `size` (logical), centred on the work area.
+@(private = "file")
+open_window_sized :: proc(w: ^Window, size: [2]int) -> ^Window {
+	dpi := win.GetDpiForWindow(w.hwnd)
+	w.dpi_scale = f32(dpi) / DPI_BASE
+	if dpi == 0 { w.dpi_scale = 1 }
+
+	// size the *outer* window from the desired client size, clamped to the work area
+	mon := win.MonitorFromWindow(w.hwnd, .MONITOR_DEFAULTTONEAREST)
+	mi := win.MONITORINFO{cbSize = size_of(win.MONITORINFO)}
+	win.GetMonitorInfoW(mon, &mi)
+	work_w := int(mi.rcWork.right - mi.rcWork.left)
+	work_h := int(mi.rcWork.bottom - mi.rcWork.top)
+	cw := min(int(f32(size.x) * w.dpi_scale), int(f32(work_w) * WINDOW_MAX_WORK_WIDTH))
+	ch := min(int(f32(size.y) * w.dpi_scale), int(f32(work_h) * WINDOW_MAX_WORK_HEIGHT))
+	ow, oh := outer_size(w, cw, ch, dpi)
+	x := int(mi.rcWork.left) + (work_w - ow) / 2
+	y := int(mi.rcWork.top) + (work_h - oh) / 2
+	// (with an integrated title bar SWP_FRAMECHANGED makes the system ask WM_NCCALCSIZE again)
+	win.SetWindowPos(w.hwnd, nil, i32(x), i32(y), i32(ow), i32(oh), win.SWP_NOZORDER | win.SWP_NOACTIVATE | win.SWP_FRAMECHANGED)
+	update_client_size(w)
+	a11y_attach(w)   // (before the window is shown: never while WM_GETOBJECT is handled)
+	return w
+}
+
+// A window with no HWND: it renders to an offscreen target and never appears on any desktop, so it runs where there is
+// no desktop session at all (a Windows service in session 0, an SSH login, a CI runner). `size` is the client area in
+// physical pixels (not scaled: the caller sets the scale with `dpi_scale`, as a headless browser emulates a display);
+// `dpi_scale` is dpi/96 (1 for 96 dpi). Input reaches it only through inject_event; its state (size, place, window
+// state) is emulated. The caller drives the frames itself (there is no WM_PAINT): build, submit, and read the frame
+// back with render.capture_* (which works offscreen on both backends). Returns nil only when the wake event cannot be
+// made. Pair with render.init_offscreen for the renderer. Free with destroy_window as a real window.
+open_window_offscreen :: proc(title: string, size: [2]int, dpi_scale: f32 = 1, user: rawptr = nil, on_frame: proc(user: rawptr) = nil) -> ^Window {
+	_ = title
+	ev := win.CreateEventW(nil, false, false, nil)   // auto-reset: wait_event waits on it, wake / inject_event signal it
+	if ev == nil { return nil }
+	w, _ := memory.new(Window, context.allocator)
+	w.user = user
+	w.on_frame = on_frame
+	w.offscreen = true
+	w.off_event = ev
+	w.dpi_scale = dpi_scale > 0 ? dpi_scale : 1
+	w.focused = true
+	w.active = true
+	w.size = {max(size.x, 1), max(size.y, 1)}
+	w.off_state = .Normal
+	// an emulated place: a sensible top-left and the client size (getBounds reports it; a remote client reads it)
+	w.off_place = {0, 0, w.size.x, w.size.y}
+	offscreen_opened()
+	return w
+}
+
+// The work area of the monitor a new window should open on: the one of the window the user is working in (the program that launched
+// this one is usually in front), else the one under the pointer. Empty when neither can be had (the system chooses then).
+@(private)
+start_monitor_work_area :: proc() -> win.RECT {
+	mon: win.HMONITOR
+	if fg := win.GetForegroundWindow(); fg != nil {
+		mon = win.MonitorFromWindow(fg, .MONITOR_DEFAULTTONULL)
+	}
+	if mon == nil {
+		pt: win.POINT
+		if win.GetCursorPos(&pt) { mon = win.MonitorFromPoint(pt, .MONITOR_DEFAULTTONEAREST) }
+	}
+	if mon == nil { return {} }
+	mi := win.MONITORINFO{cbSize = size_of(win.MONITORINFO)}
+	if !win.GetMonitorInfoW(mon, &mi) { return {} }
+	return mi.rcWork
+}
+
+// Outer size of a window whose client area is cw x ch: the frame around it (no top frame nor caption with an
+// integrated title bar: the client area starts at the window's top).
+@(private)
+outer_size :: proc(w: ^Window, cw, ch: int, dpi: u32) -> (int, int) {
+	rect := win.RECT{0, 0, i32(cw), i32(ch)}
+	win.AdjustWindowRectExForDpi(&rect, win.WS_OVERLAPPEDWINDOW, false, 0, dpi)
+	if w.integrated { rect.top = 0 }
+	return int(rect.right - rect.left), int(rect.bottom - rect.top)
+}
+
+// Resize the window so its client area is `size` logical pixels (scaled by the window's DPI).
+// A command line split as the system does, in UTF-8.
+args_from_command_line :: proc(line: win.wstring, allocator: Allocator = context.allocator) -> []string {
+	n: i32
+	argv := win.CommandLineToArgvW(line, &n)
+	if argv == nil { return nil }
+	defer win.LocalFree(argv)
+	args, _ := memory.make_slice(string, int(n), allocator)
+	for i in 0 ..< int(n) { args[i], _ = base.wstring_to_utf8(argv[i], -1, allocator) }
+	return args
+}
+
+// os.args comes from the C runtime's main, whose arguments went through the ANSI code page: "Łódź" arrives as "L\xf3dz" and
+// "Привет" as "??????". Any program that opens a window gets them from the system instead, before its main.
+@(init, private = "file")
+args_utf8 :: proc "contextless" () {
+	context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+	if args := args_from_command_line(win.GetCommandLineW()); len(args) > 0 { os.args = args }
+}
+
+set_size :: proc(w: ^Window, size: [2]int) {
+	if w.offscreen {
+		// no window to resize: set the client size the app renders at (already in physical pixels for the offscreen path)
+		w.size = {max(size.x, 1), max(size.y, 1)}
+		w.off_place[2], w.off_place[3] = w.size.x, w.size.y
+		return
+	}
+	if w.overlay { return }   // (its size is its monitor's)
+	dpi := win.GetDpiForWindow(w.hwnd)
+	ow, oh := outer_size(w, int(f32(size.x) * w.dpi_scale), int(f32(size.y) * w.dpi_scale), dpi)
+	win.SetWindowPos(w.hwnd, nil, 0, 0, i32(ow), i32(oh), win.SWP_NOMOVE | win.SWP_NOZORDER | win.SWP_NOACTIVATE)
+	update_client_size(w)
+}
+
+////////////////////////////////
+// Integrated title bar, window state
+
+// Switches between the system's title bar and one drawn by the app, at any time: the window keeps its outer rect (the
+// client area grows by the old title bar, or shrinks back). With `on`, the app reports its title bar every frame with
+// set_chrome_regions (the toolkit's ui does it when Build_Params.window is set) and draws the caption buttons
+// (ui.window_buttons).
+set_integrated_title :: proc(w: ^Window, on: bool) {
+	if w.integrated == on { return }
+	w.integrated = on
+	chrome_regions_clear(&w.chrome)
+	if w.offscreen { return }
+	win.SetWindowPos(w.hwnd, nil, 0, 0, 0, 0, win.SWP_NOMOVE | win.SWP_NOSIZE | win.SWP_NOZORDER | win.SWP_NOACTIVATE | win.SWP_FRAMECHANGED)
+	update_client_size(w)
+}
+
+is_integrated_title :: proc(w: ^Window) -> bool { return w.integrated }
+
+// Whether the system can draw this window's title bar (set_integrated_title false): on Windows, always.
+system_title_available :: proc(w: ^Window) -> bool { return true }
+
+is_maximized :: proc(w: ^Window) -> bool { return w.offscreen ? w.off_state == .Maximized : bool(win.IsZoomed(w.hwnd)) }
+is_minimized :: proc(w: ^Window) -> bool { return w.offscreen ? w.off_state == .Minimized : bool(win.IsIconic(w.hwnd)) }
+is_fullscreen :: proc(w: ^Window) -> bool { return w.offscreen ? w.off_state == .Fullscreen : w.fullscreen }
+
+minimize :: proc(w: ^Window) {
+	if w.offscreen { w.off_state = .Minimized; return }
+	win.PostMessageW(w.hwnd, win.WM_SYSCOMMAND, win.SC_MINIMIZE, 0)
+}
+
+// Maximizes, or restores a maximized window (the maximize / restore caption button, a double click on the title bar).
+toggle_maximize :: proc(w: ^Window) {
+	if w.offscreen { w.off_state = w.off_state == .Maximized ? .Normal : .Maximized; return }
+	set_fullscreen(w, false)   // (the frame it restores: a maximized window is not full screen any more)
+	win.PostMessageW(w.hwnd, win.WM_SYSCOMMAND, is_maximized(w) ? win.SC_RESTORE : win.SC_MAXIMIZE, 0)
+}
+
+// Asks the window to close as the close button of the system does (the app sees a .Close event).
+request_close :: proc(w: ^Window) {
+	if w.offscreen { inject_event(w, Event{kind = .Close}); win.SetEvent(w.off_event); return }
+	win.PostMessageW(w.hwnd, win.WM_SYSCOMMAND, win.SC_CLOSE, 0)
+}
+
+// Full screen: the window covers its monitor, without frame nor title bar (F11). Off: back to where it was, maximized or not.
+set_fullscreen :: proc(w: ^Window, on: bool) {
+	if w.offscreen {
+		if on { w.off_state = .Fullscreen } else if w.off_state == .Fullscreen { w.off_state = .Normal }
+		return
+	}
+	if w.fullscreen == on { return }
+	if on {
+		w.saved_place = {length = size_of(win.WINDOWPLACEMENT)}
+		win.GetWindowPlacement(w.hwnd, &w.saved_place)
+		w.saved_style = win.GetWindowLongW(w.hwnd, win.GWL_STYLE)
+		mi := win.MONITORINFO{cbSize = size_of(win.MONITORINFO)}
+		win.GetMonitorInfoW(win.MonitorFromWindow(w.hwnd, .MONITOR_DEFAULTTONEAREST), &mi)
+		w.fullscreen = true
+		win.SetWindowLongW(w.hwnd, win.GWL_STYLE, i32(u32(w.saved_style) & ~win.WS_OVERLAPPEDWINDOW))
+		r := mi.rcMonitor
+		win.SetWindowPos(w.hwnd, win.HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, win.SWP_NOOWNERZORDER | win.SWP_FRAMECHANGED)
+	} else {
+		w.fullscreen = false
+		win.SetWindowLongW(w.hwnd, win.GWL_STYLE, w.saved_style)
+		win.SetWindowPlacement(w.hwnd, &w.saved_place)
+		win.SetWindowPos(w.hwnd, nil, 0, 0, 0, 0, win.SWP_NOMOVE | win.SWP_NOSIZE | win.SWP_NOZORDER | win.SWP_NOOWNERZORDER | win.SWP_FRAMECHANGED)
+	}
+	w.display_stale = true
+	update_client_size(w)
+}
+
+// The system menu (Restore, Move, Size, Minimize, Maximize, Close) at `pos` (client pixels), as a right click on a
+// title bar of the system opens it. The chosen command runs as if it came from the system's title bar.
+// The menu's loop paints the window from WM_PAINT (on_frame) until it closes: call it outside the app's build and
+// drawing (after the frame), or its frame is made inside the one being built (ui.building tells).
+show_system_menu :: proc(w: ^Window, pos: [2]f32) {
+	menu := win.GetSystemMenu(w.hwnd, false)
+	if menu == nil { return }
+	maxed := is_maximized(w)
+	state :: proc(on: bool) -> u32 { return on ? win.MF_ENABLED : win.MF_GRAYED }
+	win.EnableMenuItem(menu, win.SC_RESTORE, win.MF_BYCOMMAND | state(maxed))
+	win.EnableMenuItem(menu, win.SC_MOVE, win.MF_BYCOMMAND | state(!maxed))
+	win.EnableMenuItem(menu, win.SC_SIZE, win.MF_BYCOMMAND | state(!maxed))
+	win.EnableMenuItem(menu, win.SC_MINIMIZE, win.MF_BYCOMMAND | win.MF_ENABLED)
+	win.EnableMenuItem(menu, win.SC_MAXIMIZE, win.MF_BYCOMMAND | state(!maxed))
+	win.EnableMenuItem(menu, win.SC_CLOSE, win.MF_BYCOMMAND | win.MF_ENABLED)
+	win.SetMenuDefaultItem(menu, win.SC_CLOSE, 0)
+	pt := win.POINT{i32(pos.x), i32(pos.y)}
+	win.ClientToScreen(w.hwnd, &pt)
+	cmd := win.TrackPopupMenu(menu, win.TPM_RETURNCMD | win.TPM_LEFTALIGN | win.TPM_TOPALIGN | win.TPM_RIGHTBUTTON, pt.x, pt.y, 0, w.hwnd, nil)
+	if cmd != 0 { win.PostMessageW(w.hwnd, win.WM_SYSCOMMAND, win.WPARAM(cmd), 0) }
+}
+
+// Whether show_system_menu shows a menu: on Windows, for any window that is not offscreen.
+system_menu_available :: proc(w: ^Window) -> bool { return w != nil && !w.offscreen }
+
+// Windows 10 draws no line along the top of a window whose client area covers its title bar: the app draws it there
+// (1 px, the theme's border colour) while the window is neither maximized nor full screen.
+// The system draws a window's outline on Windows.
+needs_frame_outline :: proc(w: ^Window) -> bool { return false }
+
+needs_top_border :: proc(w: ^Window) -> bool {
+	return w.integrated && !w.fullscreen && !is_windows_11() && !is_maximized(w)
+}
+
+user32_chrome :: #foreign "system:User32.lib"
+@(default_calling_convention = "system", private)
+#foreign user32_chrome {
+	GetIconInfo :: proc(icon: win.HICON, info: ^win.ICONINFO) -> win.BOOL ---
+}
+
+// The exe's icon (resource id 1, the one the window and the taskbar show) at `size` x `size` pixels, as RGBA8 with
+// straight alpha (sRGB): for an app that draws it in its own title bar. ok = false when the exe has no icon.
+app_icon_rgba :: proc(size: int, allocator: Allocator = context.allocator) -> (pixels: []u8, ok: bool) {
+	instance := win.HINSTANCE(win.GetModuleHandleW(nil))
+	icon := win.HICON(win.LoadImageW(instance, transmute(win.LPCWSTR)uintptr(1), win.IMAGE_ICON, i32(size), i32(size), win.LR_DEFAULTCOLOR))
+	if icon == nil { return nil, false }
+	defer win.DestroyIcon(icon)
+	info: win.ICONINFO
+	if !GetIconInfo(icon, &info) { return nil, false }
+	defer { if info.hbmColor != nil { win.DeleteObject(win.HGDIOBJ(info.hbmColor)) }; if info.hbmMask != nil { win.DeleteObject(win.HGDIOBJ(info.hbmMask)) } }
+	if info.hbmColor == nil { return nil, false }
+	bmi := win.BITMAPINFO{bmiHeader = {biSize = size_of(win.BITMAPINFOHEADER), biWidth = i32(size), biHeight = -i32(size), biPlanes = 1, biBitCount = 32, biCompression = win.BI_RGB}}
+	dc := win.CreateCompatibleDC(nil)
+	defer win.DeleteDC(dc)
+	pixels, _ = memory.make_slice(u8, size * size * 4, allocator)
+	if win.GetDIBits(dc, info.hbmColor, 0, u32(size), raw_data(pixels), &bmi, win.DIB_RGB_COLORS) == 0 {
+		memory.free(pixels, allocator)
+		return nil, false
+	}
+	// icons keep straight alpha: BGRA to RGBA
+	any_alpha := false
+	for i := 0; i < len(pixels); i += 4 {
+		pixels[i], pixels[i + 2] = pixels[i + 2], pixels[i]
+		if pixels[i + 3] != 0 { any_alpha = true }
+	}
+	if !any_alpha { for i := 3; i < len(pixels); i += 4 { pixels[i] = 255 } }   // an icon without alpha: opaque
+	return pixels, true
+}
+
+// Thickness of the resize band along the top of an integrated title bar, and of the system's frame (physical pixels).
+resize_border :: proc(w: ^Window) -> int {
+	if w.offscreen { return int(RESIZE_BAND_PX * w.dpi_scale) }   // a plausible frame band at the emulated scale (no window to resize)
+	dpi := win.GetDpiForWindow(w.hwnd)
+	return int(win.GetSystemMetricsForDpi(win.SM_CYFRAME, dpi) + win.GetSystemMetricsForDpi(win.SM_CXPADDEDBORDER, dpi))
+}
+
+show_window :: proc(w: ^Window) {
+	if w.offscreen {
+		// nothing to show: a headless window is only ever seen through a remote capture
+		if w.want_maximized { w.off_state = .Maximized; w.want_maximized = false }
+		return
+	}
+	if w.hidden {
+		w.hidden = false
+		w.shown_again += 1
+		w.paint_requested = true
+	}
+	if w.overlay {
+		// (On_Demand takes the keyboard only when clicked. Exclusive takes it at each showing: shown again without it, a
+		// region chooser's Escape did nothing until a first click)
+		if w.overlay_keyboard == .Exclusive {
+			win.ShowWindow(w.hwnd, win.SW_SHOW)
+			win.SetForegroundWindow(w.hwnd)
+		} else {
+			win.ShowWindow(w.hwnd, win.SW_SHOWNOACTIVATE)
+		}
+		w.shown_once = true
+		w.occlusion_dirty = true
+		return
+	}
+	win.ShowWindow(w.hwnd, w.want_maximized ? win.SW_SHOWMAXIMIZED : win.SW_SHOW)
+	w.want_maximized = false
+	w.shown_once = true
+	w.occlusion_dirty = true
+	win.SetForegroundWindow(w.hwnd)
+}
+
+// Takes the window off the screen (and off the taskbar); show_window brings it back. Its frames are the program's to stop,
+// as on Linux, where a hidden window's frame would wait for a screen. A no-op for an offscreen window.
+hide_window :: proc(w: ^Window) {
+	if w.offscreen { return }
+	w.shown_once = true
+	w.occlusion_dirty = true
+	if win.IsWindowVisible(w.hwnd) { w.hidden = true }
+	win.ShowWindow(w.hwnd, win.SW_HIDE)
+}
+
+// Brings an already-shown window to the front and gives it the keyboard focus (the user asked to switch to it). A no-op
+// for an offscreen window. On Wayland a client cannot raise itself, so there it is best effort (the Linux backend).
+// Brings the window to the front (Windows has no activation token: the foreground rules decide, as raise_window).
+raise_window_token :: proc(w: ^Window, token: string) { raise_window(w) }
+
+// No activation token on Windows: "".
+activation_token_from_env :: proc(allocator: Allocator = context.allocator) -> string { return "" }
+
+raise_window :: proc(w: ^Window) {
+	if w == nil || w.offscreen { return }
+	// (a second start hands its request to this copy, whose window may be minimized: SetForegroundWindow alone does not
+	// restore it, and the user would see only a flash; the second copy allowed this process the foreground)
+	if win.IsIconic(w.hwnd) { win.ShowWindow(w.hwnd, win.SW_RESTORE) }
+	win.BringWindowToTop(w.hwnd)
+	win.SetForegroundWindow(w.hwnd)
+	w.occlusion_dirty = true
+}
+
+// Whether the window is on screen (mapped and not minimized). An offscreen window is never "visible" in this sense.
+is_window_visible :: proc(w: ^Window) -> bool {
+	if w == nil || w.offscreen { return false }
+	return bool(win.IsWindowVisible(w.hwnd))
+}
+
+set_title :: proc(w: ^Window, title: string) {
+	if w.offscreen { return }
+	win.SetWindowTextW(w.hwnd, base.utf8_to_wstring(title_shown(title), context.temp_allocator))
+}
+
+// The title the system shows (the taskbar, Alt+Tab, the system's title bar): a process with an administrator's rights
+// says so, as Windows' own consoles do, so that the person knows which window acts with them (base.restricted).
+title_shown :: proc(title: string) -> string {
+	if !base.restricted() { return title }
+	return (strings.concatenate([]string{title, " ", i18n.tr("(Administrator)")}, context.temp_allocator) or_else "")
+}
+
+// Path of a font in the Windows font folder (%WINDIR%\Fonts), e.g. system_font_path("segoeui.ttf").
+system_font_path :: proc(file: string, allocator: Allocator = context.temp_allocator) -> string {
+	buf: [win.MAX_PATH]u16
+	n := win.GetWindowsDirectoryW(win.wstring(&buf[0]), win.MAX_PATH)
+	dir := "C:\\Windows"
+	if n > 0 && n < win.MAX_PATH {
+		if s, err := base.wstring_to_utf8(win.wstring(&buf[0]), int(n), allocator); err == nil { dir = s }
+	}
+	return (strings.concatenate([]string{dir, "\\Fonts\\", file}, allocator) or_else "")
+}
+
+// Translucent window: the OS backdrop (acrylic: blurred desktop, Windows 11 22H2+) shows wherever the app draws with
+// alpha < 1. The renderer must clear to transparent black. Returns false when the OS does not support it.
+set_backdrop :: proc(w: ^Window, on: bool) -> bool {
+	if w.offscreen { return false }
+	m := on ? win.MARGINS{-1, -1, -1, -1} : win.MARGINS{}
+	win.DwmExtendFrameIntoClientArea(w.hwnd, &m)
+	kind: i32 = on ? 3 : 1   // DWMSBT_TRANSIENTWINDOW (acrylic) : DWMSBT_NONE
+	hr := win.DwmSetWindowAttribute(w.hwnd, u32(win.DWMWINDOWATTRIBUTE.DWMWA_SYSTEMBACKDROP_TYPE), &kind, size_of(kind))
+	return !on || win.SUCCEEDED(hr)
+}
+
+// Windows 11 rounds window corners; `square` turns that off (no effect on Windows 10, which never rounds them).
+set_square_corners :: proc(w: ^Window, square: bool) {
+	if w.offscreen { return }
+	pref: i32 = square ? 1 : 0   // DWMWCP_DONOTROUND : DWMWCP_DEFAULT
+	win.DwmSetWindowAttribute(w.hwnd, 33, &pref, size_of(pref))   // DWMWA_WINDOW_CORNER_PREFERENCE
+}
+
+// The 1-pixel border Windows 11 draws around the window (DWMWA_BORDER_COLOR): an opaque color (0xRRGGBB), or nil for
+// the system's. With an integrated title bar, the system's border is drawn half transparent along the top edge, over
+// the app's tab strip: a line of whatever lies behind the window shows there (a console's text). An app that draws its
+// title bar gives the color of its edge. No effect on Windows 10 (no such border). Cheap to call every frame.
+set_border_color :: proc(w: ^Window, rgb: Maybe(u32)) {
+	if w.offscreen || !is_windows_11() { return }
+	DWMWA_BORDER_COLOR :: 34
+	DWMWA_COLOR_DEFAULT :: 0xFFFFFFFF
+	v: u32 = DWMWA_COLOR_DEFAULT
+	if c, ok := rgb.?; ok { v = (c >> 16 & 0xFF) | (c & 0xFF00) | (c & 0xFF) << 16 }   // COLORREF is 0x00BBGGRR
+	if w.border_color_set && w.border_color == v { return }
+	w.border_color, w.border_color_set = v, true
+	win.DwmSetWindowAttribute(w.hwnd, DWMWA_BORDER_COLOR, &v, size_of(v))
+}
+
+// Matches the OS title bar to a dark or light theme.
+set_dark_title :: proc(w: ^Window, dark: bool) {
+	if w.dark_title == dark { return }
+	w.dark_title = dark   // (an offscreen window records it too: a view's window follows its owner's, a test reads it)
+	if w.offscreen { return }
+	v := win.BOOL(dark)
+	win.DwmSetWindowAttribute(w.hwnd, u32(win.DWMWINDOWATTRIBUTE.DWMWA_USE_IMMERSIVE_DARK_MODE), &v, size_of(v))
+}
+
+// What set_dark_title gave the window last (false: none).
+is_dark_title :: proc(w: ^Window) -> bool { return w.dark_title }
+
+is_closed :: proc(w: ^Window) -> bool { return w.closed }
+
+// Whether the window has no HWND (open_window_offscreen): a headless window that renders to an offscreen target.
+is_offscreen :: proc(w: ^Window) -> bool { return w.offscreen }
+
+// The native handles a renderer makes a surface from (neutral; see Surface_Handles). An offscreen window has none.
+native_surface_handles :: proc(w: ^Window) -> Surface_Handles {
+	if w == nil || w.offscreen || w.hwnd == nil { return {} }
+	return {backend = .Windows, hwnd = rawptr(w.hwnd), hinstance = rawptr(win.GetModuleHandleW(nil)), see_through = w.overlay}
+}
+
+// An opaque wake handle an offscreen window waits on in wait_event / poll_events, for a thread that wants to wake the loop
+// (host.post from a server thread): wake_signal(it). nil for a window with a message queue (wake it with `wake`). Reading
+// it is thread-safe (the handle does not change for the life of the window); wake_signal is thread-safe. The handle is
+// the system's own (a Win32 auto-reset event here, an eventfd on Linux): pass it back to wake_signal, do not cast it.
+wake_handle :: proc(w: ^Window) -> rawptr { return w != nil && w.offscreen ? rawptr(w.off_event) : nil }
+
+// Signals a wake handle got from wake_handle, waking the window's loop (thread-safe). The neutral form of SetEvent.
+wake_signal :: proc(h: rawptr) { if h != nil { win.SetEvent(win.HANDLE(h)) } }
+
+// Destroys the window and what it holds (its cursors, drawn and custom; its event list; its title bar's regions),
+// then frees `w`. A process that ends with its window open needs not call it. Not from a callback running under the window
+// (on_frame, a Drop_Sync, a drop during its drag): the message or the drag that called it still reads the window.
+destroy_window :: proc(w: ^Window) {
+	if w == nil { return }
+	if w.destroy_hook != nil { w.destroy_hook(w, w.destroy_hook_user) }
+	dnd_destroy(w)   // (revoked while the window exists)
+	tray_destroy_all(w)
+	notify_detach(w)
+	taskbar_end(w)   // (while the window exists: the overlay and the progress go with its button)
+	if w.clip_watch { clipboard_watch(w, false) }
+	pointer_state_destroy(&w.pointers)
+	a11y_detach(w)
+	native_shield_destroy(w)
+	drop_pixels(w)
+	occlusion_detach(w)
+	if w.hwnd != nil {
+		// Disarm any active modal frame timer before detaching GWLP_USERDATA so DestroyWindow never leaves it armed.
+		if w.modal > 0 { win.KillTimer(w.hwnd, TIMER_MODAL_FRAME) }
+		w.modal, w.sizemove = 0, 0
+		win.SetWindowLongPtrW(w.hwnd, win.GWLP_USERDATA, 0)   // the window procedure no longer reaches w
+		win.DestroyWindow(w.hwnd)
+		w.hwnd = nil
+	}
+	if w.off_event != nil { win.CloseHandle(w.off_event); w.off_event = nil }
+	if w.offscreen { offscreen_closed() }
+	cursors_destroy(w)
+	events_release(w)
+	collections.destroy(&w.events)
+	collections.destroy(&w.batch)
+	collections.destroy(&w.injected)
+	chrome_regions_destroy(&w.chrome)
+	memory.free(w, context.allocator)
+}
+
+// Collects pending OS events. With `wait` the call blocks until at least one message arrives (idle = 0 % CPU),\n// or until `timeout_ms` elapsed when it is > 0.
+// The returned slice is valid until the next call. Re-entrant calls return nil.
+// The messages of every window of the thread are taken (each window procedure queues the events of its own window): with
+// several windows, each one's events wait in `events` for its own poll_events, which drops only what it returned before.
+poll_events :: proc(w: ^Window, wait: bool, timeout_ms: int = 0) -> []Event {
+	if w.in_poll { return nil }
+	w.in_poll = true
+	pumping += 1
+	defer {
+		w.in_poll = false
+		pumping -= 1
+		if wait { wait_deadline_run() }
+	}
+
+	limit := wait ? wait_deadline_bound(timeout_ms) : timeout_ms
+
+	if w.offscreen {
+		// no message queue: injected events are the only input, handed out in order of arrival
+		if !w.keep_events { drop_returned(w) }
+		w.keep_events = false
+		if wait && w.events.count == 0 && w.injected.count == 0 {
+			win.WaitForSingleObject(w.off_event, limit > 0 ? u32(limit) : win.INFINITE)
+		}
+		win.WaitForSingleObject(w.off_event, 0)   // (the signal of what is taken here: the next wait is for what comes after)
+		notify_window_message(w)   // (no NOTIFY_MESSAGE without a queue: the notification thread signalled off_event)
+		take_injected(w)
+		return hand_out(w)
+	}
+
+	if !w.keep_events { drop_returned(w) }   // what wait_handle took is the start of this batch
+	w.keep_events = false
+	msg: win.MSG
+	if wait && w.events.count == 0 && w.injected.count == 0 && !win.PeekMessageW(&msg, nil, 0, 0, win.PM_NOREMOVE) {
+		// with a timeout, a timer message wakes the wait (caret blink, tooltip delay)
+		if limit > 0 { win.SetTimer(w.hwnd, 1, u32(limit), nil) }
+		win.WaitMessage()
+		if limit > 0 { win.KillTimer(w.hwnd, 1) }
+	}
+	for win.PeekMessageW(&msg, nil, 0, 0, win.PM_REMOVE) {
+		if msg.message == win.WM_QUIT {
+			w.closed = true
+			collections.append(&w.events, Event{kind = .Close})
+			continue
+		}
+		win.TranslateMessage(&msg)
+		win.DispatchMessageW(&msg)
+	}
+	take_injected(w)
+	return hand_out(w)
+}
+
+// Queues an event as if the system had delivered it: the next poll_events returns it (after the real events of that
+// batch), through the same path as any other, so hover, focus, shortcuts and text input behave as for a real device.
+// For tests, remote control and macros; call it from the thread that polls. `stamp` is set when the event is taken.
+// The caller wakes the loop (wake) when it may be waiting.
+inject_event :: proc(w: ^Window, e: Event) {
+	collections.append(&w.injected, e)
+	if w.offscreen && w.off_event != nil { win.SetEvent(w.off_event) }   // wake an offscreen loop waiting in wait_event
+}
+
+// Blocks until a message is pending or `timeout_ms` elapsed (0 = no timeout). Does not consume anything: follow
+// with render.wait_for_frame, then poll_events(w, false), so the frame is built from the freshest input. The thread's
+// deadline (wait_deadline_set) bounds the wait, and its procedure runs after it once it is past.
+wait_event :: proc(w: ^Window, timeout_ms: int = 0) {
+	defer wait_deadline_run()
+	limit := wait_deadline_bound(timeout_ms)
+	if w.offscreen {
+		if w.injected.count > 0 || w.events.count > w.returned || w.paint_requested { return }   // (what the last poll handed out is read)
+		win.WaitForSingleObject(w.off_event, limit > 0 ? u32(limit) : win.INFINITE)
+		return
+	}
+	msg: win.MSG
+	if w.events.count > w.returned || w.injected.count > 0 || w.paint_requested || win.PeekMessageW(&msg, nil, 0, 0, win.PM_NOREMOVE) { return }
+	if limit > 0 { win.SetTimer(w.hwnd, 1, u32(limit), nil) }
+	win.WaitMessage()
+	if limit > 0 { win.KillTimer(w.hwnd, 1) }
+}
+
+// Whether the window has something for its next poll_events, without waiting or taking anything: what the poll of another
+// window of the thread took for this one, an injected event, a repaint asked for. A loop of several windows asks each
+// before it sleeps (wait_event looks at the one it is given, and at the thread's queue).
+events_waiting :: proc(w: ^Window) -> bool { return w.events.count > w.returned || w.injected.count > 0 || w.paint_requested }
+
+// Wayland's word that a picture was shown: Windows' presents do not wait for a window it does not show.
+frame_shown_pending :: proc(w: ^Window) -> bool { return false }
+frame_shown_waited_ms :: proc(w: ^Window) -> int { return -1 }
+frame_shown_ask :: proc(w: ^Window) {}
+frame_shown_forget :: proc(w: ^Window) {}
+frame_shown_held :: proc(w: ^Window) {}
+// Wayland's presentation answers: the renderer reads the compositor's timing itself on Windows
+// (DwmGetCompositionTimingInfo, DXGI's frame statistics).
+vblank_ask :: proc(h: Surface_Handles) {}
+vblank_timing :: proc(h: Surface_Handles) -> (v: Vblank_Timing, ok: bool) { return }
+
+// Request a repaint-free wake up (used by timers/animations when the loop is waiting).
+wake :: proc(w: ^Window) {
+	if w.offscreen { if w.off_event != nil { win.SetEvent(w.off_event) }; return }
+	win.PostMessageW(w.hwnd, win.WM_NULL, 0, 0)
+}
+
+get_clipboard :: proc(w: ^Window, allocator: Allocator = context.allocator, loc := #caller_location) -> string {
+	base.blocking("platform.get_clipboard", loc)
+	if w == nil { return "" }   // (no window: nothing to read through, as on Linux)
+	if w.offscreen { return clip_store_text(allocator) }
+	if !win.OpenClipboard(w.hwnd) { return "" }
+	defer win.CloseClipboard()
+	h := win.GetClipboardData(win.CF_UNICODETEXT)
+	if h == nil { return "" }
+	p := cast([^]u16)win.GlobalLock(win.HGLOBAL(h))
+	if p == nil { return "" }
+	defer win.GlobalUnlock(win.HGLOBAL(h))
+	limit := int(win.GlobalSize(win.HGLOBAL(h))) / size_of(u16)   // another program's text may lack its terminating zero
+	n := 0
+	for n < limit && p[n] != 0 { n += 1 }
+	s, _ := base.utf16_to_utf8(p[:n], allocator)
+	return s
+}
+
+set_clipboard :: proc(w: ^Window, text: string) {
+	if w == nil { return }   // (no window: nothing to write through, as on Linux)
+	if w.offscreen { clip_store_put({text = text}); return }
+	if !win.OpenClipboard(w.hwnd) { return }
+	defer win.CloseClipboard()
+	win.EmptyClipboard()
+	wide := base.utf8_to_utf16(text, context.temp_allocator)
+	bytes := (len(wide) + 1) * size_of(u16)
+	mem := win.GlobalAlloc(win.GMEM_MOVEABLE, uint(bytes))
+	if mem == nil { return }
+	dst := cast([^]u16)win.GlobalLock(win.HGLOBAL(mem))
+	if dst == nil {
+		win.GlobalFree(win.HGLOBAL(mem))
+		return
+	}
+	copy(dst[:len(wide)], wide)
+	dst[len(wide)] = 0
+	win.GlobalUnlock(win.HGLOBAL(mem))
+	// the system owns the block once SetClipboardData succeeds; if it fails the block is still ours
+	if win.SetClipboardData(win.CF_UNICODETEXT, win.HANDLE(mem)) == nil { win.GlobalFree(win.HGLOBAL(mem)) }
+}
+
+// Read at the first ask, then again at each WM_SETTINGCHANGE that says it changed (a user32 call, no disk).
+@(private) animations_watched: bool
+
+@(private)
+animations_watch :: proc() {
+	if animations_watched { return }
+	animations_watched = true
+	animations_set(animations_read())
+}
+
+// Windows "show animations" accessibility setting (Settings > Accessibility > Visual effects).
+@(private)
+animations_read :: proc() -> bool {
+	SPI_GETCLIENTAREAANIMATION :: 0x1042
+	on: win.BOOL = true
+	if !win.SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0) { return true }
+	return bool(on)
+}
+
+// What a notch of the wheel moves, as the system says (Settings > Bluetooth & devices > Mouse): lines, or across, characters. 0 is a page
+// at a time. (Asked at each notch: it is no cost, and a change of the setting is seen at once.)
+wheel_lines :: proc(across: bool = false) -> f32 {
+	n: win.UINT
+	if !win.SystemParametersInfoW(across ? win.SPI_GETWHEELSCROLLCHARS : win.SPI_GETWHEELSCROLLLINES, 0, &n, 0) { return input_defaults().wheel_lines }
+	return n == win.WHEEL_PAGESCROLL ? 0 : f32(n)
+}
+
+// Whether the user prefers dark apps (Settings > Personalization > Colors > "Choose your app mode"; the registry's
+// AppsUseLightTheme, 0: dark). Absent (older systems): light, Windows' own default.
+// The value is read once a process (a registry read: it waits on the system) and kept; WM_SETTINGCHANGE
+// "ImmersiveColorSet" reads it again (the window's messages), so a frame that asks waits on nothing.
+dark_mode_preferred :: proc(loc := #caller_location) -> bool {
+	switch scheme_dark.load() {
+	case SCHEME_DARK:  return true
+	case SCHEME_LIGHT: return false
+	}
+	base.blocking("platform.dark_mode_preferred", loc)
+	return dark_mode_reread()
+}
+
+// The preference last read (atomic): not read yet, dark, light.
+@(private = "file") SCHEME_DARK :: 1
+@(private = "file") SCHEME_LIGHT :: 2
+@(private) scheme_dark: Atomic(i32)
+
+// Reads the preference from the registry and keeps it.
+@(private)
+dark_mode_reread :: proc() -> bool {
+	dark := dark_mode_read()
+	scheme_dark.store(dark ? SCHEME_DARK : SCHEME_LIGHT)
+	return dark
+}
+
+@(private = "file")
+dark_mode_read :: proc() -> bool {
+	v, size: win.DWORD = 1, size_of(win.DWORD)
+	key := base.utf8_to_wstring(`Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, context.temp_allocator)
+	name := base.utf8_to_wstring("AppsUseLightTheme", context.temp_allocator)
+	if win.RegGetValueW(win.HKEY_CURRENT_USER, key, name, win.RRF_RT_REG_DWORD, nil, &v, &size) != 0 { return false }
+	return v == 0
+}
+
+// (Windows tells every top-level window of WM_SETTINGCHANGE: nothing to start.)
+@(private)
+color_scheme_watch :: proc() {}
+
+////////////////////////////////
+// internals
+
+@(private)
+hit_code :: proc(h: Hit) -> win.LRESULT {
+	switch h {
+	case .Client:       return win.HTCLIENT
+	case .Caption:      return win.HTCAPTION
+	case .Minimize:     return win.HTMINBUTTON
+	case .Maximize:     return win.HTMAXBUTTON
+	case .Close:        return win.HTCLOSE
+	case .Left:         return win.HTLEFT
+	case .Right:        return win.HTRIGHT
+	case .Top:          return win.HTTOP
+	case .Bottom:       return win.HTBOTTOM
+	case .Top_Left:     return win.HTTOPLEFT
+	case .Top_Right:    return win.HTTOPRIGHT
+	case .Bottom_Left:  return win.HTBOTTOMLEFT
+	case .Bottom_Right: return win.HTBOTTOMRIGHT
+	}
+	return win.HTCLIENT
+}
+
+@(private)
+is_caption_button :: proc(ht: win.WPARAM) -> bool { return ht == win.HTMINBUTTON || ht == win.HTMAXBUTTON || ht == win.HTCLOSE }
+
+// A maximized window covering a monitor whose taskbar hides itself would hide it for good (the system takes such a
+// window for a full screen one): leave 2 px along the taskbar's edge so that it comes up when the pointer reaches it.
+@(private)
+autohide_taskbar_insets :: proc(hwnd: win.HWND, r: ^win.RECT) {
+	ABM_GETAUTOHIDEBAREX :: 0x0000000b
+	mi := win.MONITORINFO{cbSize = size_of(win.MONITORINFO)}
+	if !win.GetMonitorInfoW(win.MonitorFromWindow(hwnd, .MONITOR_DEFAULTTONEAREST), &mi) { return }
+	if mi.rcWork != mi.rcMonitor { return }   // a taskbar that stays up already reserves its space
+	for edge in u32(0) ..= 3 {   // ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM
+		abd := win.APPBARDATA{cbSize = size_of(win.APPBARDATA), uEdge = edge, rc = mi.rcMonitor}
+		if win.SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &abd) == 0 { continue }
+		switch edge {
+		case 0: r.left += 2
+		case 1: r.top += 2
+		case 2: r.right -= 2
+		case 3: r.bottom -= 2
+		}
+	}
+}
+
+// What the pointer is over: -1 when it is not over this window (another window, or outside), else the hit test code.
+@(private)
+pointer_hit :: proc(w: ^Window) -> win.LRESULT {
+	pt: win.POINT
+	if !win.GetCursorPos(&pt) || win.WindowFromPoint(pt) != w.hwnd { return -1 }
+	return win.SendMessageW(w.hwnd, win.WM_NCHITTEST, 0, win.LPARAM(uintptr(u32(u16(i16(pt.x))) | u32(u16(i16(pt.y))) << 16)))
+}
+
+@(private)
+update_client_size :: proc(w: ^Window) {
+	r: win.RECT
+	win.GetClientRect(w.hwnd, &r)
+	w.size = {int(r.right - r.left), int(r.bottom - r.top)}
+}
+
+@(private)
+current_mods :: proc(w: ^Window = nil) -> Modifiers {
+	k := Key_Mod_State{
+		lctrl  = win.GetKeyState(win.VK_LCONTROL) < 0,
+		rctrl  = win.GetKeyState(win.VK_RCONTROL) < 0,
+		lshift = win.GetKeyState(win.VK_LSHIFT) < 0,
+		rshift = win.GetKeyState(win.VK_RSHIFT) < 0,
+		lalt   = win.GetKeyState(win.VK_LMENU) < 0,
+		ralt   = win.GetKeyState(win.VK_RMENU) < 0,
+	}
+	state := w != nil ? w.altgr : AltGr_State{}
+	return altgr_filter_mods(state, k)
+}
+
+// Wheel messages carry MK_CONTROL / MK_SHIFT as of message time; AltGr must still not appear as Ctrl+Alt.
+@(private)
+wheel_mods :: proc(w: ^Window, wparam: win.WPARAM) -> Modifiers {
+	m := current_mods(w)
+	if (wparam & MK_SHIFT) != 0 { m += {.Shift} }
+	// If Ctrl was held at wheel time and AltGr is not suppressing synthetic Left Ctrl, keep .Ctrl.
+	if (wparam & MK_CONTROL) != 0 {
+		state := w != nil ? w.altgr : AltGr_State{}
+		if !state.altgr_down || state.lctrl_physical || win.GetKeyState(win.VK_RCONTROL) < 0 {
+			m += {.Ctrl}
+		}
+	}
+	return m
+}
+
+// True when a non-extended VK_CONTROL message is immediately followed in the thread queue by an
+// extended VK_MENU (Right Alt) message with the same direction and timestamp: Windows' synthetic AltGr prefix.
+@(private = "file")
+altgr_paired_rmenu :: proc(hwnd: win.HWND, down: bool) -> bool {
+	next: win.MSG
+	if !win.PeekMessageW(&next, hwnd, win.WM_KEYFIRST, win.WM_KEYLAST, win.PM_NOREMOVE) { return false }
+	same_dir := down ? (next.message == win.WM_KEYDOWN || next.message == win.WM_SYSKEYDOWN) : (next.message == win.WM_KEYUP || next.message == win.WM_SYSKEYUP)
+	if !same_dir || next.wParam != win.VK_MENU || (next.lParam & KEY_EXTENDED_BIT) == 0 { return false }
+	return next.time == u32(GetMessageTime())
+}
+
+@(private)
+key_from_vk :: proc(vk: win.WPARAM) -> Key {
+	switch vk {
+	case 'A'..='Z': return Key(int(Key.A) + int(vk - 'A'))
+	case '0'..='9': return Key(int(Key.N0) + int(vk - '0'))
+	case win.VK_F1..=win.VK_F12: return Key(int(Key.F1) + int(vk - win.VK_F1))
+	case win.VK_ESCAPE:  return .Escape
+	case win.VK_RETURN:  return .Return
+	case win.VK_TAB:     return .Tab
+	case win.VK_SPACE:   return .Space
+	case win.VK_BACK:    return .Backspace
+	case win.VK_DELETE:  return .Delete
+	case win.VK_INSERT:  return .Insert
+	case win.VK_SNAPSHOT: return .Print
+	case win.VK_LEFT:    return .Left
+	case win.VK_RIGHT:   return .Right
+	case win.VK_UP:      return .Up
+	case win.VK_DOWN:    return .Down
+	case win.VK_HOME:    return .Home
+	case win.VK_END:     return .End
+	case win.VK_PRIOR:   return .Page_Up
+	case win.VK_NEXT:    return .Page_Down
+	case win.VK_OEM_COMMA:  return .Comma
+	case win.VK_OEM_PERIOD: return .Period
+	case win.VK_OEM_2:      return .Slash
+	case win.VK_OEM_3:      return .Grave
+	case win.VK_OEM_MINUS:  return .Minus
+	case win.VK_OEM_PLUS:   return .Equal
+	case win.VK_SHIFT:   return .Shift
+	case win.VK_CONTROL: return .Ctrl
+	case win.VK_MENU:    return .Alt
+	case win.VK_APPS:    return .Menu
+	case win.VK_ADD:     return .Num_Add
+	case win.VK_SUBTRACT: return .Num_Subtract
+	case win.VK_NUMPAD0..=win.VK_NUMPAD9: return Key(int(Key.N0) + int(vk - win.VK_NUMPAD0))
+	}
+	return .None
+}
+
+@(private = "file") XBUTTON1 :: 1   // the high word of a WM_XBUTTON message: the back button (2: forward)
+
+@(private)
+button_down :: proc(w: ^Window, b: Mouse_Button, pos: [2]f32) {
+	// (WS_EX_NOACTIVATE: a click does not activate an overlay, which takes the keyboard itself; the click is this
+	// process's last input, so the system lets it)
+	if w.overlay && win.GetForegroundWindow() != w.hwnd { win.SetForegroundWindow(w.hwnd) }
+	if win.GetCapture() != w.hwnd { win.SetCapture(w.hwnd) }
+	w.buttons_down += {b}
+	collections.append(&w.events, Event{kind = .Mouse_Press, button = b, pos = pos, mods = current_mods(w), stamp = time.monotonic_now(), buttons = w.buttons_down, emulated = mouse_emulated(), pointer = mouse_emulated_by()})
+}
+
+@(private)
+button_up :: proc(w: ^Window, b: Mouse_Button, pos: [2]f32) {
+	if !button_changes(w, b, false) { return }
+	if w.buttons_down == {} { win.ReleaseCapture() }
+	collections.append(&w.events, Event{kind = .Mouse_Release, button = b, pos = pos, mods = current_mods(w), stamp = time.monotonic_now(), buttons = w.buttons_down, emulated = mouse_emulated(), pointer = mouse_emulated_by()})
+}
+
+@(private)
+window_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, lparam: win.LPARAM) -> win.LRESULT {
+	context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+	w: ^Window
+	if msg == win.WM_NCCREATE {
+		cs := cast(^win.CREATESTRUCTW)uintptr(lparam)
+		win.SetWindowLongPtrW(hwnd, win.GWLP_USERDATA, win.LONG_PTR(uintptr(cs.lpCreateParams)))
+	}
+	w = cast(^Window)uintptr(win.GetWindowLongPtrW(hwnd, win.GWLP_USERDATA))
+	if w == nil { return win.DefWindowProcW(hwnd, msg, wparam, lparam) }
+	if msg == A11Y_MESSAGE {   // an assistive technology asked for the tree or for an action: the loop makes a frame
+		collections.append(&w.events, Event{kind = .Accessibility, stamp = time.monotonic_now()})
+		return 0
+	}
+	if msg == NOTIFY_MESSAGE {   // a toast was clicked or went: what its handlers heard on the system's thread
+		notify_window_message(w)
+		return 0
+	}
+	if msg >= win.WM_APP && taskbar_window_message(w, msg) { return 0 }   // (TaskbarButtonCreated is >= 0xC000)
+	if msg >= win.WM_APP && tray_window_message(w, msg, wparam, lparam) { return 0 }   // (TaskbarCreated is >= 0xC000)
+
+	push :: proc(w: ^Window, e: Event) {
+		e := e
+		e.stamp = time.monotonic_now()
+		collections.append(&w.events, e)
+	}
+	mouse_pos :: proc(lparam: win.LPARAM) -> [2]f32 {
+		return {f32(win.GET_X_LPARAM(lparam)), f32(win.GET_Y_LPARAM(lparam))}
+	}
+	screen_to_client :: proc(hwnd: win.HWND, lparam: win.LPARAM) -> [2]f32 {
+		pt := win.POINT{win.GET_X_LPARAM(lparam), win.GET_Y_LPARAM(lparam)}
+		win.ScreenToClient(hwnd, &pt)
+		return {f32(pt.x), f32(pt.y)}
+	}
+
+	switch msg {
+	case win.WM_NULL:
+		w.woken = true
+		return 0
+
+	case win.WM_CLOSE:
+		w.closed = true
+		push(w, {kind = .Close})
+		return 0
+
+	case win.WM_DESTROY:
+		if w.modal > 0 { win.KillTimer(hwnd, TIMER_MODAL_FRAME) }
+		w.modal, w.sizemove = 0, 0
+		occlusion_detach(w)
+		return 0
+
+	case win.WM_HOTKEY:
+		push(w, {kind = .Hotkey, hotkey = int(wparam)})
+		return 0
+
+	case win.WM_CLIPBOARDUPDATE:
+		return 0   // (the message woke the loop; clipboard_changed reads the sequence number)
+
+	case win.WM_SETFOCUS:  w.focused = true; a11y_window_focus(w, true)
+	case win.WM_KILLFOCUS:
+		w.focused = false
+		w.high_surrogate = 0   // (its other half went elsewhere)
+		altgr_reset(&w.altgr)
+		keys_released(w, current_mods(w))
+		a11y_window_focus(w, false)
+
+	case win.WM_GETOBJECT:
+		if r, ok := a11y_wm_getobject(w, wparam, lparam); ok { return r }
+
+	case win.WM_ACTIVATE:
+		w.occlusion_dirty = true
+		active := win.LOWORD(u32(wparam)) != win.WA_INACTIVE
+		if active != w.active {
+			w.active = active
+			push(w, {kind = .Activate})
+			if active { taskbar_focused(w) }
+		}
+
+	case win.WM_NCACTIVATE:
+		// lParam -1: no repaint of a frame the client area covers (it would flash the system's title bar)
+		if w.integrated && !w.fullscreen { return win.DefWindowProcW(hwnd, msg, wparam, -1) }
+
+	case win.WM_NCCALCSIZE:
+		// the client area takes the whole window but the system's frame on the left, right and bottom (invisible
+		// resize borders and the shadow, as with the system's title bar); the top resize band is inside it (WM_NCHITTEST)
+		if w.integrated && !w.fullscreen && wparam != 0 {
+			params := cast(^win.NCCALCSIZE_PARAMS)uintptr(lparam)
+			top := params.rgrc[0].top
+			if r := win.DefWindowProcW(hwnd, msg, wparam, lparam); r != 0 { return r }
+			params.rgrc[0].top = top
+			if win.IsZoomed(hwnd) {
+				// a maximized window hangs over its monitor by its frame: the client area starts at the monitor's top
+				params.rgrc[0].top += i32(resize_border(w))
+				autohide_taskbar_insets(hwnd, &params.rgrc[0])
+			}
+			return 0
+		}
+
+	case win.WM_NCHITTEST:
+		if w.integrated && !w.fullscreen {
+			// the system's answer for its own frame (left, right, bottom borders and corners); the rest is the app's
+			if r := win.DefWindowProcW(hwnd, msg, wparam, lparam); r != win.HTCLIENT { return r }
+			pt := win.POINT{win.GET_X_LPARAM(lparam), win.GET_Y_LPARAM(lparam)}
+			win.ScreenToClient(hwnd, &pt)
+			border := f32(resize_border(w))
+			sides: Sides = win.IsZoomed(hwnd) ? {} : {.Top}
+			return hit_code(hit_test_chrome(&w.chrome, {f32(pt.x), f32(pt.y)}, {f32(w.size.x), f32(w.size.y)}, border, border * 2, sides))
+		}
+
+	// Over the title bar the pointer is in the non-client area: its moves become the app's (hover of the caption
+	// buttons, hover cleared over the caption); a press on a caption button is the app's widget's (captured: the release
+	// comes as WM_LBUTTONUP), never the system's (it would draw its own buttons over the app's).
+	case win.WM_NCMOUSEMOVE:
+		if w.integrated && !w.fullscreen {
+			if !w.nc_tracking {
+				tme := win.TRACKMOUSEEVENT{cbSize = size_of(win.TRACKMOUSEEVENT), dwFlags = win.TME_LEAVE | win.TME_NONCLIENT, hwndTrack = hwnd}
+				win.TrackMouseEvent(&tme)
+				w.nc_tracking = true
+			}
+			push(w, {kind = .Mouse_Move, pos = screen_to_client(hwnd, lparam), mods = current_mods(w)})
+			if is_caption_button(wparam) { return 0 }
+		}
+	case win.WM_NCMOUSELEAVE:
+		w.nc_tracking = false
+		if w.integrated && pointer_hit(w) != win.HTCLIENT { push(w, {kind = .Mouse_Leave}) }
+	case win.WM_NCLBUTTONDOWN, win.WM_NCLBUTTONDBLCLK:
+		if w.integrated && is_caption_button(wparam) {
+			button_down(w, .Left, screen_to_client(hwnd, lparam))
+			return 0
+		}
+		push(w, {kind = .Frame_Press})
+	case win.WM_NCRBUTTONDOWN, win.WM_NCRBUTTONDBLCLK:
+		if w.integrated && is_caption_button(wparam) { return 0 }
+		// the app's menu of the title bar (set_caption_menu_app): the press is the app's, captured, so the release comes
+		// as WM_RBUTTONUP; DefWindowProc would run its own loop to the release and open the system menu
+		if w.integrated && !w.fullscreen && w.caption_menu_app && wparam == win.HTCAPTION {
+			button_down(w, .Right, screen_to_client(hwnd, lparam))
+			return 0
+		}
+		push(w, {kind = .Frame_Press})
+	case win.WM_NCMBUTTONDOWN:
+		push(w, {kind = .Frame_Press})
+	case win.WM_NCLBUTTONUP, win.WM_NCRBUTTONUP:
+		if w.integrated && is_caption_button(wparam) { return 0 }
+		if msg == win.WM_NCRBUTTONUP && w.integrated && w.caption_menu_app && wparam == win.HTCAPTION {
+			button_up(w, .Right, screen_to_client(hwnd, lparam))
+			return 0
+		}
+	case win.WM_CONTEXTMENU:
+		// DefWindowProc answers the release of a right button with WM_CONTEXTMENU, and over a caption it opens the system
+		// menu: not when the app took that click (set_caption_menu_app). (-1, -1: from the keyboard, not over the caption.)
+		if w.integrated && !w.fullscreen && w.caption_menu_app && win.HWND(wparam) == hwnd && !(win.GET_X_LPARAM(lparam) == -1 && win.GET_Y_LPARAM(lparam) == -1) {
+			p := screen_to_client(hwnd, lparam)
+			if hit_test_chrome(&w.chrome, p, {f32(w.size.x), f32(w.size.y)}, 0, 0, {}) == .Caption { return 0 }
+		}
+
+	case win.WM_SETCURSOR:
+		// over the client area the app's cursor; elsewhere (resize bands, the caption of an
+		// integrated title bar, the system's frame) the system's
+		if win.HWND(wparam) == hwnd && win.LOWORD(u32(lparam)) == win.HTCLIENT {
+			cursor_on_setcursor(w)
+			return 1
+		}
+
+	case win.WM_SETTINGCHANGE:
+		if lparam != 0 {   // (the light / dark choice of the apps: "ImmersiveColorSet")
+			name := win.wstring(rawptr(uintptr(lparam)))
+			if s, err := base.wstring_to_utf8(name, -1, context.temp_allocator); err == nil && s == "ImmersiveColorSet" { _ = dark_mode_reread(); color_scheme_bump() }
+		}
+		SPI_SETCLIENTAREAANIMATION :: 0x1043
+		if wparam == SPI_SETCLIENTAREAANIMATION { animations_set(animations_read()) }
+		if wparam == win.WPARAM(win.SPI_SETCURSORS) {   // another pointer size or scheme: drawn cursors are made again
+			cursor_settings_changed()
+			cursor_on_dpi_change(w)
+		}
+
+	case win.WM_GETMINMAXINFO:
+		mmi := cast(^win.MINMAXINFO)uintptr(lparam)
+		mmi.ptMinTrackSize = {i32(WINDOW_MIN_WIDTH_PX * w.dpi_scale), i32(WINDOW_MIN_HEIGHT_PX * w.dpi_scale)}
+		return 0
+
+	case win.WM_DISPLAYCHANGE:
+		w.display_stale = true   // a mode (resolution, refresh rate) or the monitor layout changed
+
+	case win.WM_ENTERSIZEMOVE, win.WM_ENTERMENULOOP:
+		// (another program's drag tool sends WM_ENTERSIZEMOVE with no loop of the system behind it)
+		counted := true
+		if msg == win.WM_ENTERSIZEMOVE {
+			w.sizemove, counted = size_move_step(w.sizemove, .Enter, w.in_def_proc > 0)
+			if !counted { w.stats.ignored_size_moves += 1 }
+		}
+		if counted {
+			w.modal += 1
+			w.stats.modal_loops += 1
+			// a move without a resize, or a menu, makes no WM_PAINT of its own (the compositor moves the window): a timer
+			// asks for a repaint, which the loop of the system delivers, so that animations, video and the caret go on
+			if w.modal == 1 { win.SetTimer(hwnd, TIMER_MODAL_FRAME, MODAL_FRAME_MS, nil) }
+		}
+	case win.WM_EXITSIZEMOVE, win.WM_EXITMENULOOP:
+		counted := true
+		if msg == win.WM_EXITSIZEMOVE {
+			w.sizemove, counted = size_move_step(w.sizemove, .Exit, w.in_def_proc > 0)
+			if !counted { w.stats.ignored_size_moves += 1 }
+		}
+		if counted {
+			w.modal = max(w.modal - 1, 0)
+			if w.modal == 0 { win.KillTimer(hwnd, TIMER_MODAL_FRAME) }
+		}
+		w.display_stale = true   // a move may have landed on another monitor (also one made by another program)
+
+	case win.WM_TIMER:
+		if wparam == TIMER_MODAL_FRAME {
+			if w.modal > 0 { win.InvalidateRect(hwnd, nil, false) } else { win.KillTimer(hwnd, TIMER_MODAL_FRAME) }
+			return 0
+		}
+
+	case win.WM_CAPTURECHANGED:
+		// the capture went elsewhere (Alt+Tab, a dialog, another window grabbed it) with a button down: the release
+		// will not come to this window, so it is made here, or the widget under the press stays pressed for good
+		// (lParam: the window that took it; this window taking it again for a second button is no loss)
+		if w.buttons_down != {} && win.HWND(uintptr(lparam)) != hwnd {
+			pt: win.POINT
+			win.GetCursorPos(&pt)
+			win.ScreenToClient(hwnd, &pt)
+			buttons_released(w, {f32(pt.x), f32(pt.y)}, current_mods(w))
+		}
+
+	case win.WM_DPICHANGED:
+		w.display_stale = true
+		w.occlusion_dirty = true
+		w.dpi_scale = f32(win.HIWORD(u32(wparam))) / DPI_BASE
+		// (an overlay's size is its monitor's, which overlay_move sets: the system's suggestion, its old size scaled,
+		// would cut it or spill it onto the next monitor; a fullscreen window likewise fills its current monitor)
+		if w.fullscreen {
+			mi := win.MONITORINFO{cbSize = size_of(win.MONITORINFO)}
+			if win.GetMonitorInfoW(win.MonitorFromWindow(hwnd, .MONITOR_DEFAULTTONEAREST), &mi) {
+				mr := mi.rcMonitor
+				win.SetWindowPos(hwnd, nil, mr.left, mr.top, mr.right - mr.left, mr.bottom - mr.top, win.SWP_NOZORDER | win.SWP_NOACTIVATE)
+			}
+		} else if !w.overlay {
+			r := cast(^win.RECT)uintptr(lparam)
+			win.SetWindowPos(hwnd, nil, r.left, r.top, r.right - r.left, r.bottom - r.top, win.SWP_NOZORDER | win.SWP_NOACTIVATE)
+		}
+		pixels_sync(w)            // keep CPU-stage popup aligned and clipped on DPI change (overlays included)
+		cursor_on_dpi_change(w)   // drawn cursors at the new monitor's size
+		return 0
+
+	case win.WM_ERASEBKGND:
+		return 1
+
+	case win.WM_MOVE:
+		w.occlusion_dirty = true
+		native_shield_sync(w)
+		pixels_sync(w)
+
+	case win.WM_SHOWWINDOW:
+		w.occlusion_dirty = true
+		native_shield_sync(w, wparam != 0)
+		pixels_sync(w, wparam != 0)
+
+	case win.WM_SIZE:
+		// only record the size: CS_HREDRAW|CS_VREDRAW invalidate the window, and WM_PAINT (which follows at once,
+		// also inside the live-resize loop) renders. Rendering here too meant two presents per resize step.
+		w.occlusion_dirty = true
+		update_client_size(w)
+		native_shield_sync(w)
+		pixels_sync(w)
+		return 0
+
+	case win.WM_PAINT:
+		ps: win.PAINTSTRUCT
+		win.BeginPaint(hwnd, &ps)
+		win.EndPaint(hwnd, &ps)
+		// from the app's own poll the frame being built repaints anyway: a nested one would present twice in one turn
+		// and wait twice for the swap chain. Only a loop of the system (live resize, menu) needs the frame from here.
+		// That goes for every window of the thread: the poll of one pumps the messages of the others (a window that is
+		// not polled, such as a detached panel, takes its repaint from take_paint_request).
+		if (w.in_poll || pumping > 0) && w.modal == 0 {
+			// (from a loop the toolkit pumps, a drag or a wait: a frame asked for and deferred; from the poll: the frame that
+			// polls draws anyway)
+			if pumping > 0 && !w.in_poll && w.on_frame != nil { frame_gate_defer(frame_gate()) }
+			w.paint_requested = true
+			return 0
+		}
+		// the thread is building, drawing or presenting a frame (a loop of the system begun there): no frame may begin
+		//; the window repaints at the next pass
+		if w.on_frame != nil && !frame_gate_admits_any(frame_gate()) { frame_gate_defer(frame_gate()); w.paint_requested = true; return 0 }
+		if w.on_frame != nil && w.size.x > 0 && w.size.y > 0 { w.stats.paint_frames += 1; w.on_frame(w.user) }
+		return 0
+
+	case win.WM_KEYDOWN, win.WM_SYSKEYDOWN:
+		ext := (lparam & KEY_EXTENDED_BIT) != 0
+		ag_key: AltGr_Key = wparam == win.VK_CONTROL ? .Control : (wparam == win.VK_MENU ? .Menu : .Other)
+		paired := ag_key == .Control && !ext && altgr_paired_rmenu(hwnd, true)
+		if altgr_step(&w.altgr, ag_key, true, ext, paired) { return 0 }
+		key := key_from_vk(wparam)
+		if key != .None && key_changes(w, key, true) { push(w, {kind = .Key_Press, key = key, mods = current_mods(w), repeat = (lparam & KEYDOWN_WAS_DOWN_BIT) != 0, super = super_held()}) }
+		// a key Key does not name: its character on the layout, with no modifier (the high bit: a dead key)
+		if key == .None && (lparam & KEYDOWN_WAS_DOWN_BIT) == 0 {
+			if ch := MapVirtualKeyW(u32(wparam), MAPVK_VK_TO_CHAR) & 0x7FFF_FFFF; ch > ' ' && ch != 0x7F {
+				push(w, {kind = .Key_Press, char = unicode_lower(rune(ch)), mods = current_mods(w), super = super_held()})
+			}
+		}
+		// no menu-bar beep on Alt+key; Alt+F4 closes, Alt+Space opens the system menu
+		if msg == win.WM_SYSKEYDOWN && key != .None && wparam != win.VK_F4 && wparam != win.VK_SPACE { return 0 }
+	case win.WM_KEYUP, win.WM_SYSKEYUP:
+		ext := (lparam & KEY_EXTENDED_BIT) != 0
+		ag_key: AltGr_Key = wparam == win.VK_CONTROL ? .Control : (wparam == win.VK_MENU ? .Menu : .Other)
+		paired := ag_key == .Control && !ext && altgr_paired_rmenu(hwnd, false)
+		if altgr_step(&w.altgr, ag_key, false, ext, paired) { return 0 }
+		key := key_from_vk(wparam)
+		// (Print Screen sends no WM_KEYDOWN: its release is its press too)
+		if key == .Print { push(w, {kind = .Key_Press, key = key, mods = current_mods(w), super = super_held()}) }
+		if key != .None && key_changes(w, key, false) { push(w, {kind = .Key_Release, key = key, mods = current_mods(w)}) }
+
+	case win.WM_SYSCOMMAND:
+		// Alt or F10 let go alone, and Alt+letter, ask for the system's menu mode: a loop that would take the next keys
+		// from the toolkit's menu bar, or a beep. Alt+Space still opens the window's menu.
+		if wparam & 0xFFF0 == win.SC_KEYMENU && lparam != win.LPARAM(' ') { return 0 }
+
+	case win.WM_CHAR:
+		c := u16(wparam)
+		if c >= SURROGATE_HIGH_FIRST && c < SURROGATE_LOW_FIRST { w.high_surrogate = c; return 0 }
+		r: rune = rune(c)
+		high := w.high_surrogate
+		w.high_surrogate = 0   // (whatever comes: a low half pairs with the high one right before it, or is no character)
+		if c >= SURROGATE_LOW_FIRST && c < SURROGATE_LOW_END {
+			if high == 0 { return 0 }
+			r = rune(utf16.join_pair(u32(high), u32(c)))
+		}
+		if r >= RUNE_FIRST_PRINTABLE && r != RUNE_DEL { push(w, {kind = .Text, text = r, mods = current_mods(w)}) }
+		return 0
+
+	case win.WM_MOUSEMOVE:
+		if !w.tracking_mouse {
+			tme := win.TRACKMOUSEEVENT{cbSize = size_of(win.TRACKMOUSEEVENT), dwFlags = win.TME_LEAVE, hwndTrack = hwnd}
+			win.TrackMouseEvent(&tme)
+			w.tracking_mouse = true
+		}
+		push(w, {kind = .Mouse_Move, pos = mouse_pos(lparam), mods = current_mods(w), buttons = w.buttons_down, emulated = mouse_emulated(), pointer = mouse_emulated_by()})
+	case win.WM_MOUSELEAVE:
+		w.tracking_mouse = false
+		// into the app's own title bar or frame, or onto its native input shield: moves continue there
+		if !(w.integrated && pointer_hit(w) >= 0) && !pointer_on_native_shield(w) { push(w, {kind = .Mouse_Leave}) }
+
+	// the mouse is captured from the first button down to the last one up: releasing it at the first release would
+	// lose the release of the others when it happens outside the window
+	case win.WM_LBUTTONDOWN, win.WM_LBUTTONDBLCLK: button_down(w, .Left, mouse_pos(lparam))
+	case win.WM_RBUTTONDOWN, win.WM_RBUTTONDBLCLK: button_down(w, .Right, mouse_pos(lparam))
+	case win.WM_MBUTTONDOWN, win.WM_MBUTTONDBLCLK: button_down(w, .Middle, mouse_pos(lparam))
+	case win.WM_LBUTTONUP: button_up(w, .Left, mouse_pos(lparam))
+	case win.WM_RBUTTONUP: button_up(w, .Right, mouse_pos(lparam))
+	case win.WM_MBUTTONUP: button_up(w, .Middle, mouse_pos(lparam))
+	// (TRUE: told apart from a message left to the default procedure, which would say it again as a WM_APPCOMMAND)
+	case win.WM_XBUTTONDOWN, win.WM_XBUTTONDBLCLK:
+		button_down(w, win.HIWORD(u32(wparam)) == XBUTTON1 ? .Back : .Forward, mouse_pos(lparam))
+		return 1
+	case win.WM_XBUTTONUP:
+		button_up(w, win.HIWORD(u32(wparam)) == XBUTTON1 ? .Back : .Forward, mouse_pos(lparam))
+		return 1
+
+	case win.WM_MOUSEWHEEL, win.WM_MOUSEHWHEEL:
+		units := i16(win.HIWORD(u32(wparam)))
+		notches := f32(units) / WHEEL_NOTCH_UNITS
+		pt := win.POINT{win.GET_X_LPARAM(lparam), win.GET_Y_LPARAM(lparam)}
+		win.ScreenToClient(hwnd, &pt)
+		e := Event{kind = .Scroll, pos = {f32(pt.x), f32(pt.y)}, mods = wheel_mods(w, wparam)}
+		// (Windows does not say what made it: a precision touchpad sends parts of a notch, a plain wheel whole ones)
+		if units % WHEEL_NOTCH_UNITS != 0 { e.scroll_source = .Finger }
+		if msg == win.WM_MOUSEWHEEL { e.delta.y = -notches } else { e.delta.x = notches }
+		push(w, e)
+
+	// fingers and pens: their own events, then the system's mouse emulation (DefWindowProc) as before
+	case win.WM_POINTERDOWN, win.WM_POINTERUPDATE, win.WM_POINTERUP, win.WM_POINTERCAPTURECHANGED:
+		pointer_message(w, msg, wparam)
+	}
+	// the system's move / size loop (and its WM_ENTERSIZEMOVE) runs inside this call: size_move
+	w.in_def_proc += 1
+	defer w.in_def_proc -= 1
+	return win.DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+user32_map :: #foreign "system:User32.lib"
+@(default_calling_convention = "system", private = "file")
+#foreign user32_map {
+	MapVirtualKeyW :: proc(code: u32, map_type: u32) -> u32 ---
+	GetMessageTime :: proc() -> win.LONG ---
+}
+@(private = "file") MAPVK_VK_TO_CHAR :: 2
+
+// (MapVirtualKeyW gives a letter in capitals: the key types it in small letters without Shift)
+@(private = "file")
+unicode_lower :: proc(r: rune) -> rune { return unicode.to_lower(r) }
+
+// Whether a Windows key is held: Super, which is not a Modifier (Event.super).
+@(private = "file")
+super_held :: proc() -> bool { return win.GetKeyState(win.VK_LWIN) < 0 || win.GetKeyState(win.VK_RWIN) < 0 }

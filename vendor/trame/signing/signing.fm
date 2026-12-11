@@ -1,0 +1,41 @@
+// Package signing: Ed25519 keys as text. A public key, or the 32-byte seed of a private one, is written as base64url
+// without padding: the form a program builds in (a product's public key), a release workflow keeps in a secret, and
+// the licence and update packages read.
+#module signing
+
+ed25519 :: #import "std:crypto/ed25519"
+base64 :: #import "std:encoding/base"
+#import "std:strings"
+#import "std:memory"
+
+// A key (public, or the seed of a private one) of base64url text: its 32 bytes. White space around it is ignored.
+key_decode :: proc(text: string) -> (key: [32]byte, ok: bool) {
+	trimmed := strings.trim_space(text)
+	if strings.index_byte(trimmed, '=') >= 0 { return {}, false }
+	n, n_err := base64.base64url_decoded_length(transmute([]u8)trimmed)
+	if n_err != .None || n != len(key) { return {}, false }
+	decoded, err := base64.base64url_decode_into(key[:], trimmed)
+	if err != .None || len(decoded) != len(key) { return {}, false }
+	return key, true
+}
+
+// The base64url text of a key (no padding).
+key_encode :: proc(key: []byte, allocator: Allocator = context.allocator) -> string {
+	n := base64.base64url_encoded_length(len(key), false)
+	buf := memory.allocate_bytes_non_zeroed(n, 1, allocator) or { return "" }
+	written := base64.base64url_encode_into(buf, key, false) or {
+		memory.free(buf, allocator)
+		return ""
+	}
+	return transmute(string)written
+}
+
+// The public key (base64url) of a private key's 32-byte seed. False: `seed` is not 32 bytes.
+public_key_of :: proc(seed: []byte, allocator: Allocator = context.allocator) -> (key: string, ok: bool) {
+	if len(seed) != ed25519.SEED_SIZE { return "", false }
+	private_key: ed25519.Seed
+	copy(private_key[:], seed)
+	defer private_key = {}
+	public_bytes := ed25519.public_key(private_key)
+	return key_encode(public_bytes[:], allocator), true
+}

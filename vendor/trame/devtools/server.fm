@@ -1,0 +1,414 @@
+#module devtools
+
+#import "base:runtime"
+sha1 :: #import "std:crypto/legacy/sha1"
+base64 :: #import "std:encoding/base"
+fmt :: #import "std:format"
+net :: #import "std:net/address"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
+#import "std:encoding/json"
+#import "../platform"
+#import "std:text/ascii"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:net/socket"
+
+// The network side: a listener on 127.0.0.1, one thread per connection. HTTP for the discovery endpoints (/json/version,
+// /json/list) and the upgrade to a WebSocket; then each text message (a command) goes to the inbox and wakes the window.
+// The UI thread takes the inbox in `service` and answers on the connection (send_text, under its write lock).
+//
+// 127.0.0.1 is not a wall against the browsers of the machine: a WebSocket is not bound by the same-origin policy, so any
+// page could connect here and drive the window, and a name made to resolve to 127.0.0.1 could read the HTTP endpoints. So
+// a request with an Origin (what a browser's page sends and a tool's client does not), a Host that is not this address,
+// or a WebSocket path without the target's id is refused.
+
+@(private)
+Conn :: struct {
+	srv:    ^Server,
+	sock:   socket.Socket_Handle,
+	thread: ^thread.Thread,
+	write:  sync.Mutex,
+	closed: bool,          // (under write)
+	done:   Atomic(bool),  // the thread is at its end (atomic): `service` joins and frees it
+	page:   bool,   // on the page's endpoint, not the browser's
+	local:  bool,   // a client of this process (Local_Client): no socket, what it is sent waits in `outbox`
+	outbox: collections.Array(string),   // (under write; the heap's)
+	// what it holds down, the UI thread's own: it goes up when the client goes (input_release)
+	buttons: platform.Mouse_Buttons,
+	keys:    collections.Array(platform.Key),   // (the heap's)
+	pointer: [2]f32,
+}
+
+// A client in this process, with no socket: the same commands, answers and events, without a port. What a program or a test drives itself with; the frames are
+// its own to make (`service` carries out what was sent).
+Local_Client :: struct { conn: ^Conn }
+
+// A server with no port, for Local_Clients only.
+start_local :: proc(win: ^platform.Window, title: string = "") -> ^Server {
+	srv := (memory.new(Server, context.allocator) or_else nil)
+	srv.win = win
+	srv.title = (strings.clone(title != "" ? title : "Trame window", context.allocator) or_else "")
+	srv.id = (strings.clone("local", context.allocator) or_else "")
+	return srv
+}
+
+local_connect :: proc(srv: ^Server) -> Local_Client {
+	c := (memory.new(Conn, os.heap_allocator()) or_else nil)
+	c.srv, c.local, c.page = srv, true, true
+	c.outbox.allocator = os.heap_allocator()
+	c.keys.allocator = os.heap_allocator()
+	sync.mutex_lock(&srv.lock)
+	collections.append(&srv.conns, c)
+	sync.mutex_unlock(&srv.lock)
+	return {c}
+}
+
+// One command, as its JSON: carried out by the next frame.
+local_send :: proc(l: Local_Client, command: string) {
+	inbox_add(l.conn, command)
+}
+
+// A command for the next frame. True: it wants one (a screencast ack requests one only when cast_dirty is set).
+@(private)
+inbox_add :: proc(c: ^Conn, command: string) -> (wants: bool) {
+	srv := c.srv
+	sync.mutex_lock(&srv.lock)
+	defer sync.mutex_unlock(&srv.lock)
+	collections.append(&srv.inbox, Message{conn = c, text = (strings.clone(command, os.heap_allocator()) or_else "")})
+	wants = srv.cast_dirty.load(.Acquire) || !strings.contains(command, "Page.screencastFrameAck")
+	if wants { srv.asked.store(true, .Release) }
+	return
+}
+
+// What came since the last call, answers and events, in order (`allocator`).
+local_take :: proc(l: Local_Client, allocator: Allocator = context.allocator) -> []string {
+	c := l.conn
+	sync.mutex_lock(&c.write)
+	defer sync.mutex_unlock(&c.write)
+	out := (memory.make_slice(string, c.outbox.count, allocator) or_else nil)
+	for m, i in collections.to_slice(&c.outbox) {
+		out[i] = (strings.clone(m, allocator) or_else "")
+		memory.free(m, os.heap_allocator())
+	}
+	collections.clear(&c.outbox)
+	return out
+}
+
+// The client goes, as a connection that ends: what it edited goes with it, what it held down goes up. The connection is freed
+// by a later frame or by `stop`: `l` is not to be used after this.
+local_close :: proc(l: Local_Client) {
+	l.conn.done.store(true, .Release)
+	l.conn.srv.ended.store(true, .Release)
+}
+
+// A connection whose thread, if it has one, has ended or is told to.
+@(private)
+conn_free :: proc(c: ^Conn) {
+	h := os.heap_allocator()
+	if c.local {
+		for m in collections.to_slice(&c.outbox) { memory.free(m, h) }
+		collections.destroy(&c.outbox)
+	} else {
+		thread.join(c.thread)
+		thread.destroy(c.thread)
+	}
+	collections.destroy(&c.keys)
+	memory.free(c, h)
+}
+
+// A command is small: a message over this ends the connection.
+@(private)
+MAX_MESSAGE :: 16 * 1024 * 1024
+// A client that stops reading must not hold the UI thread, which answers on its socket.
+@(private)
+SEND_TIMEOUT :: 5 * time.Second
+// A connection that sends no request must not hold a thread for as long as the program lives. (Once upgraded, a client may be
+// silent for as long as it likes.)
+REQUEST_TIMEOUT :: 5 * time.Second
+// accept failing for good (no descriptor left, say) must not take a core.
+@(private)
+ACCEPT_RETRY :: 50 * time.Millisecond
+@(private)
+READ_CHUNK_BYTES :: 16 * 1024
+// An HTTP request whose headers go past this ends the connection.
+@(private)
+MAX_HEADERS_BYTES :: 64 * 1024
+@(private)
+HTTP_HEAD_END :: "\r\n\r\n"
+
+// RFC 6455: the opcodes (from WS_OP_CONTROL on, control frames, whole and at most WS_MAX_CONTROL_PAYLOAD long).
+@(private) WS_VERSION :: "13"
+// The bits of a frame's first byte for extensions: none was agreed on, so none may be set.
+@(private) WS_RSV_BITS :: 0x70
+@(private) WS_OP_CONTINUATION :: 0x0
+@(private) WS_OP_TEXT :: 0x1
+@(private) WS_OP_BINARY :: 0x2
+@(private) WS_OP_CONTROL :: 0x8
+@(private) WS_OP_CLOSE :: 0x8
+@(private) WS_OP_PING :: 0x9
+@(private) WS_OP_PONG :: 0xA
+@(private) WS_MAX_CONTROL_PAYLOAD :: 125
+// The header's length field: below WS_LEN_16, the length itself; these two say a longer field follows.
+@(private) WS_LEN_16 :: 126
+@(private) WS_LEN_64 :: 127
+// Lengths from here on need the 64-bit field.
+@(private) WS_LEN_16_LIMIT :: 65536
+// A server frame's header: with the 16-bit length, with the 64-bit one.
+@(private) WS_HEAD_16_BYTES :: 4
+@(private) WS_HEAD_64_BYTES :: 10
+@(private) WS_MASK_BYTES :: 4
+
+@(private)
+Message :: struct {
+	conn: ^Conn,
+	text: string,   // owned (the server's allocator)
+}
+
+@(private)
+accept_loop :: proc(srv: ^Server) {
+	for {
+		sock, _, err := (proc(_h: socket.Socket_Handle) -> (socket.Socket_Handle, struct { address: net.Ip_Address, port: int }, socket.Socket_Error) { _s, _p, _err := socket.tcp_accept(socket.Tcp_Listener{handle = _h}); return _s.handle, {address = _p.address, port = int(_p.port)}, _err })(srv.listener)
+		if srv.stopping.load(.Acquire) { if err == .None { (proc(_h: socket.Socket_Handle) { _s := socket.Tcp_Stream{handle = _h}; socket.tcp_close(&_s) })(sock) }; return }
+		if err != .None { thread.sleep(ACCEPT_RETRY); continue }
+		c := (memory.new(Conn, os.heap_allocator()) or_else nil)   // (what crosses threads comes from the heap and goes back to it)
+		c.srv, c.sock = srv, sock
+		c.keys.allocator = os.heap_allocator()
+		socket.tcp_set_timeout(socket.Tcp_Stream{handle = sock}, SEND_TIMEOUT)
+		socket.tcp_set_timeout(socket.Tcp_Stream{handle = sock}, REQUEST_TIMEOUT)
+		// (its thread first: one that ends at once may be reaped as soon as it is in the list, which then joins it)
+		c.thread = thread.create_and_start_with_poly_data(c, conn_loop)
+		sync.mutex_lock(&srv.lock)
+		collections.append(&srv.conns, c)
+		sync.mutex_unlock(&srv.lock)
+	}
+}
+
+// Bytes read past what was asked for (the next frame's start, after the HTTP headers).
+@(private)
+Reader :: struct {
+	sock: socket.Socket_Handle,
+	buf:  collections.Array(u8),
+}
+
+@(private)
+read_more :: proc(r: ^Reader) -> bool {
+	tmp: [READ_CHUNK_BYTES]u8
+	n, err := socket.tcp_read(socket.Tcp_Stream{handle = r.sock}, tmp[:])
+	if err != .None || n <= 0 { return false }
+	collections.append_slice(&r.buf, tmp[:n])
+	return true
+}
+
+@(private)
+read_exact :: proc(r: ^Reader, n: int, out: ^collections.Array(u8)) -> bool {
+	for r.buf.count < n { if !read_more(r) { return false } }
+	collections.append_slice(out, collections.to_slice(&r.buf)[:n])
+	collections.remove_range(&r.buf, 0, n)
+	return true
+}
+
+@(private)
+conn_loop :: proc(c: ^Conn) {
+	defer {
+		sync.mutex_lock(&c.write)
+		c.closed = true
+		(proc(_h: socket.Socket_Handle) { _s := socket.Tcp_Stream{handle = _h}; socket.tcp_close(&_s) })(c.sock)
+		sync.mutex_unlock(&c.write)
+		c.done.store(true, .Release)
+		c.srv.ended.store(true, .Release)
+		platform.wake(c.srv.win)   // (the UI thread frees it)
+	}
+	r := Reader{sock = c.sock}
+	defer collections.destroy(&r.buf)
+	// the request's headers
+	end := -1
+	for end < 0 {
+		if !read_more(&r) { return }
+		end = strings.index_string(string(collections.to_slice(&r.buf)), HTTP_HEAD_END)
+		if r.buf.count > MAX_HEADERS_BYTES { return }
+	}
+	head := (strings.clone(string(collections.to_slice(&r.buf)[:end]), context.allocator) or_else "")
+	defer memory.free(head, context.allocator)
+	collections.remove_range(&r.buf, 0, end + len(HTTP_HEAD_END))
+	lines := (strings.split_lines(head, context.allocator) or_else nil)
+	defer memory.free(lines, context.allocator)
+	if len(lines) == 0 { return }
+	parts := (strings.fields(lines[0], context.allocator) or_else nil)
+	defer memory.free(parts, context.allocator)
+	if len(parts) < 2 || parts[0] != "GET" { http_reply(c, "405 Method Not Allowed", "text/plain", "GET only"); return }
+	path := parts[1]
+	key, host, origin, upgrade, version := "", "", "", "", ""
+	for l in lines[1:] {
+		i := strings.index_byte(l, ':')
+		if i < 0 { continue }
+		h, v := strings.trim_space(l[:i]), strings.trim_space(l[i + 1:])
+		switch {
+		case ascii.equal_fold(h, "Sec-WebSocket-Key"): key = v
+		case ascii.equal_fold(h, "Host"):              host = v
+		case ascii.equal_fold(h, "Origin"):            origin = v
+		case ascii.equal_fold(h, "Upgrade"):           upgrade = v
+		case ascii.equal_fold(h, "Sec-WebSocket-Version"): version = v
+		}
+	}
+	// (the one Origin taken: Chrome's own DevTools, on the WebSocket only. A page cannot send it, its browser writes its own.)
+	if (origin != "" && !(key != "" && origin == "devtools://devtools")) || !host_allowed(host, c.srv.port) {
+		http_reply(c, "403 Forbidden", "text/plain", "devtools: refused (a request from a browser's page, or for another host)")
+		memory.free_all(context.temp_allocator)
+		return
+	}
+	if key == "" {
+		srv := c.srv
+		switch {
+		case strings.has_prefix(path, "/json/version"):
+			http_reply(c, "200 OK", "application/json", fmt.temp(`{{"Browser":"trame/{}","Protocol-Version":"1.3","User-Agent":"trame","webSocketDebuggerUrl":"ws://127.0.0.1:{}/devtools/browser/{}"}}`, VERSION, srv.port, srv.id))
+		case path == "/json" || strings.has_prefix(path, "/json/list"):
+			http_reply(c, "200 OK", "application/json", fmt.temp(`[{{"description":"","devtoolsFrontendUrl":"devtools://devtools/bundled/inspector.html?ws=127.0.0.1:{}/devtools/page/{}","id":"{}","title":{},"type":"page","url":"toolkit://window","webSocketDebuggerUrl":"ws://127.0.0.1:{}/devtools/page/{}"}}]`, srv.port, srv.id, srv.id, (json.quote(srv.title, context.temp_allocator) or_else `""`), srv.port, srv.id))
+		case:
+			http_reply(c, "404 Not Found", "text/plain", "not found: /json/version, /json/list, or a WebSocket on /devtools/page/<id>")
+		}
+		memory.free_all(context.temp_allocator)
+		return
+	}
+	if !target_path(path, c.srv.id) {
+		http_reply(c, "404 Not Found", "text/plain", "no such target: see /json/list")
+		memory.free_all(context.temp_allocator)
+		return
+	}
+	if !ascii.equal_fold(upgrade, "websocket") || version != WS_VERSION {
+		http_reply(c, "400 Bad Request", "text/plain", "a WebSocket needs Upgrade: websocket and Sec-WebSocket-Version: 13")
+		memory.free_all(context.temp_allocator)
+		return
+	}
+	c.page = strings.has_prefix(path, "/devtools/page/")
+	// the upgrade (RFC 6455): the accept key is base64(sha1(key + the protocol's GUID))
+	h: sha1.State
+	h = sha1.init()
+	sha1.update(&h, transmute([]u8)key)
+	sha1.update(&h, transmute([]u8)string("258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	digest: [sha1.DIGEST_SIZE]u8
+	_digest_0 := sha1.final(&h); _ = memory.bytes_copy(digest[:], _digest_0[:])
+	accept, _ := base64.base64_encode(digest[:], true, context.temp_allocator)
+	send_all(c, transmute([]u8)fmt.temp("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n", accept))
+	memory.free_all(context.temp_allocator)
+	socket.tcp_set_timeout(socket.Tcp_Stream{handle = c.sock}, 0)
+
+	msg := collections.array_make(u8, 0, context.allocator)
+	defer collections.destroy(&msg)
+	frame := collections.array_make(u8, 0, context.allocator)
+	defer collections.destroy(&frame)
+	fragments := false   // a message has begun and its last frame has not come: only a continuation may follow
+	for {
+		collections.clear(&frame)
+		if !read_exact(&r, 2, &frame) { return }
+		fin := frame.data[0] & 0x80 != 0
+		op := frame.data[0] & 0x0f
+		if frame.data[0] & WS_RSV_BITS != 0 { return }
+		if frame.data[1] & 0x80 == 0 { return }   // (a client must mask its frames)
+		n := u64(frame.data[1] & 0x7f)
+		if op >= WS_OP_CONTROL && (n > WS_MAX_CONTROL_PAYLOAD || !fin) { return }   // (a control frame is short and whole)
+		if n >= WS_LEN_16 {
+			collections.clear(&frame)
+			k := n == WS_LEN_16 ? 2 : 8
+			if !read_exact(&r, k, &frame) { return }
+			n = 0
+			for b in collections.to_slice(&frame)[:k] { n = n << 8 | u64(b) }
+		}
+		if n > MAX_MESSAGE { return }
+		mask: [WS_MASK_BYTES]u8
+		collections.clear(&frame)
+		if !read_exact(&r, WS_MASK_BYTES, &frame) { return }
+		copy(mask[:], collections.to_slice(&frame)[:WS_MASK_BYTES])
+		collections.clear(&frame)
+		if !read_exact(&r, int(n), &frame) { return }
+		for &b, i in collections.to_slice(&frame) { b ~= mask[i % WS_MASK_BYTES] }
+		switch op {
+		case WS_OP_CLOSE:
+			send_frame(c, WS_OP_CLOSE, collections.to_slice(&frame)[:min(frame.count, 2)])
+			return
+		case WS_OP_PING:
+			send_frame(c, WS_OP_PONG, collections.to_slice(&frame))
+		case WS_OP_PONG:
+		case WS_OP_CONTINUATION, WS_OP_TEXT, WS_OP_BINARY:
+			if (op == WS_OP_CONTINUATION) != fragments { return }   // (one with nothing to continue, or a message within a message)
+			if msg.count + frame.count > MAX_MESSAGE { return }   // (the frames of one message add up)
+			collections.append_slice(&msg, collections.to_slice(&frame))
+			fragments = !fin
+			if fin {
+				if inbox_add(c, string(collections.to_slice(&msg))) { platform.wake(c.srv.win) }
+				collections.clear(&msg)
+			}
+		case:   // (an opcode the protocol has not defined)
+			return
+		}
+	}
+}
+
+// A Host naming this address and port. (Not a name that merely resolves here: that is how a page reaches the endpoints.)
+@(private)
+host_allowed :: proc(host: string, port: int) -> bool {
+	for name in ([3]string{"127.0.0.1", "localhost", "[::1]"}) {
+		if ascii.equal_fold(host, fmt.temp("{}:{}", name, port)) { return true }
+	}
+	return false
+}
+
+@(private)
+target_path :: proc(path, id: string) -> bool {
+	for prefix in ([2]string{"/devtools/page/", "/devtools/browser/"}) {
+		if strings.has_prefix(path, prefix) && path[len(prefix):] == id { return true }
+	}
+	return false
+}
+
+@(private)
+http_reply :: proc(c: ^Conn, status, kind, body: string) {
+	send_all(c, transmute([]u8)fmt.temp("HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", status, kind, len(body), body))
+}
+
+@(private)
+send_all :: proc(c: ^Conn, b: []u8) -> bool {
+	b := b
+	for len(b) > 0 {
+		n, err := socket.tcp_write(socket.Tcp_Stream{handle = c.sock}, b)
+		if err != .None || n <= 0 { return false }
+		b = b[n:]
+	}
+	return true
+}
+
+@(private)
+send_frame :: proc(c: ^Conn, op: u8, payload: []u8) -> bool {
+	sync.mutex_lock(&c.write)
+	defer sync.mutex_unlock(&c.write)
+	if c.closed { return false }
+	if c.local {
+		if op == WS_OP_TEXT && !c.done.load(.Acquire) { collections.append(&c.outbox, (strings.clone(string(payload), os.heap_allocator()) or_else "")) }
+		return true
+	}
+	head: [WS_HEAD_64_BYTES]u8
+	head[0] = 0x80 | op
+	k := 2
+	n := len(payload)
+	switch {
+	case n < WS_LEN_16:
+		head[1] = u8(n)
+	case n < WS_LEN_16_LIMIT:
+		head[1] = WS_LEN_16
+		head[2], head[3] = u8(n >> 8), u8(n)
+		k = WS_HEAD_16_BYTES
+	case:
+		head[1] = WS_LEN_64
+		for i in 0 ..< 8 { head[2 + i] = u8(u64(n) >> uint(56 - 8 * i)) }
+		k = WS_HEAD_64_BYTES
+	}
+	if send_all(c, head[:k]) && send_all(c, payload) { return true }
+	socket.shutdown(socket.Tcp_Stream{handle = c.sock}, .Both)   // (half a frame was sent, or the client stopped reading: the connection is over)
+	return false
+}
+
+@(private)
+send_text :: proc(c: ^Conn, text: string) -> bool { return send_frame(c, WS_OP_TEXT, transmute([]u8)text) }

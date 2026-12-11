@@ -1,0 +1,113 @@
+#module toolbox
+
+// A program's Windows identity, derived from its Project: what Explorer, Task Manager, the Start menu and every
+// window of the program show of it, and how Windows runs it. `formula build` writes the `.rsrc$01`/`.rsrc$02` COFF
+// sections directly through `std:binary/pe`'s `pe.Program_Identity`, with no `.rc`, no manifest XML, and no
+// resource compiler (`rc.exe` or `llvm-rc`):
+//
+//	id 1, ICON / GROUP_ICON  Project.icon: the file's icon, the shortcuts', the taskbar's and every window's
+//	                         (the platform's window class loads id 1, big and small)
+//	id 1, VERSIONINFO        the version (Project.version_file), title, description, publisher and copyright
+//	                         (Properties > Details; Task Manager names the process by FileDescription)
+//	id 1, RT_MANIFEST        as the user who starts it, Windows 10 and 11, per-monitor DPI aware (v2),
+//	                         UTF-8 as the active code page, long paths enabled
+
+pe :: #import "std:binary/pe"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:text/strconv"
+
+// Windows identity options passed to `formula build` (--icon, --version, --product, --description, --publisher,
+// --copyright). When `name` is set, `formula_build_plan` names the Windows COFF object `<dir>/<name>.obj` so Formula
+// derives exact InternalName and OriginalFilename (even for `fresh` builds such as `<name>-new.exe`).
+Windows_Identity :: struct {
+	name:        string,
+	title:       string,
+	description: string,
+	publisher:   string,
+	copyright:   string,
+	version:     string, // four numbers "a.b.c.d" for --version
+	icon:        string, // path to an .ico or .png file for --icon
+}
+
+// The program's icon: Project.icon, else assets/<name>.ico (what a tool's logo command writes).
+project_icon :: proc(p: Project) -> string { return p.icon != "" ? p.icon : fmt.temp("assets/{}.ico", p.name) }
+
+// The program as people read it: Project.title, else its name.
+project_title :: proc(p: Project) -> string { return p.title != "" ? p.title : p.name }
+
+// The three numbers of a version "x.y.z"; ok = false for anything else.
+version_numbers :: proc(version: string) -> (n: [3]int, ok: bool) {
+	parts, _ := strings.split(version, ".", context.temp_allocator)
+	if len(parts) != 3 { return }
+	for part, i in parts {
+		if part == "" { return }
+		for c in part { if c < '0' || c > '9' { return } }
+		n[i] = strconv.parse_int(part, 10) or_return
+		if n[i] > 65535 { return }   // (each is a 16-bit word of VS_FIXEDFILEINFO)
+	}
+	return n, true
+}
+
+// Builds and validates a `pe.Program_Identity` from `p`, loading the icon bytes from `project_icon(p)` and checking
+// the version, icon file, and `pe.resources_layout`. Returns `why == ""` on success.
+project_program_identity :: proc(p: Project, allocator: Allocator = context.temp_allocator) -> (identity: pe.Program_Identity, why: string) {
+	version := project_version(p)
+	v := version_numbers(version) or { return {}, fmt.temp("{}: {:q} is not a version of three numbers", p.version_file, version) }
+	icon_path := project_icon(p)
+	if !os.exists(icon_path) { return {}, fmt.temp("{} is not there: the tool's logo command writes it (Project.icon)", icon_path) }
+	icon_bytes := os.read_entire_file(icon_path, allocator) or err { return {}, fmt.temp("{}: cannot be read ({})", icon_path, int(err)) }
+	icons := memory.make_slice([]u8, 1, allocator) or {
+		memory.free(icon_bytes, allocator)
+		return {}, fmt.temp("{}: out of memory for icon", icon_path)
+	}
+	icons[0] = icon_bytes
+	identity = pe.Program_Identity{
+		name        = p.name,
+		title       = project_title(p),
+		description = p.description,
+		publisher   = p.publisher,
+		copyright   = p.copyright,
+		version     = {u16(v[0]), u16(v[1]), u16(v[2]), 0},
+		icon        = icons,
+	}
+	if _, layout_err := pe.resources_layout(identity); layout_err.problem != .None {
+		memory.free(icon_bytes, allocator)
+		memory.free(icons, allocator)
+		subject := layout_err.problem == .Version_Too_Long ? p.name : icon_path
+		return {}, fmt.temp("{}: invalid Windows identity ({})", subject, identity_problem_text(layout_err.problem))
+	}
+	return identity, ""
+}
+
+// Validates `p`'s version, icon file, and `pe.resources_layout`, returning the `Windows_Identity` options for
+// `formula_build_plan`. Returns `why == ""` on success.
+windows_identity :: proc(p: Project, allocator: Allocator = context.temp_allocator) -> (id: Windows_Identity, why: string) {
+	program_id, err := project_program_identity(p, context.temp_allocator)
+	if err != "" { return {}, err }
+	return Windows_Identity{
+		name        = strings.clone(program_id.name, allocator) or_else "",
+		title       = strings.clone(program_id.title, allocator) or_else "",
+		description = strings.clone(program_id.description, allocator) or_else "",
+		publisher   = strings.clone(program_id.publisher, allocator) or_else "",
+		copyright   = strings.clone(program_id.copyright, allocator) or_else "",
+		version     = fmt.to_string("{}.{}.{}.0", program_id.version[0], program_id.version[1], program_id.version[2], allocator = allocator),
+		icon        = strings.clone(project_icon(p), allocator) or_else "",
+	}, ""
+}
+
+@(private = "file")
+identity_problem_text :: proc(problem: pe.Identity_Problem) -> string {
+	switch problem {
+	case .None:                 return ""
+	case .Icon_Unknown_Format:  return "icon is neither a PNG nor an .ico file"
+	case .Icon_Truncated:       return "icon ends before its header"
+	case .Icon_Size:            return "PNG icon is not 1 to 256 pixels on each side"
+	case .Icon_Without_Images:  return ".ico file has no image"
+	case .Too_Many_Icon_Images: return "icon has more than 65,535 images"
+	case .Version_Too_Long:     return "version information exceeds 65,535 bytes"
+	}
+	return ""
+}

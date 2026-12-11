@@ -1,0 +1,614 @@
+// 2D canvas drawing on the GPU (trame:render): the shapes, images, gradients and compositing of an HTML canvas context,
+// drawn straight into a persistent RGBA8 texture that holds premultiplied sRGB-encoded values (browsers blend a canvas in
+// sRGB values; the texture is then an ordinary image for draw.image, FLAG_TEX_SRGB). 
+//
+// One instanced-quad pipeline draws everything. An instance is a quad (device pixels) with
+//   * a geometry that gives the coverage of each pixel: a rect / rounded rect / ellipse evaluated analytically in the shape's
+//     local space (exact box filter for axis-aligned rects), or a polygon (G_SHAPE): line edges in bands by y, the winding
+//     number of 16 samples per boundary pixel (N-rooks), the fill rule applied per sample, so a union of overlapping pieces
+//     (a stroke's quads and joins) never counts twice; pixels no edge touches are filled or empty from one winding number;
+//   * a paint (Paint, a table entry): a color, a linear / radial / conic gradient (stops evaluated here: no table of colors
+//     to build), a repeating pattern or an image with a source rectangle and a filter;
+//   * the global alpha, an optional clip mask (a R8 texture), and a Porter-Duff or blend operator. The Porter-Duff
+//     operators are fixed-function blend states of the batch; the blend modes read a copy of the backdrop (back_tex) and
+//     write the result themselves.
+// The filter entry points (vs_full, ps_fx) run the passes of the `filter` property and the shadows on layers.
+
+import std;
+
+const G_RECT: u32 = 1;
+const G_RRECT: u32 = 2;
+const G_ELLIPSE: u32 = 3;
+const G_SHAPE: u32 = 4;
+
+const F_EVENODD: u32 = 16;
+const F_UNBOUNDED: u32 = 32;
+const F_CLIP: u32 = 64;
+const F_MASK_OUT: u32 = 128;
+const OP_SHIFT: u32 = 8;
+const OP_MASK: u32 = 31;
+
+const OP_MULTIPLY: u32 = 11;
+const OP_SCREEN: u32 = 12;
+const OP_OVERLAY: u32 = 13;
+const OP_DARKEN: u32 = 14;
+const OP_LIGHTEN: u32 = 15;
+const OP_COLOR_DODGE: u32 = 16;
+const OP_COLOR_BURN: u32 = 17;
+const OP_HARD_LIGHT: u32 = 18;
+const OP_SOFT_LIGHT: u32 = 19;
+const OP_DIFFERENCE: u32 = 20;
+const OP_EXCLUSION: u32 = 21;
+const OP_HUE: u32 = 22;
+const OP_SATURATION: u32 = 23;
+const OP_COLOR: u32 = 24;
+const OP_LUMINOSITY: u32 = 25;
+
+const PAINT_SOLID: u32 = 0;
+const PAINT_LINEAR: u32 = 1;
+const PAINT_RADIAL: u32 = 2;
+const PAINT_CONIC: u32 = 3;
+const PAINT_IMAGE: u32 = 4;
+
+// Paint.flags: wrap x (bits 0-1), wrap y (2-3): 0 transparent outside, 1 clamp, 2 repeat; filter (4-6): 0 nearest, 1 bilinear,
+// 2 bilinear with mip levels, 3 anisotropic; bit 8: the texture holds linear light (a video target in a linear renderer);
+// bit 9: the alpha of the texel tints the paint's color (the shadow of a blurred layer)
+const PF_LINEAR_SRC: u32 = 256;
+const PF_TINT: u32 = 512;
+
+const FX_MATRIX: u32 = 0;
+const FX_BLUR: u32 = 1;
+const FX_DOWN: u32 = 2;
+
+[[layout(.Std140)]]
+struct CGlobals {
+	viewport: f32x2,   // size of the target in pixels
+	origin:   f32x2,   // canvas position of the target's pixel (0, 0): non-zero when drawing into a layer
+	back_dim: f32x2,   // size of the backdrop copy
+	_p:       f32x2,
+}
+
+[[layout(.Std430)]]
+struct Paint {
+	color:  f32x4,   // PAINT_SOLID: premultiplied
+	m:      f32x4,   // device pixel -> paint space: a b c d
+	t:      f32x4,   // e f; linear gradient: t = dot(device, (m.x, m.y)) + t.z, then the stops
+	p:      f32x4,   // radial: x0 y0 r0 x1; conic: cx cy start angle; image: source rect x0 y0 x1 y1 (texels)
+	q:      f32x4,   // radial: y1 r1; image: texture width, height
+	kind:   u32,
+	nstops: u32,
+	stops:  u32,     // first stop in `stops` (two f32x4 each: straight color, then offset)
+	flags:  u32,
+}
+
+[[layout(.Std140)]]
+struct Fx {
+	mode:    u32,
+	ntaps:   u32,
+	_p0:     u32,
+	_p1:     u32,
+	dir:     f32x2,   // blur: step of one texel along the pass in uv
+	src_dim: f32x2,
+	m0:      f32x4,   // MATRIX: rows of the 4x5 color matrix, the fifth column in w... (trame:render)
+	m1:      f32x4,
+	m2:      f32x4,
+	m3:      f32x4,
+	m4:      f32x4,
+	taps:    [array; 32]f32x4,   // (offset, weight) x 2 per entry
+}
+
+// The resources of every entry point, and the instance's varyings (flat: one value per quad).
+struct Canvas {
+	[[constant(0)]] cg:           CGlobals,
+	[[constant(1)]] fx:           Fx,
+	[[storage(0)]]  heap:         [array; _]u32x4,
+	[[storage(1)]]  paints:       [array; _]Paint,
+	[[storage(2)]]  stops:        [array; _]f32x4,
+	[[sampler(0)]]  s_point:      sampler,
+	[[sampler(1)]]  s_lin:        sampler,
+	[[sampler(2)]]  s_aniso:      sampler,
+	[[sampler(3)]]  s_lin_wrap:   sampler,
+	[[sampler(4)]]  s_point_wrap: sampler,
+	[[texture(0)]]  src_tex:      [texture; 2]f32,
+	[[texture(1)]]  clip_tex:     [texture; 2]f32,
+	[[texture(2)]]  back_tex:     [texture; 2]f32,
+}
+
+struct Instance {
+	[[attribute(0)]] box:   f32x4,
+	[[attribute(1)]] geom:  f32x4,
+	[[attribute(2)]] geom2: f32x4,
+	[[attribute(3)]] inv:   f32x4,
+	[[attribute(4)]] misc:  f32x4,
+	[[attribute(5)]] ids:   u32x4,
+}
+
+struct Varyings {
+	[[location(0), interpolate(.Flat)]] geom:  f32x4,
+	[[location(1), interpolate(.Flat)]] geom2: f32x4,
+	[[location(2), interpolate(.Flat)]] inv:   f32x4,
+	[[location(3), interpolate(.Flat)]] misc:  f32x4,
+	[[location(4), interpolate(.Flat)]] ids:   u32x4,
+}
+
+struct VSIn { ...Instance, ...Canvas }
+struct VSOut { [[position]] pos: f32x4, ...Varyings }
+struct PSIn { ...Varyings, ...Canvas }
+struct Clip { [[position]] pos: f32x4 }
+struct Out { [[color(0)]] color: f32x4 }
+
+/// An instance's geometry, as the pixel stage reads it.
+struct Quad {
+	geom:  f32x4,
+	geom2: f32x4,
+	inv:   f32x4,
+	misc:  f32x4,
+	ids:   u32x4,
+}
+
+fn splat2(x: f32) -> f32x2 { return f32x2 { x, x }; }
+fn splat3(x: f32) -> f32x3 { return f32x3 { x, x, x }; }
+fn zero4() -> f32x4 { return f32x4 { 0.0, 0.0, 0.0, 0.0 }; }
+
+[[stage(.Vertex)]]
+fn vs_canvas(i: VSIn) -> VSOut with (v: std::Vertex) {
+	let vid = v.index as u32;
+	let corner = f32x2 { (vid >> 1) as f32, (vid & 1) as f32 };
+	let p = std::mix(i.box.xy, i.box.zw, corner) - i.cg.origin;
+	return { f32x4 { p.x / i.cg.viewport.x * 2.0 - 1.0, 1.0 - p.y / i.cg.viewport.y * 2.0, 0.0, 1.0 }, i.geom, i.geom2, i.inv, i.misc, i.ids };
+}
+
+////////////////////////////////
+// Coverage
+
+fn to_local(i: Quad, pc: f32x2) -> f32x2 {
+	return f32x2 { i.inv.x * pc.x + i.inv.z * pc.y + i.misc.x, i.inv.y * pc.x + i.inv.w * pc.y + i.misc.y };
+}
+
+// The part of [a0, a1] inside [b0, b1], as a fraction of the length a1 - a0.
+fn overlap1(a0: f32, a1: f32, b0: f32, b1: f32) -> f32 {
+	return std::clamp((std::min(a1, b1) - std::max(a0, b0)) / std::max(a1 - a0, 1e-12), 0.0, 1.0);
+}
+
+fn rect_coverage(i: Quad, pc: f32x2) -> f32 {
+	let q = to_local(i, pc);
+	let c = i.geom.xy;
+	let h = i.geom.zw;
+	if std::abs(i.inv.y) < 1e-7 && std::abs(i.inv.z) < 1e-7 {
+		// axis aligned: the exact box filter
+		let fx = 0.5 * std::abs(i.inv.x);
+		let fy = 0.5 * std::abs(i.inv.w);
+		return overlap1(q.x - fx, q.x + fx, c.x - h.x, c.x + h.x) * overlap1(q.y - fy, q.y + fy, c.y - h.y, c.y + h.y);
+	}
+	let d = std::abs(q - c) - h;
+	let sd = std::length(std::max(d, splat2(0.0))) + std::min(std::max(d.x, d.y), 0.0);
+	return std::clamp(0.5 - sd * i.misc.w, 0.0, 1.0);
+}
+
+fn rrect_coverage(i: Quad, pc: f32x2) -> f32 {
+	let q = to_local(i, pc);
+	let c = i.geom.xy;
+	let h = i.geom.zw;
+	let rel = q - c;
+	// radii: top-left, top-right, bottom-right, bottom-left
+	let r: f32;
+	if rel.x >= 0.0 { r = std::select(rel.y < 0.0, i.geom2.y, i.geom2.z); }
+	else { r = std::select(rel.y < 0.0, i.geom2.x, i.geom2.w); }
+	let d = std::abs(rel) - h + splat2(r);
+	let sd = std::min(std::max(d.x, d.y), 0.0) + std::length(std::max(d, splat2(0.0))) - r;
+	return std::clamp(0.5 - sd * i.misc.w, 0.0, 1.0);
+}
+
+fn ellipse_coverage(i: Quad, pc: f32x2) -> f32 {
+	let q = to_local(i, pc);
+	let h = std::max(i.geom.zw, splat2(1e-6));
+	let p = (q - i.geom.xy) / h;
+	let k0 = std::length(p);
+	let k1 = std::length(p / h);
+	let sd: f32 = 0.0;
+	if k1 > 1e-9 { sd = k0 * (k0 - 1.0) / k1; } else { sd = -std::min(h.x, h.y); }
+	return std::clamp(0.5 - sd * i.misc.w, 0.0, 1.0);
+}
+
+fn edge_at(heap: &storage [array; _]u32x4, base: u32, e: u32) -> f32x4 {
+	return std::uint_bits_to_float(heap[base + e]);
+}
+
+// Polygon coverage. Heap layout from `base` (u32x4 units): one header per band (edge count, first list entry, first
+// edge, 0), the edges (x0 y0 x1 y1, bit-cast; never horizontal) and the lists (four edge numbers per u32x4), each list
+// sorted by the larger x of its edges, descending.
+fn shape_coverage(heap: &storage [array; _]u32x4, i: Quad, pc: f32x2) -> f32 {
+	// (the samples' windings, declared first: skd-link 0.1.0-alpha refuses this function with the array declared after its
+	// early returns, "alloca isn't with the allocas at the top of the body", src/md/infrastructure/shaders.md)
+	let w: [array; 16]i32;
+	let q = to_local(i, pc);
+	// half extents, in local units, of the box the pixel covers (its bounding box when the shape is rotated)
+	let hx = 0.5 * (std::abs(i.inv.x) + std::abs(i.inv.z));
+	let hy = 0.5 * (std::abs(i.inv.y) + std::abs(i.inv.w));
+	let bb = i.geom;
+	if q.y + hy < bb.y || q.y - hy > bb.w || q.x + hx < bb.x || q.x - hx > bb.z { return 0.0; }
+	let base = i.ids.z;
+	let nb = i.ids.w & 0xffff;
+	let bh = std::max((bb.w - bb.y) / nb as f32, 1e-12);
+	let band = std::clamp(std::floor((q.y - bb.y) / bh) as i32, 0, nb as i32 - 1) as u32;
+	let head = heap[base + band];
+	let n = head.x;
+	let list = base + head.y;
+	let ebase = base + head.z;
+	let evenodd = (i.ids.x & F_EVENODD) != 0;
+
+	let wc: i32 = 0;
+	let boundary = false;
+	let left = q.x - hx;
+	for let k: u32 = 0; k < n; k += 1 {
+		let e = edge_at(heap, ebase, heap[list + (k >> 2)][k & 3]);
+		let xmax = std::max(e.x, e.z);
+		if xmax < left { continue; }
+		let ymin = std::min(e.y, e.w);
+		let ymax = std::max(e.y, e.w);
+		if ymax < q.y - hy || ymin > q.y + hy { continue; }
+		let dy = e.w - e.y;
+		if q.y >= ymin && q.y < ymax {
+			let x = e.x + (q.y - e.y) * (e.z - e.x) / dy;
+			if x > q.x { wc += std::select(dy > 0.0, 1, -1); }
+		}
+		if !boundary && std::min(e.x, e.z) <= q.x + hx {
+			let nrm = std::normalize(f32x2 { dy, e.x - e.z });
+			let dist = std::dot(q - e.xy, nrm);
+			if std::abs(dist) <= hx * std::abs(nrm.x) + hy * std::abs(nrm.y) { boundary = true; }
+		}
+	}
+	if !boundary {
+		if evenodd { return std::select((wc & 1) != 0, 1.0, 0.0); }
+		return std::select(wc != 0, 1.0, 0.0);
+	}
+
+	// 16 N-rook samples
+	for let s: u32 = 0; s < 16; s += 1 { w[s] = 0; }
+	for let k: u32 = 0; k < n; k += 1 {
+		let e = edge_at(heap, ebase, heap[list + (k >> 2)][k & 3]);
+		let xmax = std::max(e.x, e.z);
+		if xmax < left { continue; }
+		let ymin = std::min(e.y, e.w);
+		let ymax = std::max(e.y, e.w);
+		if ymax < q.y - hy || ymin > q.y + hy { continue; }
+		let dy = e.w - e.y;
+		let slope = (e.z - e.x) / dy;
+		let dirv = std::select(dy > 0.0, 1, -1);
+		for let s: u32 = 0; s < 16; s += 1 {
+			let ox = (s as f32 + 0.5) / 16.0 - 0.5;
+			let oy = (((s * 5) & 15) as f32 + 0.5) / 16.0 - 0.5;
+			let sp = f32x2 { q.x + i.inv.x * ox + i.inv.z * oy, q.y + i.inv.y * ox + i.inv.w * oy };
+			if sp.y >= ymin && sp.y < ymax {
+				let x = e.x + (sp.y - e.y) * slope;
+				if x > sp.x { w[s] += dirv; }
+			}
+		}
+	}
+	let inside: f32 = 0.0;
+	for let s: u32 = 0; s < 16; s += 1 {
+		if evenodd { inside += std::select((w[s] & 1) != 0, 1.0, 0.0); } else { inside += std::select(w[s] != 0, 1.0, 0.0); }
+	}
+	return inside / 16.0;
+}
+
+fn geometry_coverage(heap: &storage [array; _]u32x4, i: Quad, pc: f32x2) -> f32 {
+	let kind = i.ids.x & 15;
+	if kind == G_RECT { return rect_coverage(i, pc); }
+	if kind == G_RRECT { return rrect_coverage(i, pc); }
+	if kind == G_ELLIPSE { return ellipse_coverage(i, pc); }
+	if kind == G_SHAPE { return shape_coverage(heap, i, pc); }
+	return 1.0;
+}
+
+////////////////////////////////
+// Paint
+
+fn encode_srgb(c0: f32x3) -> f32x3 {
+	let c = std::saturate(c0);
+	return std::select(c <= splat3(0.0031308), c * 12.92, 1.055 * std::pow(c, splat3(1.0 / 2.4)) - 0.055);
+}
+
+fn stop_color(stops: &storage [array; _]f32x4, a: u32, b: u32, t: f32) -> f32x4 {
+	// straight colors a and b at the positions in the entry after them
+	let ca = stops[a];
+	let cb = stops[b];
+	let oa = stops[a + 1].x;
+	let ob = stops[b + 1].x;
+	let d = ob - oa;
+	if d <= 0.0 { return cb; }
+	return ca + (cb - ca) * ((t - oa) / d);
+}
+
+fn gradient_color(stops: &storage [array; _]f32x4, p: Paint, t0: f32) -> f32x4 {
+	let n = p.nstops;
+	if n == 0 { return zero4(); }
+	let t = t0;
+	if t != t { t = 0.0; }
+	t = std::clamp(t, 0.0, 1.0);
+	let first = p.stops;
+	if t <= stops[first + 1].x { return stops[first]; }
+	let last = first + (n - 1) * 2;
+	if t >= stops[last + 1].x { return stops[last]; }
+	// the first stop whose offset is above t: binary search
+	let lo: u32 = 1;
+	let hi = n - 1;
+	for lo < hi {
+		let mid = (lo + hi) >> 1;
+		if t < stops[first + mid * 2 + 1].x { hi = mid; } else { lo = mid + 1; }
+	}
+	let c = stop_color(stops, first + (lo - 1) * 2, first + lo * 2, t);
+	c.a = std::clamp(c.a, 0.0, 1.0);
+	return c;
+}
+
+fn premultiply(c: f32x4) -> f32x4 {
+	return f32x4 { c.rgb * c.a, c.a };
+}
+
+// The position along a radial gradient (the largest s with a non-negative radius whose circle passes through the point)
+// and whether there is one; the two circles of createRadialGradient.
+fn radial_t(p: Paint, q: f32x2) -> f32x2 {
+	let c0 = p.p.xy;
+	let r0 = p.p.z;
+	let c1 = f32x2 { p.p.w, p.q.x };
+	let r1 = p.q.y;
+	let cd = c1 - c0;
+	let dr = r1 - r0;
+	let pd = q - c0;
+	let a = std::dot(cd, cd) - dr * dr;
+	let b = std::dot(pd, cd) + r0 * dr;
+	let c = std::dot(pd, pd) - r0 * r0;
+	if std::abs(a) < 1e-9 {
+		if std::abs(b) < 1e-9 { return f32x2 { 0.0, 0.0 }; }
+		let s = c / (2.0 * b);
+		return f32x2 { s, std::select(r0 + s * dr >= 0.0, 1.0, 0.0) };
+	}
+	let disc = b * b - a * c;
+	if disc < 0.0 { return f32x2 { 0.0, 0.0 }; }
+	let sq = std::sqrt(disc);
+	let s1 = (b + sq) / a;
+	let s2 = (b - sq) / a;
+	if s1 < s2 { let t = s1; s1 = s2; s2 = t; }
+	if r0 + s1 * dr >= 0.0 { return f32x2 { s1, 1.0 }; }
+	if r0 + s2 * dr >= 0.0 { return f32x2 { s2, 1.0 }; }
+	return f32x2 { 0.0, 0.0 };
+}
+
+fn decode_wrap(f: u32, shift: u32) -> u32 {
+	return (f >> shift) & 3;
+}
+
+// Texel position of a device pixel center in the paint's image.
+fn image_texel(p: Paint, pc: f32x2) -> f32x2 {
+	return f32x2 { p.m.x * pc.x + p.m.z * pc.y + p.t.x, p.m.y * pc.x + p.m.w * pc.y + p.t.y };
+}
+
+fn from_linear(c: f32x4) -> f32x4 {
+	if c.a <= 0.0 { return zero4(); }
+	return f32x4 { encode_srgb(c.rgb / c.a) * c.a, c.a };
+}
+
+/// The sampled texture of a paint and the samplers it may use.
+struct Images {
+	src_tex:      [texture; 2]f32,
+	s_point:      sampler,
+	s_lin:        sampler,
+	s_aniso:      sampler,
+	s_lin_wrap:   sampler,
+	s_point_wrap: sampler,
+}
+
+// The image paint at a device pixel; `ddx` and `ddy` are the derivatives of the texel position, taken in uniform control flow.
+fn image_color(im: Images, p: Paint, tc: f32x2, ddx: f32x2, ddy: f32x2) -> f32x4 {
+	let src0 = p.p.xy;
+	let src1 = p.p.zw;
+	let dim = std::max(p.q.xy, splat2(1.0));
+	let wx = decode_wrap(p.flags, 0);
+	let wy = decode_wrap(p.flags, 2);
+	let filt = (p.flags >> 4) & 7;
+	let u = tc;
+	let size = std::max(src1 - src0, splat2(1.0));
+	// outside the source rectangle: transparent, clamped to its edge, or wrapped
+	if wx == 0 && (u.x < src0.x || u.x >= src1.x) { return zero4(); }
+	if wy == 0 && (u.y < src0.y || u.y >= src1.y) { return zero4(); }
+	if wx == 2 { u.x = src0.x + (u.x - src0.x) - std::floor((u.x - src0.x) / size.x) * size.x; }
+	if wy == 2 { u.y = src0.y + (u.y - src0.y) - std::floor((u.y - src0.y) / size.y) * size.y; }
+	if wx != 2 { u.x = std::clamp(u.x, src0.x + std::select(filt == 0, 0.0, 0.5), src1.x - std::select(filt == 0, 1e-3, 0.5)); }
+	if wy != 2 { u.y = std::clamp(u.y, src0.y + std::select(filt == 0, 0.0, 0.5), src1.y - std::select(filt == 0, 1e-3, 0.5)); }
+	let uv = u / dim;
+	let gx = ddx / dim;
+	let gy = ddy / dim;
+	let rep = wx == 2 || wy == 2;
+	let c: f32x4;
+	if filt == 0 {
+		if rep { c = [sampled; 2]f32 { im.src_tex, im.s_point_wrap }.sample(uv, std::Grad { gx, gy }); } else { c = [sampled; 2]f32 { im.src_tex, im.s_point }.sample(uv, std::Grad { gx, gy }); }
+	} else if filt == 1 {
+		if rep { c = [sampled; 2]f32 { im.src_tex, im.s_lin_wrap }.sample(uv, std::Level { 0.0 }); } else { c = [sampled; 2]f32 { im.src_tex, im.s_lin }.sample(uv, std::Level { 0.0 }); }
+	} else if filt == 2 {
+		if rep { c = [sampled; 2]f32 { im.src_tex, im.s_lin_wrap }.sample(uv, std::Grad { gx, gy }); } else { c = [sampled; 2]f32 { im.src_tex, im.s_lin }.sample(uv, std::Grad { gx, gy }); }
+	} else {
+		if rep { c = [sampled; 2]f32 { im.src_tex, im.s_lin_wrap }.sample(uv, std::Grad { gx, gy }); } else { c = [sampled; 2]f32 { im.src_tex, im.s_aniso }.sample(uv, std::Grad { gx, gy }); }
+	}
+	if (p.flags & PF_LINEAR_SRC) != 0 { c = from_linear(c); }
+	if (p.flags & PF_TINT) != 0 { c = p.color * c.a; }
+	return c;
+}
+
+fn paint_color(stops: &storage [array; _]f32x4, im: Images, p: Paint, pc: f32x2, tc: f32x2, ddx: f32x2, ddy: f32x2) -> f32x4 {
+	if p.kind == PAINT_SOLID { return p.color; }
+	if p.kind == PAINT_LINEAR {
+		let t = p.m.x * pc.x + p.m.y * pc.y + p.t.z;
+		return premultiply(gradient_color(stops, p, t));
+	}
+	if p.kind == PAINT_RADIAL {
+		let q = image_texel(p, pc);
+		let r = radial_t(p, q);
+		if r.y < 0.5 { return zero4(); }
+		return premultiply(gradient_color(stops, p, r.x));
+	}
+	if p.kind == PAINT_CONIC {
+		let q = image_texel(p, pc);
+		let a = std::atan(q.y - p.p.y, q.x - p.p.x) - p.p.z;
+		let t0 = a / 6.283185307179586;
+		let t = t0 - std::floor(t0);
+		return premultiply(gradient_color(stops, p, t));
+	}
+	return image_color(im, p, tc, ddx, ddy);
+}
+
+////////////////////////////////
+// Operators
+
+fn lum(c: f32x3) -> f32 { return 0.3 * c.x + 0.59 * c.y + 0.11 * c.z; }
+fn sat_of(c: f32x3) -> f32 { return std::max(c.x, std::max(c.y, c.z)) - std::min(c.x, std::min(c.y, c.z)); }
+
+fn clip_color(c: f32x3) -> f32x3 {
+	let l = lum(c);
+	let n = std::min(c.x, std::min(c.y, c.z));
+	let x = std::max(c.x, std::max(c.y, c.z));
+	let r = c;
+	if n < 0.0 { r = splat3(l) + (r - splat3(l)) * l / (l - n); }
+	if x > 1.0 { r = splat3(l) + (r - splat3(l)) * (1.0 - l) / (x - l); }
+	return r;
+}
+
+fn set_lum(c: f32x3, l: f32) -> f32x3 {
+	let d = l - lum(c);
+	return clip_color(c + splat3(d));
+}
+
+fn set_sat(c: f32x3, s: f32) -> f32x3 {
+	let mx = std::max(c.x, std::max(c.y, c.z));
+	let mn = std::min(c.x, std::min(c.y, c.z));
+	if mx <= mn { return splat3(0.0); }
+	return (c - splat3(mn)) * s / (mx - mn);
+}
+
+fn hard_light(cb: f32, cs: f32) -> f32 {
+	if cs <= 0.5 { return cb * 2.0 * cs; }
+	let t = 2.0 * cs - 1.0;
+	return cb + t - cb * t;
+}
+
+fn blend_channel(op: u32, cb: f32, cs: f32) -> f32 {
+	if op == OP_MULTIPLY { return cb * cs; }
+	if op == OP_SCREEN { return cb + cs - cb * cs; }
+	if op == OP_OVERLAY { return hard_light(cs, cb); }
+	if op == OP_DARKEN { return std::min(cb, cs); }
+	if op == OP_LIGHTEN { return std::max(cb, cs); }
+	if op == OP_COLOR_DODGE {
+		if cb == 0.0 { return 0.0; }
+		if cs >= 1.0 { return 1.0; }
+		return std::min(1.0, cb / (1.0 - cs));
+	}
+	if op == OP_COLOR_BURN {
+		if cb >= 1.0 { return 1.0; }
+		if cs <= 0.0 { return 0.0; }
+		return 1.0 - std::min(1.0, (1.0 - cb) / cs);
+	}
+	if op == OP_HARD_LIGHT { return hard_light(cb, cs); }
+	if op == OP_SOFT_LIGHT {
+		if cs <= 0.5 { return cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb); }
+		let dd = std::sqrt(cb);
+		if cb <= 0.25 { dd = ((16.0 * cb - 12.0) * cb + 4.0) * cb; }
+		return cb + (2.0 * cs - 1.0) * (dd - cb);
+	}
+	if op == OP_DIFFERENCE { return std::abs(cb - cs); }
+	if op == OP_EXCLUSION { return cb + cs - 2.0 * cb * cs; }
+	return cs;
+}
+
+// Both colors premultiplied; W3C Compositing and Blending Level 1 for the blend modes.
+fn blend_mode(op: u32, s: f32x4, d: f32x4) -> f32x4 {
+	let sa = s.a;
+	let da = d.a;
+	let cs = splat3(0.0);
+	let cb = splat3(0.0);
+	if sa > 0.0 { cs = s.rgb / sa; }
+	if da > 0.0 { cb = d.rgb / da; }
+	let b: f32x3;
+	if op == OP_HUE { b = set_lum(set_sat(cs, sat_of(cb)), lum(cb)); }
+	else if op == OP_SATURATION { b = set_lum(set_sat(cb, sat_of(cs)), lum(cb)); }
+	else if op == OP_COLOR { b = set_lum(cs, lum(cb)); }
+	else if op == OP_LUMINOSITY { b = set_lum(cb, lum(cs)); }
+	else { b = f32x3 { blend_channel(op, cb.x, cs.x), blend_channel(op, cb.y, cs.y), blend_channel(op, cb.z, cs.z) }; }
+	let k = sa * da;
+	return f32x4 { s.rgb * (1.0 - da) + d.rgb * (1.0 - sa) + splat3(k) * b, sa + da - k };
+}
+
+[[stage(.Fragment)]]
+fn ps_canvas(i: PSIn) -> Out with (frag: std::Fragment) {
+	let pc = frag.coord.xy + i.cg.origin;
+	let flags = i.ids.x;
+	let p = i.paints[i.ids.y];
+	// the texel position of an image paint and its derivatives, before any branch
+	let tc = image_texel(p, pc);
+	let ddx = std::dpdx(tc);
+	let ddy = std::dpdy(tc);
+
+	let q = Quad { i.geom, i.geom2, i.inv, i.misc, i.ids };
+	let cov = geometry_coverage(&i.heap, q, pc);
+	let alpha = i.misc.z;
+	let clipm: f32 = 1.0;
+	if (flags & F_CLIP) != 0 {
+		clipm = i.clip_tex[...(pc as i32x2)].x;
+		if clipm <= 0.0 { kill; }
+	}
+	if (flags & F_MASK_OUT) != 0 {
+		let m = cov * clipm;
+		return { f32x4 { m, m, m, m } };
+	}
+	let op = (flags >> OP_SHIFT) & OP_MASK;
+	if cov <= 0.0 && (flags & F_UNBOUNDED) == 0 { kill; }
+	let s = zero4();
+	if cov > 0.0 {
+		let im = Images { i.src_tex, i.s_point, i.s_lin, i.s_aniso, i.s_lin_wrap, i.s_point_wrap };
+		s = paint_color(&i.stops, im, p, pc, tc, ddx, ddy) * (cov * alpha * clipm);
+	}
+	if op >= OP_MULTIPLY {
+		let d = i.back_tex[...(pc as i32x2)];
+		return { blend_mode(op, s, d) };
+	}
+	return { s };
+}
+
+////////////////////////////////
+// Filter passes
+
+[[stage(.Vertex)]]
+fn vs_full() -> Clip with (v: std::Vertex) {
+	let vid = v.index as u32;
+	let p = f32x2 { ((vid << 1) & 2) as f32, (vid & 2) as f32 };
+	return { f32x4 { p * f32x2 { 2.0, -2.0 } + f32x2 { -1.0, 1.0 }, 0.0, 1.0 } };
+}
+
+[[stage(.Fragment)]]
+fn ps_fx(i: Canvas) -> Out with (frag: std::Fragment) {
+	let uv = frag.coord.xy / i.cg.viewport;
+	let t = [sampled; 2]f32 { i.src_tex, i.s_lin };
+	if i.fx.mode == FX_BLUR {
+		let acc = zero4();
+		for let k: u32 = 0; k < i.fx.ntaps; k += 1 {
+			let tap = i.fx.taps[k >> 1];
+			let off = tap.x;
+			let wgt = tap.y;
+			if (k & 1) == 1 { off = tap.z; wgt = tap.w; }
+			if k == 0 {
+				acc += t.sample(uv, std::Level { 0.0 }) * wgt;
+			} else {
+				acc += (t.sample(uv + i.fx.dir * off, std::Level { 0.0 }) + t.sample(uv - i.fx.dir * off, std::Level { 0.0 })) * wgt;
+			}
+		}
+		return { acc };
+	}
+	let c = t.sample(uv, std::Level { 0.0 });
+	if i.fx.mode == FX_DOWN { return { c }; }
+	// FX_MATRIX: straight color, 4x5 matrix with the constants in the fifth column (packed in m4), clamped
+	let rgb = splat3(0.0);
+	if c.a > 0.0 { rgb = c.rgb / c.a; }
+	let v = f32x4 { rgb, c.a };
+	let r = f32x4 { std::dot(i.fx.m0, v) + i.fx.m4.x, std::dot(i.fx.m1, v) + i.fx.m4.y, std::dot(i.fx.m2, v) + i.fx.m4.z, std::dot(i.fx.m3, v) + i.fx.m4.w };
+	let o = std::clamp(r, zero4(), f32x4 { 1.0, 1.0, 1.0, 1.0 });
+	return { f32x4 { o.rgb * o.a, o.a } };
+}

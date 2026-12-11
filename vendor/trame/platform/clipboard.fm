@@ -1,0 +1,659 @@
+#module platform
+
+// The clipboard beyond plain text, behind an API of our own (Windows: Win32 clipboard; other systems:
+// clipboard stub answers \"nothing there\" / \"not supported\"). get_clipboard / set_clipboard
+// stay the plain text calls.
+//
+//   * clipboard_set writes several flavours at once with one owner (text, HTML with its source URL, an image, files);
+//     clipboard_set_html / _image / _files are shorthands.
+//   * clipboard_request asks for the text, the files or an image and returns at once: the answer comes in a later
+//     poll_events, a Clipboard_Data event. ui.paste_request uses it (src/md/features/paste.md).
+//   * clipboard_get_image (RGBA8), clipboard_get_html (the fragment and its source URL), clipboard_get_files (paths),
+//     clipboard_files_cut (whether those files were cut: a paste moves them), get_clipboard (the text): these wait for
+//     the program that owns the clipboard (on Linux up to seconds when it does not answer).
+//   * clipboard_formats says what is there without reading it (a Paste item enabled or not); clipboard_sequence changes
+//     whenever another program (or this one) writes the clipboard; clipboard_watch makes the window wake when that
+//     happens and clipboard_changed tells it once.
+//
+// The conversions are pure and shared by every system: device-independent bitmaps (the header variants, bit depths,
+// palettes, masks, bottom-up or top-down) to and from RGBA, the file list of CF_HDROP, and the "HTML Format" header
+// (html_format_wrap / html_format_fragment).
+
+#import "base:runtime"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:media/image"
+bmp :: #import "std:media/image/bmp"
+jpeg :: #import "std:media/image/jpeg"
+utf16 :: #import "std:text/utf16"
+#import "std:text/ascii"
+png :: #import "../png"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+@(private = "file") DIB_CORE_HEADER_BYTES :: 12     // BITMAPCOREHEADER
+@(private = "file") DIB_INFO_HEADER_BYTES :: 40     // BITMAPINFOHEADER
+@(private = "file") DIB_V2_HEADER_BYTES :: 52       // with the colour masks
+@(private = "file") DIB_V3_HEADER_BYTES :: 56       // with the alpha mask too
+@(private = "file") DIB_V5_HEADER_BYTES :: 124      // BITMAPV5HEADER
+@(private = "file") DIB_BI_BITFIELDS :: 3
+@(private = "file") DIB_BI_ALPHABITFIELDS :: 6
+@(private = "file") DIB_72_DPI_PELS_PER_METER :: 2835
+@(private = "file") DIB_MASKS_BYTES :: 12           // three u32 masks
+@(private = "file") DIB_MAX_SIDE_PX :: 1 << 15      // larger than any real bitmap: a header that says more is malformed
+@(private) DROPFILES_BYTES :: 20                    // the header of CF_HDROP
+@(private = "file") DROPFILES_FWIDE_AT :: 16
+@(private = "file") UTF16_FIRST_PAIR_RUNE :: 0x10000   // from here on a rune takes a surrogate pair
+
+Clipboard_Format :: enum u8 { Text, Html, Image, Files }
+Clipboard_Formats :: bit_set[Clipboard_Format; u8]
+
+// Straight (not premultiplied) RGBA8 pixels in sRGB, rows of size.x * 4 bytes, top row first.
+Clipboard_Image :: struct {
+	rgba: []u8,
+	size: [2]int,
+	// the same picture as a PNG file, made off the interface's thread (a program's worker): taken as is. nil: rgba is
+	// encoded here, on the thread that sets the clipboard (a 4K screenshot is tens of ms there)
+	png:  []u8,
+}
+
+// The image as a PNG file, nil when it is empty: the one given (Clipboard_Image.png), else encoded here. png.encode's
+// .Fast: the file only goes from one program to another on this machine.
+png_encode :: proc(img: Clipboard_Image, allocator: Allocator = context.allocator) -> []u8 {
+	if len(img.png) > 0 { return (slice.clone(img.png, allocator) or_else nil) }
+	return png.encode(img.rgba, img.size.x, img.size.y, .Fast, allocator)
+}
+
+// A PNG file as straight RGBA (any colour type or bit depth png.decode reads).
+png_decode :: proc(b: []u8, allocator: Allocator = context.allocator) -> (img: Clipboard_Image, ok: bool) {
+	img.rgba, img.size.x, img.size.y = png.decode(b, allocator) or_return
+	return img, true
+}
+
+clipboard_image_destroy :: proc(img: ^Clipboard_Image, allocator: Allocator = context.allocator) {
+	memory.free(img.rgba, allocator)
+	img^ = {}
+}
+
+// What clipboard_set writes: every flavour given ("" / nil: not written). `html` is a fragment of markup (the header of
+// the system's format is added); `image` is written as PNG (with alpha), as a bitmap with alpha (CF_DIBV5) and as an
+// opaque bitmap over white for the programs that ignore alpha.
+Clipboard_Content :: struct {
+	text:       string,
+	html:       string,
+	source_url: string,          // the page the HTML comes from (resolves its relative links)
+	image:      Maybe(Clipboard_Image),
+	files:      []string,        // absolute paths
+	files_cut:  bool,            // the files were cut: a paste moves them (a file manager's Cut); ignored without files
+}
+
+// The process's own store: what an offscreen window's clipboard is, and on Linux what this process put on the
+// clipboard last (so a get returns every flavour, and the selection owner answers other clients). Guarded by a mutex:
+// clipboard_set runs on the UI thread, but a Wayland data-source send callback may read it from the display dispatch.
+@(private)
+Clip_Store :: struct {
+	mutex:      sync.Mutex,
+	seq:        Atomic(u32),
+	text:       string,
+	html:       string,
+	source_url: string,
+	image_png:  []u8,       // PNG bytes, when an image was given and png_encode could make them
+	files:      []string,
+	files_cut:  bool,
+	formats:    Clipboard_Formats,
+}
+@(private) clip: Clip_Store
+
+// Replaces what the store holds by every flavour of `c`.
+@(private)
+clip_store_put :: proc(c: Clipboard_Content) {
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0   // (it outlives whoever wrote it)
+	sync.mutex_lock(&clip.mutex)
+	defer sync.mutex_unlock(&clip.mutex)
+	clip_clear_locked()
+	clip.text = (strings.clone(c.text, context.allocator) or_else "")
+	clip.html = (strings.clone(c.html, context.allocator) or_else "")
+	clip.source_url = (strings.clone(c.source_url, context.allocator) or_else "")
+	if c.text != "" { clip.formats += {.Text} }
+	if c.html != "" { clip.formats += {.Html} }
+	if img, ok := c.image.?; ok && img.size.x > 0 && img.size.y > 0 {
+		clip.image_png = png_encode(img)
+		if len(clip.image_png) > 0 { clip.formats += {.Image} }
+	}
+	if len(c.files) > 0 {
+		clip.files, _ = memory.make_slice(string, len(c.files), context.allocator)
+		for p, i in c.files { clip.files[i] = (strings.clone(p, context.allocator) or_else "") }
+		clip.files_cut = c.files_cut   // (only with files: clip_store_files_cut is then "files that were cut")
+		clip.formats += {.Files}
+	}
+	clip_note_changed()
+}
+
+@(private)
+clip_clear_locked :: proc() {
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	memory.free(clip.text, context.allocator); memory.free(clip.html, context.allocator); memory.free(clip.source_url, context.allocator); memory.free(clip.image_png, context.allocator)
+	for p in clip.files { memory.free(p, context.allocator) }
+	memory.free(clip.files, context.allocator)
+	clip.text, clip.html, clip.source_url, clip.image_png, clip.files = "", "", "", nil, nil
+	clip.files_cut = false
+	clip.formats = {}
+}
+
+// What the store offers (on Linux, the selection owner's answer to other clients).
+@(private)
+clip_store_formats :: proc() -> Clipboard_Formats {
+	sync.mutex_lock(&clip.mutex)
+	defer sync.mutex_unlock(&clip.mutex)
+	return clip.formats
+}
+
+// The clipboard moved (on Linux, also without this process writing it).
+@(private)
+clip_note_changed :: proc() { _ = clip.seq.add(1) }
+
+// The store's text, HTML, image and files, each a copy for the caller.
+@(private)
+clip_store_text :: proc(allocator: Allocator = context.allocator) -> string {
+	sync.mutex_lock(&clip.mutex)
+	defer sync.mutex_unlock(&clip.mutex)
+	return (strings.clone(clip.text, allocator) or_else "")
+}
+
+@(private)
+clip_store_html :: proc(allocator: Allocator = context.allocator) -> (html, source_url: string, ok: bool) {
+	sync.mutex_lock(&clip.mutex)
+	defer sync.mutex_unlock(&clip.mutex)
+	if clip.html == "" { return }
+	return (strings.clone(clip.html, allocator) or_else ""), (strings.clone(clip.source_url, allocator) or_else ""), true
+}
+
+@(private)
+clip_store_image :: proc(allocator: Allocator = context.allocator) -> (img: Clipboard_Image, ok: bool) {
+	sync.mutex_lock(&clip.mutex)
+	defer sync.mutex_unlock(&clip.mutex)
+	if len(clip.image_png) == 0 { return }
+	return png_decode(clip.image_png, allocator)
+}
+
+@(private)
+clip_store_files :: proc(allocator: Allocator = context.allocator) -> (paths: []string, ok: bool) {
+	sync.mutex_lock(&clip.mutex)
+	defer sync.mutex_unlock(&clip.mutex)
+	if len(clip.files) == 0 { return }
+	paths, _ = memory.make_slice(string, len(clip.files), allocator)
+	for p, i in clip.files { paths[i] = (strings.clone(p, allocator) or_else "") }
+	return paths, true
+}
+
+@(private)
+clip_store_files_cut :: proc() -> bool {
+	sync.mutex_lock(&clip.mutex)
+	defer sync.mutex_unlock(&clip.mutex)
+	return clip.files_cut
+}
+
+////////////////////////////////
+// Reading without waiting: clipboard_request (each system's file) asks, the answer comes later as an event. Another
+// program owns what it put on the clipboard and may be slow or hung: a read that waits for it would freeze the window.
+
+// What a clipboard_request read (Event.clipboard of a Clipboard_Data event). The text and the paths belong to the window:
+// they live until the next poll_events, a program clones what it keeps.
+Clipboard_Reply :: struct {
+	id:     u64,                // what clipboard_request returned
+	format: Clipboard_Format,   // what was asked
+	ok:     bool,               // it was there (false: something else, nothing, or an owner that did not answer in time)
+	text:   string,             // .Text
+	files:  []string,           // .Files: absolute paths
+	cut:    bool,               // .Files: they were cut, a paste moves them
+	data:   []u8,               // .Image: the image as its owner gave it, still encoded: a program decodes it off its interface's thread (clipboard_image_decode)
+	mime:   string,             // .Image: what `data` is (one of CLIPBOARD_IMAGE_MIMES, or "image/x-dib": a Windows DIB)
+}
+
+// The next request's id: never 0, which is "no request".
+@(private)
+clipboard_next_id :: proc(w: ^Window) -> u64 {
+	w.clip_request_id += 1
+	return w.clip_request_id
+}
+
+// Queues the answer for the window's next poll_events, and ends a wait of its loop. `r`'s strings are the heap's.
+@(private)
+clipboard_reply_queue :: proc(w: ^Window, r: Clipboard_Reply) {
+	collections.append(&w.events, Event{kind = .Clipboard_Data, clipboard = r, stamp = time.monotonic_now()})
+	wake(w)
+}
+
+// The answer from the process's store (an offscreen window's clipboard, or what this process put on the system's), on the
+// heap. Only text and files are read this way.
+@(private)
+clip_store_reply :: proc(r: ^Clipboard_Reply) {
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	#partial switch r.format {
+	case .Text:
+		r.text = clip_store_text()
+		r.ok = r.text != ""
+	case .Files:
+		r.files, r.ok = clip_store_files()
+		r.cut = r.ok && clip_store_files_cut()
+	case .Image:
+		sync.mutex_lock(&clip.mutex)
+		defer sync.mutex_unlock(&clip.mutex)
+		if len(clip.image_png) > 0 { r.data, r.mime, r.ok = (slice.clone(clip.image_png, context.allocator) or_else nil), (strings.clone("image/png", context.allocator) or_else ""), true }
+	}
+}
+
+@(private)
+clipboard_reply_clone :: proc(r: Clipboard_Reply) -> (out: Clipboard_Reply) {
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	out = r
+	out.text = (strings.clone(r.text, context.allocator) or_else "")
+	out.data, out.mime = (slice.clone(r.data, context.allocator) or_else nil), (strings.clone(r.mime, context.allocator) or_else "")
+	out.files = nil
+	if len(r.files) > 0 {
+		out.files, _ = memory.make_slice(string, len(r.files), context.allocator)
+		for p, i in r.files { out.files[i] = (strings.clone(p, context.allocator) or_else "") }
+	}
+	return
+}
+
+@(private)
+clipboard_reply_free :: proc(r: ^Clipboard_Reply) {
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	memory.free(r.text, context.allocator)
+	for p in r.files { memory.free(p, context.allocator) }
+	memory.free(r.files, context.allocator)
+	memory.free(r.data, context.allocator); memory.free(r.mime, context.allocator)
+	r.text, r.files, r.data, r.mime = "", nil, nil, ""
+}
+
+// How rgba_to_dib writes the pixels.
+Dib_Kind :: enum u8 {
+	Opaque_Over_White,   // BITMAPINFOHEADER, 32 bits, composited over white, alpha 255 (what every program reads right)
+	Alpha_V5,            // BITMAPV5HEADER, 32 bits with an alpha mask, straight alpha, sRGB (CF_DIBV5)
+}
+
+// A packed device-independent bitmap (a header, its masks or palette, the rows) of RGBA pixels, bottom-up.
+rgba_to_dib :: proc(img: Clipboard_Image, kind: Dib_Kind, allocator: Allocator = context.allocator) -> []u8 {
+	w, h := img.size.x, img.size.y
+	if w <= 0 || h <= 0 || len(img.rgba) < w * h * 4 { return nil }
+	header := kind == .Alpha_V5 ? DIB_V5_HEADER_BYTES : DIB_INFO_HEADER_BYTES
+	out, _ := memory.make_slice(u8, int(header + w * h * 4), allocator)
+	put32(out, 0, u32(header))
+	put32(out, 4, u32(i32(w)))
+	put32(out, 8, u32(i32(h)))   // positive: bottom-up (what most readers expect, top-down V5 is often misread)
+	out[12], out[14] = 1, 32     // planes, bits per pixel
+	put32(out, 20, u32(w * h * 4))
+	put32(out, 24, DIB_72_DPI_PELS_PER_METER); put32(out, 28, DIB_72_DPI_PELS_PER_METER)
+	if kind == .Alpha_V5 {
+		put32(out, 16, DIB_BI_BITFIELDS)
+		put32(out, 40, 0x00FF0000); put32(out, 44, 0x0000FF00); put32(out, 48, 0x000000FF); put32(out, 52, 0xFF000000)
+		put32(out, 56, 0x73524742)   // LCS_sRGB
+		put32(out, 108, 4)           // LCS_GM_IMAGES
+	}
+	for y in 0 ..< h {
+		src := img.rgba[y * w * 4:][:w * 4]
+		row := out[header + (h - 1 - y) * w * 4:][:w * 4]
+		for x in 0 ..< w {
+			r, g, b, a := u32(src[4 * x]), u32(src[4 * x + 1]), u32(src[4 * x + 2]), u32(src[4 * x + 3])
+			if kind == .Opaque_Over_White {
+				over :: proc(c, a: u32) -> u8 { return u8((c * a + 255 * (255 - a) + 127) / 255) }
+				row[4 * x], row[4 * x + 1], row[4 * x + 2], row[4 * x + 3] = over(b, a), over(g, a), over(r, a), 255
+			} else {
+				row[4 * x], row[4 * x + 1], row[4 * x + 2], row[4 * x + 3] = u8(b), u8(g), u8(r), u8(a)
+			}
+		}
+	}
+	return out
+}
+
+// The RGBA pixels of a packed device-independent bitmap: BITMAPCOREHEADER, BITMAPINFOHEADER, V4 and V5 headers; 1, 4
+// and 8 bits with a palette, 16 (5-5-5 or masks), 24 and 32 bits (masks, an alpha mask or none); bottom-up or
+// top-down. A 32-bit bitmap without an alpha mask whose fourth bytes are all zero is opaque (that byte is unused then);
+// otherwise they are its alpha. ok = false for compressed (RLE, JPEG, PNG) or malformed data.
+dib_to_rgba :: proc(dib: []u8, allocator: Allocator = context.allocator) -> (img: Clipboard_Image, ok: bool) {
+	if len(dib) < DIB_CORE_HEADER_BYTES { return }
+	hs := int(get32(dib, 0))
+	w, h, bpp: int
+	compression: u32
+	colors := 0
+	masks: [4]u32
+	has_masks := false
+	pal_entry := 4
+	switch {
+	case hs == DIB_CORE_HEADER_BYTES:
+		w, h = int(get16(dib, 4)), int(i16(get16(dib, 6)))
+		bpp = int(get16(dib, 10))
+		pal_entry = 3
+	case hs >= DIB_INFO_HEADER_BYTES && hs <= len(dib):
+		w, h = int(i32(get32(dib, 4))), int(i32(get32(dib, 8)))
+		bpp = int(get16(dib, 14))
+		compression = get32(dib, 16)
+		colors = int(get32(dib, 32))
+		if hs >= DIB_V2_HEADER_BYTES { masks = {get32(dib, 40), get32(dib, 44), get32(dib, 48), 0}; has_masks = compression == DIB_BI_BITFIELDS || compression == DIB_BI_ALPHABITFIELDS }
+		if hs >= DIB_V3_HEADER_BYTES { masks[3] = get32(dib, 52) }
+	case:
+		return
+	}
+	top_down := h < 0
+	h = abs(h)
+	if w <= 0 || h <= 0 || w > DIB_MAX_SIDE_PX || h > DIB_MAX_SIDE_PX { return }
+	if compression != 0 && compression != DIB_BI_BITFIELDS && compression != DIB_BI_ALPHABITFIELDS { return }   // BI_RLE8 / RLE4 / JPEG / PNG
+	at := hs
+	if hs == DIB_INFO_HEADER_BYTES && (compression == DIB_BI_BITFIELDS || compression == DIB_BI_ALPHABITFIELDS) {
+		n := compression == DIB_BI_ALPHABITFIELDS ? 4 : 3
+		if len(dib) < at + n * 4 { return }
+		for i in 0 ..< n { masks[i] = get32(dib, at + i * 4) }
+		has_masks = true
+		at += n * 4
+	}
+	if bpp <= 8 {
+		if bpp != 1 && bpp != 4 && bpp != 8 { return }
+		if colors == 0 || colors > 1 << uint(bpp) { colors = 1 << uint(bpp) }
+	} else {
+		colors = 0
+	}
+	palette := at
+	at += colors * pal_entry
+	stride := ((w * bpp + 31) / 32) * 4
+	if bpp > 8 && bpp != 16 && bpp != 24 && bpp != 32 { return }
+	// some writers put the three masks after a V5 header as well: the rows are then 12 bytes further
+	if hs > DIB_INFO_HEADER_BYTES && has_masks && len(dib) - at == stride * h + DIB_MASKS_BYTES { at += DIB_MASKS_BYTES }
+	if len(dib) < at + stride * h { return }
+	if !has_masks {
+		switch bpp {
+		case 16: masks = {0x7C00, 0x03E0, 0x001F, 0}
+		case 32: masks = {0x00FF0000, 0x0000FF00, 0x000000FF, 0}
+		}
+	}
+	use_alpha_byte := false
+	if bpp == 32 && masks[3] == 0 && !has_masks {
+		// BI_RGB 32 bits: the fourth byte is alpha only when some pixel sets it
+		for y in 0 ..< h {
+			row := dib[at + y * stride:][:w * 4]
+			for x in 0 ..< w { if row[4 * x + 3] != 0 { use_alpha_byte = true; break } }
+			if use_alpha_byte { break }
+		}
+	}
+	out, _ := memory.make_slice(u8, w * h * 4, allocator)
+	for y in 0 ..< h {
+		row := dib[at + (top_down ? y : h - 1 - y) * stride:][:stride]
+		dst := out[y * w * 4:][:w * 4]
+		for x in 0 ..< w {
+			r, g, b, a: u8 = 0, 0, 0, 255
+			switch bpp {
+			case 1, 4, 8:
+				bits := uint(bpp)
+				byte_i := x * bpp / 8
+				shift := 8 - bits - uint(x * bpp % 8)
+				idx := int(row[byte_i] >> shift) & ((1 << bits) - 1)
+				if idx < colors {
+					p := dib[palette + idx * pal_entry:]
+					b, g, r = p[0], p[1], p[2]
+				}
+			case 24:
+				b, g, r = row[3 * x], row[3 * x + 1], row[3 * x + 2]
+			case 16, 32:
+				v: u32
+				if bpp == 16 { v = u32(row[2 * x]) | u32(row[2 * x + 1]) << 8 } else { v = get32(row, 4 * x) }
+				r, g, b = channel(v, masks[0]), channel(v, masks[1]), channel(v, masks[2])
+				if masks[3] != 0 { a = channel(v, masks[3]) } else if use_alpha_byte { a = u8(v >> 24) }
+			}
+			dst[4 * x], dst[4 * x + 1], dst[4 * x + 2], dst[4 * x + 3] = r, g, b, a
+		}
+	}
+	return {rgba = out, size = {w, h}}, true
+}
+
+// CF_HDROP's bytes for a list of paths: a DROPFILES header, then the paths in UTF-16, each ended by a zero, and a last
+// zero.
+hdrop_encode :: proc(paths: []string, allocator: Allocator = context.allocator) -> []u8 {
+	units := 1
+	for p in paths { units += utf16_count(p) + 1 }
+	out, _ := memory.make_slice(u8, int(DROPFILES_BYTES + units * 2), allocator)
+	put32(out, 0, DROPFILES_BYTES)   // pFiles
+	put32(out, DROPFILES_FWIDE_AT, 1)
+	at := DROPFILES_BYTES
+	for p in paths {
+		for r in p {
+			buf, n := utf16.encode_rune(u32(r))
+			for i in 0 ..< n { out[at], out[at + 1] = u8(buf[i]), u8(buf[i] >> 8); at += 2 }
+		}
+		at += 2
+	}
+	return out
+}
+
+// The paths of CF_HDROP's bytes (UTF-16 or, from old programs, the system's ANSI code page read as Latin-1). Each path
+// and the slice are allocated with `allocator`.
+hdrop_decode :: proc(b: []u8, allocator: Allocator = context.allocator) -> []string {
+	if len(b) < DROPFILES_BYTES { return nil }
+	at := int(get32(b, 0))
+	wide := get32(b, DROPFILES_FWIDE_AT) != 0
+	if at < DROPFILES_BYTES || at > len(b) { return nil }
+	out := collections.array_make(string, 0, allocator)
+	for at < len(b) {
+		sb := strings.builder_make(0, allocator)
+		if wide {
+			start := at
+			for at + 1 < len(b) && (b[at] != 0 || b[at + 1] != 0) { at += 2 }
+			units, _ := memory.make_slice(u16, int((at - start) / 2), context.temp_allocator)
+			for i in 0 ..< len(units) { units[i] = u16(b[start + 2 * i]) | u16(b[start + 2 * i + 1]) << 8 }
+			if decoded, derr := utf16.decode_alloc(units, .Replace, context.temp_allocator); derr == .None {
+				strings.builder_write_string(&sb, decoded)
+			}
+			at += 2
+		} else {
+			for at < len(b) && b[at] != 0 { strings.builder_write_rune(&sb, rune(b[at])); at += 1 }
+			at += 1
+		}
+		s := strings.to_string(&sb)
+		if s == "" { strings.destroy(&sb); break }
+		collections.append(&out, s)
+	}
+	return collections.to_slice(&out)
+}
+
+// The SourceURL of an "HTML Format" block's header ("" when none): a view into `s`.
+html_format_source_url :: proc(s: string) -> string {
+	end := len(s)
+	if h := index_of(s, "<"); h >= 0 { end = h }   // (the header ends where the markup starts)
+	i := index_of(s[:end], "SourceURL:")
+	if i < 0 { return "" }
+	rest := s[i + len("SourceURL:"):end]
+	j := 0
+	for j < len(rest) && rest[j] != '\r' && rest[j] != '\n' { j += 1 }
+	return rest[:j]
+}
+
+@(private)
+utf16_count :: proc(s: string) -> int {
+	n := 0
+	for r in s { n += r >= UTF16_FIRST_PAIR_RUNE ? 2 : 1 }
+	return n
+}
+
+@(private)
+channel :: proc(v, mask: u32) -> u8 {
+	if mask == 0 { return 0 }
+	shift: u32 = 0
+	for (mask >> shift) & 1 == 0 { shift += 1 }
+	bits: u32 = 0
+	for bits + shift < 32 && (mask >> (shift + bits)) & 1 == 1 { bits += 1 }
+	x := (v & mask) >> shift
+	maxv := (u32(1) << bits) - 1
+	if bits >= 32 { maxv = max(u32) }
+	return u8((u64(x) * 255 + u64(maxv) / 2) / u64(maxv))
+}
+
+@(private)
+put32 :: proc(b: []u8, at: int, v: u32) { b[at], b[at + 1], b[at + 2], b[at + 3] = u8(v), u8(v >> 8), u8(v >> 16), u8(v >> 24) }
+@(private)
+get32 :: proc(b: []u8, at: int) -> u32 { return u32(b[at]) | u32(b[at + 1]) << 8 | u32(b[at + 2]) << 16 | u32(b[at + 3]) << 24 }
+@(private)
+get16 :: proc(b: []u8, at: int) -> u16 { return u16(b[at]) | u16(b[at + 1]) << 8 }
+
+// What a list of MIME types offers (another client's selection on Linux). Pure.
+clipboard_formats_from_mimes :: proc(mimes: []string) -> (out: Clipboard_Formats) {
+	images, files := CLIPBOARD_IMAGE_MIMES, CLIPBOARD_FILES_MIMES
+	for m in mimes {
+		switch {
+		case m == "UTF8_STRING", m == "STRING", m == "TEXT", strings.has_prefix(m, "text/plain"): out += {.Text}
+		case m == "text/html":     out += {.Html}
+		case clipboard_mime_in(m, images[:]): out += {.Image}
+		case clipboard_mime_in(m, files[:]): out += {.Files}
+		}
+	}
+	return
+}
+
+// The image types another program's offer is read in, best first: PNG keeps alpha; some tools offer JPEG or BMP alone.
+// (image/webp is not read: Formula's std:media/image has no WebP decoder.)
+@(private) CLIPBOARD_IMAGE_MIMES :: [4]string{"image/png", "image/jpeg", "image/bmp", "image/x-bmp"}
+// The file-list types, best first: the standard list, then GNOME Files' (a "copy" or "cut" line, then the URIs). KDE's
+// application/x-kde-cutselection is only a flag beside a text/uri-list.
+@(private) CLIPBOARD_GNOME_FILES_MIME :: "x-special/gnome-copied-files"
+@(private) CLIPBOARD_KDE_CUT_MIME :: "application/x-kde-cutselection"
+@(private) CLIPBOARD_FILES_MIMES :: [2]string{"text/uri-list", CLIPBOARD_GNOME_FILES_MIME}
+// The types that say whether the files were cut, in the order they are asked: KDE's flag is one byte, GNOME's list is
+// read whole.
+@(private) CLIPBOARD_CUT_MIMES :: [2]string{CLIPBOARD_KDE_CUT_MIME, CLIPBOARD_GNOME_FILES_MIME}
+
+// GNOME Files' x-special/gnome-copied-files for a list of absolute paths: a "copy" or "cut" line, then one file:// URI
+// per line, without a last line end (what GNOME Files and Nautilus write; some readers take a trailing newline for an
+// empty URI). Temporary allocator by default. Pure.
+gnome_copied_files_encode :: proc(paths: []string, cut: bool, allocator: Allocator = context.temp_allocator) -> string {
+	b := strings.builder_make(0, allocator)
+	strings.builder_write_string(&b, cut ? "cut" : "copy")
+	for p in paths {
+		strings.builder_write_byte(&b, '\n')
+		strings.builder_write_string(&b, file_uri(p, context.temp_allocator))
+	}
+	return strings.to_string(&b)
+}
+
+// Whether a flavour of the clipboard says its files were cut: x-special/gnome-copied-files whose first line is "cut",
+// or application/x-kde-cutselection that holds "1". False for any other type. Pure.
+clipboard_files_cut_decode :: proc(mime: string, data: []u8) -> bool {
+	BLANK :: " \t\r\n\x00"   // (a C writer can leave its terminating zero in the property)
+	s := string(data)
+	switch {
+	case ascii.equal_fold(mime, CLIPBOARD_GNOME_FILES_MIME):
+		first := s
+		if nl := strings.index_byte(s, '\n'); nl >= 0 { first = s[:nl] }
+		return strings.trim(first, BLANK) == "cut"
+	case ascii.equal_fold(mime, CLIPBOARD_KDE_CUT_MIME):
+		return strings.trim(s, BLANK) == "1"
+	}
+	return false
+}
+
+// The first of `wanted` that `offered` holds ("" when none): which type to read of another program's offer. Pure.
+clipboard_pick_mime :: proc(offered, wanted: []string) -> string {
+	for m in wanted { if clipboard_mime_in(m, offered) { return m } }
+	return ""
+}
+
+@(private = "file")
+clipboard_mime_in :: proc(m: string, list: []string) -> bool {
+	for x in list { if ascii.equal_fold(x, m) { return true } }
+	return false
+}
+
+// The pixels of an image file of one of CLIPBOARD_IMAGE_MIMES (PNG, JPEG, BMP), or of a Windows DIB ("image/x-dib": a
+// Clipboard_Reply's on Windows), as straight RGBA. Pure: on any thread.
+clipboard_image_decode :: proc(mime: string, data: []u8, allocator: Allocator = context.allocator) -> (img: Clipboard_Image, ok: bool) {
+	decoded: image.Image
+	err: image.Image_Error
+	switch {
+	case ascii.equal_fold(mime, "image/png"):
+		return png_decode(data, allocator)
+	case ascii.equal_fold(mime, "image/jpeg"):
+		decoded, err = jpeg.decode(data, allocator)
+	case ascii.equal_fold(mime, "image/bmp"), ascii.equal_fold(mime, "image/x-bmp"):
+		decoded, err = bmp.decode(data, allocator)
+	case ascii.equal_fold(mime, "image/x-dib"):
+		return dib_to_rgba(data, allocator)
+	case:
+		return
+	}
+	if err != .None { return }
+	img.rgba = decoded.pixels
+	img.size = {decoded.width, decoded.height}
+	return img, true
+}
+
+// The file:// URI of an absolute path: every byte but the unreserved ones and the slashes is percent-encoded (temporary
+// allocator by default). Pure; uri_list_to_paths reads it back.
+file_uri :: proc(path: string, allocator: Allocator = context.temp_allocator) -> string {
+	hex :: proc(v: u8) -> u8 { return v < 10 ? '0' + v : 'A' + (v - 10) }
+	b := strings.builder_make(0, allocator)
+	strings.builder_write_string(&b, "file://")
+	for i in 0 ..< len(path) {
+		c := path[i]
+		if c == '/' || c == '-' || c == '_' || c == '.' || c == '~' ||
+		   (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+			strings.builder_write_byte(&b, c)
+		} else {
+			strings.builder_write_byte(&b, '%')
+			strings.builder_write_byte(&b, hex(c >> 4))
+			strings.builder_write_byte(&b, hex(c & 0xf))
+		}
+	}
+	return strings.to_string(&b)
+}
+
+// The file:// URIs of a text/uri-list turned into filesystem paths (percent-decoded, "file://host/path" -> "/path"). Pure.
+uri_list_to_paths :: proc(list: string, allocator: Allocator = context.allocator) -> []string {
+	out := collections.array_make(string, 0, allocator)
+	rest := list
+	for line in strings.lines_iterator(&rest) {
+		l := strings.trim_space(line)
+		if l == "" || l[0] == '#' { continue }
+		if strings.has_prefix(l, "file://") {
+			p := l[len("file://"):]
+			// strip an authority (host) before the path
+			if slash := strings.index_byte(p, '/'); slash > 0 { p = p[slash:] } else if slash < 0 { continue }
+			path := percent_decode(p, allocator)
+			// a Windows path: file:///C:/x is C:/x there
+			#if URI_PATHS_HAVE_DRIVES {
+				if len(path) >= 3 && path[0] == '/' && path[2] == ':' {
+					drive := (strings.clone(path[1:], allocator) or_else "")
+					memory.free(path, allocator)
+					path = drive
+				}
+			}
+			collections.append(&out, path)
+		} else if strings.has_prefix(l, "/") {
+			collections.append(&out, (strings.clone(l, allocator) or_else ""))
+		}
+	}
+	return collections.to_slice(&out)
+}
+
+@(private = "file")
+percent_decode :: proc(s: string, allocator: Allocator = context.allocator) -> string {
+	b := strings.builder_make(0, allocator)
+	i := 0
+	for i < len(s) {
+		if s[i] == '%' && i + 2 < len(s) {
+			hi, lo := hex_val(s[i + 1]), hex_val(s[i + 2])
+			if hi >= 0 && lo >= 0 { strings.builder_write_byte(&b, u8(hi * 16 + lo)); i += 3; continue }
+		}
+		strings.builder_write_byte(&b, s[i]); i += 1
+	}
+	return strings.to_string(&b)
+}
+
+@(private = "file")
+hex_val :: proc(c: u8) -> int {
+	switch c {
+	case '0' ..= '9': return int(c - '0')
+	case 'a' ..= 'f': return int(c - 'a' + 10)
+	case 'A' ..= 'F': return int(c - 'A' + 10)
+	}
+	return -1
+}

@@ -1,0 +1,156 @@
+#module render
+
+hash :: #import "std:crypto/sha256"
+hex :: #import "std:encoding/base"
+#import "std:strings"
+#import "std:os"
+#import "base:target"
+
+// The shaders of the Vulkan and Direct3D 12 backends are Bento (render/*.bento), compiled ahead of time by Shokado
+// (src/md/infrastructure/shaders.md): `./build/shaders_tool` writes render/shaders/<entry>.spv and <entry>.dxil, one blob
+// per entry point (Entry_Desc.blob), and render/shaders/bento.sha256, the SHA-256 of the sources and of Shokado's version they were written from
+// (bento_hash). tests/shaders fails when a source changed and the blobs were not written again. No shader compiler runs in a
+// program.
+SHOKADO_VERSION :: "0.1.1-alpha"
+// Flags passed to skd-llc when generating SPIR-V and DXIL: hashed with the sources so a flag change invalidates existing blobs.
+SHOKADO_SPIRV_FLAGS :: []string{"--opt", "--target=spirv", "--env=vulkan1.3"}
+SHOKADO_DXIL_FLAGS :: []string{"--opt", "--target=dxil"}
+
+// A Bento file: a module others import (`module` names it), or a file of entry points.
+Bento_File :: enum u8 { Rect, Slug, Frame, Filter, Mip, Video, Canvas, App }
+
+Bento_Desc :: struct {
+	path:   string,   // render/<path>
+	module: string,   // the module it declares ("": a file of entry points)
+	text:   string,
+}
+
+BENTO := [Bento_File]Bento_Desc{
+	.Rect   = {"rect.bento", "rect", #load("rect.bento", string)},
+	.Slug   = {"slug.bento", "slug", #load("slug.bento", string)},
+	.Frame  = {"frame.bento", "", #load("frame.bento", string)},
+	.Filter = {"filter.bento", "", #load("filter.bento", string)},
+	.Mip    = {"mip.bento", "", #load("mip.bento", string)},
+	.Video  = {"video.bento", "", #load("video.bento", string)},
+	.Canvas = {"canvas.bento", "", #load("canvas.bento", string)},
+	// the entry point of an application shader: compiled with the program's module `app`
+	.App    = {"app.bento", "", #load("app.bento", string)},
+}
+
+// An entry point the backends draw with, and the file it is in.
+Shader_Entry :: enum u8 {
+	Vs_Main, Ps_Main, Ps_Main_Dual, Vs_Slug, Ps_Slug, Ps_Slug_Dual,
+	Vs_Fx, Ps_Fx, Vs_Mip, Ps_Mip, Ps_Copy, Vs_Video, Ps_Video,
+	Vs_Canvas, Ps_Canvas, Vs_Full, Ps_Canvas_Fx,
+}
+
+Entry_Desc :: struct {
+	file:  Bento_File,
+	name:  cstring,   // the entry point's name in the source and in the blobs
+	blob:  string,    // render/shaders/<blob>.spv and .dxil
+	spirv: []u8,      // nil: no backend loads it
+}
+
+SHADER_ENTRIES := [Shader_Entry]Entry_Desc{
+	.Vs_Main      = {.Frame, "vs_main", "vs_main", #load("shaders/vs_main.spv")},
+	.Ps_Main      = {.Frame, "ps_main", "ps_main", #load("shaders/ps_main.spv")},
+	.Ps_Main_Dual = {.Frame, "ps_main_dual", "ps_main_dual", #load("shaders/ps_main_dual.spv")},
+	.Vs_Slug      = {.Frame, "vs_slug", "vs_slug", #load("shaders/vs_slug.spv")},
+	.Ps_Slug      = {.Frame, "ps_slug", "ps_slug", #load("shaders/ps_slug.spv")},
+	.Ps_Slug_Dual = {.Frame, "ps_slug_dual", "ps_slug_dual", #load("shaders/ps_slug_dual.spv")},
+	.Vs_Fx        = {.Filter, "vs_fx", "vs_fx", #load("shaders/vs_fx.spv")},
+	.Ps_Fx        = {.Filter, "ps_fx", "ps_fx", #load("shaders/ps_fx.spv")},
+	.Vs_Mip       = {.Mip, "vs_mip", "vs_mip", #load("shaders/vs_mip.spv")},
+	.Ps_Mip       = {.Mip, "ps_mip", "ps_mip", #load("shaders/ps_mip.spv")},
+	.Ps_Copy      = {.Mip, "ps_copy", "ps_copy", #load("shaders/ps_copy.spv")},
+	.Vs_Video     = {.Video, "vs_video", "vs_video", #load("shaders/vs_video.spv")},
+	.Ps_Video     = {.Video, "ps_video", "ps_video", #load("shaders/ps_video.spv")},
+	// the 2D canvas (Canvas_Pipeline) draws on Direct3D 12 only: Vulkan loads none of these
+	.Vs_Canvas    = {.Canvas, "vs_canvas", "vs_canvas", nil},
+	.Ps_Canvas    = {.Canvas, "ps_canvas", "ps_canvas", nil},
+	.Vs_Full      = {.Canvas, "vs_full", "canvas_vs_full", nil},
+	.Ps_Canvas_Fx = {.Canvas, "ps_fx", "canvas_ps_fx", nil},
+}
+
+// The DXIL of the same entry points (render/shaders/<blob>.dxil), embedded on Windows only: the Direct3D 12 backend's.
+#if target.OS == .Windows {
+	SHADER_DXIL := [Shader_Entry][]u8{
+		.Vs_Main      = #load("shaders/vs_main.dxil"),
+		.Ps_Main      = #load("shaders/ps_main.dxil"),
+		.Ps_Main_Dual = #load("shaders/ps_main_dual.dxil"),
+		.Vs_Slug      = #load("shaders/vs_slug.dxil"),
+		.Ps_Slug      = #load("shaders/ps_slug.dxil"),
+		.Ps_Slug_Dual = #load("shaders/ps_slug_dual.dxil"),
+		.Vs_Fx        = #load("shaders/vs_fx.dxil"),
+		.Ps_Fx        = #load("shaders/ps_fx.dxil"),
+		.Vs_Mip       = #load("shaders/vs_mip.dxil"),
+		.Ps_Mip       = #load("shaders/ps_mip.dxil"),
+		.Ps_Copy      = #load("shaders/ps_copy.dxil"),
+		.Vs_Video     = #load("shaders/vs_video.dxil"),
+		.Ps_Video     = #load("shaders/ps_video.dxil"),
+		.Vs_Canvas    = #load("shaders/vs_canvas.dxil"),
+		.Ps_Canvas    = #load("shaders/ps_canvas.dxil"),
+		.Vs_Full      = #load("shaders/canvas_vs_full.dxil"),
+		.Ps_Canvas_Fx = #load("shaders/canvas_ps_fx.dxil"),
+	}
+}
+
+// What render/shaders/bento.sha256 says: the SHA-256 the blobs were written from.
+BENTO_BLOBS_HASH :: #load("shaders/bento.sha256", string)
+
+// Writes Shokado's version and skd-llc flags into a hash builder so renderer and app hashes record the exact codegen settings.
+@(private)
+write_shokado_flags :: proc(b: ^strings.Builder) {
+	_, _ = strings.builder_write_string(b, SHOKADO_VERSION)
+	for flag in SHOKADO_SPIRV_FLAGS {
+		_ = strings.builder_write_byte(b, '\n')
+		_, _ = strings.builder_write_string(b, flag)
+	}
+	for flag in SHOKADO_DXIL_FLAGS {
+		_ = strings.builder_write_byte(b, '\n')
+		_, _ = strings.builder_write_string(b, flag)
+	}
+}
+
+// The SHA-256 (hex) of Shokado's version, skd-llc flags, and every renderer Bento source in BENTO's order.
+bento_hash_sources :: proc(texts: [Bento_File]string, allocator: Allocator = context.allocator) -> string {
+	b := strings.builder_make(allocator = context.temp_allocator)
+	write_shokado_flags(&b)
+	for d, f in BENTO {
+		_ = strings.builder_write_byte(&b, '\n')
+		_, _ = strings.builder_write_string(&b, d.path)
+		_ = strings.builder_write_byte(&b, '\n')
+		_, _ = strings.builder_write_string(&b, texts[f])
+	}
+	return render_sha256_hex_string(strings.to_string(&b), allocator)
+}
+
+@(private)
+render_hex_encode :: proc(src: []u8, allocator: Allocator = context.temp_allocator) -> string {
+	out := hex.hex_encode(src, allocator = allocator) or { return "" }
+	return out
+}
+
+@(private)
+render_sha256_hex_bytes :: proc(data: []u8, allocator: Allocator = context.temp_allocator) -> string {
+	digest := hash.hash_bytes(data)
+	return render_hex_encode(digest[:], allocator)
+}
+
+@(private)
+render_sha256_hex_string :: proc(s: string, allocator: Allocator = context.temp_allocator) -> string {
+	digest := hash.hash_string(s)
+	return render_hex_encode(digest[:], allocator)
+}
+
+@(private)
+render_read_file :: proc(allocator: Allocator, path: string) -> ([]u8, bool) {
+	data := os.read_entire_file(path, allocator) or { return nil, false }
+	return data, true
+}
+// The SHA-256 (hex) of every embedded Bento source of the renderer, in BENTO's order, with Shokado's version and skd-llc flags.
+bento_hash :: proc(allocator: Allocator = context.allocator) -> string {
+	texts: [Bento_File]string
+	for d, f in BENTO { texts[f] = d.text }
+	return bento_hash_sources(texts, allocator)
+}

@@ -1,0 +1,107 @@
+#module render
+
+thread :: #import "std:threads"
+vk :: #import "vendor:vulkan"
+#import "std:collections"
+#import "std:memory"
+
+// The pre-warming thread of the Vulkan backend: the pipelines of a window's depth pass, made off the frame's thread when a window
+// wants the pass and its device has not got them (a device made at init, after a recovery, at a wake with no device made early:
+// the one made early compiles them itself, device preload). The frame draws without the pass until they are there, and never
+// waits for them. The thread holds copies of the device's objects and writes only
+// its own results; the frame adopts them into the lists once it is done. A device that goes joins it first (vk_prewarm_drop).
+
+@(private)
+Vk_Prewarm :: struct {
+	worker:  ^thread.Thread,
+	device:  vk.Device,
+	cache:   vk.PipelineCache,
+	layout:  vk.PipelineLayout,
+	format:  vk.Format,
+	jobs:    [5]Vk_Pipe,   // what to make (key; stages and blending below)
+	slug:    [5]bool,
+	stages:  [5]Vk_Stages,
+	blend:   [5]vk.PipelineColorBlendAttachmentState,
+	n:          int,
+	validation: Vk_Said, // validation messages captured on the worker thread, merged on join
+	done:       Atomic(bool),    // atomic: the thread has made them all (a failure leaves its pipe 0)
+}
+
+// Starts the thread when the depth pass of `format` lacks pipelines and none is running. Looks only, else.
+@(private)
+vk_prewarm_depth :: proc(r: ^Renderer, format: vk.Format) {
+	v := &r.vk
+	if v.prewarm != nil || v.prewarm_failed || v.device == nil || v.pl_main == 0 { return }
+	p, _ := memory.new(Vk_Prewarm, context.allocator)
+	p^ = {device = v.device, cache = v.pcache.cache, layout = v.pl_main, format = format}
+	for w in VK_DEPTH_WANTS {
+		if w.dual && !v.can_dual { continue }
+		if w.slug && r.slug.failed { continue }
+		key, stages, blend := vk_instance_spec(v, format, false, w.slug, w.dual, w.depth)
+		list := w.slug ? collections.to_slice(&v.slug_pipes) : collections.to_slice(&v.pipes)
+		if vk_pipe_find(list, key) != 0 { continue }
+		p.jobs[p.n], p.slug[p.n], p.stages[p.n], p.blend[p.n] = key, w.slug, stages, blend
+		p.n += 1
+	}
+	if p.n == 0 { memory.free(p, context.allocator); return }
+	v.prewarm = p
+	p.worker = thread.create_and_start_with_poly_data(p, proc(p: ^Vk_Prewarm) {
+		for i in 0 ..< p.n {
+			p.jobs[i].pipe = vk_pipeline_make(p.device, p.cache, p.layout, p.stages[i], p.format, true, p.blend[i], p.jobs[i].depth)
+		}
+		p.validation = vk_validation_take()
+		p.done.store(true, .Release)
+	})
+}
+
+// The thread's pipelines, taken into the lists once it is done (never waited for).
+@(private)
+vk_prewarm_poll :: proc(r: ^Renderer) {
+	v := &r.vk
+	p := v.prewarm
+	if p == nil || !p.done.load(.Acquire) { return }
+	vk_prewarm_adopt(r)
+}
+
+// The device goes (vk_release_device): the thread joined, what it made destroyed with the device's other pipelines.
+@(private)
+vk_prewarm_drop :: proc(v: ^Vk_State) {
+	p := v.prewarm
+	if p == nil { return }
+	thread.join(p.worker)
+	thread.destroy(p.worker)
+	vk_validation_merge(p.validation)
+	for i in 0 ..< p.n { if p.jobs[i].pipe != 0 { vk.DestroyPipeline(v.device, p.jobs[i].pipe, nil) } }
+	memory.free(p, context.allocator)
+	v.prewarm = nil
+}
+
+@(private = "file")
+vk_prewarm_adopt :: proc(r: ^Renderer) {
+	v := &r.vk
+	p := v.prewarm
+	thread.join(p.worker)
+	thread.destroy(p.worker)
+	vk_validation_merge(p.validation)
+	added := 0
+	for i in 0 ..< p.n {
+		key := p.jobs[i]
+		if key.pipe == 0 {
+			// (a pipeline the device refused: not asked again on this device, the window draws without the pass)
+			if p.slug[i] { r.slug.failed = true }
+			v.prewarm_failed = true
+			continue
+		}
+		list := p.slug[i] ? &v.slug_pipes : &v.pipes
+		// Avoid duplicating a pipeline if the main thread compiled the same key while prewarm was running.
+		if vk_pipe_find(collections.to_slice(list), key) != 0 {
+			vk.DestroyPipeline(v.device, key.pipe, nil)
+			continue
+		}
+		_ = collections.append(list, key)
+		added += 1
+	}
+	if added > 0 { vk_cache_made(v, added) }
+	memory.free(p, context.allocator)
+	v.prewarm = nil
+}

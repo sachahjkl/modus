@@ -1,0 +1,133 @@
+#module render
+
+fmt :: #import "std:format"
+#import "std:math"
+time :: #import "std:temporal"
+#import "../platform"
+
+// Vulkan backend: what a present says of when its picture is shown. No frame latency object: the present mode (a mailbox
+// paced by the compositor's word on Wayland, FIFO elsewhere) paces the frames, and wait_frame_slot returns at once. The frame
+// statistics come from the display server's answers (platform.vblank_timing: Wayland's wp_presentation, X11's Present); without
+// them they stay off (src/md/infrastructure/vblank.md).
+
+// A window's present counts (Vk_Window.latency).
+Present_Latency :: struct {
+	last_index: u64,          // the vblank the previous frame was shown at (compositor's refresh counter)
+	have_index: bool,
+	lag_ns:     f64,          // how much later than the next vblank the swap chain really takes a new frame
+	// the compositor's own counts: the pictures it said it showed, and the refresh counter of the last one, when last read;
+	// `have_seen` false: no run to compare the next answer to
+	seen_shown: u64,
+	seen_msc:   u64,
+	have_seen:  bool,
+}
+
+// A little margin for the GPU: a present this close before a vblank does not make it.
+@(private) PRESENT_GPU_MARGIN_NS :: 500_000
+// Added before truncating: the ceil of the expected refreshes.
+@(private) EXPECTED_REFRESHES_CEIL :: 0.999999
+
+// The refreshes a frame stays for. A surface in FIFO waits for the vblank whatever frame_end asked (`vsync` false): only a remade
+// swap chain changes its mode.
+@(private)
+present_sync :: proc(asked: u32, fifo: bool) -> u32 {
+	return asked == 0 && fifo ? 1 : asked
+}
+
+// Pure: projects `now_ns` onto the first vblank of the grid (`sync_ns` + k * period_ns) whose deadline (`lead_ns` before
+// the vblank) `now_ns` makes, then adds `sync_interval - 1` refreshes. Matches platform.jit_start.
+@(private)
+present_shown_ns :: proc(sync_ns, now_ns: i64, period_ns, lead_ns: f64, sync_interval: u32) -> (shown_ns: i64, advance: u64) {
+	if period_ns <= 0 || sync_interval == 0 { return now_ns, 0 }
+	since := f64(now_ns - sync_ns) + lead_ns
+	k := since <= 0 ? u64(0) : u64(math.ceiling(since / period_ns))
+	advance = k + u64(sync_interval - 1)
+	shown_ns = sync_ns + i64(f64(advance) * period_ns)
+	return
+}
+
+// A swap chain (re)made: what was counted of the one before says nothing of it.
+@(private)
+present_reset_surface :: proc(r: ^Renderer, l: ^Present_Latency) {
+	r.present.slot_taken = false
+	r.present.presented_full = false
+	r.present.last_damage = {}
+	l.have_index = false
+	l.have_seen = false
+}
+
+// A frame was presented at `now`: note when it will be on screen. `l`: the window's present counts; `fifo`: its swap chain
+// presents in FIFO.
+@(private)
+present_done_estimate :: proc(r: ^Renderer, l: ^Present_Latency, fifo: bool, now: time.Monotonic_Instant, vsync: bool) {
+	p := &r.present
+	p.slot_taken = false   // (no latency object: a present with no wait leaves nothing owed)
+	p.presents += 1
+	if p.interval == 0 { p.interval = 1 }
+	sync := present_sync(present_call(p.mode, p.tearing_ok, p.interval, vsync).sync, fifo)
+	// the display server's answers (Wayland's presentation, X11's Present): the last vblank (refresh counter, time), the
+	// period, the pictures shown and the refreshes missed (`counted`), and the lead
+	refresh, ok, counted := compositor_timing(r, l)
+	if ok && !counted { p.lead_ns = PRESENT_GPU_MARGIN_NS + l.lag_ns }
+	shown := now
+	index: u64
+	if ok && sync > 0 && p.period_ns > 0 {
+		lead := counted ? p.lead_ns : PRESENT_GPU_MARGIN_NS
+		shown_ns, adv := present_shown_ns(i64(p.sync_tick), i64(now), p.period_ns, lead, sync)
+		shown = time.Monotonic_Instant(shown_ns)
+		index = refresh + adv
+	} else if ok {
+		index = refresh + u64(max(time.duration_nanoseconds(time.monotonic_diff(p.sync_tick, now)), 0) / max(p.period_ns, 1))
+	}
+	if sync > 0 && l.lag_ns >= 0.5 * p.period_ns { shown = time.Monotonic_Instant(i64(shown) + i64(l.lag_ns / p.period_ns + 0.5) * i64(p.period_ns)) }
+	if render_trace() { fmt.eprint("render: present done: shown in {:.2f} ms, interval {}, lag {:.2f} ms, period {:.2f} ms, compositor timing {}\n", time.duration_milliseconds(time.monotonic_diff(now, shown)), sync, l.lag_ns / 1e6, p.period_ns / 1e6, ok) }
+	d := Displayed_Frame{present = u32(p.presents), input = p.input, read = p.read, drawn = p.drawn, call = p.call, presented = now, shown = shown}
+	// (counted by the compositor: its totals are the true ones, the estimate here would count each present as shown)
+	if !counted && ok && sync > 0 && l.have_index && index > l.last_index && index - l.last_index < RUN_MAX_REFRESH_JUMP && p.continuous {
+		d.refreshes = u32(index - l.last_index)
+		allowed := u32(p.expected > 0 ? p.expected + EXPECTED_REFRESHES_CEIL : f64(sync))
+		if d.refreshes > max(allowed, 1) { d.missed = d.refreshes - max(allowed, 1) }
+	}
+	l.last_index, l.have_index = index, ok && sync > 0
+	if !counted {
+		p.displayed += 1
+		p.missed += u64(d.missed)
+	}
+	p.input, p.read = {}, {}
+	present_publish(p, d)
+	#if RENDER_PROBE { present_probe(r, now) }
+}
+
+// The display server's timing: the last vblank, its refresh counter and the period into the present state. The server also
+// says which pictures it showed (`counted`): the totals take them here, and the refreshes a continuous run missed by the
+// counter's moves. Read at each present, from numbers the window's thread already received: no wait.
+@(private)
+compositor_timing :: proc(r: ^Renderer, l: ^Present_Latency) -> (refresh: u64, ok, counted: bool) {
+	p := &r.present
+	v, has := platform.vblank_timing(r.surface_handles)
+	if !has || v.shown == 0 { p.stats_ok = false; return }
+	counted = true
+	if v.shown > l.seen_shown {
+		frames := v.shown - l.seen_shown
+		p.displayed += frames
+		// (as present_collect: n frames of a continuous run span at most ceil(n * expected) refreshes; past that, the
+		// screen showed an older picture again. A counter that jumped far is a rest, not a miss)
+		if l.have_seen && p.continuous && v.msc > l.seen_msc && v.msc - l.seen_msc < RUN_MAX_REFRESH_JUMP {
+			refreshes := v.msc - l.seen_msc
+			expected := p.expected > 0 ? p.expected : f64(max(p.interval, 1))
+			allowed := u64(math.ceiling(f64(frames) * max(expected, 1) - ALLOWED_REFRESHES_EPSILON))
+			if refreshes > allowed { p.missed += refreshes - allowed }
+		}
+		l.seen_shown, l.seen_msc = v.shown, v.msc
+		l.have_seen = v.msc != 0
+	}
+	// (a frame after a rest: the refreshes since the last picture are no miss, the next answer starts a run)
+	if !p.continuous { l.have_seen = false }
+	if v.period_ns <= 0 { p.stats_ok = false; return }
+	p.period_ns = v.period_ns
+	p.lead_ns = v.lead_ns
+	p.sync_tick = time.Monotonic_Instant(v.last_ns)
+	p.sync_count = u32(v.msc)
+	p.stats_ok = true
+	return v.msc, true, true
+}

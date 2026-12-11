@@ -1,0 +1,141 @@
+#module ui
+
+// A label whose text changes without a blink (a count, a state, an address that another source replaces: opencode native's
+// server switch): the characters that stay the same stay still; the others flip through a few glyphs of their kind (a
+// digit through digits, a letter through letters) and settle on the new text from left to right, in MORPH_MS. Its width is the
+// new text's at once: the layout around it never jumps. With the animations off, the new text shows at once.
+//
+//	ui.morph_label(fmt.tprintf("%d running · %d sessions###status", running, total))
+
+#import "std:strings"
+#import "std:text/utf8"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// How long a change takes, from the first character to the last (ms), and how often a flipping character shows another
+// glyph (ms).
+MORPH_MS :: 300
+@(private = "file") MORPH_FLIP_MS :: 45
+@(private = "file") MORPH_DIGITS :: "0123456789"
+@(private = "file") MORPH_LETTERS :: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+// What a morph label keeps between builds: the text it changes from and to (owned), when the change began.
+@(private)
+Morph_Memory :: struct {
+	from, to: string,
+	began:    f64,
+	seen:     u64,
+}
+
+morph_label :: proc(text: string) -> Signal {
+	s := gs()
+	shown := display_part(text)
+	st := top_style()
+	if !s.has_next || s.next_mod.width == nil {
+		next_default({width = px(text_width(st.font, st.font_size, shown) + 2 * st.text_pad)})
+	}
+	b := build_box({.Draw_Text, .No_Text_Trunc}, text)
+	if s.morphs.allocator.procedure == nil { s.morphs.allocator = context.allocator }
+	m := collections.get_ptr(&s.morphs, b.key)
+	if m == nil {
+		collections.set(&s.morphs, b.key, {to = (strings.clone(shown, s.morphs.allocator) or_else "")})
+		m = collections.get_ptr(&s.morphs, b.key)
+	} else if m.to != shown {
+		// (a change during a change starts from what was meant, not from the glyphs shown)
+		memory.free(m.from, s.morphs.allocator)
+		m.from, m.to, m.began = m.to, (strings.clone(shown, s.morphs.allocator) or_else ""), s.time_ms
+	}
+	m.seen = s.build_index
+	elapsed := s.time_ms - m.began
+	if m.from != "" && s.anim_rate > 0 && elapsed < MORPH_MS {
+		b.text = morph_text(m.from, m.to, elapsed, MORPH_MS, frame_allocator())
+		s.anim_busy = true
+	} else if m.from != "" {
+		memory.free(m.from, s.morphs.allocator)
+		m.from = ""
+	}
+	return signal(b)
+}
+
+// Above this many runes on either side, morph_text pairs characters by index: the table of their longest common
+// subsequence grows as the product of the two lengths, and is made at every frame of a change.
+@(private = "file") MORPH_LCS_MAX_RUNES :: 128
+
+// What a change from `from` to `to` shows `elapsed` ms after it began, of `duration` ms: always as many characters as
+// `to`. The characters `to` shares with `from` (their longest common subsequence: "0.42.0" in "Install 0.42.0" and
+// "Downloading 0.42.0…") show at once, wherever they moved; each other one settles on its glyph at its time along the
+// text (left first, the last at `duration`), and until then flips through glyphs of its kind. morph_label uses it; a
+// program's own drawing can.
+morph_text :: proc(from, to: string, elapsed, duration: f64, allocator: Allocator = context.allocator) -> string {
+	a := utf8.string_to_runes(from, context.temp_allocator)
+	z := utf8.string_to_runes(to, context.temp_allocator)
+	src := morph_pairs(a, z)
+	b := strings.builder_make(0, allocator)
+	n := len(z)
+	for r, i in z {
+		settle := duration * f64(i + 1) / f64(max(n, 1))
+		if src[i] >= 0 || elapsed >= settle || r == ' ' {
+			strings.builder_write_rune(&b, r)
+			continue
+		}
+		set := MORPH_LETTERS
+		if r >= '0' && r <= '9' { set = MORPH_DIGITS } else if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') { strings.builder_write_rune(&b, r); continue }
+		flip := int(elapsed / MORPH_FLIP_MS)
+		strings.builder_write_byte(&b, set[(i * 7 + flip * 13 + int(r)) % len(set)])
+	}
+	return strings.to_string(&b)
+}
+
+// For each character of `z`, the index of the character of `a` it is (their longest common subsequence: a table of
+// its lengths, read back from its start), or -1 for one `a` does not give; above MORPH_LCS_MAX_RUNES either side, the
+// same character at the same index. morph_text keeps the paired characters; a swap's words slide them to their new
+// place. Temp memory.
+@(private)
+morph_pairs :: proc(a, z: []rune) -> []int {
+	src := (memory.make_slice(int, len(z), context.temp_allocator) or_else nil)
+	for &x in src { x = -1 }
+	if len(a) > MORPH_LCS_MAX_RUNES || len(z) > MORPH_LCS_MAX_RUNES {
+		for r, i in z { if i < len(a) && a[i] == r { src[i] = i } }
+		return src
+	}
+	// (lcs[i][j]: the length of the longest common subsequence of a[i:] and z[j:])
+	w := len(z) + 1
+	lcs := (memory.make_slice(u16, int((len(a) + 1) * w), context.temp_allocator) or_else nil)
+	for i := len(a) - 1; i >= 0; i -= 1 {
+		for j := len(z) - 1; j >= 0; j -= 1 {
+			lcs[i * w + j] = a[i] == z[j] ? lcs[(i + 1) * w + j + 1] + 1 : max(lcs[(i + 1) * w + j], lcs[i * w + j + 1])
+		}
+	}
+	for i, j := 0, 0; i < len(a) && j < len(z); {
+		switch {
+		case a[i] == z[j]:                               src[j] = i; i += 1; j += 1
+		case lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]: i += 1
+		case:                                            j += 1
+		}
+	}
+	return src
+}
+
+// The labels this build did not build.
+@(private)
+morph_trim :: proc(s: ^State) {
+	dead := collections.array_make(Key, 0, context.temp_allocator)
+	for _me0 in s.morphs.entries { if _me0.state != .Occupied do continue; k := _me0.key; m := _me0.value; if m.seen != s.build_index { collections.append(&dead, k) } }
+	for k in collections.to_slice(&dead) {
+		m := (collections.get(&s.morphs, k) or_else {})
+		memory.free(m.from, s.morphs.allocator)
+		memory.free(m.to, s.morphs.allocator)
+		collections.remove(&s.morphs, k)
+	}
+}
+
+@(private)
+morph_destroy :: proc(s: ^State) {
+	for _me0 in s.morphs.entries { if _me0.state != .Occupied do continue; m := _me0.value;
+		memory.free(m.from, s.morphs.allocator)
+		memory.free(m.to, s.morphs.allocator)
+	}
+	collections.destroy(&s.morphs)
+}
+

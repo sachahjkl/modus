@@ -1,0 +1,26 @@
+#+build !linux
+#module gpu_frame
+
+time :: #import "std:temporal"
+
+// (no path on the card on this system yet: device_open says so)
+Image :: struct { pool: ^Pool, width, height: i32, fourcc: u32, modifier: u64, fd, offset, stride: i32 }
+Pool :: struct { images: [POOL_IMAGES]Image, refused, again: bool, unfinished_run: int }
+Device :: struct { uuid: [16]u8, fault: Fault, modifiers: []u64 }
+Target :: struct { width, height, pitch, rows: int, fd: i32, bytes: u64 }
+
+device_open :: proc(drm_device: u64, fault: Fault = .None, allocator: Allocator = context.allocator) -> (^Device, bool) { return nil, false }
+device_retain :: proc(d: ^Device) {}
+device_release :: proc(d: ^Device) {}
+device_busy :: proc(d: ^Device) -> bool { return false }
+same_card :: proc(a, b: ^Device) -> bool { return false }
+image_device :: proc(image: ^Image) -> ^Device { return nil }
+pool_make :: proc(d: ^Device, width, height: i32, fourcc: u32, modifiers: []u64) -> (^Pool, bool) { return nil, false }
+pool_free :: proc(p: ^Pool) {}
+image_prepare :: proc(image: ^Image) -> bool { return false }
+image_wait :: proc(image: ^Image, timeout: time.Duration) -> bool { return false }
+target_make :: proc(d: ^Device, width, height: int) -> (^Target, bool) { return nil, false }
+target_free :: proc(t: ^Target) {}
+target_convert :: proc(t: ^Target, v: View) -> Status { return .Failed }
+image_write :: proc(image: ^Image, pixels: []u8, stride: int) -> bool { return false }
+target_read :: proc(t: ^Target, out: []u8) -> bool { return false }

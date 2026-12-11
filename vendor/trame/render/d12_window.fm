@@ -1,0 +1,558 @@
+#+build windows
+#module render
+
+@(require) fmt :: #import "std:format"
+@(require) time :: #import "std:temporal"
+@(require) win :: #import "std:sys/windows"
+@(require) d3d12 :: #import "vendor:directx/d3d12"
+@(require) #import "vendor:directx/dxgi"
+@(require) #import "../platform"
+#import "std:collections"
+
+// Direct3D 12 windows (gpu-backends.md, step 4): a flip-model swap chain on the window (a composition one through
+// DirectComposition when translucent), presented with Present1 and the frame's dirty rectangles.
+//
+// * Every frame is drawn into the window's frame image; frame_end draws it into the current back buffer with
+//     a full-screen triangle that loads each texel (mip.bento's ps_copy), never a copy into it, then presents.
+//   * The frame image is the window's size or larger, drawn in its top-left part: a resize releases it only when it outgrows it,
+//     and the outgrown one waits for its serial and D12_RETIRED_PRESENTS presents (d12_frame_allocation).
+//   * The back buffers are the swap chain's: ResizeBuffers wants them idle and unreferenced, so the queue is waited for first;
+//     the resize slack (SetSourceSize) keeps that to a growth past the buffers.
+//   * A translucent window whose frames turn opaque or translucent gets a chain of the other alpha mode; the old one is shown
+//     until the new one's first present, then retired (it goes once its last submit ran and enough presents came).
+//   * A second window (surface_init) is a Window_Target set aside: its D12_Window moves with it (surface_use exchanges them).
+#if HAS_D3D12 {
+
+// Opens the renderer on a window: the device (made early, or now: the hardware first, then WARP), the shaders, the swap chain
+// and the frame image.
+@(private)
+d12_init :: proc(r: ^Renderer, surface: platform.Surface_Handles, size: [2]int, transparent: bool, space: Blend_Space, under_children: bool) -> bool {
+	defer d12_debug_flush(r)
+	r.hwnd = win.HWND(surface.hwnd)
+	r.surface_handles = surface
+	r.size = size
+	r.transparent, r.transparent_asked = transparent, transparent
+	r.under_children = under_children
+	r.space = space
+	if r.hwnd == nil { return init_fail(r, .No_Window, "an offscreen window has no surface: init_offscreen draws for it") }
+	if !take_preloaded_device(r, software = false, backend = .D3D12) && !d12_create_device(r, false) {
+		// (never fall back to WARP when hardware exists but lacks Shader Model 6.9: Vulkan handles that)
+		if r.failure.error == .Shader_Model || !d12_create_device(r, true) { return false }
+		r.failure = {}   // (the hardware's refusal: WARP draws)
+	}
+	if !d12_init_pipeline(r) { return init_fail(r, .Failed, "the shaders cannot be made") }
+	if !d12_swapchain_make(r) { return init_fail(r, .No_Window, "the window's swap chain cannot be made") }
+	r.swap_gen, r.swap_space = r.device_generation, r.space_epoch
+	return true
+}
+
+// The swap chain of the window (a composition one when translucent), its waitable object, its back buffers, the frame image.
+@(private)
+d12_swapchain_make :: proc(r: ^Renderer) -> bool {
+	v := &r.d12
+	if fault_hit(.Create_Swapchain) { return false }
+	factory: ^dxgi.IFactory2
+	if hr_failed(v.factory.QueryInterface(v.factory, dxgi.IFactory2_UUID, (^rawptr)(&factory))) || factory == nil { return false }
+	defer factory.Release(factory)
+	fp16 := r.transparent && r.space == .Linear
+	desc := dxgi.SWAP_CHAIN_DESC1{
+		Width = u32(max(r.size.x, 1)), Height = u32(max(r.size.y, 1)),
+		Format = .B8G8R8A8_UNORM,
+		SampleDesc = {Count = 1},
+		BufferUsage = {.RENDER_TARGET_OUTPUT},
+		BufferCount = u32(clamp(r.swap_buffers, 2, D12_MAX_BUFFERS) if r.swap_buffers > 0 else 2),
+		// (STRETCH: the presented region maps onto the client area 1:1 when it has the window's size, as Direct3D 11's)
+		Scaling = .STRETCH,
+		// (FLIP_SEQUENTIAL: flip-model composition that takes dirty rectangles in Present1)
+		SwapEffect = .FLIP_SEQUENTIAL,
+		AlphaMode = .UNSPECIFIED,
+	}
+	#if LOW_LATENCY { desc.Flags = {.FRAME_LATENCY_WAITABLE_OBJECT} }
+	r.present.tearing_ok = !r.transparent && check_tearing(factory)
+	if r.present.tearing_ok { desc.Flags += {.ALLOW_TEARING} }
+	r.swap_flags = desc.Flags
+	present_reset(r)
+	if r.transparent && (fault_hit(.Composition) || !d12_composition_init(r, factory, desc)) {
+		if r.composition_only { return false }
+		fmt.eprint("render: DirectComposition unavailable, the window is opaque\n")
+		r.transparent = false
+		fp16 = false
+	}
+	if !r.transparent {
+		if hr := factory.CreateSwapChainForHwnd(factory, (^dxgi.IUnknown)(v.queue), r.hwnd, &desc, nil, nil, &r.swapchain); hr_failed(hr) {
+			fmt.eprint("render: d3d12: CreateSwapChainForHwnd failed 0x{:x}\n", u32(hr))
+			r.swapchain = nil
+			return false
+		}
+	}
+	factory.MakeWindowAssociation(factory, r.hwnd, {.NO_ALT_ENTER})
+	d12_swapchain_latency(r, 1)
+	d12_frame_formats(r, fp16)
+	if !d12_buffers_get(r) { return false }
+	if !d12_create_frame(r) { return false }
+	r.source_size = r.buffer_size
+	// (a chain made again keeps what set_fixed_surface asked: the size of the buffers, and what is shown of them)
+	if r.fixed_surface {
+		if r.transparent {
+			r.surface_max = {max(r.surface_max.x, r.size.x), max(r.surface_max.y, r.size.y)}
+			d12_resize_buffers(r, r.surface_max)
+		} else {
+			r.fixed_surface = false   // (it fell back to an opaque window, whose buffers follow the window)
+		}
+	}
+	return true
+}
+
+// The composition swap chain of a translucent window and the DirectComposition objects that show it.
+@(private)
+d12_composition_init :: proc(r: ^Renderer, factory: ^dxgi.IFactory2, base: dxgi.SWAP_CHAIN_DESC1) -> bool {
+	desc := base
+	desc.AlphaMode = composition_alpha_mode(r.opaque_frames)   // (the last frames' mode: a chain made again keeps it)
+	desc.Format = composition_format(r.space)
+	if hr_failed(factory.CreateSwapChainForComposition(factory, (^dxgi.IUnknown)(r.d12.queue), &desc, nil, &r.swapchain)) { r.swapchain = nil; return false }
+	set_composition_color_space(r)
+	// (no rendering device: Direct3D 12 has no IDXGIDevice, and DirectComposition needs none to show a swap chain)
+	ok := hr_ok(DCompositionCreateDevice(nil, IDCompositionDevice_UUID, (^rawptr)(&r.dcomp)))
+	ok = ok && hr_ok(r.dcomp.CreateTargetForHwnd(r.dcomp, r.hwnd, win.BOOL(!r.under_children), &r.dcomp_target))
+	ok = ok && hr_ok(r.dcomp.CreateVisual(r.dcomp, &r.dcomp_visual))
+	ok = ok && hr_ok(r.dcomp_visual.SetContent(r.dcomp_visual, (^win.IUnknown)(r.swapchain)))
+	ok = ok && hr_ok(r.dcomp_target.SetRoot(r.dcomp_target, r.dcomp_visual))
+	ok = ok && hr_ok(r.dcomp.Commit(r.dcomp))
+	if !ok {
+		if r.dcomp_visual != nil { r.dcomp_visual.Release(r.dcomp_visual); r.dcomp_visual = nil }
+		if r.dcomp_target != nil { r.dcomp_target.Release(r.dcomp_target); r.dcomp_target = nil }
+		if r.dcomp != nil { r.dcomp.Release(r.dcomp); r.dcomp = nil }
+		if r.swapchain != nil { r.swapchain.Release(r.swapchain); r.swapchain = nil }
+	}
+	return ok
+}
+
+// The waitable object of a new swap chain (LOW_LATENCY), frames queued at most (see render_d3d's swapchain_latency).
+@(private)
+d12_swapchain_latency :: proc(r: ^Renderer, frames: int) {
+	#if LOW_LATENCY {
+		sc2: ^dxgi.ISwapChain2
+		if hr_ok(r.swapchain.QueryInterface(r.swapchain, dxgi.ISwapChain2_UUID, (^rawptr)(&sc2))) && sc2 != nil {
+			sc2.SetMaximumFrameLatency(sc2, u32(clamp(frames, 1, D12_MAX_BUFFERS)))
+			r.present.max_latency = clamp(frames, 1, D12_MAX_BUFFERS)
+			r.latency_handle = sc2.GetFrameLatencyWaitableObject(sc2)
+			sc2.Release(sc2)
+			r.present.latency_debt, r.present.slot_taken = 0, false
+		}
+	}
+}
+
+// The swap chain's back buffers and their render target views (in the buffers' own format: the copy stores the texel loaded).
+@(private)
+d12_buffers_get :: proc(r: ^Renderer) -> bool {
+	w := &r.d12_window
+	desc: dxgi.SWAP_CHAIN_DESC1
+	if hr_failed(r.swapchain.GetDesc1(r.swapchain, &desc)) { return false }
+	w.buffer_count = int(min(desc.BufferCount, D12_MAX_BUFFERS))
+	for i in 0 ..< w.buffer_count {
+		res: ^d3d12.IResource
+		if hr_failed(r.swapchain.GetBuffer(r.swapchain, u32(i), d3d12.IResource_UUID, (^rawptr)(&res))) || res == nil { return false }
+		w.buffers[i] = {res = res, state = d3d12.RESOURCE_STATE_PRESENT}
+		w.buffer_rtv[i] = d12_rtv_make(r, res, desc.Format, 0)
+		if w.buffer_rtv[i] == 0 { return false }
+	}
+	r.buffer_size = {int(desc.Width), int(desc.Height)}
+	return true
+}
+
+// The back buffers' references and views go (ResizeBuffers wants none, and the GPU idle: waited for first).
+@(private)
+d12_buffers_release :: proc(r: ^Renderer) {
+	w := &r.d12_window
+	if w.buffer_count > 0 && r.d12.device != nil {
+		d12_flush(r)
+		d12_idle(r)   // (the presents of these buffers too)
+	}
+	for i in 0 ..< w.buffer_count {
+		d12_cpu_free(&r.d12.rtvs, &w.buffer_rtv[i])
+		if w.buffers[i].res != nil { w.buffers[i].res.Release(w.buffers[i].res) }
+		w.buffers[i] = {}
+	}
+	w.buffer_count = 0
+}
+
+// The buffers at size (a resize, a fixed surface). Refused: they stay as they were, and buffer_size says so.
+@(private)
+d12_resize_buffers :: proc(r: ^Renderer, size: [2]int) {
+	d12_buffers_release(r)
+	hr := r.swapchain.ResizeBuffers(r.swapchain, 0, u32(size.x), u32(size.y), .UNKNOWN, r.swap_flags)   // (flags as at creation)
+	if fault_hit(.Resize_Buffers) { hr = DXGI_ERROR_DEVICE_REMOVED }
+	if is_device_loss(hr) { d12_lost(r, "ResizeBuffers", hr) }
+	if !d12_buffers_get(r) && !r.lost { d12_lost(r, "GetBuffer", 0) }
+	r.source_size = r.buffer_size   // (ResizeBuffers presents the whole buffers again)
+	r.present.presented_full = false
+}
+
+// Presents only the region [0, size) of the buffers. False: not available (the buffers must be the size shown).
+@(private)
+d12_set_source_size :: proc(r: ^Renderer, size: [2]int) -> bool {
+	if size == r.source_size { return true }
+	if size.x > r.buffer_size.x || size.y > r.buffer_size.y { return false }
+	sc2: ^dxgi.ISwapChain2
+	if hr_failed(r.swapchain.QueryInterface(r.swapchain, dxgi.ISwapChain2_UUID, (^rawptr)(&sc2))) || sc2 == nil { return false }
+	defer sc2.Release(sc2)
+	if hr_failed(sc2.SetSourceSize(sc2, u32(size.x), u32(size.y))) { return false }
+	r.source_size = size
+	r.present.presented_full = false
+	return true
+}
+
+// The frame image follows the window's size: made again only when the size outgrows it (the outgrown one waits for presents).
+@(private)
+d12_frame_follow :: proc(r: ^Renderer) {
+	w := &r.d12_window
+	if r.d12.device == nil { return }
+	if w.frame.res == nil || d12_frame_allocation(r, w.frame_size, r.size) != w.frame_size {
+		d12_garbage_texture(r, &w.frame, true)
+		d12_garbage_texture(r, &w.side, true)
+		d12_cpu_free(&r.d12.views, &w.copy_srv)
+		d12_create_frame(r)
+	}
+	// (what the frame image held is of the old size: the next frame is drawn whole)
+	w.frame_ready, w.side_ready = false, false
+}
+
+// The window's client area is now size (render_d3d's d3d_resize: the buffers with a slack, a source region within them).
+@(private)
+d12_resize :: proc(r: ^Renderer, size: [2]int) {
+	defer d12_debug_flush(r)
+	if size.x <= 0 || size.y <= 0 || size == r.size { return }
+	if r.swapchain == nil { r.size = size; return }   // (a recovery half done: the one that makes the chain takes the size)
+	r.present.presented_full = false
+	r.size = size
+	d12_frame_follow(r)
+	if r.fixed_surface {
+		if size.x > r.surface_max.x || size.y > r.surface_max.y {
+			r.surface_max = size
+			d12_resize_buffers(r, size)
+		}
+		return
+	}
+	slack := resize_slack(r)
+	b := r.buffer_size
+	fits := size.x <= b.x && size.y <= b.y && b.x * b.y <= 2 * size.x * size.y
+	if slack > 0 && fits && d12_set_source_size(r, size) { return }
+	want := size
+	if slack > 0 { want = {(size.x + slack - 1) / slack * slack, (size.y + slack - 1) / slack * slack} }
+	d12_resize_buffers(r, want)
+	if want != size && !d12_set_source_size(r, size) {
+		d12_resize_buffers(r, size)   // (no source region here: buffers of the exact size, as without a slack)
+		r.resize_slack = -1
+	}
+}
+
+// A window grown beyond max_size resizes the buffers to it. False: no composition swap chain.
+@(private)
+d12_set_fixed_surface :: proc(r: ^Renderer, max_size: [2]int) -> bool {
+	if !r.transparent || r.swapchain == nil || max_size.x <= 0 || max_size.y <= 0 { return false }
+	r.fixed_surface = true
+	r.surface_max = max_size
+	d12_resize_buffers(r, max_size)
+	r.source_size = r.buffer_size
+	return true
+}
+
+@(private)
+d12_set_max_frame_latency :: proc(r: ^Renderer, n: int) -> bool {
+	if r.swapchain == nil { return false }
+	sc2: ^dxgi.ISwapChain2
+	if hr_failed(r.swapchain.QueryInterface(r.swapchain, dxgi.ISwapChain2_UUID, (^rawptr)(&sc2))) || sc2 == nil { return false }
+	defer sc2.Release(sc2)
+	frames := clamp(n, 1, D12_MAX_BUFFERS)
+	if hr_failed(sc2.SetMaximumFrameLatency(sc2, u32(frames))) { return false }
+	latency_lowered(&r.present, frames)
+	return true
+}
+
+@(private)
+d12_wait_for_frame :: proc(r: ^Renderer, timeout_ms := FRAME_WAIT_TIMEOUT_MS) -> bool {
+	return latency_take(&r.present, r.latency_handle, timeout_ms)
+}
+
+// Places the window's composition visual below (on) or above (off) its child windows (render_d3d's d3d_set_under_children).
+@(private)
+d12_set_under_children :: proc(r: ^Renderer, on: bool) {
+	if r.under_children == on { return }
+	if r.dcomp == nil || r.dcomp_target == nil || r.dcomp_visual == nil || r.hwnd == nil {
+		r.under_children = on
+		return
+	}
+	target: ^IDCompositionTarget
+	if hr_ok(r.dcomp.CreateTargetForHwnd(r.dcomp, r.hwnd, win.BOOL(!on), &target)) && target != nil {
+		old := r.dcomp_target
+		old.SetRoot(old, nil)
+		if hr_ok(target.SetRoot(target, r.dcomp_visual)) {
+			r.dcomp_target = target
+			r.under_children = on
+			old.Release(old)
+			r.dcomp.Commit(r.dcomp)
+		} else {
+			old.SetRoot(old, r.dcomp_visual)
+			target.Release(target)
+		}
+	}
+}
+
+// frame_begin of a window: a translucent window's frames that turned opaque or translucent get a chain of that alpha mode.
+@(private)
+d12_window_frame_begin :: proc(r: ^Renderer, clear: [4]f32) {
+	if r.transparent && frame_opaque(clear) != r.opaque_frames { d12_composition_remake(r, frame_opaque(clear)) }
+}
+
+// A translucent window's chain made again with the alpha mode of its frames (the composition remake in render_d3d): the visual
+// shows the old one until the new one is presented (d12_composition_show), which then goes to the retired list.
+@(private)
+d12_composition_remake :: proc(r: ^Renderer, opaque: bool) {
+	r.opaque_frames = opaque
+	if r.swapchain == nil || r.dcomp_visual == nil { return }
+	desc: dxgi.SWAP_CHAIN_DESC1
+	if hr_failed(r.swapchain.GetDesc1(r.swapchain, &desc)) { return }
+	desc.AlphaMode = composition_alpha_mode(opaque)
+	factory: ^dxgi.IFactory2
+	if hr_failed(r.swapchain.GetParent(r.swapchain, dxgi.IFactory2_UUID, (^rawptr)(&factory))) || factory == nil { return }
+	defer factory.Release(factory)
+	fresh: ^dxgi.ISwapChain1
+	if fault_hit(.Composition) || hr_failed(factory.CreateSwapChainForComposition(factory, (^dxgi.IUnknown)(r.d12.queue), &desc, nil, &fresh)) || fresh == nil {
+		fmt.eprint("render: a swap chain with the alpha mode of the frames was refused: the window keeps {}\n", opaque ? "its alpha" : "its alpha ignored")
+		return
+	}
+	d12_buffers_release(r)
+	// (a chain made and never shown, the mode changed back before a present: the one on screen stays the one retired)
+	if r.swap_retired == nil { r.swap_retired = r.swapchain } else { d12_retire(r, r.swapchain) }
+	r.swapchain = fresh
+	set_composition_color_space(r)
+	frames := r.present.max_latency
+	if r.latency_handle != nil { win.CloseHandle(r.latency_handle); r.latency_handle = nil }
+	present_reset(r)
+	d12_swapchain_latency(r, frames)
+	if !d12_buffers_get(r) { d12_lost(r, "GetBuffer", 0); return }
+	r.source_size = r.buffer_size
+	if !r.fixed_surface && r.size != r.buffer_size && !d12_set_source_size(r, r.size) { d12_resize_buffers(r, r.size) }
+}
+
+// A swap chain that goes once its last submit ran and enough presents came (D12_Retired).
+@(private)
+d12_retire :: proc(r: ^Renderer, sc: ^dxgi.ISwapChain1) {
+	if sc == nil { return }
+	_ = collections.append(&r.d12.retired, D12_Retired{swapchain = sc, serial = r.d12.serial, presents = r.d12.presents})
+}
+
+// The chain made by d12_composition_remake was presented: the visual shows it from the same commit, and the old one retires.
+@(private)
+d12_composition_show :: proc(r: ^Renderer) {
+	if r.swap_retired == nil { return }
+	if r.dcomp_visual != nil && r.dcomp != nil {
+		r.dcomp_visual.SetContent(r.dcomp_visual, (^win.IUnknown)(r.swapchain))
+		r.dcomp.Commit(r.dcomp)
+	}
+	d12_retire(r, r.swap_retired)
+	r.swap_retired = nil
+}
+
+// Records the drawing of the frame into the current back buffer: a full-screen triangle that loads each texel (ps_copy). Texels
+// past the frame image read zero; what lies past the window's size is never shown (SetSourceSize).
+@(private)
+d12_draw_to_buffer :: proc(r: ^Renderer) -> bool {
+	v := &r.d12
+	w := &r.d12_window
+	sc3: ^dxgi.ISwapChain3
+	if hr_failed(r.swapchain.QueryInterface(r.swapchain, dxgi.ISwapChain3_UUID, (^rawptr)(&sc3))) || sc3 == nil { return false }
+	index := int(sc3.GetCurrentBackBufferIndex(sc3))
+	sc3.Release(sc3)
+	if index >= w.buffer_count || w.buffer_rtv[index] == 0 || w.copy_srv == 0 { return false }
+	b := &w.buffers[index]
+	desc: d3d12.RESOURCE_DESC
+	b.res.GetDesc(b.res, &desc)
+	pso := d12_full_pipeline(r, &v.copy_pipes, v.rs_mip, .Mip_VS, .Copy_PS, desc.Format)
+	if pso == nil || !d12_views_reserve(r, 1) { return false }
+	cmd := d12_cmd(r)
+	if cmd == nil { return false }
+	d12_state(r, &w.frame.resource, D12_READ)
+	d12_state(r, b, {.RENDER_TARGET})
+	cmd.SetGraphicsRootSignature(cmd, v.rs_mip)
+	cmd.SetPipelineState(cmd, pso)
+	cmd.IASetPrimitiveTopology(cmd, .TRIANGLELIST)
+	views := [1]i32{w.copy_srv}
+	cmd.SetGraphicsRootDescriptorTable(cmd, 0, d12_views_table(r, views[:]))
+	rtv := d12_cpu_handle(&v.rtvs, w.buffer_rtv[index])
+	cmd.OMSetRenderTargets(cmd, 1, &rtv, false, nil)
+	viewport := d3d12.VIEWPORT{0, 0, f32(desc.Width), f32(desc.Height), 0, 1}
+	scissor := win.RECT{0, 0, i32(desc.Width), i32(desc.Height)}
+	cmd.RSSetViewports(cmd, 1, &viewport)
+	cmd.RSSetScissorRects(cmd, 1, &scissor)
+	cmd.DrawInstanced(cmd, FULLSCREEN_VERTICES, 1, 0, 0)
+	d12_state(r, b, d3d12.RESOURCE_STATE_PRESENT)
+	w.swap_serial = v.serial
+	return true
+}
+
+// frame_end of a window: the frame drawn into the back buffer, submitted, presented with its dirty rectangles.
+@(private)
+d12_window_frame_end :: proc(r: ^Renderer, vsync: bool) {
+	v := &r.d12
+	w := &r.d12_window
+	if r.swapchain == nil {
+		d12_flush(r)
+		return
+	}
+	// (a region of nothing: the window keeps what it shows. Not a chain just made: it has to be presented before the visual shows it)
+	if r.damage.skip_present && r.swap_retired == nil {
+		r.present.last_damage = {skipped = true}
+		d12_flush(r)
+		w.frame_ready = !r.lost
+		return
+	}
+	if !d12_draw_to_buffer(r) {
+		d12_flush(r)
+		w.frame_ready = !r.lost
+		return
+	}
+	d12_submit(r)
+	hr := r.lost ? DXGI_ERROR_DEVICE_REMOVED : present_frame(r, vsync)
+	v.presents += 1
+	if is_device_loss(hr) {
+		d12_lost(r, "Present1", hr)
+	} else if hr_ok(hr) {
+		d12_composition_show(r)
+	}
+	d12_advance(r)
+	d12_garbage_collect(v)
+	w.frame_ready = !r.lost
+}
+
+// The window's formats follow the blend space (set_blend_space): a translucent window's buffers change format (fp16 scRGB in
+// linear light, 8-bit premultiplied sRGB), then the frame image is made in the new formats. The frame image went already.
+@(private)
+d12_window_retarget :: proc(r: ^Renderer) {
+	if r.swapchain == nil { return }
+	if r.transparent {
+		d12_buffers_release(r)
+		b := r.buffer_size
+		if b.x <= 0 || b.y <= 0 { b = r.size }
+		if hr := r.swapchain.ResizeBuffers(r.swapchain, 0, u32(max(b.x, 1)), u32(max(b.y, 1)), composition_format(r.space), r.swap_flags); hr_failed(hr) {
+			fmt.eprint("render: d3d12: ResizeBuffers to the format of the blend space failed 0x{:x}\n", u32(hr))
+			r.lost = true   // (made again by the recovery, in this space)
+		}
+		r.present.presented_full = false
+		set_composition_color_space(r)
+		if !d12_buffers_get(r) { r.lost = true }
+		r.source_size = r.buffer_size
+		if !r.fixed_surface && r.size != r.buffer_size && !d12_set_source_size(r, r.size) { d12_resize_buffers(r, r.size) }
+	}
+	d12_frame_formats(r, r.transparent && r.space == .Linear)
+	if !d12_create_frame(r) { r.lost = true }
+}
+
+// The window's swap chain and frame image on a new device (recover).
+@(private)
+d12_window_remake :: proc(r: ^Renderer) -> bool {
+	r.transparent = r.transparent_asked
+	return d12_swapchain_make(r)
+}
+
+// What the current window holds of the device: its back buffers, frame images, swap chain and composition objects (made on the
+// queue). The device is idle.
+@(private)
+d12_window_release_device_objects :: proc(r: ^Renderer) {
+	w := &r.d12_window
+	d12_buffers_release(r)
+	d12_texture_free(r, &w.frame)
+	d12_texture_free(r, &w.side)
+	d12_cpu_free(&r.d12.views, &w.copy_srv)
+	w.frame_ready, w.side_ready, w.frame_size = false, false, {}
+	d12_presentation_release(r)
+}
+
+// The swap chain and its composition objects.
+@(private)
+d12_presentation_release :: proc(r: ^Renderer) {
+	rel :: proc(p: ^$T) { if p^ != nil { p^.Release(p^); p^ = nil } }
+	rel(&r.swap_retired)
+	rel(&r.dcomp_visual); rel(&r.dcomp_target); rel(&r.dcomp); rel(&r.swapchain)
+	if r.latency_handle != nil { win.CloseHandle(r.latency_handle); r.latency_handle = nil }
+}
+
+// destroy: what is left of the window (its device objects went with the device).
+@(private)
+d12_window_release :: proc(r: ^Renderer) {
+	d12_presentation_release(r)
+}
+
+// A window set aside (surface_use) whose objects are of an older device: its descriptors were the old device's heaps' (dropped,
+// not freed), its resources and swap chain go now; then they are made on this device. Or a blend space changed meanwhile.
+@(private)
+d12_surface_refresh :: proc(r: ^Renderer) {
+	if r.lost { return }
+	w := &r.d12_window
+	if r.swap_gen != r.device_generation {
+		for i in 0 ..< w.buffer_count { if w.buffers[i].res != nil { w.buffers[i].res.Release(w.buffers[i].res) } }
+		for t in ([2]^D12_Texture{&w.frame, &w.side}) { if t.res != nil { t.res.Release(t.res) } }
+		w^ = {}
+		d12_presentation_release(r)
+		r.transparent = r.transparent_asked
+		if r.hwnd != nil && !d12_swapchain_make(r) {
+			fmt.eprint("render: a window could not be remade after the device was recreated\n")
+			r.lost = true
+		}
+		r.swap_gen, r.swap_space = r.device_generation, r.space_epoch
+	} else if r.swap_space != r.space_epoch {
+		d12_retarget(r)
+		r.swap_space = r.space_epoch
+	}
+}
+
+// A second window on the renderer's device (surface_init): its swap chain and frame image, made in s.
+@(private)
+d12_surface_init :: proc(r: ^Renderer, s: ^Surface, handles: platform.Surface_Handles, size: [2]int, transparent, under_children, composition_only: bool, fixed_size: [2]int) -> bool {
+	defer d12_debug_flush(r)
+	if r.d12.device == nil || r.lost { return false }
+	s^ = {}
+	s.hwnd, s.size, s.surface_handles = win.HWND(handles.hwnd), size, handles
+	s.transparent, s.transparent_asked = transparent, transparent
+	s.under_children, s.composition_only = under_children, composition_only
+	if fixed_size.x > 0 && fixed_size.y > 0 { s.fixed_surface, s.surface_max = true, fixed_size }
+	exchange(r, s)
+	ok := d12_swapchain_make(r)
+	if !ok {
+		w := &r.d12_window
+		d12_buffers_release(r)
+		d12_texture_free(r, &w.frame)
+		d12_cpu_free(&r.d12.views, &w.copy_srv)
+		d12_presentation_release(r)
+		present_destroy(r)
+	}
+	r.swap_gen, r.swap_space = r.device_generation, r.space_epoch
+	exchange(r, s)
+	if !ok { s^ = {}; return false }
+	return true
+}
+
+// A window set aside goes: its objects once the GPU is done with them.
+@(private)
+d12_surface_destroy :: proc(r: ^Renderer, s: ^Surface) {
+	exchange(r, s)
+	defer exchange(r, s)
+	w := &r.d12_window
+	if r.swap_gen == r.device_generation && r.d12.device != nil {
+		d12_buffers_release(r)
+		d12_garbage_texture(r, &w.frame, true)
+		d12_garbage_texture(r, &w.side, true)
+		d12_cpu_free(&r.d12.views, &w.copy_srv)
+		if r.swapchain != nil { d12_retire(r, r.swapchain); r.swapchain = nil }
+		if r.swap_retired != nil { d12_retire(r, r.swap_retired); r.swap_retired = nil }
+	} else {
+		for i in 0 ..< w.buffer_count { if w.buffers[i].res != nil { w.buffers[i].res.Release(w.buffers[i].res) } }
+		for t in ([2]^D12_Texture{&w.frame, &w.side}) { if t.res != nil { t.res.Release(t.res) } }
+	}
+	w^ = {}
+	d12_presentation_release(r)
+	capture_destroy(r)
+	present_destroy(r)
+}
+
+}   // when HAS_D3D12

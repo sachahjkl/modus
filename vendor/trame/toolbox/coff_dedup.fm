@@ -1,0 +1,415 @@
+#module toolbox
+
+// Windows, Feature.Vt: the builtins that Rust's compiler_builtins and Zig's compiler_rt (in libghostty-vt) both define
+// are weak externals in COFF, which radlink (Error 024) and link.exe (LNK1227) refuse twice, /FORCE:MULTIPLE or not. The
+// members of the Rust library that define one of libghostty-vt's are taken out of a copy the program links: libghostty-vt's
+// compiler_rt.obj is one object, which it needs whole. The original is never written: a cache of it stays what its
+// sources make. The archive is written here, not by lib.exe, so the step and its test run on any system. Intent:
+// src/md/infrastructure/native-library.md ("Windows: the program links a copy...").
+
+#import "base:runtime"
+endian :: #import "std:bytes"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
+ascii :: #import "std:text/ascii"
+#import "std:collections"
+#import "std:memory"
+fm_target :: #import "base:target"
+
+// libghostty-vt on Windows, in the toolkit's build/native (tk build_native -features:vt).
+VT_WINDOWS_LIB :: "build/native/ghostty-vt-static.lib"
+// The toolkit's Rust library on Windows, in its build/native.
+TRAME_NATIVE_WINDOWS_LIB :: "build/native/trame_native.lib"
+// The folder of the program's copies of its Rust libraries, from its root, and the collection that names it on the compiler line.
+VT_DEDUP_DIR :: BUILD_DIR + "/vt_dedup"
+VT_DEDUP_COLLECTION :: "trame_vt_dedup"
+// In every copy's stamp: raise it when the strip rule or the archive written changes, so each copy is written again.
+VT_DEDUP_VERSION :: 2
+
+// A symbol of an archive's first linker member and the member that defines it. The strings alias the archive's bytes.
+Coff_Symbol :: struct {
+	name:   string,
+	member: string,
+}
+
+@(private = "file")
+AR_MAGIC :: "!<arch>\n"
+@(private = "file")
+AR_HEADER_SIZE :: 60
+
+// One member of an archive: its header, its body, where its header starts, its name (the long name when it has one).
+@(private = "file")
+Ar_Member :: struct {
+	raw_name: string,
+	name:     string,
+	header:   []byte,
+	body:     []byte,
+	offset:   int,
+}
+
+// The members of an ar archive, in their order. ok = false: not an archive, or a header that does not hold.
+@(private = "file")
+ar_members :: proc(data: []byte, allocator: Allocator = context.temp_allocator) -> (members: []Ar_Member, ok: bool) {
+	if len(data) < len(AR_MAGIC) || string(data[:len(AR_MAGIC)]) != AR_MAGIC { return }
+	out := collections.array_make(Ar_Member, 0, allocator)
+	longnames: []byte
+	pos := len(AR_MAGIC)
+	for {
+		if pos & 1 != 0 { pos += 1 }   // (a member starts on an even byte)
+		if pos + AR_HEADER_SIZE > len(data) { break }
+		header := data[pos:pos + AR_HEADER_SIZE]
+		if header[58] != '`' || header[59] != '\n' { return }
+		size, size_ok := strconv.parse_int(strings.trim_space(string(header[48:58])))
+		if !size_ok || size < 0 || pos + AR_HEADER_SIZE + size > len(data) { return }
+		body := data[pos + AR_HEADER_SIZE:pos + AR_HEADER_SIZE + size]
+		raw := strings.trim_right(string(header[0:16]), " ")
+		if raw == "//" { longnames = body }
+		collections.append(&out, Ar_Member{raw_name = raw, name = ar_name(raw, longnames), header = header, body = body, offset = pos})
+		pos += AR_HEADER_SIZE + size
+	}
+	return collections.to_slice(&out), true
+}
+
+// "/123": the long name at 123 (ended by NUL, Microsoft's, or "/\n", GNU's); "name/": name.
+@(private = "file")
+ar_name :: proc(raw: string, longnames: []byte) -> string {
+	if len(raw) >= 2 && raw[0] == '/' && raw[1] >= '0' && raw[1] <= '9' {
+		at, ok := strconv.parse_int(raw[1:])
+		if ok && at >= 0 && at < len(longnames) {
+			end := at
+			for end < len(longnames) && longnames[end] != 0 && longnames[end] != '\n' { end += 1 }
+			return strings.trim_right(string(longnames[at:end]), "/")
+		}
+	}
+	if raw == "/" || raw == "//" { return raw }
+	return strings.trim_right(raw, "/")
+}
+
+// A member the linker reads, not an object: the linker members "/" and the long names "//".
+@(private = "file")
+ar_special :: proc(m: Ar_Member) -> bool {
+	return m.raw_name == "/" || m.raw_name == "//"
+}
+
+// An entry of the first linker member: a symbol and the offset of the member that defines it.
+@(private = "file")
+Ar_Entry :: struct {
+	name:   string,
+	offset: int,
+}
+
+// The entries of the first linker member, in its order (none without one). The member is found by its offset: the
+// members of an import library all bear the DLL's name.
+@(private = "file")
+first_linker_entries :: proc(members: []Ar_Member) -> (entries: []Ar_Entry, ok: bool) {
+	first: []byte
+	found := false
+	for m in members { if m.raw_name == "/" { first, found = m.body, true; break } }
+	if !found { return nil, true }
+	if len(first) < 4 { return }
+	count := int(endian.get_u32(first[0:4], .Big) or_else 0)
+	strings_at := 4 + count * 4
+	if strings_at > len(first) { return }
+	out, _ := memory.make_slice(Ar_Entry, int(count), context.temp_allocator)
+	at := strings_at
+	for i in 0 ..< count {
+		if at >= len(first) { return }
+		end := at
+		for end < len(first) && first[end] != 0 { end += 1 }
+		out[i] = {string(first[at:end]), int(endian.get_u32(first[4 + i * 4:8 + i * 4], .Big) or_else 0)}
+		at = end + 1
+	}
+	return out, true
+}
+
+// The symbol count of the second linker member (Microsoft's), -1 without one.
+@(private = "file")
+second_linker_count :: proc(members: []Ar_Member) -> (count: int, ok: bool) {
+	seen := 0
+	for m in members {
+		if m.raw_name != "/" { continue }
+		seen += 1
+		if seen < 2 { continue }
+		if len(m.body) < 4 { return }
+		n := int(endian.get_u32(m.body[0:4], .Little) or_else 0)
+		at := 4 + 4 * n
+		if at + 4 > len(m.body) { return }
+		return int(endian.get_u32(m.body[at:at + 4], .Little) or_else 0), true
+	}
+	return -1, true
+}
+
+// The symbols of the first linker member of a COFF (or GNU) archive and the members that define them. An archive
+// without a linker member has none (ok).
+coff_archive_symbols :: proc(data: []byte, allocator: Allocator = context.allocator) -> (symbols: []Coff_Symbol, ok: bool) {
+	members := ar_members(data) or_return
+	entries := first_linker_entries(members) or_return
+	by_offset := collections.map_make(int, string, len(members), context.temp_allocator)
+	for m in members { if !ar_special(m) { collections.set(&by_offset, m.offset, m.name) } }
+	out := collections.array_make(Coff_Symbol, len(entries), allocator)
+	for e in entries {
+		if member, found := collections.get(&by_offset, e.offset); found { collections.append(&out, Coff_Symbol{name = e.name, member = member}) }
+	}
+	return collections.to_slice(&out), true
+}
+
+@(private = "file")
+is_compiler_builtins :: proc(member: string) -> bool {
+	base := member
+	if i := strings.last_index_any(base, "/\\"); i >= 0 { base = base[i + 1:] }
+	return strings.has_prefix(base, "compiler_builtins-")
+}
+
+// Constant pools (COMDAT, the same bytes wherever they are), the weak aliases' records and import thunks: not builtins
+// that collide.
+@(private = "file")
+is_ignorable_symbol :: proc(name: string) -> bool {
+	for prefix in ([]string{"__xmm@", "__ymm@", "__zmm@", "__real@", ".weak.", "__imp_"}) {
+		if strings.has_prefix(name, prefix) { return true }
+	}
+	return false
+}
+
+// The compiler_builtins-* members of `rust` that define a symbol `vt` defines too (constant pools, weak records and
+// import thunks aside), sorted.
+coff_overlapping_builtins :: proc(rust, vt: []byte, allocator: Allocator = context.allocator) -> (members: []string, ok: bool) {
+	vt_symbols := coff_archive_symbols(vt, context.temp_allocator) or_return
+	rust_symbols := coff_archive_symbols(rust, context.temp_allocator) or_return
+	in_vt := collections.map_make(string, struct{}, len(vt_symbols), context.temp_allocator)
+	for s in vt_symbols { if !is_ignorable_symbol(s.name) { collections.set(&in_vt, s.name, {}) } }
+	seen := collections.map_make(string, struct{}, 64, context.temp_allocator)
+	out := collections.array_make(string, 64, allocator)
+	for s in rust_symbols {
+		if !is_compiler_builtins(s.member) || is_ignorable_symbol(s.name) || !collections.has(&in_vt, s.name) || collections.has(&seen, s.member) { continue }
+		collections.set(&seen, s.member, {})
+		collections.append(&out, s.member)
+	}
+	slice.sort(collections.to_slice(&out))
+	return collections.to_slice(&out), true
+}
+
+@(private = "file")
+Ar_Symbol :: struct {
+	name:   string,
+	member: int,   // the index of its member among those kept
+}
+
+// The archive `data` without the members named in `remove`: the members kept as they are, in their order; the first
+// linker member (big-endian offsets, in the members' order) and the second (little-endian, its symbols sorted by name)
+// written again; the long names as they were. why != "": not done (an archive it cannot read, or with a member it does
+// not know, such as "/<ECSYMBOLS>/").
+coff_archive_without :: proc(data: []byte, remove: []string, allocator: Allocator = context.allocator) -> (out: []byte, why: string) {
+	members := ar_members(data) or { return nil, "not an archive" }
+	first_seen, has_second := false, false
+	longnames := -1
+	for m, i in members {
+		switch {
+		case m.raw_name == "/":
+			if first_seen { has_second = true }
+			first_seen = true
+		case m.raw_name == "//":
+			longnames = i
+		case strings.has_prefix(m.raw_name, "/") && !(len(m.raw_name) >= 2 && m.raw_name[1] >= '0' && m.raw_name[1] <= '9'):
+			return nil, fmt.temp("a member it does not know: {}", m.raw_name)
+		}
+	}
+	if !first_seen || members[0].raw_name != "/" { return nil, "no linker member first" }
+	entries := first_linker_entries(members) or { return nil, "a first linker member it cannot read" }
+	// (the second linker member names the same symbols: one that does not is an archive it does not know)
+	if n, nok := second_linker_count(members); !nok || (n >= 0 && n != len(entries)) {
+		return nil, fmt.temp("the linker members disagree: {} symbols in the first, {} in the second", len(entries), n)
+	}
+	gone := collections.map_make(string, struct{}, len(remove), context.temp_allocator)
+	for r in remove { collections.set(&gone, r, {}) }
+
+	// Every entry of the original table is kept but those of a member taken out, its offset moved to where its
+	// member now starts. By offset: an import library's members all bear the DLL's name, so a member's name does not
+	// say which member a symbol is (the short import objects, NULL_IMPORT_DESCRIPTOR, NULL_THUNK_DATA).
+	kept := collections.array_make(Ar_Member, 0, context.temp_allocator)
+	index_at := collections.map_make(int, int, len(members), context.temp_allocator)
+	for m in members {
+		if ar_special(m) || collections.has(&gone, m.name) { continue }
+		collections.set(&index_at, m.offset, kept.count)
+		collections.append(&kept, m)
+	}
+	table := collections.array_make(Ar_Symbol, 0, context.temp_allocator)
+	strings_size := 0
+	for e in entries {
+		at := collections.get(&index_at, e.offset) or { continue }   // (its member taken out)
+		collections.append(&table, Ar_Symbol{e.name, at})
+		strings_size += len(e.name) + 1
+	}
+	if kept.count > int(max(u16)) { return nil, "more members than the second linker member can name" }
+
+	padded :: proc(n: int) -> int { return n + (n & 1) }
+	first_size := 4 + 4 * table.count + strings_size
+	second_size := 4 + 4 * kept.count + 4 + 2 * table.count + strings_size
+	pos := len(AR_MAGIC) + padded(AR_HEADER_SIZE + first_size)
+	if has_second { pos += padded(AR_HEADER_SIZE + second_size) }
+	if longnames >= 0 { pos += padded(AR_HEADER_SIZE + len(members[longnames].body)) }
+	offsets, _ := memory.make_slice(u32, kept.count, context.temp_allocator)
+	for m, i in collections.to_slice(&kept) {
+		offsets[i] = u32(pos)
+		pos += padded(AR_HEADER_SIZE + len(m.body))
+	}
+
+	b := collections.array_make(byte, int(pos), allocator)
+	collections.append_slice(&b, transmute([]u8)(AR_MAGIC))
+	first_header := members[0].header
+	put_header(&b, first_header, first_size)
+	put_u32(&b, u32(table.count), .Big)
+	for s in collections.to_slice(&table) { put_u32(&b, offsets[s.member], .Big) }
+	for s in collections.to_slice(&table) { collections.append_slice(&b, transmute([]u8)(s.name)); collections.append(&b, 0) }
+	pad(&b)
+	if has_second {
+		sorted, _ := slice.clone(collections.to_slice(&table), context.temp_allocator)
+		slice.stable_sort_by(sorted, proc(a, b: Ar_Symbol) -> bool { return a.name < b.name })
+		put_header(&b, first_header, second_size)
+		put_u32(&b, u32(kept.count), .Little)
+		for o in offsets { put_u32(&b, o, .Little) }
+		put_u32(&b, u32(len(sorted)), .Little)
+		for s in sorted {
+			two: [2]byte
+			endian.put_u16(two[:], u16(s.member + 1), .Little)   // (1-based)
+			collections.append_slice(&b, two[:])
+		}
+		for s in sorted { collections.append_slice(&b, transmute([]u8)(s.name)); collections.append(&b, 0) }
+		pad(&b)
+	}
+	if longnames >= 0 {
+		m := members[longnames]
+		collections.append_slice(&b, m.header)
+		collections.append_slice(&b, m.body)
+		pad(&b)
+	}
+	for m in collections.to_slice(&kept) {
+		collections.append_slice(&b, m.header)
+		collections.append_slice(&b, m.body)
+		pad(&b)
+	}
+	return collections.to_slice(&b), ""
+}
+
+@(private = "file")
+put_header :: proc(b: ^collections.Array(byte), like: []byte, size: int) {
+	h: [AR_HEADER_SIZE]byte
+	copy(h[:], like)
+	for &c in h[48:58] { c = ' ' }
+	copy(h[48:58], fmt.temp("{}", size))
+	collections.append_slice(b, h[:])
+}
+
+@(private = "file")
+put_u32 :: proc(b: ^collections.Array(byte), v: u32, order: endian.Byte_Order) {
+	four: [4]byte
+	endian.put_u32(four[:], v, order)
+	collections.append_slice(b, four[:])
+}
+
+@(private = "file")
+pad :: proc(b: ^collections.Array(byte)) { if b.count & 1 != 0 { collections.append(b, '\n') } }
+
+// The copy of the Rust library at `rust_lib` without its compiler_builtins members that define what `vt_lib` defines,
+// at `copy`, with its stamp beside it (vt_dedup_stamp_path). `rust_lib` is only read. written = false: the stamp says
+// the copy is made of these two libraries by this VT_DEDUP_VERSION already (removed is then 0).
+coff_dedup_file :: proc(rust_lib, vt_lib, copy: string) -> (removed: int, written: bool, why: string) {
+	rust := os.read_entire_file(rust_lib, context.temp_allocator) or rerr { return 0, false, fmt.temp("{} cannot be read: {}", rust_lib, int(rerr)) }
+	vt := os.read_entire_file(vt_lib, context.temp_allocator) or verr { return 0, false, fmt.temp("{} cannot be read: {}", vt_lib, int(verr)) }
+	stamp_file := vt_dedup_stamp_path(copy)
+	stamp := sha256_hex(transmute([]u8)fmt.temp("vt_dedup {}\n{}\n{}\n", VT_DEDUP_VERSION, sha256_hex(rust), sha256_hex(vt)))
+	if stamp_holds(copy, stamp_file, stamp) { return 0, false, "" }
+	remove := coff_overlapping_builtins(rust, vt, context.temp_allocator) or { return 0, false, fmt.temp("{} or {} is not an archive it can read", rust_lib, vt_lib) }
+	out := rust
+	if len(remove) > 0 {
+		stripped, swhy := coff_archive_without(rust, remove, context.temp_allocator)
+		if swhy != "" { return 0, false, fmt.temp("{}: {}", rust_lib, swhy) }
+		left, lok := coff_overlapping_builtins(stripped, vt, context.temp_allocator)
+		if !lok || len(left) > 0 { return 0, false, fmt.temp("{}: the archive written still holds {} of them", rust_lib, len(left)) }
+		out = stripped
+	}
+	_ = os.make_directory_all(filepath.parent(copy))
+	// (the stamp goes first and comes back last: a build stopped halfway leaves a copy without a stamp, written again
+	// next time, never a stamp beside a copy it does not describe)
+	next := fmt.temp("{}.next", copy)
+	os.write_entire_file(next, out) or err { return 0, false, fmt.temp("{} cannot be written: {}", next, int(err)) }
+	if os.exists(stamp_file) {
+		os.remove(stamp_file) or err { return 0, false, fmt.temp("{} cannot be removed: {}", stamp_file, int(err)) }
+	}
+	os.rename(next, copy) or err { return 0, false, fmt.temp("{} cannot replace {}: {}", next, copy, int(err)) }
+	if !write_stamp(stamp_file, stamp) { return 0, false, fmt.temp("{} cannot be written", stamp_file) }
+	return len(remove), true, ""
+}
+
+// The stamp beside a copy: build/vt_dedup/trame_native.lib -> build/vt_dedup/trame_native.stamp.
+vt_dedup_stamp_path :: proc(copy: string) -> string {
+	return fmt.temp("{}/{}.stamp", filepath.parent(copy), filepath.stem(copy))
+}
+
+// The copy the program links of the Rust library `lib`: VT_DEDUP_DIR/<its file name> (`dir`: another folder, a test's).
+vt_dedup_copy :: proc(lib: string, dir := VT_DEDUP_DIR) -> string { return fmt.temp("{}/{}", dir, filepath.base_name(lib)) }
+
+// The define a foreign import of the Rust library `lib` reads its path from: <STEM>_LIB ("trame_native.lib": TRAME_NATIVE_LIB,
+// "tower_native.lib": TOWER_NATIVE_LIB). Its default in the import is the original's relative path.
+vt_dedup_define :: proc(lib: string) -> string {
+	return fmt.temp("{}_LIB", (ascii.upper(filepath.stem(lib), context.temp_allocator) or_else ""))
+}
+
+// What a command of the program built for `target` gets to link the copies vt_dedup made in place of the
+// originals: -collection:trame_vt_dedup=<absolute VT_DEDUP_DIR> and -define:<STEM>_LIB=trame_vt_dedup:<file> for each. A
+// foreign import refuses an absolute path, and a collection path resolves the same from every package. A copy not made
+// yet is not given (a check from another system): the original links. Part of windows_flags. `dir`: as vt_dedup_copy.
+vt_dedup_flags :: proc(p: Project, target: fm_target.Os, dir := VT_DEDUP_DIR) -> []string {
+	out := collections.array_make(string, 0, context.temp_allocator)
+	libs := vt_dedup_libs(p, target)
+	if len(libs) == 0 { return collections.to_slice(&out) }
+	absolute := absolute_slashed(dir)
+	if absolute == "" { return collections.to_slice(&out) }
+	for lib in libs {
+		if !os.exists(vt_dedup_copy(lib, dir)) { continue }
+		if out.count == 0 { collections.append(&out, fmt.temp("-collection:{}={}", VT_DEDUP_COLLECTION, absolute)) }
+		collections.append(&out, fmt.temp("-define:{}={}:{}", vt_dedup_define(lib), VT_DEDUP_COLLECTION, filepath.base_name(lib)))
+	}
+	return collections.to_slice(&out)
+}
+
+// The Rust libraries vt_dedup strips for a build for `target`: none off Windows or without Feature.Vt; the program's
+// own (Link.rust_libs) when it carries the toolkit's crates; else the toolkit's trame_native.lib when it links a Rust part.
+vt_dedup_libs :: proc(p: Project, target: fm_target.Os) -> []string {
+	out := collections.array_make(string, 0, context.temp_allocator)
+	if target != .Windows || .Vt not_in p.features { return collections.to_slice(&out) }
+	if p.native_carried {
+		collections.append_slice(&out, p.link.rust_libs)
+		return collections.to_slice(&out)
+	}
+	for part in native_parts(p, target) {
+		if part == "vt" { continue }
+		collections.append(&out, fmt.temp("{}/{}", toolkit_dir(p), TRAME_NATIVE_WINDOWS_LIB))
+		break
+	}
+	return collections.to_slice(&out)
+}
+
+// Before a compiler command of a program with Feature.Vt, on Windows: a copy of each of its Rust libraries without the
+// builtins libghostty-vt defines (coff_dedup_file, vt_dedup_copy), which windows_flags makes the link name. The
+// originals are not written. Nothing elsewhere. program_prepare runs it after the program's own prepare, which builds a
+// carried library.
+vt_dedup :: proc(p: Project) -> bool {
+	libs := vt_dedup_libs(p, fm_target.OS)
+	if len(libs) == 0 { return true }
+	vt := fmt.temp("{}/{}", toolkit_dir(p), VT_WINDOWS_LIB)
+	copies := collections.map_make(string, string, len(libs), context.temp_allocator)
+	for lib in libs {
+		copy := vt_dedup_copy(lib)
+		// (one folder, one define per file name: two libraries of one name would take each other's place)
+		if other, seen := collections.get(&copies, copy); seen { _ = os.write_standard_error(fmt.temp("vt_dedup: {} and {} have one name\n", other, lib)); return false }
+		collections.set(&copies, copy, lib)
+		removed, written, why := coff_dedup_file(lib, vt, copy)
+		if why != "" { _ = os.write_standard_error(fmt.temp("vt_dedup: {}\n", why)); return false }
+		if written { _ = os.write_standard_output(fmt.temp("{}: {} without {} compiler_builtins members (libghostty-vt defines them)\n", copy, lib, removed)) }
+	}
+	return true
+}

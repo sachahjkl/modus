@@ -1,0 +1,211 @@
+#module render
+
+// Reading a frame back without the screen: `capture_request` marks the next frame, `frame_end` copies that frame's
+// render target (or a part of it) into a read-back buffer just before it presents, and `capture_poll` maps the copy once
+// the GPU is done with it. The frame is what the renderer drew, so it works with the window covered, minimized to the
+// taskbar's size, moved off the screen, or hidden (Direct3D 12; on Vulkan a hidden window's swap chain may give no frame, and the
+// capture says Failed), and does not depend on the monitor's scale. Nothing here costs
+// anything until a capture is asked for (the copy is one GPU command in that one frame; the map never waits).
+
+#import "base:intrinsics"
+#import "base:runtime"
+#import "std:sync"
+#import "vendor:directx/dxgi"
+vk :: #import "vendor:vulkan"
+#import "std:memory"
+#import "std:math"
+
+_ :: dxgi
+
+Capture_Status :: enum u8 {
+	None,      // nothing requested
+	Pending,   // asked, or copied and not yet readable: poll again (after the next frame, or a few ms)
+	Ready,     // `pixels` is the picture
+	Failed,    // the device was lost, the rectangle is empty, or there was no frame to copy (Vulkan: a hidden window's swap chain gives none)
+}
+
+Capture_State :: struct {
+	requested: bool,
+	pending:   bool,                 // the copy was issued, the result not taken yet
+	failed:    bool,
+	rect:      [4]int,               // x, y, w, h of the frame (w or h 0: all of it), as asked
+	got:       [4]int,               // what the copy holds (the rectangle clamped to the frame)
+	format:    dxgi.FORMAT,
+	// Vulkan: the host buffer lives in Vk_Window.capture_vbuf so device teardown frees every window's capture;
+	// rows of `vrow` bytes, packed, readable once the GPU ran serial `vserial`.
+	vrow:      int,
+	vserial:   u64,
+	vformat:   vk.Format,
+	// Direct3D 12: the READBACK buffer the frame is copied into (rows of drow bytes), readable once the GPU ran serial dserial
+	dbuf:      D12_Buffer,
+	drow:      int,
+	dserial:   u64,
+}
+
+// Asks for a copy of the next frame (`rect`: x, y, w, h in the frame's pixels; zeros: the whole frame). False: a capture
+// is already waiting to be taken. Both backends read their frame back.
+capture_request :: proc(r: ^Renderer, rect: [4]int = [4]int{}) -> bool {
+	if r.capture.requested || r.capture.pending { return false }
+	#if HAS_VULKAN { if is_vulkan(r) { vk_garbage_buffer(r, &r.vk.capture_vbuf) } }   // (the last capture's copy may still be on its way: it goes after its frame)
+	#if HAS_D3D12 { if is_d3d12(r) { d12_garbage_buffer(r, &r.capture.dbuf) } }
+	r.capture = {requested = true, rect = rect}
+	return true
+}
+
+// Forgets a capture asked for (not yet copied, or copied and not yet read): the next capture_request is free to start.
+capture_cancel :: proc(r: ^Renderer) {
+	#if HAS_VULKAN { if is_vulkan(r) { vk_garbage_buffer(r, &r.vk.capture_vbuf) } }   // (its copy may still be on its way)
+	#if HAS_D3D12 { if is_d3d12(r) { d12_garbage_buffer(r, &r.capture.dbuf) } }
+	r.capture.requested, r.capture.pending, r.capture.failed = false, false, false
+}
+
+// A capture is waiting for a frame or for the GPU.
+capture_pending :: proc(r: ^Renderer) -> bool { return r.capture.requested || r.capture.pending }
+
+
+// The picture of a capture: RGBA8, straight rows, sRGB values, alpha forced to 255 (a window is opaque; a translucent
+// one keeps what the compositor would show over black). Pending until the GPU has finished the copy: this never waits.
+// The pixels are the caller's (allocated with `allocator`); `size` is the rectangle the copy holds.
+capture_poll :: proc(r: ^Renderer, allocator: Allocator = context.allocator) -> (pixels: []u8, size: [2]int, status: Capture_Status) {
+	raw: Capture_Raw
+	raw, status = capture_poll_raw(r, allocator)
+	if status != .Ready { return nil, {}, status }
+	return capture_raw_finish(raw), raw.size, .Ready
+}
+
+// What the texels of a capture are until capture_raw_finish.
+Capture_Raw_Format :: enum u8 { BGRA8, RGBA8, Half }
+
+// A capture as it came off the GPU: its rows copied, tightly packed, and nothing else done.
+Capture_Raw :: struct {
+	pixels: []u8,
+	size:   [2]int,
+	format: Capture_Raw_Format,
+}
+
+// capture_poll in two halves, so that a frame's thread only pays for the copy of the rows: capture_poll_raw there,
+// capture_raw_finish on any thread (it touches nothing of the renderer).
+capture_poll_raw :: proc(r: ^Renderer, allocator: Allocator = context.allocator) -> (raw: Capture_Raw, status: Capture_Status) {
+	c := &r.capture
+	if c.failed { c.failed = false; return {}, .Failed }
+	if c.requested { return {}, .Pending }
+	if !c.pending { return {}, .None }
+	#if HAS_VULKAN {
+		if is_vulkan(r) {
+			defer vk_validation_flush()
+			if r.vk.capture_vbuf.buffer == 0 || r.lost {
+				c.pending = false
+				vk_garbage_buffer(r, &r.vk.capture_vbuf)
+				return {}, .Failed
+			}
+			if !vk_serial_done(r, c.vserial) {
+				if r.lost {
+					c.pending = false
+					vk_garbage_buffer(r, &r.vk.capture_vbuf)
+					return {}, .Failed
+				}
+				return {}, .Pending
+			}
+			format := c.vformat == .R16G16B16A16_SFLOAT ? Capture_Raw_Format.Half : Capture_Raw_Format.BGRA8
+			raw = capture_raw_rows(r.vk.capture_vbuf.mapped, c.vrow, {c.got[2], c.got[3]}, format, allocator)
+			c.pending = false
+			vk_buffer_free(&r.vk.capture_vbuf)
+			return raw, .Ready
+		}
+	}
+	#if HAS_D3D12 {
+		release_buf :: proc(r: ^Renderer, b: ^D12_Buffer) {
+			if r.d12.device != nil { d12_garbage_buffer(r, b) } else { d12_buffer_free(b) }
+		}
+		if c.dbuf.res == nil || r.lost { c.pending = false; release_buf(r, &c.dbuf); return {}, .Failed }
+		if !d12_serial_done(r, c.dserial) {
+			if r.lost { c.pending = false; release_buf(r, &c.dbuf); return {}, .Failed }
+			return {}, .Pending
+		}
+		src := d12_map_read(&c.dbuf)
+		c.pending = false
+		if src == nil { release_buf(r, &c.dbuf); return {}, .Failed }
+		// (R16G16B16A16_FLOAT: a translucent window in linear light, scRGB halves; else B8G8R8A8 as stored)
+		raw = capture_raw_rows(src, c.drow, {c.got[2], c.got[3]}, c.format == .R16G16B16A16_FLOAT ? .Half : .BGRA8, allocator)
+		d12_unmap(&c.dbuf)
+		d12_buffer_free(&c.dbuf)
+		return raw, .Ready
+	}
+	return {}, .Failed
+}
+
+@(private)
+capture_raw_rows :: proc(src: [^]u8, pitch: int, size: [2]int, format: Capture_Raw_Format, allocator: Allocator) -> Capture_Raw {
+	row := size.x * (format == .Half ? TEXEL_BYTES_FP16 : 4)
+	pixels, _ := memory.make_slice(u8, int(row * size.y), allocator)
+	for y in 0 ..< size.y { intrinsics.mem_copy(raw_data(pixels[y * row:]), src[y * pitch:], row) }
+	return {pixels, size, format}
+}
+
+// The rows of a capture into the picture capture_poll gives: in place, in the same memory (`raw.pixels` is freed as usual), which
+// is returned as long as the picture is.
+capture_raw_finish :: proc(raw: Capture_Raw) -> []u8 #no_bounds_check {
+	n := raw.size.x * raw.size.y
+	switch raw.format {
+	case .BGRA8:
+		// (a word at a time: on the little-endian word B G R A, A in the high byte)
+		words := ([^]u32)(raw_data(raw.pixels))
+		for i in 0 ..< n {
+			v := words[i]
+			words[i] = (v & 0x0000_FF00) | (v >> 16) & 0xFF | (v & 0xFF) << 16 | 0xFF00_0000
+		}
+	case .RGBA8:
+		words := ([^]u32)(raw_data(raw.pixels))
+		for i in 0 ..< n { words[i] |= 0xFF00_0000 }
+	case .Half:
+		table := srgb_table()
+		// (the bytes written lie behind the halves still to read)
+		halves := ([^]u16)(raw_data(raw.pixels))
+		out := raw_data(raw.pixels)
+		for i in 0 ..< n {
+			out[i * 4], out[i * 4 + 1], out[i * 4 + 2], out[i * 4 + 3] = table[halves[i * 4]], table[halves[i * 4 + 1]], table[halves[i * 4 + 2]], 255
+		}
+	}
+	return raw.pixels[:n * 4]
+}
+
+// The bit patterns of a half (f16).
+@(private) HALF_BIT_PATTERNS :: 65536
+
+@(private = "file") srgb_table_bytes: [HALF_BIT_PATTERNS]u8
+@(private = "file") srgb_table_once: sync.Once
+
+// A half's sRGB byte, by its bits: a window of millions of pixels through pow takes a good part of a second. Built the first time a
+// capture of an fp16 target is finished, on the thread that finishes it.
+@(private)
+srgb_table :: proc() -> ^[HALF_BIT_PATTERNS]u8 {
+	sync.once_do(&srgb_table_once, proc() {
+		for i in 0 ..< HALF_BIT_PATTERNS { srgb_table_bytes[i] = srgb_byte(math.f16_to_f32(transmute(math.Float16)u16(i))) }
+	})
+	return &srgb_table_bytes
+}
+
+@(private)
+srgb_byte :: proc(v: f32) -> u8 {
+	return u8(clamp(linear_to_srgb(v) * 255 + 0.5, 0, 255))
+}
+
+// The device the copy was made on is gone: the staging texture or buffer goes with it (it must not be used on the next
+// device), and a copy that was waiting to be read is lost (capture_poll says Failed). A request not yet served stays.
+@(private)
+capture_release_device_objects :: proc(c: ^Capture_State) {
+	// Vulkan: Vk_Window.capture_vbuf is freed for every window by vk_window_release_device_objects before vkDestroyDevice.
+	#if HAS_D3D12 { d12_buffer_free(&c.dbuf) }
+	if c.pending { c.pending = false; c.failed = true }
+}
+
+@(private)
+capture_destroy :: proc(r: ^Renderer) {
+	#if HAS_VULKAN { if is_vulkan(r) { vk_buffer_free(&r.vk.capture_vbuf) } }
+	#if HAS_D3D12 {
+		if is_d3d12(r) {
+			if r.d12.device != nil { d12_garbage_buffer(r, &r.capture.dbuf) } else { d12_buffer_free(&r.capture.dbuf) }
+		}
+	}
+	r.capture = {}
+}

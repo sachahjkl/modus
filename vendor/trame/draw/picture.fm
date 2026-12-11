@@ -1,0 +1,533 @@
+#module draw
+
+#import "../font"
+#import "../render"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// Pictures: retained drawing. What is drawn between picture_begin and picture_end is recorded into a Picture instead
+// of the frame: its instances, clips, gradients and transforms, in the picture's own space. The first replay uploads
+// them to persistent GPU heaps (render.Heap_Kind); every later frame replays them for the cost of a few draw calls,
+// under a matrix, an alpha and the clips around the replay, whatever the number of instances. Immediate drawing and
+// replays mix freely in a frame, in the order they are issued (z order is exact).
+//
+// Transforms pushed while recording become *slots*: their matrices can be changed afterwards (picture_set_slot) without
+// recording again, e.g. the transforms of animated elements inside a scrolled document. Changing a slot rewrites one
+// GPU range.
+//
+// What a picture cannot hold: offscreen layers (push_layer / push_effects fall back to push_alpha, backdrops capture
+// nothing): apply effects around the replay instead. Texts keep the glyph atlas positions they were recorded with, and
+// the picture remembers the atlas pages they are on (font.Page_Ref): when one of those pages is reused for other
+// glyphs, when the text rendering settings change, or when the picture is shown at a scale where text would be
+// rasterized at another size, `replay` returns .Stale and the picture must be recorded again. Pages are tracked one by
+// one: reusing a page only makes the pictures with glyphs on it stale. Images are referenced by texture handle.
+
+// One transform slot: its matrix to its parent slot (`local`) and to the picture's space (`eff`).
+Picture_Slot :: struct {
+	parent:      u32,
+	local, eff:  Affine,
+	bounds:      Rect,     // its instances (slot units)
+	has_bounds:  bool,
+	glyph_scale: f32,      // > 0: text drawn in it was rasterized for this screen scale
+	grid:        Slot_Grid,
+}
+
+// Whether small Slug text drawn in a slot was on the pixel grid when recorded: there it draws from the coverage atlas,
+// elsewhere from its outlines, as direct drawing does (draw.glyph_run). A slot that leaves the grid, or comes back to it,
+// makes the picture stale: recorded again, its text takes the path direct drawing takes under the new matrix.
+Slot_Grid :: enum u8 {
+	None,   // no small Slug text in it
+	On,
+	Off,
+}
+
+Picture :: struct {
+	insts:      collections.Array(render.Rect_Inst),
+	batches:    collections.Array(render.Batch),       // first / count relative to insts; shape = innermost clip
+	batch_bounds: collections.Array(Batch_Bounds),     // per batch: where it draws, to cull it at replay
+	slots:      collections.Array(Picture_Slot),       // 0: the picture's own space
+	clips:      collections.Array(render.Clip_Data),   // 0 unused
+	clip_rects: collections.Array(Rect),               // per clip: local bounds of its shape (the scissor at replay)
+	points:     collections.Array([2]f32),
+	grads:      collections.Array([4]f32),
+	pages:      collections.Array(font.Page_Ref),      // the atlas pages its glyphs are on
+	slug_pages: collections.Array(font.Page_Ref),      // the Slug glyph pages its text draws from
+	slug_runs:  collections.Array([2]int),             // its KIND_SLUG instances: [first, count) of insts
+	pages_broken: bool,                      // a page it used was reused while it was recorded
+	text_settings: u64,                      // font.atlas_settings_generation of its glyphs
+	glyphs_pending: bool,                    // a color glyph it draws was still being drawn (font.Glyph_Image.pending)...
+	pending_ready:  u64,                     // ... at this font.color_ready_generation: stale once it moves
+	text:       bool,
+	raster_scale: f32,
+	version:    u64,                         // bumps at each recording
+	// GPU residency (retained heaps)
+	owner:      ^Context,                    // the context whose renderer holds its ranges, nil: none (src/md/infrastructure/picture-owner.md)
+	resident:   bool,
+	heap_gen:   u64,
+	uploaded:   u64,                         // version uploaded
+	offsets:    [render.Heap_Kind]int,
+	counts:     [render.Heap_Kind]int,
+	dirty:      [2]int,                      // slots to upload again: [first, end)
+	eff_stale:  bool,                        // slots of `dirty` need their `eff` recomputed
+	last_used:  u64,
+}
+
+// Instances per batch of a picture at most: a replay culls batches whose bounds miss the clip (long runs of text are
+// not all drawn when one line shows).
+PICTURE_BATCH_INSTANCES :: 256
+
+// Where a batch draws: `r` in the space of slot `slot` (max(u32): instances of several slots, never culled). `gray`,
+// `color`: the atlas pages it samples as its coverage texture and its image (-1: none), bound to the replaying
+// context's textures of those pages.
+Batch_Bounds :: struct {
+	slot:  u32,
+	r:     Rect,
+	gray:  i32,
+	color: i32,
+}
+
+Replay_Result :: enum u8 {
+	Drawn,
+	Culled,   // nothing of it can show (outside the clip, empty, singular matrix): nothing was uploaded
+	Stale,    // recorded against a glyph atlas or a text scale that no longer holds: record it again
+}
+
+// The lists of the frame, kept aside while a picture is recorded.
+@(private)
+Saved_Frame :: struct {
+	insts:   collections.Array(render.Rect_Inst),
+	batches: collections.Array(render.Batch),
+	clips:   collections.Array(Clip),
+	alphas:  collections.Array(f32),
+	xforms:  collections.Array(Transform),
+	slug_runs: collections.Array([2]int),
+	clip_table: collections.Array(render.Clip_Data),
+	clip_points: collections.Array([2]f32),
+	grads:   collections.Array([4]f32),
+	open_layers: collections.Array(Open_Layer),
+	target:  int,
+	floor:   Stack_Levels,
+	planes:  int,       // the planes open in the frame: those above end with the recording
+	batch_has_lcd: bool,
+	// stacks reused by recordings
+	spare_clips:  collections.Array(Clip),
+	spare_alphas: collections.Array(f32),
+	spare_xforms: collections.Array(Transform),
+	spare_open:   collections.Array(Open_Layer),
+}
+
+@(private)
+saved_destroy :: proc(s: ^Saved_Frame) {
+	collections.destroy(&s.spare_clips); collections.destroy(&s.spare_alphas); collections.destroy(&s.spare_xforms); collections.destroy(&s.spare_open)
+}
+
+// Starts recording `pic` (its previous content is dropped). `raster_scale`: screen pixels per picture unit it will
+// mostly be shown at (text is rasterized for it; 1 = the picture's units are screen pixels). Not nestable.
+picture_begin :: proc(c: ^Context, pic: ^Picture, raster_scale: f32 = 1) {
+	assert(c.rec == nil, "draw.picture_begin: a picture is already being recorded")
+	collections.clear(&pic.insts); collections.clear(&pic.batches); collections.clear(&pic.batch_bounds); collections.clear(&pic.slots); collections.clear(&pic.clips); collections.clear(&pic.clip_rects)
+	collections.clear(&pic.points); collections.clear(&pic.grads); collections.clear(&pic.slug_runs)
+	collections.clear(&pic.pages); collections.clear(&pic.slug_pages)
+	pic.text, pic.pages_broken = false, false
+	pic.glyphs_pending, pic.pending_ready = false, 0
+	pic.dirty, pic.eff_stale = {}, false
+	pic.raster_scale = raster_scale > 0 ? raster_scale : 1
+	pic.text_settings = font.atlas_settings_generation(c.fonts)
+	collections.append(&pic.slots, Picture_Slot{local = AFFINE_IDENTITY, eff = AFFINE_IDENTITY})
+	collections.append(&pic.clips, render.Clip_Data{})
+	collections.append(&pic.clip_rects, Rect{})
+	s := &c.saved
+	s.planes, s.floor, s.batch_has_lcd = c.planes.count, c.floor, c.batch_has_lcd
+	s.insts, s.batches, s.clips, s.alphas, s.xforms = c.insts, c.batches, c.clips, c.alphas, c.xforms
+	s.clip_table, s.clip_points, s.grads, s.open_layers, s.target = c.clip_table, c.clip_points, c.grads, c.open_layers, c.target
+	c.insts, c.batches, c.clip_table, c.clip_points, c.grads = pic.insts, pic.batches, pic.clips, pic.points, pic.grads
+	pic.insts, pic.batches, pic.clips, pic.points, pic.grads = {}, {}, {}, {}, {}
+	s.slug_runs, c.slug_runs, pic.slug_runs = c.slug_runs, pic.slug_runs, {}
+	c.clips, c.alphas, c.xforms, c.open_layers = s.spare_clips, s.spare_alphas, s.spare_xforms, s.spare_open
+	collections.clear(&c.clips); collections.clear(&c.alphas); collections.clear(&c.xforms); collections.clear(&c.open_layers)
+	collections.append(&c.clips, Clip{rect = {{-RECT_UNBOUNDED, -RECT_UNBOUNDED}, {RECT_UNBOUNDED, RECT_UNBOUNDED}}})
+	collections.append(&c.alphas, 1)
+	collections.append(&c.xforms, Transform{m = AFFINE_IDENTITY, simple = true})
+	c.floor = {1, 1, 1}
+	c.target = 0
+	c.rec = pic
+	c.raster_scale = pic.raster_scale
+	start_batch(c)
+}
+
+// Ends the recording: the picture is ready to replay (it uploads at its first replay).
+picture_end :: proc(c: ^Context) {
+	pic := c.rec
+	if pic == nil { return }
+	for c.planes.count > c.saved.planes { discard_plane(c, pop_plane(c)) }   // (its stacks are the recording's: they end with it)
+	for c.open_layers.count > 0 { pop_layer(c) }
+	close_batch(c)
+	pic.insts, pic.batches, pic.clips, pic.points, pic.grads = c.insts, c.batches, c.clip_table, c.clip_points, c.grads
+	s := &c.saved
+	s.spare_clips, s.spare_alphas, s.spare_xforms, s.spare_open = c.clips, c.alphas, c.xforms, c.open_layers
+	c.insts, c.batches, c.clips, c.alphas, c.xforms = s.insts, s.batches, s.clips, s.alphas, s.xforms
+	c.clip_table, c.clip_points, c.grads, c.open_layers, c.target = s.clip_table, s.clip_points, s.grads, s.open_layers, s.target
+	c.floor, c.batch_has_lcd = s.floor, s.batch_has_lcd
+	s.insts, s.batches, s.clips, s.alphas, s.xforms, s.clip_table, s.clip_points, s.grads, s.open_layers = {}, {}, {}, {}, {}, {}, {}, {}, {}
+	pic.slug_runs, c.slug_runs, s.slug_runs = c.slug_runs, s.slug_runs, {}
+	c.rec = nil
+	c.raster_scale = 1
+	// empty batches out; long ones cut every PICTURE_BATCH_INSTANCES so that a replay culls what lies off screen
+	split := collections.array_make(render.Batch, int(pic.batches.count + pic.insts.count / PICTURE_BATCH_INSTANCES + 1), context.temp_allocator)
+	for b in collections.to_slice(&pic.batches) {
+		for first := b.first; first < b.first + b.count; first += PICTURE_BATCH_INSTANCES {
+			part := b
+			part.first = first
+			part.count = min(PICTURE_BATCH_INSTANCES, b.first + b.count - first)
+			collections.append(&split, part)
+		}
+	}
+	collections.clear(&pic.batches)
+	collections.clear(&pic.batch_bounds)
+	for b in collections.to_slice(&split) {
+		collections.append(&pic.batches, b)
+		// bounds when every instance is in one slot (else none: never culled)
+		bb := Batch_Bounds{slot = pic.insts.data[b.first].xform, gray = glyph_page_of(c, b.tex), color = glyph_page_of(c, b.image)}
+		for inst, k in collections.to_slice(&pic.insts)[b.first:][:b.count] {
+			if inst.xform != bb.slot { bb.slot = max(u32); break }
+			r := Rect{{min(inst.dst[0], inst.dst[2]), min(inst.dst[1], inst.dst[3])}, {max(inst.dst[0], inst.dst[2]), max(inst.dst[1], inst.dst[3])}}
+			bb.r = k == 0 ? r : rect_union(bb.r, r)
+		}
+		collections.append(&pic.batch_bounds, bb)
+	}
+	for &sl in collections.to_slice(&pic.slots) { sl.has_bounds = false }
+	for inst in collections.to_slice(&pic.insts) {
+		sl := &pic.slots.data[inst.xform]
+		r := Rect{{min(inst.dst[0], inst.dst[2]), min(inst.dst[1], inst.dst[3])}, {max(inst.dst[0], inst.dst[2]), max(inst.dst[1], inst.dst[3])}}
+		sl.bounds = sl.has_bounds ? rect_union(sl.bounds, r) : r
+		sl.has_bounds = true
+	}
+	// rendering settings changed during the recording: glyphs recorded before and after it differ
+	if font.atlas_settings_generation(c.fonts) != pic.text_settings { pic.pages_broken = true }
+	pic.version += 1
+}
+
+@(private)
+top_transform :: proc(c: ^Context) -> Affine { return c.xforms.count > 0 ? c.xforms.data[c.xforms.count - 1].m : AFFINE_IDENTITY }
+
+@(private)
+rect_union :: proc(a, b: Rect) -> Rect {
+	return {{min(a.min.x, b.min.x), min(a.min.y, b.min.y)}, {max(a.max.x, b.max.x), max(a.max.y, b.max.y)}}
+}
+
+// The picture being recorded, nil when drawing the frame.
+recording :: proc(c: ^Context) -> ^Picture { return c.rec }
+
+@(private)
+push_new_slot :: proc(c: ^Context, local, eff: Affine) {
+	parent := c.xforms.data[c.xforms.count - 1].gpu
+	collections.append(&c.rec.slots, Picture_Slot{parent = parent, local = local, eff = eff})
+	collections.append(&c.xforms, Transform{m = eff, simple = false, gpu = u32(c.rec.slots.count - 1)})
+}
+
+// While recording: the slot of the current transform (0 = the picture's space). Keep it to change the matrix later
+// with picture_set_slot, or to draw in that space again with push_slot.
+current_slot :: proc(c: ^Context) -> u32 {
+	if c.rec == nil { return 0 }
+	return c.xforms.data[c.xforms.count - 1].gpu
+}
+
+// While recording: draws what follows in slot `k` again (made earlier by push_transform in this recording). Pop with
+// pop_transform.
+push_slot :: proc(c: ^Context, k: u32) {
+	if c.rec == nil || int(k) >= c.rec.slots.count { collections.append(&c.xforms, c.xforms.data[c.xforms.count - 1]); return }
+	sl := c.rec.slots.data[k]
+	collections.append(&c.xforms, Transform{m = sl.eff, simple = k == 0, gpu = k})
+}
+
+@(private)
+picture_note_text :: proc(c: ^Context, slot: u32, sf: f32) {
+	c.rec.text = true
+	c.rec.slots.data[slot].glyph_scale = sf
+}
+
+// Small Slug text recorded in `slot`, on the pixel grid or not (Slot_Grid).
+@(private)
+picture_note_grid :: proc(c: ^Context, slot: u32, on: bool) {
+	c.rec.text = true
+	c.rec.slots.data[slot].grid = on ? .On : .Off
+}
+
+// A glyph bitmap recorded: the picture depends on its page (as it was then).
+@(private)
+picture_note_page :: proc(pic: ^Picture, img: font.Glyph_Image) {
+	for r in collections.to_slice(&pic.pages) {
+		if r.page != img.page { continue }
+		if r.epoch != img.epoch { pic.pages_broken = true }   // the page was reused under the recording
+		return
+	}
+	collections.append(&pic.pages, font.Page_Ref{page = img.page, epoch = img.epoch})
+}
+
+// Changes the matrix of slot `k` relative to its parent slot (what push_transform was given). Its descendants follow.
+// Uploaded at the next replay. A text whose screen size changes beyond the raster tolerance makes the picture stale.
+picture_set_slot :: proc(pic: ^Picture, k: u32, local: Affine) {
+	if k == 0 || int(k) >= pic.slots.count { return }
+	if pic.slots.data[k].local == local { return }
+	pic.slots.data[k].local = local
+	// the matrices to the picture's space are recomputed once, before the next use (slots_update)
+	first := int(k)
+	if pic.dirty[1] <= pic.dirty[0] { pic.dirty = {first, pic.slots.count} } else { pic.dirty = {min(pic.dirty[0], first), pic.slots.count} }
+	pic.eff_stale = true
+}
+
+// Slots are made after their parents: one pass in order from the first changed slot brings every descendant along.
+@(private)
+slots_update :: proc(pic: ^Picture) {
+	if !pic.eff_stale { return }
+	pic.eff_stale = false
+	for i in max(pic.dirty[0], 1) ..< min(pic.dirty[1], pic.slots.count) {
+		sl := &pic.slots.data[i]
+		sl.eff = affine_mul(pic.slots.data[sl.parent].eff, sl.local)
+	}
+}
+
+// Screen bounds of what the picture draws under `m` (after the current transform), its slots where they are now.
+picture_bounds :: proc(c: ^Context, pic: ^Picture, m: Affine) -> (r: Rect, ok: bool) {
+	slots_update(pic)
+	return picture_bounds_l(pic, affine_mul(top_transform(c), m))
+}
+
+// Glyph scales closer than this (relative) are the same raster size.
+@(private) PICTURE_GLYPH_SCALE_TOLERANCE :: 1e-3
+
+// Whether text of the picture would be rasterized at another size under `m`, an atlas page its glyphs are on was
+// reused, or the text rendering settings changed: record it again (replay returns .Stale then). When it is not stale,
+// its pages count as used by the current frame (they are not reused before it is drawn).
+picture_stale :: proc(c: ^Context, pic: ^Picture, m: Affine) -> bool {
+	if !pic.text { return false }
+	if pic.pages_broken || pic.text_settings != font.atlas_settings_generation(c.fonts) { return true }
+	if pic.glyphs_pending && font.color_ready_generation(c.fonts) != pic.pending_ready { return true }
+	if !font.atlas_pages_hold(c.fonts, collections.to_slice(&pic.pages)) { return true }
+	if pic.slug_pages.count > 0 && !font.slug_pages_hold(c.fonts, collections.to_slice(&pic.slug_pages)) { return true }
+	slots_update(pic)
+	l := affine_mul(top_transform(c), m)
+	ls := affine_scale_factor(l)
+	class :: proc(sf: f32) -> f32 { return abs(sf - 1) <= TEXT_RASTER_TOLERANCE ? 1 : sf }
+	// (only under a replay that keeps the grid, as a recording supposes: under another one a slot's text could never
+	// match and the picture would be recorded again at every frame; rotated/flipped LCD glyphs are averaged by rect.bento and slug.bento)
+	replay_on_grid := on_pixel_grid(l)
+	for sl in collections.to_slice(&pic.slots) {
+		if replay_on_grid && sl.grid != .None && sl.grid != (on_pixel_grid(affine_mul(l, sl.eff)) ? .On : .Off) { return true }
+		if sl.glyph_scale <= 0 { continue }
+		now := class(ls * affine_scale_factor(sl.eff))
+		was := class(sl.glyph_scale)
+		if abs(now - was) > PICTURE_GLYPH_SCALE_TOLERANCE * max(was, 1) { return true }
+	}
+	return false
+}
+
+// Draws the picture under `m` (after the current transform), faded by the alpha stack, cut by the clips pushed around
+// it. Its instances are uploaded first if needed (first replay, re-recorded, evicted, device lost); changed slots are
+// rewritten. Not while recording.
+// `compare`: with partial redraw (damage_auto), the replay is compared with the last frame's as any drawing is (the picture,
+// its version, its slots, where and how faded it lands, its clips and textures) and redrawn only when one of them changed.
+// Off: it is redrawn every frame. Turn it on for a picture whose pixels nothing else decides (no texture written outside
+// the renderer that is not versioned, no time-dependent shader).
+replay :: proc(c: ^Context, pic: ^Picture, m: Affine, compare: bool = false) -> Replay_Result {
+	if c.rec != nil { return .Culled }
+	// (a picture of nothing but pending glyphs is empty until they are ready)
+	if pic.glyphs_pending {
+		if font.color_ready_generation(c.fonts) != pic.pending_ready { return .Stale }
+		c.glyphs_pending += 1   // (what it lacks is lacking in the layers and planes open now: they are not kept)
+	}
+	if pic.insts.count == 0 || pic.batches.count == 0 { return .Culled }
+	slots_update(pic)
+	if picture_stale(c, pic, m) { return .Stale }
+	l := affine_mul(top_transform(c), m)
+	inv := affine_inverse(l) or { return .Culled }
+	scissor := rect_intersect(c.clips.data[c.clips.count - 1].rect, target_rect(c))
+	if rect_empty(scissor) { return .Culled }
+	drawn_at, has_bounds := picture_bounds_l(pic, l)
+	if !has_bounds || rect_empty(rect_intersect(rect_pad(drawn_at, 1), scissor)) { return .Culled }
+	if !picture_upload(c, pic) { return .Culled }
+	base := pic.offsets[.Insts]
+	collections.append(&c.replays, render.Replay{
+		m = {l.a, l.b, l.c, l.d, l.e, l.f}, inv = {inv.a, inv.b, inv.c, inv.d, inv.e, inv.f},
+		alpha = c.alphas.data[c.alphas.count - 1], outer = c.clips.data[c.clips.count - 1].shape,
+		slots = u32(pic.offsets[.Slots]), clips = u32(pic.offsets[.Clips]), points = u32(pic.offsets[.Points]), grads = u32(pic.offsets[.Grads]),
+		slug_runs = collections.to_slice(&pic.slug_runs), insts = u32(base),
+	})
+	idx := c.replays.count
+	ident: u64 = 0
+	if compare {
+		// (the instances are the version's; the slots move them without a new recording)
+		ident = hash_mix(hash_mix(0x7265706c, u64(uintptr(pic))), pic.version)
+		for sl in collections.to_slice(&pic.slots) {
+			for v in ([6]f32{sl.eff.a, sl.eff.b, sl.eff.c, sl.eff.d, sl.eff.e, sl.eff.f}) { ident = hash_mix(ident, u64(transmute(u32)v)) }
+		}
+		for v in ([6]f32{l.a, l.b, l.c, l.d, l.e, l.f}) { ident = hash_mix(ident, u64(transmute(u32)v)) }
+		ident = hash_mix(ident, u64(transmute(u32)c.alphas.data[c.alphas.count - 1]))
+		if ident == 0 { ident = 1 }
+	}
+	collections.append(&c.replay_idents, ident)
+	collections.append(&c.replay_bounds, rect_pad(drawn_at, 2))
+	close_batch(c)
+	for b, k in collections.to_slice(&pic.batches) {
+		if bb := pic.batch_bounds.data[k]; bb.slot != max(u32) {
+			if rect_empty(rect_intersect(rect_pad(affine_bounds(affine_mul(l, pic.slots.data[bb.slot].eff), bb.r), 1), scissor)) { continue }
+		}
+		sc := rect_intersect(batch_scissor(pic, b.shape, l), scissor)
+		if rect_empty(sc) { continue }
+		bb := pic.batch_bounds.data[k]
+		tex := bb.gray >= 0 ? glyph_texture(c, int(bb.gray)) : c.atlas
+		image := bb.color >= 0 ? glyph_texture(c, int(bb.color)) : b.image
+		collections.append(&c.batches, render.Batch{
+			clip = {sc.min.x, sc.min.y, sc.max.x, sc.max.y}, tex = tex, image = image,
+			first = base + b.first, count = b.count, target = c.target, replay = idx,
+		})
+	}
+	start_batch(c)
+	return .Drawn
+}
+
+@(private)
+picture_bounds_l :: proc(pic: ^Picture, l: Affine) -> (r: Rect, ok: bool) {
+	for sl in collections.to_slice(&pic.slots) {
+		if !sl.has_bounds { continue }
+		b := affine_bounds(affine_mul(l, sl.eff), sl.bounds)
+		r = ok ? rect_union(r, b) : b
+		ok = true
+	}
+	return
+}
+
+// The scissor of a picture batch: its clips, each where it lands under `l`. A plain rect under a uniform scale +
+// translation is exact (push_clip), anything else is the bounds grown by a pixel (push_clip_shape), as when drawn
+// directly.
+@(private)
+batch_scissor :: proc(pic: ^Picture, shape: u32, l: Affine) -> Rect {
+	r := Rect{{-RECT_UNBOUNDED, -RECT_UNBOUNDED}, {RECT_UNBOUNDED, RECT_UNBOUNDED}}
+	for k := shape; k != 0 && int(k) < pic.clips.count; k = pic.clips.data[k].parent {
+		cl := pic.clips.data[k]
+		m := affine_mul(l, pic.slots.data[cl.xform].eff)
+		b := pic.clip_rects.data[k]
+		if cl.flags & render.CLIP_SCISSOR != 0 && affine_is_scale_translate(m) {
+			s, o := m.a, Vec2{m.e, m.f}
+			r = rect_intersect(r, Rect{b.min * s + o, b.max * s + o})
+		} else {
+			r = rect_intersect(r, rect_pad(affine_bounds(m, b), 1))
+		}
+	}
+	return r
+}
+
+// Makes the picture's data resident in the retained heaps (allocating, evicting other pictures over the budget,
+// uploading), then rewrites its changed slots.
+@(private)
+picture_upload :: proc(c: ^Context, pic: ^Picture) -> bool {
+	r := c.renderer
+	// (another window's renderer: its heap generation can match this one's by chance, so the ranges go back to their own)
+	if pic.owner != nil && pic.owner != c { picture_release(pic) }
+	if pic.resident && pic.heap_gen != r.heap_generation { pic.resident = false }   // heaps emptied: ranges are gone
+	pic.last_used = c.frame_no
+	counts := [render.Heap_Kind]int{
+		.Insts = pic.insts.count, .Slots = pic.slots.count, .Clips = pic.clips.count, .Points = pic.points.count, .Grads = pic.grads.count,
+	}
+	if pic.resident && pic.uploaded == pic.version {
+		if pic.dirty[1] > pic.dirty[0] {
+			write_slots(r, pic, pic.dirty[0], pic.dirty[1])
+			pic.dirty = {}
+		}
+		return true
+	}
+	if pic.resident && counts != pic.counts { picture_release(pic) }
+	if !pic.resident {
+		need := 0
+		for n, k in counts { need += n * render.HEAP_STRIDE[k] }
+		evict_for(c, need)
+		for n, k in counts {
+			off := render.heap_alloc(r, k, n) or {
+				for kk in render.Heap_Kind { if kk >= k { break }; render.heap_free(r, kk, pic.offsets[kk], counts[kk]) }
+				return false
+			}
+			pic.offsets[k] = off
+		}
+		pic.counts = counts
+		pic.resident = true
+		pic.owner = c
+		pic.heap_gen = r.heap_generation
+		register_picture(c, pic)
+	}
+	render.heap_write(r, .Insts, pic.offsets[.Insts], pic.insts.data, pic.insts.count)
+	render.heap_write(r, .Clips, pic.offsets[.Clips], pic.clips.data, pic.clips.count)
+	render.heap_write(r, .Points, pic.offsets[.Points], pic.points.data, pic.points.count)
+	render.heap_write(r, .Grads, pic.offsets[.Grads], pic.grads.data, pic.grads.count)
+	write_slots(r, pic, 0, pic.slots.count)
+	pic.dirty = {}
+	pic.uploaded = pic.version
+	return true
+}
+
+@(private)
+write_slots :: proc(r: ^render.Renderer, pic: ^Picture, first, end: int) {
+	n := end - first
+	if n <= 0 { return }
+	data := (memory.make_slice(render.Slot_Data, int(n), context.temp_allocator) or_else nil)
+	for i in 0 ..< n {
+		e := pic.slots.data[first + i].eff
+		inv, _ := affine_inverse(e)
+		data[i] = render.Slot_Data{m = {e.a, e.b, e.c, e.d, e.e, e.f}, inv = {inv.a, inv.b, inv.c, inv.d, inv.e, inv.f}}
+	}
+	render.heap_write(r, .Slots, pic.offsets[.Slots] + first, raw_data(data), n)
+}
+
+@(private)
+register_picture :: proc(c: ^Context, pic: ^Picture) {
+	for p in collections.to_slice(&c.pictures) { if p == pic { return } }
+	collections.append(&c.pictures, pic)
+}
+
+// Pictures not drawn this frame give their heap ranges back, least recently drawn first, until `need` more bytes fit
+// in the budget. They upload again from their CPU copy when drawn next.
+@(private)
+evict_for :: proc(c: ^Context, need: int) {
+	if c.retained_budget <= 0 { return }
+	for {
+		used, _ := render.heap_bytes(c.renderer)
+		if used + need <= c.retained_budget { return }
+		oldest := -1
+		for p, i in collections.to_slice(&c.pictures) {
+			if p.last_used >= c.frame_no { continue }
+			if oldest < 0 || p.last_used < c.pictures.data[oldest].last_used { oldest = i }
+		}
+		if oldest < 0 { return }   // the frame's own pictures do not fit: the heaps grow past the budget
+		picture_release(c.pictures.data[oldest])
+	}
+}
+
+// Gives the picture's GPU ranges back to the context that holds them (it keeps its recording and uploads again when
+// replayed, in whichever context).
+picture_release :: proc(pic: ^Picture) {
+	c, resident := pic.owner, pic.resident
+	pic.resident, pic.owner = false, nil
+	if c == nil { return }
+	if resident && pic.heap_gen == c.renderer.heap_generation {
+		for n, k in pic.counts { render.heap_free(c.renderer, k, pic.offsets[k], n) }
+	}
+	for p, i in collections.to_slice(&c.pictures) { if p == pic { collections.unordered_remove(&c.pictures, i); break } }
+}
+
+// Frees the picture: its GPU ranges and its recording.
+picture_destroy :: proc(pic: ^Picture) {
+	picture_release(pic)
+	collections.destroy(&pic.insts); collections.destroy(&pic.batches); collections.destroy(&pic.batch_bounds); collections.destroy(&pic.slots); collections.destroy(&pic.clips); collections.destroy(&pic.clip_rects)
+	collections.destroy(&pic.points); collections.destroy(&pic.grads); collections.destroy(&pic.pages); collections.destroy(&pic.slug_pages); collections.destroy(&pic.slug_runs)
+	pic^ = {}
+}
+
+// Bytes of retained heaps the context keeps before evicting pictures not drawn in the current frame (0: no limit).
+set_retained_budget :: proc(c: ^Context, bytes: int) { c.retained_budget = max(bytes, 0) }
+
+// Retained heap memory: allocated to pictures, and reserved on the GPU.
+retained_bytes :: proc(c: ^Context) -> (used, capacity: int) { return render.heap_bytes(c.renderer) }
+
+// Number of instances recorded in the picture.
+picture_size :: proc(pic: ^Picture) -> int { return pic.insts.count }
+

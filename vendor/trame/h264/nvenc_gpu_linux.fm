@@ -1,0 +1,101 @@
+#+build linux
+#module h264
+
+// Pictures already on the card (gpu_frame): its compute shader writes NV12 in a buffer of its own, which CUDA imports once
+// and NVENC registers once. Then a frame costs a job of the card and an encode: no pixel passes through the processor.
+// What is opened here is opened at the first such picture, and stays until the encoder closes.
+
+time :: #import "std:temporal"
+thread :: #import "std:threads"
+#import "../gpu_frame"
+
+@(private)
+Nvenc_Gpu :: struct {
+	target:     ^gpu_frame.Target,
+	memory:     rawptr,   // CUDA's import of the target's memory
+	pointer:    u64,
+	registered: rawptr,   // NVENC's registration of the pointer
+	failed:     bool,     // the driver said no once: not asked again
+}
+
+// How long a picture that is not finished is looked at again, and how often. The kernel's fences were waited for before
+// it came here; this is for a compositor whose driver leaves none and who said it was ready too early.
+@(private = "file") UNFINISHED_WAIT :: 50 * time.Millisecond
+@(private = "file") UNFINISHED_POLL :: time.Millisecond
+
+// Unless Done, the picture was not encoded, and the encoder is as it was (what it is given next is encoded as ever).
+@(private)
+nvenc_encode_gpu :: proc(e: ^Encoder, n: ^Nvenc_Encoder, view: gpu_frame.View, timestamp: time.Duration, keyframe: bool) -> gpu_frame.Status {
+	device := gpu_frame.image_device(view.image)
+	if device == nil { return .Failed }
+	g := &n.gpu
+	cuda_push(n)
+	defer cuda_pop()
+	// (a stream that began again has a hold of its own)
+	if g.target != nil && g.target.device != device {
+		nvenc_gpu_close(n)
+	}
+	if g.target == nil {
+		if g.failed { return .Failed }
+		if !gpu_open(e, n, device) {
+			nvenc_gpu_close(n)
+			g.failed = true
+			return .Failed
+		}
+	}
+	status := gpu_frame.target_convert(g.target, view)
+	for start := time.monotonic_now(); status == .Unfinished && time.monotonic_since(start) < UNFINISHED_WAIT; {
+		thread.sleep(UNFINISHED_POLL)
+		status = gpu_frame.target_convert(g.target, view)
+	}
+	if status != .Done { return status }
+	mapped := NV_Map_Input_Resource{version = NV_ENC_MAP_INPUT_RESOURCE_VER, registered = g.registered}
+	if nvenc_api.map_input_resource(n.session, &mapped) != NV_ENC_SUCCESS || mapped.mapped == nil { return .Failed }
+	defer _ = nvenc_api.unmap_input_resource(n.session, mapped.mapped)
+	return picture_encode(e, n, mapped.mapped, g.target.pitch, timestamp, keyframe) == .None ? .Done : .Failed
+}
+
+@(private = "file")
+gpu_open :: proc(e: ^Encoder, n: ^Nvenc_Encoder, device: ^gpu_frame.Device) -> bool {
+	g := &n.gpu
+	if device.fault == .Import { return false }
+	if cuda.device_get_uuid == nil || cuda.import_external_memory == nil || cuda.external_memory_get_buffer == nil ||
+	   cuda.destroy_external_memory == nil || cuda.mem_free == nil || nvenc_api.map_input_resource == nil ||
+	   nvenc_api.unmap_input_resource == nil || nvenc_api.register_resource == nil || nvenc_api.unregister_resource == nil {
+		return false
+	}
+	// (the memory of one card is no memory of another: the compositor's card may not be the encoder's)
+	uuid: [16]u8
+	if cuda.device_get_uuid(&uuid, n.device) != CUDA_SUCCESS || uuid != device.uuid { return false }
+	g.target = gpu_frame.target_make(device, e.width, e.height) or_return
+	t := g.target
+	desc := CUDA_External_Memory_Desc{type = CUDA_EXTERNAL_MEMORY_OPAQUE_FD, fd = t.fd, size = t.bytes, flags = CUDA_EXTERNAL_MEMORY_DEDICATED}
+	if cuda.import_external_memory(&g.memory, &desc) != CUDA_SUCCESS { g.memory = nil; return false }
+	t.fd = -1   // (CUDA's now)
+	buffer := CUDA_External_Buffer_Desc{size = u64(t.pitch * t.rows * 3 / 2)}
+	if cuda.external_memory_get_buffer(&g.pointer, g.memory, &buffer) != CUDA_SUCCESS { g.pointer = 0; return false }
+	resource := NV_Register_Resource{
+		version       = NV_ENC_REGISTER_RESOURCE_VER,
+		resource_type = NV_ENC_INPUT_RESOURCE_TYPE_CUDADEVICEPTR,
+		width         = u32(e.stream_width),
+		height        = u32(e.stream_height),
+		pitch         = u32(t.pitch),
+		resource      = rawptr(uintptr(g.pointer)),
+		buffer_format = NV_ENC_BUFFER_FORMAT_NV12,
+	}
+	if nvenc_api.register_resource(n.session, &resource) != NV_ENC_SUCCESS || resource.registered == nil { return false }
+	g.registered = resource.registered
+	return true
+}
+
+// NVENC's registration, then CUDA's pointer and import, then Vulkan's memory: each before what it stands on. The session
+// and its context are still there, the context current.
+@(private)
+nvenc_gpu_close :: proc(n: ^Nvenc_Encoder) {
+	g := &n.gpu
+	if g.registered != nil { _ = nvenc_api.unregister_resource(n.session, g.registered) }
+	if g.pointer != 0 { _ = cuda.mem_free(g.pointer) }
+	if g.memory != nil { _ = cuda.destroy_external_memory(g.memory) }
+	gpu_frame.target_free(g.target)
+	g^ = {failed = g.failed}
+}

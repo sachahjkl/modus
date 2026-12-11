@@ -1,0 +1,51 @@
+#module toolbox
+
+// WebP, through cwebp (libwebp's encoder): a screenshot weighs some twenty times less than its PNG, its text as sharp. The
+// encoder is the system's where a package manager gives it (nix libwebp, Debian webp); on Windows, libwebp's own build,
+// fetched once and pinned.
+
+fmt :: #import "std:format"
+#import "std:strings"
+tk_process :: #import "../process"
+#import "std:collections"
+#import "std:os"
+
+// With -preset text: the small text of a screenshot stays as sharp as in the PNG.
+WEBP_QUALITY :: 90
+
+// `src` (PNG, JPEG, TIFF or WebP) as a WebP at `dst`, `width` pixels wide (0: its own width), with `encoder` (webp_encoder).
+// Says why when it fails.
+webp_encode :: proc(encoder, src, dst: string, width: int = 0, quality := WEBP_QUALITY) -> bool {
+	// (-preset first: cwebp reads it before the options it sets)
+	command := collections.array_make(string, 0, context.temp_allocator)
+	collections.append_slice(&command, []string{encoder, "-preset", "text", "-q", fmt.temp("{}", quality), "-metadata", "none", "-quiet"})
+	if width > 0 { collections.append_slice(&command, []string{"-resize", fmt.temp("{}", width), "0"}) }
+	collections.append_slice(&command, []string{src, "-o", dst})
+	r := tk_process.run(collections.to_slice(&command), {}, context.temp_allocator)
+	if !r.started {
+		_ = os.write_standard_error(fmt.temp("webp: {} did not start (libwebp's encoder: nix libwebp, Debian webp)\n", encoder))
+		return false
+	}
+	if !r.ok {
+		_ = os.write_standard_error(fmt.temp("webp: {}: {}\n", src, strings.trim_space(r.stderr)))
+		return false
+	}
+	return true
+}
+
+// A picture's width, from the header of its PNG or WebP file (pure). Not ok: neither, or too short.
+image_width :: proc(data: []u8) -> (width: int, ok: bool) {
+	if len(data) >= 24 && string(data[:8]) == "\x89PNG\r\n\x1a\n" {
+		return int(data[16]) << 24 | int(data[17]) << 16 | int(data[18]) << 8 | int(data[19]), true
+	}
+	if len(data) < 30 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" { return }
+	switch string(data[12:16]) {
+	case "VP8 ":   // lossy: after the frame tag and the start code, 14 bits of width
+		return (int(data[26]) | int(data[27]) << 8) & 0x3fff, true
+	case "VP8L":   // lossless: after the signature byte, 14 bits of width less one
+		return (int(data[21]) | int(data[22]) << 8) & 0x3fff + 1, true
+	case "VP8X":   // extended: 24 bits of the canvas's width less one
+		return (int(data[24]) | int(data[25]) << 8 | int(data[26]) << 16) + 1, true
+	}
+	return
+}

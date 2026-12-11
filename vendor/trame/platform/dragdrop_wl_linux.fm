@@ -1,0 +1,390 @@
+#+build linux
+#module platform
+
+// Wayland drag and drop (the linux dragdrop module has the API, the base dragdrop the types). Receiving goes through
+// wl_data_device's drag events (enter / motion / drop), the offered MIME types gathered on the wl_data_offer, and a
+// wl_data_offer.receive per flavour over a pipe. Sending makes a wl_data_source (the same listener as the clipboard
+// owner, the Wayland clipboard) and wl_data_device.start_drag with the last pointer-button serial.
+//
+// The data of a drag is read lazily: on Drop we read each flavour the offer advertised into the window's Drag_Data,
+// then the app reads drop_data(window).
+
+#import "base:runtime"
+#import "std:math"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+@(private = "file") WL_DND_ACTIONS_SINCE :: 3   // the version of the data device that has actions
+@(private = "file") WL_DND_POLL_MS :: 100       // between two checks of the limit of a drag
+@(private = "file") WL_BUFFER_DESTROY :: 0
+@(private = "file") WL_DND_NOT_TOLD :: ~u32(0)  // wlc.dnd_told_action of a new offer
+
+// What this thread's connection is dragging now (drag_start), so the shared data-source send callback can feed it.
+@(private)
+Wl_Drag_Store :: struct {
+	data:  Drag_Data,
+	phase: Drag_Phase,
+}
+
+////////////////////////////////
+// receiving
+
+// A drag entered a surface. Keep the offer and the window; the MIME types were gathered on the offer's `offer` events
+// (wl_offer_new). Queue Drop_Enter once we have read the data shape (the types), with the data filled lazily at drop.
+@(private)
+wl_dnd_enter :: proc(serial: u32, surface: Wl_Proxy, x, y: f32, offer: Wl_Proxy) {
+	// (a compositor sends leave first; a drag it did not end must not leak its offer nor leave the app over it)
+	if old := wlc.dnd_window; old != nil { drop_left(old, {wlc.dnd_x, wlc.dnd_y}) }
+	wl_dnd_forget()
+	wlc.dnd_offer = offer
+	// take the MIME list the offer gathered (wlc.pending_offer path)
+	if offer != nil && offer == wlc.pending_offer {
+		wlc.dnd_mimes = wlc.pending_offer_mimes
+		wlc.offer_actions = wlc.pending_offer_actions
+		wlc.pending_offer_mimes = nil
+		wlc.pending_offer = nil
+	}
+	w := window_of_surface(surface)
+	if w == nil { wl_dnd_forget(); return }   // (no window of ours: nothing will destroy the offer later)
+	wlc.dnd_window = w
+	wlc.dnd_enter_serial = serial
+	wlc.dnd_x, wlc.dnd_y = x * w.dpi_scale, y * w.dpi_scale
+	// a window that is no drop target takes nothing: the compositor needs an accepted type for a drop to happen here
+	if !wl_dnd_target(w) { return }
+	d := dnd_state(w)
+	_ctx_0 := context; _ctx_0.allocator = d.allocator; context = _ctx_0
+	drag_data_destroy(&d.data)
+	d.allowed = wl_dnd_allowed()
+	d.over = true
+	d.effect = nil
+	wlc.dnd_told_action = WL_DND_NOT_TOLD
+	deliver_drop(w, .Drop_Enter, {wlc.dnd_x, wlc.dnd_y})
+	wl_dnd_accept(w)
+}
+
+@(private = "file")
+wl_effects_of :: proc(actions: u32) -> (out: Drop_Effects) {
+	if actions & WL_DND_ACTION_COPY != 0 { out += {.Copy} }
+	if actions & WL_DND_ACTION_MOVE != 0 { out += {.Move} }
+	return
+}
+
+@(private = "file")
+wl_actions_of :: proc(effects: Drop_Effects) -> (out: u32) {
+	if .Copy in effects { out |= WL_DND_ACTION_COPY }
+	if .Move in effects { out |= WL_DND_ACTION_MOVE }
+	return
+}
+
+@(private = "file")
+wl_dnd_target :: proc(w: ^Window) -> bool { return w.dnd != nil && w.dnd.enabled }
+
+// What the source of the offer allows. A source of version 2 or older names no action: both are assumed.
+@(private = "file")
+wl_dnd_allowed :: proc() -> Drop_Effects { return wlc.offer_actions != 0 ? wl_effects_of(wlc.offer_actions) : {.Copy, .Move} }
+
+// Tells the compositor whether a drop here would be taken: the first type, or none as the app answers.
+@(private = "file")
+wl_dnd_accept :: proc(w: ^Window) {
+	offer := wlc.dnd_offer
+	if offer == nil { return }
+	// the action wanted, each time the app's answer changes (the compositor shows it, and the source hears it)
+	answer := dnd_answer(w)
+	action: u32
+	if e, ok := answer.?; ok { action = wl_actions_of({e}) }
+	if action != wlc.dnd_told_action && wl.proxy_get_version(offer) >= WL_DND_ACTIONS_SINCE {
+		wl.proxy_marshal_flags(offer, WL_DATA_OFFER_SET_ACTIONS, nil, wl.proxy_get_version(offer), 0, wl_actions_of(w.dnd.allowed), action)
+		wlc.dnd_told_action = action
+	}
+	wlc.dnd_typed = answer != nil && wlc.dnd_mimes.count > 0
+	if wlc.dnd_typed {
+		c := (strings.clone_to_cstring(wlc.dnd_mimes.data[0], context.temp_allocator) or_else nil)
+		wl.proxy_marshal_flags(offer, WL_DATA_OFFER_ACCEPT, nil, wl.proxy_get_version(offer), 0, wlc.dnd_enter_serial, c)
+	} else {
+		wl.proxy_marshal_flags(offer, WL_DATA_OFFER_ACCEPT, nil, wl.proxy_get_version(offer), 0, wlc.dnd_enter_serial, cstring(nil))
+	}
+}
+
+// Whether a drop on the offer was agreed: its last accept named a type and, from version 3, the compositor chose an
+// action. Only then is wl_data_offer.finish allowed: otherwise it is the protocol error invalid_finish.
+@(private = "file")
+wl_dnd_agreed :: proc(offer: Wl_Proxy) -> bool {
+	if offer == nil || !wlc.dnd_typed { return false }
+	return wl.proxy_get_version(offer) < WL_DND_ACTIONS_SINCE || wlc.dnd_action != 0
+}
+
+// Ends the offer of the drag over a window: destroyed (no request may follow), its types freed, no window.
+@(private = "file")
+wl_dnd_forget :: proc() {
+	if wlc.dnd_offer != nil {
+		if wlc.link == .Connected {
+			wl.proxy_marshal_flags(wlc.dnd_offer, WL_DATA_OFFER_DESTROY, nil, wl.proxy_get_version(wlc.dnd_offer), WL_MARSHAL_FLAG_DESTROY)
+		} else {
+			wl.proxy_destroy(wlc.dnd_offer)
+		}
+		wlc.dnd_offer = nil
+	}
+	wl_free_mimes(&wlc.dnd_mimes)
+	wlc.dnd_window = nil
+	wlc.dnd_typed = false
+	wlc.dnd_action = 0
+	wlc.offer_actions = 0
+	wlc.dnd_told_action = WL_DND_NOT_TOLD
+}
+
+@(private)
+wl_dnd_motion :: proc(x, y: f32) {
+	w := wlc.dnd_window
+	if w == nil { return }
+	wlc.dnd_x, wlc.dnd_y = x * w.dpi_scale, y * w.dpi_scale
+	if !wl_dnd_target(w) { return }
+	w.dnd.allowed = wl_dnd_allowed()   // (the source may change its actions during the drag: source_actions)
+	deliver_drop(w, .Drop_Over, {wlc.dnd_x, wlc.dnd_y})
+	wl_dnd_accept(w)
+}
+
+@(private)
+wl_dnd_leave :: proc() {
+	if w := wlc.dnd_window; w != nil { drop_left(w, {wlc.dnd_x, wlc.dnd_y}) }
+	wl_dnd_forget()
+}
+
+// The drop. A compositor may send it to a window that refused (smithay does, when set_actions left it a fallback
+// action): that is a leave for the app, with no finish. An agreed drop is read and delivered, and finished only when the
+// app's answer after Drop takes it.
+@(private)
+wl_dnd_drop :: proc() {
+	w := wlc.dnd_window
+	offer := wlc.dnd_offer
+	defer wl_dnd_forget()
+	if w == nil || !wl_dnd_target(w) { return }
+	if !wl_dnd_agreed(offer) {
+		drop_left(w, {wlc.dnd_x, wlc.dnd_y})
+		return
+	}
+	d := dnd_state(w)
+	_ctx_0 := context; _ctx_0.allocator = d.allocator; context = _ctx_0
+	drag_data_destroy(&d.data)
+	// (the app's own drag: this thread would have to serve the pipe it reads)
+	d.data = wlc.drag.phase != .Idle ? drag_data_clone(wlc.drag.data) : wl_read_drag_data(offer, collections.to_slice(&wlc.dnd_mimes), d.allocator)
+	d.over = false
+	deliver_drop(w, .Drop, {wlc.dnd_x, wlc.dnd_y})
+	if dnd_answer(w) != nil && wl.proxy_get_version(offer) >= WL_DND_ACTIONS_SINCE {
+		wl.proxy_marshal_flags(offer, WL_DATA_OFFER_FINISH, nil, wl.proxy_get_version(offer), 0)
+	}
+}
+
+// Reads every advertised flavour into a Drag_Data (over the offer's pipes).
+@(private)
+wl_read_drag_data :: proc(offer: Wl_Proxy, mimes: []string, allocator: Allocator = context.allocator) -> (out: Drag_Data) {
+	_ctx_0 := context; _ctx_0.allocator = allocator; context = _ctx_0
+	if offer == nil { return }
+	if wl_offer_has_mime(mimes, WL_MIME_URIS) {
+		b := wl_offer_read(offer, WL_MIME_URIS, context.temp_allocator)
+		for p in uri_list_to_paths(string(b), allocator) { collections.append(&out.files, p) }
+	}
+	if wl_offer_has_mime(mimes, WL_MIME_HTML) {
+		b := wl_offer_read(offer, WL_MIME_HTML, context.temp_allocator)
+		out.html = clone_string(string(b))
+	}
+	for m in ([]string{WL_MIME_TEXT, WL_MIME_TEXT2}) {
+		if wl_offer_has_mime(mimes, m) {
+			b := wl_offer_read(offer, m, context.temp_allocator)
+			out.text = clone_string(string(b))
+			break
+		}
+	}
+	if out.files.count == 0 && wl_offer_has_mime(mimes, WL_MIME_PNG) {
+		b := wl_offer_read(offer, WL_MIME_PNG, context.temp_allocator)
+		if len(b) > 0 { out.image, _ = memory.make_slice(u8, len(b), context.allocator); copy(out.image, b) }
+	}
+	// the app's own formats come through as their MIME types
+	for m in mimes {
+		if m == WL_MIME_TEXT || m == WL_MIME_TEXT2 || m == WL_MIME_HTML || m == WL_MIME_PNG || m == WL_MIME_URIS { continue }
+		b := wl_offer_read(offer, m, context.temp_allocator)
+		if len(b) > 0 { collections.append(&out.custom, Drag_Entry{clone_string(m), clone_string(string(b))}) }
+	}
+	return
+}
+
+////////////////////////////////
+// sending
+
+// Writes one flavour of the active drag to the pipe fd (the data-source send callback routes here for wlc.dnd_source).
+@(private)
+wl_write_drag_flavour :: proc(fd: i32, mime: string) {
+	d := &wlc.drag.data
+	data: []u8
+	switch mime {
+	case WL_MIME_TEXT, WL_MIME_TEXT2: data = transmute([]u8)d.text
+	case WL_MIME_HTML:                data = transmute([]u8)d.html
+	case WL_MIME_PNG:                 data = d.image
+	case WL_MIME_URIS:                data = transmute([]u8)wl_drag_uris()
+	case:
+		for e in collections.to_slice(&d.custom) { if e.mime == mime { data = transmute([]u8)e.data; break } }
+	}
+	wl_fd_send(fd, data)   // (it closes the pipe)
+}
+
+@(private)
+wl_drag_uris :: proc() -> string {
+	b := strings.builder_make(0, context.temp_allocator)
+	for p in collections.to_slice(&wlc.drag.data.files) {
+		strings.builder_write_string(&b, file_uri(p))
+		strings.builder_write_string(&b, "\r\n")
+	}
+	if wlc.drag.data.url != "" {
+		strings.builder_write_string(&b, wlc.drag.data.url)
+		strings.builder_write_string(&b, "\r\n")
+	}
+	return strings.to_string(&b)
+}
+
+// Whether the compositor moves a window with a drag of ours (xdg_toplevel_drag_manager_v1).
+@(private)
+wl_toplevel_drag_offered :: proc() -> bool { return wlc.toplevel_drag_manager != nil }
+
+// Converts a window-pixel grab point into the surface-local logical coordinates xdg_toplevel_drag_v1.attach takes.
+@(private)
+wl_toplevel_drag_offset :: proc(grab: [2]int, dpi_scale: f32) -> [2]i32 {
+	scale := dpi_scale > 0 ? dpi_scale : 1
+	return {i32(math.round(f32(grab.x) / scale)), i32(math.round(f32(grab.y) / scale))}
+}
+
+// Destroys the active xdg_toplevel_drag_v1 once the drag ended (dnd_drop_performed or cancelled), before wl_data_source
+// is destroyed: destroying it earlier raises ongoing_drag, and destroying wl_data_source first is undefined.
+@(private)
+wl_toplevel_drag_destroy :: proc "contextless" () {
+	td := wlc.dnd_toplevel_drag
+	if td == nil { return }
+	wlc.dnd_toplevel_drag = nil
+	if wlc.link == .Connected {
+		wl.proxy_marshal_flags(td, XDG_TOPLEVEL_DRAG_DESTROY, nil, wl.proxy_get_version(td), WL_MARSHAL_FLAG_DESTROY)
+	} else {
+		wl.proxy_destroy(td)
+	}
+}
+
+// Runs a drag from `w`. Makes a wl_data_source offering the data's flavours, start_drag with the last button serial,
+// and pumps the display until the source is cancelled or the drop completes. Returns the effect the target chose.
+// With `carry` and the compositor's xdg-toplevel-drag-v1: the window is attached to the drag before it starts (shown
+// first when hidden: attach needs its toplevel), and the compositor moves it with the pointer.
+@(private)
+wl_drag_start :: proc(w: ^Window, data: Drag_Data, allowed: Drop_Effects, image: Maybe(Drag_Image), carry: Drag_Carry) -> (effect: Maybe(Drop_Effect), ok: bool) {
+	st := wl_state(w)
+	if st == nil || wlc.data_device == nil || wlc.data_device_manager == nil { return nil, false }
+	src := wl.proxy_marshal_flags(wlc.data_device_manager, WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE,
+		wl.data_source_interface, wl.proxy_get_version(wlc.data_device_manager), 0, nil)
+	if src == nil { return nil, false }
+	; {
+		_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0   // (the store outlives whatever allocator this drag is called under)
+		drag_data_destroy(&wlc.drag.data)
+		wlc.drag.data = drag_data_clone(data)
+	}
+	wlc.drag.phase = .Tracking
+	wlc.dnd_source_action = 0
+	wlc.dnd_source = src
+	wlc.dnd_toplevel_drag = nil
+	wl.proxy_add_listener(src, &data_source_listener, nil)
+	for m in drag_data_mimes(data) { wl_source_offer(src, m) }
+	if wl.proxy_get_version(src) >= WL_DND_ACTIONS_SINCE {
+		wl.proxy_marshal_flags(src, WL_DATA_SOURCE_SET_ACTIONS, nil, wl.proxy_get_version(src), 0, wl_actions_of(allowed))
+	}
+	// the picture: a surface the compositor moves with the pointer, its hot spot where the buffer is attached
+	icon, icon_buffer: Wl_Proxy
+	icon_offset: [2]int
+	if img, has := image.?; has && drag_image_valid(img) {
+		fit, bgra := drag_image_bgra(img)
+		icon_buffer = wl_shm_buffer(fit.size, bgra)
+		if icon_buffer != nil {
+			icon = wl.proxy_marshal_flags(wlc.compositor, WL_COMPOSITOR_CREATE_SURFACE, wl.surface_interface, wl.proxy_get_version(wlc.compositor), 0, nil)
+			icon_offset = fit.offset
+			d := dnd_state(w)
+			d.image_held, d.image_size, d.image_offset = true, fit.size, fit.offset
+		}
+	}
+	defer {
+		wl_toplevel_drag_destroy()
+		if icon != nil { wl.proxy_marshal_flags(icon, WL_SURFACE_DESTROY, nil, wl.proxy_get_version(icon), WL_MARSHAL_FLAG_DESTROY) }
+		if icon_buffer != nil { wl.proxy_marshal_flags(icon_buffer, WL_BUFFER_DESTROY, nil, wl.proxy_get_version(icon_buffer), WL_MARSHAL_FLAG_DESTROY) }
+		if wlc.link == .Connected { wl.display_flush(wlc.display) }
+	}
+	if carry.window != nil && carry.window.backend == .Wayland && wlc.toplevel_drag_manager != nil {
+		if cst := wl_state(carry.window); cst != nil && !cst.overlay {
+			if cst.xdg_toplevel == nil { wl_show(carry.window) }
+			if cst.xdg_toplevel != nil {
+				td := wl.proxy_marshal_flags(wlc.toplevel_drag_manager, XDG_TOPLEVEL_DRAG_MANAGER_GET, &xdg_toplevel_drag_iface,
+					wl.proxy_get_version(wlc.toplevel_drag_manager), 0, nil, src)
+				if td != nil {
+					wlc.dnd_toplevel_drag = td
+					off := wl_toplevel_drag_offset(carry.grab, carry.window.dpi_scale)
+					wl.proxy_marshal_flags(td, XDG_TOPLEVEL_DRAG_ATTACH, nil, wl.proxy_get_version(td), 0,
+						cst.xdg_toplevel, off.x, off.y)
+				}
+			}
+		}
+	}
+	wl.proxy_marshal_flags(wlc.data_device, WL_DATA_DEVICE_START_DRAG, nil, wl.proxy_get_version(wlc.data_device), 0,
+		src, st.surface, icon, wlc.button_serial)
+	if icon != nil {
+		// (from wl_surface v5 an offset in attach is a protocol error: wl_surface.offset says it)
+		v := wl.proxy_get_version(icon)
+		if v >= 5 {
+			wl.proxy_marshal_flags(icon, WL_SURFACE_ATTACH, nil, v, 0, icon_buffer, i32(0), i32(0))
+			wl.proxy_marshal_flags(icon, WL_SURFACE_OFFSET, nil, v, 0, i32(-icon_offset.x), i32(-icon_offset.y))
+		} else {
+			wl.proxy_marshal_flags(icon, WL_SURFACE_ATTACH, nil, v, 0, icon_buffer, i32(-icon_offset.x), i32(-icon_offset.y))
+		}
+		wl.proxy_marshal_flags(icon, WL_SURFACE_COMMIT, nil, wl.proxy_get_version(icon), 0)
+	}
+	wl.display_flush(wlc.display)
+	// draw once right after start_drag so a newly shown carried window commits its first buffer without waiting for a poll
+	if carry.frame != nil && drag_runs(wlc.drag.phase) { carry.frame(carry.user) }
+	// pump until the source is cancelled or finished. The compositor drives it, however long the user holds the button:
+	// the limit is the target's, once it has the drop
+	dropped_at: time.Monotonic_Instant
+	for drag_runs(wlc.drag.phase) {
+		if wlc.drag.phase == .Dropped {
+			if dropped_at == 0 { dropped_at = time.monotonic_now() }
+			if time.duration_milliseconds(time.monotonic_since(dropped_at)) > drag_limit_ms(.Dropped, w) { wl_drag_given_up() }
+		}
+		if wlc.link != .Connected { wl_drag_given_up(); break }
+		poll_fd_wait(wlc.fd, WL_DND_POLL_MS)
+		wl_read_available()
+		// (the thread is the drag's until it ends: the program draws its windows here, the carried one moving)
+		if carry.frame != nil && drag_runs(wlc.drag.phase) { carry.frame(carry.user) }
+	}
+	wlc.drag.phase = .Idle
+	// the compositor keeps the pointer during a drag: the release of the press that began it never comes to the window
+	buttons_released(w, wlc.pointer_pos, wl_mods())
+	eff := wlc.dnd_source_action
+	if eff & WL_DND_ACTION_MOVE != 0 { return .Move, true }
+	if eff & WL_DND_ACTION_COPY != 0 { return .Copy, true }
+	return nil, true
+}
+
+@(private = "file")
+wl_drag_given_up :: proc() {
+	wl_toplevel_drag_destroy()
+	if wlc.dnd_source != nil {
+		if wlc.link == .Connected { wl_data_source_destroy(wlc.dnd_source) } else { wl.proxy_destroy(wlc.dnd_source) }
+		wlc.dnd_source = nil
+	}
+	wlc.dnd_source_action = 0
+	wlc.drag.phase = .Abandoned
+}
+
+// The MIME types a Drag_Data offers (the app's own first, then the standard ones).
+@(private)
+drag_data_mimes :: proc(d: Drag_Data) -> []string {
+	out := collections.array_make(string, 0, context.temp_allocator)
+	for e in collections.to_slice(&d.custom) { collections.append(&out, e.mime) }
+	if d.text != "" || d.url != "" { collections.append_slice(&out, []string{WL_MIME_TEXT, WL_MIME_TEXT2}) }
+	if d.html != "" { collections.append(&out, WL_MIME_HTML) }
+	if d.files.count > 0 || d.url != "" { collections.append(&out, WL_MIME_URIS) }
+	if len(d.image) > 0 { collections.append(&out, WL_MIME_PNG) }
+	return collections.to_slice(&out)
+}

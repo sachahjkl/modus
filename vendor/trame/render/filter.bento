@@ -1,0 +1,217 @@
+// Filter passes (CSS Filter Effects 1): see trame:render blur_taps / Pass_Constants. The "transparent border" sampler of Direct3D is
+// applied by hand (sample_at): not every API has a border address mode.
+import std;
+
+const MODE_COLOR: u32 = 0;
+const MODE_BLUR: u32 = 1;
+const MODE_DOWNSAMPLE: u32 = 2;
+const MODE_SHADOW: u32 = 3;
+const MODE_MASK: u32 = 4;
+const MODE_LUT: u32 = 5;
+const MODE_KAWASE_DOWN: u32 = 6;
+const MODE_KAWASE_UP: u32 = 7;
+const LUT_SIZE: f32 = 256.0;
+const PASS_IN_LINEAR: u32 = 1;
+const PASS_OUT_LINEAR: u32 = 2;
+const PASS_CLAMP: u32 = 4;
+const PASS_SRC2_LINEAR: u32 = 8;
+const PASS_MASK_LUMINANCE: u32 = 16;
+const PASS_MASK_DEST: u32 = 32;
+const PASS_MASK_APPLY: u32 = 64;
+const MASK_OP_SHIFT: u32 = 8;
+const MAX_TAPS: u32 = 64;
+const MAX_MATRICES: u32 = 8;
+
+[[layout(.Std140)]]
+struct PassConstants {
+	src_origin:   f32x2,
+	src_scale:    f32,
+	mode:         u32,
+	src_size:     f32x2,
+	src_dim:      f32x2,
+	dst_origin:   f32x2,
+	dst_scale:    f32,
+	flags:        u32,
+	src2_origin:  f32x2,
+	src2_scale:   f32,
+	taps:         u32,
+	src2_size:    f32x2,
+	src2_dim:     f32x2,
+	dir:          f32x2,
+	offset:       f32x2,
+	color:        f32x4,
+	matrix_count: u32,
+	dst_size_x:   f32,
+	dst_size_y:   f32,
+	factor:       f32,
+	tap:          [array; 32]f32x4,
+	m:            [array; 40]f32x4,
+}
+
+struct Pass {
+	[[constant(0)]] pc:   PassConstants,
+	[[texture(0)]]  src:  [texture; 2]f32,
+	[[texture(1)]]  src2: [texture; 2]f32,
+	[[sampler(0)]]  samp: sampler,   // bilinear, clamp to edge
+}
+
+struct Clip { [[position]] pos: f32x4 }
+struct Out { [[color(0)]] color: f32x4 }
+
+[[stage(.Vertex)]]
+fn vs_fx() -> Clip with (v: std::Vertex) {
+	let vid = v.index as u32;
+	let p = f32x2 { ((vid << 1) & 2) as f32, (vid & 2) as f32 };
+	return { f32x4 { p * f32x2 { 2.0, -2.0 } + f32x2 { -1.0, 1.0 }, 0.0, 1.0 } };
+}
+
+fn splat2(x: f32) -> f32x2 { return f32x2 { x, x }; }
+fn splat3(x: f32) -> f32x3 { return f32x3 { x, x, x }; }
+
+fn encode(c0: f32x3) -> f32x3 {
+	let c = std::saturate(c0);
+	return std::select(c <= splat3(0.0031308), c * 12.92, 1.055 * std::pow(c, splat3(1.0 / 2.4)) - 0.055);
+}
+
+fn decode(c0: f32x3) -> f32x3 {
+	let c = std::saturate(c0);
+	return std::select(c <= splat3(0.04045), c / 12.92, std::pow((c + 0.055) / 1.055, splat3(2.4)));
+}
+
+fn to_srgb(c: f32x4) -> f32x4 {
+	if c.a <= 0.0 { return f32x4 { 0.0, 0.0, 0.0, 0.0 }; }
+	return f32x4 { encode(c.rgb / c.a) * c.a, c.a };
+}
+
+fn to_linear(c: f32x4) -> f32x4 {
+	if c.a <= 0.0 { return f32x4 { 0.0, 0.0, 0.0, 0.0 }; }
+	return f32x4 { decode(c.rgb / c.a) * c.a, c.a };
+}
+
+// A bilinear sample at texel position `tc` of a texture of `dim` texels, transparent past its edges: clamp-to-edge
+// sampling scaled by the part of the bilinear footprint that lies inside is the same thing.
+fn bilinear_border(t: [texture; 2]f32, samp: sampler, tc: f32x2, dim: f32x2) -> f32x4 {
+	let inside = std::clamp(tc + 0.5, splat2(0.0), splat2(1.0)) * std::clamp(dim + 0.5 - tc, splat2(0.0), splat2(1.0));
+	return [sampled; 2]f32 { t, samp }.sample(std::clamp(tc, splat2(0.0), dim) / dim, std::Level { 0.0 }) * (inside.x * inside.y);
+}
+
+// A source texel position (continuous, in texels) sampled: with PASS_CLAMP kept inside the valid region (edges
+// repeat), else kept within the transparent ring past it (left and top: the texture's own border).
+fn sample_at(t: [texture; 2]f32, samp: sampler, flags: u32, tc0: f32x2, size: f32x2, dim: f32x2, lin: b32) -> f32x4 {
+	let tc = tc0;
+	if (flags & PASS_CLAMP) != 0 { tc = std::clamp(tc, splat2(0.5), std::max(size - 0.5, splat2(0.5))); }
+	else { tc = std::min(tc, size + 0.5); }
+	let c = bilinear_border(t, samp, tc, dim);
+	if lin { return to_srgb(c); }
+	return c;
+}
+
+[[stage(.Fragment)]]
+fn ps_fx(fs: Pass) -> Out with (frag: std::Fragment) {
+	let pos = frag.coord;
+	if pos.x > fs.pc.dst_size_x || pos.y > fs.pc.dst_size_y { return { f32x4 { 0.0, 0.0, 0.0, 0.0 } }; }   // the ring
+	let p = fs.pc.dst_origin + pos.xy / fs.pc.dst_scale;   // screen point of this texel's center
+	let tc = (p - fs.pc.src_origin) * fs.pc.src_scale;
+	let lin = (fs.pc.flags & PASS_IN_LINEAR) != 0;
+	let src = fs.src;
+	let src2 = fs.src2;
+	let samp = fs.samp;
+	let f = fs.pc.flags;
+	let c = f32x4 { 0.0, 0.0, 0.0, 0.0 };
+	if fs.pc.mode == MODE_BLUR {
+		for let i: u32 = 0; i < fs.pc.taps && i < MAX_TAPS; i += 1 {
+			let tp = fs.pc.tap[i / 2];
+			let ow = tp.xy;
+			if (i & 1) != 0 { ow = tp.zw; }
+			if i == 0 {
+				c += ow.y * sample_at(src, samp, f, tc, fs.pc.src_size, fs.pc.src_dim, lin);
+			} else {
+				c += ow.y * (sample_at(src, samp, f, tc + fs.pc.dir * ow.x, fs.pc.src_size, fs.pc.src_dim, lin) + sample_at(src, samp, f, tc - fs.pc.dir * ow.x, fs.pc.src_size, fs.pc.src_dim, lin));
+			}
+		}
+	} else if fs.pc.mode == MODE_DOWNSAMPLE {
+		// a factor x factor box: bilinear taps centered between texel pairs, (factor / 2)^2 of them
+		let n = (fs.pc.factor * 0.5 + 0.5) as u32;
+		let first = 1.0 - n as f32;
+		for let y: u32 = 0; y < n; y += 1 {
+			for let x: u32 = 0; x < n; x += 1 {
+				c += sample_at(src, samp, f, tc + f32x2 { first + 2.0 * x as f32, first + 2.0 * y as f32 }, fs.pc.src_size, fs.pc.src_dim, lin);
+			}
+		}
+		c = c / (n * n) as f32;
+	} else if fs.pc.mode == MODE_KAWASE_DOWN {
+		// Dual Kawase 2x downsample (5 bilinear taps: center 4/8, four diagonals at +-offset 1/8 each)
+		let d = fs.pc.offset;
+		c = sample_at(src, samp, f, tc, fs.pc.src_size, fs.pc.src_dim, lin) * 0.5
+			+ (sample_at(src, samp, f, tc + f32x2 { -d.x, -d.y }, fs.pc.src_size, fs.pc.src_dim, lin)
+			 + sample_at(src, samp, f, tc + f32x2 { d.x, -d.y }, fs.pc.src_size, fs.pc.src_dim, lin)
+			 + sample_at(src, samp, f, tc + f32x2 { -d.x, d.y }, fs.pc.src_size, fs.pc.src_dim, lin)
+			 + sample_at(src, samp, f, tc + f32x2 { d.x, d.y }, fs.pc.src_size, fs.pc.src_dim, lin)) * 0.125;
+	} else if fs.pc.mode == MODE_KAWASE_UP {
+		// Dual Kawase 2x upsample (9-tap separable tent [1 2 1; 2 4 2; 1 2 1] / 16 at +-offset): keeps the center tap so large offsets do not dip
+		let o = fs.pc.offset;
+		c = (sample_at(src, samp, f, tc, fs.pc.src_size, fs.pc.src_dim, lin) * 4.0
+			+ (sample_at(src, samp, f, tc + f32x2 { -o.x, 0.0 }, fs.pc.src_size, fs.pc.src_dim, lin)
+			 + sample_at(src, samp, f, tc + f32x2 { o.x, 0.0 }, fs.pc.src_size, fs.pc.src_dim, lin)
+			 + sample_at(src, samp, f, tc + f32x2 { 0.0, -o.y }, fs.pc.src_size, fs.pc.src_dim, lin)
+			 + sample_at(src, samp, f, tc + f32x2 { 0.0, o.y }, fs.pc.src_size, fs.pc.src_dim, lin)) * 2.0
+			+ (sample_at(src, samp, f, tc + f32x2 { -o.x, -o.y }, fs.pc.src_size, fs.pc.src_dim, lin)
+			 + sample_at(src, samp, f, tc + f32x2 { o.x, -o.y }, fs.pc.src_size, fs.pc.src_dim, lin)
+			 + sample_at(src, samp, f, tc + f32x2 { -o.x, o.y }, fs.pc.src_size, fs.pc.src_dim, lin)
+			 + sample_at(src, samp, f, tc + f32x2 { o.x, o.y }, fs.pc.src_size, fs.pc.src_dim, lin))) * (1.0 / 16.0);
+	} else if fs.pc.mode == MODE_SHADOW {
+		let a = sample_at(src, samp, f, (p - fs.pc.offset - fs.pc.src_origin) * fs.pc.src_scale, fs.pc.src_size, fs.pc.src_dim, false).a;
+		let o = sample_at(src2, samp, f, (p - fs.pc.src2_origin) * fs.pc.src2_scale, fs.pc.src2_size, fs.pc.src2_dim, (fs.pc.flags & PASS_SRC2_LINEAR) != 0);
+		let sh = f32x4 { fs.pc.color.rgb * fs.pc.color.a, fs.pc.color.a } * a;
+		c = o + sh * (1.0 - o.a);
+	} else if fs.pc.mode == MODE_MASK {
+		// src2: a mask layer (premultiplied sRGB); its coverage is its alpha, or its luminance (CSS Masking 1 7.1:
+		// the luminance of the straight color times the alpha, i.e. of the premultiplied color)
+		let m = sample_at(src2, samp, f, (p - fs.pc.src2_origin) * fs.pc.src2_scale, fs.pc.src2_size, fs.pc.src2_dim, (fs.pc.flags & PASS_SRC2_LINEAR) != 0);
+		let s = m.a;
+		if (fs.pc.flags & PASS_MASK_LUMINANCE) != 0 { s = std::saturate(std::dot(m.rgb, f32x3 { 0.2125, 0.7154, 0.0721 })); }
+		if (fs.pc.flags & PASS_MASK_APPLY) != 0 {
+			// src: the masked content, in whatever space it is (scaling premultiplied color commutes with it), maybe
+			// reduced (a large blur last); read no further than its ring
+			c = sample_at(src, samp, f, tc, fs.pc.src_size, fs.pc.src_dim, false) * s;
+		} else {
+			// src: the mask layers below, composited so far (mask-composite: add, subtract, intersect, exclude)
+			let r = s;
+			if (fs.pc.flags & PASS_MASK_DEST) != 0 {
+				let d = sample_at(src, samp, f, tc, fs.pc.src_size, fs.pc.src_dim, false).a;
+				let op = (fs.pc.flags >> MASK_OP_SHIFT) & 3;
+				if op == 0 { r = s + d * (1.0 - s); }
+				else if op == 1 { r = s * (1.0 - d); }
+				else if op == 2 { r = s * d; }
+				else { r = s * (1.0 - d) + d * (1.0 - s); }
+			}
+			c = f32x4 { r, r, r, r };
+		}
+		return { c };
+	} else if fs.pc.mode == MODE_LUT {
+		// src2: the table, LUT_SIZE x 1 raw texels; a channel's straight value v reads its texel at v (LUT_SIZE - 1),
+		// between two texels the bilinear sampler mixes them: a table of a few hundred entries, a smooth curve
+		c = sample_at(src, samp, f, tc, fs.pc.src_size, fs.pc.src_dim, lin);
+		let v = f32x4 { 0.0, 0.0, 0.0, c.a };
+		if c.a > 0.0 { v = f32x4 { c.rgb / c.a, c.a }; }
+		let u = (std::saturate(v) * (LUT_SIZE - 1.0) + 0.5) / LUT_SIZE;
+		let t = [sampled; 2]f32 { src2, samp };
+		let r = t.sample(f32x2 { u.r, 0.5 }, std::Level { 0.0 }).r;
+		let g = t.sample(f32x2 { u.g, 0.5 }, std::Level { 0.0 }).g;
+		let b = t.sample(f32x2 { u.b, 0.5 }, std::Level { 0.0 }).b;
+		let a = t.sample(f32x2 { u.a, 0.5 }, std::Level { 0.0 }).a;
+		c = f32x4 { f32x3 { r, g, b } * a, a };
+	} else {
+		c = sample_at(src, samp, f, tc, fs.pc.src_size, fs.pc.src_dim, lin);
+		if fs.pc.mode == MODE_COLOR && fs.pc.matrix_count > 0 {
+			let v = f32x4 { 0.0, 0.0, 0.0, c.a };
+			if c.a > 0.0 { v = f32x4 { c.rgb / c.a, c.a }; }
+			for let k: u32 = 0; k < fs.pc.matrix_count && k < MAX_MATRICES; k += 1 {
+				v = std::saturate(f32x4 { std::dot(fs.pc.m[k * 5], v), std::dot(fs.pc.m[k * 5 + 1], v), std::dot(fs.pc.m[k * 5 + 2], v), std::dot(fs.pc.m[k * 5 + 3], v) } + fs.pc.m[k * 5 + 4]);
+			}
+			c = f32x4 { v.rgb * v.a, v.a };
+		}
+	}
+	if (fs.pc.flags & PASS_OUT_LINEAR) != 0 { c = to_linear(c); }
+	return { c };
+}

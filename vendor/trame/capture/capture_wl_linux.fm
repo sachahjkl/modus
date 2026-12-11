@@ -1,0 +1,2352 @@
+#+build linux
+#module capture
+
+// The Wayland backends, on a connection of the session's own (wl_display_connect): the program's window connection
+// belongs to its interface thread, a capture runs on a worker.
+//
+//   ext_image_copy_capture_v1   a session per source (an output through ext_output_image_capture_source_manager_v1, a
+//                               window through ext_foreign_toplevel_image_capture_source_manager_v1), its buffer
+//                               constraints (buffer_size, shm_format, done), then a frame into a wl_shm buffer.
+//   zwlr_screencopy_v1          a frame per output: its buffer event(s), then copy into a wl_shm buffer.
+//   ext_foreign_toplevel_list_v1  the windows: title, app_id, identifier (no position: COSMIC's or KDE's protocol
+//                               adds it via Places, or the compositor's IPC via capture/wm).
+//   wl_output, zxdg_output_v1   the outputs: logical position and size, mode, scale, name.
+//   ext_image_copy_capture_cursor_session_v1  where the pointer is: a session per output for the first wl_seat's
+//                               pointer, its enter, leave and position kept (pointer).
+//
+// A stream (the end of this file) keeps ext_image_copy_capture's session open and asks a frame per picture, or asks
+// wlr-screencopy a frame per picture (copy_with_damage after the first), into two buffers taken in turn (three for an
+// encoder: wl_shm's, or the card's own images through zwp_linux_dmabuf_v1 and gpu_frame).
+//
+// libwayland-client is opened by dlopen, as the platform package does (a program starts without it). The tables of the
+// protocols the library does not ship are written by hand from the XML (wayland-protocols 1.49 staging and unstable,
+// wlr-protocols' screencopy version 3) into the session's state: they point at the library's wl_output_interface and
+// others, known at run time, and live as long as the session's proxies do. No global state.
+
+#import "base:runtime"
+#import "std:strings"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+#import "../gpu_frame"
+#import "wm"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+@(private) Wl_Proxy :: distinct rawptr
+@(private) Wl_Display :: distinct rawptr
+@(private) Wl_Array :: struct { size: uint, alloc: uint, data: rawptr }
+
+// struct wl_interface and struct wl_message (wayland-util.h).
+@(private)
+Wl_Interface :: struct {
+	name:         cstring,
+	version:      i32,
+	method_count: i32,
+	methods:      [^]Wl_Message,
+	event_count:  i32,
+	events:       [^]Wl_Message,
+}
+
+@(private)
+Wl_Message :: struct {
+	name:      cstring,
+	signature: cstring,
+	types:     [^]^Wl_Interface,
+}
+
+@(private = "file") WL_MARSHAL_FLAG_DESTROY :: 1
+@(private = "file") WL_DISPLAY_GET_REGISTRY :: 1
+@(private = "file") WL_REGISTRY_BIND :: 0
+@(private = "file") WL_OUTPUT_RELEASE :: 0          // (since 3)
+@(private = "file") WL_SHM_CREATE_POOL :: 0
+@(private = "file") WL_SHM_POOL_CREATE_BUFFER :: 0
+@(private = "file") WL_SHM_POOL_DESTROY :: 1
+@(private = "file") WL_BUFFER_DESTROY :: 0
+@(private = "file") WL_OUTPUT_MODE_CURRENT :: 1
+@(private = "file") WL_SEAT_GET_POINTER :: 0
+@(private = "file") WL_SEAT_CAPABILITY_POINTER :: 1
+
+// wl_shm.format: those this backend reads. The last two have 3 bytes a pixel (wlroots' GLES renderer on NVIDIA's driver offers
+// only the first of them).
+@(private = "file") SHM_ARGB8888 :: 0
+@(private = "file") SHM_XRGB8888 :: 1
+@(private = "file") SHM_ABGR8888 :: 0x34324241
+@(private = "file") SHM_XBGR8888 :: 0x34324258
+@(private = "file") SHM_BGR888 :: 0x34324742   // bytes R, G, B
+@(private = "file") SHM_RGB888 :: 0x34324752   // bytes B, G, R
+
+// Request opcodes, in the XML's order.
+@(private = "file") XDG_OUTPUT_MANAGER_GET :: 1
+@(private = "file") XDG_OUTPUT_DESTROY :: 0
+@(private = "file") SOURCE_DESTROY :: 0
+@(private = "file") SOURCE_MANAGER_CREATE :: 0
+@(private = "file") COPY_MANAGER_CREATE_SESSION :: 0
+@(private = "file") COPY_MANAGER_CREATE_POINTER_CURSOR_SESSION :: 1
+@(private = "file") CURSOR_SESSION_DESTROY :: 0
+@(private = "file") COPY_SESSION_CREATE_FRAME :: 0
+@(private = "file") COPY_SESSION_DESTROY :: 1
+@(private = "file") COPY_FRAME_DESTROY :: 0
+@(private = "file") COPY_FRAME_ATTACH_BUFFER :: 1
+@(private = "file") COPY_FRAME_DAMAGE_BUFFER :: 2
+@(private = "file") COPY_FRAME_CAPTURE :: 3
+@(private = "file") TOPLEVEL_HANDLE_DESTROY :: 0
+@(private = "file") SCREENCOPY_CAPTURE_OUTPUT :: 0
+@(private = "file") SCREENCOPY_FRAME_COPY :: 0
+@(private = "file") SCREENCOPY_FRAME_DESTROY :: 1
+@(private = "file") SCREENCOPY_FRAME_COPY_WITH_DAMAGE :: 2   // (since 2)
+@(private = "file") SCREENCOPY_COPY_WITH_DAMAGE_SINCE :: 2
+// (from 4 on the compositor's card is said, in a feedback object: what it offers without its card is not enough)
+@(private = "file") DMABUF_VERSION :: 4
+@(private = "file") DMABUF_GET_DEFAULT_FEEDBACK :: 2   // (since 4)
+@(private = "file") DMABUF_FEEDBACK_DESTROY :: 0
+@(private = "file") DMABUF_CREATE_PARAMS :: 1
+@(private = "file") DMABUF_PARAMS_DESTROY :: 0
+@(private = "file") DMABUF_PARAMS_ADD :: 1
+@(private = "file") DMABUF_PARAMS_CREATE :: 2
+@(private = "file") COPY_SESSION_PAINT_CURSORS :: 1          // create_session's options: the pointer drawn in
+
+@(private = "file") COPY_FAILED_BUFFER_CONSTRAINTS :: 1
+@(private = "file") COPY_FAILED_STOPPED :: 2
+@(private = "file") SCREENCOPY_FLAG_Y_INVERT :: 1
+
+// The versions asked for (no more than the compositor has, no more than the listeners below know).
+@(private = "file") WL_OUTPUT_VERSION :: 4
+@(private = "file") XDG_OUTPUT_MANAGER_VERSION :: 3
+@(private = "file") SCREENCOPY_VERSION :: 3
+@(private = "file") SCREENCOPY_BUFFER_DONE_SINCE :: 3
+@(private = "file") WL_SEAT_VERSION :: 5   // (its events, capabilities and name, are the same up to 10)
+
+// How long a capture may take before it is given up: a compositor that never answers must not hold the worker.
+@(private = "file") CAPTURE_TIMEOUT :: 15 * time.Second
+// How long a round trip may take. A compositor answers one at once; one that does not (its side of the connection
+// gone, or stuck) held the worker for good with wl_display_roundtrip, and every capture after it with the worker.
+@(private = "file") ROUNDTRIP_TIMEOUT :: 5 * time.Second
+@(private = "file") WL_DISPLAY_SYNC :: 0
+
+@(private)
+Wl_Lib :: struct {
+	handle:                   posix.Symbol_Table,
+	display_connect:          proc "c" (name: cstring) -> Wl_Display,
+	display_disconnect:       proc "c" (d: Wl_Display),
+	display_get_fd:           proc "c" (d: Wl_Display) -> i32,
+	display_dispatch_pending: proc "c" (d: Wl_Display) -> i32,
+	display_prepare_read:     proc "c" (d: Wl_Display) -> i32,
+	display_read_events:      proc "c" (d: Wl_Display) -> i32,
+	display_cancel_read:      proc "c" (d: Wl_Display),
+	display_flush:            proc "c" (d: Wl_Display) -> i32,
+	display_get_error:        proc "c" (d: Wl_Display) -> i32,
+	proxy_marshal_flags:      proc "c" (p: Wl_Proxy, opcode: u32, iface: ^Wl_Interface, version: u32, flags: u32, #c_vararg args: ..any) -> Wl_Proxy,
+	proxy_add_listener:       proc "c" (p: Wl_Proxy, implementation: rawptr, data: rawptr) -> i32,
+	proxy_destroy:            proc "c" (p: Wl_Proxy),
+	proxy_get_version:        proc "c" (p: Wl_Proxy) -> u32,
+	registry_interface:       ^Wl_Interface,
+	callback_interface:       ^Wl_Interface,
+	output_interface:         ^Wl_Interface,
+	shm_interface:            ^Wl_Interface,
+	shm_pool_interface:       ^Wl_Interface,
+	buffer_interface:         ^Wl_Interface,
+	pointer_interface:        ^Wl_Interface,
+	seat_interface:           ^Wl_Interface,
+}
+
+// The interfaces the library does not ship, and their messages and types arrays (each array one entry per argument).
+@(private)
+Wl_Tables :: struct {
+	xdg_output_manager, xdg_output: Wl_Interface,
+	source, output_sources, toplevel_sources: Wl_Interface,
+	copy_manager, copy_session, copy_frame, cursor_session: Wl_Interface,
+	toplevel_list, toplevel_handle: Wl_Interface,
+	screencopy_manager, screencopy_frame: Wl_Interface,
+	dmabuf, dmabuf_params, dmabuf_feedback: Wl_Interface,
+
+	xom_methods: [2]Wl_Message,
+	xo_methods: [1]Wl_Message,
+	xo_events: [5]Wl_Message,
+	src_methods: [1]Wl_Message,
+	osm_methods, tsm_methods: [2]Wl_Message,
+	cm_methods: [3]Wl_Message,
+	cs_methods: [2]Wl_Message,
+	cs_events: [6]Wl_Message,
+	cus_methods: [2]Wl_Message,
+	cus_events: [4]Wl_Message,
+	cf_methods: [4]Wl_Message,
+	cf_events: [5]Wl_Message,
+	tl_methods: [2]Wl_Message,
+	tl_events: [2]Wl_Message,
+	th_methods: [1]Wl_Message,
+	th_events: [5]Wl_Message,
+	scm_methods: [3]Wl_Message,
+	scf_methods: [3]Wl_Message,
+	scf_events: [7]Wl_Message,
+	dm_methods: [4]Wl_Message,
+	dm_events: [2]Wl_Message,
+	dp_methods: [3]Wl_Message,
+	dp_events: [2]Wl_Message,
+	df_methods: [1]Wl_Message,
+	df_events: [7]Wl_Message,
+
+	t_xom_get: [2]^Wl_Interface,
+	t_osm_create, t_tsm_create: [2]^Wl_Interface,
+	t_cm_session: [3]^Wl_Interface,
+	t_cm_cursor: [3]^Wl_Interface,
+	t_cs_frame: [1]^Wl_Interface,
+	t_cus_session: [1]^Wl_Interface,
+	t_cf_attach: [1]^Wl_Interface,
+	t_tl_toplevel: [1]^Wl_Interface,
+	t_scm_capture: [3]^Wl_Interface,
+	t_scm_region: [7]^Wl_Interface,
+	t_scf_copy: [1]^Wl_Interface,
+	t_dm_params: [1]^Wl_Interface,
+	t_dm_feedback: [2]^Wl_Interface,
+	t_dp_created: [1]^Wl_Interface,
+	t_none: [7]^Wl_Interface,   // (nil for every argument that is not an object)
+}
+
+// The listeners: tables of the session's (their address is given to the library and must last as the proxies do).
+@(private)
+Wl_Listeners :: struct {
+	registry: struct {
+		global:        proc "c" (data: rawptr, registry: Wl_Proxy, name: u32, iface: cstring, version: u32),
+		global_remove: proc "c" (data: rawptr, registry: Wl_Proxy, name: u32),
+	},
+	output: struct {
+		geometry:    proc "c" (data: rawptr, o: Wl_Proxy, x, y, pw, ph, subpixel: i32, make, model: cstring, transform: i32),
+		mode:        proc "c" (data: rawptr, o: Wl_Proxy, flags: u32, w, h, refresh: i32),
+		done:        proc "c" (data: rawptr, o: Wl_Proxy),
+		scale:       proc "c" (data: rawptr, o: Wl_Proxy, factor: i32),
+		name:        proc "c" (data: rawptr, o: Wl_Proxy, name: cstring),
+		description: proc "c" (data: rawptr, o: Wl_Proxy, description: cstring),
+	},
+	xdg_output: struct {
+		logical_position: proc "c" (data: rawptr, o: Wl_Proxy, x, y: i32),
+		logical_size:     proc "c" (data: rawptr, o: Wl_Proxy, w, h: i32),
+		done:             proc "c" (data: rawptr, o: Wl_Proxy),
+		name:             proc "c" (data: rawptr, o: Wl_Proxy, name: cstring),
+		description:      proc "c" (data: rawptr, o: Wl_Proxy, description: cstring),
+	},
+	toplevel_list: struct {
+		toplevel: proc "c" (data: rawptr, list: Wl_Proxy, handle: Wl_Proxy),
+		finished: proc "c" (data: rawptr, list: Wl_Proxy),
+	},
+	toplevel_handle: struct {
+		closed:     proc "c" (data: rawptr, h: Wl_Proxy),
+		done:       proc "c" (data: rawptr, h: Wl_Proxy),
+		title:      proc "c" (data: rawptr, h: Wl_Proxy, title: cstring),
+		app_id:     proc "c" (data: rawptr, h: Wl_Proxy, app_id: cstring),
+		identifier: proc "c" (data: rawptr, h: Wl_Proxy, identifier: cstring),
+	},
+	copy_session: struct {
+		buffer_size:   proc "c" (data: rawptr, s: Wl_Proxy, w, h: u32),
+		shm_format:    proc "c" (data: rawptr, s: Wl_Proxy, format: u32),
+		dmabuf_device: proc "c" (data: rawptr, s: Wl_Proxy, device: ^Wl_Array),
+		dmabuf_format: proc "c" (data: rawptr, s: Wl_Proxy, format: u32, modifiers: ^Wl_Array),
+		done:          proc "c" (data: rawptr, s: Wl_Proxy),
+		stopped:       proc "c" (data: rawptr, s: Wl_Proxy),
+	},
+	seat: struct {
+		capabilities: proc "c" (data: rawptr, s: Wl_Proxy, capabilities: u32),
+		name:         proc "c" (data: rawptr, s: Wl_Proxy, name: cstring),
+	},
+	// (data: the Wl_Output whose cursor session it is)
+	cursor_session: struct {
+		enter:    proc "c" (data: rawptr, s: Wl_Proxy),
+		leave:    proc "c" (data: rawptr, s: Wl_Proxy),
+		position: proc "c" (data: rawptr, s: Wl_Proxy, x, y: i32),
+		hotspot:  proc "c" (data: rawptr, s: Wl_Proxy, x, y: i32),
+	},
+	copy_frame: struct {
+		transform:         proc "c" (data: rawptr, f: Wl_Proxy, transform: u32),
+		damage:            proc "c" (data: rawptr, f: Wl_Proxy, x, y, w, h: i32),
+		presentation_time: proc "c" (data: rawptr, f: Wl_Proxy, sec_hi, sec_lo, nsec: u32),
+		ready:             proc "c" (data: rawptr, f: Wl_Proxy),
+		failed:            proc "c" (data: rawptr, f: Wl_Proxy, reason: u32),
+	},
+	screencopy_frame: struct {
+		buffer:       proc "c" (data: rawptr, f: Wl_Proxy, format, w, h, stride: u32),
+		flags:        proc "c" (data: rawptr, f: Wl_Proxy, flags: u32),
+		ready:        proc "c" (data: rawptr, f: Wl_Proxy, sec_hi, sec_lo, nsec: u32),
+		failed:       proc "c" (data: rawptr, f: Wl_Proxy),
+		damage:       proc "c" (data: rawptr, f: Wl_Proxy, x, y, w, h: u32),
+		linux_dmabuf: proc "c" (data: rawptr, f: Wl_Proxy, format, w, h: u32),
+		buffer_done:  proc "c" (data: rawptr, f: Wl_Proxy),
+	},
+	dmabuf: struct {
+		format:   proc "c" (data: rawptr, d: Wl_Proxy, format: u32),
+		modifier: proc "c" (data: rawptr, d: Wl_Proxy, format, high, low: u32),
+	},
+	dmabuf_feedback: struct {
+		done:                  proc "c" (data: rawptr, f: Wl_Proxy),
+		format_table:          proc "c" (data: rawptr, f: Wl_Proxy, fd: i32, size: u32),
+		main_device:           proc "c" (data: rawptr, f: Wl_Proxy, device: ^Wl_Array),
+		tranche_done:          proc "c" (data: rawptr, f: Wl_Proxy),
+		tranche_target_device: proc "c" (data: rawptr, f: Wl_Proxy, device: ^Wl_Array),
+		tranche_formats:       proc "c" (data: rawptr, f: Wl_Proxy, indices: ^Wl_Array),
+		tranche_flags:         proc "c" (data: rawptr, f: Wl_Proxy, flags: u32),
+	},
+	// (data: a Wl_Params)
+	dmabuf_params: struct {
+		created: proc "c" (data: rawptr, p: Wl_Proxy, buffer: Wl_Proxy),
+		failed:  proc "c" (data: rawptr, p: Wl_Proxy),
+	},
+	// a stream's (data: its Wl_Stream), in the same shapes as the three above
+	stream_session: struct {
+		buffer_size:   proc "c" (data: rawptr, s: Wl_Proxy, w, h: u32),
+		shm_format:    proc "c" (data: rawptr, s: Wl_Proxy, format: u32),
+		dmabuf_device: proc "c" (data: rawptr, s: Wl_Proxy, device: ^Wl_Array),
+		dmabuf_format: proc "c" (data: rawptr, s: Wl_Proxy, format: u32, modifiers: ^Wl_Array),
+		done:          proc "c" (data: rawptr, s: Wl_Proxy),
+		stopped:       proc "c" (data: rawptr, s: Wl_Proxy),
+	},
+	stream_frame: struct {
+		transform:         proc "c" (data: rawptr, f: Wl_Proxy, transform: u32),
+		damage:            proc "c" (data: rawptr, f: Wl_Proxy, x, y, w, h: i32),
+		presentation_time: proc "c" (data: rawptr, f: Wl_Proxy, sec_hi, sec_lo, nsec: u32),
+		ready:             proc "c" (data: rawptr, f: Wl_Proxy),
+		failed:            proc "c" (data: rawptr, f: Wl_Proxy, reason: u32),
+	},
+	stream_screencopy: struct {
+		buffer:       proc "c" (data: rawptr, f: Wl_Proxy, format, w, h, stride: u32),
+		flags:        proc "c" (data: rawptr, f: Wl_Proxy, flags: u32),
+		ready:        proc "c" (data: rawptr, f: Wl_Proxy, sec_hi, sec_lo, nsec: u32),
+		failed:       proc "c" (data: rawptr, f: Wl_Proxy),
+		damage:       proc "c" (data: rawptr, f: Wl_Proxy, x, y, w, h: u32),
+		linux_dmabuf: proc "c" (data: rawptr, f: Wl_Proxy, format, w, h: u32),
+		buffer_done:  proc "c" (data: rawptr, f: Wl_Proxy),
+	},
+}
+
+// An output as the compositor tells it.
+@(private)
+Wl_Output :: struct {
+	st:           ^Wl_State,
+	global:       u32,          // the registry's name: the Output's id
+	proxy, xdg:   Wl_Proxy,
+	name:         string,       // (the session's allocator)
+	position:     [2]i32,       // wl_output.geometry's: logical on most compositors, used without xdg-output only
+	transform:    i32,
+	mode:         [2]i32,       // the current mode, physical pixels, before the transform
+	scale:        i32,          // wl_output.scale, an integer
+	logical_pos:  [2]i32,       // zxdg_output_v1's
+	logical_size: [2]i32,
+	// where the pointer is on it (pointer): its cursor session, made at the first call, and what that said last
+	cursor_source:  Wl_Proxy,   // ext_image_capture_source_v1
+	cursor_session: Wl_Proxy,   // ext_image_copy_capture_cursor_session_v1
+	cursor_in:      bool,       // between enter and leave
+	cursor_at:      [2]i32,     // position's: physical pixels of the output upright, from its top left
+}
+
+// A window as ext_foreign_toplevel_list_v1 tells it.
+@(private)
+Wl_Toplevel :: struct {
+	st:         ^Wl_State,
+	handle:     Wl_Proxy,
+	id:         u64,
+	title:      string,   // (the session's allocator, as the two below)
+	app_id:     string,
+	identifier: string,
+	rect:       Rect,     // as the compositor said at the last windows(), when has_rect
+	has_rect:   bool,
+	cosmic:     ^Cosmic_Toplevel,   // its zcosmic_toplevel_handle_v1, when the compositor has the protocol
+}
+
+// A capture's stages. Constraints: waiting for what the buffer must be (ext's session done, screencopy's buffer events).
+// Copying: the buffer is attached and the copy asked for. Ready and Failed are final.
+@(private)
+Wl_Stage :: enum u8 { Constraints, Copying, Ready, Failed }
+
+@(private)
+Wl_Buffer :: struct {
+	proxy: Wl_Proxy,
+	mem:   rawptr,
+	bytes: int,
+	image: ^gpu_frame.Image,   // on the card instead of `mem`: the pool's
+}
+
+// A dmabuf wl_buffer being made. Its answer may come after the wait for it ended (a frozen compositor): what it then makes
+// is destroyed, so this lives until it comes, or the connection ends (Wl_State.params).
+@(private)
+Wl_Params :: struct {
+	st:      ^Wl_State,
+	proxy:   Wl_Proxy,
+	buffer:  Wl_Proxy,   // what came
+	refused: bool,
+	late:    bool,       // nobody waits for it any more
+}
+
+// One picture being taken, of an output or of a window.
+@(private)
+Wl_Capture :: struct {
+	st:         ^Wl_State,
+	stage:      Wl_Stage,
+	err:        Error,
+	opaque:     bool,       // a screen: the alpha byte means nothing
+	source:     Wl_Proxy,   // ext_image_capture_source_v1
+	session:    Wl_Proxy,   // ext_image_copy_capture_session_v1
+	frame:      Wl_Proxy,   // ext_image_copy_capture_frame_v1 or zwlr_screencopy_frame_v1
+	screencopy: bool,
+	size:       [2]i32,     // the buffer's, physical pixels before the turn
+	stride:     i32,
+	format:     u32,
+	has_format: bool,
+	turn:       Turn,
+	y_invert:   bool,
+	retried:    bool,       // a frame failed on the buffer's constraints once: the next one is the last try
+	buffer:     Wl_Buffer,
+}
+
+@(private)
+Dmabuf_Format :: struct { fourcc: u32, modifier: u64 }
+@(private)
+Dmabuf_Entry :: struct { fourcc, pad: u32, modifier: u64 }   // (an entry of the feedback's table, 16 bytes)
+
+@(private)
+Wl_State :: struct {
+	order:          Pixel_Order,   // the frames' (the session's, set before each capture)
+	cursor:         bool,          // the pointer drawn in the stills (the session's, set before each capture)
+	allocator:        Allocator,
+	lib:              Wl_Lib,
+	tables:           Wl_Tables,
+	listeners:        Wl_Listeners,
+	display:          Wl_Display,
+	fd:               i32,
+	registry:         Wl_Proxy,
+	shm:              Wl_Proxy,
+	xdg_output_manager: Wl_Proxy,
+	copy_manager:     Wl_Proxy,   // ext_image_copy_capture_manager_v1
+	output_sources:   Wl_Proxy,   // ext_output_image_capture_source_manager_v1
+	toplevel_sources: Wl_Proxy,   // ext_foreign_toplevel_image_capture_source_manager_v1
+	toplevel_list:    Wl_Proxy,   // ext_foreign_toplevel_list_v1
+	screencopy:       Wl_Proxy,   // zwlr_screencopy_manager_v1
+	screencopy_version: u32,
+	// zwp_linux_dmabuf_v1, bound when a stream for an encoder is opened and never before
+	dmabuf_name, dmabuf_version: u32,   // (0: not there)
+	dmabuf:           Wl_Proxy,
+	dmabuf_formats:   collections.Array(Dmabuf_Format),
+	dmabuf_device:    u64,        // the compositor's card (0: not said)
+	dmabuf_table:     []Dmabuf_Entry,   // while the feedback comes
+	dmabuf_tranche:   u64,        // the card of the tranche being said
+	dmabuf_known:     bool,
+	params:           collections.Array(^Wl_Params),   // unanswered
+	seat:             Wl_Proxy,   // the first wl_seat: its pointer is the one cursor sessions follow
+	seat_capabilities: u32,
+	pointer:          Wl_Proxy,   // wl_pointer, made at the first pointer(), never given a listener (no surface of ours)
+	outputs:          collections.Array(^Wl_Output),
+	toplevels:        collections.Array(^Wl_Toplevel),
+	toplevel_serial:  u64,
+	places:           Places,     // where the windows are: COSMIC's and KDE's protocols
+	// a round trip went unanswered (wl_roundtrip): the connection is given up, and platform_broken has the session
+	// opened again (revive)
+	broken:           bool,
+}
+
+// The library's callbacks run inside our dispatch, on the caller's thread; they allocate with the session's allocator
+// explicitly, so a default context is enough.
+@(private = "file")
+cb_ctx :: proc "contextless" () -> Context { return Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()} }
+
+////////////////////////////////
+// opening and closing
+
+// The connection, its globals bound, the outputs described. ok is false without libwayland-client or a compositor.
+@(private)
+wl_open :: proc(allocator: Allocator) -> (st: ^Wl_State, ok: bool) {
+	st = (memory.new(Wl_State, allocator) or_else nil)
+	st.allocator = allocator
+	st.outputs.allocator = allocator
+	st.toplevels.allocator = allocator
+	st.dmabuf_formats.allocator = allocator
+	st.params.allocator = allocator
+	if !wl_lib_load(&st.lib) { memory.free(st, allocator); return nil, false }
+	wl_build_tables(st)
+	wl_set_listeners(st)
+	places_init(st)
+	l := &st.lib
+	st.display = l.display_connect(nil)
+	if st.display == nil { wl_close(st); return nil, false }
+	st.fd = l.display_get_fd(st.display)
+	st.registry = l.proxy_marshal_flags(Wl_Proxy(st.display), WL_DISPLAY_GET_REGISTRY, l.registry_interface, l.proxy_get_version(Wl_Proxy(st.display)), 0, nil)
+	if st.registry == nil { wl_close(st); return nil, false }
+	l.proxy_add_listener(st.registry, &st.listeners.registry, st)
+	// first: the globals; then what binding them made the compositor say (the outputs' modes, the toplevels)
+	if !wl_roundtrip(st) { wl_close(st); return nil, false }
+	wl_describe_outputs(st)
+	if !wl_roundtrip(st) { wl_close(st); return nil, false }
+	return st, true
+}
+
+@(private)
+wl_close :: proc(st: ^Wl_State) {
+	if st == nil { return }
+	l := &st.lib
+	if st.display != nil {
+		// (destroyed here only: the connection's end frees the compositor's side of each)
+		for o in collections.to_slice(&st.outputs) { wl_output_free(o, false) }
+		for t in collections.to_slice(&st.toplevels) { wl_toplevel_free(t) }
+		for p in collections.to_slice(&st.params) { l.proxy_destroy(p.proxy) }
+		places_close(st)
+		for p in ([11]Wl_Proxy{st.pointer, st.seat, st.shm, st.xdg_output_manager, st.copy_manager, st.output_sources, st.toplevel_sources, st.toplevel_list, st.screencopy, st.dmabuf, st.registry}) {
+			if p != nil { l.proxy_destroy(p) }
+		}
+		l.display_disconnect(st.display)
+	} else {
+		for o in collections.to_slice(&st.outputs) { memory.free(o, st.allocator) }
+	}
+	collections.destroy(&st.outputs)
+	collections.destroy(&st.toplevels)
+	collections.destroy(&st.dmabuf_formats)
+	if st.dmabuf_table != nil { _ = posix.munmap(raw_data(st.dmabuf_table), uint(len(st.dmabuf_table) * size_of(Dmabuf_Entry))) }
+	for p in collections.to_slice(&st.params) { memory.free(p, st.allocator) }
+	collections.destroy(&st.params)
+	if st.lib.handle != nil { posix.dlclose(st.lib.handle) }
+	memory.free(st, st.allocator)
+}
+
+@(private = "file")
+wl_lib_load :: proc(l: ^Wl_Lib) -> bool {
+	h := posix.dlopen("libwayland-client.so.0", posix.RTLD_NOW)
+	if h == nil { h = posix.dlopen("libwayland-client.so", posix.RTLD_NOW) }
+	if h == nil { return false }
+	l.handle = h
+	l.display_connect          = transmute(proc "c" (name: cstring) -> Wl_Display)(posix.dlsym(h, "wl_display_connect"))
+	l.display_disconnect       = transmute(proc "c" (d: Wl_Display))(posix.dlsym(h, "wl_display_disconnect"))
+	l.display_get_fd           = transmute(proc "c" (d: Wl_Display) -> i32)(posix.dlsym(h, "wl_display_get_fd"))
+	l.display_dispatch_pending = transmute(proc "c" (d: Wl_Display) -> i32)(posix.dlsym(h, "wl_display_dispatch_pending"))
+	l.display_prepare_read     = transmute(proc "c" (d: Wl_Display) -> i32)(posix.dlsym(h, "wl_display_prepare_read"))
+	l.display_read_events      = transmute(proc "c" (d: Wl_Display) -> i32)(posix.dlsym(h, "wl_display_read_events"))
+	l.display_cancel_read      = transmute(proc "c" (d: Wl_Display))(posix.dlsym(h, "wl_display_cancel_read"))
+	l.display_flush            = transmute(proc "c" (d: Wl_Display) -> i32)(posix.dlsym(h, "wl_display_flush"))
+	l.display_get_error        = transmute(proc "c" (d: Wl_Display) -> i32)(posix.dlsym(h, "wl_display_get_error"))
+	l.proxy_marshal_flags      = transmute(proc "c" (p: Wl_Proxy, opcode: u32, iface: ^Wl_Interface, version: u32, flags: u32, #c_vararg args: ..any) -> Wl_Proxy)(posix.dlsym(h, "wl_proxy_marshal_flags"))
+	l.proxy_add_listener       = transmute(proc "c" (p: Wl_Proxy, implementation: rawptr, data: rawptr) -> i32)(posix.dlsym(h, "wl_proxy_add_listener"))
+	l.proxy_destroy            = transmute(proc "c" (p: Wl_Proxy))(posix.dlsym(h, "wl_proxy_destroy"))
+	l.proxy_get_version        = transmute(proc "c" (p: Wl_Proxy) -> u32)(posix.dlsym(h, "wl_proxy_get_version"))
+	l.registry_interface       = cast(^Wl_Interface)(posix.dlsym(h, "wl_registry_interface"))
+	l.callback_interface       = cast(^Wl_Interface)(posix.dlsym(h, "wl_callback_interface"))
+	l.output_interface         = cast(^Wl_Interface)(posix.dlsym(h, "wl_output_interface"))
+	l.shm_interface            = cast(^Wl_Interface)(posix.dlsym(h, "wl_shm_interface"))
+	l.shm_pool_interface       = cast(^Wl_Interface)(posix.dlsym(h, "wl_shm_pool_interface"))
+	l.buffer_interface         = cast(^Wl_Interface)(posix.dlsym(h, "wl_buffer_interface"))
+	l.pointer_interface        = cast(^Wl_Interface)(posix.dlsym(h, "wl_pointer_interface"))
+	l.seat_interface           = cast(^Wl_Interface)(posix.dlsym(h, "wl_seat_interface"))
+	return l.display_connect != nil && l.display_dispatch_pending != nil && l.display_prepare_read != nil &&
+		l.display_read_events != nil && l.display_cancel_read != nil && l.display_flush != nil &&
+		l.proxy_marshal_flags != nil && l.proxy_add_listener != nil && l.proxy_destroy != nil && l.proxy_get_version != nil &&
+		l.registry_interface != nil && l.callback_interface != nil && l.output_interface != nil && l.shm_interface != nil && l.shm_pool_interface != nil &&
+		l.buffer_interface != nil
+}
+
+@(private)
+types :: proc(s: []^Wl_Interface) -> [^]^Wl_Interface { return len(s) > 0 ? raw_data(s) : nil }
+
+// The tables, from the protocols' XML. Signatures: "i" int, "u" uint, "s" string, "o" object, "n" new_id, "a" array, a
+// leading digit the version the message came in.
+@(private = "file")
+wl_build_tables :: proc(st: ^Wl_State) {
+	t := &st.tables
+	l := &st.lib
+	none := types(t.t_none[:])
+
+	// xdg-output-unstable-v1, version 3
+	t.t_xom_get = {&t.xdg_output, l.output_interface}
+	t.xom_methods = {{"destroy", "", nil}, {"get_xdg_output", "no", types(t.t_xom_get[:])}}
+	t.xdg_output_manager = {"zxdg_output_manager_v1", 3, 2, &t.xom_methods[0], 0, nil}
+	t.xo_methods = {{"destroy", "", nil}}
+	t.xo_events = {{"logical_position", "ii", none}, {"logical_size", "ii", none}, {"done", "", nil}, {"name", "2s", none}, {"description", "2s", none}}
+	t.xdg_output = {"zxdg_output_v1", 3, 1, &t.xo_methods[0], 5, &t.xo_events[0]}
+
+	// ext-image-capture-source-v1, version 1
+	t.src_methods = {{"destroy", "", nil}}
+	t.source = {"ext_image_capture_source_v1", 1, 1, &t.src_methods[0], 0, nil}
+	t.t_osm_create = {&t.source, l.output_interface}
+	t.osm_methods = {{"create_source", "no", types(t.t_osm_create[:])}, {"destroy", "", nil}}
+	t.output_sources = {"ext_output_image_capture_source_manager_v1", 1, 2, &t.osm_methods[0], 0, nil}
+	t.t_tsm_create = {&t.source, &t.toplevel_handle}
+	t.tsm_methods = {{"create_source", "no", types(t.t_tsm_create[:])}, {"destroy", "", nil}}
+	t.toplevel_sources = {"ext_foreign_toplevel_image_capture_source_manager_v1", 1, 2, &t.tsm_methods[0], 0, nil}
+
+	// ext-image-copy-capture-v1, version 1 (a cursor session is made for where the pointer is: its capture session,
+	// the cursor's picture, is never asked)
+	t.t_cm_session = {&t.copy_session, &t.source, nil}
+	t.t_cm_cursor = {&t.cursor_session, &t.source, l.pointer_interface}
+	t.cm_methods = {{"create_session", "nou", types(t.t_cm_session[:])}, {"create_pointer_cursor_session", "noo", types(t.t_cm_cursor[:])}, {"destroy", "", nil}}
+	t.copy_manager = {"ext_image_copy_capture_manager_v1", 1, 3, &t.cm_methods[0], 0, nil}
+	t.t_cus_session = {&t.copy_session}
+	t.cus_methods = {{"destroy", "", nil}, {"get_capture_session", "n", types(t.t_cus_session[:])}}
+	t.cus_events = {{"enter", "", nil}, {"leave", "", nil}, {"position", "ii", none}, {"hotspot", "ii", none}}
+	t.cursor_session = {"ext_image_copy_capture_cursor_session_v1", 1, 2, &t.cus_methods[0], 4, &t.cus_events[0]}
+	t.t_cs_frame = {&t.copy_frame}
+	t.cs_methods = {{"create_frame", "n", types(t.t_cs_frame[:])}, {"destroy", "", nil}}
+	t.cs_events = {{"buffer_size", "uu", none}, {"shm_format", "u", none}, {"dmabuf_device", "a", none}, {"dmabuf_format", "ua", none}, {"done", "", nil}, {"stopped", "", nil}}
+	t.copy_session = {"ext_image_copy_capture_session_v1", 1, 2, &t.cs_methods[0], 6, &t.cs_events[0]}
+	t.t_cf_attach = {l.buffer_interface}
+	t.cf_methods = {{"destroy", "", nil}, {"attach_buffer", "o", types(t.t_cf_attach[:])}, {"damage_buffer", "iiii", none}, {"capture", "", nil}}
+	t.cf_events = {{"transform", "u", none}, {"damage", "iiii", none}, {"presentation_time", "uuu", none}, {"ready", "", nil}, {"failed", "u", none}}
+	t.copy_frame = {"ext_image_copy_capture_frame_v1", 1, 4, &t.cf_methods[0], 5, &t.cf_events[0]}
+
+	// ext-foreign-toplevel-list-v1, version 1
+	t.t_tl_toplevel = {&t.toplevel_handle}
+	t.tl_methods = {{"stop", "", nil}, {"destroy", "", nil}}
+	t.tl_events = {{"toplevel", "n", types(t.t_tl_toplevel[:])}, {"finished", "", nil}}
+	t.toplevel_list = {"ext_foreign_toplevel_list_v1", 1, 2, &t.tl_methods[0], 2, &t.tl_events[0]}
+	t.th_methods = {{"destroy", "", nil}}
+	t.th_events = {{"closed", "", nil}, {"done", "", nil}, {"title", "s", none}, {"app_id", "s", none}, {"identifier", "s", none}}
+	t.toplevel_handle = {"ext_foreign_toplevel_handle_v1", 1, 1, &t.th_methods[0], 5, &t.th_events[0]}
+
+	// wlr-screencopy-unstable-v1, version 3
+	t.t_scm_capture = {&t.screencopy_frame, nil, l.output_interface}
+	t.t_scm_region = {&t.screencopy_frame, nil, l.output_interface, nil, nil, nil, nil}
+	t.scm_methods = {{"capture_output", "nio", types(t.t_scm_capture[:])}, {"capture_output_region", "nioiiii", types(t.t_scm_region[:])}, {"destroy", "", nil}}
+	t.screencopy_manager = {"zwlr_screencopy_manager_v1", 3, 3, &t.scm_methods[0], 0, nil}
+	t.t_scf_copy = {l.buffer_interface}
+	t.scf_methods = {{"copy", "o", types(t.t_scf_copy[:])}, {"destroy", "", nil}, {"copy_with_damage", "2o", types(t.t_scf_copy[:])}}
+	t.scf_events = {{"buffer", "uuuu", none}, {"flags", "u", none}, {"ready", "uuu", none}, {"failed", "", nil}, {"damage", "2uuuu", none}, {"linux_dmabuf", "3uuu", none}, {"buffer_done", "3", nil}}
+	t.screencopy_frame = {"zwlr_screencopy_frame_v1", 3, 3, &t.scf_methods[0], 7, &t.scf_events[0]}
+
+	// linux-dmabuf-unstable-v1, version 4 (get_surface_feedback is never asked)
+	t.t_dm_params = {&t.dmabuf_params}
+	t.t_dm_feedback = {&t.dmabuf_feedback, nil}
+	t.dm_methods = {{"destroy", "", nil}, {"create_params", "n", types(t.t_dm_params[:])}, {"get_default_feedback", "4n", types(t.t_dm_feedback[:])}, {"get_surface_feedback", "4no", types(t.t_dm_feedback[:])}}
+	t.dm_events = {{"format", "u", none}, {"modifier", "3uuu", none}}
+	t.dmabuf = {"zwp_linux_dmabuf_v1", 4, 4, &t.dm_methods[0], 2, &t.dm_events[0]}
+	t.df_methods = {{"destroy", "", nil}}
+	t.df_events = {{"done", "", nil}, {"format_table", "hu", none}, {"main_device", "a", none}, {"tranche_done", "", nil}, {"tranche_target_device", "a", none}, {"tranche_formats", "a", none}, {"tranche_flags", "u", none}}
+	t.dmabuf_feedback = {"zwp_linux_dmabuf_feedback_v1", 4, 1, &t.df_methods[0], 7, &t.df_events[0]}
+	t.t_dp_created = {l.buffer_interface}
+	t.dp_methods = {{"destroy", "", nil}, {"add", "huuuuu", none}, {"create", "iiuu", none}}
+	t.dp_events = {{"created", "n", types(t.t_dp_created[:])}, {"failed", "", nil}}
+	t.dmabuf_params = {"zwp_linux_buffer_params_v1", 4, 3, &t.dp_methods[0], 2, &t.dp_events[0]}
+}
+
+@(private = "file")
+wl_set_listeners :: proc(st: ^Wl_State) {
+	ls := &st.listeners
+	ls.registry = {registry_global, registry_global_remove}
+	ls.output = {output_geometry, output_mode, output_done, output_scale, output_name, output_description}
+	ls.xdg_output = {xdg_output_position, xdg_output_size, xdg_output_done, xdg_output_name, xdg_output_description}
+	ls.toplevel_list = {toplevel_new, toplevel_list_finished}
+	ls.toplevel_handle = {toplevel_closed, toplevel_done, toplevel_title, toplevel_app_id, toplevel_identifier}
+	ls.copy_session = {session_buffer_size, session_shm_format, session_dmabuf_device, session_dmabuf_format, session_done, session_stopped}
+	ls.seat = {seat_capabilities, seat_name}
+	ls.cursor_session = {cursor_enter, cursor_leave, cursor_position, cursor_hotspot}
+	ls.copy_frame = {frame_transform, frame_damage, frame_presentation_time, frame_ready, frame_failed}
+	ls.screencopy_frame = {sc_buffer, sc_flags, sc_ready, sc_failed, sc_damage, sc_linux_dmabuf, sc_buffer_done}
+	ls.dmabuf = {dmabuf_format, dmabuf_modifier}
+	ls.dmabuf_params = {dmabuf_created, dmabuf_failed}
+	ls.dmabuf_feedback = {feedback_done, feedback_table, feedback_main, feedback_tranche_done, feedback_target, feedback_formats, feedback_flags}
+	ls.stream_session = {ss_buffer_size, ss_shm_format, ss_dmabuf_device, ss_dmabuf_format, ss_done, ss_stopped}
+	ls.stream_frame = {sf_transform, frame_damage, sf_presentation_time, sf_ready, sf_failed}
+	ls.stream_screencopy = {ssc_buffer, ssc_flags, ssc_ready, ssc_failed, sc_damage, ssc_linux_dmabuf, ssc_buffer_done}
+}
+
+////////////////////////////////
+// the registry
+
+@(private)
+wl_bind :: proc(st: ^Wl_State, name: u32, iface: ^Wl_Interface, want, have: u32) -> Wl_Proxy {
+	v := min(want, have)
+	return st.lib.proxy_marshal_flags(st.registry, WL_REGISTRY_BIND, iface, v, 0, name, iface.name, v, nil)
+}
+
+@(private = "file")
+registry_global :: proc "c" (data: rawptr, registry: Wl_Proxy, name: u32, iface: cstring, version: u32) {
+	context = cb_ctx()
+	st := (^Wl_State)(data)
+	t := &st.tables
+	switch string(iface) {
+	case "zwp_linux_dmabuf_v1":
+		st.dmabuf_name, st.dmabuf_version = name, version
+	case "wl_shm":
+		if st.shm == nil { st.shm = wl_bind(st, name, st.lib.shm_interface, 1, version) }
+	case "wl_output":
+		o := (memory.new(Wl_Output, st.allocator) or_else nil)
+		o^ = {st = st, global = name, scale = 1}
+		o.proxy = wl_bind(st, name, st.lib.output_interface, WL_OUTPUT_VERSION, version)
+		if o.proxy == nil { memory.free(o, st.allocator); return }
+		st.lib.proxy_add_listener(o.proxy, &st.listeners.output, o)
+		collections.append(&st.outputs, o)
+		// (an output plugged in later: its logical rect is asked at once)
+		if st.xdg_output_manager != nil { wl_xdg_output_of(st, o) }
+	case "wl_seat":
+		if st.seat != nil || st.lib.seat_interface == nil { return }
+		st.seat = wl_bind(st, name, st.lib.seat_interface, WL_SEAT_VERSION, version)
+		if st.seat != nil { st.lib.proxy_add_listener(st.seat, &st.listeners.seat, st) }
+	case "zxdg_output_manager_v1":
+		st.xdg_output_manager = wl_bind(st, name, &t.xdg_output_manager, XDG_OUTPUT_MANAGER_VERSION, version)
+	case "ext_image_copy_capture_manager_v1":
+		st.copy_manager = wl_bind(st, name, &t.copy_manager, 1, version)
+	case "ext_output_image_capture_source_manager_v1":
+		st.output_sources = wl_bind(st, name, &t.output_sources, 1, version)
+	case "ext_foreign_toplevel_image_capture_source_manager_v1":
+		st.toplevel_sources = wl_bind(st, name, &t.toplevel_sources, 1, version)
+	case "ext_foreign_toplevel_list_v1":
+		st.toplevel_list = wl_bind(st, name, &t.toplevel_list, 1, version)
+		if st.toplevel_list != nil { st.lib.proxy_add_listener(st.toplevel_list, &st.listeners.toplevel_list, st) }
+	case "zwlr_screencopy_manager_v1":
+		st.screencopy = wl_bind(st, name, &t.screencopy_manager, SCREENCOPY_VERSION, version)
+		st.screencopy_version = min(u32(SCREENCOPY_VERSION), version)
+	case:
+		places_global(st, name, string(iface), version)
+	}
+}
+
+// An output unplugged: it leaves the list (an output() of its id then says Gone).
+@(private = "file")
+registry_global_remove :: proc "c" (data: rawptr, registry: Wl_Proxy, name: u32) {
+	context = cb_ctx()
+	st := (^Wl_State)(data)
+	for o, i in collections.to_slice(&st.outputs) {
+		if o.global != name { continue }
+		collections.ordered_remove(&st.outputs, i)
+		wl_output_free(o, true)
+		return
+	}
+}
+
+@(private = "file")
+wl_xdg_output_of :: proc(st: ^Wl_State, o: ^Wl_Output) {
+	l := &st.lib
+	o.xdg = l.proxy_marshal_flags(st.xdg_output_manager, XDG_OUTPUT_MANAGER_GET, &st.tables.xdg_output, l.proxy_get_version(st.xdg_output_manager), 0, nil, o.proxy)
+	if o.xdg != nil { l.proxy_add_listener(o.xdg, &st.listeners.xdg_output, o) }
+}
+
+// Every output without its xdg-output gets one (the manager may come after the outputs in the registry).
+@(private = "file")
+wl_describe_outputs :: proc(st: ^Wl_State) {
+	if st.xdg_output_manager == nil { return }
+	for o in collections.to_slice(&st.outputs) { if o.xdg == nil { wl_xdg_output_of(st, o) } }
+}
+
+// `release`: tell the compositor (the output is gone, the connection stays); otherwise only the proxies go.
+@(private = "file")
+wl_output_free :: proc(o: ^Wl_Output, release: bool) {
+	st := o.st
+	l := &st.lib
+	// (the cursor session before its source, the source before its output)
+	if o.cursor_session != nil {
+		if release { l.proxy_marshal_flags(o.cursor_session, CURSOR_SESSION_DESTROY, nil, l.proxy_get_version(o.cursor_session), WL_MARSHAL_FLAG_DESTROY) } else { l.proxy_destroy(o.cursor_session) }
+	}
+	if o.cursor_source != nil {
+		if release { l.proxy_marshal_flags(o.cursor_source, SOURCE_DESTROY, nil, l.proxy_get_version(o.cursor_source), WL_MARSHAL_FLAG_DESTROY) } else { l.proxy_destroy(o.cursor_source) }
+	}
+	if o.xdg != nil {
+		if release { l.proxy_marshal_flags(o.xdg, XDG_OUTPUT_DESTROY, nil, l.proxy_get_version(o.xdg), WL_MARSHAL_FLAG_DESTROY) } else { l.proxy_destroy(o.xdg) }
+	}
+	if o.proxy != nil {
+		if release && l.proxy_get_version(o.proxy) >= 3 {
+			l.proxy_marshal_flags(o.proxy, WL_OUTPUT_RELEASE, nil, l.proxy_get_version(o.proxy), WL_MARSHAL_FLAG_DESTROY)
+		} else {
+			l.proxy_destroy(o.proxy)
+		}
+	}
+	memory.free(o.name, st.allocator)
+	memory.free(o, st.allocator)
+}
+
+////////////////////////////////
+// wl_output and zxdg_output_v1
+
+@(private = "file")
+output_geometry :: proc "c" (data: rawptr, p: Wl_Proxy, x, y, pw, ph, subpixel: i32, make, model: cstring, transform: i32) {
+	o := (^Wl_Output)(data)
+	o.position = {x, y}
+	o.transform = transform
+}
+@(private = "file")
+output_mode :: proc "c" (data: rawptr, p: Wl_Proxy, flags: u32, w, h, refresh: i32) {
+	if flags & WL_OUTPUT_MODE_CURRENT != 0 { (^Wl_Output)(data).mode = {w, h} }
+}
+@(private = "file")
+output_done :: proc "c" (data: rawptr, p: Wl_Proxy) {}
+@(private = "file")
+output_scale :: proc "c" (data: rawptr, p: Wl_Proxy, factor: i32) {
+	if factor > 0 { (^Wl_Output)(data).scale = factor }
+}
+@(private = "file")
+output_name :: proc "c" (data: rawptr, p: Wl_Proxy, name: cstring) {
+	context = cb_ctx()
+	o := (^Wl_Output)(data)
+	memory.free(o.name, o.st.allocator)
+	o.name = (strings.clone(string(name), o.st.allocator) or_else "")
+}
+@(private = "file")
+output_description :: proc "c" (data: rawptr, p: Wl_Proxy, description: cstring) {}
+
+@(private = "file")
+xdg_output_position :: proc "c" (data: rawptr, p: Wl_Proxy, x, y: i32) { (^Wl_Output)(data).logical_pos = {x, y} }
+@(private = "file")
+xdg_output_size :: proc "c" (data: rawptr, p: Wl_Proxy, w, h: i32) { (^Wl_Output)(data).logical_size = {w, h} }
+@(private = "file")
+xdg_output_done :: proc "c" (data: rawptr, p: Wl_Proxy) {}
+// (wl_output's own name, version 4, is the one kept when both come)
+@(private = "file")
+xdg_output_name :: proc "c" (data: rawptr, p: Wl_Proxy, name: cstring) {
+	context = cb_ctx()
+	o := (^Wl_Output)(data)
+	if o.name == "" { o.name = (strings.clone(string(name), o.st.allocator) or_else "") }
+}
+@(private = "file")
+xdg_output_description :: proc "c" (data: rawptr, p: Wl_Proxy, description: cstring) {}
+
+// An output's place on the desktop (logical) and its physical pixels per logical one. Without xdg-output: wl_output's
+// position and its mode divided by its integer scale.
+@(private)
+wl_output_place :: proc(o: ^Wl_Output) -> (r: Rect, scale: f32) {
+	px := o.mode
+	if o.transform & 1 != 0 { px = {px.y, px.x} }   // (a quarter turn: the screen is the mode on its side)
+	if o.logical_size.x > 0 && o.logical_size.y > 0 {
+		r = {o.logical_pos.x, o.logical_pos.y, o.logical_size.x, o.logical_size.y}
+		scale = px.x > 0 ? f32(px.x) / f32(o.logical_size.x) : f32(max(o.scale, 1))
+		return
+	}
+	s := max(o.scale, 1)
+	return {o.position.x, o.position.y, px.x / s, px.y / s}, f32(s)
+}
+
+// The outputs as the compositor says now.
+@(private)
+wl_outputs :: proc(st: ^Wl_State, s: ^Session) {
+	// (what changed since: an output plugged in, its mode. Unanswered: none said, the next call opens another connection)
+	if !wl_roundtrip(st) { return }
+	missing := false
+	for o in collections.to_slice(&st.outputs) { if o.xdg == nil && st.xdg_output_manager != nil { missing = true } }
+	if missing {
+		wl_describe_outputs(st)
+		wl_roundtrip(st)
+	}
+	for o in collections.to_slice(&st.outputs) {
+		if o.mode.x <= 0 || o.mode.y <= 0 { continue }
+		r, scale := wl_output_place(o)
+		collections.append(&s.outputs, Output{id = u64(o.global), name = (strings.clone(o.name, s.allocator) or_else ""), rect = r, scale = scale})
+	}
+}
+
+@(private = "file")
+wl_output_by_id :: proc(st: ^Wl_State, id: u64) -> ^Wl_Output {
+	for o in collections.to_slice(&st.outputs) { if u64(o.global) == id { return o } }
+	return nil
+}
+
+////////////////////////////////
+// where the pointer is: wl_seat, and a cursor session per output
+
+@(private = "file")
+seat_capabilities :: proc "c" (data: rawptr, s: Wl_Proxy, capabilities: u32) { (^Wl_State)(data).seat_capabilities = capabilities }
+@(private = "file")
+seat_name :: proc "c" (data: rawptr, s: Wl_Proxy, name: cstring) {}
+
+@(private = "file")
+cursor_enter :: proc "c" (data: rawptr, s: Wl_Proxy) { (^Wl_Output)(data).cursor_in = true }
+@(private = "file")
+cursor_leave :: proc "c" (data: rawptr, s: Wl_Proxy) { (^Wl_Output)(data).cursor_in = false }
+@(private = "file")
+cursor_position :: proc "c" (data: rawptr, s: Wl_Proxy, x, y: i32) { (^Wl_Output)(data).cursor_at = {x, y} }
+@(private = "file")
+cursor_hotspot :: proc "c" (data: rawptr, s: Wl_Proxy, x, y: i32) {}
+
+// The output's cursor session: a source of the output, and the session on it for the session's pointer.
+@(private = "file")
+wl_cursor_session_of :: proc(st: ^Wl_State, o: ^Wl_Output) {
+	l := &st.lib
+	if o.cursor_source == nil {
+		o.cursor_source = l.proxy_marshal_flags(st.output_sources, SOURCE_MANAGER_CREATE, &st.tables.source, l.proxy_get_version(st.output_sources), 0, nil, o.proxy)
+		if o.cursor_source == nil { return }
+	}
+	o.cursor_session = l.proxy_marshal_flags(st.copy_manager, COPY_MANAGER_CREATE_POINTER_CURSOR_SESSION, &st.tables.cursor_session, l.proxy_get_version(st.copy_manager), 0, nil, o.cursor_source, st.pointer)
+	if o.cursor_session != nil { l.proxy_add_listener(o.cursor_session, &st.listeners.cursor_session, o) }
+}
+
+// Where the pointer is, from the cursor sessions: made for the outputs that have none (the first call, an output
+// plugged in since; an output unplugged takes its own with it), then one round trip for what they say now.
+@(private)
+wl_pointer :: proc(st: ^Wl_State) -> (at: [2]i32, output: u64, ok: bool) {
+	l := &st.lib
+	if st.copy_manager == nil || st.output_sources == nil || st.seat == nil || l.pointer_interface == nil { return }
+	if st.pointer == nil {
+		// (asking a seat with no pointer for one is a protocol error since wl_seat 5)
+		if st.seat_capabilities & WL_SEAT_CAPABILITY_POINTER == 0 { return }
+		st.pointer = l.proxy_marshal_flags(st.seat, WL_SEAT_GET_POINTER, l.pointer_interface, l.proxy_get_version(st.seat), 0, nil)
+		if st.pointer == nil { return }
+	}
+	// Tear down temporary cursor sessions right after reading the pointer: leaving them alive while the capture
+	// connection sleeps lets cursor-motion events fill the unread Wayland socket buffer until the compositor drops it.
+	defer {
+		for o in collections.to_slice(&st.outputs) {
+			if o.cursor_session != nil {
+				l.proxy_marshal_flags(o.cursor_session, CURSOR_SESSION_DESTROY, nil, l.proxy_get_version(o.cursor_session), WL_MARSHAL_FLAG_DESTROY)
+				o.cursor_session = nil
+			}
+			if o.cursor_source != nil {
+				l.proxy_marshal_flags(o.cursor_source, SOURCE_DESTROY, nil, l.proxy_get_version(o.cursor_source), WL_MARSHAL_FLAG_DESTROY)
+				o.cursor_source = nil
+			}
+			o.cursor_in = false
+		}
+		if !st.broken { l.display_flush(st.display) }
+	}
+	for o in collections.to_slice(&st.outputs) { if o.cursor_session == nil { wl_cursor_session_of(st, o) } }
+	if !wl_roundtrip(st) { return }
+	// The cursor's picture may meet two outputs: the one whose buffer holds the hotspot is where the pointer is.
+	fallback: ^Wl_Output
+	for o in collections.to_slice(&st.outputs) {
+		if !o.cursor_in || o.mode.x <= 0 || o.mode.y <= 0 { continue }
+		size := wl_output_upright(o)
+		if o.cursor_at.x >= 0 && o.cursor_at.y >= 0 && o.cursor_at.x < size.x && o.cursor_at.y < size.y {
+			return wl_pointer_on(o), u64(o.global), true
+		}
+		if fallback == nil { fallback = o }
+	}
+	if fallback != nil { return wl_pointer_on(fallback), u64(fallback.global), true }
+	return
+}
+
+// The position is in "transformed buffer pixel coordinates": the output's physical pixels as seen, upright.
+@(private = "file")
+wl_pointer_on :: proc(o: ^Wl_Output) -> [2]i32 {
+	place, _ := wl_output_place(o)
+	return pointer_from_buffer(o.cursor_at, wl_output_upright(o), .Normal, place)
+}
+
+// An output's size in physical pixels, upright.
+@(private = "file")
+wl_output_upright :: proc(o: ^Wl_Output) -> [2]i32 {
+	return o.transform & 1 != 0 ? [2]i32{o.mode.y, o.mode.x} : o.mode
+}
+
+////////////////////////////////
+// ext_foreign_toplevel_list_v1
+
+@(private = "file")
+toplevel_new :: proc "c" (data: rawptr, list: Wl_Proxy, handle: Wl_Proxy) {
+	context = cb_ctx()
+	st := (^Wl_State)(data)
+	st.toplevel_serial += 1
+	t := (memory.new(Wl_Toplevel, st.allocator) or_else nil)
+	t^ = {st = st, handle = handle, id = st.toplevel_serial}
+	collections.append(&st.toplevels, t)
+	st.lib.proxy_add_listener(handle, &st.listeners.toplevel_handle, t)
+	places_toplevel_new(st, t)
+}
+
+@(private = "file")
+toplevel_list_finished :: proc "c" (data: rawptr, list: Wl_Proxy) {
+	st := (^Wl_State)(data)
+	st.lib.proxy_destroy(list)
+	st.toplevel_list = nil
+}
+
+@(private = "file")
+toplevel_closed :: proc "c" (data: rawptr, h: Wl_Proxy) {
+	context = cb_ctx()
+	t := (^Wl_Toplevel)(data)
+	st := t.st
+	for x, i in collections.to_slice(&st.toplevels) {
+		if x != t { continue }
+		collections.ordered_remove(&st.toplevels, i)
+		break
+	}
+	st.lib.proxy_marshal_flags(h, TOPLEVEL_HANDLE_DESTROY, nil, st.lib.proxy_get_version(h), WL_MARSHAL_FLAG_DESTROY)
+	t.handle = nil
+	wl_toplevel_free(t)
+}
+
+@(private = "file")
+toplevel_done :: proc "c" (data: rawptr, h: Wl_Proxy) {}
+
+@(private = "file")
+toplevel_title :: proc "c" (data: rawptr, h: Wl_Proxy, title: cstring) {
+	context = cb_ctx()
+	t := (^Wl_Toplevel)(data)
+	memory.free(t.title, t.st.allocator)
+	t.title = (strings.clone(string(title), t.st.allocator) or_else "")
+}
+
+@(private = "file")
+toplevel_app_id :: proc "c" (data: rawptr, h: Wl_Proxy, app_id: cstring) {
+	context = cb_ctx()
+	t := (^Wl_Toplevel)(data)
+	memory.free(t.app_id, t.st.allocator)
+	t.app_id = (strings.clone(string(app_id), t.st.allocator) or_else "")
+}
+
+@(private = "file")
+toplevel_identifier :: proc "c" (data: rawptr, h: Wl_Proxy, identifier: cstring) {
+	context = cb_ctx()
+	t := (^Wl_Toplevel)(data)
+	memory.free(t.identifier, t.st.allocator)
+	t.identifier = (strings.clone(string(identifier), t.st.allocator) or_else "")
+}
+
+@(private = "file")
+wl_toplevel_free :: proc(t: ^Wl_Toplevel) {
+	st := t.st
+	places_toplevel_free(t, t.handle == nil)   // (closed: the compositor is told; the connection's end: only the proxy)
+	if t.handle != nil { st.lib.proxy_destroy(t.handle) }
+	memory.free(t.title, st.allocator)
+	memory.free(t.app_id, st.allocator)
+	memory.free(t.identifier, st.allocator)
+	memory.free(t, st.allocator)
+}
+
+// The windows: the toplevel list's. COSMIC's protocol places each of them. Else the compositor's IPC, else KDE's
+// protocol, gives the windows and their rects: the list's are matched to them by app_id and title, in their order (front
+// to back), and the ones not matched follow, in the order the compositor made them. Without the list, those windows
+// themselves.
+@(private)
+wl_windows :: proc(st: ^Wl_State, provider: wm.Provider, s: ^Session) {
+	if st != nil { wl_roundtrip(st) }
+	if st != nil && st.places.cosmic != nil && st.toplevel_list != nil {
+		places_cosmic_windows(st, s)
+		return
+	}
+	placed: []wm.Window
+	if provider != .None {
+		if list, ok := wm.windows(provider, s.allocator); ok { placed = list }
+	} else if st != nil {
+		placed = places_kde_windows(st, s.allocator)
+	}
+	defer wm.windows_destroy(placed, s.allocator)
+	if st == nil || st.toplevel_list == nil {
+		for p in placed {
+			collections.append(&s.windows, Window{id = p.id, title = (strings.clone(p.title, s.allocator) or_else ""), app_id = (strings.clone(p.app_id, s.allocator) or_else ""),
+				rect = rect_of(p.rect), has_rect = p.visible})
+		}
+		return
+	}
+	for t in collections.to_slice(&st.toplevels) { t.has_rect = false }
+	taken := (memory.make_slice(bool, st.toplevels.count, context.temp_allocator) or_else nil)
+	for p in placed {
+		for t, i in collections.to_slice(&st.toplevels) {
+			if taken[i] || t.app_id != p.app_id || t.title != p.title { continue }
+			taken[i] = true
+			t.rect, t.has_rect = rect_of(p.rect), p.visible
+			wl_window_append(s, t)
+			break
+		}
+	}
+	for t, i in collections.to_slice(&st.toplevels) { if !taken[i] { wl_window_append(s, t) } }
+}
+
+@(private = "file")
+rect_of :: proc(r: [4]i32) -> Rect { return {r[0], r[1], r[2], r[3]} }
+
+@(private)
+wl_window_append :: proc(s: ^Session, t: ^Wl_Toplevel) {
+	collections.append(&s.windows, Window{id = t.id, title = (strings.clone(t.title, s.allocator) or_else ""), app_id = (strings.clone(t.app_id, s.allocator) or_else ""),
+		rect = t.rect, has_rect = t.has_rect})
+}
+
+////////////////////////////////
+// shared-memory buffers
+
+libc_capture :: #foreign "system:c"
+@(default_calling_convention = "c", private = "file")
+#foreign libc_capture {
+	memfd_create :: proc(name: cstring, flags: u32) -> i32 ---
+}
+@(private = "file") MFD_CLOEXEC :: 1
+
+@(private = "file")
+wl_buffer_make :: proc(st: ^Wl_State, size: [2]i32, stride: i32, format: u32) -> (b: Wl_Buffer, ok: bool) {
+	if st.shm == nil || size.x <= 0 || size.y <= 0 || stride < size.x * format_bytes(format) { return {}, false }
+	l := &st.lib
+	bytes := int(stride) * int(size.y)
+	fd := posix.FD(memfd_create("trame-capture", MFD_CLOEXEC))
+	if fd < 0 { return {}, false }
+	// (the mapping and the pool hold the memory: the descriptor is not needed past them)
+	defer posix.close(fd)
+	if posix.ftruncate(fd, posix.off_t(bytes)) != .OK { return {}, false }
+	mem := posix.mmap(nil, uint(bytes), {.READ, .WRITE}, {.SHARED}, fd, 0)
+	if mem == posix.MAP_FAILED { return {}, false }
+	pool := l.proxy_marshal_flags(st.shm, WL_SHM_CREATE_POOL, l.shm_pool_interface, l.proxy_get_version(st.shm), 0, nil, i32(fd), i32(bytes))
+	if pool == nil { posix.munmap(mem, uint(bytes)); return {}, false }
+	proxy := l.proxy_marshal_flags(pool, WL_SHM_POOL_CREATE_BUFFER, l.buffer_interface, l.proxy_get_version(pool), 0, nil, i32(0), size.x, size.y, stride, format)
+	l.proxy_marshal_flags(pool, WL_SHM_POOL_DESTROY, nil, l.proxy_get_version(pool), WL_MARSHAL_FLAG_DESTROY)
+	if proxy == nil { posix.munmap(mem, uint(bytes)); return {}, false }
+	return {proxy = proxy, mem = mem, bytes = bytes}, true
+}
+
+@(private = "file")
+wl_buffer_free :: proc(st: ^Wl_State, b: ^Wl_Buffer) {
+	if b.proxy != nil {
+		st.lib.proxy_marshal_flags(b.proxy, WL_BUFFER_DESTROY, nil, st.lib.proxy_get_version(b.proxy), WL_MARSHAL_FLAG_DESTROY)
+	}
+	if b.mem != nil { posix.munmap(b.mem, uint(b.bytes)) }
+	b^ = {}
+}
+
+// The formats read, the ones in B, G, R, A order first (no swap).
+@(private = "file")
+format_rank :: proc(format: u32) -> int {
+	switch format {
+	case SHM_XRGB8888, SHM_ARGB8888: return 3
+	case SHM_XBGR8888, SHM_ABGR8888: return 2
+	case SHM_RGB888, SHM_BGR888:     return 1
+	}
+	return 0
+}
+
+@(private = "file")
+format_bytes :: proc(format: u32) -> i32 { return format == SHM_RGB888 || format == SHM_BGR888 ? 3 : 4 }
+
+// The stride of a buffer whose stride is ours to choose (a multiple of 4, as GL reads pixels).
+@(private = "file")
+format_stride :: proc(width: i32, format: u32) -> i32 { return (width * format_bytes(format) + 3) &~ 3 }
+
+// A buffer of a format of 3 bytes as B, G, R, 255 in `out`, rows packed.
+@(private = "file")
+format_expand :: proc(out: ^collections.Array(u8), src: []u8, width, height, stride: i32, format: u32) #no_bounds_check {
+	_ = collections.resize(out, int(width) * int(height) * 4)
+	dst := collections.to_slice(out)
+	r, b := 2, 0
+	if format == SHM_BGR888 { r, b = 0, 2 }
+	for y in 0 ..< int(height) {
+		s := src[y * int(stride):]
+		d := dst[y * int(width) * 4:]
+		for x in 0 ..< int(width) {
+			d[x * 4], d[x * 4 + 1], d[x * 4 + 2], d[x * 4 + 3] = s[x * 3 + b], s[x * 3 + 1], s[x * 3 + r], 255
+		}
+	}
+}
+
+////////////////////////////////
+// captures
+
+@(private = "file")
+capture_settled :: proc(c: ^Wl_Capture) -> bool { return c.stage == .Ready || c.stage == .Failed }
+
+@(private = "file")
+capture_fail :: proc(c: ^Wl_Capture, err: Error) {
+	if capture_settled(c) { return }
+	c.stage = .Failed
+	c.err = err
+}
+
+// An output's capture started: ext_image_copy_capture when the compositor has it, else wlr-screencopy.
+@(private = "file")
+capture_output_start :: proc(st: ^Wl_State, o: ^Wl_Output, c: ^Wl_Capture) {
+	c^ = {st = st, opaque = true}
+	l := &st.lib
+	if st.copy_manager != nil && st.output_sources != nil {
+		c.source = l.proxy_marshal_flags(st.output_sources, SOURCE_MANAGER_CREATE, &st.tables.source, l.proxy_get_version(st.output_sources), 0, nil, o.proxy)
+		capture_session_start(st, c)
+		return
+	}
+	if st.screencopy == nil { capture_fail(c, .Unsupported); return }
+	c.screencopy = true
+	// (screencopy's buffer is the output's, before its transform: the output's own says how it is turned)
+	c.turn = Turn(u8(clamp(o.transform, 0, 7)))
+	// (overlay_cursor: the compositor draws the pointer in when the session asked it)
+	c.frame = l.proxy_marshal_flags(st.screencopy, SCREENCOPY_CAPTURE_OUTPUT, &st.tables.screencopy_frame, l.proxy_get_version(st.screencopy), 0, nil, i32(st.cursor ? 1 : 0), o.proxy)
+	if c.frame == nil { capture_fail(c, .Failed); return }
+	l.proxy_add_listener(c.frame, &st.listeners.screencopy_frame, c)
+}
+
+@(private = "file")
+capture_toplevel_start :: proc(st: ^Wl_State, t: ^Wl_Toplevel, c: ^Wl_Capture) {
+	c^ = {st = st}
+	if st.copy_manager == nil || st.toplevel_sources == nil { capture_fail(c, .Unsupported); return }
+	l := &st.lib
+	c.source = l.proxy_marshal_flags(st.toplevel_sources, SOURCE_MANAGER_CREATE, &st.tables.source, l.proxy_get_version(st.toplevel_sources), 0, nil, t.handle)
+	capture_session_start(st, c)
+}
+
+@(private = "file")
+capture_session_start :: proc(st: ^Wl_State, c: ^Wl_Capture) {
+	l := &st.lib
+	if c.source == nil { capture_fail(c, .Failed); return }
+	// (paint_cursors: the compositor draws the pointer in when the session asked it; else none)
+	options := u32(st.cursor ? COPY_SESSION_PAINT_CURSORS : 0)
+	c.session = l.proxy_marshal_flags(st.copy_manager, COPY_MANAGER_CREATE_SESSION, &st.tables.copy_session, l.proxy_get_version(st.copy_manager), 0, nil, c.source, options)
+	if c.session == nil { capture_fail(c, .Failed); return }
+	l.proxy_add_listener(c.session, &st.listeners.copy_session, c)
+}
+
+// The constraints are known: a buffer to them, a frame into it.
+@(private = "file")
+capture_session_frame :: proc(c: ^Wl_Capture) {
+	st := c.st
+	l := &st.lib
+	if !c.has_format { capture_fail(c, .Unsupported); return }   // (dmabuf only)
+	c.stride = format_stride(c.size.x, c.format)
+	if c.buffer.proxy != nil { wl_buffer_free(st, &c.buffer) }
+	b := wl_buffer_make(st, c.size, c.stride, c.format) or { capture_fail(c, .Failed); return }
+	c.buffer = b
+	c.frame = l.proxy_marshal_flags(c.session, COPY_SESSION_CREATE_FRAME, &st.tables.copy_frame, l.proxy_get_version(c.session), 0, nil)
+	if c.frame == nil { capture_fail(c, .Failed); return }
+	l.proxy_add_listener(c.frame, &st.listeners.copy_frame, c)
+	v := l.proxy_get_version(c.frame)
+	l.proxy_marshal_flags(c.frame, COPY_FRAME_ATTACH_BUFFER, nil, v, 0, c.buffer.proxy)
+	l.proxy_marshal_flags(c.frame, COPY_FRAME_DAMAGE_BUFFER, nil, v, 0, i32(0), i32(0), c.size.x, c.size.y)
+	l.proxy_marshal_flags(c.frame, COPY_FRAME_CAPTURE, nil, v, 0)
+	c.stage = .Copying
+}
+
+@(private = "file")
+capture_screencopy_copy :: proc(c: ^Wl_Capture) {
+	st := c.st
+	l := &st.lib
+	if c.stage != .Constraints { return }
+	if !c.has_format { capture_fail(c, .Unsupported); return }
+	b := wl_buffer_make(st, c.size, c.stride, c.format) or { capture_fail(c, .Failed); return }
+	c.buffer = b
+	l.proxy_marshal_flags(c.frame, SCREENCOPY_FRAME_COPY, nil, l.proxy_get_version(c.frame), 0, c.buffer.proxy)
+	c.stage = .Copying
+}
+
+// Everything of a capture given back to the compositor.
+@(private = "file")
+capture_end :: proc(c: ^Wl_Capture) {
+	st := c.st
+	if st == nil { return }
+	l := &st.lib
+	if c.frame != nil {
+		op := u32(c.screencopy ? SCREENCOPY_FRAME_DESTROY : COPY_FRAME_DESTROY)
+		l.proxy_marshal_flags(c.frame, op, nil, l.proxy_get_version(c.frame), WL_MARSHAL_FLAG_DESTROY)
+	}
+	if c.session != nil { l.proxy_marshal_flags(c.session, COPY_SESSION_DESTROY, nil, l.proxy_get_version(c.session), WL_MARSHAL_FLAG_DESTROY) }
+	if c.source != nil { l.proxy_marshal_flags(c.source, SOURCE_DESTROY, nil, l.proxy_get_version(c.source), WL_MARSHAL_FLAG_DESTROY) }
+	wl_buffer_free(st, &c.buffer)
+	c.frame, c.session, c.source = nil, nil, nil
+}
+
+// The picture of a capture that is Ready, upright, at scale 1 (the caller places it).
+@(private = "file")
+capture_frame :: proc(c: ^Wl_Capture, allocator: Allocator) -> Frame {
+	src := ([^]u8)(c.buffer.mem)[:c.buffer.bytes]
+	order := Pixel_Order.BGRA
+	if c.format == SHM_ABGR8888 || c.format == SHM_XBGR8888 { order = .RGBA }
+	opaque := c.opaque || c.format == SHM_XRGB8888 || c.format == SHM_XBGR8888
+	if format_bytes(c.format) == 3 {
+		expanded := collections.array_make(u8, 0, allocator)
+		defer collections.destroy(&expanded)
+		format_expand(&expanded, src, c.size.x, c.size.y, c.stride, c.format)
+		return frame_from_buffer(collections.to_slice(&expanded), c.size.x, c.size.y, c.size.x * 4, .BGRA, c.turn, c.y_invert, true, allocator, c.st.order)
+	}
+	return frame_from_buffer(src, c.size.x, c.size.y, c.stride, order, c.turn, c.y_invert, opaque, allocator, c.st.order)
+}
+
+// Dispatches until every capture is Ready or Failed, bounded by CAPTURE_TIMEOUT (the late ones then Failed).
+@(private = "file")
+captures_wait :: proc(st: ^Wl_State, caps: []Wl_Capture) {
+	l := &st.lib
+	d := st.display
+	start := time.monotonic_now()
+	settled :: proc(caps: []Wl_Capture) -> bool {
+		for &c in caps { if !capture_settled(&c) { return false } }
+		return true
+	}
+	fail_all :: proc(caps: []Wl_Capture) { for &c in caps { capture_fail(&c, .Failed) } }
+	for {
+		if l.display_dispatch_pending(d) < 0 { fail_all(caps); return }
+		if settled(caps) { l.display_flush(d); return }
+		for l.display_prepare_read(d) != 0 {
+			if l.display_dispatch_pending(d) < 0 { fail_all(caps); return }
+		}
+		if settled(caps) { l.display_cancel_read(d); l.display_flush(d); return }
+		l.display_flush(d)
+		left := CAPTURE_TIMEOUT - time.monotonic_since(start)
+		if left <= 0 { l.display_cancel_read(d); fail_all(caps); return }
+		p := posix.pollfd{fd = posix.FD(st.fd), events = posix.POLLIN}
+		if posix.poll(&p, 1, i32(max(time.duration_milliseconds(left), 1))) > 0 {
+			if l.display_read_events(d) < 0 { fail_all(caps); return }
+		} else {
+			l.display_cancel_read(d)
+		}
+	}
+}
+
+// ext_image_copy_capture_session_v1's events
+
+@(private = "file")
+session_buffer_size :: proc "c" (data: rawptr, s: Wl_Proxy, w, h: u32) { (^Wl_Capture)(data).size = {i32(w), i32(h)} }
+
+@(private = "file")
+session_shm_format :: proc "c" (data: rawptr, s: Wl_Proxy, format: u32) {
+	context = cb_ctx()
+	c := (^Wl_Capture)(data)
+	if format_rank(format) > (c.has_format ? format_rank(c.format) : 0) {
+		c.format = format
+		c.has_format = true
+	}
+}
+
+@(private = "file")
+session_dmabuf_device :: proc "c" (data: rawptr, s: Wl_Proxy, device: ^Wl_Array) {}
+@(private = "file")
+session_dmabuf_format :: proc "c" (data: rawptr, s: Wl_Proxy, format: u32, modifiers: ^Wl_Array) {}
+
+// The constraints are all said: the frame goes now (each output's as soon as its own are known: they are taken together).
+@(private = "file")
+session_done :: proc "c" (data: rawptr, s: Wl_Proxy) {
+	context = cb_ctx()
+	c := (^Wl_Capture)(data)
+	if c.stage == .Constraints { capture_session_frame(c) }
+}
+
+@(private = "file")
+session_stopped :: proc "c" (data: rawptr, s: Wl_Proxy) {
+	context = cb_ctx()
+	capture_fail((^Wl_Capture)(data), .Gone)
+}
+
+// ext_image_copy_capture_frame_v1's events
+
+@(private = "file")
+frame_transform :: proc "c" (data: rawptr, f: Wl_Proxy, transform: u32) { (^Wl_Capture)(data).turn = Turn(u8(min(transform, 7))) }
+@(private = "file")
+frame_damage :: proc "c" (data: rawptr, f: Wl_Proxy, x, y, w, h: i32) {}
+@(private = "file")
+frame_presentation_time :: proc "c" (data: rawptr, f: Wl_Proxy, sec_hi, sec_lo, nsec: u32) {}
+@(private = "file")
+frame_ready :: proc "c" (data: rawptr, f: Wl_Proxy) {
+	c := (^Wl_Capture)(data)
+	if c.stage == .Copying { c.stage = .Ready }
+}
+
+// A frame that failed on the buffer's constraints is tried once more with the new ones (the session says them again).
+@(private = "file")
+frame_failed :: proc "c" (data: rawptr, f: Wl_Proxy, reason: u32) {
+	context = cb_ctx()
+	c := (^Wl_Capture)(data)
+	switch reason {
+	case COPY_FAILED_BUFFER_CONSTRAINTS:
+		if c.retried { capture_fail(c, .Failed); return }
+		c.retried = true
+		l := &c.st.lib
+		l.proxy_marshal_flags(c.frame, COPY_FRAME_DESTROY, nil, l.proxy_get_version(c.frame), WL_MARSHAL_FLAG_DESTROY)
+		c.frame = nil
+		c.has_format = false
+		c.stage = .Constraints
+	case COPY_FAILED_STOPPED:
+		capture_fail(c, .Gone)
+	case:
+		capture_fail(c, .Failed)
+	}
+}
+
+// zwlr_screencopy_frame_v1's events
+
+@(private = "file")
+sc_buffer :: proc "c" (data: rawptr, f: Wl_Proxy, format, w, h, stride: u32) {
+	context = cb_ctx()
+	c := (^Wl_Capture)(data)
+	if format_rank(format) > (c.has_format ? format_rank(c.format) : 0) {
+		c.format, c.has_format = format, true
+		c.size, c.stride = {i32(w), i32(h)}, i32(stride)
+	}
+	// (before version 3 no buffer_done follows: the one buffer event is all)
+	if c.st.screencopy_version < SCREENCOPY_BUFFER_DONE_SINCE { capture_screencopy_copy(c) }
+}
+@(private = "file")
+sc_flags :: proc "c" (data: rawptr, f: Wl_Proxy, flags: u32) { (^Wl_Capture)(data).y_invert = flags & SCREENCOPY_FLAG_Y_INVERT != 0 }
+@(private = "file")
+sc_ready :: proc "c" (data: rawptr, f: Wl_Proxy, sec_hi, sec_lo, nsec: u32) {
+	c := (^Wl_Capture)(data)
+	if c.stage == .Copying { c.stage = .Ready }
+}
+@(private = "file")
+sc_failed :: proc "c" (data: rawptr, f: Wl_Proxy) {
+	context = cb_ctx()
+	capture_fail((^Wl_Capture)(data), .Failed)
+}
+@(private = "file")
+sc_damage :: proc "c" (data: rawptr, f: Wl_Proxy, x, y, w, h: u32) {}
+@(private = "file")
+sc_linux_dmabuf :: proc "c" (data: rawptr, f: Wl_Proxy, format, w, h: u32) {}
+@(private = "file")
+sc_buffer_done :: proc "c" (data: rawptr, f: Wl_Proxy) {
+	context = cb_ctx()
+	capture_screencopy_copy((^Wl_Capture)(data))
+}
+
+////////////////////////////////
+// Entry points for the capture package
+
+// The outputs `ids` captured together (started all, then waited for), each placed on the desktop. On an error the
+// frames already made are freed.
+@(private)
+wl_capture_outputs :: proc(st: ^Wl_State, ids: []u64, allocator: Allocator) -> (frames: []Frame, err: Error) {
+	wl_roundtrip(st)   // (an output unplugged since outputs(): Gone, not a protocol error)
+	caps := (memory.make_slice(Wl_Capture, len(ids), context.temp_allocator) or_else nil)
+	places := (memory.make_slice(Rect, len(ids), context.temp_allocator) or_else nil)
+	for id, i in ids {
+		o := wl_output_by_id(st, id)
+		if o == nil { caps[i] = {stage = .Failed, err = .Gone}; continue }
+		places[i], _ = wl_output_place(o)
+		capture_output_start(st, o, &caps[i])
+	}
+	st.lib.display_flush(st.display)
+	captures_wait(st, caps)
+	defer { for &c in caps { capture_end(&c) } }
+	for c in caps { if c.stage != .Ready { return nil, c.err != .None ? c.err : .Failed } }
+	frames = (memory.make_slice(Frame, len(ids), allocator) or_else nil)
+	for &c, i in caps {
+		f := capture_frame(&c, allocator)
+		f.origin = {places[i].x, places[i].y}
+		f.scale = places[i].w > 0 ? f32(f.width) / f32(places[i].w) : 1
+		frames[i] = f
+	}
+	return frames, .None
+}
+
+@(private)
+wl_output_frame :: proc(st: ^Wl_State, id: u64, allocator: Allocator) -> (f: Frame, err: Error) {
+	ids := [1]u64{id}
+	frames := wl_capture_outputs(st, ids[:], allocator) or_return
+	defer memory.free(frames, allocator)
+	return frames[0], .None
+}
+
+@(private)
+wl_desktop :: proc(st: ^Wl_State, allocator: Allocator) -> (f: Frame, err: Error) {
+	wl_roundtrip(st)
+	ids := collections.array_make(u64, 0, context.temp_allocator)
+	for o in collections.to_slice(&st.outputs) { if o.mode.x > 0 && o.mode.y > 0 { collections.append(&ids, u64(o.global)) } }
+	if ids.count == 0 { return {}, .Failed }
+	frames := wl_capture_outputs(st, collections.to_slice(&ids), allocator) or_return
+	defer {
+		for &p in frames { frame_destroy(&p) }
+		memory.free(frames, allocator)
+	}
+	if len(frames) == 1 {
+		f = frames[0]
+		frames[0] = {}
+		return f, .None
+	}
+	out, ok := compose(frames, allocator)
+	return out, ok ? .None : .Failed
+}
+
+// A window's own picture. Placed where the compositor's IPC said it is; without that, at the desktop's origin and the
+// outputs' highest scale (a guess: the protocol says neither).
+@(private)
+wl_window_frame :: proc(st: ^Wl_State, id: u64, allocator: Allocator) -> (f: Frame, err: Error) {
+	if st.copy_manager == nil || st.toplevel_sources == nil { return {}, .Unsupported }
+	wl_roundtrip(st)
+	t: ^Wl_Toplevel
+	for x in collections.to_slice(&st.toplevels) { if x.id == id { t = x } }
+	if t == nil { return {}, .Gone }
+	caps: [1]Wl_Capture
+	capture_toplevel_start(st, t, &caps[0])
+	st.lib.display_flush(st.display)
+	captures_wait(st, caps[:])
+	defer capture_end(&caps[0])
+	if caps[0].stage != .Ready { return {}, caps[0].err != .None ? caps[0].err : .Failed }
+	f = capture_frame(&caps[0], allocator)
+	if t.has_rect && t.rect.w > 0 {
+		f.origin = {t.rect.x, t.rect.y}
+		f.scale = f32(f.width) / f32(t.rect.w)
+	} else {
+		scale: f32 = 1
+		for o in collections.to_slice(&st.outputs) { _, s := wl_output_place(o); scale = max(scale, s) }
+		f.scale = scale
+	}
+	return f, .None
+}
+
+
+////////////////////////////////
+// streams
+
+// A stream's capture, kept open from frame to frame. ext_image_copy_capture: one session for the source, its buffer
+// constraints said again whenever they change, a frame asked per picture (the compositor answers once the source was
+// damaged). wlr-screencopy: a frame object per picture, its buffer said each time, copy for the first and
+// copy_with_damage after (it waits for a change). Either way three buffers are taken in turn: the compositor fills one
+// while the frame given last and the one before it are read where they are.
+//
+// A stream for an encoder begins on the card when it can (gpu: a pool is made for each size) and leaves it for good at the
+// first failure (wl_stream_gpu_drop): the next frame is then asked in shared memory, at once, so that nothing is lost.
+@(private)
+Wl_Stream :: struct {
+	st:            ^Wl_State,
+	screencopy:    bool,
+	is_window:     bool,
+	output:        u64,        // the output's id (an output, a region), looked up each time: it may go
+	toplevel:      u64,        // the window's id
+	opaque:        bool,       // a screen: the alpha byte means nothing
+	cursor:        bool,
+	source:        Wl_Proxy,   // ext_image_capture_source_v1
+	session:       Wl_Proxy,   // ext_image_copy_capture_session_v1
+	stopped:       bool,       // the session ended: the source is gone
+
+	// the session's constraints as said last, and the ones being said (taken at done)
+	size:          [2]i32,
+	format:        u32,
+	has_format:    bool,
+	known:         bool,
+	pending_size:  [2]i32,
+	pending_format: u32,
+	pending_has_format: bool,
+	done_since_start: bool,    // constraints were said since the frame in flight was asked
+
+	gpu:           bool,       // frames are asked on the card
+	gpu_failed:    bool,       // a frame could not be: the next call leaves the card
+	device:        ^gpu_frame.Device,
+	pool:          ^gpu_frame.Pool,   // the buffers' images
+	offers:        collections.Array(Dmabuf_Format),   // ext's session's, as said last
+	pending_offers: collections.Array(Dmabuf_Format),
+	drm_device:    u64,        // the compositor's card, as ext's session says it (0: not said)
+	modifiers:     []u64,      // what both the compositor draws and the card reads, of `fourcc`
+	fourcc:        u32,
+	sc_fourcc:     u32,        // screencopy's dmabuf, as this frame's events say (0: none offered)
+	sc_dmabuf_size: [2]i32,
+	sc_said:       bool,       // this frame's buffers are all said; the copy waits for its buffer (made outside the dispatch)
+	retired:       collections.Array(Wl_Retired),
+	calls:         int,        // wl_stream_next's
+	count:         int,        // the buffers taken in turn
+	expanded:      collections.Array(u8),   // a picture of 3 bytes a pixel, made 4
+
+	buffers:       [STREAM_BUFFERS]Wl_Buffer,
+	buffer_size:   [2]i32,     // what the buffers were made for
+	buffer_stride: i32,
+	buffer_format: u32,
+	next_buffer:   int,
+	copied:        bool,       // a screencopy frame was copied: the next ones wait for damage
+
+	// the frame in flight (frame nil: none)
+	frame:         Wl_Proxy,
+	stage:         Wl_Stage,
+	err:           Error,
+	retry:         bool,       // it failed on the buffer's constraints: asked again with the new ones
+	buffer:        int,        // the buffer it fills
+	turn:          Turn,
+	y_invert:      bool,
+	present:       i64,        // when it was presented (ns, the compositor's monotonic clock); 0: not said
+	sc_size:       [2]i32,     // screencopy's buffer, as this frame's events say
+	sc_stride:     i32,
+	sc_format:     u32,
+	sc_has_format: bool,
+}
+
+@(private = "file") STREAM_BUFFERS :: gpu_frame.POOL_IMAGES
+
+// Buffers no longer asked for (another size, the card left) that a frame given may still be in, until two more calls.
+@(private = "file")
+Wl_Retired :: struct {
+	buffers: [STREAM_BUFFERS]Wl_Buffer,
+	pool:    ^gpu_frame.Pool,
+	calls:   int,
+}
+
+// How long the kernel's fences on a frame, or the compositor's answer on a dmabuf, may take.
+@(private = "file") DMABUF_TIMEOUT :: time.Second
+// How long a stream's start waits for the compositor's constraints.
+@(private = "file") STREAM_OPEN_TIMEOUT :: 5 * time.Second
+
+@(private)
+wl_stream_open :: proc(st: ^Wl_State, stream: ^Stream) -> (err: Error) {
+	l := &st.lib
+	wl_roundtrip(st)   // (an output or a window gone since the lists: Gone, not a protocol error)
+	ws := (memory.new(Wl_Stream, stream.allocator) or_else nil)
+	ws^ = {st = st, cursor = stream.options.cursor}
+	// (an encoder's frames are read in the buffers; others are copied, and one is read while the other is filled)
+	ws.count = stream.options.encode ? STREAM_BUFFERS : 2
+	ws.offers.allocator, ws.pending_offers.allocator, ws.retired.allocator = stream.allocator, stream.allocator, stream.allocator
+	ws.expanded.allocator = stream.allocator
+	defer if err != .None {
+		wl_stream_end(ws)
+		memory.free(ws, stream.allocator)
+	}
+
+	switch v in stream.source {
+	case Stream_Output:
+		ws.output = v.id
+	case Stream_Region:
+		outs := collections.array_make(Output, 0, context.temp_allocator)
+		for o in collections.to_slice(&st.outputs) {
+			if o.mode.x <= 0 || o.mode.y <= 0 { continue }
+			r, scale := wl_output_place(o)
+			collections.append(&outs, Output{id = u64(o.global), rect = r, scale = scale})
+		}
+		i := output_most_of(collections.to_slice(&outs), v.rect)
+		if i < 0 { return .Failed }
+		ws.output = outs.data[i].id
+	case Stream_Window:
+		ws.is_window = true
+		ws.toplevel = v.id
+	case:
+		return .Failed
+	}
+
+	if !ws.is_window {
+		o := wl_output_by_id(st, ws.output)
+		if o == nil { return .Gone }
+		ws.opaque = true
+		switch {
+		case st.copy_manager != nil && st.output_sources != nil:
+			ws.source = l.proxy_marshal_flags(st.output_sources, SOURCE_MANAGER_CREATE, &st.tables.source, l.proxy_get_version(st.output_sources), 0, nil, o.proxy)
+		case st.screencopy != nil:
+			// (no session to open: each frame says its buffer)
+			ws.screencopy = true
+			if stream.options.encode { _ = wl_stream_gpu_screencopy(ws, stream) }
+			stream.cursor = ws.cursor
+			stream.impl = ws
+			return .None
+		case:
+			return .Unsupported
+		}
+	} else {
+		if st.copy_manager == nil || st.toplevel_sources == nil { return .Unsupported }
+		t: ^Wl_Toplevel
+		for x in collections.to_slice(&st.toplevels) { if x.id == ws.toplevel { t = x } }
+		if t == nil { return .Gone }
+		ws.source = l.proxy_marshal_flags(st.toplevel_sources, SOURCE_MANAGER_CREATE, &st.tables.source, l.proxy_get_version(st.toplevel_sources), 0, nil, t.handle)
+	}
+	if ws.source == nil { return .Failed }
+	wl_stream_session(ws) or_return
+	// (a window's picture has an alpha and follows its size: shared memory)
+	if stream.options.encode && !ws.is_window {
+		if !wl_stream_gpu_ext(ws, stream) { _ = wl_stream_gpu_screencopy(ws, stream) }
+	}
+	if !ws.has_format && !ws.gpu { return .Unsupported }   // (dmabuf only)
+	stream.cursor = ws.cursor
+	stream.impl = ws
+	return .None
+}
+
+// ext's session on the source, and its constraints: before the first frame can be asked.
+@(private = "file")
+wl_stream_session :: proc(ws: ^Wl_Stream) -> Error {
+	st := ws.st
+	l := &st.lib
+	ws.known = false
+	options := u32(ws.cursor ? COPY_SESSION_PAINT_CURSORS : 0)
+	ws.session = l.proxy_marshal_flags(st.copy_manager, COPY_MANAGER_CREATE_SESSION, &st.tables.copy_session, l.proxy_get_version(st.copy_manager), 0, nil, ws.source, options)
+	if ws.session == nil { return .Failed }
+	l.proxy_add_listener(ws.session, &st.listeners.stream_session, ws)
+	start := time.monotonic_now()
+	for !ws.known && !ws.stopped {
+		left := STREAM_OPEN_TIMEOUT - time.monotonic_since(start)
+		if left <= 0 { return .Failed }
+		if !wl_dispatch_wait(st, left, wl_stream_known, ws) { return .Failed }
+	}
+	return ws.stopped ? .Gone : .None
+}
+
+////////////////////////////////
+// streams on the card
+
+// zwp_linux_dmabuf_v1 bound and its default feedback read, once for the connection: the compositor's card, and the formats
+// it takes of it. False: an older one, which does not say its card.
+@(private = "file")
+wl_dmabuf_bind :: proc(st: ^Wl_State) -> bool {
+	if st.dmabuf != nil { return st.dmabuf_known }
+	if st.dmabuf_name == 0 || st.dmabuf_version < DMABUF_VERSION { return false }
+	l := &st.lib
+	st.dmabuf = wl_bind(st, st.dmabuf_name, &st.tables.dmabuf, DMABUF_VERSION, st.dmabuf_version)
+	if st.dmabuf == nil { return false }
+	l.proxy_add_listener(st.dmabuf, &st.listeners.dmabuf, st)
+	feedback := l.proxy_marshal_flags(st.dmabuf, DMABUF_GET_DEFAULT_FEEDBACK, &st.tables.dmabuf_feedback, DMABUF_VERSION, 0, nil)
+	if feedback == nil { return false }
+	l.proxy_add_listener(feedback, &st.listeners.dmabuf_feedback, st)
+	answered := wl_roundtrip(st)
+	l.proxy_marshal_flags(feedback, DMABUF_FEEDBACK_DESTROY, nil, DMABUF_VERSION, WL_MARSHAL_FLAG_DESTROY)
+	if st.dmabuf_table != nil {
+		_ = posix.munmap(raw_data(st.dmabuf_table), uint(len(st.dmabuf_table) * size_of(Dmabuf_Entry)))
+		st.dmabuf_table = nil
+	}
+	return answered && st.dmabuf_known
+}
+
+@(private = "file")
+feedback_done :: proc "c" (data: rawptr, f: Wl_Proxy) {
+	st := (^Wl_State)(data)
+	st.dmabuf_known = st.dmabuf_device != 0
+}
+
+@(private = "file")
+feedback_table :: proc "c" (data: rawptr, f: Wl_Proxy, fd: i32, size: u32) {
+	st := (^Wl_State)(data)
+	defer _ = posix.close(posix.FD(fd))
+	if st.dmabuf_table != nil { _ = posix.munmap(raw_data(st.dmabuf_table), uint(len(st.dmabuf_table) * size_of(Dmabuf_Entry))); st.dmabuf_table = nil }
+	if int(size) < size_of(Dmabuf_Entry) { return }
+	at := posix.mmap(nil, uint(size), {.READ}, {.PRIVATE}, posix.FD(fd), 0)
+	if at == posix.MAP_FAILED { return }
+	st.dmabuf_table = ([^]Dmabuf_Entry)(at)[:int(size) / size_of(Dmabuf_Entry)]
+}
+
+@(private = "file")
+feedback_main :: proc "c" (data: rawptr, f: Wl_Proxy, device: ^Wl_Array) {
+	if device != nil && device.size == 8 { (^Wl_State)(data).dmabuf_device = (^u64)(device.data)^ }
+}
+
+@(private = "file")
+feedback_target :: proc "c" (data: rawptr, f: Wl_Proxy, device: ^Wl_Array) {
+	if device != nil && device.size == 8 { (^Wl_State)(data).dmabuf_tranche = (^u64)(device.data)^ }
+}
+
+// (the tranches of the compositor's own card: another's are for a screen it only shows on)
+@(private = "file")
+feedback_formats :: proc "c" (data: rawptr, f: Wl_Proxy, indices: ^Wl_Array) {
+	context = cb_ctx()
+	st := (^Wl_State)(data)
+	if indices == nil || (st.dmabuf_tranche != st.dmabuf_device) { return }
+	for i in ([^]u16)(indices.data)[:indices.size / 2] {
+		if int(i) < len(st.dmabuf_table) { collections.append(&st.dmabuf_formats, Dmabuf_Format{st.dmabuf_table[i].fourcc, st.dmabuf_table[i].modifier}) }
+	}
+}
+
+@(private = "file")
+feedback_tranche_done :: proc "c" (data: rawptr, f: Wl_Proxy) { (^Wl_State)(data).dmabuf_tranche = 0 }
+@(private = "file")
+feedback_flags :: proc "c" (data: rawptr, f: Wl_Proxy, flags: u32) {}
+
+// The card opened, and what it reads of what `offers` draw in XRGB8888 (a screen's), else in ARGB8888.
+@(private = "file")
+wl_stream_gpu_start :: proc(ws: ^Wl_Stream, stream: ^Stream, offers: []Dmabuf_Format, fourccs: []u32) -> bool {
+	fault := stream.options.gpu_fault
+	if fault == .No_Modifier { return false }
+	// (ext's session names its card; the formats of screencopy are zwp_linux_dmabuf_v1's, and so is the card)
+	drm := ws.drm_device != 0 ? ws.drm_device : ws.st.dmabuf_device
+	if drm == 0 { return false }
+	device := gpu_frame.device_open(drm, fault, stream.allocator) or { return false }
+	for fourcc in fourccs {
+		drawn := collections.array_make(u64, 0, context.temp_allocator)
+		for o in offers { if o.fourcc == fourcc { collections.append(&drawn, o.modifier) } }
+		common := gpu_frame.modifiers_common(device.modifiers, collections.to_slice(&drawn), stream.allocator)
+		if len(common) > 0 {
+			ws.device, ws.modifiers, ws.fourcc, ws.gpu = device, common, fourcc, true
+			return true
+		}
+		memory.free(common, stream.allocator)
+	}
+	gpu_frame.device_release(device)
+	return false
+}
+
+// On the card through ext_image_copy_capture, when its session offers dmabufs.
+@(private = "file")
+wl_stream_gpu_ext :: proc(ws: ^Wl_Stream, stream: ^Stream) -> bool {
+	if stream.options.gpu_no_ext || ws.offers.count == 0 || !wl_dmabuf_bind(ws.st) { return false }
+	return wl_stream_gpu_start(ws, stream, collections.to_slice(&ws.offers), []u32{gpu_frame.FOURCC_XRGB8888, gpu_frame.FOURCC_ARGB8888})
+}
+
+// On the card through wlr-screencopy, whatever else there is (ext's session, if any, stays open for the way back). Whether
+// it takes dmabufs is known at the first frame's events only; the formats are zwp_linux_dmabuf_v1's.
+@(private = "file")
+wl_stream_gpu_screencopy :: proc(ws: ^Wl_Stream, stream: ^Stream) -> bool {
+	st := ws.st
+	if st.screencopy == nil || st.screencopy_version < SCREENCOPY_BUFFER_DONE_SINCE || !wl_dmabuf_bind(st) { return false }
+	// (ext named another card than the dmabufs': one of the two cannot be read here)
+	if ws.drm_device != 0 && ws.drm_device != st.dmabuf_device { return false }
+	if !wl_stream_gpu_start(ws, stream, collections.to_slice(&st.dmabuf_formats), []u32{gpu_frame.FOURCC_XRGB8888}) { return false }
+	ws.screencopy = true
+	return true
+}
+
+// The card left for good; the next frame is asked in shared memory, and the compositor answers it at once. False: the
+// source is gone, or takes no shared memory.
+@(private = "file")
+wl_stream_gpu_drop :: proc(ws: ^Wl_Stream, stream: ^Stream) -> bool {
+	st := ws.st
+	was_ext := !ws.screencopy
+	wl_stream_frame_end(ws)
+	ws.gpu = false
+	wl_stream_retire(ws)
+	gpu_frame.device_release(ws.device)
+	memory.free(ws.modifiers, stream.allocator)
+	ws.device, ws.modifiers = nil, nil
+	ws.copied = false
+	if ws.session == nil { return true }   // (screencopy's only)
+	ws.screencopy = false
+	if was_ext && !wl_stream_session_again(ws, st) { return false }
+	return ws.has_format
+}
+
+// The frame given last was not finished: the next one is asked so that the compositor answers at once, whether the source
+// changes again or not, and not in the buffer of the request in flight, which may still be drawn.
+@(private = "file")
+wl_stream_again :: proc(ws: ^Wl_Stream) -> bool {
+	st := ws.st
+	if ws.frame != nil { ws.next_buffer = (ws.buffer + 1) % ws.count }
+	wl_stream_frame_end(ws)
+	ws.copied = false
+	if ws.screencopy { return true }
+	return wl_stream_session_again(ws, st)
+}
+
+// (a session that gave a frame waits for a change before the next: a new one answers at once)
+@(private = "file")
+wl_stream_session_again :: proc(ws: ^Wl_Stream, st: ^Wl_State) -> bool {
+	_ = st.lib.proxy_marshal_flags(ws.session, COPY_SESSION_DESTROY, nil, st.lib.proxy_get_version(ws.session), WL_MARSHAL_FLAG_DESTROY)
+	ws.session = nil
+	return wl_stream_session(ws) == .None
+}
+
+// The buffers put aside until no frame given can be in them.
+@(private = "file")
+wl_stream_retire :: proc(ws: ^Wl_Stream) {
+	has_any := ws.pool != nil
+	for b in ws.buffers { if b.proxy != nil { has_any = true; break } }
+	if !has_any { return }
+	collections.append(&ws.retired, Wl_Retired{buffers = ws.buffers, pool = ws.pool, calls = ws.calls})
+	ws.buffers, ws.pool = {}, nil
+	ws.next_buffer = 0
+}
+
+@(private = "file")
+wl_stream_retired_free :: proc(ws: ^Wl_Stream, all: bool) {
+	for i := ws.retired.count - 1; i >= 0; i -= 1 {
+		r := &ws.retired.data[i]
+		if !all && ws.calls < r.calls + 2 { continue }
+		for &b in r.buffers { wl_buffer_free(ws.st, &b) }
+		gpu_frame.pool_free(r.pool)
+		collections.unordered_remove(&ws.retired, i)
+	}
+}
+
+// The images of a pool made for `size`, each given to the compositor as a wl_buffer it has accepted.
+@(private = "file")
+wl_stream_gpu_buffers :: proc(ws: ^Wl_Stream, size: [2]i32) -> bool {
+	if ws.pool != nil && ws.buffer_size == size { return true }
+	st := ws.st
+	l := &st.lib
+	wl_stream_retire(ws)
+	pool := gpu_frame.pool_make(ws.device, size.x, size.y, ws.fourcc, ws.modifiers) or { return false }
+	ws.pool = pool
+	made_by: [STREAM_BUFFERS]^Wl_Params
+	for &b, i in ws.buffers {
+		image := &pool.images[i]
+		b = {image = image}
+		p := (memory.new(Wl_Params, st.allocator) or_else nil)
+		if p == nil { continue }
+		p.st = st
+		p.proxy = l.proxy_marshal_flags(st.dmabuf, DMABUF_CREATE_PARAMS, &st.tables.dmabuf_params, l.proxy_get_version(st.dmabuf), 0, nil)
+		if p.proxy == nil { memory.free(p, st.allocator); continue }
+		collections.append(&st.params, p)
+		made_by[i] = p
+		_ = l.proxy_add_listener(p.proxy, &st.listeners.dmabuf_params, p)
+		v := l.proxy_get_version(p.proxy)
+		_ = l.proxy_marshal_flags(p.proxy, DMABUF_PARAMS_ADD, nil, v, 0, image.fd, u32(0), u32(image.offset), u32(image.stride), u32(image.modifier >> 32), u32(image.modifier & 0xffff_ffff))
+		// (create, not create_immed: a compositor that does not take it says failed, and the connection stands)
+		_ = l.proxy_marshal_flags(p.proxy, DMABUF_PARAMS_CREATE, nil, v, 0, size.x, size.y, image.fourcc, u32(0))
+	}
+	start := time.monotonic_now()
+	settled :: proc(data: rawptr) -> bool {
+		for p in (^[STREAM_BUFFERS]^Wl_Params)(data)^ { if p != nil && p.buffer == nil && !p.refused { return false } }
+		return true
+	}
+	ok := true
+	for ok && !settled(&made_by) {
+		left := (ws.device.fault == .Buffer_Late ? 0 : DMABUF_TIMEOUT) - time.monotonic_since(start)
+		ok = left > 0 && wl_dispatch_wait(st, left, settled, &made_by)
+	}
+	if ws.device.fault == .Buffer_Refused {
+		// (a test's: refused, its answers late)
+		ok = false
+	}
+	for &b, i in ws.buffers {
+		p := made_by[i]
+		if p == nil { ok = false; continue }
+		if p.buffer == nil && !p.refused { p.late, ok = true, false; continue }
+		b.proxy = p.buffer
+		if p.refused { ok = false }
+		wl_params_free(p)
+	}
+	ws.buffer_size, ws.buffer_stride = size, 0
+	return ok
+}
+
+@(private = "file")
+wl_params_free :: proc(p: ^Wl_Params) {
+	st := p.st
+	l := &st.lib
+	_ = l.proxy_marshal_flags(p.proxy, DMABUF_PARAMS_DESTROY, nil, l.proxy_get_version(p.proxy), WL_MARSHAL_FLAG_DESTROY)
+	for q, i in collections.to_slice(&st.params) { if q == p { collections.unordered_remove(&st.params, i); break } }
+	memory.free(p, st.allocator)
+}
+
+@(private = "file")
+dmabuf_format :: proc "c" (data: rawptr, d: Wl_Proxy, format: u32) {}
+@(private = "file")
+dmabuf_modifier :: proc "c" (data: rawptr, d: Wl_Proxy, format, high, low: u32) {}
+
+@(private = "file")
+dmabuf_created :: proc "c" (data: rawptr, proxy: Wl_Proxy, buffer: Wl_Proxy) {
+	context = cb_ctx()
+	p := (^Wl_Params)(data)
+	p.buffer = buffer
+	if !p.late { return }
+	_ = p.st.lib.proxy_marshal_flags(buffer, WL_BUFFER_DESTROY, nil, p.st.lib.proxy_get_version(buffer), WL_MARSHAL_FLAG_DESTROY)
+	wl_params_free(p)
+}
+
+@(private = "file")
+dmabuf_failed :: proc "c" (data: rawptr, proxy: Wl_Proxy) {
+	context = cb_ctx()
+	p := (^Wl_Params)(data)
+	p.refused = true
+	if p.late { wl_params_free(p) }
+}
+
+@(private = "file")
+ss_dmabuf_device :: proc "c" (data: rawptr, s: Wl_Proxy, device: ^Wl_Array) {
+	ws := (^Wl_Stream)(data)
+	if device != nil && device.size == 8 { ws.drm_device = (^u64)(device.data)^ }
+}
+
+@(private = "file")
+ss_dmabuf_format :: proc "c" (data: rawptr, s: Wl_Proxy, format: u32, modifiers: ^Wl_Array) {
+	context = cb_ctx()
+	ws := (^Wl_Stream)(data)
+	if modifiers == nil { return }
+	for m in ([^]u64)(modifiers.data)[:modifiers.size / 8] { collections.append(&ws.pending_offers, Dmabuf_Format{format, m}) }
+}
+
+@(private = "file")
+ssc_linux_dmabuf :: proc "c" (data: rawptr, f: Wl_Proxy, format, w, h: u32) {
+	ws := (^Wl_Stream)(data)
+	ws.sc_fourcc, ws.sc_dmabuf_size = format, {i32(w), i32(h)}
+}
+
+@(private)
+wl_stream_close :: proc(stream: ^Stream) {
+	ws := (^Wl_Stream)(stream.impl)
+	if ws == nil { return }
+	wl_stream_end(ws)
+	memory.free(ws, stream.allocator)
+	stream.impl = nil
+}
+
+// Everything of a stream given back to the compositor.
+@(private = "file")
+wl_stream_end :: proc(ws: ^Wl_Stream) {
+	st := ws.st
+	l := &st.lib
+	wl_stream_frame_end(ws)
+	if ws.session != nil { l.proxy_marshal_flags(ws.session, COPY_SESSION_DESTROY, nil, l.proxy_get_version(ws.session), WL_MARSHAL_FLAG_DESTROY) }
+	if ws.source != nil { l.proxy_marshal_flags(ws.source, SOURCE_DESTROY, nil, l.proxy_get_version(ws.source), WL_MARSHAL_FLAG_DESTROY) }
+	ws.session, ws.source = nil, nil
+	for &b in ws.buffers { wl_buffer_free(st, &b) }
+	wl_stream_retired_free(ws, true)
+	gpu_frame.pool_free(ws.pool)
+	gpu_frame.device_release(ws.device)
+	ws.pool, ws.device = nil, nil
+	memory.free(ws.modifiers, ws.offers.allocator)
+	collections.destroy(&ws.offers)
+	collections.destroy(&ws.pending_offers)
+	collections.destroy(&ws.retired)
+	collections.destroy(&ws.expanded)
+	l.display_flush(st.display)
+}
+
+@(private)
+wl_stream_next :: proc(st: ^Wl_State, stream: ^Stream, timeout: time.Duration) -> (f: Stream_Frame, ok: bool, err: Error) {
+	ws := (^Wl_Stream)(stream.impl)
+	deadline := monotonic_ns() + i64(timeout)
+	ws.calls += 1
+	wl_stream_retired_free(ws, false)
+	for {
+		now := monotonic_ns()
+		// (the encoder could not read a frame of the pool)
+		if ws.gpu && (ws.gpu_failed || gpu_frame.refused(ws.pool)) && !wl_stream_gpu_drop(ws, stream) { return {}, false, ws.stopped ? .Gone : .Failed }
+		if ws.gpu && gpu_frame.again_take(ws.pool) && !wl_stream_again(ws) { return {}, false, ws.stopped ? .Gone : .Failed }
+		if ws.frame == nil {
+			if ws.stopped { return {}, false, .Gone }
+			due := stream_pacer_due(&stream.pacer)
+			ready_to_ask := ws.screencopy || ws.known
+			if now < due || !ready_to_ask {
+				if now >= deadline { return {}, false, .None }
+				// (the pace: only the end of the session cuts the wait short; the constraints: their done does)
+				until := ready_to_ask ? min(due, deadline) : deadline
+				done := ready_to_ask ? wl_stream_stopped : wl_stream_known
+				if !wl_dispatch_wait(st, time.Duration(max(until - now, 0)), done, ws) { return {}, false, .Failed }
+				continue
+			}
+			wl_stream_frame_start(ws) or e { return {}, false, e }
+			if ws.frame == nil { continue }   // (none on the card)
+		}
+		if ws.gpu && ws.stage == .Constraints && ws.sc_said {
+			if !wl_stream_sc_copy_gpu(ws) && !wl_stream_gpu_drop(ws, stream) { return {}, false, .Failed }
+			continue
+		}
+		if ws.stage == .Constraints || ws.stage == .Copying {
+			// (the frame stays asked past the deadline: the next call waits for it)
+			if now >= deadline { return {}, false, .None }
+			if !wl_dispatch_wait(st, time.Duration(deadline - now), wl_stream_frame_settled, ws) { return {}, false, .Failed }
+			continue
+		}
+		stage, frame_err, retry, filled := ws.stage, ws.err, ws.retry, ws.buffer
+		wl_stream_frame_end(ws)
+		if stage == .Failed {
+			if retry { continue }
+			// (a copy into the card's image that fails is not yet the end of the source)
+			if ws.gpu && frame_err != .Gone && wl_stream_gpu_drop(ws, stream) { continue }
+			return {}, false, frame_err != .None ? frame_err : .Failed
+		}
+		if ws.gpu && !gpu_frame.image_wait(ws.buffers[filled].image, DMABUF_TIMEOUT) {
+			if !wl_stream_gpu_drop(ws, stream) { return {}, false, .Failed }
+			continue
+		}
+		ws.next_buffer = (filled + 1) % ws.count
+		ws.copied = true
+		at := ws.present != 0 ? ws.present : monotonic_ns()
+		f, ok = wl_stream_frame(ws, stream, filled, at)
+		if !ok { return {}, false, .Gone }   // (the region is off its output: the output changed)
+		// The next frame asked now when it is due already (the conversion took the interval): the compositor fills the
+		// other buffer while the caller encodes this one.
+		if monotonic_ns() >= stream_pacer_due(&stream.pacer) && !ws.stopped && (ws.screencopy || ws.known) {
+			_ = wl_stream_frame_start(ws)
+		}
+		return f, true, .None
+	}
+}
+
+// A frame asked into the next buffer.
+@(private = "file")
+wl_stream_frame_start :: proc(ws: ^Wl_Stream) -> Error {
+	st := ws.st
+	l := &st.lib
+	ws.buffer = ws.next_buffer
+	ws.err, ws.retry, ws.present, ws.y_invert, ws.turn = .None, false, 0, false, .Normal
+	ws.done_since_start = false
+	ws.sc_said, ws.sc_fourcc = false, 0
+	if ws.gpu && !ws.screencopy {
+		// (no image on the card: the same frame in shared memory)
+		if !wl_stream_gpu_buffers(ws, ws.size) || !gpu_frame.image_prepare(ws.buffers[ws.next_buffer].image) {
+			ws.gpu_failed = true
+			return .None
+		}
+		ws.buffer = ws.next_buffer
+	}
+	if ws.screencopy {
+		o := wl_output_by_id(st, ws.output)
+		if o == nil { return .Gone }
+		// (screencopy's buffer is the output's, before its transform: the output's own says how it is turned)
+		ws.turn = Turn(u8(clamp(o.transform, 0, 7)))
+		ws.sc_has_format = false
+		ws.frame = l.proxy_marshal_flags(st.screencopy, SCREENCOPY_CAPTURE_OUTPUT, &st.tables.screencopy_frame, l.proxy_get_version(st.screencopy), 0, nil, i32(ws.cursor ? 1 : 0), o.proxy)
+		if ws.frame == nil { return .Failed }
+		ws.stage = .Constraints
+		l.proxy_add_listener(ws.frame, &st.listeners.stream_screencopy, ws)
+	} else {
+		if !ws.gpu && !wl_stream_buffers(ws, ws.size, format_stride(ws.size.x, ws.format), ws.format) { return .Failed }
+		ws.frame = l.proxy_marshal_flags(ws.session, COPY_SESSION_CREATE_FRAME, &st.tables.copy_frame, l.proxy_get_version(ws.session), 0, nil)
+		if ws.frame == nil { return .Failed }
+		l.proxy_add_listener(ws.frame, &st.listeners.stream_frame, ws)
+		v := l.proxy_get_version(ws.frame)
+		l.proxy_marshal_flags(ws.frame, COPY_FRAME_ATTACH_BUFFER, nil, v, 0, ws.buffers[ws.buffer].proxy)
+		// (the whole buffer: what it holds is the frame two before, not the one the compositor last wrote in it)
+		l.proxy_marshal_flags(ws.frame, COPY_FRAME_DAMAGE_BUFFER, nil, v, 0, i32(0), i32(0), ws.size.x, ws.size.y)
+		l.proxy_marshal_flags(ws.frame, COPY_FRAME_CAPTURE, nil, v, 0)
+		ws.stage = .Copying
+	}
+	l.display_flush(st.display)
+	return .None
+}
+
+@(private = "file")
+wl_stream_frame_end :: proc(ws: ^Wl_Stream) {
+	if ws.frame == nil { return }
+	l := &ws.st.lib
+	op := u32(ws.screencopy ? SCREENCOPY_FRAME_DESTROY : COPY_FRAME_DESTROY)
+	l.proxy_marshal_flags(ws.frame, op, nil, l.proxy_get_version(ws.frame), WL_MARSHAL_FLAG_DESTROY)
+	ws.frame = nil
+}
+
+// screencopy's frame copied into an image of the card. False: it takes none, or the image cannot be made.
+@(private = "file")
+wl_stream_sc_copy_gpu :: proc(ws: ^Wl_Stream) -> bool {
+	if ws.sc_fourcc != ws.fourcc || !wl_stream_gpu_buffers(ws, ws.sc_dmabuf_size) { return false }
+	if ws.stage != .Constraints { return true }   // (the frame failed meanwhile)
+	ws.buffer = ws.next_buffer
+	if !gpu_frame.image_prepare(ws.buffers[ws.buffer].image) { return false }
+	wl_stream_sc_request(ws)
+	return true
+}
+
+// The buffers made for `size`, `stride` and `format`, unless they are already.
+@(private = "file")
+wl_stream_buffers :: proc(ws: ^Wl_Stream, size: [2]i32, stride: i32, format: u32) -> bool {
+	if ws.buffers[0].proxy != nil && ws.buffer_size == size && ws.buffer_stride == stride && ws.buffer_format == format { return true }
+	wl_stream_retire(ws)
+	ws.buffer = 0
+	for &b in ws.buffers[:ws.count] {
+		made := wl_buffer_make(ws.st, size, stride, format) or {
+			for &x in ws.buffers { wl_buffer_free(ws.st, &x) }
+			return false
+		}
+		b = made
+	}
+	ws.buffer_size, ws.buffer_stride, ws.buffer_format = size, stride, format
+	return true
+}
+
+// screencopy's buffer is said: the copy asked (with damage after the first: the compositor waits for a change; the
+// first is a plain copy, or a still screen would never give one).
+@(private = "file")
+wl_stream_sc_copy :: proc(ws: ^Wl_Stream) {
+	if ws.stage != .Constraints { return }
+	if ws.gpu { ws.sc_said = true; return }   // (its image may be made, and that dispatches: not from here)
+	if !ws.sc_has_format { wl_stream_fail(ws, .Unsupported); return }
+	if !wl_stream_buffers(ws, ws.sc_size, ws.sc_stride, ws.sc_format) { wl_stream_fail(ws, .Failed); return }
+	wl_stream_sc_request(ws)
+}
+
+@(private = "file")
+wl_stream_sc_request :: proc(ws: ^Wl_Stream) {
+	l := &ws.st.lib
+	op := u32(SCREENCOPY_FRAME_COPY)
+	if ws.copied && ws.st.screencopy_version >= SCREENCOPY_COPY_WITH_DAMAGE_SINCE { op = SCREENCOPY_FRAME_COPY_WITH_DAMAGE }
+	l.proxy_marshal_flags(ws.frame, op, nil, l.proxy_get_version(ws.frame), 0, ws.buffers[ws.buffer].proxy)
+	ws.stage = .Copying
+	_ = l.display_flush(ws.st.display)
+}
+
+@(private = "file")
+wl_stream_fail :: proc(ws: ^Wl_Stream, err: Error) {
+	if ws.stage == .Ready || ws.stage == .Failed { return }
+	ws.stage = .Failed
+	ws.err = err
+}
+
+// The filled buffer as the stream's frame, placed on the desktop.
+@(private = "file")
+wl_stream_frame :: proc(ws: ^Wl_Stream, stream: ^Stream, filled: int, at: i64) -> (Stream_Frame, bool) {
+	b := ws.buffers[filled]
+	w, h := turned_size(ws.buffer_size.x, ws.buffer_size.y, ws.turn)
+	if b.image != nil {
+		f := Frame{width = w, height = h}
+		wl_stream_place(ws, &f)
+		return stream_frame_gpu(stream, f, {image = b.image, turn = u8(ws.turn), y_invert = ws.y_invert}, at)
+	}
+	src := ([^]u8)(b.mem)[:b.bytes]
+	if stream.options.encode && !ws.is_window && ws.turn == .Normal && !ws.y_invert && (ws.buffer_format == SHM_XRGB8888 || ws.buffer_format == SHM_ARGB8888) {
+		f := Frame{pixels = src, width = w, height = h, stride = ws.buffer_stride}
+		wl_stream_place(ws, &f)
+		return stream_frame_in_place(stream, f, at)
+	}
+	order := Pixel_Order.BGRA
+	if ws.buffer_format == SHM_ABGR8888 || ws.buffer_format == SHM_XBGR8888 { order = .RGBA }
+	opaque := ws.opaque || ws.buffer_format == SHM_XRGB8888 || ws.buffer_format == SHM_XBGR8888
+	stride := ws.buffer_stride
+	if format_bytes(ws.buffer_format) == 3 {
+		format_expand(&ws.expanded, src, ws.buffer_size.x, ws.buffer_size.y, stride, ws.buffer_format)
+		src, stride, opaque = collections.to_slice(&ws.expanded), ws.buffer_size.x * 4, true
+	}
+	dst := stream_frame_target(stream, w, h)
+	f := frame_from_buffer_into(dst, src, ws.buffer_size.x, ws.buffer_size.y, stride, order, ws.turn, ws.y_invert, opaque)
+	wl_stream_place(ws, &f)
+	return stream_frame_finish(stream, f, at)
+}
+
+// Where the stream's whole frame is on the desktop, and its scale.
+@(private = "file")
+wl_stream_place :: proc(ws: ^Wl_Stream, f: ^Frame) {
+	st := ws.st
+	if !ws.is_window {
+		if o := wl_output_by_id(st, ws.output); o != nil {
+			r, _ := wl_output_place(o)
+			f.origin = {r.x, r.y}
+			f.scale = r.w > 0 ? f32(f.width) / f32(r.w) : 1
+		}
+	} else {
+		t: ^Wl_Toplevel
+		for x in collections.to_slice(&st.toplevels) { if x.id == ws.toplevel { t = x } }
+		if t != nil && t.has_rect && t.rect.w > 0 {
+			f.origin = {t.rect.x, t.rect.y}
+			f.scale = f32(f.width) / f32(t.rect.w)
+		} else {
+			scale: f32 = 1
+			for o in collections.to_slice(&st.outputs) { _, s := wl_output_place(o); scale = max(scale, s) }
+			f.scale = scale
+		}
+	}
+}
+
+@(private = "file")
+wl_stream_known :: proc(data: rawptr) -> bool {
+	ws := (^Wl_Stream)(data)
+	return ws.known || ws.stopped
+}
+
+@(private = "file")
+wl_stream_stopped :: proc(data: rawptr) -> bool { return (^Wl_Stream)(data).stopped }
+
+@(private = "file")
+wl_stream_frame_settled :: proc(data: rawptr) -> bool {
+	ws := (^Wl_Stream)(data)
+	return ws.stage == .Ready || ws.stage == .Failed || (ws.stage == .Constraints && ws.sc_said)
+}
+
+@(private = "file")
+Wl_Callback_Listener :: struct {
+	done: proc "c" (data: rawptr, cb: Wl_Proxy, serial: u32),
+}
+@(private = "file")
+roundtrip_listener := Wl_Callback_Listener{proc "c" (data: rawptr, cb: Wl_Proxy, serial: u32) { (^bool)(data)^ = true }}
+
+// wl_display_roundtrip bounded by ROUNDTRIP_TIMEOUT: a wl_display.sync, and what comes before its answer dispatched.
+// False: no answer in time, or the connection broke; the connection is then given up (`broken`), and the next call of
+// the session opens another.
+@(private)
+wl_roundtrip :: proc(st: ^Wl_State) -> bool {
+	if st.broken { return false }
+	l := &st.lib
+	answered := false
+	cb := l.proxy_marshal_flags(Wl_Proxy(st.display), WL_DISPLAY_SYNC, l.callback_interface, l.proxy_get_version(Wl_Proxy(st.display)), 0, nil)
+	if cb == nil { st.broken = true; return false }
+	l.proxy_add_listener(cb, &roundtrip_listener, &answered)
+	start := time.monotonic_now()
+	for !answered {
+		left := ROUNDTRIP_TIMEOUT - time.monotonic_since(start)
+		if left <= 0 || !wl_dispatch_wait(st, left, proc(data: rawptr) -> bool { return (^bool)(data)^ }, &answered) {
+			st.broken = true
+			break
+		}
+	}
+	// (destroyed before `answered` goes: a late answer finds no listener)
+	l.proxy_destroy(cb)
+	return answered
+}
+
+// Dispatches what came, waiting up to `wait` for more unless `done` says it is there already. False: the connection is
+// broken.
+@(private = "file")
+wl_dispatch_wait :: proc(st: ^Wl_State, wait: time.Duration, done: proc(data: rawptr) -> bool, data: rawptr) -> bool {
+	l := &st.lib
+	d := st.display
+	if l.display_dispatch_pending(d) < 0 { return false }
+	if done(data) { l.display_flush(d); return true }
+	for l.display_prepare_read(d) != 0 {
+		if l.display_dispatch_pending(d) < 0 { return false }
+	}
+	if done(data) {
+		l.display_cancel_read(d)
+		l.display_flush(d)
+		return true
+	}
+	if l.display_flush(d) < 0 && posix.errno() != .EAGAIN {
+		l.display_cancel_read(d)
+		return false
+	}
+	ms := i32(0)
+	if wait > 0 { ms = i32(max(time.duration_milliseconds(wait), 1)) }
+	p := posix.pollfd{fd = posix.FD(st.fd), events = posix.POLLIN}
+	if posix.poll(&p, 1, ms) > 0 {
+		if p.revents & (posix.POLLHUP | posix.POLLERR | i16(0x0020)) != 0 && ((p.revents & posix.POLLIN) == 0) {
+			l.display_cancel_read(d)
+			return false
+		}
+		if l.display_read_events(d) < 0 { return false }
+		return l.display_dispatch_pending(d) >= 0
+	}
+	l.display_cancel_read(d)
+	return true
+}
+
+// a stream's ext_image_copy_capture_session_v1 events: the constraints, taken whole at done
+
+@(private = "file")
+ss_buffer_size :: proc "c" (data: rawptr, s: Wl_Proxy, w, h: u32) { (^Wl_Stream)(data).pending_size = {i32(w), i32(h)} }
+
+@(private = "file")
+ss_shm_format :: proc "c" (data: rawptr, s: Wl_Proxy, format: u32) {
+	context = cb_ctx()
+	ws := (^Wl_Stream)(data)
+	if format_rank(format) > (ws.pending_has_format ? format_rank(ws.pending_format) : 0) {
+		ws.pending_format = format
+		ws.pending_has_format = true
+	}
+}
+
+@(private = "file")
+ss_done :: proc "c" (data: rawptr, s: Wl_Proxy) {
+	ws := (^Wl_Stream)(data)
+	ws.size, ws.format, ws.has_format = ws.pending_size, ws.pending_format, ws.pending_has_format
+	ws.pending_has_format = false
+	ws.offers, ws.pending_offers = ws.pending_offers, ws.offers
+	collections.clear(&ws.pending_offers)
+	ws.known = (ws.has_format || ws.offers.count > 0) && ws.size.x > 0 && ws.size.y > 0
+	ws.done_since_start = true
+}
+
+@(private = "file")
+ss_stopped :: proc "c" (data: rawptr, s: Wl_Proxy) {
+	ws := (^Wl_Stream)(data)
+	ws.stopped = true
+	if ws.frame != nil && ws.stage != .Ready && ws.stage != .Failed {
+		ws.stage = .Failed
+		ws.err = .Gone
+	}
+}
+
+// a stream's ext_image_copy_capture_frame_v1 events
+
+@(private = "file")
+sf_transform :: proc "c" (data: rawptr, f: Wl_Proxy, transform: u32) { (^Wl_Stream)(data).turn = Turn(u8(min(transform, 7))) }
+
+@(private = "file")
+sf_presentation_time :: proc "c" (data: rawptr, f: Wl_Proxy, sec_hi, sec_lo, nsec: u32) {
+	(^Wl_Stream)(data).present = presentation_ns(sec_hi, sec_lo, nsec)
+}
+
+@(private = "file")
+sf_ready :: proc "c" (data: rawptr, f: Wl_Proxy) {
+	ws := (^Wl_Stream)(data)
+	if ws.stage == .Copying { ws.stage = .Ready }
+}
+
+// A frame that failed on the buffer's constraints is asked again: at once when the new constraints were said already,
+// else once they are (known goes false until the session's done).
+@(private = "file")
+sf_failed :: proc "c" (data: rawptr, f: Wl_Proxy, reason: u32) {
+	ws := (^Wl_Stream)(data)
+	if ws.stage == .Ready || ws.stage == .Failed { return }
+	ws.stage = .Failed
+	switch reason {
+	case COPY_FAILED_BUFFER_CONSTRAINTS:
+		ws.retry = true
+		if !ws.done_since_start { ws.known = false }
+	case COPY_FAILED_STOPPED:
+		ws.err = .Gone
+		ws.stopped = true
+	case:
+		ws.err = .Failed
+	}
+}
+
+// a stream's zwlr_screencopy_frame_v1 events
+
+@(private = "file")
+ssc_buffer :: proc "c" (data: rawptr, f: Wl_Proxy, format, w, h, stride: u32) {
+	context = cb_ctx()
+	ws := (^Wl_Stream)(data)
+	if format_rank(format) > (ws.sc_has_format ? format_rank(ws.sc_format) : 0) {
+		ws.sc_format, ws.sc_has_format = format, true
+		ws.sc_size, ws.sc_stride = {i32(w), i32(h)}, i32(stride)
+	}
+	// (before version 3 no buffer_done follows: the one buffer event is all)
+	if ws.st.screencopy_version < SCREENCOPY_BUFFER_DONE_SINCE { wl_stream_sc_copy(ws) }
+}
+
+@(private = "file")
+ssc_flags :: proc "c" (data: rawptr, f: Wl_Proxy, flags: u32) { (^Wl_Stream)(data).y_invert = flags & SCREENCOPY_FLAG_Y_INVERT != 0 }
+
+@(private = "file")
+ssc_ready :: proc "c" (data: rawptr, f: Wl_Proxy, sec_hi, sec_lo, nsec: u32) {
+	ws := (^Wl_Stream)(data)
+	ws.present = presentation_ns(sec_hi, sec_lo, nsec)
+	if ws.stage == .Copying { ws.stage = .Ready }
+}
+
+@(private = "file")
+ssc_failed :: proc "c" (data: rawptr, f: Wl_Proxy) {
+	ws := (^Wl_Stream)(data)
+	if ws.stage == .Ready || ws.stage == .Failed { return }
+	ws.stage = .Failed
+	ws.err = .Failed
+}
+
+@(private = "file")
+ssc_buffer_done :: proc "c" (data: rawptr, f: Wl_Proxy) {
+	context = cb_ctx()
+	wl_stream_sc_copy((^Wl_Stream)(data))
+}
+
+// A presentation time (seconds in two halves, nanoseconds) in nanoseconds.
+@(private = "file")
+presentation_ns :: proc "contextless" (sec_hi, sec_lo, nsec: u32) -> i64 {
+	return i64(u64(sec_hi) << 32 | u64(sec_lo)) * 1_000_000_000 + i64(nsec)
+}

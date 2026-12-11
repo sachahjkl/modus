@@ -1,0 +1,62 @@
+#module ui
+
+// A pill: a short label of a colour, as wide as its words, rounded at its ends: a light wash of the colour, a line of it
+// around, an icon (Lucide's) and the words in the colour lightened. A version, a kind of change, a state, a tag. Where a
+// tile (tile) is a block of full colour that reads as a button, a pill is a mark on the page.
+//
+//	ui.pill("added", "Added", lucide.SPARKLES, ui.hue(.Green))
+//	ui.pill("ver", "1.2.0", lucide.TAG, ui.color("accent"), {mono = true})
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "../draw"
+#import "../font"
+#import "std:os"
+
+Pill_Options :: struct {
+	mono: bool,   // its words in the monospace face (a version, a hash)
+}
+
+// How light the words and the icon are over the colour, the wash under them and the line around, of the colour.
+@(private = "file") PILL_INK_LIGHT :: 0.25
+@(private = "file") PILL_WASH :: 0.16
+@(private = "file") PILL_LINE :: 0.55
+// Its padding at the ends, in em, before the rules of rounded ends (spacing.md); its icon's cell and size, its words' size.
+@(private = "file") PILL_PAD_EM :: 0.65
+@(private = "file") PILL_ICON_CELL_EM :: 1.1
+@(private = "file") PILL_ICON_EM :: 0.85
+@(private = "file") PILL_TEXT_EM :: 0.88
+
+// A pill of colour `c` (`icon` "": none). Its height is the text's line (dense), its width its words'. It takes no press.
+pill :: proc(id, text, icon: string, c: Color, o: Pill_Options = Pill_Options{}) {
+	em := font_size()
+	ink := draw.mix(c, Color{1, 1, 1, 1}, PILL_INK_LIGHT)
+	h := math.round(dense(em * 1.55))
+	next({width = children_sum(), height = px(h), axis = .X, cross = .Center, radius = h * 0.5,
+		bg = c * {1, 1, 1, PILL_WASH}, border = c * {1, 1, 1, PILL_LINE}})
+	b := build_box({.Draw_Background, .Draw_Border, .Fixed_Radius}, fmt.temp("###{}", id))
+	a11y_default(b, {role = .Label, name = text})
+	push_parent(b)
+	defer pop_parent()
+	// (the rules of rounded ends: the icon concentric with its end, the words' end given back what the round takes, the
+	// gap the one seen between the icon and the capitals)
+	text_font := o.mono ? mono_font() : top_style().font
+	tm := font.metrics(gs().fonts, text_font, em * PILL_TEXT_EM)
+	line := math.ceiling(tm.line_height)
+	pad := em * PILL_PAD_EM
+	words_end := math.round(pad + round_end_edge(h * 0.5, h * 0.5))
+	if icon != "" {
+		cell, size := math.round(em * PILL_ICON_CELL_EM), em * PILL_ICON_EM
+		spacer(px(math.round(concentric_end_inset(h, cell))))
+		next({width = px(cell), height = pct(1), font = lucide_icons(), font_size = size, fg = ink, text_align = .Center, text_pad = 0})
+		a11y({ignore = true})
+		build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###icon", icon))
+		spacer(px(math.round(max(0, icon_gap((h - line) * 0.5, pad, line, tm.cap_height) - (cell - size) * 0.5))))
+	} else {
+		spacer(px(words_end))
+	}
+	next({width = text_size(0), height = pct(1), fg = ink, text_pad = 0, font = o.mono ? mono_font() : nil, font_size = em * PILL_TEXT_EM})
+	a11y({ignore = true})
+	build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###text", text))
+	spacer(px(words_end))
+}

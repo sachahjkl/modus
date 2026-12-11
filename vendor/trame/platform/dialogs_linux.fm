@@ -1,0 +1,263 @@
+#+build linux
+#module platform
+
+// File dialogs and shell actions on Linux (the dialogs module has the API and the pure filter logic). The first choice is the
+// FileChooser portal (org.freedesktop.portal.FileChooser over D-Bus), which works under a sandbox and
+// matches the user's desktop; without one, zenity (GNOME) or kdialog (KDE) spawned as a child, its chosen paths read from
+// its stdout. open_url goes through the portal's OpenURI (except file: URIs, which OpenURI forbids), else xdg-open;
+// open_path and reveal_in_folder go through xdg-open.
+//
+// A dialog blocks until the user closes it: call it from a worker of the app's blocking pool, never from the frame loop
+// the dialogs module says so). The child's stdout is captured through a pipe with posix_spawn file actions.
+
+#import "base:runtime"
+#import "std:strings"
+#import "std:sys/posix"
+#import "std:text/ascii"
+base :: #import "../base"
+i18n :: #import "../i18n"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+open_file_dialog :: proc(d: File_Dialog, allocator: Allocator = context.allocator, loc := #caller_location) -> Dialog_Result {
+	base.blocking("platform.open_file_dialog", loc)
+	if dialog_test_hook != nil { return dialog_test_hook(DIALOG_OPEN, d, allocator) }
+	return file_dialog_spawn(DIALOG_OPEN, d, allocator)
+}
+
+save_file_dialog :: proc(d: File_Dialog, allocator: Allocator = context.allocator, loc := #caller_location) -> Dialog_Result {
+	base.blocking("platform.save_file_dialog", loc)
+	if dialog_test_hook != nil { return dialog_test_hook(DIALOG_SAVE, d, allocator) }
+	return file_dialog_spawn(DIALOG_SAVE, d, allocator)
+}
+
+pick_folder_dialog :: proc(d: File_Dialog, allocator: Allocator = context.allocator, loc := #caller_location) -> Dialog_Result {
+	base.blocking("platform.pick_folder_dialog", loc)
+	if dialog_test_hook != nil { return dialog_test_hook(DIALOG_FOLDER, d, allocator) }
+	return file_dialog_spawn(DIALOG_FOLDER, d, allocator)
+}
+
+open_url :: proc(url: string, loc := #caller_location) -> bool {
+	base.blocking("platform.open_url", loc)
+	if base.restricted() { return false }   // (root opens nothing of the user's: base.restricted)
+	// org.freedesktop.portal.OpenURI.OpenURI forbids file: URIs (local files require OpenFile with a file descriptor).
+	if !ascii.has_prefix_fold(url, "file:") && portal_open_uri(url) { return true }
+	return launch_detached({"xdg-open", url})
+}
+open_path :: proc(path: string, loc := #caller_location) -> bool {
+	base.blocking("platform.open_path", loc)
+	if base.restricted() { return false }
+	// org.freedesktop.portal.OpenURI.OpenURI forbids file: URIs, so calling it with call_noreply silently drops the open.
+	return launch_detached({"xdg-open", path})
+}
+
+// Reveal a file in the file manager with it selected: the GTK file managers answer the D-Bus
+// org.freedesktop.FileManager1.ShowItems; without a D-Bus client here, open the containing folder (xdg-open on the
+// parent), which every desktop handles. Selecting the item itself is the portal's job, noted for later.
+reveal_in_folder :: proc(path: string, loc := #caller_location) -> bool {
+	base.blocking("platform.reveal_in_folder", loc)
+	if base.restricted() { return false }
+	dir := path
+	if i := strings.last_index_byte(path, '/'); i > 0 { dir = path[:i] }
+	return launch_detached({"xdg-open", dir})
+}
+
+////////////////////////////////
+// zenity / kdialog
+
+@(private)
+file_dialog_spawn :: proc(kind: int, d: File_Dialog, allocator: Allocator = context.allocator) -> Dialog_Result {
+	// the portal first (it works under a sandbox and matches the desktop); zenity / kdialog when it is absent
+	if r := portal_file_dialog(kind, d, allocator); r.status != .Unsupported { return r }
+	if have_program("zenity") { return zenity_dialog(kind, d, allocator) }
+	if have_program("kdialog") { return kdialog_dialog(kind, d, allocator) }
+	return {status = .Unsupported}
+}
+
+@(private)
+zenity_dialog :: proc(kind: int, d: File_Dialog, allocator: Allocator = context.allocator) -> Dialog_Result {
+	args := collections.array_make(string, 0, context.temp_allocator)
+	collections.append_slice(&args, []string{"zenity", "--file-selection"})
+	if d.title != "" { collections.append(&args, (strings.concatenate([]string{"--title=", d.title}, context.temp_allocator) or_else "")) }
+	switch kind {
+	case DIALOG_SAVE: collections.append(&args, "--save"); if d.overwrite_prompt { collections.append(&args, "--confirm-overwrite") }
+	case DIALOG_FOLDER: collections.append(&args, "--directory")
+	}
+	if kind == DIALOG_OPEN && d.multiple { collections.append_slice(&args, []string{"--multiple", "--separator=\n"}) }
+	start := dialog_start_dir(d)
+	if start != "" {
+		name := kind == DIALOG_SAVE && d.suggested_name != "" ? d.suggested_name : ""
+		fn := name != "" ? (strings.concatenate([]string{start, "/", name}, context.temp_allocator) or_else "") : start
+		collections.append(&args, (strings.concatenate([]string{"--filename=", fn}, context.temp_allocator) or_else ""))
+	}
+	for f in d.filters {
+		pats := filter_patterns(f, context.temp_allocator)
+		// zenity: --file-filter="Name | *.png *.jpg"
+		spaced, _ := strings.replace_all(pats, ";", " ", context.temp_allocator)
+		collections.append(&args, (strings.concatenate([]string{"--file-filter=", f.name, " | ", spaced}, context.temp_allocator) or_else ""))
+	}
+	if d.all_files { collections.append(&args, (strings.concatenate([]string{"--file-filter=", i18n.tr("All files"), " | *"}, context.temp_allocator) or_else "")) }
+	out, code := run_capture(collections.to_slice(&args))
+	return parse_dialog_output(out, code, d.filter_index, allocator)
+}
+
+@(private)
+kdialog_dialog :: proc(kind: int, d: File_Dialog, allocator: Allocator = context.allocator) -> Dialog_Result {
+	args := collections.array_make(string, 0, context.temp_allocator)
+	collections.append(&args, "kdialog")
+	start := dialog_start_dir(d)
+	if start == "" { start = "." }
+	filt := kdialog_filter(d)
+	switch kind {
+	case DIALOG_OPEN:
+		collections.append_slice(&args, []string{d.multiple ? "--getopenfilename" : "--getopenfilename", start, filt})
+		if d.multiple { collections.append_slice(&args, []string{"--multiple", "--separate-output"}) }
+	case DIALOG_SAVE:
+		name := d.suggested_name != "" ? (strings.concatenate([]string{start, "/", d.suggested_name}, context.temp_allocator) or_else "") : start
+		collections.append_slice(&args, []string{"--getsavefilename", name, filt})
+	case DIALOG_FOLDER:
+		collections.append_slice(&args, []string{"--getexistingdirectory", start})
+	}
+	if d.title != "" { collections.append_slice(&args, []string{"--title", d.title}) }
+	out, code := run_capture(collections.to_slice(&args))
+	return parse_dialog_output(out, code, d.filter_index, allocator)
+}
+
+@(private)
+kdialog_filter :: proc(d: File_Dialog) -> string {
+	if len(d.filters) == 0 { return "*" }
+	b := strings.builder_make(0, context.temp_allocator)
+	for f, i in d.filters {
+		if i > 0 { strings.builder_write_byte(&b, '\n') }
+		pats := filter_patterns(f, context.temp_allocator)
+		spaced, _ := strings.replace_all(pats, ";", " ", context.temp_allocator)
+		strings.builder_write_string(&b, spaced)
+		strings.builder_write_byte(&b, '|')
+		strings.builder_write_string(&b, f.name)
+	}
+	return strings.to_string(&b)
+}
+
+@(private)
+dialog_start_dir :: proc(d: File_Dialog) -> string {
+	if d.start_dir != "" { return d.start_dir }
+	if d.start_known != .None { return known_folder_path(d.start_known, context.temp_allocator) }
+	return ""
+}
+
+@(private)
+parse_dialog_output :: proc(out: string, code: int, filter_index: int, allocator: Allocator) -> Dialog_Result {
+	if code != 0 { return {status = .Cancelled} }
+	trimmed := strings.trim_space(out)
+	if trimmed == "" { return {status = .Cancelled} }
+	lines, _ := strings.split(trimmed, "\n", context.temp_allocator)
+	paths := collections.array_make(string, 0, allocator)
+	for l in lines {
+		s := strings.trim_space(l)
+		if s != "" { collections.append(&paths, (strings.clone(s, allocator) or_else "")) }
+	}
+	if paths.count == 0 { return {status = .Cancelled} }
+	return {status = .Chosen, paths = collections.to_slice(&paths), filter = filter_index}
+}
+
+////////////////////////////////
+// spawning
+
+@(private)
+have_program :: proc(name: string) -> bool {
+	path := posix.getenv("PATH")
+	if path == nil { return false }
+	rest := string(path)
+	for dir in strings.split_iterator(&rest, ":") {
+		if dir == "" { continue }
+		full := (strings.concatenate([]string{dir, "/", name}, context.temp_allocator) or_else "")
+		c := (strings.clone_to_cstring(full, context.temp_allocator) or_else nil)
+		if posix.access(c, posix.Mode_Flags{.X_OK}) == .OK { return true }
+	}
+	return false
+}
+
+// (Linux) Starts args[0] with its arguments, detached (fire and forget: xdg-open, an application of "Open with"), its
+// output nowhere. True when the start itself succeeded: a program that is not there is not seen here. A shell in between
+// starts it in the background and ends at once: the program is the system's child from then on, and waiting for the
+// shell leaves no zombie.
+launch_detached :: proc(args: []string, loc := #caller_location) -> bool {
+	base.blocking("platform.launch_detached", loc)
+	if len(args) == 0 { return false }
+	program := program_allowed(args[0]) or { return false }
+	SHELL_ARGS := [4]string{base.restricted() ? "/bin/sh" : "sh", "-c", `"$@" >/dev/null 2>&1 </dev/null &`, "sh"}
+	argv, _ := memory.make_slice(cstring, len(SHELL_ARGS) + len(args) + 1, context.temp_allocator)
+	for a, i in SHELL_ARGS { argv[i] = (strings.clone_to_cstring(a, context.temp_allocator) or_else nil) }
+	for a, i in args { argv[len(SHELL_ARGS) + i] = (strings.clone_to_cstring(i == 0 ? program : a, context.temp_allocator) or_else nil) }
+	child: posix.pid_t
+	if posix.posix_spawnp(&child, argv[0], nil, nil, raw_data(argv), posix.environ) != .NONE { return false }
+	st: i32
+	posix.waitpid(child, &st, {})
+	return true
+}
+
+// The program to spawn for `name`. Restricted (base.restricted: root), a name is looked for only in the system's folders,
+// never on the PATH, which may be the user's (sudo -E, a root shell that kept it); a path must be trusted_program's.
+// Unrestricted: as given, for posix_spawnp.
+@(private)
+program_allowed :: proc(name: string) -> (program: string, ok: bool) {
+	if !base.restricted() { return name, true }
+	if strings.contains_rune(name, '/') { return name, base.trusted_program(name) }
+	for dir in ([]string{"/run/current-system/sw/bin/", "/usr/bin/", "/bin/"}) {
+		p := (strings.concatenate([]string{dir, name}, context.temp_allocator) or_else "")
+		if posix.access((strings.clone_to_cstring(p, context.temp_allocator) or_else nil), {.X_OK}) == .OK { return p, true }
+	}
+	return "", false
+}
+
+// The posix_spawn file-action helpers std:sys/posix does not wrap. The actions object is opaque; a byte buffer large
+// enough for glibc / musl stands in (both are well under 128 bytes).
+@(private = "file") SPAWN_FILE_ACTIONS_BYTES :: 128
+@(private) Spawn_File_Actions :: struct { _: [SPAWN_FILE_ACTIONS_BYTES]u8 }
+spawnlib :: #foreign "system:c"
+@(default_calling_convention = "c", private)
+#foreign spawnlib {
+	posix_spawn_file_actions_init    :: proc(fa: ^Spawn_File_Actions) -> i32 ---
+	posix_spawn_file_actions_destroy :: proc(fa: ^Spawn_File_Actions) -> i32 ---
+	posix_spawn_file_actions_adddup2 :: proc(fa: ^Spawn_File_Actions, fd, newfd: i32) -> i32 ---
+	posix_spawn_file_actions_addclose:: proc(fa: ^Spawn_File_Actions, fd: i32) -> i32 ---
+}
+
+@(private = "file") RUN_CAPTURE_CHUNK_BYTES :: 4096
+
+// Runs args[0], captures its stdout to EOF, waits, and returns the text and the exit code. A pipe is set as the
+// child's fd 1 through posix_spawn file actions.
+@(private)
+run_capture :: proc(args: []string) -> (out: string, code: int) {
+	if len(args) == 0 { return "", 1 }
+	program := program_allowed(args[0]) or { return "", 1 }
+	fds: [2]posix.FD
+	if posix.pipe(&fds) != 0 { return "", 1 }
+	read_fd, write_fd := fds[0], fds[1]
+	argv, _ := memory.make_slice(cstring, len(args) + 1, context.temp_allocator)
+	for a, i in args { argv[i] = (strings.clone_to_cstring(i == 0 ? program : a, context.temp_allocator) or_else nil) }
+	fa: Spawn_File_Actions
+	posix_spawn_file_actions_init(&fa)
+	posix_spawn_file_actions_adddup2(&fa, i32(write_fd), i32(posix.STDOUT_FILENO))
+	posix_spawn_file_actions_addclose(&fa, i32(read_fd))
+	child: posix.pid_t
+	rc := posix.posix_spawnp(&child, argv[0], &fa, nil, raw_data(argv), posix.environ)
+	posix_spawn_file_actions_destroy(&fa)
+	posix.close(write_fd)
+	if rc != .NONE { posix.close(read_fd); return "", 1 }
+	// read the child's stdout
+	buf: [RUN_CAPTURE_CHUNK_BYTES]u8
+	b := collections.array_make(u8, 0, context.temp_allocator)
+	for {
+		n := posix.read(read_fd, &buf[0], len(buf))
+		if n <= 0 { break }
+		collections.append_slice(&b, buf[:n])
+	}
+	posix.close(read_fd)
+	st: i32
+	posix.waitpid(child, &st, {})
+	code = int((st >> 8) & 0xff)
+	out = string(collections.to_slice(&b))
+	return
+}

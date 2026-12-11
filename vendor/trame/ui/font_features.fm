@@ -1,0 +1,264 @@
+#module ui
+
+// A face's OpenType features, chosen by the person (docs/font-picker.md, "Features"; its reasons:
+// src/md/features/font-picker.md): a button beside a font picker, "Features (N)", that opens the face's own features,
+// grouped, each a check box with its name, its tag and a sample drawn with that feature on. "Defaults" gives the
+// family's defaults back (font.default_features). The value is a feature list as a preference stores it
+// (font.features_parse: "cv01,zero,-ss01"; "": the defaults).
+//
+// Its machines:
+//   facts of a face: not asked -> Reading (a chore reads its tables) -> Ready; not read again
+//   the button:      closed -> (a click on it) -> open -> (a click on it, Escape, a press outside) -> closed
+
+#import "base:runtime"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
+#import "../font"
+i18n :: #import "../i18n"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// What a face says of itself that a person chooses by: its OpenType features (font.face_features) and its weights when
+// it is variable (wght's range; 0: not variable). Read on a chore: the tables are the face's file.
+Font_Face_Facts :: struct {
+	ready:      bool,
+	features:   []font.Feature_Info,   // (heap)
+	weight_min: f32,
+	weight_max: f32,
+}
+
+// The facts of the face `id` (a cascade's: its first face), once read; nil until then: the first ask reads them on a
+// chore, an answer at a later build. Kept in `fam` for the State's life (a face is read once).
+font_families_facts :: proc(fam: ^Font_Families, id: font.Font_Id) -> ^Font_Face_Facts {
+	s := gs()
+	if id == 0 || s.fonts == nil { return nil }
+	key := font.primary_face(s.fonts, id)
+	if key == 0 { return nil }
+	if f := collections.get_ptr(&fam.facts, key); f != nil { return f.ready ? f : nil }
+	if (fam.facts.entries == nil) { fam.facts = collections.map_make(font.Font_Id, Font_Face_Facts, 0, os.heap_allocator()) }
+	collections.set(&fam.facts, key, {})
+	job := (memory.new(Font_Facts_Job, os.heap_allocator()) or_else nil)
+	job^ = {families = fam, s = s, fonts = s.fonts, face = key}
+	_ = s.font_jobs.add(1, .Seq_Cst)
+	task(s, font_facts_work, font_facts_done, job, font_facts_lost)
+	return nil
+}
+
+@(private = "file")
+Font_Facts_Job :: struct {
+	families: ^Font_Families,
+	s:        ^State,
+	fonts:    ^font.State,
+	face:     font.Font_Id,
+	facts:    Font_Face_Facts,
+	worked:   bool,
+}
+
+@(private = "file")
+font_facts_work :: proc(d: rawptr) {
+	job := (^Font_Facts_Job)(d)
+	job.worked = true
+	defer _ = job.s.font_jobs.sub(1, .Seq_Cst)
+	a := os.heap_allocator()
+	job.facts.features = font.face_features(job.fonts, job.face, a)
+	axes := font.axes(job.fonts, job.face, a)
+	defer memory.free(axes, a)
+	for ax in axes {
+		if ax.tag == {'w', 'g', 'h', 't'} { job.facts.weight_min, job.facts.weight_max = ax.min, ax.max }
+	}
+	job.facts.ready = true
+}
+
+@(private = "file")
+font_facts_done :: proc(d: rawptr, _: u64) {
+	job := (^Font_Facts_Job)(d)
+	if f := collections.get_ptr(&job.families.facts, job.face); f != nil && !f.ready {
+		f^, job.facts = job.facts, {}
+		job.s.anim_busy = true
+	}
+	font_facts_lost(d)
+}
+
+@(private = "file")
+font_facts_lost :: proc(d: rawptr) {
+	job := (^Font_Facts_Job)(d)
+	if !job.worked { _ = job.s.font_jobs.sub(1, .Seq_Cst) }
+	font.face_features_free(job.facts.features, os.heap_allocator())
+	memory.free(job, os.heap_allocator())
+}
+
+// The features of a face a person sees in the list: the user-facing ones font.face_features gives, but the forms a
+// text editor sets by position (subscript, superscript, ordinals, case forms).
+font_feature_shown :: proc(f: font.Feature_Info) -> bool {
+	t := f.tag
+	switch string(t[:]) {
+	case "subs", "sups", "ordn", "case": return false
+	}
+	return true
+}
+
+// How many of `facts`' shown features are on with `list` beyond the shaper's own defaults: the N of "Features (N)".
+font_features_active :: proc(facts: ^Font_Face_Facts, list: []font.Feature) -> int {
+	if facts == nil { return 0 }
+	n := 0
+	for f in facts.features {
+		if font_feature_shown(f) && !f.default_on && font.feature_on(list, f.tag, false) { n += 1 }
+	}
+	return n
+}
+
+// A features button's state: the caller's, kept from one build to the next (zero: closed).
+Font_Features_Picker :: struct {
+	open:       bool,
+	samples_of: font.Font_Id,           // the plain face the samples were made for
+	samples:    collections.Array(font.Font_Id),  // per feature of its facts: the plain face with that feature alone on
+}
+
+font_features_destroy :: proc(st: ^Font_Features_Picker) {
+	collections.destroy(&st.samples)
+	st^ = {}
+}
+
+// The features button of the face `face` (the face in use: its features are replaced, not added to). `value`: the
+// list chosen ("": the family's defaults). `chosen`: a new list in this build (temporary memory; "" for Defaults): the
+// caller stores it. Disabled while the face's features are read, and when it has none.
+font_features_button :: proc(id: string, st: ^Font_Features_Picker, fam: ^Font_Families, face: font.Font_Id, value: string) -> (chosen: Maybe(string)) {
+	s := gs()
+	em := font_size()
+	facts := font_families_facts(fam, face)
+	shown := 0
+	if facts != nil { for f in facts.features { if font_feature_shown(f) { shown += 1 } } }
+	plain := s.fonts != nil ? font.features_base(s.fonts, face) : face
+	list := font_features_list(s, plain, value)
+	n := font_features_active(facts, list)
+	words := n > 0 ? fmt.temp(i18n.tr("Features ({})"), n) : i18n.tr("Features")
+	if shown == 0 { st.open = false }
+	res := button(id, words, o = {disabled = shown == 0, lit = st.open, tip = i18n.tr("The font's OpenType features")})
+	if res.clicked { st.open = !st.open }
+	if !st.open || res.box == nil { return }
+	pop := fmt.temp("###font_features_{:x}", u64(res.box.key))
+	if key_press(.Escape) || pressed_outside(res.box, pop) { st.open = false; return }
+	if st.samples_of != plain || st.samples.count != len(facts.features) {
+		// (made when the face or its list changes, not at each build: a cascade per feature)
+		if st.samples.allocator.procedure == nil { st.samples.allocator = os.heap_allocator() }
+		collections.clear(&st.samples)
+		for f in facts.features {
+			one := [1]font.Feature{{tag = f.tag, value = 1}}
+			collections.append(&st.samples, font.with_features(s.fonts, plain, one[:]))
+		}
+		st.samples_of = plain
+	}
+	w := math.round(em * FONT_FEATURES_WIDTH_EM)
+	if popover(pop, res.box.rect, w, .Below, align_right = true) {
+		pad := math.round(em * 0.7)
+		spacer(px(pad))
+		next({width = fill(), height = children_sum(), axis = .X})
+		if row(id = "###ff_in") {
+			spacer(px(pad))
+			next({width = fill(), height = children_sum(), axis = .Y})
+			if column(id = "###ff_col") {
+				next({width = fill(), height = px(math.round(dense(em * CONTROL_HEIGHT_EM))), axis = .X, cross = .Center})
+				if row(.Center, id = "###ff_head") {
+					next({width = fill(), height = pct(1), text_pad = 0})
+					label(fmt.temp("{}###ff_family", text_shown(font.family_of(s.fonts, plain))))
+					if button("###ff_defaults", i18n.tr("Defaults"), o = {face = .Link, disabled = value == ""}).clicked { chosen = "" }
+				}
+				// (a font with many stylistic sets scrolls instead of overflowing the window)
+				scroll := shown > FONT_FEATURES_SCROLL_AT
+				if scroll {
+					next({width = fill(), height = px(math.round(em * FONT_FEATURES_MAX_LIST_EM))})
+					if scroll_y("###ff_scroll") {
+						font_features_rows(st, facts, list, em, &chosen)
+					}
+				} else {
+					font_features_rows(st, facts, list, em, &chosen)
+				}
+			}
+			spacer(px(pad))
+		}
+		spacer(px(pad))
+	}
+	return
+}
+
+@(private = "file")
+font_features_rows :: proc(st: ^Font_Features_Picker, facts: ^Font_Face_Facts, list: []font.Feature, em: f32, chosen: ^Maybe(string)) {
+	group := font.Feature_Group(255)
+	for f, i in facts.features {
+		if !font_feature_shown(f) { continue }
+		if f.group != group {
+			group = f.group
+			spacer(px(math.round(em * 0.4)))
+			if tags("weak") {
+				next({width = fill(), height = text_size(), font_size = math.round(em * 0.85), text_pad = 0})
+				label(fmt.temp("{}###ffg_{}", font_feature_group_title(group), int(group)))
+			}
+		}
+		tag := f.tag
+		on := font.feature_on(list, tag, f.default_on)
+		next({width = fill(), height = px(math.round(dense(em * 1.9))), axis = .X, cross = .Center, gap = {math.round(em * 0.6), 0}})
+		if row(.Center, id = fmt.temp("###ff_{}", string(tag[:]))) {
+			next({width = fill(), height = pct(1)})
+			if checkbox("###ff_check", f.name, &on) { chosen^ = font_features_toggled(list, tag, on) }
+			if tags("weak") {
+				next({width = text_size(), height = pct(1), font = mono_font(), font_size = math.round(em * 0.8), text_pad = 0})
+				label(fmt.temp("{}###ff_tag", string(tag[:])))
+			}
+			next({width = text_size(), height = pct(1), font = st.samples.data[i], text_pad = 0})
+			label(fmt.temp("{}###ff_sample", text_shown(font_feature_sample(f))))
+		}
+	}
+}
+
+// The popover's least width and its scrollable list cap, in ems.
+@(private = "file") FONT_FEATURES_WIDTH_EM :: 26
+@(private = "file") FONT_FEATURES_SCROLL_AT :: 12
+@(private = "file") FONT_FEATURES_MAX_LIST_EM :: 22
+
+// The list `value` says, else the defaults of `plain`'s family (temporary memory or a table).
+@(private = "file")
+font_features_list :: proc(s: ^State, plain: font.Font_Id, value: string) -> []font.Feature {
+	if value != "" { return font.features_parse(value) }
+	if s.fonts == nil { return nil }
+	return font.default_features(s.fonts, plain)
+}
+
+// `list` with `tag` set `on`, as a preference stores it (temporary memory).
+@(private = "file")
+font_features_toggled :: proc(list: []font.Feature, tag: [4]u8, on: bool) -> string {
+	out := (proc(_a: Allocator, _s: []font.Feature) -> collections.Array(font.Feature) { _out := collections.array_make(font.Feature, len(_s), _a); _ = collections.append_slice(&_out, _s); return _out })(context.temp_allocator, list)
+	for &f in collections.to_slice(&out) {
+		if f.tag == tag { f.value = on ? 1 : 0; return font.features_format(collections.to_slice(&out)) }
+	}
+	collections.append(&out, font.Feature{tag = tag, value = on ? 1 : 0})
+	return font.features_format(collections.to_slice(&out))
+}
+
+@(private = "file")
+font_feature_group_title :: proc(g: font.Feature_Group) -> string {
+	switch g {
+	case .Stylistic: return i18n.tr("Stylistic sets and variants")
+	case .Numbers:   return i18n.tr("Numbers")
+	case .Ligatures: return i18n.tr("Ligatures")
+	case .Forms:     return i18n.tr("Letter forms")
+	}
+	return ""
+}
+
+// What a feature's sample shows: Paper Mono's own where its sample text says little, else the face's (FeatureParams)
+// or the table's.
+@(private = "file")
+font_feature_sample :: proc(f: font.Feature_Info) -> string {
+	t := f.tag
+	switch string(t[:]) {
+	case "cv01": return "Paper data a"
+	case "zero": return "0O 0x04 1080"
+	case "ss01": return "!= == => ->"
+	case "ss02": return "warm welcome"
+	case "ss03": return "a few words"
+	case "ss04": return "← ↑ → ↓"
+	}
+	return f.sample != "" ? f.sample : "Aa 01 ->"
+}

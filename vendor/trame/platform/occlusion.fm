@@ -1,0 +1,146 @@
+#module platform
+
+// Window occlusion geometry and hook lifecycle helpers.
+//
+// Win32 has no general message saying "another ordinary window fully covers this HWND"
+// (DXGI reports occlusion only for full-screen flip transitions). We listen to desktop
+// window events via SetWinEventHook and walk the opaque z-order
+// above our HWND, testing whether the union of covering rectangles covers our client rect.
+//
+// Pure and cross-platform so the exact rectangle-union coverage and hook lifecycle are
+// tested on every platform.
+
+Occlusion_Rect :: struct {
+	left, top, right, bottom: int,
+}
+
+// Maximum covering rectangles evaluated in one z-order check (fixed stack buffers, zero heap allocations).
+OCCLUSION_RECTS_MAX :: 32
+// Maximum top-level z-order steps walked above a window before giving up and treating it as visible.
+OCCLUSION_WALK_MAX  :: 128
+
+occlusion_rect_empty :: proc(r: Occlusion_Rect) -> bool {
+	return r.right <= r.left || r.bottom <= r.top
+}
+
+occlusion_rect_contains :: proc(outer, inner: Occlusion_Rect) -> bool {
+	return outer.left <= inner.left && outer.top <= inner.top && outer.right >= inner.right && outer.bottom >= inner.bottom
+}
+
+occlusion_rect_intersects :: proc(a, b: Occlusion_Rect) -> bool {
+	return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+}
+
+// Insets `r` by `px` on every side (used to avoid false occlusion from Windows 11 rounded corners
+// on non-maximized covering windows). Returns an empty rect if the inset collapses either axis.
+occlusion_rect_inset :: proc(r: Occlusion_Rect, px: int) -> Occlusion_Rect {
+	if px <= 0 { return r }
+	return {r.left + px, r.top + px, r.right - px, r.bottom - px}
+}
+
+// Returns true iff `target` is non-empty and completely covered by the union of `occluders`
+// (at most OCCLUSION_RECTS_MAX rectangles; extra entries beyond the cap are ignored).
+// Uses an exact Y-band sweep with stack storage and zero heap allocations.
+occlusion_rect_covered :: proc(target: Occlusion_Rect, occluders: []Occlusion_Rect) -> bool {
+	if occlusion_rect_empty(target) { return true }
+	if len(occluders) == 0 { return false }
+
+	clipped: [OCCLUSION_RECTS_MAX]Occlusion_Rect
+	n := 0
+	for o in occluders {
+		if n >= OCCLUSION_RECTS_MAX { break }
+		if occlusion_rect_empty(o) || !occlusion_rect_intersects(target, o) { continue }
+		c := Occlusion_Rect{
+			left   = max(o.left, target.left),
+			top    = max(o.top, target.top),
+			right  = min(o.right, target.right),
+			bottom = min(o.bottom, target.bottom),
+		}
+		if occlusion_rect_contains(c, target) { return true }
+		clipped[n] = c
+		n += 1
+	}
+	if n == 0 { return false }
+
+	// Collect and sort unique Y boundaries in [target.top, target.bottom].
+	ys: [OCCLUSION_RECTS_MAX * 2 + 2]int
+	yn := 0
+	ys[yn] = target.top; yn += 1
+	ys[yn] = target.bottom; yn += 1
+	for i in 0 ..< n {
+		ys[yn] = clipped[i].top; yn += 1
+		ys[yn] = clipped[i].bottom; yn += 1
+	}
+	for i in 1 ..< yn {
+		v := ys[i]
+		j := i - 1
+		for j >= 0 && ys[j] > v {
+			ys[j + 1] = ys[j]
+			j -= 1
+		}
+		ys[j + 1] = v
+	}
+	// Deduplicate sorted Y coordinates in place.
+	uy := 1
+	for i in 1 ..< yn {
+		if ys[i] != ys[uy - 1] {
+			ys[uy] = ys[i]
+			uy += 1
+		}
+	}
+
+	// For every horizontal strip [y0, y1), verify the X intervals cover [target.left, target.right].
+	intervals: [OCCLUSION_RECTS_MAX][2]int
+	for s in 0 ..< uy - 1 {
+		y0, y1 := ys[s], ys[s + 1]
+		if y1 <= y0 { continue }
+		in_count := 0
+		for i in 0 ..< n {
+			c := clipped[i]
+			if c.top <= y0 && c.bottom >= y1 {
+				intervals[in_count] = {c.left, c.right}
+				in_count += 1
+			}
+		}
+		if in_count == 0 { return false }
+		// Insertion sort intervals by left coordinate.
+		for i in 1 ..< in_count {
+			v := intervals[i]
+			j := i - 1
+			for j >= 0 && intervals[j][0] > v[0] {
+				intervals[j + 1] = intervals[j]
+				j -= 1
+			}
+			intervals[j + 1] = v
+		}
+		covered := target.left
+		for i in 0 ..< in_count {
+			iv := intervals[i]
+			if iv[0] > covered { return false }
+			if iv[1] > covered { covered = iv[1] }
+			if covered >= target.right { break }
+		}
+		if covered < target.right { return false }
+	}
+	return true
+}
+
+// Hook reference-count lifecycle transition (shared by the win32 occlusion module and unit tests).
+Occlusion_Hook_Action :: enum u8 {
+	None,
+	Install,
+	Uninstall,
+}
+
+occlusion_hook_register :: proc(tracked_count: int) -> (after: int, action: Occlusion_Hook_Action) {
+	after = tracked_count + 1
+	if tracked_count == 0 { action = .Install }
+	return
+}
+
+occlusion_hook_unregister :: proc(tracked_count: int) -> (after: int, action: Occlusion_Hook_Action) {
+	if tracked_count <= 0 { return 0, .None }
+	after = tracked_count - 1
+	if after == 0 { action = .Uninstall }
+	return
+}

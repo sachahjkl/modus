@@ -1,0 +1,411 @@
+#module ui
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "../draw"
+i18n :: #import "../i18n"
+#import "../platform"
+turn :: #import "../turn"
+#import "std:memory"
+
+// Color pickers: a saturation/value square, a hue bar and an alpha bar, a hue and saturation disc (hue_sat_picker), a bar
+// whose track is any colour gradient (color_bar). They edit values owned by the caller (hue, sat, val,
+// alpha all in 0..1, the hue in turns) and return true when the user changed something. Each is a Tab stop: the arrows move it by a hundredth
+// (Shift: a tenth; the hue by 1/360 of a turn, Shift: 1/36), Home / End go to the ends of a bar; screen readers see sliders
+// (the hue in degrees: what a person reads).
+
+Picker_Draw :: struct { hue, sat, val, alpha: f32, horizontal: bool }
+
+@(private = "file") PICKER_MARKER_EM :: 0.55
+// Every marker: a dark ring with a white one over it.
+@(private = "file") PICKER_SHADOW_STROKE_PX :: 3
+@(private = "file") PICKER_RING_STROKE_PX :: 2
+@(private = "file") HUE_BANDS :: 6                  // the hue circle's six sides, each a gradient
+@(private = "file") HUE_MARKER_HALF_HEIGHT_PX :: 3
+@(private = "file") HUE_MAX :: 0.9999               // hue 1 is hue 0: the bar's end stays the bar's end
+@(private = "file") HUE_DEGREES :: 360
+// The keyboard's steps: a hundredth of the way, a tenth with Shift; the hue by a degree, ten with Shift.
+@(private = "file") PICKER_KEY_STEP :: 0.01
+@(private = "file") PICKER_KEY_STEP_LARGE :: 0.1
+@(private = "file") HUE_KEY_DEGREES :: 1
+@(private = "file") HUE_KEY_DEGREES_LARGE :: 10
+@(private = "file") PERCENT :: 100
+// The squares of the checkerboard under a colour that is not opaque, and their two greys (sRGB).
+CHECKER_EM :: 0.4
+@(private = "file") CHECKER_LIGHT :: 1.0
+@(private = "file") CHECKER_DARK :: 0.8
+
+@(private)
+sat_val_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Picker_Draw)(user)
+	r := b.rect
+	rad := box_drawn_radius(gs(), b)
+	hue_c := draw.hsv(d.hue, 1, 1)
+	white, clear_c, black := Color{1, 1, 1, 1}, Color{0, 0, 0, 0}, Color{0, 0, 0, 1}
+	// corner order: top-left, bottom-left, top-right, bottom-right
+	layer, interp := srgb_layer(dc, r)
+	if layer {
+		draw.rect_corners(dc, r, {white, white, hue_c, hue_c}, {rad, rad, rad, rad})
+		draw.rect_corners(dc, r, {clear_c, black, clear_c, black}, {rad, rad, rad, rad})
+	}
+	srgb_layer_end(dc, interp)
+	x := r.min.x + d.sat * (r.max.x - r.min.x)
+	y := r.min.y + (1 - d.val) * (r.max.y - r.min.y)
+	k := b.font_size * PICKER_MARKER_EM
+	sc := scale()
+	draw.rect(dc, {{x - k, y - k}, {x + k, y + k}}, {0, 0, 0, 0.5}, k, PICKER_SHADOW_STROKE_PX * sc)
+	draw.rect(dc, {{x - k, y - k}, {x + k, y + k}}, {1, 1, 1, 1}, k, PICKER_RING_STROKE_PX * sc)
+}
+
+// Opens a layer over `r` whose content mixes in sRGB values, its corner colours interpolated in them too
+// (srgb_layer_end closes it): a picker's gradients, the white and the black over its hues, a colour over the checkerboard
+// are then the colour of each place exactly, as CSS mixes them. Mixed in the window's linear light, they came out lighter
+// and flattened near the primaries. The markers are drawn after it, in the window's own mixing, as every other ring.
+// `draw_content` false: the layer's kept result stands (draw nothing).
+@(private)
+srgb_layer :: proc(dc: ^draw.Context, r: Rect) -> (draw_content: bool, interp: draw.Interpolation) {
+	draw_content = draw.push_effects(dc, r, {alpha = 1, space = .Srgb})
+	// (the layer's space alone leaves rect_corners in the window's: its corners are interpolated in sRGB values here)
+	interp = draw.set_interpolation(dc, .Srgb)
+	return
+}
+
+@(private)
+srgb_layer_end :: proc(dc: ^draw.Context, interp: draw.Interpolation) {
+	draw.set_interpolation(dc, interp)
+	draw.pop_layer(dc)
+}
+
+// A bar's marker at `t` (0..1) along it.
+@(private = "file")
+bar_marker :: proc(dc: ^draw.Context, r: Rect, t: f32, horizontal: bool) {
+	sc := scale()
+	half := HUE_MARKER_HALF_HEIGHT_PX * sc
+	m: Rect
+	if horizontal {
+		x := r.min.x + t * (r.max.x - r.min.x)
+		m = {{x - half, r.min.y - 2 * sc}, {x + half, r.max.y + 2 * sc}}
+	} else {
+		y := r.min.y + t * (r.max.y - r.min.y)
+		m = {{r.min.x - 2 * sc, y - half}, {r.max.x + 2 * sc, y + half}}
+	}
+	draw.rect(dc, m, {0, 0, 0, 0.5}, half, PICKER_SHADOW_STROKE_PX * sc)
+	draw.rect(dc, m, {1, 1, 1, 1}, half, PICKER_RING_STROKE_PX * sc)
+}
+
+@(private)
+hue_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Picker_Draw)(user)
+	r := b.rect
+	long := d.horizontal ? r.max.x - r.min.x : r.max.y - r.min.y
+	rr := box_drawn_radius(gs(), b)
+	// Opaque bands perform no alpha compositing; switch interpolation directly without an offscreen layer.
+	interp := draw.set_interpolation(dc, .Srgb)
+	hue_bands(dc, r, long, rr, d.horizontal)
+	draw.set_interpolation(dc, interp)
+	bar_marker(dc, r, d.hue, d.horizontal)
+}
+
+// The hue's six bands along the bar, each a gradient between two sides of the hue circle.
+@(private = "file")
+hue_bands :: proc(dc: ^draw.Context, r: Rect, long, rr: f32, horizontal: bool) {
+	for i in 0 ..< HUE_BANDS {
+		a := long * f32(i) / HUE_BANDS
+		z := long * f32(i + 1) / HUE_BANDS + 0.5
+		c0, c1 := draw.hsv(f32(i) / HUE_BANDS, 1, 1), draw.hsv(f32(i + 1) / HUE_BANDS, 1, 1)
+		first, last := i == 0 ? rr : 0, i == HUE_BANDS - 1 ? rr : 0
+		// corner order: top-left, bottom-left, top-right, bottom-right
+		if horizontal {
+			draw.rect_corners(dc, {{r.min.x + a, r.min.y}, {r.min.x + min(z, long), r.max.y}}, {c0, c0, c1, c1}, {first, first, last, last})
+		} else {
+			draw.rect_corners(dc, {{r.min.x, r.min.y + a}, {r.max.x, r.min.y + min(z, long)}}, {c0, c1, c0, c1}, {first, last, first, last})
+		}
+	}
+}
+
+// A checkerboard in `r` (under a colour that may be transparent).
+checker_draw :: proc(dc: ^draw.Context, r: Rect, em: f32) {
+	draw.rect(dc, r, draw.srgb(CHECKER_LIGHT, CHECKER_LIGHT, CHECKER_LIGHT))
+	k := max(math.round(em * CHECKER_EM), 1)
+	dark := draw.srgb(CHECKER_DARK, CHECKER_DARK, CHECKER_DARK)
+	draw.push_clip(dc, r)
+	defer draw.pop_clip(dc)
+	for y, j := r.min.y, 0; y < r.max.y; y, j = y + k, j + 1 {
+		for x, i := r.min.x, 0; x < r.max.x; x, i = x + k, i + 1 {
+			if (i + j) % 2 == 1 { draw.rect(dc, {{x, y}, {x + k, y + k}}, dark) }
+		}
+	}
+}
+
+@(private)
+alpha_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Picker_Draw)(user)
+	r := b.rect
+	br := box_drawn_radius(gs(), b)
+	c := draw.hsv(d.hue, d.sat, d.val)
+	clear_c := c
+	clear_c.a = 0
+	layer, interp := srgb_layer(dc, r)
+	if layer {
+		// (cut to the bar's round ends: the checker under it, square, showed at them)
+		draw.push_clip_rounded(dc, r, {br, br, br, br})
+		checker_draw(dc, r, b.font_size)
+		draw.pop_clip(dc)
+		if d.horizontal {
+			draw.rect_corners(dc, r, {clear_c, clear_c, c, c}, {br, br, br, br})
+		} else {
+			draw.rect_corners(dc, r, {clear_c, c, clear_c, c}, {br, br, br, br})
+		}
+	}
+	srgb_layer_end(dc, interp)
+	bar_marker(dc, r, d.alpha, d.horizontal)
+}
+
+// The keyboard's move of a bar or of one axis of the square: `-1` / `+1` keys, a small or a large step.
+@(private = "file")
+picker_step :: proc(less, more: [2]bool, small, large: f32) -> f32 {
+	v: f32
+	if less[0] { v -= small }
+	if more[0] { v += small }
+	if less[1] { v -= large }
+	if more[1] { v += large }
+	return v
+}
+
+@(private = "file")
+Key_Name :: enum u8 { Left, Right, Up, Down }
+
+@(private = "file")
+key_press_name :: proc(k: Key_Name, mods: platform.Modifiers) -> bool {
+	switch k {
+	case .Left:  return key_press(.Left, mods)
+	case .Right: return key_press(.Right, mods)
+	case .Up:    return key_press(.Up, mods)
+	case .Down:  return key_press(.Down, mods)
+	}
+	return false
+}
+
+sat_val_picker :: proc(id: string, hue: f32, sat, val: ^f32) -> (changed: bool) {
+	b := build_box({.Clickable, .Focusable}, id)
+	b.cursor = .Hand
+	sig := signal(b)
+	if sig.pointer_pressed || sig.dragging {
+		w, h := b.rect.max.x - b.rect.min.x, b.rect.max.y - b.rect.min.y
+		if w > 1 && h > 1 {
+			sat^ = clamp((gs().mouse.x - b.rect.min.x) / w, 0, 1)
+			val^ = 1 - clamp((gs().mouse.y - b.rect.min.y) / h, 0, 1)
+			changed = true
+		}
+	}
+	if sig.focused {
+		ds := picker_step(arrows(.Left), arrows(.Right), PICKER_KEY_STEP, PICKER_KEY_STEP_LARGE)
+		dv := picker_step(arrows(.Down), arrows(.Up), PICKER_KEY_STEP, PICKER_KEY_STEP_LARGE)
+		if ds != 0 || dv != 0 {
+			sat^, val^ = clamp(sat^ + ds, 0, 1), clamp(val^ + dv, 0, 1)
+			changed = true
+		}
+	}
+	d := frame_new(Picker_Draw)
+	d.hue, d.sat, d.val = hue, sat^, val^
+	b.custom, b.custom_user = sat_val_draw, d
+	a11y_default(b, {role = .Slider, name = i18n.tr("Saturation and value"), orientation = .X,
+		value = fmt.to_string("saturation {:.0f}%, value {:.0f}%", sat^ * PERCENT, val^ * PERCENT, allocator = frame_allocator())})
+	return
+}
+
+// The hue bar along `axis`: from top to bottom (.Y), or from left to right (.X).
+hue_picker :: proc(id: string, hue: ^f32, axis: Axis) -> (changed: bool) {
+	horizontal := axis == .X
+	b := build_box({.Clickable, .Focusable}, id)
+	b.cursor = .Hand
+	sig := signal(b)
+	if t, ok := bar_input(b, sig, horizontal); ok {
+		hue^ = clamp(t, 0, HUE_MAX)
+		changed = true
+	}
+	if sig.focused {
+		dh := picker_step(arrows(horizontal ? .Left : .Up), arrows(horizontal ? .Right : .Down), f32(HUE_KEY_DEGREES) / HUE_DEGREES, f32(HUE_KEY_DEGREES_LARGE) / HUE_DEGREES)
+		if key_press(.Home) { hue^, changed = 0, true }
+		if key_press(.End) { hue^, changed = HUE_MAX, true }
+		if dh != 0 { hue^, changed = clamp(hue^ + dh, 0, HUE_MAX), true }
+	}
+	if v, ok := a11y_numeric_request(b.key, hue^ * HUE_DEGREES, HUE_KEY_DEGREES); ok { hue^, changed = clamp(v / HUE_DEGREES, 0, HUE_MAX), true }
+	d := frame_new(Picker_Draw)
+	d.hue, d.horizontal = hue^, horizontal
+	b.custom, b.custom_user = hue_draw, d
+	a11y_default(b, {role = .Slider, name = i18n.tr("Hue"), numeric = f64(math.round(hue^ * HUE_DEGREES)), min = 0, max = HUE_DEGREES, step = HUE_KEY_DEGREES, orientation = horizontal ? .X : .Y})
+	return
+}
+
+// The alpha bar of the colour (hue, sat, val) along `axis`: from transparent to opaque, over a checkerboard, left to right
+// (.X) or top to bottom (.Y).
+alpha_picker :: proc(id: string, hue, sat, val: f32, alpha: ^f32, axis: Axis) -> (changed: bool) {
+	horizontal := axis == .X
+	b := build_box({.Clickable, .Focusable}, id)
+	b.cursor = .Hand
+	sig := signal(b)
+	if t, ok := bar_input(b, sig, horizontal); ok {
+		alpha^ = clamp(t, 0, 1)
+		changed = true
+	}
+	if sig.focused {
+		da := picker_step(arrows(horizontal ? .Left : .Up), arrows(horizontal ? .Right : .Down), PICKER_KEY_STEP, PICKER_KEY_STEP_LARGE)
+		if key_press(.Home) { alpha^, changed = 0, true }
+		if key_press(.End) { alpha^, changed = 1, true }
+		if da != 0 { alpha^, changed = clamp(alpha^ + da, 0, 1), true }
+	}
+	if v, ok := a11y_numeric_request(b.key, alpha^ * PERCENT, PICKER_KEY_STEP * PERCENT); ok { alpha^, changed = clamp(v / PERCENT, 0, 1), true }
+	d := frame_new(Picker_Draw)
+	d.hue, d.sat, d.val, d.alpha, d.horizontal = hue, sat, val, alpha^, horizontal
+	b.custom, b.custom_user = alpha_draw, d
+	a11y_default(b, {role = .Slider, name = i18n.tr("Opacity"), numeric = f64(math.round(alpha^ * PERCENT)), min = 0, max = PERCENT, step = PICKER_KEY_STEP * PERCENT, orientation = horizontal ? .X : .Y})
+	return
+}
+
+@(private = "file")
+Color_Bar_Draw :: struct {
+	stops:   []draw.Gradient_Stop,
+	t:       f32,
+	checker: bool,   // a stop is not opaque: a checkerboard under the track
+}
+
+@(private = "file")
+color_bar_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Color_Bar_Draw)(user)
+	r := b.rect
+	rr := box_drawn_radius(gs(), b)
+	grad := draw.Gradient{kind = .Linear, space = .Srgb, start = {0, 0}, end = {r.max.x - r.min.x, 0}, stops = d.stops}
+	if d.checker {
+		layer, interp := srgb_layer(dc, r)
+		if layer {
+			draw.push_clip_rounded(dc, r, {rr, rr, rr, rr})
+			checker_draw(dc, r, b.font_size)
+			draw.pop_clip(dc)
+			draw.gradient(dc, r, grad, {rr, rr, rr, rr})
+		}
+		srgb_layer_end(dc, interp)
+	} else {
+		// Opaque gradient needs no sRGB offscreen compositing layer.
+		interp := draw.set_interpolation(dc, .Srgb)
+		draw.gradient(dc, r, grad, {rr, rr, rr, rr})
+		draw.set_interpolation(dc, interp)
+	}
+	bar_marker(dc, r, d.t, true)
+}
+
+// A bar along X whose track is `stops` (sRGB colours, evenly spaced from its left end to its right end; at least two), its
+// marker at `t` (0..1): the colour of one component across its range, the others fixed. A press or a drag puts t under
+// the pointer; the arrows step it by `step` (Shift: ten), Home and End go to its ends. A screen reader sees a slider
+// named `name`, from `lo` to `hi` (t in the component's own numbers).
+color_bar :: proc(id: string, t: ^f32, stops: []Srgba, step: f32, name: string, lo: f32 = 0, hi: f32 = 1) -> (changed: bool) {
+	b := build_box({.Clickable, .Focusable}, id)
+	b.cursor = .Hand
+	sig := signal(b)
+	if v, ok := bar_input(b, sig, true); ok { t^, changed = v, true }
+	if sig.focused {
+		dt := picker_step(arrows(.Left), arrows(.Right), step, 10 * step)
+		if key_press(.Home) { t^, changed = 0, true }
+		if key_press(.End) { t^, changed = 1, true }
+		if dt != 0 { t^, changed = clamp(t^ + dt, 0, 1), true }
+	}
+	span := hi - lo
+	if v, ok := a11y_numeric_request(b.key, lo + t^ * span, step * span); ok && span != 0 { t^, changed = clamp((v - lo) / span, 0, 1), true }
+	d := frame_new(Color_Bar_Draw)
+	d.t = t^
+	d.stops = (memory.make_slice(draw.Gradient_Stop, len(stops), frame_allocator()) or_else nil)
+	for c, i in stops {
+		d.stops[i] = {color = draw.srgb(c.r, c.g, c.b, c.a), pos = len(stops) > 1 ? f32(i) / f32(len(stops) - 1) : 0}
+		if c.a < 1 { d.checker = true }
+	}
+	b.custom, b.custom_user = color_bar_draw, d
+	a11y_default(b, {role = .Slider, name = name, numeric = f64(lo + t^ * span), min = f64(lo), max = f64(hi), step = f64(step * span), orientation = .X})
+	return
+}
+
+// The hue disc's seven stops: each sixth of a turn is linear in sRGB.
+@(private = "file") DISC_STOPS :: HUE_BANDS + 1
+
+@(private = "file")
+Disc_Press :: struct { taken, inside: bool }
+
+@(private = "file")
+disc_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Picker_Draw)(user)
+	r := b.rect
+	side := min(r.max.x - r.min.x, r.max.y - r.min.y)
+	c := (r.min + r.max) * 0.5
+	half := side * 0.5
+	disc := Rect{c - half, c + half}
+	prev := draw.set_circular_corners(dc, true)
+	defer draw.set_circular_corners(dc, prev)
+	round := [4]f32{half, half, half, half}
+	// (one layer whose content mixes in sRGB values: the white over the hues is then HSV's saturation and the black its
+	// value, exactly. Mixed in linear light, the white flattened the channels near the primaries into a "Y" of ridges)
+	layer, interp := srgb_layer(dc, disc)
+	if layer {
+		hues: [DISC_STOPS]draw.Gradient_Stop
+		for i in 0 ..< DISC_STOPS { hues[i] = {color = draw.hsv(f32(i) / HUE_BANDS, 1, 1), pos = f32(i) / HUE_BANDS} }
+		draw.gradient(dc, disc, {kind = .Conic, space = .Srgb, center = {half, half}, stops = hues[:]}, round)
+		white := [2]draw.Gradient_Stop{{color = {1, 1, 1, 1}, pos = 0}, {color = {1, 1, 1, 0}, pos = 1}}
+		draw.gradient(dc, disc, {kind = .Radial, space = .Srgb, center = {half, half}, radii = {half, half}, stops = white[:]}, round)
+		if d.val < 1 { draw.rect(dc, disc, {0, 0, 0, 1 - d.val}, half) }
+	}
+	srgb_layer_end(dc, interp)
+	sn, cs := turn.sincos(d.hue)
+	at := c + [2]f32{sn, -cs} * (half * d.sat)
+	k := b.font_size * PICKER_MARKER_EM
+	sc := scale()
+	draw.rect(dc, {at - k, at + k}, {0, 0, 0, 0.5}, k, PICKER_SHADOW_STROKE_PX * sc)
+	draw.rect(dc, {at - k, at + k}, {1, 1, 1, 1}, k, PICKER_RING_STROKE_PX * sc)
+}
+
+// A disc of hue and saturation at the brightness `val` (an HSV wheel): the hue is the angle, red at the top and turning
+// clockwise, the saturation the distance from the centre. A press inside the disc, and the drag from it, set both (out of
+// the disc: the hue, at full saturation). Left / Right turn the hue a 360th of a turn (Shift: ten), Up / Down move the saturation a
+// hundredth (Shift: a tenth). Its box is any size: the disc is the largest circle at its centre.
+hue_sat_picker :: proc(id: string, hue, sat: ^f32, val: f32) -> (changed: bool) {
+	b := build_box({.Clickable, .Focusable}, id)
+	b.cursor = .Hand
+	sig := signal(b)
+	r := b.rect
+	half := min(r.max.x - r.min.x, r.max.y - r.min.y) * 0.5
+	if p := press_data(Disc_Press, b.key); p != nil && half > 1 && (sig.pointer_pressed || sig.dragging) {
+		at := gs().mouse - (r.min + r.max) * 0.5
+		dist := math.sqrt(at.x * at.x + at.y * at.y)
+		// (a press in the box's corners, out of the disc, picks nothing)
+		if !p.taken { p^ = {taken = true, inside = dist <= half + 1} }
+		if p.inside {
+			if dist > 0 { hue^ = turn.wrap(turn.atan2(at.x, -at.y)) }
+			sat^ = clamp(dist / half, 0, 1)
+			changed = true
+		}
+	}
+	if sig.focused {
+		dh := picker_step(arrows(.Left), arrows(.Right), f32(HUE_KEY_DEGREES) / HUE_DEGREES, f32(HUE_KEY_DEGREES_LARGE) / HUE_DEGREES)
+		ds := picker_step(arrows(.Down), arrows(.Up), PICKER_KEY_STEP, PICKER_KEY_STEP_LARGE)
+		if dh != 0 { hue^, changed = turn.wrap(hue^ + dh), true }
+		if ds != 0 { sat^, changed = clamp(sat^ + ds, 0, 1), true }
+	}
+	d := frame_new(Picker_Draw)
+	d.hue, d.sat, d.val = hue^, sat^, val
+	b.custom, b.custom_user = disc_draw, d
+	a11y_default(b, {role = .Slider, name = i18n.tr("Hue and saturation"), orientation = .X,
+		value = fmt.to_string("hue {:.0f}°, saturation {:.0f}%", hue^ * HUE_DEGREES, sat^ * PERCENT, allocator = frame_allocator())})
+	return
+}
+
+// Where a press or a drag puts a bar's marker (0..1 along it).
+@(private = "file")
+bar_input :: proc(b: ^Box, sig: Signal, horizontal: bool) -> (t: f32, ok: bool) {
+	if !sig.pointer_pressed && !sig.dragging { return }
+	r := b.rect
+	long := horizontal ? r.max.x - r.min.x : r.max.y - r.min.y
+	if long <= 1 { return }
+	at := horizontal ? gs().mouse.x - r.min.x : gs().mouse.y - r.min.y
+	return clamp(at / long, 0, 1), true
+}
+
+// The presses of this build of an arrow, without and with Shift.
+@(private = "file")
+arrows :: proc(k: Key_Name) -> [2]bool { return {key_press_name(k, {}), key_press_name(k, {.Shift})} }

@@ -1,0 +1,1183 @@
+#module prefs_page
+
+// The preferences every program of the toolkit has, declared once here: what changes the look, the text, the scrolling,
+// the hand's feel, the timings, the rendering, the updates and the program on the desktop. Each is a setting of the
+// toolkit with today's default; nothing is blocked: a technical one is `advanced` (shown, folded on a page that has
+// ordinary ones; shown on a page of technical ones alone, Rendering), never hidden. Their
+// names are fixed: the programs' files hold them. Each says what its value is (Def.value_kind: a Theme, a
+// Font_Family, a Duration...), which gives its control on the page. docs/settings.md lists them all.
+//
+//	d := prefs_page.STANDARD_DEFAULTS
+//	d.theme, d.app_name = "cliche", "cliche"
+//	prefs_page.standard_register(&prefs, prefs_page.STANDARD_ALL, d)
+//	config.register(&prefs, PREF_DEFS[:])   // the program's own
+//	prefs_page.standard_watch(&app.standard, &prefs, &app.state, {renderer = &r, fonts = &fonts, faces = {.Mono = mono}})   // applied now, and at each change
+//	a := prefs_page.appearance_read(&prefs); defer prefs_page.appearance_destroy(&a)
+//	ui.theme_show(&theme, themes, prefs_page.appearance_choice(a), &shown, space)
+
+#import "base:runtime"
+fmt :: #import "std:format"
+#import "std:log"
+#import "std:math"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sync"
+config :: #import "../config"
+#import "../font"
+i18n :: #import "../i18n"
+#import "../platform"
+#import "../render"
+shortcuts :: #import "../shortcuts"
+#import "../ui"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+Standard_Set :: enum u8 {
+	Appearance,   // appearance.*: theme, mode, finish, glow, text size, zoom, density, rounding, corners, animations; window.*
+	Text,         // appearance.text.*: fonts, emoji, how text is drawn
+	Scrolling,    // scrolling.*: the glide, the wheel, the bars, the middle button, the fling
+	Input,        // input.*: repeats, undo, typeahead, steps, zoom step
+	Timing,       // timing.*: tooltips, menus, the palette's fade
+	Rendering,    // rendering.*: presentation, latency, partial redraw, filters (all advanced)
+	Update,       // update.*: automatic updates, channel, address
+	Session,      // general.*: in the menu, with the session, messages, language
+	Rows,         // appearance.rows.*: a table's rows, striped and ruled (a program with tables: not in STANDARD_ALL)
+	Keys,         // keys.*: the person's keys and aliases of commands, set from the palette (advanced; ui.Keymap)
+}
+Standard :: bit_set[Standard_Set]
+
+STANDARD_ALL :: Standard{.Appearance, .Text, .Scrolling, .Input, .Timing, .Rendering, .Update, .Session, .Keys}
+
+// The defaults that are the program's, and its name for the descriptions. Start from STANDARD_DEFAULTS: a zero `menu`
+// is off. The other standard preferences have the toolkit's defaults (ui.FEEL_DEFAULT, font.DEFAULT_SETTINGS...).
+Standard_Defaults :: struct {
+	theme:        string,   // a name of the program's themes (a literal: the registry keeps it)
+	mode:         string,   // "system", "dark" or "light" ("": "system")
+	finish:       string,   // a name of ui.FINISH_NAMES ("": "machined")
+	font_size:    f32,      // in logical pixels (0: 14)
+	glow:         f32,      // the machined finish's halos, 0 to 1
+	system_title: bool,     // the system draws the title bar (false: the program's own, integrated)
+	menu:         bool,     // in the application menu
+	autostart:    bool,     // started with the session
+	update_auto:  bool,     // updates come by themselves
+	// a program whose releases come on channels (trame:update's Channel): their names, in the order shown, and their words
+	// (i18n.later; nil: the names). None: update.channel is not registered. Literals: the registry keeps them.
+	update_channels:       []string,
+	update_channel_labels: []string,
+	update_channel:  string,   // the channel followed by default ("": the first of update_channels; a literal)
+	update_base_url: string,   // where they come from (a literal)
+	app_name:     string,   // "Start <app_name> with the session"
+	// any other standard setting's default, as the program wants it (its rounding, its partial redraw...): a name and its
+	// value as the settings file writes it. A reset then comes back to the program's look. (Literals: the registry keeps them.)
+	values:       []Standard_Value,
+}
+
+Standard_Value :: struct { name, value: string }
+
+// The defaults a program changes only where it differs: its theme and its name.
+STANDARD_DEFAULTS :: Standard_Defaults{mode = "system", finish = "machined", font_size = 14, glow = 1, menu = true, update_auto = true}
+
+THEME_PREF     :: "appearance.theme"
+MODE_PREF      :: "appearance.mode"
+FINISH_PREF    :: "appearance.finish"
+FONT_SIZE_PREF :: "appearance.font_size"
+GLOW_PREF      :: "appearance.glow"
+MENU_PREF      :: "general.menu"
+AUTOSTART_PREF :: "general.autostart"
+MESSAGES_PREF  :: "general.messages"
+LANGUAGE_PREF  :: "general.language"
+FILE_DIALOG_PREF :: "general.file_dialog"
+SYSTEM_TITLE_PREF :: "window.system_title"
+UPDATE_AUTO_PREF  :: "update.auto"
+UPDATE_CHANNEL_PREF  :: "update.channel"
+UPDATE_BASE_URL_PREF :: "update.base_url"
+UI_FONT_PREF    :: "appearance.text.ui_font"
+MONO_FONT_PREF  :: "appearance.text.mono_font"
+// the monospace face's OpenType features (font.features_parse: "cv01,zero,-ss01"; "": its family's defaults), set by
+// the Features button on the monospace font's line: no line of its own (line_of)
+MONO_FEATURES_PREF :: "appearance.text.mono_features"
+PROSE_FONT_PREF :: "appearance.text.prose_font"
+EMOJI_FONT_PREF :: "appearance.text.emoji_font"
+FRAME_RATE_PREF :: "rendering.frame_rate"
+ROWS_ZEBRA_PREF :: "appearance.rows.zebra"
+// The caret's motion and its time (ui.Feel.caret_motion, caret_ms).
+CARET_MOTION_PREF :: "appearance.caret.motion"
+CARET_DURATION_PREF :: "appearance.caret.duration"
+@(private = "file", rodata) CARET_TAGS := [4]string{"cursor", "smooth", "animation", "caret"}
+// The diagrams' theme (ui.Diagram_Theme): as the program, or one of Mermaid's on its own background.
+DIAGRAM_THEME_PREF :: "appearance.diagram_theme"
+ROWS_RULES_PREF :: "appearance.rows.rules"
+// (classeur's names: its people's values carry over as they are)
+KEYS_CUSTOM_PREF  :: "keys.custom"
+KEYS_ALIASES_PREF :: "keys.aliases"
+
+// The look of a table's rows (Standard_Set.Rows), which the program gives each of its tables: a ui.List_State's
+// zebra and rules, or its own rows'.
+Rows_Look :: struct { zebra, rules: bool }
+
+rows_look :: proc(prefs: ^config.Prefs) -> Rows_Look {
+	return {zebra = config.bool_of(prefs, ROWS_ZEBRA_PREF), rules = config.bool_of(prefs, ROWS_RULES_PREF)}
+}
+
+FONT_SIZE_MIN :: 10
+FONT_SIZE_MAX :: 24
+
+// (static: the registry keeps the slices of a Def)
+@(private = "file", rodata) FINISH_CHOICES := [4]string{"machined", "edged", "flat", "gradient"}   // the ones a program means first
+@(private = "file", rodata) MODE_CHOICES := [3]string{"system", "dark", "light"}
+@(private = "file", rodata) ANIMATION_CHOICES := [3]string{"system", "on", "off"}
+@(private = "file", rodata) SMOOTH_CHOICES := [3]string{"follow", "on", "off"}
+@(private = "file", rodata) CURVE_CHOICES := [3]string{"impulse", "ease_out", "exponential"}
+@(private = "file", rodata) SCROLLBAR_SIZE_CHOICES := [2]string{"thin", "wide"}   // ui.Scrollbar_Size in its order
+// (ui.Caret_Motion in its order)
+@(private = "file", rodata) CARET_MOTION_CHOICES := [4]string{"none", "glide", "spring", "trail"}
+// (ui.Diagram_Theme in its order)
+@(private = "file", rodata) DIAGRAM_THEME_CHOICES := [5]string{"program", "light", "dark", "neutral", "forest"}
+@(private = "file", rodata) TOAST_CHOICES := [8]string{"top_left", "top_center", "top_right", "middle_left", "middle_right", "bottom_left", "bottom_center", "bottom_right"}
+// ("auto": the system's, system_stripes; the others are font.Subpixel_Text in its order, one further)
+@(private = "file", rodata) SUBPIXEL_CHOICES := [4]string{"auto", "off", "rgb", "bgr"}
+@(private = "file", rodata) GRID_FIT_CHOICES := [3]string{"auto", "enabled", "disabled"}
+@(private = "file", rodata) RENDERER_CHOICES := [2]string{"atlas", "slug"}
+@(private = "file", rodata) RENDERING_CHOICES := [4]string{"natural_symmetric", "natural", "gdi_classic", "aliased"}
+@(private = "file", rodata) TEXT_CURVE_CHOICES := [3]string{"none", "srgb", "power"}
+@(private = "file", rodata) BLEND_CHOICES := [2]string{"linear", "srgb"}
+@(private = "file", rodata) PRESENT_CHOICES := [2]string{"vsync", "tearing"}
+@(private = "file", rodata) FRAME_RATE_CHOICES := [6]string{"screen", "30", "60", "120", "240", "uncapped"}
+@(private = "file", rodata) FILTER_CHOICES := [2]string{"half", "unorm8"}
+@(private = "file", rodata) MESSAGES_CHOICES := [3]string{"system", "window", "off"}
+// (ui.File_Dialogs in its order)
+@(private = "file", rodata) FILE_DIALOG_CHOICES := [2]string{"toolkit", "system"}
+@(private = "file", rodata) FILE_DIALOG_TAGS := [5]string{"open", "save", "file picker", "browse", "folder"}
+
+@(private = "file", rodata) MENU_TAGS := [4]string{"launcher", "desktop file", "start menu", "icon"}
+@(private = "file", rodata) AUTOSTART_TAGS := [4]string{"login", "startup", "boot", "session"}
+@(private = "file", rodata) MESSAGES_TAGS := [6]string{"notifications", "toasts", "messages", "feedback", "copied", "saved"}
+@(private = "file", rodata) THEME_TAGS := [6]string{"colours", "colors", "palette", "dark", "light", "look"}
+@(private = "file", rodata) ROUNDING_TAGS := [4]string{"corners", "round", "square", "radius"}
+@(private = "file", rodata) MODE_TAGS := [4]string{"dark", "light", "night", "day"}
+@(private = "file", rodata) FINISH_TAGS := [4]string{"style", "look", "bevel", "flat"}
+@(private = "file", rodata) FONT_SIZE_TAGS := [4]string{"text size", "zoom", "bigger", "smaller"}
+@(private = "file", rodata) ZOOM_TAGS := [4]string{"scale", "bigger", "smaller", "size"}
+@(private = "file", rodata) DENSITY_TAGS := [3]string{"compact", "spacing", "rows"}
+@(private = "file", rodata) MOTION_TAGS := [3]string{"motion", "transitions", "reduce motion"}
+@(private = "file", rodata) FONT_TAGS := [3]string{"typeface", "family", "font"}
+@(private = "file", rodata) MONO_FONT_TAGS := [6]string{"typeface", "family", "font", "features", "ligatures", "opentype"}
+@(private = "file", rodata) ROWS_TAGS := [5]string{"zebra", "stripes", "lines", "table", "list"}
+@(private = "file", rodata) TEXT_LOOK_TAGS := [5]string{"antialiasing", "cleartype", "smoothing", "sharpness", "weight"}
+@(private = "file", rodata) SCROLL_TAGS := [3]string{"wheel", "glide", "smooth"}
+@(private = "file", rodata) AUTOSCROLL_TAGS := [3]string{"middle click", "wheel click", "autoscroll"}
+@(private = "file", rodata) REPEAT_TAGS := [3]string{"keyboard", "repeat", "held"}
+@(private = "file", rodata) UPDATE_TAGS := [3]string{"upgrade", "version", "release"}
+@(private = "file", rodata) VSYNC_TAGS := [4]string{"vsync", "tearing", "latency", "fps"}
+@(private = "file", rodata) LANGUAGE_TAGS := [3]string{"locale", "translation", "language"}
+@(private = "file", rodata) KEYS_TAGS := [4]string{"shortcuts", "keyboard", "bindings", "hotkeys"}
+@(private = "file", rodata) ALIASES_TAGS := [4]string{"alias", "abbreviation", "palette", "commands"}
+// English, then each language of the toolkit's catalogues (i18n.TOOLKIT_CATALOGS); their labels (in the Def) are their own names: one reads the name
+// of one's language in it
+@(private = "file", rodata) LANGUAGE_CHOICES := [3]string{"system", "en", "fr"}
+
+// The order of the standard groups among a program's own (theirs are 0): the session and the look first, the technical
+// ones last.
+@(private = "file") ORDER_GENERAL    :: -110
+@(private = "file") ORDER_APPEARANCE :: -100
+@(private = "file") ORDER_WINDOW     :: -99
+@(private = "file") ORDER_SCROLLING  :: 100
+@(private = "file") ORDER_INPUT      :: 101
+@(private = "file") ORDER_TIMING     :: 102
+@(private = "file") ORDER_UPDATE     :: 103
+@(private = "file") ORDER_RENDERING  :: 104
+@(private = "file") ORDER_KEYS       :: 105
+
+// The Slug tolerance's unit: a thousandth of an em (its real values are 1/65536 to 1/64 em).
+@(private = "file") SLUG_TOLERANCE_UNIT :: 1000.0
+
+// What the system does with text (font.system_subpixel_text: ClearType on Windows, fontconfig on Linux), which
+// appearance.text.subpixel's "auto" is. Read once, by standard_register, at the start before the window: a change of the
+// setting later applies on the interface's thread, which must read no system setting (a disk read for fontconfig).
+@(private = "file") system_stripes_once: sync.Once
+@(private = "file") system_stripes: font.Subpixel_Text
+
+// Registers the standard preferences of `sets`, in the page's order (before the program's own: the page lists a group's
+// preferences in the order they came), and the titles of their groups (a program that registers a title after gives its
+// own words). Their words are English, marked for the catalogues (i18n.later): the page shows them in the language in
+// use, which is known only once the settings are read. A description that names the program is a format, filled with
+// `defaults.app_name` where it is shown (Def.program: the registry keeps that string, a literal or as long-lived as
+// `prefs`). The labels of the choices are made in `allocator` and must live as long as `prefs` (the registry keeps them,
+// and frees none): a program's registry lives as long as the program; a test gives an arena or the temporary allocator.
+standard_register :: proc(prefs: ^config.Prefs, sets: Standard, defaults: Standard_Defaults, allocator: Allocator = context.allocator) {
+	d := defaults
+	if d.mode == "" { d.mode = "system" }
+	if d.finish == "" { d.finish = "machined" }
+	if d.font_size <= 0 { d.font_size = 14 }
+	name := d.app_name != "" ? d.app_name : i18n.later("the program")
+	a := allocator
+	// (the launcher's place in the user's words, as trame:desktop's menu_name says it: the page does not import it)
+	menu_description := i18n.later("Put {0} in the application menu, with its icon. The desktop then knows {0} by its name: its shortcuts and its windows' places come from that.")
+	#if START_MENU {
+		menu_description = i18n.later("Put {0} in the Start menu, with its icon. The desktop then knows {0} by its name: its shortcuts and its windows' places come from that.")
+	}
+	if .Text in sets { sync.once_do(&system_stripes_once, proc() { system_stripes = font.system_subpixel_text() }) }
+	defs := collections.array_make(config.Def, 0, context.temp_allocator)
+	feel := ui.FEEL_DEFAULT
+	fs := font.DEFAULT_SETTINGS
+	tr := render.TEXT_RENDERING_LINEAR
+	if .Session in sets {
+		config.title_register(prefs, "general", i18n.later("General"), ORDER_GENERAL)
+		collections.append(&defs, config.Def{
+			name = MENU_PREF, title = i18n.later("In the application menu"), kind = .Bool, default = {b = d.menu},
+			description = menu_description, program = name,
+			tags = MENU_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = AUTOSTART_PREF, title = i18n.later("Start with the session"), kind = .Bool, default = {b = d.autostart},
+			description = i18n.later("Start {} with the session, so that its shortcuts work from the start."), program = name,
+			tags = AUTOSTART_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = MESSAGES_PREF, title = i18n.later("Messages"), kind = .String, default = {s = "system"},
+			description = i18n.later("Where {0} says what it did (copied, saved, deleted). System: the system's notifications, or {0}'s window where the system has none. Window: only in {0}'s window. Off: nowhere; a failure is always said."), program = name,
+			choices = MESSAGES_CHOICES[:], choice_labels = labels(a, i18n.later("System"), i18n.later("Window"), i18n.later("Off")), tags = MESSAGES_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = LANGUAGE_PREF, title = i18n.later("Language"), kind = .String, default = {s = "system"},
+			description = i18n.later("The language of the interface. System: the system's, English where the program has no text in it."),
+			choices = LANGUAGE_CHOICES[:], choice_labels = labels(a, i18n.later("System"), "English", "Français"), tags = LANGUAGE_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = FILE_DIALOG_PREF, title = i18n.later("File dialogs"), kind = .String, default = {s = "toolkit"},
+			description = i18n.later("How files and folders are chosen to open or to save. Built in: a browser drawn by {}, the same in every theme. System: the system's own dialog."), program = name,
+			choices = FILE_DIALOG_CHOICES[:], choice_labels = labels(a, i18n.later("Built in"), i18n.later("System")), tags = FILE_DIALOG_TAGS[:],
+		})
+	}
+	if .Appearance in sets {
+		config.title_register(prefs, "appearance", i18n.later("Appearance"), ORDER_APPEARANCE)
+		collections.append(&defs, config.Def{
+			name = THEME_PREF, title = i18n.later("Theme"), kind = .String, value_kind = .Theme, default = {s = d.theme},
+			description = i18n.later("The colours of {}'s windows."), program = name,
+			tags = THEME_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = MODE_PREF, title = i18n.later("Light or dark"), kind = .String, default = {s = d.mode},
+			description = i18n.later("The theme's version: the system's (light or dark, followed as it changes), dark, or light."),
+			choices = MODE_CHOICES[:], choice_labels = labels(a, i18n.later("System"), i18n.later("Dark"), i18n.later("Light")), tags = MODE_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = FINISH_PREF, title = i18n.later("Finish"), kind = .String, default = {s = d.finish},
+			description = i18n.later("How surfaces are drawn. Machined: bevelled buttons, sunken fields, carved lines. Edged: the same reliefs, crisp, with square corners. Flat: plain surfaces and thin lines. Gradient: faces lit from the top."),
+			choices = FINISH_CHOICES[:], choice_labels = labels(a, i18n.later("Machined"), i18n.later("Edged"), i18n.later("Flat"), i18n.later("Gradient")), tags = FINISH_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = GLOW_PREF, title = i18n.later("Glow"), kind = .Float, value_kind = .Fraction, default = {f = decimal(d.glow)}, bounded = true, min = 0, max = 1,
+			description = i18n.later("How much the buttons and fields of the machined finish glow. 0: no halo."),
+		})
+		collections.append(&defs, config.Def{
+			name = FONT_SIZE_PREF, title = i18n.later("Text size"), kind = .Float, default = {f = decimal(d.font_size)},
+			description = i18n.later("The size of the text, in logical pixels."), min = FONT_SIZE_MIN, max = FONT_SIZE_MAX, bounded = true, value_kind = .Length,
+			tags = FONT_SIZE_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.zoom", title = i18n.later("Zoom"), kind = .Float, default = {f = 1}, bounded = true, min = ui.ZOOM_MIN, max = ui.ZOOM_MAX, value_kind = .Factor,
+			description = i18n.later("How large the whole interface is drawn: text, rows and gaps. Ctrl+wheel, Ctrl+= and Ctrl+- change it for the run."),
+			tags = ZOOM_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.density", title = i18n.later("Density"), kind = .Float, default = {f = 1}, bounded = true, min = ui.DENSITY_MIN, max = ui.DENSITY_MAX, value_kind = .Factor,
+			description = i18n.later("The height of rows and the vertical gaps; the text keeps its size. Lower is more compact."),
+			tags = DENSITY_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.rounding", title = i18n.later("Rounding"), kind = .Float, default = {f = 1}, bounded = true, min = 0, max = 2, value_kind = .Factor,
+			description = i18n.later("How round the corners are. 0: square corners. The edged finish is always square."),
+			tags = ROUNDING_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.corner_smoothing", title = i18n.later("Smooth corners"), kind = .Float, default = {f = 1}, bounded = true, min = 0, max = 1,
+			description = i18n.later("The shape of a rounded corner: 0, a circle's arc; 1, a squircle, whose curve starts gently."),
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.animations", title = i18n.later("Animations"), kind = .String, default = {s = "system"},
+			description = i18n.later("Whether transitions move: as the system asks (its setting to reduce motion), always, or never."),
+			choices = ANIMATION_CHOICES[:], choice_labels = labels(a, i18n.later("System"), i18n.later("On"), i18n.later("Off")), tags = MOTION_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = DIAGRAM_THEME_PREF, title = i18n.later("Diagrams"), kind = .String, default = {s = "program"},
+			description = i18n.later("The colours of diagrams: as the program, or a theme of their own on its own background, light or dark."),
+			choices = DIAGRAM_THEME_CHOICES[:], choice_labels = labels(a, i18n.later("As the program"), i18n.later("Light"), i18n.later("Dark"), i18n.later("Neutral"), i18n.later("Forest")),
+		})
+		config.title_register(prefs, "appearance.caret", i18n.later("Caret"))
+		collections.append(&defs, config.Def{
+			name = CARET_MOTION_PREF, title = i18n.later("Caret motion"), kind = .String, default = {s = CARET_MOTION_CHOICES[int(ui.FEEL_DEFAULT.caret_motion)]},
+			description = i18n.later("How the caret goes to its new place: at once, gliding, with a little spring, or stretching along the way."),
+			choices = CARET_MOTION_CHOICES[:], choice_labels = labels(a, i18n.later("None"), i18n.later("Glide"), i18n.later("Spring"), i18n.later("Trail")),
+			tags = CARET_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = CARET_DURATION_PREF, title = i18n.later("Caret motion time"), kind = .Int, default = {i = i64(ui.FEEL_DEFAULT.caret_ms)}, bounded = true, min = 0, max = ui.CARET_MS_MAX, value_kind = .Duration,
+			description = i18n.later("How long the caret takes to reach its new place. 0: it jumps."),
+			tags = CARET_TAGS[:],
+		})
+		config.title_register(prefs, "window", i18n.later("Window"), ORDER_WINDOW)
+		collections.append(&defs, config.Def{
+			name = SYSTEM_TITLE_PREF, title = i18n.later("The system's title bar"), kind = .Bool, default = {b = d.system_title},
+			description = i18n.later("The system draws the title bar of {0}'s windows. Off: {0} draws its own, with its tabs and buttons in it."), program = name,
+		})
+		collections.append(&defs, config.Def{
+			name = "window.toast_position", title = i18n.later("Where messages show"), kind = .String, default = {s = "bottom_right"},
+			description = i18n.later("Where in the window its short messages show."),
+			choices = TOAST_CHOICES[:], choice_labels = labels(a, i18n.later("Top left"), i18n.later("Top center"), i18n.later("Top right"), i18n.later("Middle left"), i18n.later("Middle right"), i18n.later("Bottom left"), i18n.later("Bottom center"), i18n.later("Bottom right")), tags = MESSAGES_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = PLACEMENT_PREF, kind = .String, default = {s = ""}, hidden = true,
+			description = "Where the main window was and its size (platform.placement_text): it opens there again (placement_restore, placement_track).",
+		})
+	}
+	if .Rows in sets {
+		config.title_register(prefs, "appearance.rows", i18n.later("Rows of tables"))
+		collections.append(&defs, config.Def{
+			name = ROWS_ZEBRA_PREF, title = i18n.later("Alternating rows"), kind = .Bool, default = {b = false},
+			description = i18n.later("Every second row of a table a shade off, so that a line of numbers reads across."),
+			tags = ROWS_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = ROWS_RULES_PREF, title = i18n.later("Rules"), kind = .Bool, default = {b = false},
+			description = i18n.later("A thin line under each row of a table."), tags = ROWS_TAGS[:],
+		})
+	}
+	if .Text in sets {
+		config.title_register(prefs, "appearance.text", i18n.later("Text and fonts"))
+		collections.append(&defs, config.Def{
+			name = UI_FONT_PREF, title = i18n.later("Interface font"), kind = .String, value_kind = .Font_Family, default = {s = ""},
+			description = i18n.later("The family of the interface's text. Default: the program's."),
+			tags = FONT_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = MONO_FONT_PREF, title = i18n.later("Monospace font"), kind = .String, value_kind = .Font_Family, default = {s = ""},
+			description = i18n.later("The family of code and of what lines up in columns, and its OpenType features. Default: the program's."),
+			tags = MONO_FONT_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = MONO_FEATURES_PREF, title = i18n.later("Monospace font features"), kind = .String, default = {s = ""},
+			description = i18n.later("The OpenType features of the monospace font, as tags: on (zero), off (-ss01). Empty: the font's defaults."),
+			tags = MONO_FONT_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = PROSE_FONT_PREF, title = i18n.later("Reading font"), kind = .String, value_kind = .Font_Family, default = {s = ""},
+			description = i18n.later("The family of long text to read (documents, messages). Default: the program's."),
+			tags = FONT_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = EMOJI_FONT_PREF, title = i18n.later("Emoji font"), kind = .String, value_kind = .Path, default = {s = ""}, restart = true,
+			description = i18n.later("A font file whose emoji are drawn in place of the program's. Empty: the program's."),
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.text.system_fallback", title = i18n.later("The system's fonts as a last resort"), kind = .Bool, default = {b = fs.system_fallback},
+			description = i18n.later("A character no font of the program has comes from a font of the system."),
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.text.color_emoji", title = i18n.later("Emoji in colour"), kind = .Bool, default = {b = fs.color_glyphs},
+			description = i18n.later("Emoji and other colour glyphs in their colours. Off: their outline, in the text's colour."),
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.text.subpixel", title = i18n.later("Subpixel text"), kind = .String, default = {s = "auto"},
+			description = i18n.later("Text smoothed per colour stripe of the screen's pixels, in their order (RGB or BGR): sharper at small sizes on a screen with stripes. Off: grey smoothing, right on every screen. Auto: as the system smooths its own text, read at the start."),
+			choices = SUBPIXEL_CHOICES[:], choice_labels = labels(a, i18n.later("Auto"), i18n.later("Off"), "RGB", "BGR"), tags = TEXT_LOOK_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.text.gamma", title = i18n.later("Gamma"), kind = .Float, default = {f = decimal(tr.gamma)}, bounded = true, min = 0.25, max = 4,
+			description = i18n.later("The exponent of the power curve the text and its background are blended through (with the power curve). Higher is lighter text on a dark background."),
+			tags = TEXT_LOOK_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.text.contrast", title = i18n.later("Contrast"), kind = .Float, default = {f = decimal(tr.contrast)}, bounded = true, min = 0, max = 1,
+			description = i18n.later("How much the edges of the letters are boosted against their background (with a curve). 0: none."),
+			tags = TEXT_LOOK_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.text.coverage_exponent", title = i18n.later("Weight"), kind = .Float, default = {f = decimal(tr.coverage_exponent)}, bounded = true, min = 0.1, max = 4,
+			description = i18n.later("The exponent each pixel's coverage is raised to: below 1 thickens the text, above 1 thins it."),
+			tags = TEXT_LOOK_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.text.curve", title = i18n.later("Blending curve"), kind = .String, default = {s = TEXT_CURVE_CHOICES[int(tr.curve)]}, advanced = true,
+			description = i18n.later("How a letter's colour meets its background. None: as the blending space does. sRGB: in linear light, as Chromium on Windows. Power: through the gamma above, as Chromium on Linux."),
+			choices = TEXT_CURVE_CHOICES[:], choice_labels = labels(a, i18n.later("None"), "sRGB", i18n.later("Power")),
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.text.blend_space", title = i18n.later("Blending space"), kind = .String, default = {s = "linear"}, advanced = true,
+			description = i18n.later("Where colours are mixed: in linear light (correct mixing, what the toolkit is tuned for), or in sRGB values, as web browsers do."),
+			choices = BLEND_CHOICES[:], choice_labels = labels(a, i18n.later("Linear"), "sRGB"),
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.text.subpixel_steps", title = i18n.later("Subpixel positions"), kind = .Int, default = {i = i64(fs.subpixel_steps)}, bounded = true, min = 1, max = 4, advanced = true,
+			description = i18n.later("The positions of a letter within a pixel. 1: whole pixels, crisper and rougher spacing; 4: the most even spacing."),
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.text.grid_fit", title = i18n.later("Grid fitting"), kind = .String, default = {s = GRID_FIT_CHOICES[int(fs.grid_fit)]}, advanced = true,
+			description = i18n.later("Whether outlines are fitted to the pixel grid: crisper stems, shapes a little off. Auto: as the font asks."),
+			choices = GRID_FIT_CHOICES[:], choice_labels = labels(a, i18n.later("Auto"), i18n.later("On"), i18n.later("Off")),
+		})
+		#if font.SYSTEM_RASTERIZER {
+			// (elsewhere there is no rasterizer of bitmaps: Slug draws every letter)
+			collections.append(&defs, config.Def{
+				name = "appearance.text.renderer", title = i18n.later("Text renderer"), kind = .String, default = {s = RENDERER_CHOICES[int(fs.text_renderer)]}, advanced = true,
+				description = i18n.later("How letters reach the screen. Atlas: bitmaps the system draws, hinted per size. Slug: the outlines, drawn by the graphics card, sharp at any scale."),
+				choices = RENDERER_CHOICES[:],
+			})
+			collections.append(&defs, config.Def{
+				name = "appearance.text.rendering", title = i18n.later("DirectWrite mode"), kind = .String, default = {s = RENDERING_CHOICES[int(fs.rendering)]}, advanced = true,
+				description = i18n.later("How DirectWrite draws the atlas's letters."),
+				choices = RENDERING_CHOICES[:], choice_labels = labels(a, i18n.later("Natural symmetric"), i18n.later("Natural"), "GDI classic", i18n.later("Aliased")),
+			})
+		}
+		collections.append(&defs, config.Def{
+			name = "appearance.text.slug_tolerance", title = i18n.later("Slug tolerance"), kind = .Float, default = {f = f64(fs.slug_tolerance) * SLUG_TOLERANCE_UNIT}, bounded = true,
+			min = 1.0 / 65536 * SLUG_TOLERANCE_UNIT, max = 1.0 / 64 * SLUG_TOLERANCE_UNIT, value_kind = .Length, unit = .Milli_Em, advanced = true,
+			description = i18n.later("The largest distance between a letter's curve and the simpler curves Slug draws in its place. Lower is truer and heavier."),
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.text.color_async", title = i18n.later("Colour glyphs on a thread"), kind = .Bool, default = {b = fs.color_async}, advanced = true,
+			description = i18n.later("Colour glyphs are drawn on a thread of their own: they show a moment later, and a frame never waits for them."),
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.text.atlas_pages", title = i18n.later("Atlas pages"), kind = .Int, default = {i = i64(fs.max_gray_pages)}, bounded = true, min = 1, max = 64, advanced = true,
+			description = i18n.later("The pages of letters kept before the least used one is drawn over."),
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.text.color_pages", title = i18n.later("Colour atlas pages"), kind = .Int, default = {i = i64(fs.max_color_pages)}, bounded = true, min = 1, max = 64, advanced = true,
+			description = i18n.later("The pages of colour glyphs kept before the least used one is drawn over."),
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.text.page_size", title = i18n.later("Atlas page size"), kind = .Int, default = {i = i64(fs.page_size)}, bounded = true, min = 256, max = 8192, value_kind = .Length, advanced = true, restart = true,
+			description = i18n.later("The side of a page of the atlas."),
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.text.word_cache", title = i18n.later("Words kept"), kind = .Int, default = {i = i64(fs.word_cache)}, bounded = true, min = 0, max = 1 << 20, advanced = true,
+			description = i18n.later("The shaped words kept, so that a word measured again is not shaped again. 0: none."),
+		})
+		collections.append(&defs, config.Def{
+			name = "appearance.text.slug_pages", title = i18n.later("Slug pages"), kind = .Int, default = {i = i64(fs.slug_pages)}, bounded = true, min = 1, max = 2048, advanced = true,
+			description = i18n.later("The pages of outlines Slug keeps before the least used one is reused."),
+		})
+	}
+	if .Scrolling in sets {
+		sc := ui.DEFAULT_SCROLL
+		au := ui.DEFAULT_AUTOSCROLL
+		config.title_register(prefs, "scrolling", i18n.later("Scrolling"), ORDER_SCROLLING)
+		config.title_register(prefs, "scrolling.autoscroll", i18n.later("Middle-button scrolling"))
+		collections.append(&defs, config.Def{
+			name = "scrolling.smooth", title = i18n.later("Smooth scrolling"), kind = .String, default = {s = "on"},
+			description = i18n.later("Whether a notch of the wheel glides or jumps. Follow: as the animations do."),
+			choices = SMOOTH_CHOICES[:], choice_labels = labels(a, i18n.later("Follow"), i18n.later("On"), i18n.later("Off")), tags = SCROLL_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "scrolling.duration", title = i18n.later("Glide"), kind = .Int, default = {i = i64(sc.duration_ms)}, bounded = true, min = 0, max = 1000, value_kind = .Duration,
+			description = i18n.later("How long a glide lasts. 0: a jump."),
+			tags = SCROLL_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "scrolling.wheel_lines", title = i18n.later("Lines per notch"), kind = .Float, default = {f = decimal(feel.wheel_lines)}, bounded = true, min = 1, max = 20,
+			description = i18n.later("The lines a notch of the wheel moves, where the system does not say."),
+			tags = SCROLL_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "scrolling.scrollbar_size", title = i18n.later("Scroll bar width"), kind = .String, default = {s = SCROLLBAR_SIZE_CHOICES[0]},
+			description = i18n.later("How wide every scroll bar is. Thin: half as wide as Wide."),
+			choices = SCROLLBAR_SIZE_CHOICES[:], choice_labels = labels(a, i18n.later("Thin"), i18n.later("Wide")),
+		})
+		collections.append(&defs, config.Def{
+			name = "scrolling.scrollbar_autohide", title = i18n.later("Hide the scroll bars"), kind = .Bool, default = {b = false},
+			description = i18n.later("A scroll bar shows only while its view moves, while the pointer is over the view, or while it is held."),
+		})
+		collections.append(&defs, config.Def{
+			name = "scrolling.scrollbar_overlay", title = i18n.later("Scroll bars over the content"), kind = .Bool, default = {b = false},
+			description = i18n.later("A scroll bar is drawn over the edge of what its view shows, which keeps no room for it."),
+		})
+		collections.append(&defs, config.Def{
+			name = "scrolling.curve", title = i18n.later("Glide curve"), kind = .String, default = {s = CURVE_CHOICES[int(sc.curve)]}, advanced = true,
+			description = i18n.later("The shape of a glide. Impulse: a strong push then a long slowing, as Chromium. Ease out: a gentle slowing. Exponential: halves the distance each frame."),
+			choices = CURVE_CHOICES[:], choice_labels = labels(a, i18n.later("Impulse"), i18n.later("Ease out"), i18n.later("Exponential")),
+		})
+		collections.append(&defs, config.Def{
+			name = "scrolling.impulse", title = i18n.later("Impulse"), kind = .Float, default = {f = decimal(sc.impulse)}, bounded = true, min = 1, max = 20, advanced = true,
+			description = i18n.later("The strength of the impulse curve: higher starts faster and slows longer."),
+		})
+		collections.append(&defs, config.Def{
+			name = "scrolling.fling_stop_speed", title = i18n.later("Fling stop speed"), kind = .Float, default = {f = decimal(feel.fling_stop_speed)}, bounded = true, min = 0, max = 1000, value_kind = .Rate, unit = .Pixel_Per_Second, advanced = true,
+			description = i18n.later("A fling of the finger ends under this speed."),
+		})
+		collections.append(&defs, config.Def{
+			name = "scrolling.autoscroll.enabled", title = i18n.later("Scroll with the middle button"), kind = .Bool, default = {b = true},
+			description = i18n.later("A press of the wheel on a view drops an anchor; moving the pointer away scrolls, the farther the faster."),
+			tags = AUTOSCROLL_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "scrolling.autoscroll.toggle", title = i18n.later("A click latches it"), kind = .Bool, default = {b = au.toggle},
+			description = i18n.later("A short click of the wheel keeps the mode on until the next click; a press held ends it at its release."),
+			tags = AUTOSCROLL_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "scrolling.autoscroll.dead_zone", title = i18n.later("Dead zone"), kind = .Float, default = {f = decimal(au.dead_zone)}, bounded = true, min = 0, max = 100, value_kind = .Length, advanced = true,
+			description = i18n.later("No scrolling while the pointer is this close to the anchor."),
+		})
+		collections.append(&defs, config.Def{
+			name = "scrolling.autoscroll.max_speed", title = i18n.later("Top speed"), kind = .Float, default = {f = decimal(au.max_speed)}, bounded = true, min = 100, max = 50000, value_kind = .Rate, unit = .Pixel_Per_Second, advanced = true,
+			description = i18n.later("The fastest it scrolls."),
+		})
+		collections.append(&defs, config.Def{
+			name = "scrolling.autoscroll.full_dist", title = i18n.later("Distance to top speed"), kind = .Float, default = {f = decimal(au.full_dist)}, bounded = true, min = 10, max = 2000, value_kind = .Length, advanced = true,
+			description = i18n.later("How far past the dead zone the top speed is reached."),
+		})
+		collections.append(&defs, config.Def{
+			name = "scrolling.autoscroll.doubling", title = i18n.later("Doubling distance"), kind = .Float, default = {f = decimal(au.doubling)}, bounded = true, min = 1, max = 500, value_kind = .Length, advanced = true,
+			description = i18n.later("The speed doubles for each this many pixels past the dead zone."),
+		})
+		collections.append(&defs, config.Def{
+			name = "scrolling.autoscroll.tap", title = i18n.later("Click"), kind = .Int, default = {i = i64(au.tap_ms)}, bounded = true, min = 0, max = 2000, value_kind = .Duration, advanced = true,
+			description = i18n.later("A press shorter than this, that hardly moved, is a click: it latches the mode."),
+		})
+		collections.append(&defs, config.Def{
+			name = "scrolling.autoscroll.tap_slop", title = i18n.later("Click movement"), kind = .Float, default = {f = decimal(au.tap_slop)}, bounded = true, min = 0, max = 50, value_kind = .Length, advanced = true,
+			description = i18n.later("A press that moved more than this is a drag, never a click."),
+		})
+	}
+	if .Input in sets {
+		config.title_register(prefs, "input", i18n.later("Input"), ORDER_INPUT)
+		collections.append(&defs, config.Def{
+			name = "input.key_repeat_delay", title = i18n.later("Key repeat delay"), kind = .Int, default = {i = i64(feel.key_repeat_delay_ms)}, bounded = true, min = 0, max = 2000, value_kind = .Duration,
+			description = i18n.later("A held key repeats after this long, where the system does not say (Wayland, until the compositor does)."),
+			tags = REPEAT_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "input.key_repeat_rate", title = i18n.later("Key repeat rate"), kind = .Int, default = {i = i64(feel.key_repeat_rate)}, bounded = true, min = 0, max = 100, value_kind = .Rate,
+			description = i18n.later("Then this many times a second, likewise. 0: no repeat."),
+			tags = REPEAT_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "input.button_repeat_delay", title = i18n.later("Button repeat delay"), kind = .Int, default = {i = i64(feel.repeat_delay_ms)}, bounded = true, min = 0, max = 2000, value_kind = .Duration,
+			description = i18n.later("A held button (a number's − and +, a scroll bar's arrow) repeats after this long."),
+			tags = REPEAT_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "input.button_repeat_interval", title = i18n.later("Button repeat interval"), kind = .Int, default = {i = i64(feel.repeat_interval_ms)}, bounded = true, min = 1, max = 1000, value_kind = .Duration,
+			description = i18n.later("Then once every this much."),
+			tags = REPEAT_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "input.undo_steps", title = i18n.later("Undo steps"), kind = .Int, default = {i = i64(feel.undo_steps)}, bounded = true, min = 1, max = 10000,
+			description = i18n.later("The edits a text field remembers to undo."),
+		})
+		collections.append(&defs, config.Def{
+			name = "input.undo_merge", title = i18n.later("Undo merge"), kind = .Int, default = {i = i64(feel.undo_merge_ms)}, bounded = true, min = 0, max = 10000, value_kind = .Duration,
+			description = i18n.later("Typing within this much of the previous edit is the same undo step. 0: each edit is a step."),
+		})
+		collections.append(&defs, config.Def{
+			name = "input.typeahead", title = i18n.later("Type to find"), kind = .Int, default = {i = i64(feel.typeahead_ms)}, bounded = true, min = 0, max = 5000, value_kind = .Duration,
+			description = i18n.later("Keys typed in a list within this much of each other add up to one word, which the list goes to."),
+		})
+		collections.append(&defs, config.Def{
+			name = "input.zoom_step", title = i18n.later("Zoom step"), kind = .Float, default = {f = decimal(feel.zoom_step)}, bounded = true, min = 1.01, max = 2, value_kind = .Factor,
+			description = i18n.later("Ctrl+wheel, Ctrl+= and Ctrl+- multiply or divide the zoom by this."),
+		})
+		collections.append(&defs, config.Def{
+			name = "input.step_shift", title = i18n.later("Shift step"), kind = .Float, default = {f = feel.step_shift}, bounded = true, min = 1, max = 1000, value_kind = .Factor, advanced = true,
+			description = i18n.later("Shift multiplies the step of a slider or a number (a key, a notch of the wheel, a button)."),
+		})
+		collections.append(&defs, config.Def{
+			name = "input.step_ctrl", title = i18n.later("Ctrl step"), kind = .Float, default = {f = feel.step_ctrl}, bounded = true, min = 1, max = 10000, value_kind = .Factor, advanced = true,
+			description = i18n.later("Ctrl multiplies the step of a number in text."),
+		})
+		collections.append(&defs, config.Def{
+			name = "input.step_alt", title = i18n.later("Alt step"), kind = .Float, default = {f = feel.step_alt}, bounded = true, min = 0.001, max = 1, value_kind = .Factor, advanced = true,
+			description = i18n.later("Alt multiplies the step of a number in text."),
+		})
+		collections.append(&defs, config.Def{
+			name = "input.step_page", title = i18n.later("Page step"), kind = .Float, default = {f = feel.step_page}, bounded = true, min = 1, max = 100, advanced = true,
+			description = i18n.later("Page Up and Page Down move a slider, or a number in text, this many steps."),
+		})
+	}
+	if .Timing in sets {
+		config.title_register(prefs, "timing", i18n.later("Delays and menus"), ORDER_TIMING)
+		collections.append(&defs, config.Def{
+			name = "timing.tooltip_delay", title = i18n.later("Tooltip delay"), kind = .Int, default = {i = i64(feel.tooltip_delay_ms)}, bounded = true, min = 0, max = 5000, value_kind = .Duration,
+			description = i18n.later("The pointer rests this long on something before its tooltip shows."),
+		})
+		collections.append(&defs, config.Def{
+			name = "timing.menu_hover", title = i18n.later("Submenu delay"), kind = .Int, default = {i = i64(feel.menu_hover_ms)}, bounded = true, min = 0, max = 2000, value_kind = .Duration,
+			description = i18n.later("The pointer rests this long on a submenu's item before it opens, or before another closes."),
+		})
+		collections.append(&defs, config.Def{
+			name = "timing.menu_item_height", title = i18n.later("Menu item height"), kind = .Float, default = {f = decimal(feel.menu_item_em)}, bounded = true, min = 1.2, max = 4, value_kind = .Length, unit = .Em,
+			description = i18n.later("The height of a menu's item, times the density."),
+		})
+		collections.append(&defs, config.Def{
+			name = "timing.palette_fade", title = i18n.later("Colour fade"), kind = .Int, default = {i = i64(feel.palette_fade_ms)}, bounded = true, min = 0, max = 2000, value_kind = .Duration,
+			description = i18n.later("A change of theme fades every colour for this long."),
+		})
+	}
+	if .Update in sets {
+		config.title_register(prefs, "update", i18n.later("Updates"), ORDER_UPDATE)
+		collections.append(&defs, config.Def{
+			name = UPDATE_AUTO_PREF, title = i18n.later("Update by itself"), kind = .Bool, default = {b = d.update_auto},
+			description = i18n.later("Look for a new version of {} now and then, and install it: it takes effect at the next start."), program = name,
+			tags = UPDATE_TAGS[:],
+		})
+		if len(d.update_channels) > 0 {
+			// (not read at the start only: the program's Updater follows a change at once, update.set_channel)
+			collections.append(&defs, config.Def{
+				name = UPDATE_CHANNEL_PREF, title = i18n.later("Channel"), kind = .String,
+				default = {s = d.update_channel != "" ? d.update_channel : d.update_channels[0]},
+				description = i18n.later("The releases {} installs. Each channel publishes its own, signed for that channel."), program = name,
+				choices = d.update_channels, choice_labels = d.update_channel_labels, tags = UPDATE_TAGS[:],
+			})
+		}
+		collections.append(&defs, config.Def{
+			name = UPDATE_BASE_URL_PREF, title = i18n.later("Address"), kind = .String, value_kind = .Address, default = {s = d.update_base_url}, restart = true, advanced = true,
+			description = i18n.later("Where the updates are published (a folder of the web)."),
+			tags = UPDATE_TAGS[:],
+		})
+	}
+	if .Rendering in sets {
+		config.title_register(prefs, "rendering", i18n.later("Rendering"), ORDER_RENDERING)
+		collections.append(&defs, config.Def{
+			name = "rendering.present", title = i18n.later("Presentation"), kind = .String, default = {s = "vsync"}, advanced = true,
+			description = i18n.later("Vsync: each picture waits for the screen's refresh, whole. Tearing: it is shown at once, a picture may be cut where the screen was."),
+			choices = PRESENT_CHOICES[:], choice_labels = labels(a, i18n.later("Vsync"), i18n.later("Tearing")), tags = VSYNC_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "rendering.max_frame_latency", title = i18n.later("Frames queued"), kind = .Int, default = {i = 1}, bounded = true, min = 1, max = 3, advanced = true,
+			description = i18n.later("The pictures that may wait for the screen. 1: the least delay from a key to the screen; more: steadier under load."),
+			tags = VSYNC_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = FRAME_RATE_PREF, title = i18n.later("Frame rate"), kind = .String, default = {s = "screen"}, advanced = true,
+			description = i18n.later("The most pictures a second, when something moves (nothing moving, nothing is drawn): the screen's rate, a number, or no limit. Above the screen's rate, the newest picture shows: not smoother, but quicker to answer, for more power."),
+			choices = FRAME_RATE_CHOICES[:], choice_labels = labels(a, i18n.later("Screen"), "30", "60", "120", "240", i18n.later("Uncapped")), tags = VSYNC_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = "rendering.partial_redraw", title = i18n.later("Partial redraw"), kind = .Bool, default = {b = true}, advanced = true,
+			description = i18n.later("Each picture redraws only what changed in the interface."),
+		})
+		collections.append(&defs, config.Def{
+			name = "rendering.blur_sigma_limit", title = i18n.later("Blur limit"), kind = .Float, default = {f = render.DEFAULT_BLUR_SIGMA_LIMIT}, bounded = true, min = 2, max = render.MAX_BLUR_SIGMA, value_kind = .Length, advanced = true,
+			description = i18n.later("A blur wider than this is computed on a smaller picture: faster, softer."),
+		})
+		collections.append(&defs, config.Def{
+			name = "rendering.filter_precision", title = i18n.later("Filter precision"), kind = .String, default = {s = "half"}, advanced = true,
+			description = i18n.later("The pictures of filters (blurs, shadows) in 16-bit floats, or in 8 bits: half the memory, a little banding."),
+			choices = FILTER_CHOICES[:], choice_labels = labels(a, i18n.later("16-bit floats"), i18n.later("8 bits")),
+		})
+	}
+	if .Keys in sets {
+		// (advanced, not hidden: the person's own, an export carries them; the page's field and its reset remove them)
+		config.title_register(prefs, "keys", i18n.later("Keys"), ORDER_KEYS)
+		collections.append(&defs, config.Def{
+			name = KEYS_CUSTOM_PREF, title = i18n.later("Your keys"), kind = .String, default = {s = ""}, advanced = true,
+			description = i18n.later("The keys you set for commands, each in place of the command's own: an id, its keys (\"tab_new=Ctrl+M, T;terminal=F7\"). Ctrl+Enter on a command of the palette sets one."),
+			tags = KEYS_TAGS[:],
+		})
+		collections.append(&defs, config.Def{
+			name = KEYS_ALIASES_PREF, title = i18n.later("Your aliases"), kind = .String, default = {s = ""}, advanced = true,
+			description = i18n.later("Letters that find a command in the palette, typed whole: an alias, an id (\"nf=new_folder\"). Alt+Enter on a command of the palette makes the letters typed its alias."),
+			tags = ALIASES_TAGS[:],
+		})
+	}
+	// (the theme's default must outlive the registry, as every Def's: the program's literal)
+	// (the program's own defaults over the toolkit's, before the registry reads them)
+	for v in d.values {
+		for &def in collections.to_slice(&defs) {
+			if def.name != v.name { continue }
+			val, err := config.parse_value(def, v.value)
+			assert(err == .None, "a program's own default refused")
+			if def.kind == .String { val.s = v.value }   // (a literal: the definition keeps it)
+			def.default = val
+		}
+	}
+	config.register(prefs, collections.to_slice(&defs))
+}
+
+// What a standard group is for, in a sentence the page shows under its title (English, translated where it shows), where
+// its title alone does not say it; "" for the others.
+@(private)
+group_intro :: proc(path: string) -> string {
+	switch path {
+	case "input":     return i18n.later("How held keys and buttons repeat, what an undo takes back, and how far a step of a number goes.")
+	case "timing":    return i18n.later("How long the interface waits before a tooltip or a submenu shows, how tall a menu's items are, and how long a change of theme fades.")
+	case "rendering": return i18n.later("How the interface's pictures are made and sent to the screen: the delay from a key to the screen, the work of the graphics card.")
+	case "keys":      return i18n.later("The keys and the aliases you set from the command palette. The reset of a field removes them all.")
+	}
+	return ""
+}
+
+// The labels of a preference's choices, in their order, made in `allocator` (the registry keeps the slice). The words are
+// English, translated where the page shows them.
+@(private = "file")
+labels :: proc(allocator: Allocator, words: ..string) -> []string {
+	res, _ := slice.clone(words, allocator)
+	return res
+}
+
+// An f32 default as the decimal it was written as (f32 1.1 is 1.100000023841858 as an f64; the file and the reset
+// rule read 1.1).
+@(private = "file")
+decimal :: proc(v: f32) -> f64 {
+	d, _ := strconv.parse_f64(fmt.temp("{}", v))
+	return d
+}
+
+// Where the updates come from, as the standard Updates set says: `folder`, update.base_url with a "/" at its end ("": the
+// program's own address; update.Updater_Options.folder takes it as it is), and `channel`, update.channel ("": the
+// program has no channels). Both "" when the set is not registered. In `allocator`.
+update_source :: proc(prefs: ^config.Prefs, allocator: Allocator = context.temp_allocator) -> (folder, channel: string) {
+	if config.ref_of(prefs, UPDATE_BASE_URL_PREF) != config.NO_REF {
+		base := strings.trim_space(config.string_of(prefs, UPDATE_BASE_URL_PREF))
+		if base != "" {
+			if strings.has_suffix(base, "/") {
+				folder, _ = strings.clone(base, allocator)
+			} else {
+				folder, _ = strings.concatenate([]string{base, "/"}, allocator)
+			}
+		}
+	}
+	if config.ref_of(prefs, UPDATE_CHANNEL_PREF) != config.NO_REF { channel, _ = strings.clone(config.string_of(prefs, UPDATE_CHANNEL_PREF), allocator) }
+	return
+}
+
+// Where the program's messages go (ui.Announcer.mode): general.messages, System when it is not registered.
+announce_mode :: proc(prefs: ^config.Prefs) -> ui.Announce_Mode {
+	if config.ref_of(prefs, MESSAGES_PREF) == config.NO_REF { return .System }
+	return ui.announce_mode_of(config.string_of(prefs, MESSAGES_PREF))
+}
+
+// The language of general.language ("system": the system's) made from the toolkit's catalogue and the program's, in use
+// from now on (English: no language); then again at each change of the setting, at once (config.watch, on the thread that
+// changed it): the widgets that translate where they show follow at the next frame, and what a program made of translated
+// text is made again when i18n.version() moves. At the start, after the settings are read and before the first build: the
+// system's language is read here, once. `tag`: the language asked for; a line a catalogue could not read is logged.
+// `program`'s texts are kept (its catalogues are the program's literals, #load).
+language_start :: proc(prefs: ^config.Prefs, program: []i18n.Catalog) -> (tag: string) {
+	heap := os.heap_allocator()
+	memory.free(languages.program, heap)
+	languages.program, _ = slice.clone(program, heap)
+	memory.free(languages.system, heap)
+	languages.system, _ = strings.clone(platform.system_language(context.temp_allocator), heap)
+	// (the languages loaded from other catalogues are not these: forgotten, not freed, as a language once in use)
+	for k in collections.to_slice(&languages.loaded) { memory.free(k.primary, heap) }
+	collections.clear(&languages.loaded)
+	if config.ref_of(prefs, LANGUAGE_PREF) != config.NO_REF {
+		// (one watch per call: a second start on the same registry finds the language in use, and changes nothing)
+		config.watch(prefs, LANGUAGE_PREF, proc(_: rawptr, _: string, p: ^config.Prefs) { language_switch(p) }, nil)
+	}
+	return language_switch(prefs)
+}
+
+// What language_start keeps for the changes of general.language: the program's catalogues, the system's language, and
+// each language loaded. A language once in use is never freed (a text tr gave may be held, a thread may be in a lookup in
+// it), so a language picked again is the one loaded before: switching back and forth loads each once. Process-wide as
+// the language in use is (i18n.use); touched by language_start and by the thread that changes the settings, the
+// interface's.
+@(private = "file")
+Languages :: struct {
+	program: []i18n.Catalog,      // heap
+	system:  string,              // heap: platform.system_language at the start
+	loaded:  collections.Array(Loaded_Language),   // heap
+}
+
+@(private = "file")
+Loaded_Language :: struct {
+	primary:  string,           // heap: the primary subtag it was loaded for ("fr")
+	language: ^i18n.Language,   // nil: English, or no catalogue has it
+}
+
+@(private = "file") languages: Languages
+
+// general.language put in use (the language already in use: nothing, i18n.version does not move).
+@(private = "file")
+language_switch :: proc(prefs: ^config.Prefs) -> (tag: string) {
+	tag = "system"
+	if config.ref_of(prefs, LANGUAGE_PREF) != config.NO_REF { tag = config.string_of(prefs, LANGUAGE_PREF) }
+	if tag == "system" { tag = languages.system }
+	primary := i18n.primary_of(tag)
+	for k in collections.to_slice(&languages.loaded) {
+		if k.primary == primary { i18n.use(k.language); return }
+	}
+	heap := os.heap_allocator()
+	l, bad := i18n.load(tag, languages.program, allocator = heap)
+	for b in bad { log.warnf("a catalogue of {}: {}", tag, b) }
+	if languages.loaded.allocator.procedure == nil { languages.loaded.allocator = heap }
+	primary_copy, _ := strings.clone(primary, heap)
+	collections.append(&languages.loaded, Loaded_Language{primary = primary_copy, language = l})
+	i18n.use(l)
+	return
+}
+
+// The look, as a program applies it.
+Appearance :: struct {
+	theme:     string,   // owned (appearance_destroy)
+	mode:      ui.Theme_Mode,
+	finish:    ui.Finish,
+	font_size: f32,
+	glow:      f32,
+}
+
+// The look the registry holds now. A preference that is not registered reads as its standard default.
+appearance_read :: proc(prefs: ^config.Prefs, allocator: Allocator = context.allocator) -> (a: Appearance) {
+	a.mode = .System
+	a.finish = .Machined
+	a.font_size = 14
+	a.glow = 1
+	if config.ref_of(prefs, THEME_PREF) != config.NO_REF { a.theme, _ = strings.clone(config.string_of(prefs, THEME_PREF), allocator) }
+	if config.ref_of(prefs, MODE_PREF) != config.NO_REF { a.mode = ui.theme_mode_of(config.string_of(prefs, MODE_PREF)) }
+	if config.ref_of(prefs, FINISH_PREF) != config.NO_REF { a.finish = ui.finish_of(config.string_of(prefs, FINISH_PREF)) }
+	if config.ref_of(prefs, FONT_SIZE_PREF) != config.NO_REF { a.font_size = f32(config.float_of(prefs, FONT_SIZE_PREF)) }
+	if config.ref_of(prefs, GLOW_PREF) != config.NO_REF { a.glow = f32(config.float_of(prefs, GLOW_PREF)) }
+	return
+}
+
+appearance_destroy :: proc(a: ^Appearance, allocator: Allocator = context.allocator) {
+	memory.free(a.theme, allocator)
+	a^ = {}
+}
+
+// What ui.theme_show takes for the look.
+appearance_choice :: proc(a: Appearance) -> ui.Theme_Choice {
+	return {name = a.theme, mode = a.mode, finish = a.finish, glow = a.glow}
+}
+
+// Whether the user's value of `name` is not its default: the page shows its reset button then, and Restore defaults
+// while one of the page's is. A value the command line or a policy decides is not the user's. A Keys value is compared
+// as keys ("ctrl+print" is "Ctrl+Print").
+differs_from_default :: proc(prefs: ^config.Prefs, name: string) -> bool {
+	r := config.ref_of(prefs, name)
+	if r == config.NO_REF { return false }
+	e := config.entry(prefs, r)
+	if e.source != .User { return false }
+	value, default := config.value_string(prefs, r), config.default_string(prefs, r)
+	if e.def.value_kind == .Keys { return !shortcuts.same_keys(value, default) }
+	return value != default
+}
+
+// The preference whose line shows `name` ("": its own): the monospace font's features are its button.
+line_of :: proc(name: string) -> string {
+	if name == MONO_FEATURES_PREF { return MONO_FONT_PREF }
+	return ""
+}
+
+// The program's face a family preference replaces: the standard ones' (the face standard_watch gives it to); the
+// interface's for any other. A family picker names that face as its default, and lists monospaced families first for
+// the monospace one.
+standard_face_of :: proc(name: string) -> ui.Text_Face {
+	switch name {
+	case MONO_FONT_PREF:  return .Mono
+	case PROSE_FONT_PREF: return .Prose
+	}
+	return .Interface
+}
+
+////////////////////////////////
+// Applying them
+
+// What standard_apply reaches besides the interface (each nil: what it sets is left alone). The renderer: the corners,
+// how text is blended, the presentation and the filters; the fonts: font.Settings; partial_redraw: a host's flag
+// (host.Host.partial_redraw, which the host gives the interface at each frame; nil: ui.set_partial_redraw). `faces`:
+// the program's own text faces, which "Default" draws in (ui.set_text_faces: 0, the interface's is
+// Build_Params.base.font, the monospace one State.mono_font, the reading one the interface's); `font_source`: where the
+// families' faces and their list come from (zero: the system's; a test's fake one).
+Standard_Targets :: struct {
+	renderer:       ^render.Renderer,
+	fonts:          ^font.State,
+	partial_redraw: ^bool,
+	pacer:          ^render.Pacer,   // rendering.frame_rate: the host's (host.Host.pacer)
+	faces:          ui.Text_Faces,
+	font_source:    ui.Font_Source,
+	// the program's keymap (Standard_Set.Keys): keys.custom and keys.aliases read into it; with standard_watch, its
+	// changes (the palette's recorder and aliases) written back to them
+	keymap:         ^ui.Keymap,
+	// the window whose title bar window.system_title chooses: the system's, or the program's own (integrated, its
+	// ui.title_bar and ui.window_buttons). Where the system cannot draw one (GNOME on Wayland), always the program's.
+	window:         ^platform.Window,
+}
+
+// Applies every standard preference that is registered, at its default too (a program's own defaults are
+// Standard_Defaults.values: they reach the interface as the user's do), to the toolkit's setters (ui.set_feel, set_zoom, set_density,
+// set_rounding, set_animations, set_smooth_scroll, the scroll and autoscroll settings, set_toast_position, the text
+// faces of the families named (ui.use_text_family: loaded on a chore, swapped in when they come); the renderer's and the
+// fonts' when `t` gives them; the title bar of `t.window`). What is not registered is left as it is. The theme
+// (appearance.theme, mode, finish, glow, font_size) stays the program's to show (appearance_read, ui.theme_show), as do
+// the emoji font, the updates and the session (read at the start: Def.restart, or by the program's Updater and
+// desktop.apply).
+standard_apply :: proc(prefs: ^config.Prefs, s: ^ui.State, t: Standard_Targets = {}) {
+	ui.set_text_faces(s, t.faces, t.font_source)
+	for e in collections.to_slice(&prefs.entries) { standard_apply_one(prefs, s, t, e.def.name) }
+}
+
+// standard_apply now, then again for each standard preference that changes (config.watch: a change applies that one
+// alone, at once, on the thread that changed it; nothing runs per frame). Keep `w` where it is until standard_unwatch.
+Standard_Watch :: struct {
+	prefs:   ^config.Prefs,
+	s:       ^ui.State,
+	t:       Standard_Targets,
+	id:      int,
+}
+
+// With `t.keymap`: the keymap's `changed` writes keys.custom and keys.aliases (the one that changed), and a change of
+// either (the settings page, the file) is read into it.
+standard_watch :: proc(w: ^Standard_Watch, prefs: ^config.Prefs, s: ^ui.State, t: Standard_Targets = {}) {
+	w^ = {prefs = prefs, s = s, t = t}
+	standard_apply(prefs, s, t)
+	// (the keys are written by the settings, not by a window: any watch sets the same writer, and none takes it back
+	// when its window closes, so a program whose other windows come and go keeps writing them)
+	if km := t.keymap; km != nil && config.ref_of(prefs, KEYS_CUSTOM_PREF) != config.NO_REF {
+		km.changed, km.user = proc(user: rawptr, custom, aliases: string) {
+			prefs := (^config.Prefs)(user)
+			// (a policy that fixes them refuses: the keymap keeps the change for this run)
+			if config.string_of(prefs, KEYS_CUSTOM_PREF) != custom { _ = config.set_string(prefs, KEYS_CUSTOM_PREF, custom) }
+			if config.string_of(prefs, KEYS_ALIASES_PREF) != aliases { _ = config.set_string(prefs, KEYS_ALIASES_PREF, aliases) }
+		}, prefs
+	}
+	w.id = config.watch(prefs, "", proc(user: rawptr, name: string, p: ^config.Prefs) {
+		w := (^Standard_Watch)(user)
+		if km := w.t.keymap; km != nil && km.storing && (name == KEYS_CUSTOM_PREF || name == KEYS_ALIASES_PREF) { return }
+		standard_apply_one(p, w.s, w.t, name)
+	}, w)
+}
+
+standard_unwatch :: proc(w: ^Standard_Watch) {
+	if w.prefs != nil && w.id != 0 { config.unwatch(w.prefs, w.id) }
+	w^ = {}
+}
+
+// A number of the registry, Int or Float (ok false: not registered, or not a number).
+@(private = "file")
+number_value :: proc(prefs: ^config.Prefs, name: string) -> (v: f64, ok: bool) {
+	r := config.ref_of(prefs, name)
+	if r == config.NO_REF { return }
+	e := config.entry(prefs, r)
+	#partial switch e.def.kind {
+	case .Int:   return f64(e.value.i), true
+	case .Float: return e.value.f, true
+	}
+	return
+}
+
+// The index of a String preference's value in `choices` (ok false: not registered, or none of them).
+@(private = "file")
+choice_value :: proc(prefs: ^config.Prefs, name: string, choices: []string) -> (at: int, ok: bool) {
+	r := config.ref_of(prefs, name)
+	if r == config.NO_REF || config.entry(prefs, r).def.kind != .String { return }
+	v := config.string_of(prefs, name)
+	for c, i in choices { if c == v { return i, true } }
+	return
+}
+
+@(private = "file")
+bool_value :: proc(prefs: ^config.Prefs, name: string) -> (v: bool, ok: bool) {
+	r := config.ref_of(prefs, name)
+	if r == config.NO_REF || config.entry(prefs, r).def.kind != .Bool { return }
+	return config.bool_of(prefs, name), true
+}
+
+// One preference to its setter: what a change of it applies (the others of a struct it is part of stay as they are, so
+// that a zoom by Ctrl+wheel is not undone by a change of the density).
+@(private = "file")
+standard_apply_one :: proc(prefs: ^config.Prefs, s: ^ui.State, t: Standard_Targets, name: string) {
+	switch {
+	case strings.has_prefix(name, "appearance.text."): apply_text(prefs, s, t, name)
+	case strings.has_prefix(name, "appearance.") || strings.has_prefix(name, "window."): apply_appearance(prefs, s, t, name)
+	case strings.has_prefix(name, "scrolling."): apply_scrolling(prefs, s, name)
+	case strings.has_prefix(name, "input.") || strings.has_prefix(name, "timing."): apply_feel(prefs, s, name)
+	case strings.has_prefix(name, "rendering."): apply_rendering(prefs, s, t, name)
+	case name == FILE_DIALOG_PREF:
+		if i, ok := choice_value(prefs, name, FILE_DIALOG_CHOICES[:]); ok { ui.set_file_dialogs(s, ui.File_Dialogs(i)) }
+	case name == KEYS_CUSTOM_PREF || name == KEYS_ALIASES_PREF:
+		// (both texts: the keymap reads only the one that is not what it last read or wrote)
+		if t.keymap != nil && config.ref_of(prefs, KEYS_CUSTOM_PREF) != config.NO_REF && config.ref_of(prefs, KEYS_ALIASES_PREF) != config.NO_REF {
+			ui.keymap_read(t.keymap, config.string_of(prefs, KEYS_CUSTOM_PREF), config.string_of(prefs, KEYS_ALIASES_PREF))
+		}
+	}
+}
+
+@(private = "file")
+apply_appearance :: proc(prefs: ^config.Prefs, s: ^ui.State, t: Standard_Targets, name: string) {
+	switch name {
+	case "appearance.zoom":     if v, ok := number_value(prefs, name); ok { ui.set_zoom(s, f32(v)) }
+	case "appearance.density":  if v, ok := number_value(prefs, name); ok { ui.set_density(s, f32(v)) }
+	case "appearance.rounding": if v, ok := number_value(prefs, name); ok { ui.set_rounding(s, f32(v)) }
+	case "appearance.corner_smoothing":
+		if v, ok := number_value(prefs, name); ok && t.renderer != nil { render.set_corner_smoothing(t.renderer, f32(v)) }
+	case "appearance.animations":
+		if i, ok := choice_value(prefs, name, ANIMATION_CHOICES[:]); ok { ui.set_animations(s, ui.Animations(i)) }
+	case DIAGRAM_THEME_PREF:
+		if i, ok := choice_value(prefs, name, DIAGRAM_THEME_CHOICES[:]); ok { ui.set_diagram_theme(s, ui.Diagram_Theme(i)) }
+	case CARET_MOTION_PREF:
+		if i, ok := choice_value(prefs, name, CARET_MOTION_CHOICES[:]); ok {
+			f := ui.feel(s)
+			f.caret_motion = ui.Caret_Motion(i)
+			if f != ui.feel(s) { ui.set_feel(s, f) }
+		}
+	case CARET_DURATION_PREF:
+		if v, ok := number_value(prefs, name); ok {
+			f := ui.feel(s)
+			f.caret_ms = int(math.round(v))
+			if f != ui.feel(s) { ui.set_feel(s, f) }
+		}
+	case "window.toast_position":
+		if i, ok := choice_value(prefs, name, TOAST_CHOICES[:]); ok { ui.set_toast_position(s, ui.Toast_Position(i)) }
+	case SYSTEM_TITLE_PREF:
+		if t.window != nil {
+			system := config.bool_of(prefs, name) && platform.system_title_available(t.window)
+			platform.set_integrated_title(t.window, !system)
+			s.anim_busy = true   // (the bar's buttons come or go in the next frame)
+		}
+	}
+}
+
+@(private = "file")
+apply_scrolling :: proc(prefs: ^config.Prefs, s: ^ui.State, name: string) {
+	sc := ui.scroll_settings(s)
+	au := ui.autoscroll_settings(s)
+	f := ui.feel(s)
+	v, num := number_value(prefs, name)
+	b, is_bool := bool_value(prefs, name)
+	switch name {
+	case "scrolling.smooth":
+		if i, ok := choice_value(prefs, name, SMOOTH_CHOICES[:]); ok { ui.set_smooth_scroll(s, ui.Smooth_Scroll(i)) }
+		return
+	case "scrolling.curve":
+		if i, ok := choice_value(prefs, name, CURVE_CHOICES[:]); ok { sc.curve = ui.Scroll_Curve(i) }
+	case "scrolling.duration":         if num { sc.duration_ms = f32(v) }
+	case "scrolling.impulse":          if num { sc.impulse = f32(v) }
+	case "scrolling.wheel_lines":      if num { f.wheel_lines = f32(v) }
+	case "scrolling.fling_stop_speed": if num { f.fling_stop_speed = f32(v) }
+	case "scrolling.scrollbar_size":
+		if i, ok := choice_value(prefs, name, SCROLLBAR_SIZE_CHOICES[:]); ok { ui.set_scrollbar_size(s, ui.Scrollbar_Size(i)) }
+		return
+	case "scrolling.scrollbar_autohide": if is_bool { ui.set_scrollbar_autohide(s, b) }; return
+	case "scrolling.scrollbar_overlay":  if is_bool { ui.set_scrollbar_overlay(s, b) }; return
+	case "scrolling.autoscroll.enabled":  if is_bool { ui.set_autoscroll_enabled(s, b) }; return
+	case "scrolling.autoscroll.toggle":    if is_bool { au.toggle = b }
+	case "scrolling.autoscroll.dead_zone": if num { au.dead_zone = f32(v) }
+	case "scrolling.autoscroll.max_speed": if num { au.max_speed = f32(v) }
+	case "scrolling.autoscroll.full_dist": if num { au.full_dist = f32(v) }
+	case "scrolling.autoscroll.doubling":  if num { au.doubling = f32(v) }
+	case "scrolling.autoscroll.tap":       if num { au.tap_ms = f32(v) }
+	case "scrolling.autoscroll.tap_slop":  if num { au.tap_slop = f32(v) }
+	case: return
+	}
+	if sc != ui.scroll_settings(s) { ui.set_scroll_settings(s, sc) }
+	if au != ui.autoscroll_settings(s) { ui.set_autoscroll_settings(s, au) }
+	if f != ui.feel(s) { ui.set_feel(s, f) }
+}
+
+@(private = "file")
+apply_feel :: proc(prefs: ^config.Prefs, s: ^ui.State, name: string) {
+	v := number_value(prefs, name) or { return }
+	f := ui.feel(s)
+	ms := int(math.round(v))
+	switch name {
+	case "input.key_repeat_delay":       f.key_repeat_delay_ms = ms
+	case "input.key_repeat_rate":        f.key_repeat_rate = ms
+	case "input.button_repeat_delay":    f.repeat_delay_ms = ms
+	case "input.button_repeat_interval": f.repeat_interval_ms = ms
+	case "input.undo_steps":             f.undo_steps = ms
+	case "input.undo_merge":             f.undo_merge_ms = ms
+	case "input.typeahead":              f.typeahead_ms = ms
+	case "input.zoom_step":              f.zoom_step = f32(v)
+	case "input.step_shift":             f.step_shift = v
+	case "input.step_ctrl":              f.step_ctrl = v
+	case "input.step_alt":               f.step_alt = v
+	case "input.step_page":              f.step_page = v
+	case "timing.tooltip_delay":         f.tooltip_delay_ms = ms
+	case "timing.menu_hover":            f.menu_hover_ms = ms
+	case "timing.menu_item_height":      f.menu_item_em = f32(v)
+	case "timing.palette_fade":          f.palette_fade_ms = ms
+	case: return
+	}
+	if f != ui.feel(s) { ui.set_feel(s, f) }
+}
+
+@(private = "file")
+apply_text :: proc(prefs: ^config.Prefs, s: ^ui.State, t: Standard_Targets, name: string) {
+	switch name {
+	case UI_FONT_PREF, MONO_FONT_PREF, PROSE_FONT_PREF:
+		if config.ref_of(prefs, name) == config.NO_REF { return }
+		ui.use_text_family(s, standard_face_of(name), strings.trim_space(config.string_of(prefs, name)))
+		return
+	case MONO_FEATURES_PREF:
+		if config.ref_of(prefs, name) == config.NO_REF { return }
+		ui.use_text_features(s, .Mono, config.string_of(prefs, name))
+		return
+	}
+	if r := t.renderer; r != nil {
+		tr := render.text_rendering(r)
+		v, num := number_value(prefs, name)
+		switch name {
+		case "appearance.text.gamma":             if num { tr.gamma = f32(v) }
+		case "appearance.text.contrast":          if num { tr.contrast = f32(v) }
+		case "appearance.text.coverage_exponent": if num { tr.coverage_exponent = f32(v) }
+		case "appearance.text.curve":
+			if i, ok := choice_value(prefs, name, TEXT_CURVE_CHOICES[:]); ok { tr.curve = render.Text_Curve(i) }
+		case "appearance.text.blend_space":
+			// (the program shows its theme again in the new space: ui.theme_show's key holds it)
+			if i, ok := choice_value(prefs, name, BLEND_CHOICES[:]); ok && render.blend_space(r) != render.Blend_Space(i) { render.set_blend_space(r, render.Blend_Space(i)) }
+		}
+		if tr != render.text_rendering(r) { render.set_text_rendering(r, tr) }
+	}
+	fs := t.fonts
+	if fs == nil { return }
+	st := fs.settings
+	v, num := number_value(prefs, name)
+	b, is_bool := bool_value(prefs, name)
+	n := int(math.round(v))
+	switch name {
+	case "appearance.text.system_fallback": if is_bool { st.system_fallback = b }
+	case "appearance.text.color_emoji":     if is_bool { st.color_glyphs = b }
+	case "appearance.text.color_async":     if is_bool { st.color_async = b }
+	case "appearance.text.subpixel":
+		if i, ok := choice_value(prefs, name, SUBPIXEL_CHOICES[:]); ok { st.subpixel_text = i == 0 ? system_stripes : font.Subpixel_Text(i - 1) }
+	case "appearance.text.subpixel_steps":  if num { st.subpixel_steps = n }
+	case "appearance.text.grid_fit":
+		if i, ok := choice_value(prefs, name, GRID_FIT_CHOICES[:]); ok { st.grid_fit = font.Grid_Fit(i) }
+	case "appearance.text.renderer":
+		if i, ok := choice_value(prefs, name, RENDERER_CHOICES[:]); ok { st.text_renderer = font.Text_Renderer(i) }
+	case "appearance.text.rendering":
+		if i, ok := choice_value(prefs, name, RENDERING_CHOICES[:]); ok { st.rendering = font.Rendering(i) }
+	case "appearance.text.slug_tolerance":  if num { st.slug_tolerance = f32(v / SLUG_TOLERANCE_UNIT) }
+	case "appearance.text.atlas_pages":     if num { st.max_gray_pages = n }
+	case "appearance.text.color_pages":     if num { st.max_color_pages = n }
+	case "appearance.text.word_cache":      if num { st.word_cache = n }
+	case "appearance.text.slug_pages":      if num { st.slug_pages = n }
+	case: return   // (page_size: read by font.init only, at the next start)
+	}
+	if st != fs.settings { font.set_settings(fs, st) }
+}
+
+@(private = "file")
+apply_rendering :: proc(prefs: ^config.Prefs, s: ^ui.State, t: Standard_Targets, name: string) {
+	if name == "rendering.partial_redraw" {
+		if b, ok := bool_value(prefs, name); ok {
+			if t.partial_redraw != nil { t.partial_redraw^ = b } else { ui.set_partial_redraw(s, b) }
+		}
+		return
+	}
+	if name == FRAME_RATE_PREF {
+		if t.pacer != nil {
+			rate := config.string_of(prefs, name)
+			t.pacer.cadence.uncapped = rate == "uncapped"
+			t.pacer.choices.target_hz = strconv.parse_f64(rate) or_else 0
+		}
+		return
+	}
+	r := t.renderer
+	if r == nil { return }
+	v, num := number_value(prefs, name)
+	switch name {
+	case "rendering.present":
+		if i, ok := choice_value(prefs, name, PRESENT_CHOICES[:]); ok { render.set_present_mode(r, render.Present_Mode(i)) }
+	case "rendering.max_frame_latency": if num { _ = render.set_max_frame_latency(r, int(v)) }
+	case "rendering.blur_sigma_limit":  if num { render.set_blur_sigma_limit(r, f32(v)) }
+	case "rendering.filter_precision":
+		if i, ok := choice_value(prefs, name, FILTER_CHOICES[:]); ok { render.set_filter_precision(r, render.Target_Format(i)) }
+	}
+}

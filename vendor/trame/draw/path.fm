@@ -1,0 +1,286 @@
+#module draw
+
+#import "std:math"
+turn :: #import "../turn"
+#import "../render"
+#import "std:collections"
+#import "std:os"
+
+// Paths: lines, Bézier curves and arcs, flattened as they are added, then filled or stroked with antialiased edges.
+//
+//	p := path_make()
+//	defer path_destroy(&p)
+//	path_move_to(&p, {20, 80})
+//	path_cubic_to(&p, {60, 0}, {100, 160}, {140, 80})
+//	path_stroke(dc, &p, 2, color)
+//
+// A path holds points in the space it is drawn in: a transform pushed around path_fill and path_stroke moves it, and one that enlarges it a lot wants a smaller `tolerance`.
+
+// How far a flattened curve may stray from the real one, by default.
+PATH_TOLERANCE :: 0.1
+// Most pieces of one curve.
+PATH_CURVE_PIECES_MOST :: 256
+// The kappa of a quarter of a circle in a cubic.
+PATH_KAPPA :: 0.5522847498
+
+Path_Contour :: struct {
+	first, count: int,    // of Path.points
+	closed:       bool,
+}
+
+Path :: struct {
+	points:    collections.Array(Vec2),
+	contours:  collections.Array(Path_Contour),
+	tolerance: f32,
+}
+
+path_make :: proc(tolerance: f32 = PATH_TOLERANCE, allocator: Allocator = context.allocator) -> Path {
+	return Path{points = collections.array_make(Vec2, 0, allocator), contours = collections.array_make(Path_Contour, 0, allocator), tolerance = tolerance}
+}
+
+path_destroy :: proc(p: ^Path) {
+	collections.destroy(&p.points)
+	collections.destroy(&p.contours)
+	p^ = {}
+}
+
+// Empties it, and keeps its memory.
+path_clear :: proc(p: ^Path) {
+	collections.clear(&p.points)
+	collections.clear(&p.contours)
+}
+
+@(private = "file")
+path_contour :: proc(p: ^Path) -> ^Path_Contour {
+	n := p.contours.count
+	return n > 0 && !p.contours.data[n - 1].closed ? &p.contours.data[n - 1] : nil
+}
+
+@(private = "file")
+path_add :: proc(p: ^Path, at: Vec2) {
+	collections.append(&p.points, at)
+	path_contour(p).count += 1
+}
+
+// The point the next segment starts from: a contour that was closed goes on from its start.
+@(private = "file")
+path_from :: proc(p: ^Path, fallback: Vec2) -> Vec2 {
+	if path_contour(p) != nil { return p.points.data[p.points.count - 1] }
+	at := p.contours.count > 0 ? p.points.data[p.contours.data[p.contours.count - 1].first] : fallback
+	path_move_to(p, at)
+	return at
+}
+
+// Starts a contour at `at`.
+path_move_to :: proc(p: ^Path, at: Vec2) {
+	collections.append(&p.contours, Path_Contour{first = p.points.count})
+	path_add(p, at)
+}
+
+path_line_to :: proc(p: ^Path, at: Vec2) {
+	path_from(p, at)
+	path_add(p, at)
+}
+
+// A quadratic Bézier curve to `at`.
+path_quad_to :: proc(p: ^Path, control, at: Vec2) {
+	from := path_from(p, control)
+	bend := from - 2 * control + at
+	pieces := path_pieces(math.sqrt(math.sqrt(bend.x * bend.x + bend.y * bend.y) / (4 * path_tolerance(p))))
+	for i in 1 ..= pieces { path_add(p, bezier_quad_at(from, control, at, f32(i) / f32(pieces))) }
+}
+
+// A cubic Bézier curve to `at`.
+path_cubic_to :: proc(p: ^Path, control_a, control_b, at: Vec2) {
+	from := path_from(p, control_a)
+	d0, d1 := from - 2 * control_a + control_b, control_a - 2 * control_b + at
+	bend := max(d0.x * d0.x + d0.y * d0.y, d1.x * d1.x + d1.y * d1.y)
+	pieces := path_pieces(math.sqrt(0.75 * math.sqrt(bend) / path_tolerance(p)))
+	for i in 1 ..= pieces { path_add(p, bezier_cubic_at(from, control_a, control_b, at, f32(i) / f32(pieces))) }
+}
+
+// An arc of the ellipse around `center`, from angle `from` to `to` (turns from +x, clockwise on screen when `to` is greater; 1: the whole ellipse), a line first from where the path stands.
+path_arc :: proc(p: ^Path, center, radii: Vec2, from, to: f32) {
+	at :: proc(center, radii: Vec2, a: f32) -> Vec2 { s, c := turn.sincos(a); return center + radii * Vec2{c, s} }
+	start := at(center, radii, from)
+	if path_contour(p) == nil { path_move_to(p, start) } else { path_add(p, start) }
+	r := max(radii.x, radii.y)
+	step := 2 * turn.acos(max(1 - path_tolerance(p) / max(r, path_tolerance(p)), -1))
+	pieces := clamp(int(math.ceiling(abs(to - from) / max(step, 1.6e-4))), 1, PATH_CURVE_PIECES_MOST)   // (1.6e-4 turns: a milliradian)
+	for i in 1 ..= pieces { path_add(p, at(center, radii, from + (to - from) * f32(i) / f32(pieces))) }
+}
+
+// A straight line back to the contour's start, joined to it.
+path_close :: proc(p: ^Path) {
+	if c := path_contour(p); c != nil { c.closed = true }
+}
+
+// A closed rectangle with rounded corners.
+path_rounded_rect :: proc(p: ^Path, r: Rect, radius: f32 = 0) {
+	k := min(radius, (r.max.x - r.min.x) * 0.5, (r.max.y - r.min.y) * 0.5)
+	c := k * (1 - PATH_KAPPA)
+	path_move_to(p, {r.min.x + k, r.min.y})
+	path_line_to(p, {r.max.x - k, r.min.y})
+	if k > 0 { path_cubic_to(p, {r.max.x - c, r.min.y}, {r.max.x, r.min.y + c}, {r.max.x, r.min.y + k}) }
+	path_line_to(p, {r.max.x, r.max.y - k})
+	if k > 0 { path_cubic_to(p, {r.max.x, r.max.y - c}, {r.max.x - c, r.max.y}, {r.max.x - k, r.max.y}) }
+	path_line_to(p, {r.min.x + k, r.max.y})
+	if k > 0 { path_cubic_to(p, {r.min.x + c, r.max.y}, {r.min.x, r.max.y - c}, {r.min.x, r.max.y - k}) }
+	path_line_to(p, {r.min.x, r.min.y + k})
+	if k > 0 { path_cubic_to(p, {r.min.x, r.min.y + c}, {r.min.x + c, r.min.y}, {r.min.x + k, r.min.y}) }
+	path_close(p)
+}
+
+// What it covers (strokes reach half their width past it).
+path_bounds :: proc(p: ^Path) -> Rect {
+	if p.points.count == 0 { return {} }
+	b := Rect{p.points.data[0], p.points.data[0]}
+	for at in collections.to_slice(&p.points) { b = Rect{{min(b.min.x, at.x), min(b.min.y, at.y)}, {max(b.max.x, at.x), max(b.max.y, at.y)}} }
+	return b
+}
+
+// Whether `at` is inside it, by the rule path_fill uses: for hit tests.
+path_contains :: proc(p: ^Path, at: Vec2, evenodd: bool = false) -> bool {
+	winding := 0
+	for c in collections.to_slice(&p.contours) {
+		pts := collections.to_slice(&p.points)[c.first:][:c.count]
+		for b, i in pts {
+			a := pts[(i + len(pts) - 1) % len(pts)]
+			side := (b.x - a.x) * (at.y - a.y) - (b.y - a.y) * (at.x - a.x)
+			if a.y <= at.y {
+				if b.y > at.y && side > 0 { winding += 1 }
+			} else if b.y <= at.y && side < 0 {
+				winding -= 1
+			}
+		}
+	}
+	return evenodd ? winding & 1 != 0 : winding != 0
+}
+
+// Fills it: every contour closed, holes by the winding of their contours, or `evenodd`. The cost of a pixel grows with the points of the path, as for push_clip_polygon.
+path_fill :: proc(c: ^Context, p: ^Path, color: Color, evenodd: bool = false) {
+	if p.points.count < 3 { return }
+	outline := collections.array_make(Vec2, p.points.count + 2 * p.contours.count, context.temp_allocator)
+	for k in collections.to_slice(&p.contours) {
+		if k.count < 3 { continue }
+		collections.append_slice(&outline, collections.to_slice(&p.points)[k.first:][:k.count])
+		collections.append_slice(&outline, []Vec2{p.points.data[k.first], Vec2{render.POLYGON_BREAK * 2, 0}})
+	}
+	push_clip_polygon(c, collections.to_slice(&outline), evenodd)
+	// The rect reaches a screen pixel past the bounds: its own soft edge would otherwise fall on the outline's edges that
+	// lie on the bounds and soften them twice. |det| / norm bounds the transform's smallest scale from below.
+	m := c.xforms.data[c.xforms.count - 1].m
+	det := abs(affine_determinant(m))
+	pad: f32 = det > 0 ? math.sqrt(m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d) / det : 0
+	rect(c, rect_pad(path_bounds(p), pad), color)
+	pop_clip(c)
+}
+
+// Strokes it, `width` across, with round ends and joins. A translucent color goes through a layer: the pieces would show where they overlap.
+path_stroke :: proc(c: ^Context, p: ^Path, width: f32, color: Color) {
+	layered := color.a < 1
+	solid := color
+	if layered {
+		solid.a = 1
+		if !push_effects(c, rect_pad(path_bounds(p), width), Layer_Effects{alpha = color.a}) {
+			pop_layer(c)
+			return
+		}
+	}
+	for k in collections.to_slice(&p.contours) {
+		pts := collections.to_slice(&p.points)[k.first:][:k.count]
+		polyline(c, pts, width, solid)
+		if k.closed && k.count > 1 { line(c, pts[k.count - 1], pts[0], width, solid) }
+		if k.count == 1 { line(c, pts[0], pts[0], width, solid) }
+	}
+	if layered { pop_layer(c) }
+}
+
+// The dashes of `p`, as a new path (path_stroke draws it): each contour cut along its length by `pattern`, the lengths
+// drawn and skipped in turn (an odd count is read twice, as SVG's stroke-dasharray), starting `offset` into it. A length
+// drawn of 0 is a dot: a contour of one point, which path_stroke draws round, its width across. Every piece is an open
+// contour; a closed contour's last line is dashed too. A pattern of no length gives a copy of `p`.
+path_dash :: proc(p: ^Path, pattern: []f32, offset: f32 = 0, allocator: Allocator = context.allocator) -> Path {
+	out := path_make(p.tolerance, allocator)
+	cycle: f32
+	for v in pattern { cycle += max(v, 0) }
+	n := len(pattern)
+	if n % 2 == 1 {
+		cycle *= 2
+		n *= 2
+	}
+	if cycle <= 0 {
+		collections.append_slice(&out.points, collections.to_slice(&p.points))
+		collections.append_slice(&out.contours, collections.to_slice(&p.contours))
+		return out
+	}
+	entry :: proc(pattern: []f32, i: int) -> f32 { return max(pattern[i % len(pattern)], 0) }
+	// (the end of a dash: a point unless it is where the dash began, so that a dot stays one point)
+	reach :: proc(out: ^Path, q: Vec2) {
+		if out.points.data[out.points.count - 1] != q { path_add(out, q) }
+	}
+	for k in collections.to_slice(&p.contours) {
+		pts := collections.to_slice(&p.points)[k.first:][:k.count]
+		if len(pts) == 0 { continue }
+		// (each contour starts at `offset` into the pattern: the dashes of a rectangle start alike at its corner)
+		i := 0
+		left := entry(pattern, 0)
+		phase := math.mod(offset, cycle)
+		if phase < 0 { phase += cycle }
+		for phase > 0 {
+			if phase < left {
+				left -= phase
+				break
+			}
+			phase -= left
+			i = (i + 1) % n
+			left = entry(pattern, i)
+		}
+		if i % 2 == 0 { path_move_to(&out, pts[0]) }
+		segments := len(pts) - 1
+		if k.closed && len(pts) > 1 { segments += 1 }
+		for s in 0 ..< segments {
+			a, b := pts[s], pts[(s + 1) % len(pts)]
+			d := b - a
+			l := math.sqrt(d.x * d.x + d.y * d.y)
+			t: f32 = 0
+			for l - t > left {
+				t += left
+				q := a + d * (t / l)
+				if i % 2 == 0 { reach(&out, q) }
+				i = (i + 1) % n
+				left = entry(pattern, i)
+				if i % 2 == 0 { path_move_to(&out, q) }
+			}
+			left -= l - t
+			if i % 2 == 0 { reach(&out, b) }
+		}
+	}
+	return out
+}
+
+// A point of a quadratic Bézier curve, `t` from 0 to 1.
+bezier_quad_at :: proc(a, control, b: Vec2, t: f32) -> Vec2 {
+	u := 1 - t
+	return a * (u * u) + control * (2 * u * t) + b * (t * t)
+}
+
+// A point of a cubic Bézier curve, `t` from 0 to 1.
+bezier_cubic_at :: proc(a, control_a, control_b, b: Vec2, t: f32) -> Vec2 {
+	u := 1 - t
+	return a * (u * u * u) + control_a * (3 * u * u * t) + control_b * (3 * u * t * t) + b * (t * t * t)
+}
+
+// A cubic Bézier curve stroked, in one call.
+bezier :: proc(c: ^Context, a, control_a, control_b, b: Vec2, width: f32, color: Color) {
+	p := path_make(allocator = context.temp_allocator)
+	path_move_to(&p, a)
+	path_cubic_to(&p, control_a, control_b, b)
+	path_stroke(c, &p, width, color)
+}
+
+@(private = "file")
+path_tolerance :: proc(p: ^Path) -> f32 { return p.tolerance > 0 ? p.tolerance : PATH_TOLERANCE }
+
+@(private = "file")
+path_pieces :: proc(n: f32) -> int { return clamp(int(math.ceiling(n)), 1, PATH_CURVE_PIECES_MOST) }

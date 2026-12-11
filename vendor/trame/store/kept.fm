@@ -1,0 +1,73 @@
+#module store
+
+// Kept values: a number per id, beside a program's preferences (a session's zoom, a shell's, a pane's width per
+// document). A value at its rest is not kept: forgotten, it follows that rest when the rest changes. They are read once
+// from their Store into memory as numbers, so a frame that shows them reads no text. The Store is the program's: it
+// opens and closes it; Kept only reads it at kept_load and writes through it.
+
+fmt :: #import "std:format"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+Kept :: struct {
+	file:   ^Store,
+	values: collections.Map(string, f64),   // (keys owned)
+	least:  f64,
+	most:   f64,
+}
+
+// The numbers of `file`, each clamped to least..most (a line that is not a number is left out). `least` = `most` = 0:
+// no clamp.
+kept_load :: proc(k: ^Kept, file: ^Store, least: f64 = 0, most: f64 = 0) {
+	kept_destroy(k)
+	k.file, k.least, k.most = file, least, most
+	for e in list(file) {
+		v := strconv.parse_f64(e.value) or { continue }
+		k_key, _ := strings.clone(e.key, context.allocator)
+		collections.set(&k.values, k_key, kept_clamp(k, v))
+	}
+}
+
+// `id`'s value; `rest` when none is kept.
+kept_of :: proc(k: ^Kept, id: string, rest: f64) -> f64 { return collections.get(&k.values, id) or_else rest }
+
+// `id`'s value from now on: `rest` forgets it (it follows the rest again); another is kept and written.
+kept_set :: proc(k: ^Kept, id: string, value, rest: f64) {
+	if id == "" { return }
+	v := kept_clamp(k, value)
+	if v == rest {
+		kept_forget(k, id)
+		return
+	}
+	if collections.has(&k.values, id) {
+		collections.set(&k.values, id, v)
+	} else {
+		id_copy, _ := strings.clone(id, context.allocator)
+		collections.set(&k.values, id_copy, v)
+	}
+	if k.file != nil { set(k.file, id, fmt.temp("{}", v)) }   // ({}: read back, the same number)
+}
+
+// `id` kept no longer (its subject is gone: a session deleted, a shell closed).
+kept_forget :: proc(k: ^Kept, id: string) {
+	if !collections.has(&k.values, id) { return }
+	key, _, _ := collections.remove_kv(&k.values, id)
+	memory.free(key, context.allocator)
+	if k.file != nil { remove(k.file, id) }
+}
+
+// The memory of `k` (its Store is the program's to close).
+kept_destroy :: proc(k: ^Kept) {
+	for _me0 in k.values.entries { if _me0.state != .Occupied do continue; key := _me0.key; memory.free(key, context.allocator) }
+	collections.destroy(&k.values)
+	k.values = {}
+}
+
+@(private = "file")
+kept_clamp :: proc(k: ^Kept, v: f64) -> f64 {
+	if k.least == 0 && k.most == 0 { return v }
+	return clamp(v, k.least, k.most)
+}

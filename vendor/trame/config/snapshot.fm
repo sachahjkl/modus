@@ -1,0 +1,58 @@
+#module config
+
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+
+// A copy of every preference with the layer that decides it, to put them back later: a "reset to what we started with"
+// returns a running application to the preferences it had at startup, whatever was changed since (through a settings UI, a
+// scripted set, or an override of the command line's value). Policy values are never touched.
+
+Pref_State :: struct {
+	name:      string,   // owned
+	value:     Value,    // `s` owned
+	source:    Source,
+	user_text: string,   // owned: the user layer under a higher one
+	has_user:  bool,
+}
+
+snapshot :: proc(p: ^Prefs, allocator: Allocator = context.allocator) -> []Pref_State {
+	out := (memory.make_slice(Pref_State, p.entries.count, allocator) or_else nil)
+	for &e, i in collections.to_slice(&p.entries) {
+		out[i] = Pref_State{
+			name = (strings.clone(e.def.name, allocator) or_else ""), value = e.value, source = e.source,
+			user_text = (strings.clone(e.user_text, allocator) or_else ""), has_user = e.has_user,
+		}
+		out[i].value.s = (strings.clone(e.value.s, allocator) or_else "")
+	}
+	return out
+}
+
+snapshot_destroy :: proc(s: []Pref_State, allocator: Allocator = context.allocator) {
+	for st in s { memory.free(st.name, allocator); memory.free(st.value.s, allocator); memory.free(st.user_text, allocator) }
+	memory.free(s, allocator)
+}
+
+// Puts every preference back as `s` has it; returns how many were different. A preference that policy decides, or that the
+// snapshot does not know (registered since), stays as it is.
+restore :: proc(p: ^Prefs, s: []Pref_State) -> (changed: int) {
+	for st in s {
+		i := collections.get(&p.index, st.name) or { continue }
+		e := &p.entries.data[i]
+		if e.source == .Policy { continue }
+		same_value := e.value.b == st.value.b && e.value.i == st.value.i && e.value.f == st.value.f && e.value.s == st.value.s
+		same_user := e.has_user == st.has_user && e.user_text == st.user_text
+		if same_value && e.source == st.source && same_user { continue }
+		changed += 1
+		// (what the profile file keeps changes too: assign says so only of a value that becomes the user's)
+		if e.source == .User { p.user_version += 1 }
+		assign(p, i, st.value, st.source)
+		e = &p.entries.data[i]   // (an observer may have registered: the entries moved)
+		if !same_user {
+			memory.free(e.user_text, p.allocator)
+			e.user_text, e.has_user = (strings.clone(st.user_text, p.allocator) or_else ""), st.has_user
+			p.user_version += 1
+		}
+	}
+	return
+}

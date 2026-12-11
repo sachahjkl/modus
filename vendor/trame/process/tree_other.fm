@@ -1,0 +1,49 @@
+#+build !linux
+#+build !windows
+#module process
+
+// Elsewhere the tree is the child alone (process-trees.md, "Elsewhere"): no group, no keeper, no job.
+
+#import "std:io"
+#import "std:os"
+time :: #import "std:temporal"
+#import "base:target"
+
+tree_start :: proc(desc: os.Process_Desc, loc := #caller_location) -> (t: Tree, err: os.Error) {
+	p := start(desc, loc) or_return
+	return Tree{process = p, pid = int(p.pid)}, .None
+}
+
+// No pseudo-terminal here yet: trame:pty is Linux's and Windows'.
+tree_start_terminal :: proc(desc: os.Process_Desc, terminal: uintptr, loc := #caller_location) -> (t: Tree, err: os.Error) {
+	return {}, os.Error.Unsupported
+}
+
+tree_signal :: proc(t: ^Tree, sig: Signal) -> bool {
+	if t.ended || t.keep == TREE_GONE { return false }
+	if sig != .Kill && sig != .Terminate { return false }
+	return os.process_kill(&t.process) == .None
+}
+
+tree_kill :: proc(t: ^Tree) {
+	if t.ended || t.keep == TREE_GONE { return }
+	_ = os.process_kill(&t.process)
+}
+
+tree_wait :: proc(t: ^Tree, timeout: time.Duration) -> (end: Tree_End, ended: bool) {
+	if t.ended { return t.end, true }
+	state, err := os.process_wait(&t.process, timeout < 0 ? time.MAX_DURATION : timeout)
+	#if target.OS == .Linux {
+		if err == .None && state.exit_code > 128 && state.exit_code < 192 { state.exit_code -= 128 }
+	}
+	if err != .None || !state.exited { return }
+	t.end = {code = state.exit_code}
+	t.ended = true
+	return t.end, true
+}
+
+tree_close :: proc(t: ^Tree) {
+	tree_kill(t)
+	if !t.ended { _, _ = tree_wait(t, TREE_CLOSE_BOUND) }
+	t.keep = TREE_GONE
+}

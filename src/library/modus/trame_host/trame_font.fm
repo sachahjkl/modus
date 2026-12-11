@@ -1,0 +1,329 @@
+#module trame_host
+
+// Pure-Formula font.Text_Backend for Trame on Modus, backed by modus:vector_font.
+// Reads TrueType faces from memory (including Trame's compiled-in UI font), computes metrics
+// and kerning, shapes UTF-8 runs into glyphs/clusters, and emits exact quadratic Bezier outlines
+// for Trame's Slug renderer.
+
+#import "modus:vector_font"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:text/utf8"
+#import "trame:font"
+
+@(private = "file")
+Modus_Font_Face :: struct {
+	ff:           vector_font.Font_File,
+	pairs:        vector_font.Pair_Table,
+	has_pairs:    bool,
+	x_height:     i32,
+	cap_height:   i32,
+	points:       [vector_font.OUTLINE_POINT_LIMIT]vector_font.Outline_Point,
+	contour_ends: [vector_font.OUTLINE_CONTOUR_LIMIT]int,
+}
+
+@(private = "file")
+modus_face_ptr :: proc(p: rawptr) -> ^Modus_Font_Face {
+	return (^Modus_Font_Face)(p)
+}
+
+@(private = "file")
+modus_font_start :: proc(s: ^font.State) -> bool {
+	return true
+}
+
+@(private = "file")
+modus_font_stop :: proc(s: ^font.State) {}
+
+@(private = "file")
+modus_measure_rune_top :: proc(face: ^Modus_Font_Face, r: rune) -> (top: i32, ok: bool) {
+	gid, gprob := vector_font.glyph_of(&face.ff, r)
+	if gprob != .None || gid == 0 { return 0, false }
+	vout := vector_font.Outline{
+		points       = face.points[:],
+		contour_ends = face.contour_ends[:],
+	}
+	if vector_font.glyph_outline(&face.ff, gid, &vout) != .None || vout.point_count == 0 {
+		return 0, false
+	}
+	max_y := vout.points[0].y
+	for i in 1 ..< vout.point_count {
+		if vout.points[i].y > max_y { max_y = vout.points[i].y }
+	}
+	return max_y, true
+}
+
+@(private = "file")
+modus_face_open :: proc(s: ^font.State, f: ^font.Font) -> bool {
+	if len(f.data) == 0 { return false }
+	ff, prob := vector_font.font_open(f.data)
+	if prob != .None || ff.units_per_em <= 0 { return false }
+
+	face, err := memory.new(Modus_Font_Face, os.heap_allocator())
+	if err != .None || face == nil { return false }
+	face.ff = ff
+	if pt, pprob := vector_font.pair_table_open(&face.ff); pprob == .None {
+		face.pairs = pt
+		face.has_pairs = true
+	}
+	if xh, ok := modus_measure_rune_top(face, 'x'); ok && xh > 0 {
+		face.x_height = xh
+	} else {
+		face.x_height = i32(ff.units_per_em * 52 / 100)
+	}
+	if ch, ok := modus_measure_rune_top(face, 'H'); ok && ch > 0 {
+		face.cap_height = ch
+	} else {
+		face.cap_height = i32(ff.units_per_em * 72 / 100)
+	}
+	f.native = face
+	return true
+}
+
+@(private = "file")
+modus_face_release :: proc(f: ^font.Font) {
+	if f.native != nil {
+		memory.free(modus_face_ptr(f.native), os.heap_allocator())
+		f.native = nil
+	}
+}
+
+@(private = "file")
+modus_has_glyph :: proc(s: ^font.State, f: ^font.Font, r: rune) -> bool {
+	if f == nil || f.native == nil { return false }
+	face := modus_face_ptr(f.native)
+	gid, prob := vector_font.glyph_of(&face.ff, r)
+	return prob == .None && gid != 0
+}
+
+@(private = "file")
+modus_face_metrics :: proc(s: ^font.State, f: ^font.Font) -> font.Face_Metrics {
+	if f == nil || f.native == nil { return {} }
+	face := modus_face_ptr(f.native)
+	upem := i32(face.ff.units_per_em)
+	ascent := i32(face.ff.ascender)
+	descent := i32(face.ff.descender < 0 ? -face.ff.descender : face.ff.descender)
+	return {
+		upem                = upem,
+		ascent              = ascent,
+		descent             = descent,
+		line_gap            = 0,
+		cap_height          = face.cap_height,
+		x_height            = face.x_height,
+		underline_position  = -upem / 10,
+		underline_thickness = max(upem / 20, 1),
+		strike_position     = face.x_height / 2,
+		strike_thickness    = max(upem / 20, 1),
+	}
+}
+
+@(private = "file")
+modus_glyph_box :: proc(s: ^font.State, f: ^font.Font, gid: u16) -> (font.Glyph_Box, bool) {
+	if f == nil || f.native == nil { return {}, false }
+	face := modus_face_ptr(f.native)
+	vout := vector_font.Outline{
+		points       = face.points[:],
+		contour_ends = face.contour_ends[:],
+	}
+	if vector_font.glyph_outline(&face.ff, int(gid), &vout) != .None {
+		adv := f32(vector_font.glyph_advance(&face.ff, int(gid)))
+		return font.Glyph_Box{advance = adv, empty = true}, true
+	}
+	box := font.Glyph_Box{
+		advance = f32(vout.advance),
+		empty   = vout.point_count == 0,
+	}
+	if vout.point_count > 0 {
+		x0, y0 := f32(vout.points[0].x), f32(vout.points[0].y)
+		x1, y1 := x0, y0
+		for i in 1 ..< vout.point_count {
+			px, py := f32(vout.points[i].x), f32(vout.points[i].y)
+			if px < x0 { x0 = px }
+			if py < y0 { y0 = py }
+			if px > x1 { x1 = px }
+			if py > y1 { y1 = py }
+		}
+		box.x_min, box.y_min, box.x_max, box.y_max = x0, y0, x1, y1
+	}
+	return box, true
+}
+
+@(private = "file")
+modus_scripts :: proc(s: ^font.State, text: string, w: []u16, bytes: []i32, rtl: bool, out: ^collections.Array(font.Script_Item)) -> bool {
+	if len(w) == 0 { return false }
+	collections.append(out, font.Script_Item{
+		start = 0,
+		end   = u32(len(w)),
+		tag   = {'L', 'a', 't', 'n'},
+	})
+	return true
+}
+
+@(private = "file")
+modus_bidi :: proc(s: ^font.State, text: string, rtl: bool, levels: []u8) -> bool {
+	return true
+}
+
+@(private = "file")
+modus_line_breaks :: proc(s: ^font.State, text: string, out: ^collections.Array(font.Break_Opportunity)) -> bool {
+	n := len(text)
+	for i := 0; i < n; i += 1 {
+		b := text[i]
+		if b == '\n' {
+			collections.append(out, font.Break_Opportunity{at = i + 1, mandatory = true})
+		} else if b == ' ' || b == '\t' {
+			if i + 1 < n && text[i + 1] != ' ' && text[i + 1] != '\t' && text[i + 1] != '\n' {
+				collections.append(out, font.Break_Opportunity{at = i + 1, mandatory = false})
+			}
+		}
+	}
+	if n > 0 {
+		if out.count == 0 || out.data[out.count - 1].at != n {
+			collections.append(out, font.Break_Opportunity{at = n, mandatory = false})
+		}
+	}
+	return true
+}
+
+@(private = "file")
+modus_shape :: proc(s: ^font.State, req: ^font.Shape_Request, glyphs: ^collections.Array(font.Glyph_Pos), clusters: ^collections.Array(font.Cluster), pen: f32) -> f32 {
+	f := req.face
+	if f == nil || f.native == nil || len(req.text) == 0 || f.upem <= 0 { return pen }
+	face := modus_face_ptr(f.native)
+	k := req.size / f.upem
+	off := req.bytes[0]
+	pen_start := pen
+	x_units := 0
+	prev_gid := -1
+	pos := 0
+	for pos < len(req.text) {
+		r, step := utf8.decode_rune_in_string(req.text[pos:])
+		if step <= 0 { step = 1 }
+		gid, prob := vector_font.glyph_of(&face.ff, r)
+		if prob != .None { gid = 0 }
+		kern := 0
+		if prev_gid >= 0 && face.has_pairs {
+			kern = vector_font.pair_adjustment(&face.pairs, prev_gid, gid)
+		}
+		adv_units := vector_font.glyph_advance(&face.ff, gid) + kern
+		gx := pen_start + f32(x_units) * k
+		adv := f32(adv_units) * k
+		collections.append(glyphs, font.Glyph_Pos{
+			face    = req.face_id,
+			id      = u16(gid),
+			rtl     = req.rtl,
+			x       = gx,
+			y       = 0,
+			advance = adv,
+			cluster = i32(pos) + off,
+		})
+		collections.append(clusters, font.Cluster{
+			start = i32(pos) + off,
+			end   = i32(pos + step) + off,
+			x0    = gx,
+			x1    = gx + adv,
+			rtl   = req.rtl,
+		})
+		x_units += adv_units
+		prev_gid = gid
+		pos += step
+	}
+	return pen_start + f32(x_units) * k
+}
+
+@(private = "file")
+modus_outline :: proc(s: ^font.State, face_id: font.Font_Id, gid: u16, tolerance: f32, out: ^font.Outline) -> bool {
+	native, upem := font.face_native(s, face_id)
+	if native == nil || upem <= 0 { return false }
+	face := modus_face_ptr(native)
+	vout := vector_font.Outline{
+		points       = face.points[:],
+		contour_ends = face.contour_ends[:],
+	}
+	if vector_font.glyph_outline(&face.ff, int(gid), &vout) != .None { return false }
+	sc := 1.0 / upem
+
+	first := 0
+	for c in 0 ..< vout.contour_count {
+		end := vout.contour_ends[c]
+		count := end - first
+		if count < 2 || end > vout.point_count {
+			first = end
+			continue
+		}
+		pts := vout.points[first:end]
+		pt_at :: proc(p: vector_font.Outline_Point, sc: f32) -> [2]f32 {
+			return {f32(p.x) * sc, f32(p.y) * sc}
+		}
+
+		start_idx := 0
+		for start_idx < count && !pts[start_idx].on_curve {
+			start_idx += 1
+		}
+		start_pt: [2]f32
+		idx: int
+		if start_idx == count {
+			// All points off-curve: start at midpoint of last and first.
+			a := pt_at(pts[count - 1], sc)
+			b := pt_at(pts[0], sc)
+			start_pt = (a + b) * 0.5
+			idx = 0
+		} else {
+			start_pt = pt_at(pts[start_idx], sc)
+			idx = (start_idx + 1) % count
+		}
+
+		cur := start_pt
+		has_ctrl := false
+		ctrl: [2]f32
+		steps := start_idx == count ? count : count - 1
+		for _ in 0 ..< steps {
+			p := pts[idx]
+			v := pt_at(p, sc)
+			if p.on_curve {
+				if has_ctrl {
+					font.outline_quad(out, cur, ctrl, v)
+					has_ctrl = false
+				} else {
+					font.outline_line(out, cur, v)
+				}
+				cur = v
+			} else {
+				if has_ctrl {
+					mid := (ctrl + v) * 0.5
+					font.outline_quad(out, cur, ctrl, mid)
+					cur = mid
+				}
+				ctrl = v
+				has_ctrl = true
+			}
+			idx = (idx + 1) % count
+		}
+		if has_ctrl {
+			font.outline_quad(out, cur, ctrl, start_pt)
+			cur = start_pt
+		}
+		font.outline_end(out, start_pt, cur)
+		first = end
+	}
+	font.outline_bounds(out)
+	return true
+}
+
+@(private)
+modus_text_backend := font.Text_Backend{
+	name         = "modus-vector-font",
+	start        = modus_font_start,
+	stop         = modus_font_stop,
+	face_open    = modus_face_open,
+	face_release = modus_face_release,
+	has_glyph    = modus_has_glyph,
+	face_metrics = modus_face_metrics,
+	glyph_box    = modus_glyph_box,
+	scripts      = modus_scripts,
+	shape        = modus_shape,
+	bidi         = modus_bidi,
+	line_breaks  = modus_line_breaks,
+	outline      = modus_outline,
+}

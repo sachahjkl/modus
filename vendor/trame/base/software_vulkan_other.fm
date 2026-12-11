@@ -1,0 +1,6 @@
+#+build !linux
+#module base
+
+// Elsewhere a program session does not start: no folder to look in.
+@(private)
+software_vulkan_folders :: proc() -> []string { return nil }

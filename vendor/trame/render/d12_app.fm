@@ -1,0 +1,118 @@
+#+build windows
+#module render
+
+@(require) fmt :: #import "std:format"
+@(require) #import "std:strings"
+@(require) win :: #import "std:sys/windows"
+@(require) d3d12 :: #import "vendor:directx/d3d12"
+@(require) #import "vendor:directx/dxgi"
+#import "std:collections"
+
+// Direct3D 12: application shaders (App_Shader_Data). The pixel shader is the DXIL of App_Shader_Desc.dxil (Bento's bindings:
+// rect's, then storage(8) the draw's parameters and texture(5..8) its textures; TEMPORARY like D12 shader loading: DXC from the
+// rewritten HLSL of tools/shaders -- app until Shokado), refused when the SHA-256 of the module's source differs from the one
+// it was built from. The vertex shader is the renderer's. A pipeline per target format and blend mode, made at its first draw.
+// A draw binds the application root signature, then the main one again.
+#if HAS_D3D12 {
+
+@(private)
+d12_app_shader_make :: proc(r: ^Renderer, d: ^App_Shader_Data, desc: App_Shader_Desc) -> bool {
+	if len(desc.dxil) == 0 {
+		fmt.eprint("render: app shader {}: no DXIL (./build/shaders app {} <file.bento> <dir>)\n", d.name, d.name)
+		return false
+	}
+	want := app_module_hash(d.bento, context.temp_allocator)
+	if strings.trim_space(desc.hash) != want {
+		fmt.eprint("render: app shader {}: its DXIL was written from other sources (run tools/shaders app again)\n", d.name)
+		return false
+	}
+	d.dxil = desc.dxil
+	d.d12_ready = true
+	return true
+}
+
+// Whether the shader's DXIL is there and was written from its source (a source changed since: it is not).
+@(private)
+d12_app_dxil_holds :: proc(d: ^App_Shader_Data) -> bool {
+	return len(d.dxil) > 0 && strings.trim_space(d.hash) == app_module_hash(d.bento, context.temp_allocator)
+}
+
+@(private)
+d12_app_shader_release :: proc(r: ^Renderer, d: ^App_Shader_Data) {
+	for p in collections.to_slice(&d.d12_pipes) { if p.pso != nil { p.pso.Release(p.pso) } }
+	collections.destroy(&d.d12_pipes)
+	d.d12_pipes = {}
+	d.d12_ready = false
+}
+
+// The blending of a mode (premultiplied results), as Direct3D 11's.
+@(private)
+d12_app_blend :: proc(mode: App_Blend) -> d3d12.RENDER_TARGET_BLEND_DESC {
+	b := d3d12.RENDER_TARGET_BLEND_DESC{
+		BlendEnable = true, BlendOp = .ADD, BlendOpAlpha = .ADD, SrcBlendAlpha = .ONE, DestBlendAlpha = .INV_SRC_ALPHA,
+		LogicOp = .NOOP, RenderTargetWriteMask = 0xF,
+	}
+	switch mode {
+	case .Normal:   b.SrcBlend, b.DestBlend = .ONE, .INV_SRC_ALPHA
+	case .Add:      b.SrcBlend, b.DestBlend = .ONE, .ONE
+	case .Screen:   b.SrcBlend, b.DestBlend = .ONE, .INV_SRC_COLOR
+	case .Multiply: b.SrcBlend, b.DestBlend = .DEST_COLOR, .INV_SRC_ALPHA
+	}
+	return b
+}
+
+@(private)
+d12_app_pipeline :: proc(r: ^Renderer, d: ^App_Shader_Data, format: dxgi.FORMAT, mode: App_Blend) -> ^d3d12.IPipelineState {
+	for p in collections.to_slice(&d.d12_pipes) { if p.format == format && p.blend == mode { return p.pso } }
+	tag := len(d.hash) >= 8 ? d.hash[:8] : d.hash
+	pso := d12_pipeline_make(r, r.d12.rs_app, .Rect_VS, d.dxil, fmt.temp("app-{}-{}", d.name, tag), format, true, d12_app_blend(mode))
+	if pso != nil { _ = collections.append(&d.d12_pipes, D12_App_Pipe{format = format, blend = mode, pso = pso}) }
+	return pso
+}
+
+// Draws the instance of an application batch with its shader, textures and parameters; the main root signature is put back.
+@(private)
+d12_draw_app :: proc(r: ^Renderer, s: ^D12_Submit, b: Batch) {
+	v := &r.d12
+	f := s.f
+	if b.app <= 0 || b.app > len(f.apps) || s.app_params[1] == 0 { return }
+	a := f.apps[b.app - 1]
+	d := app_shader_get(r, a.shader)
+	if d == nil || !d.d12_ready { return }
+	pso := d12_app_pipeline(r, d, s.cur_format, a.blend)
+	if pso == nil { return }
+	tables := &v.slots[v.cur].tables
+	cmd := s.cmd
+	// the tables (the frame's, the heaps, the parameters) and the textures (the batch's, then the draw's)
+	cpu, gpu := d12_views_take(r, D12_MAIN_TABLES + 1)
+	inc := v.views.inc
+	at :: proc(cpu: d3d12.CPU_DESCRIPTOR_HANDLE, i: int, inc: uint) -> d3d12.CPU_DESCRIPTOR_HANDLE { return {ptr = cpu.ptr + uint(i) * inc} }
+	for tv, i in s.table_views { d12_raw_view(r, tables.res, tv[0], tv[1], at(cpu, i, inc)) }
+	for k, i in ([4]Heap_Kind{.Slots, .Clips, .Points, .Grads}) {
+		h := &r.heaps[k]
+		d12_raw_view(r, h.d12.res, 0, h.cap * HEAP_STRIDE[k], at(cpu, 4 + i, inc))
+	}
+	d12_raw_view(r, tables.res, s.app_params[0], s.app_params[1], at(cpu, D12_MAIN_TABLES, inc))
+	for t in a.textures { d12_tex_read(r, t) }
+	views := [D12_MAIN_TEXTURES + MAX_APP_TEXTURES]i32{
+		d12_tex_srv(r, b.tex), d12_tex_srv(r, b.image), d12_tex_srv(r, b.backdrop), d12_tex_srv(r, f.slug_curves), d12_tex_srv(r, f.slug_bands),
+		d12_tex_srv(r, a.textures[0]), d12_tex_srv(r, a.textures[1]), d12_tex_srv(r, a.textures[2]), d12_tex_srv(r, a.textures[3]),
+	}
+	nulls := [D12_MAIN_TEXTURES + MAX_APP_TEXTURES]i32{4 = v.null_srv_uint}
+	textures := d12_views_table(r, views[:], nulls[:])
+	replay := s.ring.gpu + u64(s.replay_off.data[s.bound_replay > 0 ? s.bound_replay : 0])
+	cmd.SetGraphicsRootSignature(cmd, v.rs_app)
+	cmd.SetGraphicsRootConstantBufferView(cmd, 0, d3d12.GPU_VIRTUAL_ADDRESS(s.g_addr))
+	cmd.SetGraphicsRootConstantBufferView(cmd, 1, d3d12.GPU_VIRTUAL_ADDRESS(replay))
+	cmd.SetGraphicsRootDescriptorTable(cmd, 2, gpu)
+	cmd.SetGraphicsRootDescriptorTable(cmd, 3, textures)
+	cmd.SetPipelineState(cmd, pso)
+	d12_draw_instances(r, s, b.first, 1)
+	// (the main root signature again: its parameters were the application's)
+	s.main_bound = false
+	d12_bind_main(r, s)
+	cmd.SetGraphicsRootConstantBufferView(cmd, 0, d3d12.GPU_VIRTUAL_ADDRESS(s.g_addr))
+	s.vb_set = true   // (the vertex buffer is no root parameter: it stays)
+}
+
+}   // when HAS_D3D12

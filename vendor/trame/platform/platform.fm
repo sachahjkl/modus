@@ -1,0 +1,629 @@
+// Package platform: native window, input events, clipboard, cursors (Win32 backend).
+//
+// Design notes (mirrors the layering of raddebugger's window_manager, in Formula):
+//   * Events are collected by the window procedure and handed to the app by `poll_events`.
+//   * During a live resize, a move or a modal menu loop Windows runs its own message loop and calls the window procedure
+//     directly. We call `window.on_frame` from there so the picture keeps updating (a 16 ms timer asks for the repaints
+//     a move or a menu does not make by itself). `poll_events` is re-entrancy safe: a nested call (made by that frame
+//     callback) returns no events and pumps nothing. Only a loop of the system counts (inside DefWindowProc): the
+// WM_ENTERSIZEMOVE another program posts around the moves it makes itself (AltSnap) is ignored;
+//     those size changes come as WM_SIZE and the app's own loop draws them.
+//   * Several windows on one thread: the poll of one window pumps the messages of all of them, each window procedure
+//     queues the events of its own window, and a poll drops only the events it returned before, never those that came
+//     for its window during another's poll. A repaint of a window while any window of the thread polls is not run as a
+//     frame from inside that poll (a frame within the app's frame): it is asked for with `take_paint_request`, whether
+//     or not that window polls itself. Only the system's own loops of the window (move, size, menu) call its `on_frame`.
+//   * The mouse is captured from the first button down to the last one up; a capture taken away with a button down
+//     (Alt+Tab, a dialog) queues the Mouse_Release that would never come.
+//   * Everything is in physical pixels. `window.dpi_scale` is dpi/96.
+#module platform
+
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:os"
+#import "base:target"
+
+@(private) DPI_BASE :: 96                  // dpi of a scale of 1 (dpi_scale is dpi / 96)
+@(private) DPI_SCALE_MIN :: 0.0625         // floor of the old scale a resize of an offscreen window divides by
+@(private) DISPLAY_FALLBACK_HZ :: 60       // the rate when nothing answers (Display_Source.Default)
+@(private) RESIZE_BAND_PX :: 8             // resize band at a scale of 1 where the system gives no frame metric
+@(private) RUNE_FIRST_PRINTABLE :: 32      // typed text below this is a control character, not text
+@(private) RUNE_DEL :: 127                 // the one control character above it
+@(private) WAIT_CEIL_MS :: 0.999           // added to a fractional wait before truncating: rounds up, a wait never ends early
+@(private) CURSOR_CSS_NAME_MAX_BYTES :: 32 // longer than any keyword of cursor_from_css
+@(private) CSS_WEBKIT_PREFIX_BYTES :: 8    // len("-webkit-")
+
+Event_Kind :: enum u8 {
+	None,
+	Key_Press,
+	Key_Release,
+	Text,
+	Mouse_Move,
+	Mouse_Press,
+	Mouse_Release,
+	Mouse_Leave,
+	Frame_Press,   // a press on the window's frame or caption (Windows: X11 and Wayland keep them from the window): nothing of the window's, and what was going on there ends
+	Scroll,
+	Close,
+	Activate,   // the window became active or inactive (Window.active): a title bar drawn by the app dims or lights up
+	// a finger or a pen (Event.pointer; the mouse stays Mouse_*): down, moved, up, or taken away by the system (a
+	// gesture, the palm rejection, another window). The system also sends Mouse_* for them, marked `emulated`
+	Pointer_Down,
+	Pointer_Move,
+	Pointer_Up,
+	Pointer_Cancel,
+	// a drag of the system over the window: data in drop_data(window), allowed effects in drop_allowed
+	Drop_Enter,
+	Drop_Over,
+	Drop_Leave,
+	Drop,
+	// an assistive technology asked for the window's tree or for an action: build a frame, which sends the
+	// tree and takes the requests (the ui package does both when Build_Params.window is set)
+	Accessibility,
+	// a hotkey of the program's was pressed, wherever the keyboard is: Event.hotkey is its id
+	Hotkey,
+	// a notification of the window: Event.notification says which, and the button or the reason
+	Notification_Click,    // a click on its body
+	Notification_Action,   // a button: Event.notification.action is its id
+	Notification_Closed,   // it is gone (Event.notification.reason): no event of it comes after
+	// the answer to a clipboard_request: Event.clipboard
+	Clipboard_Data,
+}
+
+Mouse_Button :: enum u8 { Left, Right, Middle, Back, Forward }   // (Back, Forward: the side buttons)
+Mouse_Buttons :: bit_set[Mouse_Button; u8]
+
+// What kind of device a pointer event comes from (Pointer Events "pointerType").
+Pointer_Kind :: enum u8 { Mouse, Touch, Pen }
+
+// The details of a finger or a pen (Pointer_* events; defaults for the mouse). Positions stay in Event.pos.
+Pointer_Info :: struct {
+	id:       u32,       // stable from down to up (the system's identifier); the mouse is 1
+	kind:     Pointer_Kind,
+	primary:  bool,      // the first finger of a gesture, or the pen
+	pressure: f32,       // 0..1 (0.5 for a contact that does not measure it, 0 when not in contact)
+	measured: bool,      // the device measures its pressure: `pressure` is its own, not the 0.5 of a contact
+	tilt:     [2]f32,    // pen: turns, -0.25..0.25 (x towards the right, y towards the user); 0: upright
+	twist:    f32,       // pen: turns clockwise, 0..1
+	contact:  [2]f32,    // touch: the contact's width and height (client pixels), 0 = unknown
+	barrel:   bool,      // pen: the barrel button is held (Pointer Events: buttons bit 2)
+	eraser:   bool,      // pen: the eraser end (Pointer Events: buttons bit 32)
+}
+
+// What made a Scroll event. Wheel: a wheel's notches, or any source that is not fingers (a tilt, a pointing stick).
+// Finger: fingers on a touchpad. Wayland says it (wl_pointer.axis_source). Windows does not: a delta that is not a whole
+// notch counts as fingers (a high-resolution wheel that spins free counts too). X11's core events give notches only.
+Scroll_Source :: enum u8 { Wheel, Finger }
+
+Modifier :: enum u8 { Ctrl, Shift, Alt }
+Modifiers :: bit_set[Modifier; u8]
+
+Event :: struct {
+	kind:   Event_Kind,
+	key:    Key,
+	button: Mouse_Button,
+	mods:   Modifiers,
+	text:   rune,       // Text
+	char:   rune,       // Key_Press of a key Key does not name (key .None): the character it types with no modifier on the
+	                    // user's layout (the French ù), for a recorder of shortcuts (ui.key_take); 0 for the others
+	pos:    [2]f32,     // Mouse_*, Scroll (client pixels)
+	delta:  [2]f32,     // Scroll: wheel notches (+y = scroll content down, like a page moving up); fractional from
+	                    // high-resolution wheels and touchpads (a notch is 120 units of WM_MOUSEWHEEL)
+	scroll_source: Scroll_Source,   // Scroll: what made it (a swipe reader reads fingers only, not a wheel's notches)
+	scroll_end: bool,   // Scroll: the fingers left the touchpad (Wayland's axis_stop); its delta may be {}
+	repeat: bool,       // Key_Press generated by auto-repeat
+	super:  bool,       // Key_Press: the Super key (Windows, Command) is held. Not a Modifier: a program's own keys never
+	                    // use it; a recorder of shortcuts (ui.key_take) gives it to Hotkey.super
+	stamp:  time.Monotonic_Instant, // when the window procedure received it (input latency: event -> frame on screen)
+	buttons: Mouse_Buttons,   // Mouse_*: the buttons held after the event (a move with the left button held: {.Left})
+	emulated: bool,     // Mouse_*: made by the system from a finger or a pen (the Pointer_* events came first;
+	                    // pointer.kind says which: an app that pans with fingers drops the touch ones, keeps the pen's)
+	pointer: Pointer_Info,    // Pointer_*: the finger or pen
+	drop_allowed: Drop_Effects,   // Drop_*: what the source allows
+	lost:   bool,       // Mouse_Release: the button is still down for all we know, the system took the pointer away: no click, no gesture ends by it
+	injected: bool,     // made by inject_event (a test, a remote control, a macro), not by the system: the real pointer is
+	hotkey: int,        // Hotkey: the id given to hotkey_register
+	                    // elsewhere (an app that reads the cursor's position from the system uses `pos` for these)
+	notification: Notification_Event,   // Notification_*: which notification, its button, why it went
+	clipboard: Clipboard_Reply,   // Clipboard_Data: what was read; its text and paths live until the next poll_events
+}
+
+// Where Display_Info.hz comes from, most exact first.
+Display_Source :: enum u8 {
+	Default,          // nothing answered: 60 Hz
+	Dwm,              // the desktop compositor's rate (the primary monitor's)
+	Mode,             // the monitor's current mode (whole hertz)
+	Display_Config,   // the display path driving the monitor (exact rational rate)
+}
+
+// The monitor a window is on, as far as frame pacing is concerned (display_info).
+Display_Info :: struct {
+	hz:          f64,      // refresh rate (59.94, 143.998, 180...) the system reports for the mode now
+	max_hz:      f64,      // the highest rate of the modes the monitor offers at the current size (>= hz). With a dynamic refresh
+	                       // rate (Windows 11) or a variable one the system may run the screen above `hz` while it moves: hz alone
+	                       // is then what it rests at (refresh_is_variable)
+	numerator, denominator: u32,
+	source:      Display_Source,
+	monitor:     rawptr,   // HMONITOR
+	serial:      u64,      // changes whenever the rate, its source or the monitor does
+}
+
+// Every cursor of CSS (Basic User Interface 4 §5.1 `cursor`), named after the CSS keyword but for the first seven,
+// which keep their older names: Arrow = default, Hand = pointer, Resize_H = ew-resize, Resize_V = ns-resize.
+// On Windows a cursor is the system's own (IDC_*, following the user's cursor scheme and size) when the system has
+// one, else drawn by the toolkit in the scheme's colours; None hides the pointer.
+// cursor_from_css / cursor_css_name convert from / to the CSS keyword.
+Cursor :: enum u8 {
+	Arrow, Hand, Text, Resize_H, Resize_V, Move, Not_Allowed,
+	None, Context_Menu, Help, Progress, Wait, Cell, Crosshair, Vertical_Text, Alias, Copy, No_Drop,
+	Grab, Grabbing, All_Scroll, Col_Resize, Row_Resize,
+	Resize_N, Resize_E, Resize_S, Resize_W, Resize_NE, Resize_NW, Resize_SE, Resize_SW, Resize_NESW, Resize_NWSE,
+	Zoom_In, Zoom_Out,
+}
+
+// The CSS keyword of each cursor.
+CURSOR_CSS_NAMES := [Cursor]string{
+	.Arrow = "default", .Hand = "pointer", .Text = "text", .Resize_H = "ew-resize", .Resize_V = "ns-resize",
+	.Move = "move", .Not_Allowed = "not-allowed", .None = "none", .Context_Menu = "context-menu", .Help = "help",
+	.Progress = "progress", .Wait = "wait", .Cell = "cell", .Crosshair = "crosshair", .Vertical_Text = "vertical-text",
+	.Alias = "alias", .Copy = "copy", .No_Drop = "no-drop", .Grab = "grab", .Grabbing = "grabbing",
+	.All_Scroll = "all-scroll", .Col_Resize = "col-resize", .Row_Resize = "row-resize",
+	.Resize_N = "n-resize", .Resize_E = "e-resize", .Resize_S = "s-resize", .Resize_W = "w-resize",
+	.Resize_NE = "ne-resize", .Resize_NW = "nw-resize", .Resize_SE = "se-resize", .Resize_SW = "sw-resize",
+	.Resize_NESW = "nesw-resize", .Resize_NWSE = "nwse-resize", .Zoom_In = "zoom-in", .Zoom_Out = "zoom-out",
+}
+
+cursor_css_name :: proc(c: Cursor) -> string { return CURSOR_CSS_NAMES[c] }
+
+// The cursor of a CSS keyword (ASCII case-insensitive; the legacy -webkit-grab, -webkit-grabbing, -webkit-zoom-in and
+// -webkit-zoom-out too). `auto` is not a cursor: it depends on what is under the pointer (ok = false, as for any other
+// word).
+cursor_from_css :: proc(name: string) -> (Cursor, bool) {
+	buf: [CURSOR_CSS_NAME_MAX_BYTES]u8
+	if len(name) > len(buf) { return .Arrow, false }
+	for i in 0 ..< len(name) {
+		ch := name[i]
+		buf[i] = ch >= 'A' && ch <= 'Z' ? ch + 32 : ch
+	}
+	s := string(buf[:len(name)])
+	if len(s) > CSS_WEBKIT_PREFIX_BYTES && s[:CSS_WEBKIT_PREFIX_BYTES] == "-webkit-" {
+		switch s[CSS_WEBKIT_PREFIX_BYTES:] {
+		case "grab", "grabbing", "zoom-in", "zoom-out": s = s[CSS_WEBKIT_PREFIX_BYTES:]
+		}
+	}
+	for c in Cursor { if CURSOR_CSS_NAMES[c] == s { return c, true } }
+	return .Arrow, false
+}
+
+// A cursor made from an image (custom_cursor_create): 0 = none.
+Custom_Cursor :: distinct u64
+
+// The largest custom cursor, in CSS pixels on each side (Chromium's limit: a larger image is not used as a cursor, its
+// fallback is).
+CUSTOM_CURSOR_MAX_CSS :: 128
+
+// What the platform takes where the system says nothing: the lines of a notch of the wheel (wheel_lines), the repeat of a held
+// key where the program makes it (Wayland, until the compositor gives its own), the speed under which a fling is over
+// (touch_fling). ui.set_feel sets them from the user's settings.
+Input_Defaults :: struct {
+	wheel_lines:         f32,   // 3
+	key_repeat_delay_ms: int,   // before the first repeat. 600
+	key_repeat_rate:     int,   // repeats per second. 25
+	fling_stop_speed:    f32,   // pixels per second. 20
+}
+
+INPUT_DEFAULTS :: Input_Defaults{wheel_lines = 3, key_repeat_delay_ms = 600, key_repeat_rate = 25, fling_stop_speed = 20}
+
+// Of the thread: its interface sets them, its windows read them (a Wayland connection is a thread's).
+@(private, thread_local) input_defaults_set: Maybe(Input_Defaults)
+
+// The input defaults of this thread from now on.
+set_input_defaults :: proc(d: Input_Defaults) { input_defaults_set = d }
+
+// This thread's input defaults: the last set_input_defaults, else INPUT_DEFAULTS.
+input_defaults :: proc() -> Input_Defaults { return input_defaults_set.? or_else INPUT_DEFAULTS }
+
+// Whether the system lets interfaces animate (Settings > Accessibility on Windows; GNOME's "Reduce animation",
+// org.gnome.desktop.interface enable-animations, on Linux). Asked at every build, so it is a kept value: read once,
+// off the interface thread where it needs the disk, and set again when the system says it changed.
+@(private) animations_off: Atomic(bool)
+
+os_animations_enabled :: proc() -> bool {
+	animations_watch()
+	return !animations_off.load()
+}
+
+@(private)
+animations_set :: proc(on: bool) { animations_off.store(!on) }
+
+// Bumped each time the system's light / dark preference may have changed (Windows: WM_SETTINGCHANGE "ImmersiveColorSet";
+// Linux: the appearance portal's SettingChanged). An app that follows dark_mode_preferred keeps the last value it saw and
+// reads the preference again when this moves: no event to route, one integer compared per frame.
+@(private) scheme_serial: Atomic(u32)
+
+color_scheme_serial :: proc() -> u32 {
+	color_scheme_watch()
+	return scheme_serial.load()
+}
+
+@(private)
+color_scheme_bump :: proc() { _ = scheme_serial.add(1) }
+
+Custom_Cursor_Error :: enum u8 {
+	None,
+	Bad_Size,    // no pixels, or fewer bytes than width * height * 4
+	Too_Large,   // larger than the limit in CSS pixels: use the fallback
+	System,      // the system refused to make the cursor
+}
+
+Key :: enum u8 {
+	None,
+	A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+	N0, N1, N2, N3, N4, N5, N6, N7, N8, N9,
+	F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
+	Escape, Return, Tab, Space, Backspace, Delete, Insert,
+	Left, Right, Up, Down, Home, End, Page_Up, Page_Down,
+	Comma, Period, Slash, Minus, Equal,
+	Grave,                      // ` (the key left of 1 on a US layout: a terminal panel's usual key)
+	Shift, Ctrl, Alt,
+	Menu,                       // the context-menu (application) key
+	Num_Add, Num_Subtract,      // keypad + and - (keypad digits arrive as N0..N9)
+	Print,                      // Print Screen (Windows: its release only, given as a press and a release)
+}
+
+Keys :: bit_set[Key; u128]
+
+// How the window's frames were asked for since it opened (pump_stats): for tests and diagnostics of the message loop.
+Pump_Stats :: struct {
+	paint_frames:       int,   // on_frame calls made from the window procedure (a loop of the system), not from the app's own loop
+	modal_loops:        int,   // loops of the system entered (move / size, menu)
+	ignored_size_moves: int,   // WM_ENTERSIZEMOVE / WM_EXITSIZEMOVE from outside a loop of the system (another program's drag tool): ignored
+}
+
+Window :: struct {
+	using native: Native_Window,
+	events:       collections.Array(Event),
+	batch:        collections.Array(Event),   // what the last poll_events handed out (hand_out)
+	keys_down:    Keys,             // pressed in this window and not yet released
+	size:         [2]int,   // client size in pixels
+	dpi_scale:    f32,
+	focused:      bool,
+	active:       bool,     // the foreground window (title bars of inactive windows are drawn dimmed)
+	user:         rawptr,
+	on_frame:     proc(user: rawptr),   // called while Windows owns the message loop (resize, move, menus)
+	chrome:       Chrome_Regions,       // integrated title bar: what the app drew where (set_chrome_regions)
+	caption_menu_app: bool,             // set_caption_menu_app: a right click on the caption is the app's, not the system's window menu
+	post_queue:   rawptr,               // atomic: the ^base.Post_Queue of the ui State built for this window (ui.post_window)
+	destroy_hook: proc(w: ^Window, user: rawptr),   // window_on_destroy
+	destroy_hook_user: rawptr,
+	shown_again:  u32,   // counts the show_window calls that brought back a hidden window (the host remakes its swap chain then)
+	clip_request_id: u64,   // the id of the last clipboard_request
+	taskbar:      Taskbar_State,   // what its taskbar button shows
+	taskbar_offscreen_entry: bool, // an offscreen window's launcher entry goes to the bus (taskbar_offscreen_entry: tests)
+	woken:        bool,            // platform.wake arrived since the last frame (distinguishes app wakes from WinEvents while occluded)
+}
+
+// `fn(w, user)` runs when `w` is destroyed, before it is freed (nil: nothing). One per window: returns what was there. For
+// what keeps a pointer to a window and may outlive it (a ui State).
+window_on_destroy :: proc(w: ^Window, fn: proc(w: ^Window, user: rawptr), user: rawptr) -> (prev: proc(w: ^Window, user: rawptr), prev_user: rawptr) {
+	prev, prev_user = w.destroy_hook, w.destroy_hook_user
+	w.destroy_hook, w.destroy_hook_user = fn, user
+	return
+}
+
+// The native handles a renderer needs to make a surface for a window, neutral across systems. The renderer reads the
+// kind and the handles that go with it and makes the right surface (a swap chain for an HWND, VK_KHR_wayland_surface,
+// VK_KHR_xcb_surface). `native_surface_handles(w)` fills it; an offscreen window has
+// no surface (kind = .None), and the renderer uses render.init_offscreen instead.
+Surface_Backend :: enum u8 { None, Windows, Wayland, X11 }
+
+Surface_Handles :: struct {
+	backend:    Surface_Backend,
+	hwnd:       rawptr,   // Windows: the HWND
+	hinstance:  rawptr,   // Windows: the module handle
+	display:    rawptr,   // Wayland: wl_display; X11: the xcb_connection
+	surface:    rawptr,   // Wayland: wl_surface
+	window:     u64,      // X11: the xcb_window id
+	// an overlay (open_overlay): what it does not draw shows the windows below, so its surface is composited with its
+	// alpha (Windows' windows go through DirectComposition for that already)
+	see_through: bool,
+}
+
+////////////////////////////////
+// Integrated title bar (set_integrated_title): the client area covers the whole window, the app draws the title bar and
+// says each frame where it is (Chrome_Regions); the window procedure answers the system's hit tests from that, so that
+// moving, resizing, Aero Snap, Snap Layouts (Windows 11), the system menu and double-click to maximize work as with a
+// title bar of the system.
+
+// What a point of the window is to the system (WM_NCHITTEST).
+Hit :: enum u8 {
+	Client,                   // the app's (widgets, page)
+	Caption,                  // drags the window, double click maximizes, right click opens the system menu
+	Minimize, Maximize, Close,
+	Left, Right, Top, Bottom, Top_Left, Top_Right, Bottom_Left, Bottom_Right,   // resize
+}
+
+Caption_Button :: enum u8 { Minimize, Maximize, Close }
+
+Region :: struct { min, max: [2]f32 }
+
+region_contains :: proc(r: Region, p: [2]f32) -> bool { return p.x >= r.min.x && p.x < r.max.x && p.y >= r.min.y && p.y < r.max.y }
+region_empty :: proc(r: Region) -> bool { return r.max.x <= r.min.x || r.max.y <= r.min.y }
+
+// A trapezoid: the rectangle `min`..`max` whose left and right edges lean. `top` and `bottom` are how far the left and
+// the right edge (in that order) are moved inwards at the top and at the bottom of the rectangle; between, they run
+// straight. A tab with sloped sides (wider at its foot than at its top) is {top = {run, run}}; all zero is the rectangle.
+Slant :: struct { top, bottom: [2]f32 }
+
+Slanted_Region :: struct { min, max: [2]f32, slant: Slant }
+
+// Whether `p` is inside `r` (its edges leaning as `r.slant` says).
+slanted_contains :: proc(r: Slanted_Region, p: [2]f32) -> bool {
+	if p.y < r.min.y || p.y >= r.max.y || p.x < r.min.x || p.x >= r.max.x { return false }
+	h := r.max.y - r.min.y
+	t := h > 0 ? (p.y - r.min.y) / h : 0
+	l := r.min.x + r.slant.top[0] + (r.slant.bottom[0] - r.slant.top[0]) * t
+	rt := r.max.x - (r.slant.top[1] + (r.slant.bottom[1] - r.slant.top[1]) * t)
+	return p.x >= l && p.x < rt
+}
+
+// The title bar of the last frame, in client pixels. `caption`: areas that drag the window; `holes`: what is
+// interactive inside them (tabs, buttons, fields): those stay the app's; `slanted`: holes whose sides lean (the tabs of
+// a strip drawn with sloped sides: the free space between two of them still drags the window); `buttons`: the caption
+// buttons the app drew (an empty region: none), answered as the system's own so that Snap Layouts opens over the
+// maximize button; `overlays`: what the app shows over everything (an open menu): the app's wherever they are, even
+// along the edges where the window resizes (a menu that reaches the window's edge is not a resize band).
+Chrome_Regions :: struct {
+	caption:  collections.Array(Region),
+	holes:    collections.Array(Region),
+	slanted:  collections.Array(Slanted_Region),
+	buttons:  [Caption_Button]Region,
+	overlays: collections.Array(Region),
+}
+
+chrome_regions_clear :: proc(c: ^Chrome_Regions) {
+	collections.clear(&c.caption)
+	collections.clear(&c.holes)
+	collections.clear(&c.slanted)
+	collections.clear(&c.overlays)
+	c.buttons = {}
+}
+
+chrome_regions_destroy :: proc(c: ^Chrome_Regions) {
+	collections.destroy(&c.caption)
+	collections.destroy(&c.holes)
+	collections.destroy(&c.slanted)
+	collections.destroy(&c.overlays)
+	c^ = {}
+}
+
+Side :: enum u8 { Left, Top, Right, Bottom }
+Sides :: bit_set[Side; u8]
+
+// Hit test of a point `p` (client pixels) of a client area of `size`. `resize_sides`: the sides where the client area
+// reaches the window's edge, so a band of `border` pixels along them resizes (none when maximized or full screen);
+// `corner`: how far along an edge a resize corner reaches. The overlays (an open menu) win over everything, then the
+// resize bands, then the caption buttons, then the holes, then the caption; anything else is the client's.
+hit_test_chrome :: proc(c: ^Chrome_Regions, p: [2]f32, size: [2]f32, border, corner: f32, resize_sides: Sides) -> Hit {
+	for o in collections.to_slice(&c.overlays) { if region_contains(o, p) { return .Client } }
+	if border > 0 && resize_sides != {} {
+		left   := .Left in resize_sides && p.x < border
+		right  := .Right in resize_sides && p.x >= size.x - border
+		top    := .Top in resize_sides && p.y < border
+		bottom := .Bottom in resize_sides && p.y >= size.y - border
+		// along a band, the ends reach the corner
+		near_left, near_right := p.x < corner, p.x >= size.x - corner
+		near_top, near_bottom := p.y < corner, p.y >= size.y - corner
+		switch {
+		case top && near_left, left && near_top:          return .Top_Left
+		case top && near_right, right && near_top:        return .Top_Right
+		case bottom && near_left, left && near_bottom:    return .Bottom_Left
+		case bottom && near_right, right && near_bottom:  return .Bottom_Right
+		case top:    return .Top
+		case bottom: return .Bottom
+		case left:   return .Left
+		case right:  return .Right
+		}
+	}
+	for b in Caption_Button {
+		if region_contains(c.buttons[b], p) {
+			switch b {
+			case .Minimize: return .Minimize
+			case .Maximize: return .Maximize
+			case .Close:    return .Close
+			}
+		}
+	}
+	for h in collections.to_slice(&c.holes) { if region_contains(h, p) { return .Client } }
+	for h in collections.to_slice(&c.slanted) { if slanted_contains(h, p) { return .Client } }
+	for r in collections.to_slice(&c.caption) { if region_contains(r, p) { return .Caption } }
+	return .Client
+}
+
+// Whether an event of the user's input (keys, typed text, the pointer, the wheel, touch and pen), not a window or a
+// system event.
+event_is_input :: proc(k: Event_Kind) -> bool {
+	#partial switch k {
+	case .Key_Press, .Key_Release, .Text, .Mouse_Move, .Mouse_Press, .Mouse_Release, .Scroll,
+	     .Pointer_Down, .Pointer_Move, .Pointer_Up:
+		return true
+	}
+	return false
+}
+
+WAIT_SLOT_MARGIN_MS :: 2   // the timer that ends a slot's wait is what ends it: this limit is a net under it
+
+// A key or a button came and is not handed out yet: what ends the wait of a slot. (Not a pointer that moves, nor the wheel.)
+@(private)
+press_waits :: proc(w: ^Window) -> bool {
+	for e in collections.to_slice(&w.events) {
+		#partial switch e.kind {
+		case .Key_Press, .Text, .Mouse_Press, .Mouse_Release, .Pointer_Down, .Pointer_Up: return true
+		}
+	}
+	return false
+}
+
+// Whether the user's input waits, without taking it: what arrived is read (without waiting) and kept for the next
+// poll_events, which hands it out with what came since. For frame pacing: a frame that answers input after a rest is shown
+// at once (frame_decision's `input`).
+input_pending :: proc(w: ^Window) -> bool {
+	if w == nil || w.in_poll { return false }   // (inside the window's own poll: its batch is being handed out, nothing is read)
+	pending := false
+	for e in poll_events(w, false) { if event_is_input(e.kind) { pending = true } }
+	w.keep_events = true
+	w.returned = 0   // (kept, not read: a wait does not sleep over them)
+	return pending
+}
+
+// The title bar the app drew this frame (client pixels): copied, the caller keeps its regions.
+set_chrome_regions :: proc(w: ^Window, c: ^Chrome_Regions) {
+	chrome_regions_clear(&w.chrome)
+	collections.append_slice(&w.chrome.caption, collections.to_slice(&c.caption))
+	collections.append_slice(&w.chrome.holes, collections.to_slice(&c.holes))
+	collections.append_slice(&w.chrome.slanted, collections.to_slice(&c.slanted))
+	collections.append_slice(&w.chrome.overlays, collections.to_slice(&c.overlays))
+	w.chrome.buttons = c.buttons
+}
+
+// Who takes a right click on the caption of an integrated title bar. Off (the default): the system, which opens its
+// window menu (Windows; Wayland's compositor; X11 has none and always gives the click to the app). On: the app, as a
+// Mouse_Press and a Mouse_Release of .Right at that point, as on its own area (ui.caption_right_clicked tells it), to
+// open its own menu of the title bar; show_system_menu still opens the system's, from an item of that menu.
+set_caption_menu_app :: proc(w: ^Window, on: bool) {
+	if w == nil { return }
+	w.caption_menu_app = on
+}
+
+// Sets an offscreen window's emulated scale (dpi/96) and resizes its client area to keep the same logical size, as a
+// real window changing monitor would (a headless `window --dpi`, a remote setDeviceMetricsOverride). The caller then
+// resizes the renderer to the new `w.size`. A no-op for a real window (use the DPI the system gives it).
+set_offscreen_dpi :: proc(w: ^Window, dpi: int) {
+	if !w.offscreen || dpi <= 0 { return }
+	old := max(w.dpi_scale, DPI_SCALE_MIN)
+	k := (f32(dpi) / DPI_BASE) / old
+	w.dpi_scale = f32(dpi) / DPI_BASE
+	w.size = {max(int(f32(w.size.x) * k + 0.5), 1), max(int(f32(w.size.y) * k + 0.5), 1)}
+	w.off_place[2], w.off_place[3] = w.size.x, w.size.y
+}
+
+// True once after the system asked for a repaint (uncovered, resized) while the app polled: draw a frame. (Inside a
+// loop of the system the window calls on_frame itself.)
+take_paint_request :: proc(w: ^Window) -> bool {
+	r := w.paint_requested
+	w.paint_requested = false
+	return r
+}
+
+// True once after an explicit wake (platform.wake / ui.post) arrived on this window.
+take_wake :: proc(w: ^Window) -> bool {
+	if w == nil { return false }
+	r := w.woken
+	w.woken = false
+	return r
+}
+
+pump_stats :: proc(w: ^Window) -> Pump_Stats { return w.stats }
+
+// Takes back a Close: the app answered it (a document with unsaved changes, the user chose to stay), the window stays open
+// and is_closed says so again.
+cancel_close :: proc(w: ^Window) { w.closed = false }
+
+// A button's change, in the set the window keeps. False for a release of a button not held here: pressed elsewhere, or
+// already released when the pointer was taken. It says nothing to the app.
+@(private)
+button_changes :: proc(w: ^Window, b: Mouse_Button, press: bool) -> bool {
+	if press { w.buttons_down += {b}; return true }
+	if b not_in w.buttons_down { return false }
+	w.buttons_down -= {b}
+	return true
+}
+
+// A key's change, in the set the window keeps. False for a release of a key not held here: pressed elsewhere (the Alt of an
+// Alt+Tab that brought the window), or already released when the focus left.
+@(private)
+key_changes :: proc(w: ^Window, k: Key, press: bool) -> bool {
+	if press { w.keys_down += {k}; return true }
+	if k not_in w.keys_down { return false }
+	w.keys_down -= {k}
+	return true
+}
+
+// The focus left with keys held: their releases go elsewhere, they are made here.
+@(private)
+keys_released :: proc(w: ^Window, mods: Modifiers) {
+	down := w.keys_down
+	w.keys_down = {}
+	for k in down { collections.append(&w.events, Event{kind = .Key_Release, key = k, mods = mods, stamp = time.monotonic_now()}) }
+}
+
+// The pointer was taken with buttons held (a capture lost, a grab, the compositor): their releases will not come, they
+// are made here, or what is under the press stays pressed for good.
+@(private)
+buttons_released :: proc(w: ^Window, pos: [2]f32, mods: Modifiers) {
+	down := w.buttons_down
+	w.buttons_down = {}
+	for b in down { collections.append(&w.events, Event{kind = .Mouse_Release, button = b, pos = pos, mods = mods, stamp = time.monotonic_now(), lost = true}) }
+}
+
+// What poll_events returns: a copy, which stays whole while the app reads it. What runs from an event may pump the system
+// (a paste on X11, drag_start), and what comes then is appended to w.events, which may move.
+@(private)
+hand_out :: proc(w: ^Window) -> []Event {
+	w.returned = w.events.count
+	collections.clear(&w.batch)
+	collections.append_slice(&w.batch, collections.to_slice(&w.events))
+	return collections.to_slice(&w.batch)
+}
+
+// Removes the events the last poll_events handed out (they have been read); the ones queued since stay.
+@(private)
+drop_returned :: proc(w: ^Window) {
+	n := min(w.returned, w.events.count)
+	w.returned = 0
+	if n == 0 { return }
+	for &e in collections.to_slice(&w.events)[:n] { if e.kind == .Clipboard_Data { clipboard_reply_free(&e.clipboard) } }
+	copy(collections.to_slice(&w.events), collections.to_slice(&w.events)[n:])
+	_ = collections.resize(&w.events, w.events.count - n)
+}
+
+// Frees what the window's events not handed out hold (a clipboard reply), before the window goes.
+@(private)
+events_release :: proc(w: ^Window) {
+	for &e in collections.to_slice(&w.events) { if e.kind == .Clipboard_Data { clipboard_reply_free(&e.clipboard) } }
+	collections.clear(&w.events)
+}
+
+@(private)
+take_injected :: proc(w: ^Window) {
+	if w.injected.count == 0 { return }
+	now := time.monotonic_now()
+	for &e in collections.to_slice(&w.injected) {
+		e.stamp = now
+		e.injected = true
+		if e.kind == .Close { w.closed = true }   // as WM_CLOSE: a loop that tests is_closed ends
+		// (a reply made by a test, of another program's clipboard: its strings become the window's, as a real one's)
+		if e.kind == .Clipboard_Data { e.clipboard = clipboard_reply_clone(e.clipboard) }
+		collections.append(&w.events, e)
+	}
+	collections.clear(&w.injected)
+}
+
+// Whether Windows windows keep their GDI redirection surface (no WS_EX_NOREDIRECTIONBITMAP) because the active renderer
+// presents into the window's own surface rather than through DirectComposition (Vulkan on Windows). Set before opening the
+// first window (render.backend_choose); defaults to true when built with -define:TOOLKIT_RENDER=vulkan on Windows.
+@(private = "file")
+gdi_presents_mode: Atomic(u32)   // 0 = default, 1 = false, 2 = true
+
+gdi_presents :: proc() -> bool {
+	switch gdi_presents_mode.load() {
+	case 1: return false
+	case 2: return true
+	}
+	return target.OS == .Windows && #config(TOOLKIT_RENDER, "auto") == "vulkan"
+}
+
+set_gdi_presents :: proc(on: bool) {
+	gdi_presents_mode.store(on ? 2 : 1)
+}

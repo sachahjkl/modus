@@ -1,0 +1,35 @@
+#+build linux
+#module render
+
+vk :: #import "vendor:vulkan"
+#import "../platform"
+
+// The Vulkan surface of a window on Linux, from the neutral handles the platform package hands over: Wayland
+// (wl_display + wl_surface) or X11 (the XCB connection + window). 0: none (an offscreen window, a surface extension the loader lacks).
+@(private)
+vk_surface_from_handles :: proc(h: platform.Surface_Handles) -> vk.SurfaceKHR {
+	instance := vk_process.instance
+	s: vk.SurfaceKHR
+	#partial switch h.backend {
+	case .Wayland:
+		if !vk_process.wayland { return 0 }
+		info := vk.WaylandSurfaceCreateInfoKHR{sType = .WAYLAND_SURFACE_CREATE_INFO_KHR, display = (^vk.wl_display)(h.display), surface = (^vk.wl_surface)(h.surface)}
+		if vk.CreateWaylandSurfaceKHR(instance, &info, nil, &s) != .SUCCESS { return 0 }
+	case .X11:
+		if !vk_process.xcb { return 0 }
+		info := vk.XcbSurfaceCreateInfoKHR{sType = .XCB_SURFACE_CREATE_INFO_KHR, connection = (^vk.xcb_connection_t)(h.display), window = vk.xcb_window_t(h.window)}
+		if vk.CreateXcbSurfaceKHR(instance, &info, nil, &s) != .SUCCESS { return 0 }
+	}
+	return s
+}
+
+// Whether the Vulkan instance has a platform surface extension for windows on Linux.
+@(private)
+vk_platform_has_surface_ext :: proc() -> bool {
+	return vk_process.surfaces && (vk_process.wayland || vk_process.xcb)
+}
+
+// Presentation support for a Linux display is checked against the actual surface (vk_presents_to),
+// since Wayland/XCB queries require an open display connection.
+@(private)
+vk_queue_can_present :: proc(pd: vk.PhysicalDevice, family: u32) -> bool { return true }

@@ -1,0 +1,151 @@
+#module render
+
+@(require) fmt :: #import "std:format"
+@(require) mem :: #import "std:memory"
+win :: #import "std:sys/windows"
+#import "std:collections"
+
+// Retained data: the instances and tables of pictures (draw.Picture) live in five GPU heaps that persist from frame
+// to frame. A picture owns a range of each; it is written once when recorded (or again when re-recorded), its
+// transform slots are rewritten by range when they change, and replaying it only binds the range (Batch.replay).
+// Ranges are allocated first-fit from a free list (coalesced on free); a heap that is full grows by doubling, its
+// contents copied on the GPU (offsets stay valid). Policies (budget, eviction) belong to the caller: see draw.
+
+Heap_Kind :: enum u8 {
+	Insts,    // Rect_Inst (vertex buffer)
+	Slots,    // Slot_Data (t7)
+	Clips,    // Clip_Data (t8)
+	Points,   // [2]f32 (t9)
+	Grads,    // [4]f32 (t10)
+}
+
+HEAP_STRIDE := [Heap_Kind]int{.Insts = size_of(Rect_Inst), .Slots = size_of(Slot_Data), .Clips = size_of(Clip_Data), .Points = 8, .Grads = 16}
+
+// A transform slot of a picture: its matrix from its own space to the picture's space, and the inverse.
+Slot_Data :: struct {
+	m:   [6]f32,
+	_:   [2]f32,
+	inv: [6]f32,
+	_pad_1:   [2]f32,
+}
+#assert(size_of(Slot_Data) == 64)
+
+Heap :: struct {
+	vbuf: Vk_Buffer,                     // TOOLKIT_RENDER=vulkan: the buffer (vertex or storage), device-local
+	d12:  D12_Buffer,                    // TOOLKIT_RENDER=d3d12: the buffer, device-local
+	cap:  int,                           // elements
+	used: int,                           // elements allocated
+	free: collections.Array([2]int),               // [offset, count], sorted by offset, never adjacent
+}
+
+// Smallest heap created (elements); heaps grow by doubling from it.
+@(private) HEAP_MIN :: 1024
+
+// The replay constants of rect.bento (constant(1), Replay).
+@(private)
+Replay_Constants :: struct #packed {
+	m0:   [4]f32,    // a b c d
+	m1:   [4]f32,    // e f alpha 0
+	i0:   [4]f32,
+	i1:   [4]f32,
+	base: [4]u32,    // slots, clips, points, grads
+	misc: [4]u32,    // retained, outer clip, 0, 0
+}
+#assert(size_of(Replay_Constants) == 96)
+
+// The constants of a replay (nil: the immediate instances), as every backend writes them.
+@(private)
+replay_constants :: proc(rp: ^Replay, retained: bool) -> Replay_Constants {
+	c := Replay_Constants{m0 = {1, 0, 0, 1}, m1 = {0, 0, 1, 0}, i0 = {1, 0, 0, 1}}
+	if rp != nil {
+		c.m0 = {rp.m[0], rp.m[1], rp.m[2], rp.m[3]}
+		c.m1 = {rp.m[4], rp.m[5], rp.alpha, 0}
+		c.i0 = {rp.inv[0], rp.inv[1], rp.inv[2], rp.inv[3]}
+		c.i1 = {rp.inv[4], rp.inv[5], 0, 0}
+		c.base = {rp.slots, rp.clips, rp.points, rp.grads}
+		c.misc = {retained ? 1 : 0, rp.outer, 0, 0}
+	}
+	return c
+}
+
+// Allocates `n` elements of heap `kind`; the offset (elements) of the range. Grows the heap when no free range fits.
+heap_alloc :: proc(r: ^Renderer, kind: Heap_Kind, n: int) -> (offset: int, ok: bool) {
+	if n <= 0 { return 0, true }
+	h := &r.heaps[kind]
+	for i in 0 ..< h.free.count {
+		f := h.free.data[i]
+		if f[1] < n { continue }
+		offset = f[0]
+		if f[1] == n { _ = collections.ordered_remove(&h.free, i) } else { h.free.data[i] = {f[0] + n, f[1] - n} }
+		h.used += n
+		return offset, true
+	}
+	heap_grow(r, kind, n) or_return
+	return heap_alloc(r, kind, n)
+}
+
+// Gives a range back.
+heap_free :: proc(r: ^Renderer, kind: Heap_Kind, offset, n: int) {
+	if n <= 0 { return }
+	h := &r.heaps[kind]
+	h.used -= n
+	insert_free(h, offset, n)
+}
+
+@(private)
+insert_free :: proc(h: ^Heap, offset, n: int) {
+	i := 0
+	for i < h.free.count && h.free.data[i][0] < offset { i += 1 }
+	_ = collections.insert(&h.free, i, [2]int{offset, n})
+	// merge with the next, then with the previous
+	if i + 1 < h.free.count && h.free.data[i][0] + h.free.data[i][1] == h.free.data[i + 1][0] {
+		h.free.data[i][1] += h.free.data[i + 1][1]
+		_ = collections.ordered_remove(&h.free, i + 1)
+	}
+	if i > 0 && h.free.data[i - 1][0] + h.free.data[i - 1][1] == h.free.data[i][0] {
+		h.free.data[i - 1][1] += h.free.data[i][1]
+		_ = collections.ordered_remove(&h.free, i)
+	}
+}
+
+// The Direct3D heap, recovery and replay procedures below build on Windows only (they call the Direct3D device helpers
+// in the Direct3D 12 backend); the Vulkan counterparts live in the Vulkan backend. The heap bookkeeping above (heap_alloc, heap_free,
+// insert_free) and the device-loss helpers further down are backend independent.
+
+// Bytes allocated in the heaps (what pictures hold), and their total capacity.
+heap_bytes :: proc(r: ^Renderer) -> (used, capacity: int) {
+	for h, k in r.heaps {
+		used += h.used * HEAP_STRIDE[k]
+		capacity += h.cap * HEAP_STRIDE[k]
+	}
+	return
+}
+
+////////////////////////////////
+// Device loss
+
+DXGI_ERROR_DEVICE_REMOVED :: win.HRESULT(-2005270523)   // 0x887A0005
+DXGI_ERROR_DEVICE_HUNG :: win.HRESULT(-2005270522)      // 0x887A0006
+DXGI_ERROR_DEVICE_RESET :: win.HRESULT(-2005270521)     // 0x887A0007
+DXGI_ERROR_DRIVER_INTERNAL_ERROR :: win.HRESULT(-2005270496) // 0x887A0020
+
+@(private)
+is_device_loss :: proc(hr: win.HRESULT) -> bool {
+	return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_HUNG || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR
+}
+
+// The device was lost (driver update, GPU reset, adapter removed): frame_begin recovers on its own; call it yourself
+// to know when it is done.
+device_lost :: proc(r: ^Renderer) -> bool {
+	return r.lost
+}
+
+// Recreates the device and everything on it after a loss. Texture handles stay valid (same size and format) but
+// their contents are gone: `device_generation` changes, owners upload their images again (draw.begin_frame resets
+// the glyph atlas). Pooled targets are dropped; the retained heaps are emptied (pictures upload again). Returns false
+// when no device can be had yet (try again later; until then frames draw nothing).
+
+// For tests: behaves as if the device had just been lost (the next frame_begin recovers).
+simulate_device_loss :: proc(r: ^Renderer) { r.lost = true }
+
+// Every object made on the device (not the device and context): what destroy releases, minus the CPU state.

@@ -535,6 +535,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// Three meshing 3D gears drawn through the WebGPU subset: a window is all
 	// that it needs.
 	{name = "gears", scope = .Session},
+	{name = "trame_demo", scope = .Session},
 	// A test window that never answers the close: a window is all that it
 	// needs.
 	{name = "close_unanswered", scope = .Session},
@@ -802,6 +803,7 @@ font_consumer_names := [?]string{
 	"flow",
 	"frames",
 	"gears",
+	"trame_demo",
 	"grants",
 	"hall_of_fame",
 	"heron",

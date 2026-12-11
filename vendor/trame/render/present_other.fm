@@ -1,0 +1,23 @@
+#+build !windows
+#module render
+
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
+#import "../platform"
+
+// No Direct3D here: the renderer is Vulkan.
+SYSTEM_DIRECT3D :: false
+
+// No QueryPerformanceCounter here: no tick.
+qpc_to_tick :: proc(qpc: i64) -> time.Monotonic_Instant { return {} }
+
+// No latency object here: nothing to drain.
+@(private)
+latency_drain :: proc(p: ^Present_State, handle: win.HANDLE) {}
+
+// No latency object here: the slot is always free.
+@(private)
+latency_take :: proc(p: ^Present_State, handle: win.HANDLE, timeout_ms: int, w: ^platform.Window = nil, until_press: bool = false) -> bool {
+	p.slot_taken = true
+	return true
+}

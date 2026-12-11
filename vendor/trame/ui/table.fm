@@ -1,0 +1,1088 @@
+#module ui
+
+// Sortable tables, in two layers.
+//
+// The layout and its header, for any table (a program that builds its own rows, with groups or tinted cells, uses these):
+//   Table_Layout: the columns, their widths now (in ems), which are shown, the sort column and its direction
+//   table_header: the columns' titles; a click sorts by a column, a second click reverses, a third gives the rows their
+//                 own order back (unsorted); a title dragged sideways moves its column (not the first); the rule before
+//                 a title, dragged, resizes the column; a right click asks for the columns' menu (table_column_items)
+//   table_cell:   a cell under its title, what matches Table_Layout.highlight lit; says whether the pointer is on it and
+//                 its text is cut (table_cell_tip shows it)
+//   table_menu_items: the header's menu (a column reset, unsorted, the columns shown, the default columns)
+//
+// The table of texts, on top of them (rows of texts and numbers, filtered and sorted by the table):
+//   Table_Data:   the rows of a reading: every cell's text (made once, in its arena) and the number a numeric column
+//                 sorts by, each row's identity, what the filter looks in, its tone
+//   Table:        the layout, the rows shown (filtered, sorted), the virtual list that builds only those in view
+//   table_apply:  filters and sorts again (new data, a new filter, a new sort); the same row stays selected
+//   table_keys:   Up / Down, Page Up / Page Down, Ctrl+Home / Ctrl+End move the selection while the keyboard is elsewhere
+//                 (a filter field), with Shift a range when `vl.multi`; Enter activates; the Menu key and Shift+F10 ask
+//                 for the row's menu
+//   table_build:  the header and the rows; a cut cell shows its whole text in a tooltip; the selection is drawn strong
+//                 while the window is the user's, whatever has the keyboard
+// Table.zoom: the same rows as details, names, names in columns or cards
+//
+// Sizes are in ems of the font size. Colours come from the theme: the "weak" tag for weak columns and dim rows, "bad" for
+// rows in fault, "accent" and "border" for the rules.
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:text/ascii"
+#import "../draw"
+i18n :: #import "../i18n"
+#import "../platform"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// A column's width, in ems, when dragged.
+TABLE_COLUMN_MIN_EM :: 3
+TABLE_COLUMN_MAX_EM :: 80
+// Heights of the header and of a row, in ems (before ui.dense).
+TABLE_HEADER_EM :: 2.2
+TABLE_ROW_EM :: 1.9
+// The grip of a column's rule, in ems: where a drag takes it.
+@(private = "file") TABLE_RULE_GRIP_EM :: 0.7
+// Room at the right of the last column, in the titles and in the rows alike: the grip of the last column's rule. The
+// rows' scroll bar has a room of its own, which their list's layout keeps and the titles leave too (Table_Layout.bar_room).
+@(private = "file") TABLE_END_EM :: TABLE_RULE_GRIP_EM
+// The fill column (width 0) never goes narrower: when the window is too narrow, the last columns go past the right edge
+// (cut by the rows) instead of the fill column going to nothing under its neighbours' text.
+TABLE_FILL_MIN_EM :: 10
+// How far a title is dragged sideways before it moves its column (a shorter press is a click), in ems.
+@(private = "file") TABLE_MOVE_EM :: 0.6
+// The width of the line that shows where a moved column goes, in pixels before the scale.
+@(private = "file") TABLE_DROP_PX :: 2
+// The sort of a table that has none: its rows in the data's own order.
+TABLE_UNSORTED :: -1
+// Room for the sort's arrow, and the pad of a number's cell at its right.
+@(private = "file") TABLE_ARROW_EM :: 1.5
+@(private = "file") TABLE_NUMBER_PAD_EM :: 0.6
+// Where the Menu key opens a row's menu: this far into the selected row, under it.
+@(private = "file") TABLE_MENU_INSET_EM :: 2.5
+
+Table_Column :: struct {
+	title:  string,   // the program's English (i18n.later), shown in the language in use
+	width:  f32,    // in ems; 0: the room the others leave (one column has it)
+	number: bool,   // right-aligned, sorted by its number, largest first at the first click
+	low_first: bool,   // a number sorted from the lowest at the first click (an id)
+	weak:   bool,   // its text in the weak colour (details beside the name)
+	hidden: bool,   // not shown until the user asks (table_column_items)
+	unsorted: bool, // its title sorts nothing (a column with no order of its own): a click on it does nothing
+	descending_first: bool,   // a text sorted from the largest at the first click, as a number is (a date: the newest first)
+}
+
+// What a program builds in the header besides the titles (every field optional). `user` is given back to each.
+//   lead:  in the room before the first title (lead_em wide): a box that checks every row
+//   title: in column k's title, after its words (a filter's funnel); `hot`: the pointer is on that title
+Table_Header_Options :: struct {
+	user:  rawptr,
+	lead:  proc(user: rawptr, em: f32),
+	title: proc(user: rawptr, k: int, hot: bool, em: f32),
+}
+
+// What the header edits; a program saves it (the widths, which are shown, their order, the sort).
+Table_Layout :: struct {
+	columns:    []Table_Column,
+	width:      []f32,    // the columns' widths now, in ems (owned)
+	shown:      []bool,   // (owned) the first column is always shown
+	order:      []int,    // (owned) the columns from left to right, indices of `columns`; the first is always first
+	sort:       int,      // the column the rows are sorted by; TABLE_UNSORTED: none, the data's own order
+	descending: bool,
+	scroll_x:   f32,      // the rows' and the titles' sideways scroll at the last build (table_scroll_sync)
+	bar_room:   f32,      // the room the rows' list keeps for its scroll bar, at its last layout (table_scroll_sync): the titles leave it
+	// a title dragged sideways (table_header): its column
+	moving:     bool,
+	moving_col: int,
+	menu_column: int,     // the column whose title was right-clicked for the header's menu (-1: the header's empty part)
+	highlight:  string,   // what the cells light where it matches, each word of it (the filter's text; not owned)
+	// The filter takes a row whose search text has the query's letters in that order (fuzzy_score, as a file manager's
+	// filter), and the cells light the letters it matched; false: each word of the query, as it is (word_ranges).
+	fuzzy:      bool,
+}
+
+// What a cell lights of `text`: the filter's words, or the letters a fuzzy filter matched.
+@(private = "file")
+table_ranges :: proc(l: ^Table_Layout, text: string) -> []Fuzzy_Range {
+	if !l.fuzzy { return word_ranges(text, l.highlight) }
+	if l.highlight == "" { return nil }
+	_, ranges, ok := fuzzy_score(l.highlight, text)
+	return ok ? ranges : nil
+}
+
+// `sort`: the column sorted by at first (TABLE_UNSORTED: none).
+table_layout_init :: proc(l: ^Table_Layout, columns: []Table_Column, sort: int = 0, descending: bool = false) {
+	l.columns = columns
+	l.width = (memory.make_slice(f32, len(columns), context.allocator) or_else nil)
+	l.shown = (memory.make_slice(bool, len(columns), context.allocator) or_else nil)
+	l.order = (memory.make_slice(int, len(columns), context.allocator) or_else nil)
+	l.sort, l.descending = sort, descending
+	l.menu_column = -1
+	table_layout_reset(l)
+}
+
+table_layout_destroy :: proc(l: ^Table_Layout) {
+	memory.free(l.width, context.allocator)
+	memory.free(l.shown, context.allocator)
+	memory.free(l.order, context.allocator)
+	l.width, l.shown, l.order = nil, nil, nil
+}
+
+// The columns' own widths, visibility and order back. A sort on a column hidden now goes to the first column.
+table_layout_reset :: proc(l: ^Table_Layout) {
+	for c, i in l.columns {
+		l.width[i] = c.width
+		l.shown[i] = i == 0 || !c.hidden
+		l.order[i] = i
+	}
+	if l.sort >= 0 && !l.shown[l.sort] { l.sort, l.descending = 0, false }
+}
+
+// Shows or hides column `k` (never the first); shown again, it is where it was. A sort on it goes to the first
+// column. True when the sort changed.
+table_layout_toggle :: proc(l: ^Table_Layout, k: int) -> (sort_changed: bool) {
+	if k <= 0 || k >= len(l.columns) { return }
+	l.shown[k] = !l.shown[k]
+	if !l.shown[k] && l.sort == k {
+		l.sort, l.descending = 0, false
+		return true
+	}
+	return
+}
+
+// Moves column `k` to place `to` of the order (1 and after: the first column stays first), the others shifted.
+table_layout_move :: proc(l: ^Table_Layout, k, to: int) {
+	from := -1
+	for c, i in l.order { if c == k { from = i } }
+	if from <= 0 || to <= 0 || to >= len(l.order) { return }
+	list_move(l.order, from, to, from)
+}
+
+// The layout as a preference's text, and back. `keys[k]` names column k (a stable name: the titles may be translated).
+//   widths: the columns whose width is not their own, "pid=6.5,command=30" (ems)
+//   order:  the columns from left to right, "name,cpu,pid"
+//   sort:   the sort's column, "-" before it when descending: "memory", "-memory"; "none": unsorted
+table_widths_text :: proc(l: ^Table_Layout, keys: []string, allocator: Allocator = context.temp_allocator) -> string {
+	b := strings.builder_make(0, allocator)
+	for c, k in l.columns {
+		if k >= len(keys) || l.width[k] == c.width { continue }
+		if strings.builder_len(&b) > 0 { strings.builder_write_byte(&b, ',') }
+		fmt.write(&b, "{}={:.1f}", keys[k], l.width[k])
+	}
+	return strings.to_string(&b)
+}
+
+// Sets the widths a text of table_widths_text names (bounded to TABLE_COLUMN_MIN_EM..TABLE_COLUMN_MAX_EM); a name it does
+// not know or a width it cannot read is skipped. The fill column too: a width the user gave it (table_rule).
+table_widths_apply :: proc(l: ^Table_Layout, keys: []string, text: string) {
+	rest := text
+	for pair in strings.split_iterator(&rest, ",") {
+		eq := strings.index_byte(pair, '=')
+		if eq < 0 { continue }
+		k := table_key_index(keys, strings.trim_space(pair[:eq]))
+		w, ok := strconv.parse_f32(strings.trim_space(pair[eq + 1:]))
+		if k < 0 || !ok || k >= len(l.columns) { continue }
+		l.width[k] = clamp(w, TABLE_COLUMN_MIN_EM, TABLE_COLUMN_MAX_EM)
+	}
+}
+
+table_order_text :: proc(l: ^Table_Layout, keys: []string, allocator: Allocator = context.temp_allocator) -> string {
+	b := strings.builder_make(0, allocator)
+	for k, i in l.order {
+		if k >= len(keys) { continue }
+		if i > 0 { strings.builder_write_byte(&b, ',') }
+		strings.builder_write_string(&b, keys[k])
+	}
+	return strings.to_string(&b)
+}
+
+// Puts the columns a text of table_order_text names in its order, in the places they hold now: a column it does not
+// name stays where it is (one added since the text was written), a name it does not know is skipped, the first column
+// stays first.
+table_order_apply :: proc(l: ^Table_Layout, keys: []string, text: string) {
+	named := collections.array_make(int, 0, context.temp_allocator)
+	rest := text
+	for name in strings.split_iterator(&rest, ",") {
+		k := table_key_index(keys, strings.trim_space(name))
+		if k <= 0 || k >= len(l.columns) || slice.contains(collections.to_slice(&named), k) { continue }
+		collections.append(&named, k)
+	}
+	n := 0
+	for k, i in l.order {
+		if slice.contains(collections.to_slice(&named), k) {
+			l.order[i] = named.data[n]
+			n += 1
+		}
+	}
+}
+
+table_sort_text :: proc(l: ^Table_Layout, keys: []string, allocator: Allocator = context.temp_allocator) -> string {
+	if l.sort == TABLE_UNSORTED { return (strings.clone("none", allocator) or_else "") }
+	if l.sort < 0 || l.sort >= len(keys) { return "" }
+	return (strings.concatenate([]string{l.descending ? "-" : "", keys[l.sort]}, allocator) or_else "")
+}
+
+// Sets the sort a text of table_sort_text names, when it names a column shown ("none": unsorted); else the sort stays.
+table_sort_apply :: proc(l: ^Table_Layout, keys: []string, text: string) {
+	t := strings.trim_space(text)
+	if t == "none" {
+		l.sort, l.descending = TABLE_UNSORTED, false
+		return
+	}
+	descending := strings.has_prefix(t, "-")
+	k := table_key_index(keys, strings.trim_prefix(t, "-"))
+	if k < 0 || k >= len(l.columns) || !l.shown[k] { return }
+	l.sort, l.descending = k, descending
+}
+
+@(private = "file")
+table_key_index :: proc(keys: []string, key: string) -> int {
+	for k, i in keys { if k == key && key != "" { return i } }
+	return -1
+}
+
+// What happened in the header in a build.
+Table_Header_Events :: struct {
+	sorted:  bool,   // a title was clicked: the sort changed (the caller sorts its rows again)
+	resized: bool,   // a column's rule was let go: its width changed (the caller saves the layout)
+	moved:   bool,   // a title was dragged to another place: the columns' order changed (the caller saves the layout)
+	menu:    bool,   // a right click on the header: the columns' menu, at the pointer
+	view:    Key,    // the box the titles scroll in, sideways (table_scroll_sync: with the rows)
+}
+
+// The columns' titles in a row of the width `next` gives (its height: TABLE_HEADER_EM; `next` may set a background).
+// `lead_em`: the room before the first title, in ems (where the rows put a chevron or an icon).
+// `o`: what the program builds in the lead and in the titles (Table_Header_Options).
+table_header :: proc(id: string, l: ^Table_Layout, lead_em: f32 = 0.6, o: Table_Header_Options = Table_Header_Options{}) -> (ev: Table_Header_Events) {
+	s := gs()
+	em := font_size()
+	m := s.has_next ? s.next_mod : Style_Mod{}
+	if m.width == nil { m.width = fill() }
+	if m.height == nil { m.height = px(dense(em * TABLE_HEADER_EM)) }
+	flags := Box_Flags{.Draw_Side_Bottom, .Clickable}
+	if m.bg != nil { flags += {.Draw_Background} }
+	s.next_mod, s.has_next = m, true
+	if row(.Center, flags, id) {
+		if signal(parent_box()).right_clicked { ev.menu, l.menu_column = true, -1 }
+		// (the titles in a box that scrolls sideways with the rows: as wide as the columns, at least, past its edge)
+		next({width = fill(), height = pct(1), axis = .X, cross = .Center})
+		view := build_box({.Clip, .View_Scroll_X, .Allow_Overflow_X, .Scrollbar_None}, "###hd_view")
+		ev.view = view.key
+		push_parent(view)
+		defer pop_parent()
+		// (as wide as the rows' content: what their list keeps for its bar is left at the end, as there)
+		next({width = fill_least(table_min_width(l) + l.bar_room), height = pct(1), axis = .X, cross = .Center})
+		titles_row := build_box({}, "###hd_row")
+		push_parent(titles_row)
+		defer pop_parent()
+		// (each title's place at the last layout, for a moved column's drop; the moved one's signal)
+		places := (memory.make_slice(Rect, len(l.columns), context.temp_allocator) or_else nil)
+		moving: Signal
+		// (each column's right edge is a rule, at the start of the next title; the last one's after it)
+		prev, prev_px := -1, f32(0)
+		for k in l.order {
+			if !l.shown[k] { continue }
+			c := l.columns[k]
+			sorting := l.sort == k
+			next({width = table_width(l, k), height = pct(1)})
+			sig: Signal
+			if row(.Center, {.Clickable, .Draw_Hot_Effects, .Hot_Within}, fmt.temp("###hd_{}", k)) {
+				sig = signal(parent_box())
+				hot := parent_box().hot_t > 0
+				if prev >= 0 {
+					if table_rule(l, prev, em, prev_px) { ev.resized = true }
+				} else if o.lead != nil {
+					next({width = px(em * lead_em), height = pct(1), axis = .X, cross = .Center})
+					if row(.Center, {}, "###lead") { o.lead(o.user, em) }
+				} else {
+					spacer(px(em * lead_em))
+				}
+				// (a number's title keeps its edge over its values: what the program adds goes before it)
+				if c.number { spacer(fill()) }
+				if c.number && o.title != nil { o.title(o.user, k, hot, em) }
+				if !sorting { push_tags("weak") }
+				next({width = text_size(), height = pct(1), text_pad = 0})
+				label(fmt.temp("{}###t", text_shown(i18n.tr(c.title))))
+				if !sorting { pop_tags() }
+				if !c.number { spacer(fill()) }
+				if !c.number && o.title != nil { o.title(o.user, k, hot, em) }
+				if sorting {
+					if tags("weak") { table_arrow(l.descending, em * TABLE_ARROW_EM) }
+				} else {
+					spacer(px(em * TABLE_NUMBER_PAD_EM))
+				}
+			}
+			a11y_default(sig.box, {role = .Column_Header, name = i18n.tr(c.title)})
+			if sig.box != nil { places[k] = sig.box.rect }
+			// a title dragged sideways moves its column (the first stays): its release is no click then
+			if k > 0 && !l.moving && sig.dragging && abs(sig.drag_delta.x) > em * TABLE_MOVE_EM { l.moving, l.moving_col = true, k }
+			if l.moving && l.moving_col == k { moving = sig }
+			if sig.clicked && !c.unsorted && !(l.moving && l.moving_col == k) {
+				table_sort_click(l, k)
+				ev.sorted = true
+			}
+			if sig.right_clicked { ev.menu, l.menu_column = true, k }
+			prev, prev_px = k, sig.box != nil ? sig.box.size.x : 0
+		}
+		if prev >= 0 {
+			next({width = px(em * TABLE_RULE_GRIP_EM), height = pct(1)})
+			if row(id = "###last_rule") { if table_rule(l, prev, em, prev_px) { ev.resized = true } }
+		}
+		if l.bar_room > 0 { spacer(px(l.bar_room)) }
+		if l.moving { ev.moved = table_move_drag(l, moving, places, titles_row) }
+	}
+	return
+}
+
+// A column whose title is dragged: where it would go (before the first other title whose middle is right of the
+// pointer), shown by a line in the accent's colour; let go, it goes there. True when the order changed.
+@(private = "file")
+table_move_drag :: proc(l: ^Table_Layout, sig: Signal, places: []Rect, titles: ^Box) -> (moved: bool) {
+	if sig.box == nil {   // (its column was hidden while it was dragged)
+		l.moving = false
+		return
+	}
+	x := mouse_pos().x
+	from := 0
+	for k, i in l.order { if k == l.moving_col { from = i } }
+	// its place among the others (it taken out), from 1: the first column stays first; `edge`: where the line goes
+	to := len(l.order) - 1
+	edge := f32(-1)
+	slot := 0
+	for k in l.order {
+		if k == l.moving_col { continue }
+		if slot > 0 && l.shown[k] && x < (places[k].min.x + places[k].max.x) * 0.5 {
+			to, edge = slot, places[k].min.x
+			break
+		}
+		if l.shown[k] { edge = places[k].max.x }
+		slot += 1
+	}
+	if !sig.dragging {
+		l.moving = false
+		if to != from {
+			table_layout_move(l, l.moving_col, to)
+			moved = true
+		}
+		return
+	}
+	if edge >= 0 && titles != nil {
+		w := max(1, TABLE_DROP_PX * scale())
+		next({width = px(w), height = pct(1), bg = color("accent")})
+		b := build_box({.Floating_X, .Draw_Background}, "###hd_drop")
+		b.fixed_pos.x = edge - titles.rect.min.x - w * 0.5
+	}
+	return
+}
+
+// A click on column `k`'s title: the column, in its own first direction (numbers from the largest, unless low_first); a
+// second click the other way; a third unsorted (TABLE_UNSORTED: the rows in the data's own order).
+table_sort_click :: proc(l: ^Table_Layout, k: int) {
+	c := l.columns[k]
+	first := (c.number && !c.low_first) || c.descending_first
+	switch {
+	case l.sort != k:           l.sort, l.descending = k, first
+	case l.descending == first: l.descending = !first
+	case:                       l.sort, l.descending = TABLE_UNSORTED, false
+	}
+}
+
+// The line at a column's right edge (built at the start of the next column's title): dragged, that column grows or
+// shrinks and the columns after it move with its edge, as in a file manager. The fill column takes its width of the
+// moment (`from_px`) at the first drag: from then on every column has its own, and a table wider than its room scrolls.
+// True when it is let go after a drag.
+@(private = "file")
+table_rule :: proc(l: ^Table_Layout, k: int, em: f32, from_px: f32) -> (released: bool) {
+	next({width = px(em * TABLE_RULE_GRIP_EM), height = pct(1), cursor = .Resize_H})
+	grip := build_box({.Clickable}, "###rule")
+	sig := signal(grip)
+	if parent(grip) {
+		spacer(fill())
+		hot := grip.hot_t > 0 || sig.dragging
+		next({width = px(max(1, scale()) * (hot ? 2 : 1)), height = px(em * 1.2), bg = hot ? color("accent") : color("border")})
+		build_box({.Draw_Background}, "###line")
+		spacer(fill())
+	}
+	if sig.pressed {
+		if l.width[k] == 0 { l.width[k] = clamp(from_px / em, TABLE_COLUMN_MIN_EM, TABLE_COLUMN_MAX_EM) }
+		drag_store({l.width[k], 0, 0, 0})
+	}
+	if sig.dragging { l.width[k] = clamp(drag_load()[0] + sig.drag_delta.x / em, TABLE_COLUMN_MIN_EM, TABLE_COLUMN_MAX_EM) }
+	return sig.released
+}
+
+@(private = "file")
+Arrow_Draw :: struct { down: bool, color: Color, scale: f32 }
+
+// The sort's arrow: a stem and its head, pointing down for a descending sort.
+@(private = "file")
+table_arrow :: proc(down: bool, width: f32) {
+	d := frame_new(Arrow_Draw)
+	d^ = {down, color("text"), scale()}
+	next({width = px(width), height = pct(1)})
+	custom("###arrow", arrow_draw, d)
+}
+
+@(private = "file")
+arrow_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Arrow_Draw)(user)
+	c := draw.rect_center(b.rect)
+	h := b.font_size * 0.36
+	w := h * 0.7
+	dir: f32 = d.down ? 1 : -1
+	tip := Vec2{c.x, c.y + dir * h}
+	line := max(1, math.round(d.scale * 1.25))
+	draw.polyline(dc, {{c.x, c.y - dir * h}, tip}, line, d.color)
+	draw.polyline(dc, {{c.x - w, tip.y - dir * w}, tip, {c.x + w, tip.y - dir * w}}, line, d.color)
+}
+
+// A column as the table gives it: its own width, and the rows unsorted when they go by it. True when the sort changed.
+table_column_reset :: proc(l: ^Table_Layout, k: int) -> (sort_changed: bool) {
+	if k < 0 || k >= len(l.columns) { return }
+	l.width[k] = l.columns[k].width
+	if l.sort == k {
+		l.sort, l.descending = TABLE_UNSORTED, false
+		sort_changed = true
+	}
+	return
+}
+
+// The words of a table's header menu (table_menu_items); "{}": the column's title.
+Table_Menu_Labels :: struct { reset, unsorted, columns, defaults: string }
+
+// The toolkit's words of a table's header menu, in the language in use.
+table_menu_default_labels :: proc() -> Table_Menu_Labels {
+	return {reset = i18n.tr("Reset {}"), unsorted = i18n.tr("Unsorted"), columns = i18n.tr("Columns"), defaults = i18n.tr("Default columns")}
+}
+
+// The menu of a table's header (in the caller's menu, opened on Table_Header_Events.menu): the column whose title was
+// right-clicked back to its own width and unsorted (table_column_reset), the rows unsorted, each column shown or not
+// (table_column_items), every column as at first (table_layout_reset: widths, shown, order). `changed`: the layout to
+// save; `sort_changed`: the rows to sort again. `labels`: the program's words (zero: table_menu_default_labels).
+table_menu_items :: proc(l: ^Table_Layout, labels: Table_Menu_Labels = Table_Menu_Labels{}) -> (changed, sort_changed: bool) {
+	labels := labels == {} ? table_menu_default_labels() : labels
+	if k := l.menu_column; k >= 0 && k < len(l.columns) {
+		own := l.width[k] == l.columns[k].width && l.sort != k
+		if menu_item(fmt.temp(labels.reset, i18n.tr(l.columns[k].title)), disabled = own).clicked {
+			if table_column_reset(l, k) { sort_changed = true }
+			changed = true
+		}
+	}
+	if menu_item(labels.unsorted, checked = l.sort == TABLE_UNSORTED, disabled = l.sort == TABLE_UNSORTED).clicked {
+		l.sort, l.descending = TABLE_UNSORTED, false
+		changed, sort_changed = true, true
+	}
+	if len(l.columns) > 1 {
+		menu_separator()
+		menu_heading(labels.columns)
+		c, s := table_column_items(l)
+		changed, sort_changed = changed || c, sort_changed || s
+	}
+	menu_separator()
+	if menu_item(labels.defaults).clicked {
+		sort := l.sort
+		table_layout_reset(l)
+		changed, sort_changed = true, sort_changed || l.sort != sort
+	}
+	return
+}
+
+// The menu items of the columns (in the caller's menu): each column but the first, checked when shown; a click
+// shows or hides it and keeps the menu open. True when the sort changed (a hidden column was sorted by).
+table_column_items :: proc(l: ^Table_Layout) -> (changed, sort_changed: bool) {
+	for k in l.order {
+		if k == 0 { continue }
+		c := l.columns[k]
+		if menu_item(i18n.tr(c.title), checked = l.shown[k], keep_open = true).clicked {
+			if table_layout_toggle(l, k) { sort_changed = true }
+			changed = true
+		}
+	}
+	return
+}
+
+// The least width of a row of the columns shown, in frame pixels: the columns' own, the fill column's TABLE_FILL_MIN_EM
+// and the room of the last rule's grip (the scroll bar keeps its own: the list's layout). A wider room: the fill column takes
+// the rest; a narrower one: the rows scroll sideways.
+table_min_width :: proc(l: ^Table_Layout) -> f32 {
+	em := font_size()
+	w := em * TABLE_END_EM
+	for k in 0 ..< len(l.columns) {
+		if !l.shown[k] { continue }
+		w += em * (l.width[k] > 0 ? l.width[k] : TABLE_FILL_MIN_EM)
+	}
+	return w
+}
+
+// The rows' sideways scroll given to the titles (`header`: Table_Header_Events.view), in the build they are made in;
+// the titles scrolled themselves (the wheel over them): the rows follow at the next build. Call it once the rows' list
+// is built. A program that builds its rows itself gives its list View_Scroll_X and Allow_Overflow_X and each row
+// fill_least(table_min_width), as table_build does.
+table_scroll_sync :: proc(l: ^Table_Layout, header: Key, list: ^Virtual_List) {
+	hb, lb := box_from_key(header), box_from_key(list.key)
+	if hb == nil || lb == nil { return }
+	if hb.view_target.x != l.scroll_x && lb.view_target.x == l.scroll_x {
+		lb.view_target.x = hb.view_target.x   // (the titles were scrolled)
+	}
+	hb.view_off.x, hb.view_target.x = lb.view_off.x, lb.view_target.x
+	hb.view_anim.x.active = false
+	l.scroll_x = lb.view_target.x
+	l.bar_room = scrollbar_room(lb, .X)
+}
+
+// The width of column `k`: its own (in ems), or for the fill column (width 0) what the others leave, never under
+// TABLE_FILL_MIN_EM (fill_least: the layout resolves it in the build it is in, a resize included). A program that builds a
+// cell itself (an icon beside a name) gives it this width.
+table_width :: proc(l: ^Table_Layout, k: int) -> Size {
+	if l.width[k] > 0 { return px(font_size() * l.width[k]) }
+	return fill_least(font_size() * TABLE_FILL_MIN_EM)
+}
+
+// A cell of a row under column `col`'s title: its text clipped to the column's width, a number at the right. `bg`: a
+// background (a busy cell's tint); `fg`: its text's colour, the one that reads on that background; `border`: a 1 px
+// outline (a stronger shade of the tint sets the cell apart from its neighbours). True when the pointer is on the cell
+// and its text does not fit (table_cell_tip).
+table_cell :: proc(l: ^Table_Layout, col: int, text: string, bg: Maybe(Color) = nil, fg: Maybe(Color) = nil, border: Maybe(Color) = nil) -> (cut: bool) {
+	em := font_size()
+	c := l.columns[col]
+	pad := c.number ? em * TABLE_NUMBER_PAD_EM : em * TABLE_RULE_GRIP_EM * 0.5 + max(1, scale())
+	flags := Box_Flags{.Draw_Text, .Clip}
+	if bg != nil { flags += {.Draw_Background} }
+	if border != nil { flags += {.Draw_Border} }
+	// (square, whatever the style: a tinted cell is part of its row, side by side with the next one)
+	if ranges := table_ranges(l, text); len(ranges) > 0 {
+		// what matches the filter, lit: the cell keeps its text (a screen reader's, a test's), drawn by the line in it
+		next({width = table_width(l, col), height = pct(1), axis = .X, cross = .Center, bg = bg, fg = fg, border = border, radius = 0})
+		b := build_box(flags - {.Draw_Text}, fmt.temp("{}###c{}", text_shown(text), col))
+		if parent(b) {
+			next({width = fill(), text_align = c.number ? .Right : .Left, text_pad = pad})
+			table_matched_line(text, ranges, fg)
+		}
+		return text_cut_under_mouse(b, text, pad)
+	}
+	next({width = table_width(l, col), height = pct(1), text_align = c.number ? .Right : .Left, text_pad = pad, bg = bg, fg = fg, border = border, radius = 0})
+	b := build_box(flags, fmt.temp("{}###c{}", text_shown(text), col))
+	return text_cut_under_mouse(b, text, pad)
+}
+
+// A line of a cell with its ranges lit (match_runs), in `fg` when the cell gives its text a colour.
+@(private = "file")
+table_matched_line :: proc(text: string, ranges: []Fuzzy_Range, fg: Maybe(Color) = nil) {
+	runs := collections.array_make(Rich_Run, 0, context.temp_allocator)
+	style: Rich_Style
+	if c, ok := fg.?; ok { style.color = c }
+	match_runs(text, ranges, style, &runs)
+	rich_paragraph("###lit", collections.to_slice(&runs), max_lines = 1, selectable = false)   // (a cell, as its plain label: the row's)
+}
+
+// Text to show as it is in a box's id: a "##" in it would end the shown part, so a zero-width space goes
+// between the two signs.
+text_shown :: proc(text: string, allocator: Allocator = context.temp_allocator) -> string {
+	if !strings.contains(text, "##") { return text }
+	out, _ := strings.replace_all(text, "##", "#​#", allocator)
+	return out
+}
+
+// The end of a row's cells: the room of the rows' scroll bar.
+table_row_end :: proc() { spacer(px(font_size() * TABLE_END_EM)) }
+
+// Whether the pointer is on the box and `text` does not fit in it with `pad` on each side (the box as laid out at the
+// last build).
+text_cut_under_mouse :: proc(b: ^Box, text: string, pad: f32) -> bool {
+	m := mouse_pos()
+	r := b.rect
+	if m.x < r.min.x || m.x >= r.max.x || m.y < r.min.y || m.y >= r.max.y { return false }
+	return text_width(b.font, b.font_size, text) + 2 * pad > r.max.x - r.min.x
+}
+
+// The whole text of a cut cell, beside the pointer, once it has rested on the row for Feel.tooltip_delay_ms.
+table_cell_tip :: proc(row: Signal, text: string) {
+	if text == "" || !hovered_for(row) { return }
+	if tooltip_beside() { tooltip_text(text) }
+}
+
+////////////////////////////////
+// The table of texts
+
+// How a row reads: plain, quiet (the "weak" tag: a unit that is not running), or a fault (the "bad" tag).
+Table_Tone :: enum u8 { Normal, Dim, Bad }
+
+// The rows of a reading: made anew with each reading (table_data_reset), then given to table_apply.
+Table_Data :: struct {
+	arena:  memory.Growing_Arena,      // every text of the rows
+	cols:   int,
+	cells:  collections.Array(string),    // row by row
+	nums:   collections.Array(f64),       // row by row: what a numeric column sorts by
+	ids:    collections.Array(u64),       // each row's identity: the selection follows it
+	search: collections.Array(string),    // what the filter looks in, in lower case
+	tones:  collections.Array(Table_Tone),
+	groups: collections.Array(int),       // row by row: the rows of a lower group come first in every sort (a file manager's folders)
+}
+
+table_data_reset :: proc(d: ^Table_Data, cols: int) {
+	memory.growing_arena_destroy(&d.arena)
+	d.arena = {}
+	d.cols = cols
+	collections.clear(&d.cells)
+	collections.clear(&d.nums)
+	collections.clear(&d.ids)
+	collections.clear(&d.search)
+	collections.clear(&d.tones)
+	collections.clear(&d.groups)
+}
+
+table_data_destroy :: proc(d: ^Table_Data) {
+	memory.growing_arena_destroy(&d.arena)
+	collections.destroy(&d.cells)
+	collections.destroy(&d.nums)
+	collections.destroy(&d.ids)
+	collections.destroy(&d.search)
+	collections.destroy(&d.tones)
+	collections.destroy(&d.groups)
+	d^ = {}
+}
+
+table_data_count :: proc(d: ^Table_Data) -> int { return d.ids.count }
+
+// A copy of `text` that lives as long as the data's rows (what a row's lead hook reads: an icon's name).
+table_data_clone :: proc(d: ^Table_Data, text: string) -> string { return (strings.clone(text, ui_arena_allocator(&d.arena)) or_else "") }
+
+// A new row; its cells follow (table_data_cell, as many as the columns). `search`: what the filter finds it by.
+// `group`: the rows of a lower group come before the others whatever the sort (folders before files).
+table_data_row :: proc(d: ^Table_Data, id: u64, search: string, tone: Table_Tone = Table_Tone.Normal, group: int = 0) {
+	collections.append(&d.ids, id)
+	collections.append(&d.search, (strings.to_lower(search, ui_arena_allocator(&d.arena)) or_else ""))
+	collections.append(&d.tones, tone)
+	collections.append(&d.groups, group)
+}
+
+// The next cell of the last row: its text, and the number it sorts by in a numeric column.
+table_data_cell :: proc(d: ^Table_Data, text: string, num: f64 = 0) {
+	collections.append(&d.cells, (strings.clone(text, ui_arena_allocator(&d.arena)) or_else ""))
+	collections.append(&d.nums, num)
+}
+
+table_data_text :: proc(d: ^Table_Data, row, col: int) -> string { return d.cells.data[row * d.cols + col] }
+
+Table :: struct {
+	using layout: Table_Layout,
+	rows:      collections.Array(int),    // the rows shown: filtered, sorted (indices of the data)
+	ids:       collections.Array(u64),    // their identities (the list's keys)
+	ids_version: u64,           // counts table_apply's: the list compares no ids at a build that changed none
+	vl:        Virtual_List,
+	query:     string,          // the filter applied, in lower case (owned)
+	sel_rect:  Rect,            // the selected row, as last built (where the Menu key opens the menu)
+	// Builds what goes before the first cell's text of data row `row`: `size` high (an icon, or with row_em a
+	// thumbnail's height: its width is the lead's); nil: nothing.
+	lead:      proc(t: ^Table, row: int, size: f32),
+	lead_user: rawptr,
+	lead_em:   f32,             // the room before the first title and the first cell (0: 0.6)
+	row_em:    f32,             // a row's height in ems (0: TABLE_ROW_EM): taller rows for a lead that shows a thumbnail
+	header_bg: Maybe(Color),    // the header's background (nil: none)
+	// A name edited in place (a rename): while `editing`, the row of identity `edit_id` has, in place of its first cell's
+	// text (or its card's name), what `edit` builds (a line_edit, as wide as the text was). The program ends it.
+	editing:   bool,
+	edit_id:   u64,
+	edit:      proc(t: ^Table, row: int),
+	// The views (src/md/features/view-modes.md): the same rows as details, names, columns or cards.
+	zoom:      int,             // the step of table_zoom_step: its view and its cards' size (0: Details)
+	zoom_keys: bool,            // Ctrl+wheel over the table and the zoom keys in it step `zoom` (else they zoom the window)
+	rubber_band: bool,          // multi: a press on the empty part and a drag select the items the rectangle touches
+	// Builds a card's picture in a row `size` high (a thumbnail; it may fill the row's width; an icon at
+	// table_card_icon_size(size)); nil: the lead, its size and font size table_card_icon_size(size).
+	picture:   proc(t: ^Table, row: int, size: f32),
+	card_line: int,             // the column whose text is a card's second line, weak (a size); 0: none
+	line_items: int,            // Grid: the cards in a row; Columns: the names in a column (the last build's; else 1)
+	band:      Item_Band,
+	grid:      Virtual_List,    // Grid: the rows of cards (not a selection: the items' is `vl`'s)
+	grid_ids:  collections.Array(u64),
+	grid_ids_version: u64,
+	grid_from: [3]u64,          // what grid_ids was made of: the ids' version, the cards in a row, the step
+	cols_key:  Key,             // Columns: the box that scrolls sideways
+	zone:      Zoom_Zone,       // zoom_keys: where the zoom keys and Ctrl+wheel come to
+	zone_seen: u64,
+	zoom_rest: f32,             // the steps of the zone not taken yet (a touchpad's fractions add up)
+}
+
+table_init :: proc(t: ^Table, columns: []Table_Column, sort: int = 0, descending: bool = false) {
+	table_layout_init(&t.layout, columns, sort, descending)
+	t.vl.sel = -1
+}
+
+table_destroy :: proc(t: ^Table) {
+	table_layout_destroy(&t.layout)
+	collections.destroy(&t.rows)
+	collections.destroy(&t.ids)
+	memory.free(t.query, context.allocator)
+	vlist_destroy(&t.vl)
+	vlist_destroy(&t.grid)
+	collections.destroy(&t.grid_ids)
+	item_band_destroy(&t.band)
+	zoom_zone_destroy(&t.zone)
+	t.rows, t.ids, t.query, t.grid_ids = {}, {}, "", {}
+	t.grid_from = {}
+}
+
+// The data row selected, -1 for none.
+table_selected :: proc(t: ^Table) -> int {
+	if t.vl.sel < 0 || t.vl.sel >= t.rows.count { return -1 }
+	return t.rows.data[t.vl.sel]
+}
+
+// Filters and sorts the rows again (new data, a new filter, a new sort). `query` is matched in each row's search text,
+// case ignored, and lit in the cells (Table_Layout.highlight). The same row stays selected when it is shown, where the
+// list is scrolled (a cleared filter brings it into view); a new filter selects its first row.
+table_apply :: proc(t: ^Table, d: ^Table_Data, query: string) {
+	keep: u64
+	has_keep := t.vl.sel >= 0 && t.vl.sel < t.ids.count
+	if has_keep { keep = t.ids.data[t.vl.sel] }
+	q := (strings.to_lower(query, context.temp_allocator) or_else "")
+	cleared := false
+	if q != t.query {
+		cleared = q == ""
+		memory.free(t.query, context.allocator)
+		t.query = (strings.clone(q, context.allocator) or_else "")
+		t.highlight = t.query
+		// a new search starts from its first row; a cleared one keeps the row selected, in view
+		if q != "" {
+			has_keep = false
+			vlist_scroll_to(&t.vl, 0)
+			// (the other views' boxes: the grid's rows, the columns scrolled sideways)
+			vlist_scroll_to(&t.grid, 0)
+			if b := box_from_key(t.cols_key); b != nil { view_jump(b, 0, .X) }
+		}
+	}
+	collections.clear(&t.rows)
+	if t.fuzzy && q != "" {
+		needle := fuzzy_needle(q)
+		for i in 0 ..< d.ids.count {
+			// (the search text is in lower case already: it is its own fold)
+			if _, _, ok := fuzzy_score(needle, Fuzzy_Text{d.search.data[i], d.search.data[i]}); ok { collections.append(&t.rows, i) }
+		}
+	} else {
+		for i in 0 ..< d.ids.count {
+			if q == "" || strings.contains(d.search.data[i], q) { collections.append(&t.rows, i) }
+		}
+	}
+	if t.sort >= 0 {
+		table_sort_rows(t, d)
+	} else if d.groups.count == d.ids.count {
+		// (unsorted: the data's own order, its groups first all the same)
+		Group_Ctx :: struct { d: ^Table_Data }
+		gctx := Group_Ctx{d}
+		_ctx_0 := context; _ctx_0.user_ptr = &gctx; context = _ctx_0
+		slice.stable_sort_by(collections.to_slice(&t.rows), proc(a, b: int) -> bool {
+			x := (^Group_Ctx)(context.user_ptr)
+			return x.d.groups.data[a] < x.d.groups.data[b]
+		})
+	}
+	collections.clear(&t.ids)
+	for i in collections.to_slice(&t.rows) { collections.append(&t.ids, d.ids.data[i]) }
+	t.ids_version += 1
+	vlist_invalidate(&t.vl)
+	t.vl.sel = -1
+	if has_keep {
+		for id, i in collections.to_slice(&t.ids) {
+			if id == keep {
+				t.vl.sel = i
+				// (a cleared filter: the row comes into view; new rows of the same filter scroll nothing: the list stays where
+				// the user scrolled it. Not list_select: the rows selected with it stay selected.)
+				if cleared { t.vl.reveal = LIST_REVEAL_FRAMES }
+				break
+			}
+		}
+	}
+	if t.vl.sel < 0 && q != "" && t.ids.count > 0 { list_select(&t.vl, 0) }
+}
+
+// The rows shown, by the sort's column (its number, or its text in natural order: ascii.compare_natural), ties by the
+// first column, then as read.
+@(private = "file")
+table_sort_rows :: proc(t: ^Table, d: ^Table_Data) {
+	Sort_Ctx :: struct { d: ^Table_Data, col: int, number: bool, grouped: bool }
+	ctx := Sort_Ctx{d, t.sort, t.columns[t.sort].number, d.groups.count == d.ids.count}
+	_ctx_0 := context; _ctx_0.user_ptr = &ctx; context = _ctx_0
+	slice.sort_by(collections.to_slice(&t.rows), proc(a, b: int) -> bool {
+		x := (^Sort_Ctx)(context.user_ptr)
+		if x.grouped && x.d.groups.data[a] != x.d.groups.data[b] { return x.d.groups.data[a] < x.d.groups.data[b] }
+		if x.number {
+			na, nb := x.d.nums.data[a * x.d.cols + x.col], x.d.nums.data[b * x.d.cols + x.col]
+			if na != nb { return na < nb }
+		} else {
+			c := ascii.compare_natural(table_data_text(x.d, a, x.col), table_data_text(x.d, b, x.col))
+			if c != 0 { return c < 0 }
+		}
+		// ties: by the first column, then as read
+		c := ascii.compare_natural(table_data_text(x.d, a, 0), table_data_text(x.d, b, 0))
+		if c != 0 { return c < 0 }
+		return a < b
+	})
+	if !t.descending { return }
+	// (reversed within each group: the groups stay in their order)
+	from := 0
+	for i in 1 ..= t.rows.count {
+		if i < t.rows.count && (!ctx.grouped || d.groups.data[t.rows.data[i]] == d.groups.data[t.rows.data[from]]) { continue }
+		slice.reverse(collections.to_slice(&t.rows)[from:i])
+		from = i
+	}
+}
+
+// Selects the row of `id` and brings it into view, when it is shown.
+table_select_id :: proc(t: ^Table, id: u64) -> bool {
+	for v, i in collections.to_slice(&t.ids) {
+		if v == id {
+			list_select(&t.vl, i)
+			return true
+		}
+	}
+	return false
+}
+
+// What happened to the rows in a build.
+Table_Events :: struct {
+	menu:      bool,   // a right click on a row (it is selected), or the Menu key: its menu, at `menu_at`
+	menu_at:   Vec2,
+	keyboard:  bool,   // the menu was asked from the keyboard (its first item gets the focus)
+	activated: bool,   // a double click on a row, or Enter
+	sorted:    bool,   // a title was clicked: table_apply again
+	resized:   bool,   // a column's rule was let go (save the layout)
+	moved:     bool,   // a title was dragged to another place (save the layout)
+	columns:   bool,   // a right click on the header: the columns' menu at the pointer (table_column_items)
+	zoomed:    bool,   // zoom_keys: a zoom key or Ctrl+wheel changed `zoom`, its view or its cards' size (save it)
+}
+
+// The keys of the table while the keyboard is elsewhere in the window (a filter field): call it when no menu or dialog
+// is open. A focused table's own list takes these keys itself.
+table_keys :: proc(t: ^Table) -> (ev: Table_Events) {
+	n := t.ids.count
+	if n == 0 { return }
+	// (this build's rows: a table_apply since the last build changed them, the list's copy is still the old one)
+	rows := Item_Rows{count = n, ids = collections.to_slice(&t.ids)}
+	// (by the view: a row of cards in Grid, a name of its column in Columns; Left and Right stay the field's)
+	per, flow, page := table_item_flow(t)
+	// alone, the row the keys go to is selected alone; with Shift (multi), the range from the anchor
+	for mods in ([2]platform.Modifiers{{}, {.Shift}}) {
+		if mods != {} && !t.vl.multi { break }
+		Move :: struct { key: platform.Key, mods: platform.Modifiers }
+		for m in ([6]Move{{.Down, mods}, {.Up, mods}, {.Page_Down, mods}, {.Page_Up, mods}, {.Home, mods + {.Ctrl}}, {.End, mods + {.Ctrl}}}) {
+			if !key_press(m.key, m.mods) { continue }
+			to := item_move_target(m.key, t.vl.sel, n, per, flow, page) or { continue }
+			item_selection_move(&t.vl.selection, rows, to, mods)
+			t.vl.reveal = LIST_REVEAL_FRAMES
+		}
+	}
+	if t.vl.sel >= 0 {
+		if key_press(.Return) { ev.activated = true }
+		if key_press(.Menu) || key_press(.F10, {.Shift}) {
+			ev.menu, ev.keyboard = true, true
+			ev.menu_at = {t.sel_rect.min.x + font_size() * TABLE_MENU_INSET_EM, t.sel_rect.max.y}
+		}
+	}
+	return
+}
+
+// The header and the rows, in the room `next` gives (else all that is left), in the view `t.zoom` picks
+//. `empty`: what the table says when it has no row to show (the caller's words: nothing read yet,
+// nothing matches the filter).
+table_build :: proc(id: string, t: ^Table, d: ^Table_Data, empty: string) -> (ev: Table_Events) {
+	s := gs()
+	em := font_size()
+	lead_em := t.lead_em > 0 ? t.lead_em : 0.6
+	m := s.has_next ? s.next_mod : Style_Mod{}
+	s.has_next = false
+	if m.width == nil { m.width = fill() }
+	if m.height == nil { m.height = fill() }
+	m.axis = .Y
+	// (a view changed in this build builds another box: the keyboard goes to it when the old one had it)
+	key_before := t.vl.key
+	had_keyboard := key_before != 0 && s.focus_key == key_before
+	// (Escape ends an active rectangle or pending row press before the list's keys take it)
+	if (t.band.active || t.band.pending) && key_press(.Escape) { table_band_cancel(t) }
+	if t.zoom_keys {
+		_ = zoom_zone(&t.zone)
+		ev.zoomed = table_zoom_follow(s, t)
+	}
+	next(m)
+	if column(id = id) {
+		switch table_view(t) {
+		case .Details: table_rows_build(t, d, empty, em, lead_em, false, &ev)
+		case .List:    table_rows_build(t, d, empty, em, lead_em, true, &ev)
+		case .Columns: table_columns_build(s, t, d, empty, em, lead_em, &ev)
+		case .Grid:    table_grid_build(s, t, d, empty, em, lead_em, &ev)
+		}
+		if t.vl.activated { ev.activated = true }
+	}
+	if had_keyboard && t.vl.key != key_before && s.focus_key == key_before { s.focus_key = t.vl.key }
+	return
+}
+
+// Details (the header and the rows of every column shown) or List (`names`: the first cell alone, no header).
+@(private = "file")
+table_rows_build :: proc(t: ^Table, d: ^Table_Data, empty: string, em, lead_em: f32, names: bool, ev: ^Table_Events) {
+	h: Table_Header_Events
+	least: f32
+	if !names {
+		if t.header_bg != nil { next({bg = t.header_bg}) }
+		h = table_header("###header", &t.layout, lead_em)
+		ev.sorted, ev.resized, ev.moved, ev.columns = h.sorted, h.resized, h.moved, h.menu
+		least = table_min_width(&t.layout)
+		next({width = fill(), height = fill(), flags = {.View_Scroll_X, .Allow_Overflow_X}})
+	} else {
+		next({width = fill(), height = fill()})
+	}
+	row_h := dense(em * (t.row_em > 0 ? t.row_em : TABLE_ROW_EM))
+	band_on := t.rubber_band && t.vl.multi
+	// Keep half a row of empty space below the last row in multi-select band lists so full lists stay band-selectable.
+	t.vl.end_space = band_on ? math.round(row_h * 0.5) : 0
+	t.vl.defer_empty_press = band_on
+	if rows, ok := vlist("###rows", &t.vl, collections.to_slice(&t.ids), ids_version = t.ids_version); ok {
+		// (vlist says whether the list has the keyboard; the line below makes `focused` the selection's look)
+		list_keys := t.vl.focused
+		// (the keyboard may be in a filter field, yet the selection is the window's: strong while the window is the user's)
+		t.vl.focused = !inactive()
+		pressed_row := false
+		row_press: Item_Band_Press
+		for i in rows.first ..< rows.last {
+			r := t.rows.data[i]
+			was_selected := band_on && list_is_selected(&t.vl, i)
+			next({width = names ? fill() : fill_least(least), height = px(row_h)})
+			row := list_row(&t.vl, i, table_label(d, r))
+			tip := ""
+			if parent(row.box) {
+				if names {
+					table_tone_push(d.tones.data[r])
+					tip = table_first_cell(t, d, r, em, lead_em, row_h, fill())
+					table_tone_pop(d.tones.data[r])
+					// Narrow empty right margin so truncated names still leave room to start a band.
+					if band_on { table_row_end() }
+				} else {
+					tip = table_cells(t, d, r, em, lead_em, row_h)
+				}
+			}
+			table_cell_tip(row, tip)
+			if i == t.vl.sel { t.sel_rect = row.box.rect }
+			if row.double_clicked { ev.activated = true }
+			// (list_row made the row the selection, or kept the selection it is in)
+			if row.right_clicked { ev.menu, ev.menu_at = true, mouse_pos() }
+			if band_on && row.pointer_pressed && !row.double_clicked {
+				if t.vl.pressed_empty {
+					row_press = item_band_row_press(i, row, was_selected, true)
+				} else if .Ctrl in row.mods && .Shift not_in row.mods {
+					// list_row already toggled row `i`: restore row `i`'s pre-toggle membership in the band's base.
+					item_band_begin(&t.band, parent_box(), &t.vl.selection, was_selected)
+					id := list_row_id(&t.vl, i)
+					if was_selected { collections.set(&t.band.base, id, {}) } else { collections.remove(&t.band.base, id) }
+				}
+			}
+			if row.pressed || row.right_clicked { pressed_row = true }
+		}
+		// (the Menu key while the list has the keyboard: table_keys only takes it while the keyboard is elsewhere)
+		if list_keys { table_menu_key(t, ev) }
+		table_empty(t, empty, em)
+		if t.rubber_band {
+			sel_before := t.vl.sel
+			_ = item_band_update(&t.band, &t.vl.selection, list_rows(&t.vl), parent_box(), {kind = .Rows, vl = &t.vl}, pressed_row, row_press = row_press)
+			if t.vl.sel != sel_before { t.vl.changed = true }
+		}
+	}
+	if !names { table_scroll_sync(&t.layout, h.view, &t.vl) }
+}
+
+// The Menu key or Shift+F10 on the selected row: its menu, under it.
+@(private)
+table_menu_key :: proc(t: ^Table, ev: ^Table_Events) {
+	if t.vl.sel < 0 || !(key_press(.Menu) || key_press(.F10, {.Shift})) { return }
+	ev.menu, ev.keyboard = true, true
+	ev.menu_at = {t.sel_rect.min.x + font_size() * TABLE_MENU_INSET_EM, t.sel_rect.max.y}
+}
+
+// Whether data row `r`'s name is the one edited in place (Table.editing).
+@(private)
+table_edits :: proc(t: ^Table, d: ^Table_Data, r: int) -> bool {
+	return t.editing && t.edit != nil && r >= 0 && r < d.ids.count && d.ids.data[r] == t.edit_id
+}
+
+// What the table says when it has no row to show.
+@(private)
+table_empty :: proc(t: ^Table, empty: string, em: f32) {
+	if t.ids.count > 0 || empty == "" { return }
+	if tags("weak") {
+		next({width = fill(), height = px(em * 5)})
+		if style({text_align = .Center}) { label(fmt.temp("{}###empty", text_shown(empty))) }
+	}
+}
+
+// A row's tone: quiet rows in the weak colour, rows in fault in the bad one (table_tone_pop after its cells).
+@(private)
+table_tone_push :: proc(tone: Table_Tone) {
+	if tone == .Dim { push_tags("weak") }
+	if tone == .Bad { push_tags("bad") }
+}
+
+@(private)
+table_tone_pop :: proc(tone: Table_Tone) { if tone != .Normal { pop_tags() } }
+
+// What a screen reader says of a row: its first two cells.
+table_label :: proc(d: ^Table_Data, r: int) -> string {
+	if d.cols < 2 { return table_data_text(d, r, 0) }
+	return fmt.temp("{}, {}", table_data_text(d, r, 0), table_data_text(d, r, 1))
+}
+
+// The cells of data row `r`. Returns the whole text of the cell under the pointer when it is cut.
+@(private = "file")
+table_cells :: proc(t: ^Table, d: ^Table_Data, r: int, em, lead_em, row_h: f32) -> (tip: string) {
+	tone := d.tones.data[r]
+	table_tone_push(tone)
+	defer table_tone_pop(tone)
+	for k in t.order {
+		if !t.shown[k] { continue }
+		c := t.columns[k]
+		text := table_data_text(d, r, k)
+		if k == 0 {
+			if cut := table_first_cell(t, d, r, em, lead_em, row_h, table_width(&t.layout, 0)); cut != "" { tip = cut }
+			continue
+		}
+		if c.weak && tone == .Normal { push_tags("weak") }
+		if table_cell(&t.layout, k, text) { tip = text }
+		if c.weak && tone == .Normal { pop_tags() }
+	}
+	table_row_end()
+	return
+}
+
+// The first cell of data row `r`, `width` wide: the lead (an icon), then the text, what matches the filter lit. Returns
+// its text when the pointer is on it and it is cut. (Details, the names alone, a line of the columns view.)
+@(private)
+table_first_cell :: proc(t: ^Table, d: ^Table_Data, r: int, em, lead_em, row_h: f32, width: Size) -> (tip: string) {
+	text := table_data_text(d, r, 0)
+	next({width = width, height = pct(1), axis = .X, cross = .Center})
+	if row(id = "###c_first") {
+		spacer(px(em * lead_em * 0.8))
+		if t.lead != nil {
+			// (an icon at the default height; a taller row's lead fills it, less a margin above and below)
+			t.lead(t, r, t.row_em > 0 ? row_h - em * 0.5 : em * 1.5)
+			spacer(px(em * 0.4))
+		}
+		if table_edits(t, d, r) {
+			next({width = fill(), height = pct(1), axis = .X, cross = .Center})
+			if row(id = "###c0_edit") { t.edit(t, r) }
+		} else if ranges := table_ranges(&t.layout, text); len(ranges) > 0 {
+			next({width = fill(), height = pct(1), axis = .X, cross = .Center})
+			b := build_box({.Clip}, fmt.temp("{}###c0", text_shown(text)))
+			if parent(b) {
+				next({width = fill(), text_pad = 0})
+				table_matched_line(text, ranges)
+			}
+			if text_cut_under_mouse(b, text, 0) { tip = text }
+		} else {
+			next({width = fill(), height = pct(1), text_pad = 0})
+			b := build_box({.Draw_Text, .Clip}, fmt.temp("{}###c0", text_shown(text)))
+			if text_cut_under_mouse(b, text, 0) { tip = text }
+		}
+	}
+	return
+}

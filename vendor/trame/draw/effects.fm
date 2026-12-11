@@ -1,0 +1,826 @@
+#module draw
+
+#import "std:math"
+turn :: #import "../turn"
+#import "../render"
+#import "std:collections"
+#import "std:os"
+
+// Effects drawn through offscreen layers: group opacity, filters (CSS Filter Effects 1: color matrices, gaussian
+// blur, drop shadow), blend modes (CSS Compositing 1), backdrops (CSS backdrop-filter) and clip shapes beyond rounded
+// rects (ellipses, polygons: CSS clip-path). See docs/draw.md.
+
+Blend_Mode :: render.Blend_Mode
+
+// A color matrix, row-major 4 x 5: r' = m[0] r + m[1] g + m[2] b + m[3] a + m[4], then g', b', a'. It applies to
+// straight (not premultiplied) sRGB values in 0..1, as CSS filter functions do; the result is clamped.
+Color_Matrix :: [20]f32
+
+COLOR_MATRIX_IDENTITY :: Color_Matrix{1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0}
+
+Filter_Kind :: enum u8 {
+	Color_Matrix,   // `cm`
+	Blur,           // gaussian, standard deviation `sigma`
+	Drop_Shadow,    // the alpha of the input, blurred (`sigma`), moved by `offset`, in `color`, under the input
+	Lut,            // a table per channel (`lut`): levels, gamma, exposure, curves (filter_lut)
+}
+
+// One filter function. Lengths (sigma, offset) are in the local units of the layer (they follow its transform).
+Filter :: struct {
+	kind:   Filter_Kind,
+	cm:     Color_Matrix,
+	sigma:  f32,
+	offset: Vec2,
+	color:  Color,      // linear, straight alpha, like every color of draw
+	lut:         render.Texture,   // .Lut: lut_texture's
+	lut_version: u64,              // .Lut: the program's count of its table's changes (a layer kept by cache_id is drawn again when it moves)
+}
+
+// A table per channel, applied to straight sRGB values (as the file's 8-bit values are): `lut` is a texture of
+// lut_texture, texel i the value each channel's i / 255 becomes (render.LUT_SIZE texels), linear between them. Levels,
+// gamma, exposure and curves preview on the GPU; image.lut_apply writes the same table into a picture.
+// `version`: bump it when the table changes under the same texture (a layer kept by cache_id is then drawn again).
+filter_lut :: proc(lut: render.Texture, version: u64 = 0) -> Filter { return Filter{kind = .Lut, lut = lut, lut_version = version} }
+
+// A table of render.LUT_SIZE entries as a texture for filter_lut: RGBA, entry i the four channels' values. 0: none
+// could be made. The program destroys it (render.destroy_texture); after a device loss, it uploads it again
+// (lut_texture_update), as an image's.
+lut_texture :: proc(r: ^render.Renderer, table: ^[render.LUT_SIZE][4]u8) -> render.Texture {
+	t := render.create_texture_data(r, render.LUT_SIZE, 1, .RGBA8, mips = false)
+	if t != 0 { lut_texture_update(r, t, table) }
+	return t
+}
+
+// The texture of lut_texture, with another table.
+lut_texture_update :: proc(r: ^render.Renderer, t: render.Texture, table: ^[render.LUT_SIZE][4]u8) {
+	bytes := ([^]u8)(table)[:render.LUT_SIZE * 4]
+	render.update_texture_data(r, t, 0, 0, render.LUT_SIZE, 1, bytes)
+}
+
+filter_matrix :: proc(m: Color_Matrix) -> Filter { return Filter{kind = .Color_Matrix, cm = m} }
+
+// CSS brightness(): multiplies the color channels.
+filter_brightness :: proc(a: f32) -> Filter {
+	return filter_matrix({a, 0, 0, 0, 0, 0, a, 0, 0, 0, 0, 0, a, 0, 0, 0, 0, 0, 1, 0})
+}
+
+// CSS contrast(): around mid gray.
+filter_contrast :: proc(a: f32) -> Filter {
+	b := 0.5 - 0.5 * a
+	return filter_matrix({a, 0, 0, 0, b, 0, a, 0, 0, b, 0, 0, a, 0, b, 0, 0, 0, 1, 0})
+}
+
+// CSS grayscale() (amount 0..1).
+filter_grayscale :: proc(amount: f32) -> Filter {
+	g := 1 - clamp(amount, 0, 1)
+	return filter_matrix({
+		0.2126 + 0.7874 * g, 0.7152 - 0.7152 * g, 0.0722 - 0.0722 * g, 0, 0,
+		0.2126 - 0.2126 * g, 0.7152 + 0.2848 * g, 0.0722 - 0.0722 * g, 0, 0,
+		0.2126 - 0.2126 * g, 0.7152 - 0.7152 * g, 0.0722 + 0.9278 * g, 0, 0,
+		0, 0, 0, 1, 0,
+	})
+}
+
+// CSS sepia() (amount 0..1).
+filter_sepia :: proc(amount: f32) -> Filter {
+	g := 1 - clamp(amount, 0, 1)
+	return filter_matrix({
+		0.393 + 0.607 * g, 0.769 - 0.769 * g, 0.189 - 0.189 * g, 0, 0,
+		0.349 - 0.349 * g, 0.686 + 0.314 * g, 0.168 - 0.168 * g, 0, 0,
+		0.272 - 0.272 * g, 0.534 - 0.534 * g, 0.131 + 0.869 * g, 0, 0,
+		0, 0, 0, 1, 0,
+	})
+}
+
+// CSS saturate() (0 = gray, 1 = unchanged, above 1 = more saturated).
+filter_saturate :: proc(s: f32) -> Filter {
+	return filter_matrix({
+		0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0, 0,
+		0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s, 0, 0,
+		0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s, 0, 0,
+		0, 0, 0, 1, 0,
+	})
+}
+
+// CSS hue-rotate(), by `turns` (0.5: the opposite hue).
+filter_hue_rotate :: proc(turns: f32) -> Filter {
+	s, c := turn.sincos(turns)
+	return filter_matrix({
+		0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928, 0, 0,
+		0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283, 0, 0,
+		0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072, 0, 0,
+		0, 0, 0, 1, 0,
+	})
+}
+
+// CSS invert() (amount 0..1).
+filter_invert :: proc(amount: f32) -> Filter {
+	a := clamp(amount, 0, 1)
+	k := 1 - 2 * a
+	return filter_matrix({k, 0, 0, 0, a, 0, k, 0, 0, a, 0, 0, k, 0, a, 0, 0, 0, 1, 0})
+}
+
+// CSS opacity() as a filter function (amount 0..1).
+filter_opacity :: proc(amount: f32) -> Filter {
+	a := clamp(amount, 0, 1)
+	return filter_matrix({1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, a, 0})
+}
+
+// CSS blur(): gaussian of standard deviation `sigma` (local units).
+filter_blur :: proc(sigma: f32) -> Filter { return Filter{kind = .Blur, sigma = max(sigma, 0)} }
+
+// CSS drop-shadow(): `sigma` is the standard deviation (CSS: half the blur radius).
+filter_drop_shadow :: proc(offset: Vec2, sigma: f32, color: Color) -> Filter {
+	return Filter{kind = .Drop_Shadow, offset = offset, sigma = max(sigma, 0), color = color}
+}
+
+// The filter changes nothing (brightness(1), blur(0), a transparent shadow...).
+filter_is_identity :: proc(f: Filter) -> bool {
+	switch f.kind {
+	case .Color_Matrix: return f.cm == COLOR_MATRIX_IDENTITY
+	case .Blur: return f.sigma <= 0
+	case .Drop_Shadow: return f.color.a <= 0
+	case .Lut: return f.lut == 0
+	}
+	return true
+}
+
+// How far, in screen pixels, `filters` (drawn under `m`) spread content past its bounds: left, top, right, bottom.
+filters_outset :: proc(m: Affine, filters: []Filter) -> [4]f32 {
+	k := affine_scale_factor(m)
+	o: [4]f32
+	for f in filters {
+		if filter_is_identity(f) { continue }
+		#partial switch f.kind {
+		case .Blur:
+			e := blur_extent(f.sigma * k)
+			o += {e, e, e, e}
+		case .Drop_Shadow:
+			d := affine_apply_vector(m, f.offset)
+			e := blur_extent(f.sigma * k)
+			o = {max(o[0], o[0] + e - d.x), max(o[1], o[1] + e - d.y), max(o[2], o[2] + e + d.x), max(o[3], o[3] + e + d.y)}
+		}
+	}
+	return o
+}
+
+@(private)
+blur_extent :: proc(sigma: f32) -> f32 { return sigma <= 0 ? 0 : math.ceiling(render.GAUSSIAN_REACH_SIGMAS * sigma) }
+
+////////////////////////////////
+// Layers
+
+// The blend space of a layer's content.
+Layer_Space :: enum u8 {
+	Inherit,   // the enclosing target's (layer or frame)
+	Linear,
+	Srgb,
+}
+
+// How a layer is composited.
+Layer_Effects :: struct {
+	alpha:   f32,          // group opacity
+	filters: []Filter,     // applied in order to the layer's pixels before compositing (copied: may be temporary)
+	blend:   Blend_Mode,   // how the result combines with what is already drawn in the enclosing layer (or frame)
+	space:   Layer_Space,  // what the content blends in inside the layer (the composite blends in the enclosing space)
+	// Keeping the filtered result from frame to frame in Layer_Cache. 0: not kept.
+	cache_id:     u64,     // the layer's identity (unique among the layers and backdrops of a frame)
+	cache_key:    u64,     // a signature of everything drawn in the layer, in a frame moving with cache_anchor
+	cache_anchor: Vec2,    // screen point the content moves with (whole-pixel moves reuse the kept result)
+	// With a blend mode, composited into the (opaque) frame: a signature of what lies under the layer, in the same frame
+	// as cache_key. The blended pixels themselves are kept then: while both keys hold, they are drawn back as they were
+	// (no copy of what is under, no layer, no blend).
+	cache_under:  u64,
+}
+
+// Everything drawn until pop_layer goes to an offscreen layer, composited once at pop with opacity `alpha` (times
+// the alpha stack): overlapping primitives inside do not show through each other, as with CSS `opacity` on an element
+// (push_alpha instead fades each primitive on its own). `bounds` (current local space) must contain what is drawn.
+// Same as push_effects with only an alpha.
+push_layer :: proc(c: ^Context, bounds: Rect, alpha: f32) { push_effects(c, bounds, Layer_Effects{alpha = alpha}) }
+
+// Opens a layer composited at pop_layer through `fx`: filters, opacity, blend mode (in that order, as CSS applies
+// them). `bounds` (current local space) must contain what is drawn; the layer covers their screen bounds grown by
+// what the filters spread (blur, shadows), cut to what can reach the visible part of the current clip. Inside, the
+// clip stack starts afresh at the layer's rect: what is drawn is not cut by the clip shapes around the layer; those
+// apply when it is composited, after the filters (a blur is cut by an enclosing rounded clip, not blurred with it).
+// Transforms, clips, images, text and other layers work inside as outside. When no render target can be had (empty,
+// or larger than a texture), the content is drawn directly with push_alpha and the filters and blend mode are lost.
+// Returns false when the result kept under fx.cache_id in Layer_Cache is still good: the content need not be
+// drawn (what is drawn until pop_layer is discarded); pop_layer composites the kept result.
+push_effects :: proc(c: ^Context, bounds: Rect, fx: Layer_Effects) -> (draw_content: bool) {
+	return open_layer(c, bounds, fx, .Plain)
+}
+
+// push_effects, and push_mask (.Masked: its mask layers are drawn in it too, and its result is kept masked).
+@(private)
+open_layer :: proc(c: ^Context, bounds: Rect, fx: Layer_Effects, kind: Layer_Kind) -> (draw_content: bool) {
+	masked := kind == .Masked
+	m := c.xforms.data[c.xforms.count - 1].m
+	first := c.filter_store.count
+	for f in fx.filters { if !filter_is_identity(f) { collections.append(&c.filter_store, f) } }
+	ol := Open_Layer{alpha = fx.alpha, parent = c.target, filters = {first, c.filter_store.count}, blend = fx.blend, xform = m, kind = kind, planes = c.planes.count, pending0 = c.glyphs_pending}
+	out := filters_outset(m, collections.to_slice(&c.filter_store)[first:])
+	visible := rect_intersect(c.clips.data[c.clips.count - 1].rect, target_rect(c))
+	space := blend_space(c)
+	switch fx.space {
+	case .Inherit:
+	case .Linear: space = .Linear
+	case .Srgb: space = .Srgb
+	}
+	// content as far as the filters spread it, and content close enough to the visible area to spread into it
+	full := affine_bounds(m, bounds)
+	full = Rect{full.min - {out[0], out[1]}, full.max + {out[2], out[3]}}
+	r := rect_intersect(full, Rect{visible.min - {out[2], out[3]}, visible.max + {out[0], out[1]}})
+	if fx.cache_id != 0 && c.rec == nil && fx.alpha > 0 && !rect_empty(visible) && !rect_empty(r) {
+		core, _ := layer_split(collections.to_slice(&c.filter_store)[first:], masked)
+		whole, frac := anchor_split(fx.cache_anchor)
+		// a masked layer's result has its mask in it: the caller's key covers the mask layers (drawn in it), and the
+		// same key unmasked is another result
+		caller := masked ? hash_mix(fx.cache_key, CACHE_SALT_MASKED) : fx.cache_key
+		key := cache_full_key(c, caller, core, m, frac, Rect{full.min - whole, full.max - whole}, space)
+		needed := snap_rect(r)
+		// the blended result kept: it depends on what is under, the opacity, the matrices and the clips around too
+		result := fx.blend != .Normal && fx.cache_under != 0 && c.target == 0 && !c.renderer.transparent
+		if result {
+			_, tail := layer_split(collections.to_slice(&c.filter_store)[first:], masked)
+			key = hash_mix(hash_mix(key, fx.cache_under), u64(fx.blend))
+			key = hash_f32(key, fx.alpha * c.alphas.data[c.alphas.count - 1])
+			for t in tail { for v in t.cm { key = hash_f32(key, v) } }
+			cl := c.clips.data[c.clips.count - 1]
+			// (the part of the scissor that cuts the layer: none when it shows whole)
+			cut := rect_intersect(rect_intersect(cl.rect, target_rect(c)), full)
+			key = hash_f32(hash_f32(key, quantize(cut.min.x - whole.x)), quantize(cut.min.y - whole.y))
+			key = hash_f32(hash_f32(key, quantize(cut.max.x - whole.x)), quantize(cut.max.y - whole.y))
+			for s := cl.shape; s != 0 && int(s) < c.clip_table.count; s = c.clip_table.data[s].parent {
+				d := c.clip_table.data[s]
+				// its map from screen pixels relative to the anchor (unchanged when both move together)
+				iv := d.inv
+				te := iv[0] * whole.x + iv[2] * whole.y + iv[4]
+				tf := iv[1] * whole.x + iv[3] * whole.y + iv[5]
+				for v in iv[:4] { key = hash_f32(key, v) }
+				key = hash_f32(hash_f32(key, quantize(te)), quantize(tf))
+				key = hash_f32(hash_f32(hash_f32(hash_f32(key, d.center.x), d.center.y), d.half_size.x), d.half_size.y)
+				for v in d.radii { key = hash_f32(key, v) }
+				key = hash_mix(hash_mix(key, u64(d.kind)), u64(d.flags))
+				if d.kind == render.CLIP_POLYGON && int(d.first + d.count) <= c.clip_points.count {
+					for p in collections.to_slice(&c.clip_points)[d.first:][:d.count] { key = hash_f32(hash_f32(key, p.x), p.y) }
+				}
+			}
+			needed = snap_rect(rect_intersect(rect_intersect(r, cl.rect), target_rect(c)))
+		}
+		ask := cache_ask(c, fx.cache_id, key, whole, needed)
+		ask.result = result
+		ol.cache = ask
+		ol.region = needed
+		if ask.hit {
+			// nothing to draw: what comes until pop_layer goes nowhere (an empty clip)
+			close_batch(c)
+			collections.append(&c.clips, Clip{})
+			start_batch(c)
+			collections.append(&c.alphas, 1)
+			ol.floor = floor_raise(c)
+			collections.append(&c.open_layers, ol)
+			return false
+		}
+		// to be kept: drawn whole when small enough, so that it stays good when more of it comes into view
+		if ask.store {
+			sz := rect_size(full)
+			if sz.x * sz.y <= f32(c.layer_cache.max_px) { r = full }
+		}
+	}
+	x0, y0 := math.floor(r.min.x), math.floor(r.min.y)
+	x1, y1 := math.ceiling(r.max.x), math.ceiling(r.max.y)
+	w, h := int(x1 - x0), int(y1 - y0)
+	tex: render.Texture
+	// a picture holds no offscreen layer (its screen place is not known): the alpha alone, as without a target
+	if w > 0 && h > 0 && fx.alpha > 0 && !rect_empty(visible) && c.rec == nil { tex = render.acquire_target(c.renderer, w, h) }
+	if tex == 0 {
+		_ = collections.resize(&c.filter_store, first)
+		ol.filters = {first, first}
+		ol.cache = {}
+		push_alpha(c, fx.alpha)
+		ol.floor = floor_raise(c)
+		collections.append(&c.open_layers, ol)
+		return true
+	}
+	ol.region = Rect{{x0, y0}, {x1, y1}}
+	ol.id = layer_add(c, render.Layer{tex = tex, origin = {x0, y0}, size = {w, h}, space = space}, {parent = c.target, shows = .Screen, spreads = ol.filters[1] > ol.filters[0], shown = ol.region})
+	add_op(c, render.Op{kind = .Clear, dst = tex})
+	close_batch(c)
+	c.target = ol.id
+	collections.append(&c.clips, Clip{rect = {{x0, y0}, {x1, y1}}})
+	start_batch(c)
+	collections.append(&c.alphas, 1)   // full opacity inside: the layer's alpha applies once, when it is composited
+	ol.floor = floor_raise(c)
+	collections.append(&c.open_layers, ol)
+	return true
+}
+
+// What the innermost layer holds ends before it does: the planes opened in it, what is left pushed.
+@(private)
+layer_settle :: proc(c: ^Context) {
+	for c.planes.count > c.open_layers.data[c.open_layers.count - 1].planes { discard_plane(c, pop_plane(c)) }
+	floor_settle(c)
+}
+
+// Closes the innermost layer (nothing when none is open).
+pop_layer :: proc(c: ^Context) {
+	if c.open_layers.count == 0 { return }
+	layer_settle(c)
+	// a masked layer closes through its mask, unless its kept result stands for it (the mask is in it)
+	top := &c.open_layers.data[c.open_layers.count - 1]
+	if top.kind == .Offscreen { offscreen_drop(c); return }
+	if top.kind == .Masked && !top.cache.hit { pop_mask(c); return }
+	ol := (collections.pop(&c.open_layers) or_else {})
+	c.floor = ol.floor
+	(collections.pop(&c.alphas) or_else {})
+	if ol.cache.hit && ol.cache.result {
+		close_batch(c)
+		(collections.pop(&c.clips) or_else {})
+		start_batch(c)
+		_ = collections.resize(&c.filter_store, ol.filters[0])
+		// the blended pixels as they were (opaque: they replace what is under)
+		im := ol.cache.img
+		need := ol.region
+		_, _, shape := cur(c)
+		inst := render.Rect_Inst{
+			dst = {need.min.x, need.min.y, need.max.x, need.max.y}, src = {im.origin.x, im.origin.y, f32(im.size.x), f32(im.size.y)},
+			colors = {{1, 1, 1, 1}, {1, 1, 1, 1}, {1, 1, 1, 1}, {1, 1, 1, 1}}, soft = 1, use_tex = render.KIND_IMAGE, tex_size = 1,
+			flags = render.FLAG_SCREEN | (im.space == .Srgb ? render.FLAG_TEX_SRGB : 0), clip = shape,
+		}
+		image_batch(c, im.tex)
+		collections.append(&c.insts, inst)
+		return
+	}
+	if ol.cache.hit {
+		close_batch(c)
+		(collections.pop(&c.clips) or_else {})   // the empty clip that discarded the content
+		start_batch(c)
+		f := Filtered{img = ol.cache.img, full = ol.cache.full}
+		_, tail := layer_split(collections.to_slice(&c.filter_store)[ol.filters[0]:ol.filters[1]], ol.kind == .Masked)
+		set_tail(&f, tail)
+		_ = collections.resize(&c.filter_store, ol.filters[0])
+		composite(c, f, ol.alpha, ol.blend, true)
+		return
+	}
+	if ol.id == 0 { return }
+	close_batch(c)
+	(collections.pop(&c.clips) or_else {})   // the layer's own clip root
+	c.target = ol.parent
+	start_batch(c)
+	ly := c.layers.data[ol.id - 1]
+	img := render.Image_Ref{tex = ly.tex, origin = ly.origin, scale = 1, size = ly.size, space = ly.space}
+	filters := collections.to_slice(&c.filter_store)[ol.filters[0]:ol.filters[1]]
+	core, tail := split_tail(filters)
+	f := Filtered{img = img, full = ly.size}
+	if len(core) > 0 { f = run_filters(c, img, core, ol.xform, false) }
+	set_tail(&f, tail)
+	_ = collections.resize(&c.filter_store, ol.filters[0])
+	composite_layer(c, ol, f)
+}
+
+// Draws a closed layer's result (`f`, its filters applied but the trailing matrices) into the enclosing target: with
+// the layer's opacity times the alpha stack, its blend mode, cut by the clips around it. Keeps it when the layer asked
+// for it in Layer_Cache, else hands its texture back. Shared by pop_layer and pop_mask.
+@(private)
+composite_layer :: proc(c: ^Context, ol: Open_Layer, f: Filtered) {
+	// (a color glyph still being drawn is missing from the pixels: they are not kept, or the glyph would never come into them)
+	fresh := c.glyphs_pending == ol.pending0
+	kept := fresh && ol.cache.store && !ol.cache.result && cache_store(c, ol.cache, f.img, f.full, ol.region)
+	if ol.id > 0 && ol.id <= c.layer_reach.count {
+		// where its filters took its pixels (automatic damage: a change inside it reaches all of that)
+		lr := &c.layer_reach.data[ol.id - 1]
+		lr.shown = rect_union(lr.shown, {f.img.origin, f.img.origin + {f32(f.full.x), f32(f.full.y)}})
+	}
+	composite(c, f, ol.alpha, ol.blend, kept, fresh && ol.cache.result ? ol.cache : {})
+}
+
+// Composites a filter result into the current target with opacity `alpha` (times the alpha stack) and `blend`, cut by
+// the clip shapes around it; hands its texture back unless it is kept. `result`: the blended pixels are to be kept.
+@(private)
+composite :: proc(c: ^Context, f: Filtered, alpha: f32, blend: Blend_Mode, kept: bool, result: Cache_Ask = Cache_Ask{}) {
+	img := f.img
+	a := c.alphas.data[c.alphas.count - 1] * alpha
+	_, _, shape := cur(c)
+	inst := composite_inst(c, f, a, shape)
+	x0, y0 := img.origin.x, img.origin.y
+	w, h := f32(f.full.x), f32(f.full.y)
+	if blend != .Normal && img.tex != 0 {
+		// what lies under the composite, copied from the enclosing target, is read by the blend
+		under := rect_intersect(rect_intersect(Rect{{x0, y0}, {x0 + w, y0 + h}}, c.clips.data[c.clips.count - 1].rect), target_rect(c))
+		ux0, uy0 := math.floor(under.min.x), math.floor(under.min.y)
+		ux1, uy1 := math.ceiling(under.max.x), math.ceiling(under.max.y)
+		if ux1 > ux0 && uy1 > uy0 {
+			snap := render.acquire_snapshot(c.renderer, int(ux1 - ux0), int(uy1 - uy0), c.target)
+			if snap != 0 {
+				o := target_origin(c)
+				add_op(c, render.Op{kind = .Copy, dst = snap, source = c.target, box = {i32(ux0 - o.x), i32(uy0 - o.y), i32(ux1 - o.x), i32(uy1 - o.y)}})
+				k := img.scale
+				inst.dst = {ux0, uy0, ux1, uy1}
+				inst.src = {(ux0 - x0) * k, (uy0 - y0) * k, (ux1 - x0) * k, (uy1 - y0) * k}
+				inst.radii = {ux0, uy0, 0, 0}
+				inst.flags |= render.FLAG_BLEND | u32(blend) << render.BLEND_SHIFT
+				close_batch(c)
+				start_batch(c)
+				b := &c.batches.data[c.batches.count - 1]
+				b.image, b.backdrop = img.tex, snap
+				collections.append(&c.insts, inst)
+				close_batch(c)
+				start_batch(c)
+				render.release_target(c.renderer, snap)
+				if !kept { render.release_target(c.renderer, img.tex) }
+				if result.store {
+					// the blended pixels, kept (drawn back as they are while what is under and the layer stay the same)
+					box := [4]i32{i32(ux0 - o.x), i32(uy0 - o.y), i32(ux1 - o.x), i32(uy1 - o.y)}
+					if res := render.acquire_snapshot(c.renderer, int(ux1 - ux0), int(uy1 - uy0), c.target); res != 0 {
+						add_op(c, render.Op{kind = .Copy, dst = res, source = c.target, box = box})
+						under_img := render.Image_Ref{tex = res, origin = {ux0, uy0}, scale = 1, size = {int(ux1 - ux0), int(uy1 - uy0)}, space = blend_space(c)}
+						region := Rect{{ux0, uy0}, {ux1, uy1}}
+						if !cache_store(c, result, under_img, under_img.size, region) { render.release_target(c.renderer, res) }
+					}
+				}
+				return
+			}
+		}
+	}
+	// the composite: the layer's pixels at their screen place (no transform: the content already went through it), cut
+	// by the clip shapes around the layer
+	image_batch(c, img.tex)
+	collections.append(&c.insts, inst)
+	if !kept { render.release_target(c.renderer, img.tex) }
+}
+
+// The instance compositing a filter result 1:1 at its screen place (sampled from a reduced image, through its
+// trailing color matrices).
+@(private)
+composite_inst :: proc(c: ^Context, f: Filtered, a: f32, shape: u32) -> render.Rect_Inst {
+	img := f.img
+	x0, y0 := img.origin.x, img.origin.y
+	w, h := f32(f.full.x), f32(f.full.y)
+	flags: u32 = render.FLAG_LAYER | (img.space == .Srgb ? render.FLAG_TEX_SRGB : 0)
+	src := [4]f32{0, 0, w, h}
+	if img.scale != 1 {
+		flags |= render.FLAG_SCALED
+		src = {0, 0, w * img.scale, h * img.scale}
+	}
+	inst := render.Rect_Inst{
+		dst = {x0, y0, x0 + w, y0 + h}, src = src, colors = {{1, 1, 1, a}, {1, 1, 1, a}, {1, 1, 1, a}, {1, 1, 1, a}},
+		soft = 1, use_tex = render.KIND_IMAGE, tex_size = 1, flags = flags, clip = shape,
+	}
+	if f.tail_n > 0 {
+		inst.flags |= render.FLAG_MATRIX
+		tail := f.tail
+		inst.aux = matrix_entry(c, tail[:f.tail_n])
+	}
+	return inst
+}
+
+// Color matrices in the frame's gradient table, for FLAG_MATRIX: a header (count), then per matrix its rows r g b a and
+// its constant column, as a Color pass takes them.
+@(private)
+matrix_entry :: proc(c: ^Context, ms: []Color_Matrix) -> u32 {
+	at := u32(c.grads.count)
+	collections.append(&c.grads, [4]f32{f32(len(ms)), 0, 0, 0})
+	for m in ms {
+		for row in 0 ..< 4 { collections.append(&c.grads, [4]f32{m[row * 5], m[row * 5 + 1], m[row * 5 + 2], m[row * 5 + 3]}) }
+		collections.append(&c.grads, [4]f32{m[4], m[9], m[14], m[19]})
+	}
+	return at
+}
+
+// Screen rect of what the current target holds: the frame, or the open layer.
+@(private)
+target_rect :: proc(c: ^Context) -> Rect {
+	if c.target == 0 { return Rect{{0, 0}, c.size} }
+	ly := c.layers.data[c.target - 1]
+	return Rect{ly.origin, ly.origin + {f32(ly.size.x), f32(ly.size.y)}}
+}
+
+@(private)
+target_origin :: proc(c: ^Context) -> Vec2 {
+	if c.target == 0 { return {} }
+	return c.layers.data[c.target - 1].origin
+}
+
+@(private)
+rect_empty :: proc(r: Rect) -> bool { return r.max.x <= r.min.x || r.max.y <= r.min.y }
+
+// A rect grown to whole pixels.
+@(private)
+snap_rect :: proc(r: Rect) -> Rect { return Rect{{math.floor(r.min.x), math.floor(r.min.y)}, {math.ceiling(r.max.x), math.ceiling(r.max.y)}} }
+
+////////////////////////////////
+// Filter chains
+
+// What a filter chain made: an image (maybe reduced: a large blur at the end) and the color matrices that end the
+// chain, left to the composite (one pass and one target fewer; an animated hue or brightness costs no pass).
+@(private)
+Filtered :: struct {
+	img:    render.Image_Ref,
+	full:   [2]int,        // size at scale 1 of the region img covers (from img.origin)
+	tail:   [render.MAX_COLOR_MATRICES]Color_Matrix,
+	tail_n: int,
+}
+
+// The color matrices ending `filters` that a composite applies (up to MAX_COLOR_MATRICES), and what comes before them.
+@(private)
+split_tail :: proc(filters: []Filter) -> (core, tail: []Filter) {
+	n := len(filters)
+	k := n
+	for k > 0 && filters[k - 1].kind == .Color_Matrix && n - k < render.MAX_COLOR_MATRICES { k -= 1 }
+	return filters[:k], filters[k:]
+}
+
+// The chain of a layer: split_tail, except that a masked layer keeps for its composite only matrices that commute with
+// its mask (CSS applies filters before the mask; the mask scales premultiplied pixels): no alpha column in the color
+// rows, and an alpha row that only scales alpha by [0, 1]. Others run as passes before the mask.
+@(private)
+layer_split :: proc(filters: []Filter, masked: bool) -> (core, tail: []Filter) {
+	core, tail = split_tail(filters)
+	if !masked { return }
+	for t in tail {
+		m := t.cm
+		if m[3] != 0 || m[8] != 0 || m[13] != 0 || m[15] != 0 || m[16] != 0 || m[17] != 0 || m[19] != 0 || m[18] < 0 || m[18] > 1 {
+			return filters, nil
+		}
+	}
+	return
+}
+
+@(private)
+set_tail :: proc(f: ^Filtered, tail: []Filter) {
+	f.tail_n = len(tail)
+	for t, i in tail { f.tail[i] = t.cm }
+}
+
+// A large blur is reduced at most to this scale.
+@(private) BLUR_MIN_SCALE :: 1.0 / 64
+// A reduction is short of its target scale, or reaches it, within these factors (the scales are powers of two).
+@(private) BLUR_SCALE_ABOVE :: 1.01
+@(private) BLUR_SCALE_BELOW :: 0.99
+// What is left of a gaussian after the reductions is at least a standard deviation of 0.3 texels (this is its square).
+@(private) BLUR_MIN_VARIANCE_TEXELS :: 0.09
+// A drop shadow blurred less than this (screen pixels) uses the input's alpha as it is.
+@(private) DROP_SHADOW_MIN_BLUR_PX :: 0.1
+
+@(private)
+Chain :: struct {
+	c:      ^Context,
+	full:   [2]int,           // size of the input at scale 1
+	passes: collections.Array(render.Pass),
+}
+
+@(private)
+chain_target :: proc(ch: ^Chain, scale: f32, origin: Vec2) -> (render.Image_Ref, bool) {
+	w := max(int(math.ceiling(f32(ch.full.x) * scale)), 1)
+	h := max(int(math.ceiling(f32(ch.full.y) * scale)), 1)
+	t := render.acquire_target_format(ch.c.renderer, w, h, render.filter_precision(ch.c.renderer))
+	if t == 0 { return {}, false }
+	return render.Image_Ref{tex = t, origin = origin, scale = scale, size = {w, h}, space = .Srgb}, true
+}
+
+// The passes of `filters` on `input` (which they take over: it is released once read). Returns the result:
+// premultiplied sRGB-encoded (the input as it is when no pass ran), on the same screen rect, maybe at a reduced scale
+// (a large blur at the end: the composite samples it bilinearly); the caller releases it after recording what reads it.
+// The passes compute in sRGB (converting from a linear input at the start of the chain).
+// `clamp_edges`: what lies past the input repeats its edge (a backdrop) instead of being transparent.
+@(private)
+run_filters :: proc(c: ^Context, input: render.Image_Ref, filters: []Filter, m: Affine, clamp_edges: bool) -> Filtered {
+	ch := Chain{c = c, full = input.size}
+	ch.passes = collections.array_make(render.Pass, 8, context.temp_allocator)
+	cur := input
+	cur_linear := input.space == .Linear
+	base: u32 = clamp_edges ? render.PASS_CLAMP : 0
+	k := affine_scale_factor(m)
+	limit := max(c.renderer.blur_sigma_limit, 2)
+	failed := false
+	// a blur of `sigma` screen pixels over `src`: exact separable gaussian for small radii (<= limit), Dual Kawase on a
+	// reduced 2-level pyramid for large radii (pre-reduced so sigma * scale lands in one octave, then 2 downsamples + 2
+	// tent upsamples); the result stays reduced for the composite's bilinear sample
+	blur :: proc(ch: ^Chain, src: render.Image_Ref, src_linear: bool, sigma, limit: f32, base: u32) -> (out: render.Image_Ref, ok: bool) {
+		s := src
+		lin := src_linear
+		variance: f32   // added by the reductions and the resampling, screen px^2
+		if sigma >= limit && sigma * src.scale >= render.KAWASE_MIN_SIGMA_TEX {
+			scale: f32 = 1
+			for sigma * scale > render.KAWASE_OCTAVE_MAX && scale > BLUR_MIN_SCALE { scale *= 0.5 }
+			scale = min(scale, src.scale)
+			// use Dual Kawase when sigma * scale stays inside the 2-level pyramid's accurate octave; extreme radii that
+			// hit BLUR_MIN_SCALE (sigma > ~396 px) or already-coarse inputs fall through to separable gaussian
+			if sigma * scale <= render.KAWASE_OCTAVE_MAX && sigma * scale >= render.KAWASE_MIN_SIGMA_TEX {
+				for s.scale > scale * BLUR_SCALE_ABOVE {
+					f := 2
+					for f < render.DOWNSAMPLE_FACTOR_MAX && s.scale / f32(f * 2) >= scale * BLUR_SCALE_BELOW { f *= 2 }
+					d := chain_target(ch, s.scale / f32(f), s.origin) or_return
+					collections.append(&ch.passes, render.Pass{mode = .Downsample, factor = f, flags = base | (lin ? render.PASS_IN_LINEAR : 0), src = s, dst = d})
+					variance += f32(f * f - 1) / 12 / (s.scale * s.scale)
+					s, lin = d, false
+				}
+				variance += render.kawase_composite_var_px(s.scale)
+				rem_tex_var := max((sigma * sigma - variance) * (s.scale * s.scale), render.KAWASE_MIN_TEX_VAR)
+				d_off, u_off := render.kawase_offsets(rem_tex_var)
+				d1 := chain_target(ch, s.scale * 0.5, s.origin) or_return
+				collections.append(&ch.passes, render.Pass{mode = .Kawase_Down, flags = base | (lin ? render.PASS_IN_LINEAR : 0), src = s, dst = d1, offset = {d_off, d_off}})
+				d2 := chain_target(ch, s.scale * 0.25, s.origin) or_return
+				collections.append(&ch.passes, render.Pass{mode = .Kawase_Down, flags = base, src = d1, dst = d2, offset = {d_off, d_off}})
+				u1 := chain_target(ch, s.scale * 0.5, s.origin) or_return
+				collections.append(&ch.passes, render.Pass{mode = .Kawase_Up, flags = base, src = d2, dst = u1, offset = {u_off, u_off}})
+				u2 := chain_target(ch, s.scale, s.origin) or_return
+				collections.append(&ch.passes, render.Pass{mode = .Kawase_Up, flags = base, src = u1, dst = u2, offset = {u_off, u_off}})
+				return u2, true
+			}
+		}
+		scale: f32 = 1
+		for sigma * scale > limit && scale > BLUR_MIN_SCALE { scale *= 0.5 }
+		scale = min(scale, src.scale)
+		for s.scale > scale * BLUR_SCALE_ABOVE {
+			f := 2
+			for f < render.DOWNSAMPLE_FACTOR_MAX && s.scale / f32(f * 2) >= scale * BLUR_SCALE_BELOW { f *= 2 }
+			d := chain_target(ch, s.scale / f32(f), s.origin) or_return
+			collections.append(&ch.passes, render.Pass{mode = .Downsample, factor = f, flags = base | (lin ? render.PASS_IN_LINEAR : 0), src = s, dst = d})
+			variance += f32(f * f - 1) / 12 / (s.scale * s.scale)
+			s, lin = d, false
+		}
+		// reading the reduced result back at full size (bilinear: a tent of one reduced texel) blurs a little more
+		if s.scale < 1 { variance += 1.0 / 6 / (s.scale * s.scale) }
+		eff := math.sqrt(max(sigma * sigma - variance, BLUR_MIN_VARIANCE_TEXELS / (s.scale * s.scale)))
+		h := chain_target(ch, s.scale, s.origin) or_return
+		collections.append(&ch.passes, render.Pass{mode = .Blur, flags = base | (lin ? render.PASS_IN_LINEAR : 0), src = s, dst = h, dir = {1, 0}, sigma = eff * s.scale})
+		v := chain_target(ch, s.scale, s.origin) or_return
+		collections.append(&ch.passes, render.Pass{mode = .Blur, flags = base, src = h, dst = v, dir = {0, 1}, sigma = eff * s.scale})
+		return v, true
+	}
+	i := 0
+	for i < len(filters) && !failed {
+		f := filters[i]
+		switch f.kind {
+		case .Color_Matrix:
+			p := render.Pass{mode = .Color, flags = base | (cur_linear ? render.PASS_IN_LINEAR : 0), src = cur}
+			for i < len(filters) && filters[i].kind == .Color_Matrix && p.matrix_count < render.MAX_COLOR_MATRICES {
+				p.matrices[p.matrix_count] = filters[i].cm
+				p.matrix_count += 1
+				i += 1
+			}
+			// pointwise: at the scale of its input
+			d := chain_target(&ch, cur.scale, cur.origin) or { failed = true; break }
+			p.dst = d
+			collections.append(&ch.passes, p)
+			cur, cur_linear = d, false
+			continue
+		case .Blur:
+			out := blur(&ch, cur, cur_linear, f.sigma * k, limit, base) or { failed = true; break }
+			cur, cur_linear = out, false
+		case .Drop_Shadow:
+			src := cur
+			blurred := cur
+			if f.sigma * k > DROP_SHADOW_MIN_BLUR_PX {
+				out := blur(&ch, cur, cur_linear, f.sigma * k, limit, base) or { failed = true; break }
+				blurred = out
+			}
+			d := chain_target(&ch, cur.scale, cur.origin) or { failed = true; break }
+			col := f.color
+			collections.append(&ch.passes, render.Pass{
+				mode = .Shadow, flags = base | (cur_linear ? render.PASS_SRC2_LINEAR : 0),
+				src = blurred, src2 = src, dst = d,
+				offset = affine_apply_vector(m, f.offset), color = {render.linear_to_srgb(col.r), render.linear_to_srgb(col.g), render.linear_to_srgb(col.b), clamp(col.a, 0, 1)},
+			})
+			cur, cur_linear = d, false
+		case .Lut:
+			// pointwise: at the scale of its input; the table is src2, read by its own coordinates
+			d := chain_target(&ch, cur.scale, cur.origin) or { failed = true; break }
+			lut := render.Image_Ref{tex = f.lut, size = {render.LUT_SIZE, 1}, scale = 1}
+			collections.append(&ch.passes, render.Pass{mode = .Lut, flags = base | (cur_linear ? render.PASS_IN_LINEAR : 0), src = cur, src2 = lut, dst = d})
+			cur, cur_linear = d, false
+		}
+		i += 1
+	}
+	if failed || ch.passes.count == 0 {
+		// out of texture memory: the input as it is (the passes recorded so far are dropped)
+		for p in collections.to_slice(&ch.passes) { if p.dst.tex != input.tex { render.release_target(c.renderer, p.dst.tex) } }
+		return Filtered{img = input, full = input.size}
+	}
+	// record in order; a texture is handed back after the last pass that reads it
+	last_read := collections.map_make(render.Texture, int, 16, context.temp_allocator)
+	for p, n in collections.to_slice(&ch.passes) {
+		if p.src.tex != 0 { collections.set(&last_read, p.src.tex, n) }
+		// (a table is the program's texture, not a target of the pool: never handed back)
+		if p.src2.tex != 0 && p.mode != .Lut { collections.set(&last_read, p.src2.tex, n) }
+	}
+	for p, n in collections.to_slice(&ch.passes) {
+		add_op(c, render.Op{kind = .Pass, dst = p.dst.tex, pass = p})
+		for _me0 in last_read.entries { if _me0.state != .Occupied do continue; t := _me0.key; at := _me0.value; if at == n && t != cur.tex { render.release_target(c.renderer, t) } }
+	}
+	return Filtered{img = cur, full = input.size}
+}
+
+////////////////////////////////
+// Backdrops (CSS backdrop-filter)
+
+// What was drawn behind a rect, filtered: draw it with backdrop_draw, once. Holds a pooled texture until then (or a kept one).
+Backdrop :: struct {
+	image: render.Image_Ref,
+	full:  [2]int,
+	tail:  [render.MAX_COLOR_MATRICES]Color_Matrix,
+	tail_n: int,
+	kept:  bool,
+}
+
+// Copies what the current target (frame or layer) holds under rect `r` (current local space; its screen bounds cut to
+// the current clip) and runs `filters` on it (lengths in local units). Past the copied area the image repeats its
+// edge, so a blur does not darken the borders. Record it before drawing what goes in front.
+// `cache_id` != 0: the filtered result is kept from frame to frame in Layer_Cache while `cache_key`, a signature of
+// what lies under the rect in a frame moving with `cache_anchor`, stays the same (with the filters, the transform's
+// linear part and the captured region relative to the anchor): no copy and no pass.
+backdrop_capture :: proc(c: ^Context, r: Rect, filters: []Filter, cache_id: u64 = 0, cache_key: u64 = 0, cache_anchor: Vec2 = Vec2{}) -> Backdrop {
+	if c.rec != nil { return {} }   // nothing to capture while recording a picture
+	m := c.xforms.data[c.xforms.count - 1].m
+	reg := rect_intersect(rect_intersect(affine_bounds(m, r), c.clips.data[c.clips.count - 1].rect), target_rect(c))
+	x0, y0 := math.floor(reg.min.x), math.floor(reg.min.y)
+	x1, y1 := math.ceiling(reg.max.x), math.ceiling(reg.max.y)
+	if x1 <= x0 || y1 <= y0 { return {} }
+	w, h := int(x1 - x0), int(y1 - y0)
+	active := collections.array_make(Filter, len(filters), context.temp_allocator)
+	for f in filters { if !filter_is_identity(f) { collections.append(&active, f) } }
+	core, _ := split_tail(collections.to_slice(&active))
+	bd: Backdrop
+	ask: Cache_Ask
+	region := Rect{{x0, y0}, {x1, y1}}
+	if cache_id != 0 {
+		whole, frac := anchor_split(cache_anchor)
+		key := cache_full_key(c, hash_mix(cache_key, CACHE_SALT_BACKDROP_KEY), core, m, frac, Rect{region.min - whole, region.max - whole}, blend_space(c))
+		ask = cache_ask(c, backdrop_cache_id(cache_id), key, whole, region)
+		if ask.hit {
+			bd = Backdrop{image = ask.img, full = ask.full, kept = true}
+			set_backdrop_tail(&bd, collections.to_slice(&active))
+			return bd
+		}
+	}
+	snap := render.acquire_snapshot(c.renderer, w, h, c.target)
+	if snap == 0 { return {} }
+	o := target_origin(c)
+	add_op(c, render.Op{kind = .Copy, dst = snap, source = c.target, box = {i32(x0 - o.x), i32(y0 - o.y), i32(x1 - o.x), i32(y1 - o.y)}})
+	img := render.Image_Ref{tex = snap, origin = {x0, y0}, scale = 1, size = {w, h}, space = blend_space(c)}
+	f := Filtered{img = img, full = img.size}
+	if len(core) > 0 { f = run_filters(c, img, core, m, true) }
+	bd = Backdrop{image = f.img, full = f.full}
+	set_backdrop_tail(&bd, collections.to_slice(&active))
+	if ask.store { bd.kept = cache_store(c, ask, f.img, f.full, region) }
+	return bd
+}
+
+@(private)
+set_backdrop_tail :: proc(b: ^Backdrop, filters: []Filter) {
+	_, tail := split_tail(filters)
+	b.tail_n = len(tail)
+	for t, i in tail { b.tail[i] = t.cm }
+}
+
+// Draws a captured backdrop clipped to the rounded rect `r` (current local space, radii as rect_corners) under the
+// current transform, clips and alpha, then hands its texture back (unless it is kept).
+backdrop_draw :: proc(c: ^Context, b: Backdrop, r: Rect, radii: [4]f32) {
+	im := b.image
+	if im.tex == 0 { return }
+	flags: u32 = render.FLAG_SCREEN | (im.space == .Srgb ? render.FLAG_TEX_SRGB : 0)
+	if im.scale != 1 { flags |= render.FLAG_SCALED }
+	image_inst(c, im.tex, r, {im.origin.x, im.origin.y, f32(im.size.x), f32(im.size.y)}, WHITE, radii, flags)
+	inst := &c.insts.data[c.insts.count - 1]
+	if im.scale != 1 { inst.tex_size = im.scale }
+	if b.tail_n > 0 {
+		inst.flags |= render.FLAG_MATRIX
+		tail := b.tail
+		inst.aux = matrix_entry(c, tail[:b.tail_n])
+	}
+	if !b.kept { render.release_target(c.renderer, im.tex) }
+}
+
+// backdrop_capture + backdrop_draw.
+backdrop :: proc(c: ^Context, r: Rect, radii: [4]f32, filters: []Filter, cache_id: u64 = 0, cache_key: u64 = 0, cache_anchor: Vec2 = Vec2{}) {
+	backdrop_draw(c, backdrop_capture(c, r, filters, cache_id, cache_key, cache_anchor), r, radii)
+}
+
+////////////////////////////////
+// Clip shapes
+
+// Clips to an ellipse (current local space), antialiased; nests with the other clips. pop_clip pops it.
+push_clip_ellipse :: proc(c: ^Context, center: Vec2, radii: Vec2) {
+	rr := Vec2{max(radii.x, 0), max(radii.y, 0)}
+	push_clip_shape(c, Rect{center - rr, center + rr}, render.Clip_Data{kind = render.CLIP_ELLIPSE, center = center, half_size = rr})
+}
+
+// Clips to a polygon (current local space) with the nonzero or even-odd fill rule, antialiased; nests with the
+// other clips. Costs work proportional to the number of vertices for each pixel inside its bounds. pop_clip pops it.
+push_clip_polygon :: proc(c: ^Context, pts: []Vec2, evenodd: bool = false) {
+	if len(pts) < 3 {
+		push_clip_shape(c, Rect{}, render.Clip_Data{kind = render.CLIP_POLYGON})
+		return
+	}
+	first := c.clip_points.count
+	b := Rect{pts[0], pts[0]}
+	for p in pts {
+		collections.append(&c.clip_points, [2]f32{p.x, p.y})
+		if p.x > render.POLYGON_BREAK { continue }   // (ends a contour: a shape with holes, path_fill)
+		b = Rect{{min(b.min.x, p.x), min(b.min.y, p.y)}, {max(b.max.x, p.x), max(b.max.y, p.y)}}
+	}
+	push_clip_shape(c, b, render.Clip_Data{kind = render.CLIP_POLYGON, first = u32(first), count = u32(len(pts)), flags = evenodd ? render.CLIP_EVENODD : 0})
+}

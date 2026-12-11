@@ -1,0 +1,93 @@
+// The frame of an application shader (draw.app_shader, render.create_app_shader, docs/shaders.md). The program's module
+// `app` exports
+//
+//     fn shade(a: rect::AppIn, params: &storage [array; _]f32x4, t: rect::AppTextures) -> f32x4
+//
+// which returns the color of one pixel of the rectangle: LINEAR light, STRAIGHT alpha (not premultiplied). The vertex stage is
+// the frame's vs_main (frame.bento), so the rectangle follows the transforms, the corner radii and the clips exactly as
+// `draw.rect` does; the entry point below multiplies the result by the coverage of the (rounded) rectangle and of the clips,
+// by the tint and the alpha stack of the draw call, converts it to the blend space of the target, and the blend mode of the
+// draw (normal, add, screen, multiply: fixed-function blending of the premultiplied result) mixes it with what lies under.
+//
+// Per-draw data (draw.app_shader's `params`) is read with rect::param(params, a, k): the k-th vec4 of the draw. shade is called in
+// uniform control flow: derivatives and implicit-level sampling are allowed before any branch; a branch on a parameter is the
+// same for every pixel of the draw (`[[assume]] quadgroup if`).
+import std;
+import rect;
+import app;
+
+// The frame's resources (frame.bento, the same numbers), the draw's parameters and its four textures.
+struct Draw {
+	[[constant(0)]] g:          rect::Globals,
+	[[constant(1)]] rp:         rect::Replay,
+	[[storage(1)]]  clips:      [array; _]rect::ClipShape,
+	[[storage(2)]]  points:     [array; _]f32x2,
+	[[storage(4)]]  slots:      [array; _]rect::Slot,
+	[[storage(5)]]  rclips:     [array; _]rect::ClipShape,
+	[[storage(6)]]  rpoints:    [array; _]f32x2,
+	[[storage(8)]]  app_params: [array; _]f32x4,
+	[[texture(5)]]  app_tex0:   [texture; 2]f32,
+	[[texture(6)]]  app_tex1:   [texture; 2]f32,
+	[[texture(7)]]  app_tex2:   [texture; 2]f32,
+	[[texture(8)]]  app_tex3:   [texture; 2]f32,
+	[[sampler(0)]]  samp:       sampler,
+	[[sampler(1)]]  samp_img:   sampler,
+	[[sampler(2)]]  samp_wrap:  sampler,
+	// every varying of vs_main (frame.bento), read or not: Shokado 0.1.0-alpha writes a DXIL signature the validator refuses
+	// when its locations have a gap (src/md/infrastructure/shaders.md, "Shokado's open bugs")
+	[[location(0)]]                         rect_pos:  f32x2,
+	[[location(1), interpolate(.Flat)]]     half_size: f32x2,
+	[[location(2)]]                         uv:        f32x2,
+	[[location(3)]]                         color:     f32x4,
+	[[location(4), interpolate(.Flat)]]     radii:     f32x4,
+	[[location(5), interpolate(.Flat)]]     style:     f32x4,
+	[[location(6), interpolate(.Flat)]]     src:       f32x4,
+	[[location(7), interpolate(.Flat)]]     extra:     u32x4,
+	[[location(8)]]                         lpos:      f32x2,
+	[[location(9), interpolate(.Flat)]]     p0:        f32x4,
+	[[location(10), interpolate(.Flat)]]    p1:        f32x4,
+	[[location(11), interpolate(.Flat)]]    p2:        f32x4,
+	[[location(12), interpolate(.Flat)]]    ca:        f32x4,
+	[[location(13), interpolate(.Flat)]]    cb:        f32x4,
+}
+
+struct Out { [[color(0)]] color: f32x4 }
+
+[[stage(.Fragment)]]
+fn ps_app(i: Draw) -> Out with (frag: std::Fragment) {
+	with rect::Uniforms = { i.g, i.rp };
+	// derivatives first, outside any branch
+	let p = i.rect_pos;
+	let dpx = std::dpdx(p);
+	let dpy = std::dpdy(p);
+	let xf = i.extra.x != 0;
+	let shape = rect::corner_shape((i.extra.z & rect::FLAG_CIRCLE) != 0);
+
+	let size = i.half_size * 2.0;
+	let a = rect::AppIn {
+		p / std::max(size, rect::splat2(1e-6)) + 0.5,
+		p + i.half_size,
+		size,
+		1.0 / std::max(std::sqrt(std::abs(dpx.x * dpy.y - dpx.y * dpy.x)), 1e-6),
+		frag.coord.xy,
+		i.g.target_space,
+		i.extra.w,
+	};
+	let c = app::shade(a, &i.app_params, rect::AppTextures { i.app_tex0, i.app_tex1, i.app_tex2, i.app_tex3, i.samp, i.samp_img, i.samp_wrap });
+
+	// the rounded rectangle's own coverage (rect.bento, shade), then the clips around it
+	let sd = rect::rect_sdf_dir(shape, p, i.half_size, rect::corner_radius(p, i.radii));
+	let s = sd.x;
+	if xf { s = rect::to_px(s, sd.yz, dpx, dpy); }
+	let coverage = std::saturate(0.5 - s);
+	let screen = frag.coord.xy + i.g.target_origin;
+	if i.extra.y != 0 || i.rp.misc.y != 0 { coverage = coverage * rect::any_clip_coverage(&i.clips, &i.points, &i.slots, &i.rclips, &i.rpoints, screen, i.extra.y); }
+
+	// the tint (straight, linear) and the alpha stack ride in the instance color
+	let tint = i.color;
+	if tint.a > 0.0 { tint = f32x4 { tint.rgb / tint.a, tint.a }; } else { tint = rect::splat4(0.0); }
+	tint = f32x4 { rect::convert_space(tint.rgb, i.g.target_space, rect::SPACE_LINEAR), tint.a };   // (vs_main encoded it for the target)
+	let rgb = rect::convert_space(std::max(c.rgb, rect::splat3(0.0)) * tint.rgb, rect::SPACE_LINEAR, i.g.target_space);
+	let alpha = std::saturate(c.a) * tint.a * coverage;
+	return { f32x4 { rgb * alpha, alpha } };
+}

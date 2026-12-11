@@ -1,0 +1,894 @@
+#+build windows
+#module capture
+
+// The Windows backend: the outputs from EnumDisplayMonitors, their pictures from DXGI Desktop Duplication (GDI where
+// duplication is unavailable), the windows from EnumWindows, and a window's picture from Windows.Graphics.Capture.
+//
+// A session belongs to the thread that opened it: open joins that thread to COM's multithreaded apartment and makes it
+// per-monitor DPI aware (SetThreadDpiAwarenessContext, restored by close), and every later call must come from it.
+//
+// Coordinates: to a per-monitor aware thread the virtual desktop is in physical pixels (monitor rects, window rects,
+// the screen DC). layout_logical turns the monitors' physical rects into logical ones, the same way for
+// every call of the session: one scale everywhere, the exact division; mixed scales, origins divided by the smallest
+// scale and sizes by the output's own. A window's rect goes through the output that holds most of it
+// (physical_to_logical); a frame of an output starts at that output's logical origin, at its scale.
+
+#import "base:runtime"
+#import "std:math"
+#import "std:strings"
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
+base :: #import "../base"
+d3d11 :: #import "vendor:directx/d3d11"
+dxgi :: #import "vendor:directx/dxgi"
+#import "std:collections"
+fm_memory :: #import "std:memory"
+#import "std:os"
+
+kernel32_capture :: #foreign "system:Kernel32.lib"
+user32_capture :: #foreign "system:User32.lib"
+gdi32_capture :: #foreign "system:Gdi32.lib"
+
+@(default_calling_convention = "system", private = "file")
+#foreign kernel32_capture {
+	QueryFullProcessImageNameW :: proc(process: win.HANDLE, flags: u32, name: [^]u16, size: ^u32) -> win.BOOL ---
+}
+
+@(default_calling_convention = "system", private = "file")
+#foreign user32_capture {
+	// The title as the system keeps it, with no WM_GETTEXT: GetWindowTextW sends one to a window of this process, which
+	// blocks while that window's thread is busy, or for ever when it waits for this worker.
+	InternalGetWindowText :: proc(window: win.HWND, text: [^]u16, count: i32) -> i32 ---
+}
+
+@(default_calling_convention = "system", private = "file")
+#foreign gdi32_capture {
+	GdiFlush :: proc() -> win.BOOL ---
+}
+
+@(private = "file") ACQUIRE_MS :: 100          // a new frame comes within a refresh or two; past this the screen did not change
+@(private = "file") ACQUIRE_ATTEMPTS :: 3      // the first frame can be empty, and a lost duplication is made again once
+@(private = "file") MONITORS_MAX :: 64
+@(private = "file") TITLE_MAX :: 512           // UTF-16 units; a longer title is cut
+@(private = "file") CLASS_MAX :: 256           // the longest window class name
+@(private = "file") PATH_MAX :: 1024           // UTF-16 units of an executable's path
+
+@(private)
+Impl :: struct {
+	com_joined:     bool,                        // CoInitializeEx succeeded: close leaves the apartment
+	dpi_previous:   win.DPI_AWARENESS_CONTEXT,   // the thread's awareness before open
+	factory:        ^dxgi.IFactory1,             // nil: no DXGI, GDI only
+	monitors:       collections.Array(Monitor),            // as last read (monitors_read)
+	window_capture: Window_Capture,
+	cursor:         bool,                        // the pointer drawn in the stills (the session's, set before each capture)
+}
+
+@(private = "file")
+Monitor :: struct {
+	handle:      win.HMONITOR,
+	device_name: [32]u16,   // MONITORINFOEXW.szDevice: "\\.\DISPLAY1"
+	physical:    Rect,
+	logical:     Rect,
+	scale:       f32,
+	duplication: Duplication,
+}
+
+// One output's Desktop Duplication, kept from capture to capture: making it costs tens of milliseconds, and an
+// unchanged screen gives no new frame, so the last one stays in `staging`.
+@(private = "file")
+Duplication :: struct {
+	device:         ^d3d11.IDevice,          // on the adapter that drives the output: duplication works only there
+	device_context: ^d3d11.IDeviceContext,
+	duplication:    ^dxgi.IOutputDuplication,
+	rotation:       Win32_Rotation,
+	staging:        ^d3d11.ITexture2D,       // the last frame, readable by the CPU
+	filled:         bool,                    // staging holds a frame
+	presented:      bool,                    // a frame with a picture came (LastPresentTime != 0)
+	unavailable:    bool,                    // duplication failed for this output: GDI until the output changes
+}
+
+@(private)
+platform_open :: proc(s: ^Session) -> Error {
+	impl := (fm_memory.new(Impl, s.allocator) or_else nil)
+	impl.monitors.allocator = s.allocator
+	s.impl = impl
+	s.backend = .Windows
+	// Every rect here is physical only to a per-monitor aware thread: the capture sets it on its own thread rather than
+	// depend on what the program chose for the process.
+	impl.dpi_previous = win.SetThreadDpiAwarenessContext(win.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+	// RPC_E_CHANGED_MODE (a single-threaded apartment already) is not joined, but DXGI and the free-threaded frame pool
+	// work there too.
+	impl.com_joined = win.CoInitializeEx(nil, .MULTITHREADED) >= 0
+	factory: rawptr
+	if dxgi.CreateDXGIFactory1(dxgi.IFactory1_UUID, &factory) >= 0 { impl.factory = (^dxgi.IFactory1)(factory) }
+	monitors_read(impl)
+	if impl.monitors.count == 0 {
+		platform_close(s)
+		return .Unsupported
+	}
+	return .None
+}
+
+@(private)
+platform_broken :: proc(s: ^Session) -> bool { return false }   // (DXGI's losses are met where each capture is made)
+
+@(private)
+platform_close :: proc(s: ^Session) {
+	impl := (^Impl)(s.impl)
+	if impl == nil { return }
+	for &m in collections.to_slice(&impl.monitors) { duplication_close(&m.duplication) }
+	collections.destroy(&impl.monitors)
+	window_capture_close(&impl.window_capture)
+	if impl.factory != nil { impl.factory.Release(impl.factory) }
+	if impl.com_joined { win.CoUninitialize() }
+	if impl.dpi_previous != nil { win.SetThreadDpiAwarenessContext(impl.dpi_previous) }
+	fm_memory.free(impl, s.allocator)
+	s.impl = nil
+}
+
+@(private)
+platform_outputs :: proc(s: ^Session) {
+	impl := (^Impl)(s.impl)
+	monitors_read(impl)
+	for &m in collections.to_slice(&impl.monitors) {
+		name, _ := base.utf16_to_utf8(until_nul(m.device_name[:]), s.allocator)
+		collections.append(&s.outputs, Output{id = monitor_id(m.handle), name = name, rect = m.logical, scale = m.scale})
+	}
+}
+
+@(private)
+platform_windows_have_rects :: proc(s: ^Session) -> bool { return true }
+
+// GetCursorPos gives physical pixels to this per-monitor aware thread: the monitor that holds the point turns it
+// logical, as it does a window's rect.
+@(private)
+platform_pointer :: proc(s: ^Session) -> (at: [2]i32, output: u64, ok: bool) {
+	impl := (^Impl)(s.impl)
+	p: win.POINT
+	if !win.GetCursorPos(&p) { return }
+	monitors_read(impl)
+	spot := Rect{p.x, p.y, 1, 1}
+	i := output_of(spot, monitors_physical(impl))
+	if i < 0 { return }
+	m := impl.monitors.data[i]
+	r := physical_to_logical(spot, m.physical, m.logical, m.scale)
+	return {r.x, r.y}, monitor_id(m.handle), true
+}
+
+@(private)
+platform_windows :: proc(s: ^Session) {
+	impl := (^Impl)(s.impl)
+	monitors_read(impl)
+	physical := monitors_physical(impl)
+	// EnumWindows goes through the top-level windows in z-order, the frontmost first: the order windows() promises.
+	handles := collections.array_make(win.HWND, 64, context.temp_allocator)
+	win.EnumWindows(proc "system" (window: win.HWND, data: win.LPARAM) -> win.BOOL {
+		context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+		collections.append((^collections.Array(win.HWND))(uintptr(data)), window)   // (the array's own allocator)
+		return true
+	}, win.LPARAM(uintptr(&handles)))
+	for handle in collections.to_slice(&handles) {
+		facts := window_facts(handle)
+		if !win32_window_listed(facts) { continue }
+		w := Window{id = u64(uintptr(handle)), minimized = facts.minimized}
+		// A minimized window's frame is parked off screen (-32000): no rect to frame it by.
+		if !facts.minimized {
+			if i := output_of(facts.frame, physical); i >= 0 {
+				m := impl.monitors.data[i]
+				w.rect = physical_to_logical(facts.frame, m.physical, m.logical, m.scale)
+				w.has_rect = true
+			}
+		}
+		w.title = (strings.clone(facts.title, s.allocator) or_else "")
+		w.app_id = executable_name(handle, s.allocator)
+		collections.append(&s.windows, w)
+	}
+}
+
+@(private)
+platform_output :: proc(s: ^Session, id: u64, allocator: Allocator) -> (Frame, Error) {
+	impl := (^Impl)(s.impl)
+	impl.cursor = s.cursor
+	m := monitor_find(impl, id)
+	if m == nil {
+		monitors_read(impl)
+		m = monitor_find(impl, id)
+	}
+	if m == nil { return {}, .Gone }
+	menus_wait()
+	return output_frame(impl, m, allocator)
+}
+
+@(private)
+platform_window :: proc(s: ^Session, id: u64, allocator: Allocator) -> (Frame, Error) {
+	impl := (^Impl)(s.impl)
+	impl.cursor = s.cursor
+	handle := win.HWND(uintptr(id))
+	if !win.IsWindow(handle) { return {}, .Gone }
+	// A minimized window draws nothing: no capture of it has a picture.
+	if win.IsIconic(handle) { return {}, .Failed }
+	monitors_read(impl)
+	frame := window_frame(handle)
+	i := output_of(frame, monitors_physical(impl))
+	if i < 0 { return {}, .Failed }
+	m := impl.monitors.data[i]
+	logical := physical_to_logical(frame, m.physical, m.logical, m.scale)
+
+	f, err := window_capture_frame(&impl.window_capture, handle, allocator, impl.cursor)
+	if err == .None {
+		f.scale = m.scale
+		f.origin = {logical.x, logical.y}
+		return f, .None
+	}
+	if err != .Unsupported { return {}, err }
+	// No Windows.Graphics.Capture here (before Windows 10 1903, or a session that refuses it): the desktop cut to the
+	// window's rect, where what is over the window shows.
+	d := platform_desktop(s, allocator) or desktop_err { return {}, desktop_err }
+	defer frame_destroy(&d)
+	out := crop(d, logical, allocator) or { return {}, .Failed }
+	return out, .None
+}
+
+@(private)
+platform_desktop :: proc(s: ^Session, allocator: Allocator) -> (Frame, Error) {
+	impl := (^Impl)(s.impl)
+	impl.cursor = s.cursor
+	menus_wait()   // (once for every output of the picture)
+	monitors_read(impl)
+	if impl.monitors.count == 0 { return {}, .Failed }
+	logical := (fm_memory.make_slice(Rect, impl.monitors.count, context.temp_allocator) or_else nil)
+	scale := f32(0)
+	for m, i in collections.to_slice(&impl.monitors) {
+		logical[i] = m.logical
+		scale = max(scale, m.scale)
+	}
+	bounds := bounding_rect(logical)
+	f := Frame{
+		width     = i32(math.ceiling(f64(bounds.w) * f64(scale))),
+		height    = i32(math.ceiling(f64(bounds.h) * f64(scale))),
+		scale     = scale,
+		origin    = {bounds.x, bounds.y},
+		allocator = allocator,
+	}
+	f.stride = f.width * 4
+	f.pixels = (fm_memory.make_slice(u8, int(f.stride * f.height), allocator) or_else nil)   // zero: transparent where no output is
+	drawn := 0
+	first_err := Error.None
+	for &m in collections.to_slice(&impl.monitors) {
+		part := output_frame(impl, &m, allocator) or err {
+			if first_err == .None { first_err = err }
+			continue
+		}
+		at := Rect{
+			x = i32(math.round(f64(m.logical.x - bounds.x) * f64(scale))),
+			y = i32(math.round(f64(m.logical.y - bounds.y) * f64(scale))),
+			w = part.width,
+			h = part.height,
+		}
+		if m.scale != scale {
+			at.w = i32(math.round(f64(m.logical.w) * f64(scale)))
+			at.h = i32(math.round(f64(m.logical.h) * f64(scale)))
+		}
+		frame_draw(&f, part, at)
+		frame_destroy(&part)
+		drawn += 1
+	}
+	// One output that failed leaves its place transparent; none drawn is the error of the first.
+	if drawn == 0 {
+		frame_destroy(&f)
+		return {}, first_err
+	}
+	return f, .None
+}
+
+////////////////////////////////
+// Monitors
+
+@(private = "file")
+Monitor_Handles :: struct {
+	handles: [MONITORS_MAX]win.HMONITOR,
+	count:   int,
+}
+
+// Reads the monitors again. A monitor still there with the same rect keeps its duplication; the others' are released.
+@(private = "file")
+monitors_read :: proc(impl: ^Impl) {
+	list: Monitor_Handles
+	win.EnumDisplayMonitors(nil, nil, proc "system" (monitor: win.HMONITOR, _: win.HDC, _: win.LPRECT, data: win.LPARAM) -> win.BOOL {
+		l := (^Monitor_Handles)(uintptr(data))
+		if l.count < len(l.handles) {
+			l.handles[l.count] = monitor
+			l.count += 1
+		}
+		return true
+	}, win.LPARAM(uintptr(&list)))
+
+	previous := impl.monitors
+	next := collections.array_make(Monitor, list.count, previous.allocator)
+	for handle in list.handles[:list.count] {
+		info: win.MONITORINFOEXW
+		info.cbSize = size_of(win.MONITORINFOEXW)
+		if !win.GetMonitorInfoW(handle, (^win.MONITORINFO)(&info)) { continue }
+		m := Monitor{handle = handle, device_name = info.szDevice, physical = rect_of(info.rcMonitor), scale = monitor_scale(handle)}
+		for &p in collections.to_slice(&previous) {
+			if p.handle == handle && p.physical == m.physical {
+				m.duplication = p.duplication
+				p.duplication = {}
+			}
+		}
+		collections.append(&next, m)
+	}
+	for &p in collections.to_slice(&previous) { duplication_close(&p.duplication) }
+	collections.destroy(&previous)
+	impl.monitors = next
+
+	physical := monitors_physical(impl)
+	scales := (fm_memory.make_slice(f32, next.count, context.temp_allocator) or_else nil)
+	logical := (fm_memory.make_slice(Rect, next.count, context.temp_allocator) or_else nil)
+	for m, i in collections.to_slice(&next) { scales[i] = m.scale }
+	layout_logical(physical, scales, logical)
+	for &m, i in collections.to_slice(&impl.monitors) { m.logical = logical[i] }
+}
+
+// The effective DPI (what the user's scale setting gives) over 96; 1 when the system does not say.
+@(private = "file")
+monitor_scale :: proc(handle: win.HMONITOR) -> f32 {
+	x, y: u32
+	if win.GetDpiForMonitor(handle, .MDT_EFFECTIVE_DPI, &x, &y) < 0 || x == 0 { return 1 }
+	return f32(x) / 96
+}
+
+@(private = "file")
+monitors_physical :: proc(impl: ^Impl) -> []Rect {
+	physical := (fm_memory.make_slice(Rect, impl.monitors.count, context.temp_allocator) or_else nil)
+	for m, i in collections.to_slice(&impl.monitors) { physical[i] = m.physical }
+	return physical
+}
+
+// An output's id: its HMONITOR, which stays the same while the monitor is attached and the display layout does not change.
+@(private = "file")
+monitor_id :: proc(handle: win.HMONITOR) -> u64 { return u64(uintptr(handle)) }
+
+@(private = "file")
+monitor_find :: proc(impl: ^Impl, id: u64) -> ^Monitor {
+	for &m in collections.to_slice(&impl.monitors) { if monitor_id(m.handle) == id { return &m } }
+	return nil
+}
+
+////////////////////////////////
+// Popup menus
+
+@(private = "file") MENU_CLASS :: "#32768"   // the system's class of every popup menu (a tray icon's, a context menu)
+@(private = "file") MENU_WINDOWS_MAX :: 64   // top-level menus looked at: a submenu chain is a few
+
+// Waits, at most WIN32_MENU_WAIT_MS, until no popup menu is on the screen. An action picked from a menu (a tray icon's
+// "Capture a region") starts the capture at once, while the menu still fades out: without this, the picture holds it.
+// Once a menu was seen and went, DwmFlush waits for the compositor's next frame, the first one without the menu, so
+// that Desktop Duplication's next frame (or GDI's copy) is that one. A window's own capture (Windows.Graphics.Capture)
+// does not wait: no menu is in a window's own content. Sleeps: the capture's worker calls it, never an interface's
+// thread. With no menu it costs one FindWindowExW.
+@(private = "file")
+menus_wait :: proc() {
+	steps := Win32_Wait_Steps{
+		present = proc(_: rawptr) -> bool { return menu_visible() },
+		now_ms  = proc(_: rawptr) -> i64 { return monotonic_ns() / 1_000_000 },
+		sleep   = proc(_: rawptr, ms: i64) { win.Sleep(u32(ms)) },
+	}
+	seen, _ := win32_wait_until_gone(steps, WIN32_MENU_WAIT_MS, WIN32_MENU_POLL_MS)
+	// (a menu still there past the bound is captured with it: a capture never fails for a menu)
+	if seen { win.DwmFlush() }
+}
+
+// Whether a popup menu is visible. A menu that fades out is a layered window still visible until the fade ends, so
+// IsWindowVisible covers the fade too.
+@(private = "file")
+menu_visible :: proc() -> bool {
+	after: win.HWND
+	for _ in 0 ..< MENU_WINDOWS_MAX {
+		after = win.FindWindowExW(nil, after, base.utf8_to_wstring(MENU_CLASS), nil)
+		if after == nil { return false }
+		if win.IsWindowVisible(after) { return true }
+	}
+	return false
+}
+
+////////////////////////////////
+// An output's picture
+
+// Desktop Duplication, else GDI.
+@(private = "file")
+output_frame :: proc(impl: ^Impl, m: ^Monitor, allocator: Allocator) -> (Frame, Error) {
+	f, ok := duplication_frame(impl, m, allocator)
+	if !ok { f, ok = gdi_frame(m.physical, allocator) }
+	if !ok { return {}, .Failed }
+	// (neither the duplication nor GDI's copy has the pointer: it is drawn in here when the session asked it)
+	if impl.cursor { pointer_paint(&f, m.physical) }
+	f.scale = m.scale
+	f.origin = {m.logical.x, m.logical.y}
+	return f, .None
+}
+
+// The output's picture through its duplication (made when there is none). false: use GDI.
+@(private = "file")
+duplication_frame :: proc(impl: ^Impl, m: ^Monitor, allocator: Allocator) -> (f: Frame, ok: bool) {
+	d := &m.duplication
+	if d.unavailable { return }
+	acquire: for _ in 0 ..< ACQUIRE_ATTEMPTS {
+		if d.duplication == nil && !duplication_open(impl, m) {
+			// Remote sessions, some drivers, the secure desktop: GDI still sees the screen.
+			d.unavailable = true
+			return
+		}
+		info: dxgi.OUTDUPL_FRAME_INFO
+		resource: ^dxgi.IResource
+		hr := d.duplication.AcquireNextFrame(d.duplication, ACQUIRE_MS, &info, &resource)
+		if hr == dxgi.ERROR_ACCESS_LOST {
+			// A mode change, the secure desktop, a full-screen exclusive program: this duplication is dead, a new one works.
+			duplication_close(d)
+			continue acquire
+		}
+		if hr == dxgi.ERROR_WAIT_TIMEOUT {
+			// Nothing changed since the last frame: staging is the screen, once a frame with a picture filled it. (A menu
+			// that left after that frame is a change, so a timeout after menus_wait never gives the menu back.)
+			if d.filled && d.presented { break acquire }
+			continue acquire
+		}
+		if hr < 0 || resource == nil {
+			duplication_close(d)
+			d.unavailable = true
+			return
+		}
+		copied := duplication_copy(d, resource)
+		resource.Release(resource)
+		d.duplication.ReleaseFrame(d.duplication)
+		if !copied {
+			duplication_close(d)
+			d.unavailable = true
+			return
+		}
+		if info.LastPresentTime != 0 { d.presented = true }
+		// The first frames of a new duplication can carry only the pointer, over a surface not drawn yet: again.
+		if !d.presented { continue acquire }
+		break acquire
+	}
+	// (no frame with a picture yet, on a screen that does not change: the staging surface is still black, and taking it
+	// gave a black capture now and then. GDI's copy sees the screen as it is)
+	if !d.filled || !d.presented { return }
+	return staging_read(d.device_context, d.staging, d.rotation, allocator)
+}
+
+@(private = "file")
+duplication_copy :: proc(d: ^Duplication, resource: ^dxgi.IResource) -> bool {
+	texture: ^d3d11.ITexture2D
+	if resource.QueryInterface(resource, d3d11.ITexture2D_UUID, (^rawptr)(&texture)) < 0 || texture == nil { return false }
+	defer texture.Release(texture)
+	if !staging_copy(d.device, d.device_context, &d.staging, texture) { return false }
+	d.filled = true
+	return true
+}
+
+// Finds the DXGI output of the monitor and duplicates it on a device of its adapter.
+@(private = "file")
+duplication_open :: proc(impl: ^Impl, m: ^Monitor) -> bool {
+	if impl.factory == nil { return false }
+	for a: u32 = 0; ; a += 1 {
+		adapter: ^dxgi.IAdapter1
+		if impl.factory.EnumAdapters1(impl.factory, a, &adapter) < 0 { return false }   // DXGI_ERROR_NOT_FOUND: no more adapters
+		defer adapter.Release(adapter)
+		for o: u32 = 0; ; o += 1 {
+			output: ^dxgi.IOutput
+			if adapter.EnumOutputs(adapter, o, &output) < 0 { break }
+			defer output.Release(output)
+			desc: dxgi.OUTPUT_DESC
+			if output.GetDesc(output, &desc) < 0 || desc.Monitor != m.handle { continue }
+			return duplication_make(&m.duplication, adapter, output)
+		}
+	}
+}
+
+@(private = "file")
+duplication_make :: proc(d: ^Duplication, adapter: ^dxgi.IAdapter1, output: ^dxgi.IOutput) -> bool {
+	device: ^d3d11.IDevice
+	device_context: ^d3d11.IDeviceContext
+	// A given adapter needs the UNKNOWN driver type (HARDWARE is for nil).
+	if d3d11.CreateDevice((^dxgi.IAdapter)(adapter), .UNKNOWN, nil, {.BGRA_SUPPORT}, nil, 0, d3d11.SDK_VERSION, &device, nil, &device_context) < 0 || device == nil {
+		return false
+	}
+	duplication: ^dxgi.IOutputDuplication
+	// DuplicateOutput1 first: it is the one meant for per-monitor aware callers (Windows 10 1703 and later), and it says
+	// which format to give, BGRA, which keeps an HDR output readable by the same copy.
+	output5: ^dxgi.IOutput5
+	if output.QueryInterface(output, dxgi.IOutput5_UUID, (^rawptr)(&output5)) >= 0 && output5 != nil {
+		formats := [1]dxgi.FORMAT{.B8G8R8A8_UNORM}
+		if output5.DuplicateOutput1(output5, (^dxgi.IUnknown)(device), {}, 1, raw_data(formats[:]), &duplication) < 0 { duplication = nil }
+		output5.Release(output5)
+	}
+	if duplication == nil {
+		output1: ^dxgi.IOutput1
+		if output.QueryInterface(output, dxgi.IOutput1_UUID, (^rawptr)(&output1)) >= 0 && output1 != nil {
+			if output1.DuplicateOutput(output1, (^dxgi.IUnknown)(device), &duplication) < 0 { duplication = nil }
+			output1.Release(output1)
+		}
+	}
+	if duplication == nil {
+		device_context.Release(device_context)
+		device.Release(device)
+		return false
+	}
+	desc: dxgi.OUTDUPL_DESC
+	duplication.GetDesc(duplication, &desc)
+	unavailable := d.unavailable
+	d^ = Duplication{
+		device         = device,
+		device_context = device_context,
+		duplication    = duplication,
+		rotation       = Win32_Rotation(i32(desc.Rotation)),
+		unavailable    = unavailable,
+	}
+	return true
+}
+
+@(private = "file")
+duplication_close :: proc(d: ^Duplication) {
+	if d.staging != nil { d.staging.Release(d.staging) }
+	if d.duplication != nil { d.duplication.Release(d.duplication) }
+	if d.device_context != nil { d.device_context.Release(d.device_context) }
+	if d.device != nil { d.device.Release(d.device) }
+	unavailable := d.unavailable
+	d^ = Duplication{unavailable = unavailable}
+}
+
+////////////////////////////////
+// Textures and surfaces, shared with the Windows.Graphics.Capture backend
+
+// Copies `texture` (BGRA) into `staging^`, made again when its size changed. false: another format, or no texture.
+@(private)
+staging_copy :: proc(device: ^d3d11.IDevice, device_context: ^d3d11.IDeviceContext, staging: ^^d3d11.ITexture2D, texture: ^d3d11.ITexture2D) -> bool {
+	desc: d3d11.TEXTURE2D_DESC
+	texture.GetDesc(texture, &desc)
+	if desc.Format != .B8G8R8A8_UNORM && desc.Format != .B8G8R8A8_UNORM_SRGB { return false }
+	if staging^ != nil {
+		have: d3d11.TEXTURE2D_DESC
+		staging^.GetDesc(staging^, &have)
+		if have.Width != desc.Width || have.Height != desc.Height || have.Format != desc.Format {
+			staging^.Release(staging^)
+			staging^ = nil
+		}
+	}
+	if staging^ == nil {
+		want := d3d11.TEXTURE2D_DESC{
+			Width          = desc.Width,
+			Height         = desc.Height,
+			MipLevels      = 1,
+			ArraySize      = 1,
+			Format         = desc.Format,
+			SampleDesc     = {Count = 1},
+			Usage          = .STAGING,
+			CPUAccessFlags = {.READ},
+		}
+		if device.CreateTexture2D(device, &want, nil, staging) < 0 || staging^ == nil { return false }
+	}
+	device_context.CopyResource(device_context, staging^, texture)
+	return true
+}
+
+// The picture in `staging`, turned upright, its `size` first pixels (0: all of it).
+@(private)
+staging_read :: proc(device_context: ^d3d11.IDeviceContext, staging: ^d3d11.ITexture2D, rotation: Win32_Rotation, allocator: Allocator, size: [2]i32 = [2]i32{}) -> (f: Frame, ok: bool) {
+	desc: d3d11.TEXTURE2D_DESC
+	staging.GetDesc(staging, &desc)
+	sw, sh := i32(desc.Width), i32(desc.Height)
+	if size.x > 0 && size.y > 0 { sw, sh = min(sw, size.x), min(sh, size.y) }
+	mapped: d3d11.MAPPED_SUBRESOURCE
+	if device_context.Map(device_context, staging, 0, .READ, {}, &mapped) < 0 || mapped.pData == nil { return }
+	defer device_context.Unmap(device_context, staging, 0)
+	return surface_read(([^]u8)(mapped.pData), i32(mapped.RowPitch), sw, sh, rotation, allocator), true
+}
+
+// A frame of the surface `src` (`sw` x `sh` BGRA pixels, rows `pitch` bytes apart), upright, opaque.
+@(private = "file")
+surface_read :: proc(src: [^]u8, pitch, sw, sh: i32, rotation: Win32_Rotation, allocator: Allocator) -> Frame {
+	w, h := sw, sh
+	if rotation == .Rotate90 || rotation == .Rotate270 { w, h = sh, sw }
+	pixels := (fm_memory.make_slice(u8, int(w * h * 4), allocator) or_else nil)
+	f := surface_read_into(pixels, {w, h}, src, pitch, sw, sh, rotation)
+	f.allocator = allocator
+	return f
+}
+
+// surface_read into `dst`, a frame of `size` (packed rows) that does not own its pixels: what the upright surface has
+// beyond `size` is cut, what it lacks is black. A stream's frames keep one size this way.
+@(private = "file")
+surface_read_into :: proc(dst: []u8, size: [2]i32, src: [^]u8, pitch, sw, sh: i32, rotation: Win32_Rotation) -> Frame {
+	w, h := size.x, size.y
+	f := Frame{width = w, height = h, stride = w * 4}
+	f.pixels = dst[:int(w * h * 4)]
+	uw, uh := sw, sh   // the surface upright
+	if rotation == .Rotate90 || rotation == .Rotate270 { uw, uh = sh, sw }
+	cw, ch := min(w, uw), min(h, uh)
+	if cw < w || ch < h { fm_memory.bytes_zero(f.pixels) }
+	if rotation == .Identity || rotation == .Unspecified {
+		for y in 0 ..< ch { copy(f.pixels[int(y * w * 4):][:int(cw * 4)], src[int(y * pitch):][:int(cw * 4)]) }
+	} else {
+		for y in 0 ..< ch {
+			for x in 0 ..< cw {
+				sx, sy := win32_rotated_source(rotation, x, y, uw, uh)
+				copy(f.pixels[int((y * w + x) * 4):][:4], src[int(sy * pitch + sx * 4):][:4])
+			}
+		}
+	}
+	opaque(f.pixels)
+	return f
+}
+
+// The picture in `staging` into `dst` as a frame of `size`, its `content` first pixels read (0: all of it).
+@(private)
+staging_read_into :: proc(device_context: ^d3d11.IDeviceContext, staging: ^d3d11.ITexture2D, rotation: Win32_Rotation, dst: []u8, size: [2]i32, content: [2]i32 = [2]i32{}) -> (f: Frame, ok: bool) {
+	if len(dst) < int(size.x) * int(size.y) * 4 { return }
+	desc: d3d11.TEXTURE2D_DESC
+	staging.GetDesc(staging, &desc)
+	sw, sh := i32(desc.Width), i32(desc.Height)
+	if content.x > 0 && content.y > 0 { sw, sh = min(sw, content.x), min(sh, content.y) }
+	mapped: d3d11.MAPPED_SUBRESOURCE
+	if device_context.Map(device_context, staging, 0, .READ, {}, &mapped) < 0 || mapped.pData == nil { return }
+	defer device_context.Unmap(device_context, staging, 0)
+	return surface_read_into(dst, size, ([^]u8)(mapped.pData), i32(mapped.RowPitch), sw, sh, rotation), true
+}
+
+// A screen has no transparency: whatever the alpha byte holds (DWM leaves it undefined, GDI zero) becomes 255.
+@(private = "file")
+opaque :: proc(pixels: []u8) {
+	for i := 3; i < len(pixels); i += 4 { pixels[i] = 255 }
+}
+
+////////////////////////////////
+// GDI
+
+// `r` (physical, on the virtual desktop) copied from the screen. What works where duplication does not.
+@(private = "file")
+gdi_frame :: proc(r: Rect, allocator: Allocator) -> (f: Frame, ok: bool) {
+	if r.w <= 0 || r.h <= 0 { return }
+	screen := win.GetDC(nil)
+	if screen == nil { return }
+	defer win.ReleaseDC(nil, screen)
+	memory := win.CreateCompatibleDC(screen)
+	if memory == nil { return }
+	defer win.DeleteDC(memory)
+	info := win.BITMAPINFO{bmiHeader = {
+		biSize        = size_of(win.BITMAPINFOHEADER),
+		biWidth       = r.w,
+		biHeight      = -r.h,   // negative: rows top to bottom
+		biPlanes      = 1,
+		biBitCount    = 32,
+		biCompression = win.BI_RGB,
+	}}
+	bits: rawptr
+	bitmap := win.CreateDIBSection(screen, &info, win.DIB_RGB_COLORS, &bits, nil, 0)
+	if bitmap == nil || bits == nil { return }
+	defer win.DeleteObject(win.HGDIOBJ(bitmap))
+	previous := win.SelectObject(memory, win.HGDIOBJ(bitmap))
+	defer win.SelectObject(memory, previous)
+	// CAPTUREBLT: layered windows (translucent ones, many menus and tooltips) are only in the copy with it.
+	if !win.BitBlt(memory, 0, 0, r.w, r.h, screen, r.x, r.y, win.SRCCOPY | win.CAPTUREBLT) { return }
+	// GDI batches its calls: the bits are there only once the batch ran.
+	GdiFlush()
+	f = Frame{width = r.w, height = r.h, stride = r.w * 4, allocator = allocator}
+	f.pixels = (fm_memory.make_slice(u8, int(r.w * r.h * 4), allocator) or_else nil)
+	copy(f.pixels, ([^]u8)(bits)[:int(r.w * r.h * 4)])
+	opaque(f.pixels)
+	return f, true
+}
+
+////////////////////////////////
+// Windows
+
+@(private = "file")
+window_facts :: proc(handle: win.HWND) -> (f: Win32_Window_Facts) {
+	f.visible = bool(win.IsWindowVisible(handle))
+	if !f.visible { return }
+	cloaked: u32
+	f.cloaked = win.DwmGetWindowAttribute(handle, u32(win.DWMWINDOWATTRIBUTE.DWMWA_CLOAKED), &cloaked, size_of(cloaked)) >= 0 && cloaked != 0
+	f.minimized = bool(win.IsIconic(handle))
+	f.has_owner = win.GetWindow(handle, win.GW_OWNER) != nil
+	f.ex_style = u32(win.GetWindowLongW(handle, win.GWL_EXSTYLE))
+	class: [CLASS_MAX]u16
+	n := win.GetClassNameW(handle, win.wstring(&class[0]), CLASS_MAX)
+	f.class_name, _ = base.utf16_to_utf8(class[:max(n, 0)], context.temp_allocator)
+	title: [TITLE_MAX]u16
+	n = InternalGetWindowText(handle, raw_data(title[:]), TITLE_MAX)
+	f.title, _ = base.utf16_to_utf8(title[:max(n, 0)], context.temp_allocator)
+	f.frame = window_frame(handle)
+	return
+}
+
+// The window's visible frame, physical: DWM's extended frame bounds leave out the invisible resize borders and the
+// shadow that GetWindowRect includes.
+@(private = "file")
+window_frame :: proc(handle: win.HWND) -> Rect {
+	r: win.RECT
+	if win.DwmGetWindowAttribute(handle, u32(win.DWMWINDOWATTRIBUTE.DWMWA_EXTENDED_FRAME_BOUNDS), &r, size_of(r)) < 0 {
+		win.GetWindowRect(handle, &r)
+	}
+	return rect_of(r)
+}
+
+// The file name of the window's executable; "" when the process cannot be opened (a protected process, another
+// user's). A UWP app's windows are ApplicationFrameHost.exe's.
+@(private = "file")
+executable_name :: proc(handle: win.HWND, allocator: Allocator) -> string {
+	pid: u32
+	win.GetWindowThreadProcessId(handle, &pid)
+	if pid == 0 { return "" }
+	process := win.OpenProcess(win.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if process == nil { return "" }
+	defer win.CloseHandle(process)
+	path: [PATH_MAX]u16
+	size := u32(PATH_MAX)
+	if !QueryFullProcessImageNameW(process, 0, raw_data(path[:]), &size) { return "" }
+	text, _ := base.utf16_to_utf8(path[:size], context.temp_allocator)
+	return (strings.clone(win32_executable_name(text), allocator) or_else "")
+}
+
+////////////////////////////////
+
+@(private = "file")
+rect_of :: proc(r: win.RECT) -> Rect { return Rect{r.left, r.top, r.right - r.left, r.bottom - r.top} }
+
+@(private = "file")
+until_nul :: proc(s: []u16) -> []u16 {
+	for c, i in s { if c == 0 { return s[:i] } }
+	return s
+}
+
+////////////////////////////////
+// Streams
+
+// A stream: Windows.Graphics.Capture for a window, and for a monitor where it is there (the pointer drawn in when
+// asked); else Desktop Duplication of the monitor, whose frames never show the pointer. A region cuts its
+// monitor's frames in the stream.
+@(private = "file")
+Win_Stream :: struct {
+	wgc:     Wgc_Stream,
+	use_wgc: bool,
+	monitor: u64,      // the output's id (an output, a region): looked up at each frame, the list may be read again
+	origin:  [2]i32,   // where a Windows.Graphics.Capture frame is on the desktop, logical, as at the start
+	scale:          f32,
+	losses:         int,      // duplications lost in a row
+	timer_high_res: bool,     // timeBeginPeriod(1) active for this recording stream's sub-16 ms pacer sleeps
+}
+
+@(private = "file") DUPLICATION_LOSSES_MAX :: 3
+
+@(private)
+platform_stream_open :: proc(s: ^Session, st: ^Stream) -> (err: Error) {
+	impl := (^Impl)(s.impl)
+	monitors_read(impl)
+	ws := (fm_memory.new(Win_Stream, st.allocator) or_else nil)
+	defer if err != .None { fm_memory.free(ws, st.allocator) }
+	switch v in st.source {
+	case Stream_Output:
+		ws.monitor = v.id
+	case Stream_Region:
+		outs := (fm_memory.make_slice(Output, impl.monitors.count, context.temp_allocator) or_else nil)
+		for m, i in collections.to_slice(&impl.monitors) { outs[i] = Output{id = monitor_id(m.handle), rect = m.logical, scale = m.scale} }
+		i := output_most_of(outs, v.rect)
+		if i < 0 { return .Failed }
+		ws.monitor = outs[i].id
+	case Stream_Window:
+		handle := win.HWND(uintptr(v.id))
+		if !win.IsWindow(handle) { return .Gone }
+		if win.IsIconic(handle) { return .Failed }   // (a minimized window draws nothing)
+		frame := window_frame(handle)
+		i := output_of(frame, monitors_physical(impl))
+		if i < 0 { return .Failed }
+		m := impl.monitors.data[i]
+		logical := physical_to_logical(frame, m.physical, m.logical, m.scale)
+		ws.origin, ws.scale = {logical.x, logical.y}, m.scale
+		if err = wgc_stream_open(&impl.window_capture, &ws.wgc, handle, nil, st.options.cursor); err != .None { return }
+		ws.use_wgc = true
+		ws.timer_high_res = win.timeBeginPeriod(1) == 0
+		st.cursor = st.options.cursor
+		st.impl = ws
+		return .None
+	case:
+		return .Failed
+	}
+	m := monitor_find(impl, ws.monitor)
+	if m == nil { return .Gone }
+	ws.origin, ws.scale = {m.logical.x, m.logical.y}, m.scale
+	if wgc_stream_open(&impl.window_capture, &ws.wgc, nil, m.handle, st.options.cursor) == .None {
+		ws.use_wgc = true
+		st.cursor = st.options.cursor
+	} else {
+		// (made now: an output that duplication cannot read says so at the start, not at the first frame)
+		if m.duplication.duplication == nil && !duplication_open(impl, m) { return .Unsupported }
+		st.cursor = false
+	}
+	// Scope 1 ms timer resolution strictly to active capture streams so pacer sleeps (< 16 ms) do not quantize to 15.6 ms.
+	ws.timer_high_res = win.timeBeginPeriod(1) == 0
+	st.impl = ws
+	return .None
+}
+
+@(private)
+platform_stream_next :: proc(st: ^Stream, timeout: time.Duration) -> (f: Stream_Frame, ok: bool, err: Error) {
+	impl := (^Impl)(st.session.impl)
+	ws := (^Win_Stream)(st.impl)
+	if impl == nil || ws == nil { return {}, false, .Failed }
+	if ws.use_wgc { return wgc_stream_next(&impl.window_capture, &ws.wgc, st, ws.origin, ws.scale, timeout) }
+	return duplication_stream_next(impl, ws, st, timeout)
+}
+
+@(private)
+platform_stream_close :: proc(st: ^Stream) {
+	ws := (^Win_Stream)(st.impl)
+	if ws == nil { return }
+	if ws.use_wgc { wgc_stream_close(&ws.wgc) }
+	if ws.timer_high_res {
+		_ = win.timeEndPeriod(1)
+		ws.timer_high_res = false
+	}
+	fm_memory.free(ws, st.allocator)
+	st.impl = nil
+}
+
+// The monitor's next new picture through its duplication (AcquireNextFrame waits for a change).
+@(private = "file")
+duplication_stream_next :: proc(impl: ^Impl, ws: ^Win_Stream, st: ^Stream, timeout: time.Duration) -> (f: Stream_Frame, ok: bool, err: Error) {
+	deadline := monotonic_ns() + i64(timeout)
+	for {
+		now := monotonic_ns()
+		due := stream_pacer_due(&st.pacer)
+		if now < due {
+			if now >= deadline { return {}, false, .None }
+			win.Sleep(u32(max((min(due, deadline) - now) / 1_000_000, 1)))
+			continue
+		}
+		m := monitor_find(impl, ws.monitor)
+		if m == nil {
+			monitors_read(impl)
+			m = monitor_find(impl, ws.monitor)
+			if m == nil { return {}, false, .Gone }
+		}
+		d := &m.duplication
+		if d.duplication == nil && !duplication_open(impl, m) { return {}, false, .Failed }
+		info: dxgi.OUTDUPL_FRAME_INFO
+		resource: ^dxgi.IResource
+		hr := d.duplication.AcquireNextFrame(d.duplication, u32(max((deadline - now) / 1_000_000, 0)), &info, &resource)
+		if hr == dxgi.ERROR_ACCESS_LOST {
+			// A mode change, the secure desktop: this duplication is dead, a new one works (a few times in a row at most).
+			duplication_close(d)
+			ws.losses += 1
+			if ws.losses > DUPLICATION_LOSSES_MAX { return {}, false, .Failed }
+			continue
+		}
+		if hr == dxgi.ERROR_WAIT_TIMEOUT { return {}, false, .None }
+		if hr < 0 || resource == nil {
+			duplication_close(d)
+			return {}, false, .Failed
+		}
+		ws.losses = 0
+		// (a frame with no present time moved only the pointer, which these frames do not show)
+		presented := info.LastPresentTime != 0
+		copied := presented && duplication_copy(d, resource)
+		resource.Release(resource)
+		d.duplication.ReleaseFrame(d.duplication)
+		if !presented { continue }
+		if !copied { return {}, false, .Failed }
+		desc: d3d11.TEXTURE2D_DESC
+		d.staging.GetDesc(d.staging, &desc)
+		size := [2]i32{i32(desc.Width), i32(desc.Height)}
+		if d.rotation == .Rotate90 || d.rotation == .Rotate270 { size = {size.y, size.x} }
+		dst := stream_frame_target(st, size.x, size.y)
+		frame := staging_read_into(d.device_context, d.staging, d.rotation, dst, size) or { return {}, false, .Failed }
+		frame.origin, frame.scale = {m.logical.x, m.logical.y}, m.scale
+		f, ok = stream_frame_finish(st, frame, now)
+		if !ok { return {}, false, .Gone }
+		return f, true, .None
+	}
+}
+
+// QueryPerformanceCounter in nanoseconds (time.tick_now's clock): the clock of Windows.Graphics.Capture's
+// SystemRelativeTime, so a stream's own times and the frames' are one.
+@(private)
+monotonic_ns :: proc() -> i64 { return i64(time.monotonic_now()) }

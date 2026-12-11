@@ -1,0 +1,339 @@
+#module ui
+
+// What the file picker reads its folders through (docs/file-browser.md): the computer's own files (local_files) or any
+// other file system a program reaches (a server's, an archive's). A source's calls start the work and return at once;
+// the source answers later, on the interface's thread, through the reply it was given (file_reply_listed,
+// file_reply_read, file_reply_made, file_reply_found, file_reply_renamed, file_reply_trashed, file_reply_restored,
+// file_reply_failed, and file_reply_changed for a folder followed). An answer of a reading given up (another folder asked since,
+// another file selected, the dialog closed) changes nothing: the reply carries its ticket (remote) and its dialog.
+//
+// The paths are the source's: absolute, its separator between their parts. The helpers below read them for any
+// separator, so that a server's "/" paths are walked on Windows as they are.
+
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:text/ascii"
+lucide :: #import "../lucide"
+#import "../platform"
+syntax :: #import "../syntax"
+#import "std:collections"
+#import "std:os"
+
+File_Kind :: enum u8 { File, Folder }
+
+// What a source knows and does: the size and the date of its entries, the start of a file (the preview), a new folder.
+// A column the source does not know is not shown.
+File_Cap :: enum u8 { Size, Modified, Read, Make_Folder }
+File_Caps :: bit_set[File_Cap; u8]
+
+// One entry of a folder, as a source lists it. The picker copies what it keeps.
+File_Entry :: struct {
+	name:     string,
+	kind:     File_Kind,   // a link's: what it points to
+	link:     bool,
+	size:     i64,         // bytes; -1: not known
+	modified: i64,         // Unix milliseconds; 0: not known
+	hidden:   bool,        // the source's flag; a name that starts with "." is hidden whatever it says
+}
+
+// What a reply answers.
+File_Reply_Kind :: enum u8 { List, Read, Make, Find, Thumbnail, Rename, Trash, Restore, Watch, Resolve }
+
+// An entry a trash moved: where it was, and how the source names it in its trash (restore's argument: the computer's
+// source gives its path in the trash; "": it cannot come back).
+File_Trashed :: struct {
+	path:  string,
+	token: string,
+}
+
+// The way back of one call of a source: give it to the file_reply_ procedure that answers, on the interface's thread.
+// It is a value: keep it as long as the work takes (it holds no memory).
+File_Reply :: struct {
+	state:  ^State,
+	picker: u64,     // the picker that asked (an answer after it is destroyed is dropped)
+	serial: u64,     // ... and its request (an answer after it stopped, or started again, is dropped)
+	ticket: u64,     // the reading (an answer of a reading given up is dropped)
+	kind:   File_Reply_Kind,
+	hidden: bool,    // .Find: Hidden files is on; else the hidden entries, and what is in hidden folders, are not found
+	bar:    bool,    // .List: the path bar's reading (the children its dropdown lists), not the folder shown's
+}
+
+File_Source :: struct {
+	user:        rawptr,
+	// The version of what its paths name: the picker's thumbnails are kept by `user`, `generation` and the file, so
+	// another value asks them again. Change it when the files may have changed and their listing cannot tell (no size
+	// nor date), or when the same source reaches another place (a server's address). Read when a dialog opens.
+	generation:  u64,
+	caps:        File_Caps,
+	separator:   u8,   // '/' or '\\': how its paths are joined
+	// The entries of the folder `path` (file_reply_listed).
+	list:        proc(src: ^File_Source, path: string, reply: File_Reply),
+	// The first `max` bytes of the file `path`, for its preview (file_reply_read). nil: no preview.
+	read:        proc(src: ^File_Source, path: string, max: int, reply: File_Reply),
+	// Makes the folder `path` (file_reply_made). nil: no New folder.
+	make_folder: proc(src: ^File_Source, path: string, reply: File_Reply),
+	// The entries under `folder`, at any depth, that match `query`, best first, at most `limit` (file_reply_found);
+	// `reply.hidden`: hidden ones too. nil: the source cannot, the picker offers no search in subfolders.
+	find:        proc(src: ^File_Source, folder, query: string, limit: int, reply: File_Reply),
+	// The places it knows already, at once (cheap: no reading), in `allocator`. nil: none.
+	places:      proc(src: ^File_Source, allocator: Allocator) -> []platform.File_Place,
+	// Where a dialog starts that knows no folder ("": the first of its places), in `allocator`. nil: its first place.
+	start:       proc(src: ^File_Source, allocator: Allocator) -> string,
+	// The path of a folder the system names (a dialog's start_known: Downloads), at once (cheap: no reading), in
+	// `allocator`; "": none, or not known yet. nil: a source with no such folders (a server's); the dialog starts as if
+	// start_known were None.
+	known:       proc(src: ^File_Source, folder: platform.Known_Folder, allocator: Allocator) -> string,
+	// A picture of the file `path`, at most `px` pixels on its longer side, for a card of the grid
+	// (file_reply_thumbnail; none: file_reply_failed). Answer every call: an ask without an answer holds a slot of the
+	// picker's thumbnails. nil: the cards show the kind's icon.
+	thumbnail:   proc(src: ^File_Source, path: string, px: int, reply: File_Reply),
+	// Gives the entry `path` the name `name` in its folder (file_reply_renamed). It must not go over an entry of that
+	// name: refuse it (file_reply_failed). nil: no Rename in a row's menu.
+	rename:      proc(src: ^File_Source, path, name: string, reply: File_Reply),
+	// Moves the entries `paths` to the source's trash, in one call (file_reply_trashed). nil: no Move to the trash.
+	trash:       proc(src: ^File_Source, paths: []string, reply: File_Reply),
+	// Puts back entries its trash answered (file_reply_restored): the undo of a trash's toast. nil: no undo.
+	restore:     proc(src: ^File_Source, items: []File_Trashed, reply: File_Reply),
+	// Follows the folder `path` while the picker shows it: file_reply_changed(reply) each time its entries change, as
+	// many times as they do. The next call for the same picker (reply.picker) ends the follow of the last folder; `path`
+	// "" ends it with none after it (the picker stopped). nil: no follow; the person reads the folder again (F5).
+	watch:       proc(src: ^File_Source, path: string, reply: File_Reply),
+	// The path that a place typed which is no path stands for: a share's URI (smb://, sftp://...), a file's URI
+	// (file_reply_resolved), mounting the share first when it must (it may take long, or wait for a password the
+	// system asks). nil: what is typed is a path of the source's.
+	resolve:     proc(src: ^File_Source, text: string, reply: File_Reply),
+}
+
+// The entries of the folder asked. They are copied: the source frees its own after the call.
+file_reply_listed :: proc(reply: File_Reply, entries: []File_Entry) {
+	fp := file_reply_picker(reply)
+	if fp == nil || reply.kind != .List { return }
+	if reply.bar { file_picker_bar_listed(fp, reply.ticket, entries) } else { file_picker_listed(fp, reply.ticket, entries) }
+}
+
+// The path a place typed stands for (`path`, copied): the picker goes there as if it were typed.
+file_reply_resolved :: proc(reply: File_Reply, path: string) {
+	if fp := file_reply_picker(reply); fp != nil && reply.kind == .Resolve { file_picker_resolved(fp, reply.ticket, path) }
+}
+
+// The start of the file asked (`bytes`, copied) and its whole size (-1: not known).
+file_reply_read :: proc(reply: File_Reply, bytes: []u8, size: i64) {
+	if fp := file_reply_picker(reply); fp != nil && reply.kind == .Read { file_picker_read(fp, reply.ticket, bytes, size) }
+}
+
+// The folder asked was made.
+file_reply_made :: proc(reply: File_Reply) {
+	if fp := file_reply_picker(reply); fp != nil && reply.kind == .Make { file_picker_made(fp, reply.ticket) }
+}
+
+// What a find found, best first: each entry's `name` is its path relative to the folder asked, with the source's
+// separator ("docs/notes.md"). They are copied: the source frees its own after the call.
+file_reply_found :: proc(reply: File_Reply, entries: []File_Entry) {
+	if fp := file_reply_picker(reply); fp != nil && reply.kind == .Find { file_picker_found(fp, reply.ticket, entries) }
+}
+
+// The thumbnail asked: `rgba` (straight RGBA8, row by row, `width` * `height` * 4 bytes) is copied. It goes to the
+// picker's thumbnails whatever dialog asked: a file's picture is good for the next dialog too.
+file_reply_thumbnail :: proc(reply: File_Reply, rgba: []u8, width, height: int) {
+	if reply.kind != .Thumbnail { return }
+	if fp := file_reply_thumbs(reply); fp != nil { thumb_cache_answer(&fp.thumbs, reply.ticket, rgba, width, height) }
+}
+
+// The entry asked was renamed.
+file_reply_renamed :: proc(reply: File_Reply) {
+	if fp := file_reply_picker(reply); fp != nil && reply.kind == .Rename { file_picker_renamed(fp, reply.ticket) }
+}
+
+// What the trash asked moved: one item per entry moved (copied: the source frees its own after the call). `message`:
+// "" when every entry moved, else what the person reads of the others (the source's words).
+file_reply_trashed :: proc(reply: File_Reply, items: []File_Trashed, message: string = "") {
+	if fp := file_reply_picker(reply); fp != nil && reply.kind == .Trash { file_picker_trashed(fp, reply.ticket, items, message) }
+}
+
+// The entries asked are back.
+file_reply_restored :: proc(reply: File_Reply) {
+	if fp := file_reply_picker(reply); fp != nil && reply.kind == .Restore { file_picker_restored(fp, reply.ticket) }
+}
+
+// The folder followed changed (File_Source.watch): the picker reads it again, with its selection kept. A follow ended
+// since changes nothing.
+file_reply_changed :: proc(reply: File_Reply) {
+	if fp := file_reply_picker(reply); fp != nil && reply.kind == .Watch { file_picker_changed(fp, reply.ticket) }
+}
+
+// The call did not end well: `message` is what the person reads (the source's words, in the language in use).
+// `refused`: the source said no (no right to read it); `missing`: what was asked is not there (a folder deleted since: the
+// picker goes up to the nearest one that is). A thumbnail's: the card keeps its icon (the message is not shown).
+file_reply_failed :: proc(reply: File_Reply, message: string, refused: bool = false, missing: bool = false) {
+	if reply.kind == .Thumbnail {
+		if fp := file_reply_thumbs(reply); fp != nil { thumb_cache_failed(&fp.thumbs, reply.ticket) }
+		return
+	}
+	fp := file_reply_picker(reply)
+	if fp == nil { return }
+	if reply.bar { file_picker_bar_failed(fp, reply.ticket, message) } else { file_picker_failed(fp, reply.kind, reply.ticket, message, refused, missing) }
+}
+
+// The picker a reply is for, nil when it is destroyed, stopped or started again since.
+@(private = "file")
+file_reply_picker :: proc(reply: File_Reply) -> ^File_Picker { return file_picker_by_id(reply.state, reply.picker, reply.serial) }
+
+// The picker whose thumbnails a reply answers, whatever request asked: a file's picture is good for the next one too.
+@(private = "file")
+file_reply_thumbs :: proc(reply: File_Reply) -> ^File_Picker {
+	if reply.state == nil || reply.state.files == nil { return nil }
+	return collections.get(&reply.state.files.live, reply.picker) or_else nil
+}
+
+////////////////////////////////
+// Paths of any separator
+
+// The length of the root at the start of `path`: "/" (1), "C:\" (3), "\\server\share\"; 0: a relative path.
+file_path_root :: proc(path: string, sep: u8) -> int {
+	if sep == '\\' {
+		if len(path) >= 2 && path[1] == ':' { return len(path) >= 3 && (path[2] == '\\' || path[2] == '/') ? 3 : 2 }
+		if len(path) >= 2 && path[0] == '\\' && path[1] == '\\' {
+			seps := 0
+			for i in 2 ..< len(path) {
+				if path[i] != '\\' { continue }
+				seps += 1
+				if seps == 2 { return i + 1 }
+			}
+			return len(path)
+		}
+	}
+	if len(path) > 0 && path[0] == sep { return 1 }
+	return 0
+}
+
+// `path` without the separators at its end (its root keeps its own).
+file_path_trim :: proc(path: string, sep: u8) -> string {
+	root := file_path_root(path, sep)
+	p := path
+	for len(p) > root && p[len(p) - 1] == sep { p = p[:len(p) - 1] }
+	return p
+}
+
+// The folder that holds `path` (a slice of it); a root is its own.
+file_path_parent :: proc(path: string, sep: u8) -> string {
+	root := file_path_root(path, sep)
+	p := file_path_trim(path, sep)
+	if len(p) <= root { return p }
+	i := strings.last_index_byte(p[root:], sep)
+	if i < 0 { return p[:root] }
+	return file_path_trim(p[:root + i], sep)
+}
+
+// The last part of `path` (a slice of it); a root is its own.
+file_path_name :: proc(path: string, sep: u8) -> string {
+	p := file_path_trim(path, sep)
+	root := file_path_root(p, sep)
+	if len(p) <= root { return p }
+	i := strings.last_index_byte(p[root:], sep)
+	return i < 0 ? p[root:] : p[root + i + 1:]
+}
+
+// `path` with its "." and ".." parts walked and its separators single; a path typed with "/" on a source of "\" reads
+// as one of "\" (what a person types on Windows).
+file_path_clean :: proc(path: string, sep: u8, allocator: Allocator = context.temp_allocator) -> string {
+	p := path
+	if sep == '\\' {
+		p, _ = strings.replace_all(path, "/", "\\", context.temp_allocator)
+	}
+	root := file_path_root(p, sep)
+	parts := collections.array_make(string, 0, context.temp_allocator)
+	rest := p[root:]
+	for len(rest) > 0 {
+		i := strings.index_byte(rest, sep)
+		part := i < 0 ? rest : rest[:i]
+		rest = i < 0 ? "" : rest[i + 1:]
+		switch part {
+		case "", ".":
+		case "..": if parts.count > 0 && parts.data[parts.count - 1] != ".." { (collections.pop(&parts) or_else {}) } else if root == 0 { collections.append(&parts, part) }
+		case: collections.append(&parts, part)
+		}
+	}
+	b := strings.builder_make(0, allocator)
+	strings.builder_write_string(&b, p[:root])
+	if root > 0 && p[root - 1] != sep && parts.count > 0 { strings.builder_write_byte(&b, sep) }   // ("C:" then a part)
+	for part, i in collections.to_slice(&parts) {
+		if i > 0 { strings.builder_write_byte(&b, sep) }
+		strings.builder_write_string(&b, part)
+	}
+	return strings.to_string(&b)
+}
+
+// One part of a path in a breadcrumb: what it says, and the path up to it.
+File_Path_Part :: struct { name, path: string }
+
+// The parts of `path` from its root, in `allocator` (the strings are slices of `path`).
+file_path_parts :: proc(path: string, sep: u8, allocator: Allocator = context.temp_allocator) -> []File_Path_Part {
+	out := collections.array_make(File_Path_Part, 0, allocator)
+	p := file_path_trim(path, sep)
+	root := file_path_root(p, sep)
+	if root > 0 {
+		// ("/" says itself; "C:\" reads "C:")
+		name := p[:root]
+		if root > 1 && name[root - 1] == sep { name = name[:root - 1] }
+		collections.append(&out, File_Path_Part{name = name, path = p[:root]})
+	}
+	at := root
+	for at < len(p) {
+		i := strings.index_byte(p[at:], sep)
+		end := i < 0 ? len(p) : at + i
+		if end > at { collections.append(&out, File_Path_Part{name = p[at:end], path = p[:end]}) }
+		at = end + 1
+	}
+	return collections.to_slice(&out)
+}
+
+// Whether `path` is `folder` or inside it.
+file_path_within :: proc(path, folder: string, sep: u8) -> bool {
+	p, f := file_path_trim(path, sep), file_path_trim(folder, sep)
+	if f == "" || !strings.has_prefix(p, f) { return false }
+	return len(p) == len(f) || f[len(f) - 1] == sep || p[len(f)] == sep
+}
+
+////////////////////////////////
+// What an entry is
+
+// Hidden: the source's flag, or a name that starts with ".".
+file_entry_hidden :: proc(e: File_Entry) -> bool { return e.hidden || (len(e.name) > 0 && e.name[0] == '.') }
+
+// What an entry looks like in the list: its icon, its kind's word.
+File_Look :: enum u8 { Folder, File, Image, Code, Archive, Text, Link }
+
+file_entry_look :: proc(e: File_Entry) -> File_Look {
+	if e.link { return .Link }
+	if e.kind == .Folder { return .Folder }
+	ext := file_extension(e.name)
+	switch ext {
+	case "png", "jpg", "jpeg", "gif", "bmp", "webp", "svg", "ico", "tif", "tiff": return .Image
+	case "zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "zst": return .Archive
+	case "txt", "md", "log", "csv", "rst": return .Text
+	}
+	if _, ok := syntax.language_of_file(e.name); ok { return .Code }
+	return .File
+}
+
+// The extension of a file's name in lower case ASCII, without its dot ("" none), in the frame's memory.
+@(private)
+file_extension :: proc(name: string) -> string {
+	dot := strings.last_index_byte(name, '.')
+	if dot <= 0 || dot == len(name) - 1 { return "" }
+	return (ascii.lower(name[dot + 1:], context.temp_allocator) or_else "")
+}
+
+// The Lucide glyph of a look.
+file_look_icon :: proc(l: File_Look) -> string {
+	switch l {
+	case .Folder:  return lucide.FOLDER
+	case .File:    return lucide.FILE
+	case .Image:   return lucide.FILE_IMAGE
+	case .Code:    return lucide.FILE_CODE
+	case .Archive: return lucide.FILE_ARCHIVE
+	case .Text:    return lucide.FILE_TEXT
+	case .Link:    return lucide.FILE_SYMLINK
+	}
+	return lucide.FILE
+}

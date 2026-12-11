@@ -1,0 +1,294 @@
+#+build linux
+#module dbus
+
+// Method calls, signal subscription and the dispatch loop. The body of a call is marshalled by the caller into a
+// Writer (the arg_* helpers wrap the common shapes); call() blocks until the reply (bounded), call_async() returns at
+// once and runs a handler when the reply arrives through dispatch().
+
+#import "std:strings"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+@(private = "file") NS_PER_MS :: 1_000_000
+@(private = "file") RECV_CHUNK_BYTES :: 8192
+
+// Sends a method call and waits for its reply (bounded by timeout_ms, 0 = a default). The returned Message is valid
+// until the next call at the same depth (it lives in a reply arena of the connection, one for each call nested in a handler
+// of another). ok = false on timeout or disconnect. `body` is the already-marshalled arguments (writer.buf[:]) for `signature`, or nil / "".
+// A handler may call this while another call waits: each gets its own reply, in whatever order they come.
+// `interactive`: the service may ask the user first (ALLOW_INTERACTIVE_AUTHORIZATION: polkit shows its password dialog);
+// give such a call a timeout long enough for a person to answer.
+call :: proc(c: ^Conn, destination, path, iface, member, signature: string, body: []u8, timeout_ms := DEFAULT_CALL_TIMEOUT_MS, interactive: bool = false) -> (msg: Message, ok: bool) {
+	if !conn_open(c) { return {}, false }
+	serial := send_message(c, .Method_Call, call_flags(interactive), path, iface, member, destination, "", 0, signature, body)
+	if serial == 0 { return {}, false }
+	return call_wait(c, serial, timeout_ms)
+}
+
+// The reply of the call of `serial`, sent just before (call, call_with_fds).
+@(private)
+call_wait :: proc(c: ^Conn, serial: u32, timeout_ms: int) -> (msg: Message, ok: bool) {
+	deadline := time.monotonic_now()
+	limit := timeout_ms > 0 ? timeout_ms : DEFAULT_CALL_TIMEOUT_MS
+	depth := c.waiters.count
+	if depth == c.reply_arenas.count {
+		a := (memory.new(memory.Growing_Arena, c.allocator) or_else nil)
+		a^ = memory.growing_arena_make(os.page_allocator())
+		collections.append(&c.reply_arenas, a)
+	}
+	memory.clear(c.reply_arenas.data[depth])
+	collections.append(&c.waiters, Waiter{serial = serial})
+	defer (collections.pop(&c.waiters) or_else {})
+	for {
+		// (what an outer call read and had not routed yet, when this is a call in a handler: the socket has nothing more to say)
+		route_buffered(c)
+		// (an index: a call in a handler may have moved the list)
+		if w := c.waiters.data[depth]; w.done { return w.msg, w.msg.type == .Method_Return }
+		if c.state == .Lost { return {}, false }
+		if remaining_ms(deadline, limit) <= 0 { return {}, false }
+		pump(c, remaining_ms(deadline, limit))
+	}
+}
+
+// Sends a method call and returns at once; `handler` runs from dispatch() when the reply arrives, or with a nil message
+// on timeout or when the bus goes away. deadline_ms: 0 = no deadline. conn_close runs none of them. A deadline fires in
+// dispatch: a loop that sleeps on conn_fd with no timeout of its own hears of it at the next thing the bus says.
+// `interactive`: as for `call`.
+call_async :: proc(c: ^Conn, destination, path, iface, member, signature: string, body: []u8, handler: Reply_Handler, user: rawptr, deadline_ms := DEFAULT_CALL_TIMEOUT_MS, interactive: bool = false) -> bool {
+	if !conn_open(c) { return false }
+	serial := send_message(c, .Method_Call, call_flags(interactive), path, iface, member, destination, "", 0, signature, body)
+	if serial == 0 { return false }
+	dl: i64 = 0
+	if deadline_ms > 0 { dl = i64(time.monotonic_now()) + i64(deadline_ms) * NS_PER_MS }
+	collections.append(&c.pending, Pending{serial = serial, handler = handler, user = user, deadline = dl})
+	return true
+}
+
+// `call` with file descriptors: each 'h' argument of `body` is an index into `fds` (w_u32). The connection must have
+// asked for them (connect_bus's `unix_fds`) and the bus agreed (conn_unix_fds); else ok is false and nothing is sent.
+// The descriptors stay the caller's: the bus has its own copies once the call is sent.
+call_with_fds :: proc(c: ^Conn, destination, path, iface, member, signature: string, body: []u8, fds: []i32, timeout_ms := DEFAULT_CALL_TIMEOUT_MS) -> (msg: Message, ok: bool) {
+	if !conn_open(c) || (len(fds) > 0 && !c.unix_fds) { return {}, false }
+	serial := send_message(c, .Method_Call, 0, path, iface, member, destination, "", 0, signature, body, fds)
+	if serial == 0 { return {}, false }
+	return call_wait(c, serial, timeout_ms)
+}
+
+// Sends a method call expecting no reply (NO_REPLY_EXPECTED), fire and forget.
+call_noreply :: proc(c: ^Conn, destination, path, iface, member, signature: string, body: []u8) -> bool {
+	if !conn_open(c) { return false }
+	return send_message(c, .Method_Call, FLAG_NO_REPLY_EXPECTED, path, iface, member, destination, "", 0, signature, body) != 0
+}
+
+// Emits a signal from this connection (a service we export, such as the StatusNotifierItem's NewIcon).
+emit_signal :: proc(c: ^Conn, path, iface, member, signature: string, body: []u8) -> bool {
+	if !conn_open(c) { return false }
+	return send_message(c, .Signal, 0, path, iface, member, "", "", 0, signature, body) != 0
+}
+
+// Replies to a method call we received (a return with a body, or an error).
+reply_return :: proc(c: ^Conn, to: ^Message, signature: string, body: []u8) -> bool {
+	if !conn_open(c) { return false }
+	return send_message(c, .Method_Return, 0, "", "", "", to.sender, "", to.serial, signature, body) != 0
+}
+reply_error :: proc(c: ^Conn, to: ^Message, error_name, message: string) -> bool {
+	if !conn_open(c) { return false }
+	w := writer_make(context.temp_allocator)
+	w_string(&w, message)
+	return send_message(c, .Error, 0, "", "", "", to.sender, error_name, to.serial, "s", collections.to_slice(&w.buf)) != 0
+}
+
+// A message can go: Hello goes before the connection is Ready.
+@(private)
+conn_open :: proc(c: ^Conn) -> bool { return c != nil && c.state != .Lost }
+
+// The message's serial; 0 when it could not be sent, which is why no message has that one (the spec forbids it too).
+@(private)
+send_message :: proc(c: ^Conn, type: Msg_Type, flags: u8, path, iface, member, destination, error_name: string, reply_serial: u32, signature: string, body: []u8, fds: []i32 = nil) -> u32 {
+	serial := c.serial
+	c.serial += 1
+	if c.serial == 0 { c.serial = 1 }
+	bytes := build_message(serial, type, flags, path, iface, member, destination, error_name, reply_serial, signature, body, context.temp_allocator, u32(len(fds)))
+	if !send_with_fds(c.fd, bytes, fds) { conn_lost(c); return 0 }
+	return serial
+}
+
+@(private)
+remaining_ms :: proc(start: time.Monotonic_Instant, limit_ms: int) -> int {
+	el := int(time.duration_milliseconds(time.monotonic_since(start)))
+	r := limit_ms - el
+	return r < 0 ? 0 : r
+}
+
+////////////////////////////////
+// dispatch
+
+// Reads whatever arrived on the socket (without blocking) and routes complete messages. Call it after poll(2) says the
+// fd is readable, or any time to drain. Routes: method returns / errors to the synchronous waiter or an async handler;
+// signals to subscribers; method calls to the exported-object handler. On a lost connection, what was
+// whole when it went is routed, what was not is dropped, and the calls that wait hear of it.
+dispatch :: proc(c: ^Conn) {
+	if c == nil { return }
+	if c.state != .Lost { drain_socket(c) }
+	route_buffered(c)
+	if c.state == .Lost { collections.clear(&c.in_buf) }
+	expire_pending(c)
+}
+
+// Blocks up to timeout_ms waiting for the socket to be readable, then dispatches once. Used by the synchronous call.
+@(private)
+pump :: proc(c: ^Conn, timeout_ms: int) {
+	pfd := Pollfd_C{fd = c.fd, events = POLLIN_C}
+	poll_c(&pfd, 1, i32(timeout_ms))
+	dispatch(c)
+}
+
+@(private)
+drain_socket :: proc(c: ^Conn) {
+	buf: [RECV_CHUNK_BYTES]u8
+	for {
+		n := recv(c.fd, &buf[0], len(buf), 0)
+		if n > 0 {
+			collections.append_slice(&c.in_buf, buf[:n])
+			if n < len(buf) { break }   // likely drained; a full read loops to catch backlog
+			continue
+		}
+		if n == 0 { conn_lost(c); break }
+		#partial switch posix.errno() {
+		case .EINTR:
+			continue
+		case .EAGAIN:   // on the non-blocking socket: nothing more right now
+		case:           // (ECONNRESET: the bus went away with something of ours unread)
+			conn_lost(c)
+		}
+		break
+	}
+}
+
+@(private)
+route_buffered :: proc(c: ^Conn) {
+	for c.in_buf.count >= MIN_MESSAGE_BYTES {
+		// (back to where it was, not emptied: a handler that calls comes here again under its own message)
+		temp := memory.mark(&c.msg_arena)
+		msg, total, ok := parse_message(collections.to_slice(&c.in_buf), mem_arena_allocator(c))
+		if !ok {
+			memory.reset(&c.msg_arena, temp)
+			// no message can be told from the next in what follows: the connection is over
+			if total < 0 { conn_lost(c); collections.clear(&c.in_buf) }
+			break
+		}
+		// the consumed bytes go first: the message is a copy, and a handler that calls must not meet it again
+		copy(collections.to_slice(&c.in_buf), collections.to_slice(&c.in_buf)[total:])
+		_ = collections.resize(&c.in_buf, c.in_buf.count - total)
+		c.running += 1
+		route_one(c, &msg)
+		c.running -= 1
+		memory.reset(&c.msg_arena, temp)
+	}
+}
+
+@(private)
+route_one :: proc(c: ^Conn, msg: ^Message) {
+	#partial switch msg.type {
+	case .Method_Return, .Error:
+		for &w, i in collections.to_slice(&c.waiters) {
+			if w.done || w.serial != msg.reply_serial { continue }
+			// a copy of its own (msg's memory goes back when it is routed)
+			w.msg = message_clone(msg^, memory.allocator(c.reply_arenas.data[i]))
+			w.done = true
+			return
+		}
+		for &p, i in collections.to_slice(&c.pending) {
+			if p.serial == msg.reply_serial {
+				h, u := p.handler, p.user
+				collections.unordered_remove(&c.pending, i)
+				if h != nil { h(u, msg.type == .Method_Return ? .Ok : .Error, msg) }
+				return
+			}
+		}
+	case .Signal:
+		for &s in collections.to_slice(&c.subs) {
+			if s.iface != "" && s.iface != msg.iface { continue }
+			if s.member != "" && s.member != msg.member { continue }
+			if s.path != "" && s.path != msg.path { continue }
+			if s.handler != nil { s.handler(s.user, msg) }
+		}
+	case .Method_Call:
+		export_handle_call(c, msg)
+	}
+}
+
+// One expired call at a time, looked for anew: a handler that calls comes back here and moves the list under any index.
+@(private)
+expire_pending :: proc(c: ^Conn) {
+	now := i64(time.monotonic_now())
+	outer: for {
+		for p, i in collections.to_slice(&c.pending) {
+			if c.state != .Lost && (p.deadline == 0 || now < p.deadline) { continue }
+			collections.unordered_remove(&c.pending, i)
+			if p.handler != nil {
+				c.running += 1
+				p.handler(p.user, c.state == .Lost ? .Disconnected : .Timeout, nil)
+				c.running -= 1
+			}
+			continue outer
+		}
+		return
+	}
+}
+
+////////////////////////////////
+// signals
+
+// Subscribes to a signal: tells the bus to route matching signals here (AddMatch) and runs `handler` on each through
+// dispatch(). Any of iface / member / path may be "" to match all of that kind. Returns a subscription id for
+// unsubscribe (0 on failure).
+subscribe :: proc(c: ^Conn, sender, path, iface, member: string, handler: Signal_Handler, user: rawptr) -> u32 {
+	if !conn_open(c) { return 0 }
+	rule := match_rule(sender, path, iface, member)
+	w := writer_make(context.temp_allocator)
+	w_string(&w, rule)
+	if !call_noreply(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch", "s", collections.to_slice(&w.buf)) {
+		return 0
+	}
+	c.next_sub_id += 1
+	collections.append(&c.subs, Subscription{
+		rule = (strings.clone(rule, c.allocator) or_else ""), iface = (strings.clone(iface, c.allocator) or_else ""), member = (strings.clone(member, c.allocator) or_else ""),
+		path = (strings.clone(path, c.allocator) or_else ""), handler = handler, user = user, id = c.next_sub_id,
+	})
+	return c.next_sub_id
+}
+
+unsubscribe :: proc(c: ^Conn, id: u32) {
+	for &s, i in collections.to_slice(&c.subs) {
+		if s.id != id { continue }
+		w := writer_make(context.temp_allocator)
+		w_string(&w, s.rule)
+		call_noreply(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RemoveMatch", "s", collections.to_slice(&w.buf))
+		memory.free(s.rule, c.allocator); memory.free(s.iface, c.allocator); memory.free(s.member, c.allocator); memory.free(s.path, c.allocator)
+		collections.unordered_remove(&c.subs, i)
+		return
+	}
+}
+
+@(private)
+match_rule :: proc(sender, path, iface, member: string) -> string {
+	b := strings.builder_make(0, context.temp_allocator)
+	strings.builder_write_string(&b, "type='signal'")
+	add :: proc(b: ^strings.Builder, key, val: string) {
+		if val == "" { return }
+		strings.builder_write_byte(b, ',')
+		strings.builder_write_string(b, key)
+		strings.builder_write_string(b, "='")
+		strings.builder_write_string(b, val)
+		strings.builder_write_byte(b, '\'')
+	}
+	add(&b, "sender", sender)
+	add(&b, "interface", iface)
+	add(&b, "member", member)
+	add(&b, "path", path)
+	return strings.to_string(&b)
+}

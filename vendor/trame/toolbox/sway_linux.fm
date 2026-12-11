@@ -1,0 +1,234 @@
+#+build linux
+#module toolbox
+
+// The sway session of the sway module, on Linux.
+
+fmt :: #import "std:format"
+#import "std:os"
+strconv :: #import "std:text/strconv"
+#import "std:strings"
+time :: #import "std:temporal"
+base :: #import "../base"
+tk_process :: #import "../process"
+#import "std:collections"
+#import "std:memory"
+#import "std:threads"
+
+// Wraps `command` (which runs with `command_env`) inside a transient systemd user scope limited to `memory_max` and zero
+// swap. The scope itself starts under the caller's environment (so systemd-run reaches the user's systemd bus), then
+// `env -i` applies `command_env` inside the scope before exec'ing `command`.
+scoped_command :: proc(memory_max: string, command: []string, command_env: []string, allocator: Allocator = context.temp_allocator) -> []string {
+	out := collections.array_make(string, len(command) + len(command_env) + 12, allocator)
+	collections.append_slice(&out, []string{"systemd-run", "--user", "--scope", "-q", "-p", fmt.temp("MemoryMax={}", memory_max), "-p", "MemorySwapMax=0", "--", "env", "-i"})
+	for e in command_env {
+		if e != "" { collections.append(&out, e) }
+	}
+	collections.append_slice(&out, command)
+	return collections.to_slice(&out)
+}
+
+// Extracts the cgroup v2 relative path from the contents of /proc/self/cgroup (the "0::<path>" line).
+cgroup_v2_path :: proc(proc_cgroup: string) -> (path: string, ok: bool) {
+	rest := proc_cgroup
+	for len(rest) > 0 {
+		nl := strings.index_byte(rest, '\n')
+		line := nl >= 0 ? rest[:nl] : rest
+		rest = nl >= 0 ? rest[nl + 1:] : ""
+		if strings.has_prefix(line, "0::") {
+			return strings.trim_space(line[3:]), true
+		}
+	}
+	return "", false
+}
+
+// Walks from `cgroup_path` up to `cgroup_root` reading each directory's `memory.max`. Returns the tightest finite bound
+// in bytes and `bounded = true`, or `(0, false)` when every ancestor is "max" or unreadable.
+cgroup_memory_limit_at :: proc(cgroup_root: string, cgroup_path: string) -> (bytes: u64, bounded: bool) {
+	cur := strings.trim_right(cgroup_path, "/")
+	for {
+		file := fmt.temp("{}{}/memory.max", cgroup_root, cur)
+		if data, err := os.read_entire_file(file, context.temp_allocator); err == .None {
+			text := strings.trim_space(string(data))
+			if text != "" && text != "max" {
+				if v, ok := strconv.parse_u64(text); ok && v > 0 {
+					if !bounded || v < bytes { bytes, bounded = v, true }
+				}
+			}
+		}
+		if cur == "" { break }
+		slash := strings.last_index_byte(cur, '/')
+		if slash <= 0 { cur = "" } else { cur = cur[:slash] }
+	}
+	return
+}
+
+// The finite cgroup v2 memory bound on this process, walking /proc/self/cgroup up to /sys/fs/cgroup.
+cgroup_memory_limit :: proc() -> (bytes: u64, bounded: bool) {
+	data := os.read_entire_file("/proc/self/cgroup", context.temp_allocator) or { return 0, false }
+	path := cgroup_v2_path(string(data)) or { return 0, false }
+	return cgroup_memory_limit_at("/sys/fs/cgroup", path)
+}
+
+// Whether `systemd-run --user --scope` can create a memory-bounded user scope on this host.
+systemd_user_available :: proc() -> bool {
+	return tk_process.run({"systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=64M", "true"}, {}, context.temp_allocator).ok
+}
+
+// Sends SIGTERM to the tree, waits up to `wait`, then closes the tree (closing the life pipe so the keeper sends SIGKILL
+// to the entire process group and reaps the child).
+@(private = "file")
+tree_stop :: proc(t: ^tk_process.Tree, wait: time.Duration = GROUP_STOP_WAIT) {
+	_ = tk_process.tree_signal(t, .Terminate)
+	_, _ = tk_process.tree_wait(t, wait)
+	tk_process.tree_close(t)
+}
+
+// Starts sway in `dir` (made anew) and waits, at most `o.wait`, until it answers on its socket. why: "" when it runs;
+// else what failed (sway_stop still cleans up).
+sway_start :: proc(s: ^Sway, dir: string, o: Sway_Options = Sway_Options{}) -> (why: string) {
+	// (the folder need not exist yet: get_absolute_path resolves only what exists)
+	absolute := dir
+	if !strings.has_prefix(dir, "/") {
+		cwd, _ := os.working_directory(context.temp_allocator)
+		absolute = fmt.temp("{}/{}", cwd, dir)
+	}
+	if absolute == "" || absolute == "/" { return "sway_start: no folder" }
+	s.dir, _ = strings.clone(absolute, context.allocator)
+	_ = os.remove_all(s.dir)
+	s.runtime, _ = strings.clone(fmt.temp("{}/run", s.dir), context.allocator)
+	if os.make_directory_all(s.runtime) != .None { return fmt.temp("{} cannot be made", s.runtime) }
+	_ = os.chmod(s.runtime, {.Read_User, .Write_User, .Execute_User})   // (a runtime directory is the user's alone)
+	homes := collections.array_make(string, 0, context.temp_allocator)
+	if o.homes { collections.append_slice(&homes, []string{"config", "data", "state"}) }
+	if o.cache { collections.append(&homes, "cache") }
+	for h in collections.to_slice(&homes) {
+		if os.make_directory_all(fmt.temp("{}/{}", s.dir, h)) != .None { return fmt.temp("{}/{} cannot be made", s.dir, h) }
+	}
+	conf := fmt.temp("{}/sway.conf", s.dir)
+	if os.write_entire_file(conf, transmute([]u8)(sway_config(o))) != .None { return fmt.temp("{} cannot be written", conf) }
+
+	sway_env := env_with({"WAYLAND_DISPLAY", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "SWAYSOCK", "XDG_CURRENT_DESKTOP"},
+		fmt.temp("XDG_RUNTIME_DIR={}", s.runtime), "WLR_BACKENDS=headless", fmt.temp("WLR_RENDERER={}", o.renderer != "" ? o.renderer : "pixman"),
+		"WLR_LIBINPUT_NO_DEVICES=1", "WLR_HEADLESS_OUTPUTS=1")
+	log := os.open(fmt.temp("{}/sway.log", s.dir), {.Write, .Create, .Trunc}) or { return "sway's log cannot be written" }
+	sway_cmd := [?]string{"sway", "--unsupported-gpu", "-c", conf}
+	cmd: []string = sway_cmd[:]
+	launch_env: []string = sway_env
+	if o.memory_max != "" {
+		cmd = scoped_command(o.memory_max, sway_cmd[:], sway_env, context.temp_allocator)
+		launch_env = nil
+	}
+	tree, serr := tk_process.tree_start({command = cmd, env = launch_env, stdout = log, stderr = log})
+	_ = os.close(log)
+	if serr != .None {
+		if o.memory_max != "" { return "sway does not start in systemd scope (is systemd-run/sway on the PATH?)" }
+		return "sway does not start (is it on the PATH? nix develop has it)"
+	}
+	s.tree, s.up = tree, true
+
+	wait := o.wait > 0 ? o.wait : SWAY_WAIT
+	deadline := time.monotonic_advance(time.monotonic_now(), wait)
+	for s.display == "" || s.ipc == "" {
+		if fis, err := os.read_directory(s.runtime, context.temp_allocator); err == .None {
+			for fi in fis {
+				if s.display == "" && strings.has_prefix(fi.name, "wayland-") && !strings.has_suffix(fi.name, ".lock") { s.display, _ = strings.clone(fi.name, context.allocator) }
+				if s.ipc == "" && strings.has_prefix(fi.name, "sway-ipc.") { s.ipc, _ = strings.clone(fi.fullpath, context.allocator) }
+			}
+		}
+		if s.display != "" && s.ipc != "" { break }
+		if _, ended := tk_process.tree_wait(&s.tree, 0); ended {
+			tk_process.tree_close(&s.tree)
+			s.up = false
+			return fmt.temp("sway ended ({}/sway.log)", s.dir)
+		}
+		if time.monotonic_diff(time.monotonic_now(), deadline) <= 0 { return fmt.temp("sway made no Wayland socket in {} ({}/sway.log)", i64(wait), s.dir) }
+		threads.sleep(SWAY_POLL)
+	}
+
+	extra := collections.array_make(string, 0, context.temp_allocator)
+	collections.append_slice(&extra, []string{fmt.temp("XDG_RUNTIME_DIR={}", s.runtime), fmt.temp("WAYLAND_DISPLAY={}", s.display), fmt.temp("SWAYSOCK={}", s.ipc)})
+	// (the session's own server: an isolated program keeps this display, base.isolated_env)
+	collections.append(&extra, fmt.temp("{}={}/{}", base.ISOLATION_DISPLAY_ENV, s.runtime, s.display))
+	if o.homes {
+		// (HOME is the session's folder: what a program puts under it, an install in ~/.local/opt, stays there, not in
+		// the person's home; and the folders above are under it, so a path a program shows reads "~/config/...", with
+		// no path of the machine in a picture)
+		collections.append_slice(&extra, []string{fmt.temp("HOME={}", s.dir), fmt.temp("XDG_CONFIG_HOME={}/config", s.dir), fmt.temp("XDG_DATA_HOME={}/data", s.dir), fmt.temp("XDG_STATE_HOME={}/state", s.dir)})
+	}
+	if o.cache { collections.append(&extra, fmt.temp("XDG_CACHE_HOME={}/cache", s.dir)) }
+	env := env_with({"DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XDG_CURRENT_DESKTOP"}, ..collections.to_slice(&extra))
+	s.env, _ = memory.make_slice(string, len(env), context.allocator)
+	for e, i in env { s.env[i], _ = strings.clone(e, context.allocator) }
+
+	// (the socket is there before sway reads its config: it answers once its outputs are made)
+	for {
+		if tk_process.run({"swaymsg", "-t", "get_outputs"}, {env = s.env}, context.temp_allocator).ok { return "" }
+		if _, ended := tk_process.tree_wait(&s.tree, 0); ended {
+			tk_process.tree_close(&s.tree)
+			s.up = false
+			return fmt.temp("sway ended ({}/sway.log)", s.dir)
+		}
+		if time.monotonic_diff(time.monotonic_now(), deadline) <= 0 { return fmt.temp("sway does not answer in {} ({}/sway.log)", i64(wait), s.dir) }
+		threads.sleep(SWAY_POLL)
+	}
+}
+
+// Starts `command` in the session, in a process tree of its own, with the session's environment and `env` ("NAME=value",
+// over it); its output in `log` ("": <dir>/<program>.log). sway_wait waits for its end and its exit code; sway_stop
+// stops it, and the keeper kills it if this process dies (even on SIGKILL).
+sway_program :: proc(s: ^Sway, command: []string, env: []string = nil, log: string = "") -> (p: os.Process, why: string) {
+	if !s.up || len(command) == 0 { return {}, "no session" }
+	path := log != "" ? log : fmt.temp("{}/{}.log", s.dir, strings.trim_suffix(command[0][strings.last_index_byte(command[0], '/') + 1:], ".exe"))
+	f := os.open(path, {.Write, .Create, .Trunc}) or { return {}, fmt.temp("{} cannot be written", path) }
+	defer _ = os.close(f)
+	tree := tk_process.tree_start({command = command, env = env_merge(s.env, nil, env), stdout = f, stderr = f}) or { return {}, fmt.temp("{} does not start", command[0]) }
+	collections.append(&s.programs, tree)
+	return tree.process, ""
+}
+
+// The real child pid of a program returned by sway_program (p.pid is its keeper's pid). Returns 0 if not tracked.
+sway_program_pid :: proc(s: ^Sway, p: os.Process) -> int {
+	for t in collections.to_slice(&s.programs) {
+		if int(t.process.pid) == int(p.pid) { return t.pid }
+	}
+	return 0
+}
+
+// Tells the session that the caller already waited/reaped `p` (e.g. cdp.connect_wait), so sway_stop releases its keeper
+// handles without waiting on the pid a second time.
+sway_program_reaped :: proc(s: ^Sway, p: os.Process) {
+	for &t, i in collections.to_slice(&s.programs) {
+		if int(t.process.pid) != int(p.pid) { continue }
+		t.ended = true
+		tk_process.tree_close(&t)
+		collections.unordered_remove(&s.programs, i)
+		return
+	}
+}
+
+// Waits at most `limit` for a program of the session to end (a quit asked). ended: it did, `state` says how, and what it
+// left in its group is killed; else sway_stop stops it.
+sway_wait :: proc(s: ^Sway, p: os.Process, limit: time.Duration) -> (state: os.Process_State, ended: bool) {
+	for &t, i in collections.to_slice(&s.programs) {
+		if int(t.process.pid) != int(p.pid) { continue }
+		end := tk_process.tree_wait(&t, limit) or { return {}, false }
+		tk_process.tree_close(&t)
+		collections.unordered_remove(&s.programs, i)
+		return os.Process_State{pid = int(p.pid), exited = !end.signaled, exit_code = end.code}, true
+	}
+	return {}, false
+}
+
+// Stops the programs of the session, then sway, each with all it started; frees what sway_start kept.
+sway_stop :: proc(s: ^Sway) {
+	for &t in collections.to_slice(&s.programs) { tree_stop(&t) }
+	collections.destroy(&s.programs)
+	if s.up { tree_stop(&s.tree) }
+	for e in s.env { memory.free(e, context.allocator) }
+	memory.free(s.env, context.allocator)
+	memory.free(s.dir, context.allocator)
+	memory.free(s.runtime, context.allocator)
+	memory.free(s.display, context.allocator)
+	memory.free(s.ipc, context.allocator)
+	s^ = {}
+}

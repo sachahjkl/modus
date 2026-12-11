@@ -1,0 +1,280 @@
+#+build modus
+#module platform
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// Modus window backend: connects Trame's platform window/event/pixel interface
+// to a Modus display driver registered by the Modus host module (`modus:trame_host`).
+// Keeps `trame` decoupled from `modus:display` while delivering real windows,
+// input events, clipboard, and BGRA CPU-stage pixel presentation on Modus.
+
+Modus_Driver :: struct {
+	open:          proc(w: ^Window, title: string, size: [2]int) -> bool,
+	destroy:       proc(w: ^Window),
+	poll:          proc(w: ^Window, wait: bool, timeout_ms: int),
+	show_pixels:   proc(w: ^Window, bgra: []u8, size: [2]int, opaque: bool) -> bool,
+	set_title:     proc(w: ^Window, title: string),
+	set_cursor:    proc(w: ^Window, cursor: Cursor),
+	get_clipboard: proc(w: ^Window, allocator: Allocator) -> string,
+	set_clipboard: proc(w: ^Window, text: string),
+	dark_mode:     proc() -> bool,
+}
+
+@(private = "file")
+modus_driver: Modus_Driver
+
+// Registers the Modus display driver callbacks before calling `open_window`.
+modus_driver_register :: proc(driver: Modus_Driver) {
+	modus_driver = driver
+}
+
+// Appends a translated Modus input/window event to `w`'s event queue.
+modus_push_event :: proc(w: ^Window, e: Event) {
+	if w == nil { return }
+	_ = collections.append(&w.events, e)
+}
+
+Native_Window :: struct {
+	modus_handle:    rawptr,
+	cursor:          Cursor,
+	closed:          bool,
+	in_poll:         bool,
+	display:         Display_Info,
+	injected:        collections.Array(Event),
+	returned:        int,
+	keep_events:     bool,
+	paint_requested: bool,
+	stats:           Pump_Stats,
+	buttons_down:    Mouse_Buttons,
+	offscreen:       bool,
+	off_place:       [4]int,
+}
+
+open_window :: proc(title: string, size: [2]int, user: rawptr = nil, on_frame: proc(user: rawptr) = nil, transparent: bool = false, integrated_title: bool = false) -> ^Window {
+	_ = transparent
+	_ = integrated_title
+	if modus_driver.open == nil { return nil }
+	w, err := memory.new(Window)
+	if err != .None || w == nil { return nil }
+	w.size = {max(size.x, 1), max(size.y, 1)}
+	w.dpi_scale = 1
+	w.focused = true
+	w.active = true
+	w.user = user
+	w.on_frame = on_frame
+	if !modus_driver.open(w, title, w.size) {
+		memory.free(w)
+		return nil
+	}
+	return w
+}
+
+open_overlay :: proc(title: string, area: [4]int, keyboard: Overlay_Keyboard = Overlay_Keyboard.On_Demand, user: rawptr = nil, on_frame: proc(user: rawptr) = nil) -> ^Window {
+	_ = keyboard
+	return open_window(title, {area[2], area[3]}, user, on_frame, true, true)
+}
+
+open_window_offscreen :: proc(title: string, size: [2]int, dpi_scale: f32 = 1, user: rawptr = nil, on_frame: proc(user: rawptr) = nil) -> ^Window {
+	_ = title
+	w, err := memory.new(Window)
+	if err != .None || w == nil { return nil }
+	w.offscreen = true
+	w.size = {max(size.x, 1), max(size.y, 1)}
+	w.dpi_scale = dpi_scale > 0 ? dpi_scale : 1
+	w.off_place = {0, 0, w.size.x, w.size.y}
+	w.user = user
+	w.on_frame = on_frame
+	return w
+}
+
+destroy_window :: proc(w: ^Window) {
+	if w == nil { return }
+	if w.destroy_hook != nil {
+		w.destroy_hook(w, w.destroy_hook_user)
+	}
+	if !w.offscreen && modus_driver.destroy != nil {
+		modus_driver.destroy(w)
+	}
+	collections.destroy(&w.events)
+	collections.destroy(&w.batch)
+	collections.destroy(&w.injected)
+	memory.free(w)
+}
+
+poll_events :: proc(w: ^Window, wait: bool, timeout_ms: int = 0) -> []Event {
+	if w == nil || w.in_poll { return nil }
+	w.in_poll = true
+	defer w.in_poll = false
+
+	collections.clear(&w.batch)
+	if !w.offscreen && modus_driver.poll != nil {
+		modus_driver.poll(w, wait, timeout_ms)
+	}
+	for e in collections.to_slice(&w.injected) {
+		_ = collections.append(&w.batch, e)
+	}
+	collections.clear(&w.injected)
+	for e in collections.to_slice(&w.events) {
+		_ = collections.append(&w.batch, e)
+	}
+	collections.clear(&w.events)
+	w.returned = w.batch.count
+	return collections.to_slice(&w.batch)
+}
+
+wait_event :: proc(w: ^Window, timeout_ms: int = 0) {
+	if w != nil && !w.offscreen && modus_driver.poll != nil {
+		modus_driver.poll(w, true, timeout_ms)
+	}
+}
+
+wait_handle :: proc(w: ^Window, handle: rawptr, timeout_ms: int = 0, until_press: bool = false) -> bool {
+	_ = handle
+	_ = until_press
+	wait_event(w, timeout_ms)
+	return false
+}
+
+events_waiting :: proc(w: ^Window) -> bool {
+	if w == nil { return false }
+	return w.events.count > 0 || w.injected.count > 0
+}
+
+inject_event :: proc(w: ^Window, e: Event) {
+	if w == nil { return }
+	_ = collections.append(&w.injected, e)
+}
+
+wake :: proc(w: ^Window) {
+	if w == nil { return }
+	w.woken = true
+}
+
+show_pixels :: proc(w: ^Window, bgra: []u8, size: [2]int, opaque: bool) -> bool {
+	if w == nil || w.offscreen || modus_driver.show_pixels == nil { return false }
+	return modus_driver.show_pixels(w, bgra, size, opaque)
+}
+
+can_show_pixels :: proc(w: ^Window) -> bool {
+	return w != nil && !w.offscreen && modus_driver.show_pixels != nil
+}
+
+drop_pixels :: proc(w: ^Window) { _ = w }
+
+wake_handle :: proc(w: ^Window) -> rawptr { _ = w; return nil }
+wake_signal :: proc(h: rawptr) { _ = h }
+request_close :: proc(w: ^Window) {
+	if w == nil { return }
+	w.closed = true
+	modus_push_event(w, Event{kind = .Close})
+}
+
+frame_shown_ask :: proc(w: ^Window) { _ = w }
+frame_shown_forget :: proc(w: ^Window) { _ = w }
+frame_shown_held :: proc(w: ^Window) { _ = w }
+frame_shown_pending :: proc(w: ^Window) -> bool { _ = w; return false }
+frame_shown_waited_ms :: proc(w: ^Window) -> int { _ = w; return -1 }
+vblank_ask :: proc(h: Surface_Handles) { _ = h }
+vblank_timing :: proc(h: Surface_Handles) -> (v: Vblank_Timing, ok: bool) { _ = h; return }
+
+is_closed :: proc(w: ^Window) -> bool { return w == nil || w.closed }
+is_offscreen :: proc(w: ^Window) -> bool { return w != nil && w.offscreen }
+is_overlay :: proc(w: ^Window) -> bool { _ = w; return false }
+overlay_move :: proc(w: ^Window, area: [4]int) -> bool { _ = w; _ = area; return false }
+is_fullscreen :: proc(w: ^Window) -> bool { _ = w; return false }
+is_maximized :: proc(w: ^Window) -> bool { _ = w; return false }
+is_minimized :: proc(w: ^Window) -> bool { _ = w; return false }
+is_integrated_title :: proc(w: ^Window) -> bool { _ = w; return false }
+is_window_visible :: proc(w: ^Window) -> bool { return w != nil && !w.closed }
+is_window_occluded :: proc(w: ^Window) -> bool { _ = w; return false }
+can_hide_windows :: proc() -> bool { return false }
+system_menu_available :: proc(w: ^Window) -> bool { _ = w; return false }
+system_title_available :: proc(w: ^Window) -> bool { _ = w; return false }
+needs_frame_outline :: proc(w: ^Window) -> bool { _ = w; return false }
+needs_top_border :: proc(w: ^Window) -> bool { _ = w; return false }
+resize_border :: proc(w: ^Window) -> int { return max(int(RESIZE_BAND_PX * w.dpi_scale), 1) }
+
+show_window :: proc(w: ^Window) { _ = w }
+hide_window :: proc(w: ^Window) { _ = w }
+raise_window :: proc(w: ^Window) { _ = w }
+raise_window_token :: proc(w: ^Window, token: string) { _ = w; _ = token }
+minimize :: proc(w: ^Window) { _ = w }
+toggle_maximize :: proc(w: ^Window) { _ = w }
+set_fullscreen :: proc(w: ^Window, on: bool) { _ = w; _ = on }
+set_title :: proc(w: ^Window, title: string) {
+	if w != nil && modus_driver.set_title != nil {
+		modus_driver.set_title(w, title)
+	}
+}
+set_size :: proc(w: ^Window, size: [2]int) {
+	if w != nil {
+		w.size = {max(size.x, 1), max(size.y, 1)}
+	}
+}
+move_window :: proc(w: ^Window, x, y: int) { _ = w; _ = x; _ = y }
+set_integrated_title :: proc(w: ^Window, on: bool) { _ = w; _ = on }
+set_dark_title :: proc(w: ^Window, dark: bool) { _ = w; _ = dark }
+is_dark_title :: proc(w: ^Window) -> bool { _ = w; return dark_mode_preferred() }
+set_border_color :: proc(w: ^Window, rgb: Maybe(u32)) { _ = w; _ = rgb }
+set_square_corners :: proc(w: ^Window, square: bool) { _ = w; _ = square }
+set_backdrop :: proc(w: ^Window, on: bool) -> bool { _ = w; _ = on; return false }
+set_input_region :: proc(w: ^Window, rects: [][4]int) { _ = w; _ = rects }
+clear_input_region :: proc(w: ^Window) { _ = w }
+show_system_menu :: proc(w: ^Window, pos: [2]f32) { _ = w; _ = pos }
+set_app_id :: proc(id: string) { _ = id }
+
+get_placement :: proc(w: ^Window) -> Placement {
+	_ = w
+	return {}
+}
+set_placement :: proc(w: ^Window, p: Placement) { _ = w; _ = p }
+client_origin :: proc(w: ^Window) -> [2]int { _ = w; return {} }
+positions_known :: proc(w: ^Window) -> bool { _ = w; return false }
+outer_rect :: proc(w: ^Window) -> [4]int {
+	if w == nil { return {} }
+	return {0, 0, w.size.x, w.size.y}
+}
+monitor_size :: proc(w: ^Window) -> [2]int {
+	if w == nil { return {1920, 1080} }
+	return {max(w.size.x, 1280), max(w.size.y, 720)}
+}
+window_output_name :: proc(w: ^Window) -> string { _ = w; return "modus-0" }
+
+native_surface_handles :: proc(w: ^Window) -> Surface_Handles { _ = w; return {} }
+
+display_info :: proc(w: ^Window) -> Display_Info {
+	_ = w
+	return {hz = DISPLAY_FALLBACK_HZ, max_hz = DISPLAY_FALLBACK_HZ, numerator = DISPLAY_FALLBACK_HZ, denominator = 1, source = .Default}
+}
+display_invalidate :: proc(w: ^Window) { _ = w }
+display_live_hz :: proc(w: ^Window) -> (hz: f64, ok: bool) { _ = w; return 60, true }
+
+get_clipboard :: proc(w: ^Window, allocator: Allocator = context.allocator, loc := #caller_location) -> string {
+	_ = loc
+	if w != nil && modus_driver.get_clipboard != nil {
+		return modus_driver.get_clipboard(w, allocator)
+	}
+	return ""
+}
+set_clipboard :: proc(w: ^Window, text: string) {
+	if w != nil && modus_driver.set_clipboard != nil {
+		modus_driver.set_clipboard(w, text)
+	}
+}
+
+dark_mode_preferred :: proc(loc := #caller_location) -> bool {
+	_ = loc
+	if modus_driver.dark_mode != nil {
+		return modus_driver.dark_mode()
+	}
+	return true
+}
+@(private) color_scheme_watch :: proc() {}
+@(private) animations_watch :: proc() {}
+wheel_lines :: proc(across: bool = false) -> f32 { _ = across; return input_defaults().wheel_lines }
+
+app_icon_rgba :: proc(size: int, allocator: Allocator = context.allocator) -> (pixels: []u8, ok: bool) { _ = size; _ = allocator; return nil, false }
+activation_token_from_env :: proc(allocator: Allocator = context.allocator) -> string { _ = allocator; return "" }
+system_font_path :: proc(file: string, allocator: Allocator = context.temp_allocator) -> string { _ = file; _ = allocator; return "" }

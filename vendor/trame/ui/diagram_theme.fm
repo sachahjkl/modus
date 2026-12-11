@@ -1,0 +1,10 @@
+#module ui
+
+// The look of the diagrams a program draws (Mermaid's themes): the program's lightness, or one the person chose. A
+// chosen one is drawn on its own background (markdown.diagram_block, diagram_view): a light diagram in a dark program
+// keeps its contrast. Set from the standard preference appearance.diagram_theme (prefs_page.standard_apply).
+Diagram_Theme :: enum u8 { Program, Light, Dark, Neutral, Forest }
+
+// A program's diagrams in `t`, in every view of the State. The cache lays them out again in it once.
+set_diagram_theme :: proc(s: ^State, t: Diagram_Theme) { s.diagram_theme = t }
+diagram_theme :: proc(s: ^State) -> Diagram_Theme { return s.diagram_theme }

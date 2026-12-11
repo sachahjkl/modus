@@ -1,0 +1,629 @@
+// Package terminal: a local terminal in one call per build. It joins trame:pty (the child on a pseudo-terminal), trame:vt
+// (Ghostty's emulation) and trame:term (the grid): a program starts a shell or a command, builds its grid each frame and
+// routes its events to it. Docs: docs/terminal.md. Intent: src/md/features/local-terminal.md.
+//
+//	t := terminal.start(&app.ui, {command = {"make"}, dir = folder, on_exit = done, user = &app})   // returns at once
+//	terminal.build(t, style)                         // each frame: the grid, all the room it is given
+//	terminal.event(t, e)                             // the keys to it when it has the keyboard, the pointer over it
+//	terminal.destroy(t)                              // the child ends; the threads end on their own
+//
+// Every pty call blocks: none runs on the interface's thread. Its threads:
+//
+//	the start's chore (ui.task)   pty.start, then the three threads below; a failure comes back as Failed
+//	the reader                    pty.read into the inbox, a post to feed it; at the child's end, its code, posted
+//	the writer                    pty.write of the outbox (what is typed, pasted, the emulation's answers)
+//	the keeper                    pty.resize once the grid rests, pty.stop; at destroy: stop, join the reader and the
+//	                              writer, pty.destroy, then it ends (self-cleaning)
+//
+// The writer is apart from the keeper: a write waits while the child does not read, and the keeper must still stop it.
+//
+// Lifetime. The Terminal is the interface's: the emulation, the grid, the state the program reads; destroy frees it at
+// once. What the threads touch is a Core on the heap, counted (atomics): the Terminal holds one reference, the start's
+// chore one, each thread one, each post in flight one. The posts go through a ui.task_link, which outlives the State:
+// a post whose State is gone is lost, and its lost releases its reference. Core.t is the way back to the Terminal: the
+// interface's thread clears it at destroy, and every posted answer looks at it first. So a post that comes after destroy
+// (output, the end, the start's answer) touches nothing freed, and the last reference frees the Core, on whichever
+// thread lets it go. The reader's inbox is bounded (INBOX_MOST): a child that writes without end waits for the frames.
+#module terminal
+
+#import "base:runtime"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
+@(require) #import "std:text/ascii"   // (used only on Windows)
+#import "../platform"
+pty :: #import "../pty"
+#import "../term"
+#import "../ui"
+vt :: #import "../vt"
+#import "std:collections"
+#import "std:memory"
+#import "base:target"
+
+// What a terminal is doing. Starting -> Running -> Exited; Starting -> Failed (no child), or Exited (it ended at once).
+State :: enum u8 {
+	Starting,   // the start's chore has not answered
+	Running,
+	Exited,     // the child ended: exit_code. The grid stays, to read
+	Failed,     // no child: failure says why
+}
+
+Options :: struct {
+	command:    []string,    // the program and its arguments (nil: the user's shell: $SHELL or /bin/sh; Windows %COMSPEC% or cmd.exe)
+	dir:        string,      // its working folder ("": this process's)
+	env:        []string,    // NAME=value on top of this process's environment, which gets TERM and COLORTERM unless given here
+	colours:    vt.Colours,
+	scrollback: int,         // rows kept above the screen (0: vt.SCROLLBACK_DEFAULT)
+	cols, rows: int,         // the size until the grid is laid out (0: 80 by 24)
+	user:       rawptr,      // goes to each callback
+	on_title:   proc(user: rawptr, title: string),   // the child set its title (read during the call)
+	on_exit:    proc(user: rawptr, code: int),       // the child ended (once): its code, or 128 + the signal that ended it
+	on_fail:    proc(user: rawptr, why: string),     // no child could start (once; read during the call)
+}
+
+// What the child is told it runs in, unless the program's env says otherwise.
+TERM_DEFAULT :: "xterm-256color"
+COLORTERM_DEFAULT :: "truecolor"
+COLS_DEFAULT :: 80
+ROWS_DEFAULT :: 24
+// Bytes read from the child and not fed yet: beyond, the reader waits for a frame (a child that writes without end
+// fills no memory).
+INBOX_MOST :: 1 << 20
+// What one read takes at most.
+READ_CHUNK :: 64 * 1024
+
+Terminal :: struct {
+	options:   Options,       // the callbacks (the command, dir and env went to the Core)
+	state:     State,
+	code:      int,           // Exited's
+	why:       string,        // Failed's
+	pid:       int,           // the child's, once Running (0 before)
+	emulation: ^vt.Terminal,  // nil: TRAME_VT is off
+	view:      term.View,
+	core:      ^Core,
+	allocator: Allocator,
+	group:     ^Group,
+}
+
+// What the threads and the posts share with the interface. Its memory is the heap's: the last reference frees it on
+// any thread.
+Core :: struct {
+	refs:        Atomic(int),
+	t:           ^Terminal,      // the interface's thread only: nil once destroyed
+	link:        ^ui.Task_Box,   // to the interface's thread (ui.task_link), past the State's end
+	command:     []string,       // the start's (copies)
+	dir:         string,
+	env:         []string,
+	lock:        sync.Mutex,     // guards what follows
+	work:        sync.Cond,      // the writer and the keeper wait on it
+	room:        sync.Cond,      // the reader waits on it while the inbox is full
+	closing:     bool,           // destroy: everything ends
+	stop_asked:  bool,
+	started:     bool,           // the threads run (set by the start's chore)
+	p:           ^pty.Pty,
+	reader:      ^thread.Thread,
+	writer:      ^thread.Thread,
+	outbox:      collections.Array(u8),    // for the child
+	size:        [2]int,         // the grid's, as it rests
+	size_sent:   [2]int,         // the keeper's, as it takes it
+	size_told:   [2]int,         // the child's, once its pseudo-terminal has it
+	inbox:       collections.Array(u8),    // from the child, not fed yet
+	wake_posted: bool,           // a post to feed the inbox is in flight
+	why:         string,         // the start's failure
+	pid:         int,
+	code:        int,            // the child's end
+	feeding:     collections.Array(u8),    // the interface's: the inbox, swapped out to be fed without the lock
+	resizes:     Atomic(int),    // the sizes the child was told: what a test counts
+}
+
+// The Cores not yet freed: a child, a thread or a post of a terminal still ends (atomic).
+@(private = "file") live_cores: Atomic(int)
+
+// Starts `o.command` (nil: the user's shell) on a pseudo-terminal, on a chore: returns at once, Starting. Call it on the
+// interface's thread of `s`. Without the emulation (vt.AVAILABLE false) it is Failed at once.
+start :: proc(s: ^ui.State, o: Options, allocator: Allocator = context.allocator) -> ^Terminal {
+	t, _ := memory.new(Terminal, allocator)
+	t.allocator = allocator
+	t.options = o
+	t.options.command, t.options.dir, t.options.env = nil, "", nil
+	cols := o.cols > 0 ? o.cols : COLS_DEFAULT
+	rows := o.rows > 0 ? o.rows : ROWS_DEFAULT
+	c := core_new()
+	c.t, c.size, c.size_sent = t, {cols, rows}, {cols, rows}
+	t.core = c
+	callbacks := vt.Callbacks{user = c, send = on_send, title = on_title, resized = on_resized}
+	t.emulation = vt.create(cols, rows, callbacks, o.colours, o.scrollback > 0 ? o.scrollback : vt.SCROLLBACK_DEFAULT, allocator)
+	term.init(&t.view, vt.source(t.emulation), cols, rows, allocator)
+	if t.emulation == nil {
+		fail(t, "this program has no terminal emulation (built without TRAME_VT)")
+		return t
+	}
+	heap := os.heap_allocator()
+	c.command, _ = memory.make_slice(string, len(o.command), heap)
+	for a, i in o.command { c.command[i] = (strings.clone(a, heap) or_else "") }
+	c.dir = (strings.clone(o.dir, heap) or_else "")
+	c.env, _ = memory.make_slice(string, len(o.env), heap)
+	for e, i in o.env { c.env[i] = (strings.clone(e, heap) or_else "") }
+	c.link = ui.task_link(s)
+	c.refs.add(1)   // (the chore's)
+	ui.task(s, start_work, start_done, c, core_lost)
+	return t
+}
+
+// The grid, all the room it is given (term.build): its box is "###term_box", the zoom zone showing `zoom_key`. What the
+// child wrote is fed before the build, when the posts run.
+build :: proc(t: ^Terminal, style: term.Style, take_focus: bool = false, zoom_key: string = "") -> (box: ^ui.Box, sig: ui.Signal) {
+	box, sig = term.build(&t.view, style, take_focus, zoom_key)
+	if g := t.group; g != nil {
+		group_sync(g)
+	}
+	return
+}
+
+// One event for the grid (term.event): the keys when it has the keyboard, the pointer over it or holding a press. The
+// Outcome says what is the program's (the clipboard, a menu).
+event :: proc(t: ^Terminal, e: platform.Event) -> term.Outcome { return term.event(&t.view, e) }
+
+// Bytes for the child, as they are (nothing once destroyed or ended: dropped).
+write :: proc(t: ^Terminal, bytes: string) { on_send(t.core, bytes) }
+
+// Text pasted: in brackets when the child asks for them (term.paste).
+paste :: proc(t: ^Terminal, text: string) { term.paste(&t.view, text) }
+
+// Ends the child and what it started; the grid stays, to read. The state becomes Exited when its end comes back.
+stop :: proc(t: ^Terminal) {
+	c := t.core
+	sync.mutex_lock(&c.lock)
+	c.stop_asked = true
+	sync.cond_broadcast(&c.work)
+	sync.mutex_unlock(&c.lock)
+}
+
+// Frees the terminal at once: its child ends, its threads end on their own and free what they hold. Call it on the
+// interface's thread, out of a build (the last build's box still points to the grid until the next).
+destroy :: proc(t: ^Terminal) {
+	if t == nil { return }
+	if t.group != nil { group_remove(t.group, t) }
+	c := t.core
+	c.t = nil
+	sync.mutex_lock(&c.lock)
+	c.closing = true
+	sync.cond_broadcast(&c.work)
+	sync.cond_broadcast(&c.room)
+	sync.mutex_unlock(&c.lock)
+	core_release(c)
+	term.destroy(&t.view)
+	vt.destroy(t.emulation, t.allocator)
+	memory.free(t.why, t.allocator)
+	memory.free(t, t.allocator)
+}
+
+state :: proc(t: ^Terminal) -> State { return t.state }
+
+// The child's code once Exited: its exit code, or 128 + the signal that ended it.
+exit_code :: proc(t: ^Terminal) -> int { return t.code }
+
+// Why it is Failed ("" otherwise).
+failure :: proc(t: ^Terminal) -> string { return t.why }
+
+// The child's process id once Running (0 before, and when Failed).
+pid :: proc(t: ^Terminal) -> int { return t.pid }
+
+// The title the child set last ("": none). Valid until the next frame.
+title :: proc(t: ^Terminal) -> string { return vt.title(t.emulation) }
+
+// The screen and its scrollback as the child wrote them (a line the grid wrapped is one line): what a program searches.
+text :: proc(t: ^Terminal, allocator: Allocator = context.temp_allocator) -> string { return vt.text(t.emulation, allocator) }
+
+// Row `y` of the rows shown (0: the top), as last drawn (term.row_text). The whole scrollback: text.
+row_text :: proc(t: ^Terminal, y: int, allocator: Allocator = context.temp_allocator) -> string {
+	return term.row_text(&t.view, y, allocator)
+}
+
+// The grid, for what this package does not wrap (select_all, zoom_set, recolour, the scrollbar).
+view :: proc(t: ^Terminal) -> ^term.View { return &t.view }
+
+// The program's colours (a new theme).
+recolour :: proc(t: ^Terminal, colours: vt.Colours) {
+	vt.recolour(t.emulation, colours)
+	term.recolour(&t.view)
+}
+
+// How many terminals still end: a child, a thread or a post that holds their shared part. A program's end (a test) may
+// wait, with a bound, until it is 0.
+live :: proc() -> int { return live_cores.load() }
+
+////////////////////////////////
+// The interface's side
+
+@(private = "file")
+fail :: proc(t: ^Terminal, why: string) {
+	t.state = .Failed
+	t.why = (strings.clone(why, t.allocator) or_else "")
+	if t.options.on_fail != nil { t.options.on_fail(t.options.user, t.why) }
+}
+
+// The emulation's bytes for the child: what is typed, pasted, the mouse, its answers.
+@(private = "file")
+on_send :: proc(user: rawptr, bytes: string) {
+	c := (^Core)(user)
+	if len(bytes) == 0 { return }
+	sync.mutex_lock(&c.lock)
+	if !c.closing {
+		collections.append_slice(&c.outbox, transmute([]u8)bytes)
+		sync.cond_broadcast(&c.work)
+	}
+	sync.mutex_unlock(&c.lock)
+}
+
+@(private = "file")
+on_title :: proc(user: rawptr, title: string) {
+	c := (^Core)(user)
+	if t := c.t; t != nil && t.options.on_title != nil { t.options.on_title(t.options.user, title) }
+}
+
+// The grid rests at a new size (trame:term says it once): the keeper tells the child.
+@(private = "file")
+on_resized :: proc(user: rawptr, cols, rows: int, cell: [2]int) {
+	c := (^Core)(user)
+	sync.mutex_lock(&c.lock)
+	c.size = {cols, rows}
+	sync.cond_broadcast(&c.work)
+	sync.mutex_unlock(&c.lock)
+}
+
+@(private = "file")
+start_done :: proc(d: rawptr, word: u64) {
+	c := (^Core)(d)
+	defer core_release(c)
+	t := c.t
+	if t == nil { return }
+	if !c.started {
+		fail(t, c.why)
+		return
+	}
+	t.pid = c.pid
+	if t.state == .Starting { t.state = .Running }   // (the end may have come first)
+}
+
+// What came from the child goes to the emulation; the post's frame draws it.
+@(private = "file")
+output_done :: proc(d: rawptr, word: u64) {
+	c := (^Core)(d)
+	defer core_release(c)
+	feed(c)
+}
+
+@(private = "file")
+exit_done :: proc(d: rawptr, word: u64) {
+	c := (^Core)(d)
+	defer core_release(c)
+	feed(c)
+	t := c.t
+	if t == nil { return }
+	sync.mutex_lock(&c.lock)
+	code := c.code
+	sync.mutex_unlock(&c.lock)
+	t.state, t.code, t.pid = .Exited, code, c.pid
+	if t.options.on_exit != nil { t.options.on_exit(t.options.user, code) }
+}
+
+@(private = "file")
+feed :: proc(c: ^Core) {
+	t := c.t
+	if t == nil { return }
+	sync.mutex_lock(&c.lock)
+	c.inbox, c.feeding = c.feeding, c.inbox
+	c.wake_posted = false
+	sync.cond_broadcast(&c.room)
+	sync.mutex_unlock(&c.lock)
+	vt.feed(t.emulation, string(collections.to_slice(&c.feeding)))
+	collections.clear(&c.feeding)
+}
+
+////////////////////////////////
+// The Core, shared
+
+@(private = "file")
+core_new :: proc() -> ^Core {
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	c, _ := memory.new(Core, context.allocator)
+	c.refs.store(1)
+	c.outbox = collections.array_make(u8, 0, context.allocator)
+	c.inbox = collections.array_make(u8, 0, context.allocator)
+	c.feeding = collections.array_make(u8, 0, context.allocator)
+	live_cores.add(1)
+	return c
+}
+
+@(private = "file")
+core_release :: proc(c: ^Core) {
+	if c.refs.sub(1) != 1 { return }
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	for a in c.command { memory.free(a, context.allocator) }
+	memory.free(c.command, context.allocator)
+	memory.free(c.dir, context.allocator)
+	for e in c.env { memory.free(e, context.allocator) }
+	memory.free(c.env, context.allocator)
+	collections.destroy(&c.outbox)
+	collections.destroy(&c.inbox)
+	collections.destroy(&c.feeding)
+	memory.free(c.why, context.allocator)
+	ui.task_link_release(c.link)
+	memory.free(c, context.allocator)
+	live_cores.sub(1)
+}
+
+// A post or the start's answer that will never run (the State went): its reference goes.
+@(private = "file")
+core_lost :: proc(d: rawptr) { core_release((^Core)(d)) }
+
+// `fn(c)` on the interface's thread, with a reference of its own.
+@(private = "file")
+core_post :: proc(c: ^Core, fn: ui.Post_Proc) {
+	c.refs.add(1)
+	ui.task_link_post(c.link, fn, c, core_lost)
+}
+
+////////////////////////////////
+// The threads
+
+// On a chore: the child, then its threads. A destroy that came meanwhile ends the child here.
+@(private = "file")
+start_work :: proc(d: rawptr) {
+	c := (^Core)(d)
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	sync.mutex_lock(&c.lock)
+	closing, size := c.closing, c.size
+	sync.mutex_unlock(&c.lock)
+	if closing { return }
+	command := c.command
+	shell: [1]string
+	if len(command) == 0 {
+		shell[0] = user_shell()
+		command = shell[:]
+	}
+	defer if len(c.command) == 0 { memory.free(shell[0], context.allocator) }
+	process, _ := os.environ_list(context.allocator)
+	env := environment(process, c.env)
+	p, err := pty.start({command = command, dir = c.dir, env = env, cols = size.x, rows = size.y})
+	memory.free(env, context.allocator)
+	for e in process { memory.free(e, context.allocator) }
+	memory.free(process, context.allocator)
+	if err != .None {
+		if err == .Unsupported {
+			c.why = (strings.clone("no pseudo-terminal on this system", context.allocator) or_else "")
+		} else {
+			c.why = fmt.to_string("{}: {}", command[0], os.error_string(err), allocator = context.allocator)
+		}
+		return
+	}
+	sync.mutex_lock(&c.lock)
+	closing = c.closing
+	if !closing {
+		c.p, c.size_sent, c.size_told, c.pid = p, size, size, p.tree.pid
+		c.started = true
+	}
+	sync.mutex_unlock(&c.lock)
+	if closing {
+		pty.destroy(p)
+		return
+	}
+	// (out of the lock: the interface's keys and sizes take it. A destroy from now on is the keeper's: it joins these)
+	ctx := Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+	ctx.allocator = os.heap_allocator()
+	c.refs.add(3)
+	c.reader = thread.create_and_start_with_data(rawptr(c), reader_run, ctx)
+	c.writer = thread.create_and_start_with_data(rawptr(c), writer_run, ctx)
+	thread.create_and_start_with_data(rawptr(c), keeper_run, ctx, self_cleanup = true)
+}
+
+// The user's shell: $SHELL (Windows: %COMSPEC%), else the system's.
+@(private = "file")
+user_shell :: proc() -> string {
+	#if target.OS == .Windows {
+		if s, ok := os.lookup_env("COMSPEC", context.allocator); ok && s != "" { return s }
+		return (strings.clone("cmd.exe", context.allocator) or_else "")
+	} else {
+		if s, ok := os.lookup_env("SHELL", context.allocator); ok && s != "" { return s }
+		return (strings.clone("/bin/sh", context.allocator) or_else "")
+	}
+}
+
+// The child's environment: this process's, less its TERM and COLORTERM (they describe the terminal this process runs
+// in, not the emulation), then TERM_DEFAULT and COLORTERM_DEFAULT, then the program's on top. The strings are
+// `process`'s and `extra`'s: delete the slice only.
+@(private = "file")
+environment :: proc(process, extra: []string) -> []string {
+	out := collections.array_make(string, len(process) + len(extra) + 2, context.allocator)
+	given :: proc(list: []string, name: string) -> bool {
+		for e in list { if same_name(env_name(e), name) { return true } }
+		return false
+	}
+	for e in process {
+		name := env_name(e)
+		if same_name(name, "TERM") || same_name(name, "COLORTERM") || given(extra, name) { continue }
+		collections.append(&out, e)
+	}
+	if !given(extra, "TERM") { collections.append(&out, "TERM=" + TERM_DEFAULT) }
+	if !given(extra, "COLORTERM") { collections.append(&out, "COLORTERM=" + COLORTERM_DEFAULT) }
+	collections.append_slice(&out, extra)
+	return collections.to_slice(&out)
+}
+
+@(private = "file")
+env_name :: proc(e: string) -> string {
+	if i := strings.index_byte(e, '='); i > 0 { return e[:i] }   // (Windows' "=C:=C:\..." keeps its leading '=')
+	return e
+}
+
+@(private = "file")
+same_name :: proc(a, b: string) -> bool {
+	#if target.OS == .Windows { return ascii.equal_fold(a, b) } else { return a == b }
+}
+
+// Reads the child until its end, into the inbox; one post at a time asks the interface to feed it. Then the child's
+// code, posted.
+@(private = "file")
+reader_run :: proc(d: rawptr) {
+	c := (^Core)(d)
+	buf, _ := memory.make_slice(u8, int(READ_CHUNK), context.allocator)
+	defer memory.free(buf, context.allocator)
+	for {
+		n, err := pty.read(c.p, buf)
+		if n <= 0 || err != .None { break }
+		sync.mutex_lock(&c.lock)
+		for c.inbox.count >= INBOX_MOST && !c.closing { sync.cond_wait(&c.room, &c.lock) }
+		post := false
+		if !c.closing {
+			collections.append_slice(&c.inbox, buf[:n])
+			post = !c.wake_posted
+			c.wake_posted = true
+		}
+		sync.mutex_unlock(&c.lock)
+		if post { core_post(c, output_done) }
+	}
+	_, code := pty.wait(c.p, -1)
+	sync.mutex_lock(&c.lock)
+	c.code = code
+	sync.mutex_unlock(&c.lock)
+	core_post(c, exit_done)
+	core_release(c)
+}
+
+// Writes the outbox. A write waits while the child does not read: the keeper's stop ends it.
+@(private = "file")
+writer_run :: proc(d: rawptr) {
+	c := (^Core)(d)
+	mine := collections.array_make(u8, 0, context.allocator)
+	defer collections.destroy(&mine)
+	for {
+		sync.mutex_lock(&c.lock)
+		for !c.closing && c.outbox.count == 0 { sync.cond_wait(&c.work, &c.lock) }
+		if c.closing { sync.mutex_unlock(&c.lock); break }
+		mine, c.outbox = c.outbox, mine
+		sync.mutex_unlock(&c.lock)
+		_, _ = pty.write(c.p, collections.to_slice(&mine))   // (an error: the child is gone, and its end comes through the reader)
+		collections.clear(&mine)
+	}
+	core_release(c)
+}
+
+// The size at rest and stop; at destroy, the end of everything. It frees its own thread.
+@(private = "file")
+keeper_run :: proc(d: rawptr) {
+	c := (^Core)(d)
+	for {
+		sync.mutex_lock(&c.lock)
+		for !c.closing && !c.stop_asked && c.size == c.size_sent { sync.cond_wait(&c.work, &c.lock) }
+		closing, stop := c.closing, c.stop_asked
+		c.stop_asked = false
+		size := c.size
+		resize := size != c.size_sent
+		c.size_sent = size
+		sync.mutex_unlock(&c.lock)
+		if closing { break }
+		if stop { pty.stop(c.p) }
+		if resize {
+			_ = pty.resize(c.p, size.x, size.y)
+			c.resizes.add(1)
+			sync.mutex_lock(&c.lock)
+			c.size_told = size
+			sync.mutex_unlock(&c.lock)
+		}
+	}
+	pty.stop(c.p)               // (wakes the reader; a write that waits fails)
+	thread.destroy(c.reader)    // (joins)
+	thread.destroy(c.writer)
+	pty.destroy(c.p)
+	core_release(c)
+}
+////////////////////////////////
+// A program's terminals and its windows' events
+
+// The terminals of a program, and who has the keys and the pointer: delegates event routing to `term.Group` (all its
+// overlay, floating-window, shortcut and dialog-press rules apply here; a program with non-local grids uses `term.Group`
+// directly). `group_destroy` also destroys every local terminal still in the group.
+Group :: struct {
+	grids:   term.Group,
+	list:    collections.Array(^Terminal),
+	focused: ^Terminal,   // the grid whose box has the keyboard
+	pressed: ^Terminal,   // the grid that holds a press of the pointer
+	// What the group cannot do alone: the menu of a grid at a point (a right click; nil: none)
+	user:    rawptr,
+	on_menu: proc(user: rawptr, t: ^Terminal, at: [2]f32),
+}
+
+@(private = "file")
+group_of_view :: proc(g: ^Group, v: ^term.View) -> ^Terminal {
+	if v == nil { return nil }
+	for t in collections.to_slice(&g.list) { if &t.view == v { return t } }
+	return nil
+}
+
+@(private = "file")
+group_sync :: proc(g: ^Group) {
+	g.focused = group_of_view(g, g.grids.focused)
+	g.pressed = group_of_view(g, g.grids.pressed)
+}
+
+@(private = "file")
+group_menu_forward :: proc(user: rawptr, v: ^term.View, at: [2]f32) {
+	g := (^Group)(user)
+	if g == nil || g.on_menu == nil { return }
+	if t := group_of_view(g, v); t != nil { g.on_menu(g.user, t, at) }
+}
+
+group_add :: proc(g: ^Group, t: ^Terminal) {
+	if t == nil || t.group == g { return }
+	t.group = g
+	collections.append(&g.list, t)
+	term.group_add(&g.grids, &t.view)
+}
+
+// (destroy calls it)
+group_remove :: proc(g: ^Group, t: ^Terminal) {
+	for x, i in collections.to_slice(&g.list) { if x == t { collections.ordered_remove(&g.list, i); break } }
+	term.group_remove(&g.grids, &t.view)
+	group_sync(g)
+	t.group = nil
+}
+
+group_destroy :: proc(g: ^Group) {
+	for g.list.count > 0 { destroy(g.list.data[g.list.count - 1]) }
+	term.group_destroy(&g.grids)
+	collections.destroy(&g.list)
+	g^ = {}
+}
+
+// Before a window's build: what it shows is shown again only if it is built.
+group_begin :: proc(g: ^Group, st: ^ui.State) {
+	term.group_begin(&g.grids, st)
+}
+
+// After a window's build (its late views too): a grid of it that was not built loses the keys and the press.
+group_end :: proc(g: ^Group, st: ^ui.State) {
+	term.group_end(&g.grids, st)
+	group_sync(g)
+}
+
+// The grid of window `st` under `at` (nil: none).
+group_at :: proc(g: ^Group, st: ^ui.State, at: [2]f32) -> ^Terminal {
+	return group_of_view(g, term.group_at(&g.grids, st, at))
+}
+
+// A window's events, before its interface sees them: those a grid took are gone from the slice returned (`events`'s
+// memory). Copy and paste are done here (the window's clipboard); a menu goes to on_menu.
+group_events :: proc(g: ^Group, st: ^ui.State, events: []platform.Event) -> []platform.Event {
+	prev_user, prev_menu := g.grids.user, g.grids.on_menu
+	if g.on_menu != nil {
+		g.grids.user = g
+		g.grids.on_menu = group_menu_forward
+	}
+	kept := term.group_events(&g.grids, st, events)
+	g.grids.user, g.grids.on_menu = prev_user, prev_menu
+	group_sync(g)
+	return kept
+}

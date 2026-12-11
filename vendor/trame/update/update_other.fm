@@ -1,0 +1,6 @@
+#+build !windows
+#+build !linux
+#module update
+
+// The platform of this program: none that updates itself here yet.
+PLATFORM :: ""

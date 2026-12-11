@@ -1,0 +1,692 @@
+// Package ui: retained-state immediate-mode UI core (a port of raddebugger's ui layer, written in Formula).
+//
+// The model, in short:
+//   * Every frame the app rebuilds a tree of `Box`es between `begin_build` and `end_build`.
+//   * A box has a stable `Key` (hash of its id string under its parent). Boxes persist across frames in a table keyed by
+//     that key, which is where hover/press animation, scroll offsets and text-field state survive rebuilds.
+//   * Layout runs after the build: sizes are `Size`s (pixels, text, percent of parent, sum of children) resolved in the
+//     same passes as raddebugger (standalone, upward-dependent, downward-dependent, violation solving, positions).
+//   * Widgets return a `Signal` computed from last frame's layout and this frame's input.
+//   * Style (font, sizes, padding, tags for the theme, ...) is a stack: `if style({...}) { ... }` overrides it for a
+//     block, `next({...})` overrides it for the next box only.
+#module ui
+
+#import "std:memory"
+trace :: #import "../base"
+#import "../draw"
+#import "../font"
+#import "../platform"
+#import "std:collections"
+
+Vec2  :: draw.Vec2
+Rect  :: draw.Rect
+Color :: draw.Color
+
+Axis :: enum u8 { X, Y }
+
+Key :: distinct u64
+
+////////////////////////////////
+// Sizes
+
+Size_Kind :: enum u8 {
+	None,
+	Pixels,         // value px
+	Text,           // text width/height + (text_pad + value) px of padding on each side
+	Percent,        // value (0..1) of the nearest sized ancestor
+	Children_Sum,   // sum (along the layout axis) or max (across it) of the children
+}
+
+Size :: struct {
+	kind:       Size_Kind,
+	value:      f32,
+	strictness: f32,   // 0 = shrinks freely when space runs out, 1 = never shrinks
+	least:      f32,   // px it is never smaller than: its resolved size at least, and no shrinking under it (fill_least)
+}
+
+px :: proc(v: f32, strictness: f32 = 1) -> Size { return {kind = .Pixels, value = v, strictness = strictness} }
+text_size :: proc(padding: f32 = 0, strictness: f32 = 1) -> Size { return {kind = .Text, value = padding, strictness = strictness} }
+pct :: proc(p: f32, strictness: f32 = 0) -> Size { return {kind = .Percent, value = p, strictness = strictness} }
+children_sum :: proc(strictness: f32 = 1) -> Size { return {kind = .Children_Sum, value = 0, strictness = strictness} }
+fill :: proc() -> Size { return pct(1, 0) }
+// fill(), never narrower than `least` px: past the parent's edge when the parent is smaller (a parent that scrolls, or
+// clips it).
+fill_least :: proc(least: f32) -> Size { return {kind = .Percent, value = 1, least = least} }
+
+////////////////////////////////
+// Boxes
+
+Box_Flag :: enum u8 {
+	Clickable,
+	Focusable,           // a Tab stop: can own keyboard focus; Enter / Space activate it unless it is a Text_Input
+	Text_Input,          // handles keys and text itself (line_edit, text_edit): no Enter / Space activation
+	Scroll_Self,         // receives wheel deltas in `signal(...).scrolled` and scrolls its own content
+	View_Scroll_X,
+	View_Scroll_Y,
+	View_Clamp_X,
+	View_Clamp_Y,
+	Allow_Overflow_X,    // children may exceed this box along X without being shrunk
+	Allow_Overflow_Y,
+	Floating_X,          // positioned by `fixed_pos`, ignored by the parent's layout
+	Floating_Y,
+	Clip,
+	Disabled,
+	Draw_Background,
+	Draw_Border,
+	Draw_Text,
+	Draw_Shadow,
+	Draw_Hot_Effects,    // its face reacts: lifts under the pointer, sinks pressed or .Held, appears when it has none (face; theme: \"hover_fill\", \"press_fill\", \"hover_border\", \"hover_sheen\")
+	Draw_Focus_Ring,
+	Draw_Side_Top,
+	Draw_Side_Bottom,
+	Draw_Side_Left,
+	Draw_Side_Right,
+	No_Text_Trunc,       // never replace overflowing text with "..."
+	Fixed_Radius,        // the radius is part of the shape (colour dot, avatar): not scaled by the rounding setting
+	Wrap,                // children flow left to right and wrap onto new lines when the box is too narrow (see `flow`)
+	Text_Wrap,           // the text wraps onto lines at the box's width; a .Text height is that of all its lines (`paragraph`)
+	Window_Caption,      // part of an integrated title bar: where nothing clickable is over it, it drags the window (`title_bar`)
+	Hot_Within,          // hot (hot_t, its hover fill) also while the pointer is on a clickable box inside it (a row and its buttons)
+	Scrollbar_Left,      // a .View_Scroll_Y box's scrollbar is at its left edge (a panel docked on the right side keeps it on the outside)
+	Scrollbar_None,      // a scroll box that shows no bar and keeps no room for one (a table's titles over its rows; a strip)
+	Scrollbar_Reserve,   // a scroll box keeps its bars' room even while its content fits: no jump when it grows past the view (scroll-bar.md)
+	Strip_Wheel,         // a strip's view: it takes the wheel only while it overflows that way, never with Ctrl; on one axis every wheel scrolls along it
+	Selectable,          // its text (a label, a paragraph, a rich paragraph) can be selected and copied
+	Middle_Click,        // handles the middle button itself (a tab closes): a middle press on it does not start autoscroll in the region it is in
+	Sunken,              // a well (fields, input_frame, well): the machined finish carves it in, its focus a ring of light
+	Groove,              // a separator (hline, vline): the machined finish carves it as a groove
+	Plate,               // a raised panel (a card, a dialog, a menu, a tooltip): the machined finish lifts it (machined_box)
+	Focus_Within,        // focused (focus_t, its .Draw_Focus_Ring) also while a box inside it has the keyboard focus (`input_frame`)
+	Press_Stop,          // .Clickable only so that what is under it gets no press (a dialog's panel): a press on it is a press on nothing, and selectable text in it takes its own
+	Ctrl_Wheel,          // a .Scroll_Self box that zooms with Ctrl+wheel itself (a node graph, a map): over it, the wheel with Ctrl is its own, not the interface's zoom
+	Shift_Wheel_Free,    // the wheel with Shift is not its own: it goes to what is around it, else to the program (wheel_free)
+	Held,                // drawn pressed in, as while the button is held on it (a toggled button: the option chosen)
+	Lit,                 // drawn as under the pointer (a button whose menu is open)
+	Selection_Block,     // a .Selectable box that starts a block of a document: a copy puts a blank line before it, as the source (Markdown's blocks)
+	Row,                 // a row of a list, a table, a menu, a sidebar: its face (hover, selection) is inset and rounded inside it, its background a square ground
+	Chosen,              // a .Row that is selected: its background is its face, joined to the selected rows it touches
+	Gap,                 // a spacer: room between boxes (Box.gap_step: its step of the spacing scale, when space made it)
+	Fits_Width,          // it fits what it shows to its width itself (a tool bar that folds): what is in it asks its parent for no width (layout_least)
+	Custom_Ground,       // its custom draw paints its ground (progress_fill's well): its background is its face for box_face and a swap's shape, never painted by draw_box
+}
+Box_Flags :: bit_set[Box_Flag; u64]
+
+Text_Align :: enum u8 { Left, Center, Right }
+
+// How children are placed across the parent's layout axis.
+Cross_Align :: enum u8 { Start, Center, End }
+
+Custom_Draw :: proc(box: ^Box, user: rawptr, dc: ^draw.Context)
+
+// A box's corners, in the order of draw.rect_corners' radii.
+Corner :: enum u8 { Top_Left, Bottom_Left, Top_Right, Bottom_Right }
+Corners :: bit_set[Corner; u8]
+
+// A raised panel's own look (a .Plate box's `plate`, ui.card's options), in every finish. A zero field is the theme's.
+Plate_Look :: struct {
+	top, bottom: Color,        // its face, a gradient from its top to its bottom ({}: the box's background, lit at the top, shaded at the bottom; the flat finish: their mean)
+	border:      Maybe(Color), // its edge (nil: the finish's; a colour of alpha 0, Color{} included: none)
+	rim:         Maybe(f32),   // the light along its top edge, an alpha (machined and edged finishes)
+	shadow:      Maybe(f32),   // its soft shadow, logical pixels (machined and edged finishes; 0: none)
+}
+
+Box :: struct {
+	// tree (rebuilt every frame)
+	first, last, next, prev, parent: ^Box,
+	child_count: int,
+
+	// identity / persistence
+	key:         Key,
+	name:        string,         // hash part of the id string ("" for anonymous boxes), for debugging and tests
+	last_build:  u64,
+	first_build: u64,
+	virtual:     bool,   // in a vlist or a lazy column: it leaves the build and comes back as the view moves
+
+	// inputs from the build
+	flags:       Box_Flags,
+	pref:        [Axis]Size,
+	layout_axis: Axis,
+	cross:       Cross_Align,
+	gap:         Vec2,           // .Wrap boxes: horizontal space between items, vertical space between lines
+	wrap_line:   int,            // .Wrap children: line index (set by the X layout pass, used by the Y one)
+	wrap_items:  Cross_Align,    // .Wrap boxes: where an item of its own size sits in its line's height (each build: .Center)
+	fixed_pos:   Vec2,           // for Floating_X / Floating_Y, relative to the parent's top-left
+	text:        string,         // display string (arena-allocated, valid for this frame)
+	font:        font.Font_Id,
+	font_size:   f32,
+	text_pad:    f32,
+	dense:       bool,           // built in a dense scope (an instrument's): what opens from it (a cut text's reveal) is dense too
+	text_align:  Text_Align,
+	radius:      f32,
+	square_corners: Corners,     // these corners stay square whatever the radius (a resize grip's corner)
+	squish:      f32,
+	transparency: f32,
+	edge_fade:   [4]f32,         // a .Clip box: its content fades out over these widths at its left, top, right, bottom edges (px)
+	edge_hold:   [4]f32,         // ... after a band this wide at each edge where it does not show at all (a strip's arrow lies there)
+	cursor:      platform.Cursor,
+	tags_key:    Key,            // identifies the tag stack the box was built under (for theme lookups while drawing)
+	custom:      Custom_Draw,
+	custom_user: rawptr,
+	measure_y:   proc(b: ^Box) -> f32,   // a .Text height that depends on the width the X pass gave (rich_paragraph)
+	middle_at:   proc(b: ^Box, p: Vec2) -> bool,   // the parts that take the middle button (window point): no autoscroll starts on them; a rich paragraph's links (middle-press.md; reset each build)
+	slant:       platform.Slant,   // a Clickable box whose sides lean (a trapezoid tab): only that shape is hit (reset each build)
+	hit_outset:  f32,              // frame pixels its hit area reaches past its rect on each side: a thin handle grabbed wider than it is drawn (reset each build)
+	ring_at:     proc(b: ^Box) -> (ring: Rect, radii: [4]f32),   // where its focus ring goes when its visible shape is not its rect (a tab's face; reset each build)
+	focus_own:   bool,             // its custom draw draws its keyboard focus itself (focus_ring_draw), under what sits on its edge: a node's ports (reset each build)
+	clip_overhang: f32,            // a .Clip box: frame pixels its clip reaches past its left and right edges while its content fits along X: a chosen tab's feet past a strip's view (reset each build)
+	gap_step:    f32,              // a .Gap made by space: its step of the spacing scale (0: a gap off the scale; reset each build)
+	plate:       ^Plate_Look,      // a .Plate box's own face and frame (nil: the theme's, from its background; this build's arena; reset each build)
+	swap:        ^Swap_Memory,     // a swap's memory: its layout glides and its drawing crosses faces (State.swaps; reset each build)
+
+	// colors: targets from the theme, and the animated values actually drawn
+	target_bg, target_border, target_text: Color,
+	bg, border, text_color:                Color,
+	// the text colour this box gives what is built in it, down to a box with a face of its own: a selected row's ink
+	// (Theme Selection ink, else the text, readable on the selection selection ink; alpha 0: none; set each build).
+	// `ink_weak`: the weak words' (alpha 0: the ink); `ink_ground`, `ink_hot`: the selection's face at rest and in its
+	// state, what a colour of its own is made readable on (alpha 0: none, a caption's band gives the ink alone)
+	ink, ink_weak, ink_ground, ink_hot:    Color,
+
+	// layout results
+	size:        Vec2,           // computed size
+	least_x:     f32,            // the width its content needs (layout_least): no shrinking under it
+	rel_pos:     Vec2,           // position relative to the parent's origin
+	rect:        Rect,           // final screen rect
+	text_dim:    Vec2,           // measured size of `text` (without padding)
+	rich_width:  f32,            // a rich paragraph's widest line as last laid out or drawn (text_dim is the layout's own there)
+	ellipsis:    Rect,           // where the last draw cut its text: the ellipsis, a target; {}: not cut
+	view_off:    Vec2,           // scroll offset, animated
+	view_target: Vec2,           // scroll offset target
+	view_top_held: [2]bool,      // the target is the content's start as asked (view_top), not where a move stopped (view_shift)
+	strip_chosen: Key,           // a strip's view: the chosen choice it last brought into view (strip_reveal)
+	strip_room:   Vec2,          // ... and its size then: a strip that grows or shrinks brings it into view again
+	strip_arrow: f32,            // a strip's view (0: none): its arrow's length; the layout keeps it, and its strip, at least its largest choice and this along each axis it scrolls (strip_least)
+	view_bounds: Vec2,           // extent of the children (for clamping)
+	view_anim:   [2]Scroll_Anim, // smooth scrolling toward view_target
+
+	// animation (0..1)
+	hot_t, active_t, disabled_t, focus_t: f32,
+	bar_room:    Vec2,           // the room its content area keeps for its bars (scrollbar_rooms_update): x a vertical bar's, y a horizontal bar's
+	bar_t:       f32,            // how much its scroll bar shows (set_scrollbar_autohide)
+	bar_until:   f64,            // scrollbar_reveal: shown until then (the build's clock)
+	bar_marks:   ^Scroll_Marks,  // the marks its vertical bar carries, given at build bar_marks_build
+	bar_marks_build: u64,        // (kept across builds: the marks may be given before the box is built in a build)
+	bar_wide_t:  f32,            // how far a bar with marks has widened, 0..1 (under the pointer, or the marks' keyboard)
+	zoom_zone:   ^Zoom_Zone,     // the zone this box is (zoom_zone), the program's; written at each build_box
+
+	// accessibility: what it is to screen readers, set by its widget or the app (this build's arena)
+	a11y:        ^A11y_Info,
+}
+
+////////////////////////////////
+// Signals
+
+Signal :: struct {
+	box:             ^Box,
+	mouse:           Vec2,    // mouse position relative to the box
+	hovering:        bool,
+	pressed:         bool,    // left press began on this box this frame, or Enter, Space or a screen reader activated it
+	pointer_pressed: bool,    // the press was the button's: the pointer is where it says, and it is held
+	released:        bool,
+	clicked:         bool,    // left press and release both on this box, or Enter, Space or a screen reader activated it
+	pointer_clicked: bool,    // the click was the button's: the pointer is where it says
+	double_clicked:  bool,
+	// clicked, its press the second of a double click: a box that acted at the first click (a row chosen, what it
+	// showed gone or changed under the pointer) ignores it, so a double click does not act twice
+	second_click:    bool,
+	right_clicked:   bool,
+	middle_clicked:  bool,
+	dragging:        bool,    // left button is held and this box was pressed
+	drag_delta:      Vec2,    // since the press
+	scrolled:        Vec2,    // wheel delta consumed by this box
+	focused:         bool,    // owns keyboard focus
+	mods:            platform.Modifiers,
+}
+
+////////////////////////////////
+// Style stack
+
+Style :: struct {
+	pref:         [Axis]Size,
+	font:         font.Font_Id,
+	font_size:    f32,
+	text_pad:     f32,
+	text_align:   Text_Align,
+	text_aligned: bool,   // a style or a `next` set text_align: a widget that centres its text by default keeps this one
+	radius:       f32,
+	transparency: f32,
+	squish:       f32,
+	extra_flags:  Box_Flags,
+	cursor:       platform.Cursor,
+}
+
+// Optional overrides: set only the fields you want. `fixed_*` position/size a box (and make it floating).
+Style_Mod :: struct {
+	width, height: Maybe(Size),
+	font:          Maybe(font.Font_Id),
+	font_size:     Maybe(f32),
+	text_pad:      Maybe(f32),
+	text_align:    Maybe(Text_Align),
+	radius:        Maybe(f32),
+	transparency:  Maybe(f32),
+	squish:        Maybe(f32),
+	flags:         Box_Flags,                // added to every box built under this style
+	cursor:        Maybe(platform.Cursor),
+	axis:          Maybe(Axis),              // child layout axis (applies to the box itself, not inherited)
+	cross:         Maybe(Cross_Align),       // child alignment across that axis (next box only)
+	gap:           Maybe(Vec2),              // .Wrap boxes: spacing between items / lines (next box only)
+	edge_fade:     Maybe([4]f32),            // a .Clip box: its content fades to transparent over these widths at its left, top,
+	                                         // right and bottom edges, px (next box only): a list that scrolls shows that it goes on
+	fixed_x:       Maybe(f32),
+	fixed_y:       Maybe(f32),
+	fixed_w:       Maybe(f32),
+	fixed_h:       Maybe(f32),
+	bg:            Maybe(Color),             // explicit color overrides (skip the theme)
+	border:        Maybe(Color),
+	fg:            Maybe(Color),
+}
+
+// Theme: (tags -> color) patterns. A pattern applies when its last tag equals the queried name and all its other tags
+// are on the tag stack; the pattern with the most tags wins, ties go to the first one in the list.
+Theme_Pattern :: struct {
+	tags:   []string,   // slices of `source`
+	color:  Color,
+	source: string,     // the text `tags` came from: a copy the theme owns
+}
+
+// How raised surfaces (buttons, bars, selected items) are painted: the name of a relief preset (relief_of).
+Finish :: enum u8 {
+	Flat,       // plain colour
+	Gradient,   // a face a few percent lighter at its top than at its bottom, a fine lit line along its top, glowing focus
+	Machined,   // bevelled buttons, sunken wells, carved lines; on a light palette, light shades and strong lights
+	Edged,      // the machined reliefs drawn crisp: a dark hairline around, a lit line along the top, a shade along the bottom, no blur
+}
+
+// Interaction states (hover, press, focus, selection, disabled) show at once by default: the frame that sees the pointer
+// enter a box draws it hot, with no fade in or out. `transition_ms` > 0 brings back short cross-fades of those states;
+// `press_squish` > 0 shrinks a pressed button by that fraction (at once, no animation). A change of palette still
+// cross-fades every colour for Feel.palette_fade_ms (apply_palette bumps `serial`).
+Theme :: struct {
+	patterns:      collections.Array(Theme_Pattern),
+	palette_at:    int,    // apply_palette: where its entries start in `patterns` (after any the app added before)
+	palette_made:  bool,
+	finish:        Finish,
+	dark:          bool,  // the palette's background is dark (apply_palette): the reliefs' shades and lights follow it
+	transition_ms: f32,   // 0: states change at once (default)
+	press_squish:  f32,   // 0: none (default); 0.04 is the old press "squish"
+	glow:          f32,   // the halos of the machined finish (a focused well, a lamp, a hot accent button), 0..1; 0: none
+	look:          Theme_Look,   // the palette's (apply_palette): radii, selections, focus, motion, font
+	relief:        Relief,       // what is drawn (apply_palette): the look's relief, else the finish's preset
+	serial:        u64,   // bumped when the look changes: a colour, the finish, the glow, the look (theme_add, theme_set, apply_palette, theme_show)
+}
+
+Timer :: struct {
+	next_ms:    f64,
+	last_build: u64,
+}
+
+// Toasts shown at once (the oldest gives way), and the bytes of a toast's text that are kept.
+@(private) TOAST_SLOTS :: 8
+@(private) TOAST_TEXT_MAX_BYTES :: 112
+@(private) TOAST_TITLE_MAX_BYTES :: 80
+
+Toast_Kind :: enum u8 { Info, Good, Warn, Bad }
+
+Toast :: struct {
+	alive:   bool,
+	serial:  u64,      // unique per toast: keys its position animation (birth times can be equal)
+	kind:    Toast_Kind,
+	text:    [TOAST_TEXT_MAX_BYTES]u8,
+	len:     int,
+	title:   [TOAST_TITLE_MAX_BYTES]u8,   // toast_titled's first line ("": the text alone)
+	title_len: int,
+	born_ms: f64,
+	life_ms: f64,
+	action:  proc(user: rawptr),   // what a click does besides dismissing it (toast_action)
+	user:    rawptr,
+}
+
+Focus_Entry :: struct {
+	key:   Key,
+	modal: int,   // the dialog it is in (Modal_Scope.order; 0: none)
+}
+
+Animation :: struct {
+	value:      f32,
+	last_build: u64,
+	from, to:   f32,   // tween: where it set off for where
+	elapsed_s:  f32,
+}
+
+Events :: struct {
+	list:     collections.Array(platform.Event),
+	consumed: collections.Array(bool),
+}
+
+Base_Colors_Cache :: struct {
+	tags_key: Key,
+	valid:    bool,
+	bg:       Color,
+	border:   Color,
+	text:     Color,
+}
+
+Box_Text_Cache :: struct {
+	text:        string,
+	font:        font.Font_Id,
+	font_size:   f32,
+	epoch:       u32,
+	width:       f32,
+	line_height: f32,
+	glyphs:      []font.Glyph_Pos,
+}
+
+State :: struct {
+	tracer:      ^trace.Tracer,                 // optional CPU timeline tracer (nil = disabled, zero overhead)
+	base_colors: Base_Colors_Cache,             // 1-slot cache for build_box's (background, border, text) triple
+	text_cache:  collections.Map(Key, Box_Text_Cache), // per-box shaped glyph cache (invalidated on text/font/size/epoch change)
+	font_epoch:  u32,                           // font.word_epoch(s.fonts) captured at begin_build
+	// persistent
+	boxes:       collections.Map(Key, ^Box),
+	free_boxes:  collections.Array(^Box),
+	anims:       collections.Map(Key, Animation),
+	wheel_rest:  collections.Map(Key, f32),     // wheel_steps: per box, the notches not yet a whole step (a touchpad sends fractions)
+	number_edit: Line_Edit,      // the text typed in the field of a `number` that has the keyboard (one at a time has it)
+	number_key:  Key,             // that field's box (0: none is typed in)
+	drag_edit:     Line_Edit,     // the text typed in a drag_number's field (one at a time has it)
+	drag_edit_key: Key,           // that field's box (0: none is typed in)
+	drag_edit_new: bool,          // the typing just began: all of the text is selected at the field's first build
+	drag_moved:    Key,           // the drag_number whose last press dragged: its next press is no double click
+	dense_depth:   int,           // dense_scope: how many are open where the build is
+	dense_saved:   f32,           // the density outside them
+	square_depth:  int,           // dense scopes and square views open where the build is: every box's corners square
+	tab_scopes:      [TAB_SCOPE_DEPTH]Tab_Scope,   // tabs_over: the style and the surface of the rows of tabs built inside
+	tab_scope_depth: int,
+	debug_hook:    Debug_Hook,    // the debug surface of trame:debug
+	arena:       memory.Growing_Arena,
+	build_index: u64,
+	zoom:        f32,                // user zoom factor (Ctrl+wheel, Ctrl +/-/0); multiplies the DPI scale
+	scale:       f32,                // effective scale = dpi scale * zoom, applied to every logical size
+	base_style:  Style,              // the root style its last build was given (Build_Params.base, logical pixels)
+	// the window it looks like (a view's window: its owner's; nil: its own): its base style, its settings, its theme,
+	// its fonts and its families are that window's at each build, and its zoom keys zoom that window (style_follow)
+	style_owner: ^State,
+	zoom_keys_off: bool,             // Build_Params.disable_zoom of its last build (a view's window reads its owner's)
+	posts_ran:   bool,               // its last build ran posted calls (the program's data changed)
+	pointer_only: bool,              // its last build's input was only the pointer moving or the wheel (pointer_only_build)
+	root:        ^Box,
+	theme:       ^Theme,
+	fonts:       ^font.State,
+	icon_font:   font.Font_Id,           // the program's icons (icon, a button's icon, a menu item's icon); any icon font
+	menu_icon_font: font.Font_Id,        // the menus' icons when not icon_font (a program whose menus use Lucide: lucide_icons()); 0: icon_font
+	widget_icon_font: font.Font_Id,      // the toolkit's own (ICON_FONT_DATA): the widgets' marks, loaded when first needed
+	lucide_font:      font.Font_Id,      // the lucide package's face: the marks the toolkit's own has not (lucide_icons)
+	mono_font:   font.Font_Id,           // optional: used by sliders, key caps and tables (falls back to the UI font)
+	// the text faces: the program's own (set_text_faces), where the chosen families come from, the
+	// families chosen (use_text_family: their faces replace the program's once loaded), the changes of text_own
+	text_own:    Text_Faces,
+	text_source: Font_Source,
+	text_chosen: [Text_Face]Family_Face,
+	text_themed: Family_Face,           // the interface's family the theme names (Theme_Font.family), under the person's
+	text_features: [Text_Face]Text_Features,   // the OpenType features each face draws with (use_text_features)
+	paper_mono:  font.Font_Id,           // the embedded Paper Mono: the monospace face of a program that gives none, loaded when first needed
+	// family loads still reading `fonts` on a chore (atomic): destroy waits for them, as the owner frees `fonts` next
+	font_jobs:   Atomic(i32),
+	text_serial: u64,
+	timers:      collections.Map(Key, Timer),
+	drag_payload: Drag_Payload,         // data stored at press time for the active drag (see drag_store / drag_load)
+	hotkey_recorder: Key,               // the hotkey_field that records the next combination (0: none)
+	toasts:      [TOAST_SLOTS]Toast,
+	toast_pos:   Toast_Position,
+	diagram_theme: Diagram_Theme,   // set_diagram_theme
+	logo:        Program_Logo,      // set_logo
+	toast_serial: u64,
+	toast_area:  Rect,
+	toast_area_set: bool,
+	bar: Menu_Bar_State,                // the menu bar's entries and its keyboard
+
+	// per build
+	parent_stack: collections.Array(^Box),
+	style_stack:  collections.Array(Style),
+	tag_stack:    collections.Array(string),
+	disabled_stack: collections.Array(bool),   // `disabled` scopes; disabled_depth counts the true ones
+	disabled_depth: int,
+	disabled_keep:  f32,             // opacity of disabled widgets for the current theme (set by draw_tree)
+	space:          draw.Blend_Space, // what the tree is drawn into (set by draw_tree): translucent colors adapt (tuned)
+	backdrop:       Color,           // the theme's background (set by draw_tree): what `tuned` assumes is under a color
+	tag_marks:    collections.Array(int),       // tag stack depth to restore on pop (for `tags` scopes)
+	tag_keys:     collections.Array(Key),       // running hash of the tag stack (tag_keys[i] covers tag_stack[tag_base:i+1])
+	tag_base:     int,                // where the tags that count begin: a popup's are its own (push_tags_isolated)
+	tag_bases:    collections.Array(int),       // the tag_base to restore at each pop_tags_isolated
+	tag_sets:     collections.Map(Key, []string),   // per-frame: tag stack contents by key, for theme lookups while drawing
+	color_memo:   collections.Map([2]u64, Color),   // per-frame: (tags key, name hash) -> resolved color
+	selection_inks: Selection_Inks,   // the words' colours on a selection, per theme
+	next_mod:     Style_Mod,
+	has_next:     bool,
+	next_zoom_zone: ^Zoom_Zone,       // zoom_zone: the zone the next box is
+	overlay_root: ^Box,
+	anim_rate:    f32,                // exponential rate multiplier: 0 disables animation (values jump)
+	scroll_smooth: bool,              // scrolling glides this build (smooth_scroll, with the animations)
+	smooth_scroll: Smooth_Scroll,     // the setting (set_smooth_scroll)
+	animations:    Animations,        // the setting (set_animations): the system's word, or the user's over it
+	layout_warnings: bool,            // print the layout mistakes it can see (layout_warn); default: debug builds
+	layout_warned:   collections.Map(Key, string),   // the layout warnings given, by box (owned messages)
+	// lazy columns: the heights items had when last built, the width each column was measured at
+	lazy_heights:    collections.Map(Key, Lazy_Height),
+	lazy_columns:    collections.Map(Key, Lazy_Column),
+	qr_codes:        collections.Map(Key, Qr_Cached),   // qr_code: each box's encoded text, kept while the box is built
+	morphs:          collections.Map(Key, Morph_Memory),   // morph_label: each label's text changing, kept while the label is built
+	swaps:           collections.Map(Key, ^Swap_Memory),   // swap: each place's face, its glide and its records (heap: the draw context keeps ^Picture of them)
+	bare_key:        Key,                    // while drawing: the box drawn without its shape (a swap's face, box_bare; 0: none)
+	wheels:          collections.Map(Key, Wheel_Memory),   // wheel: each drum's turn, kept while the drum is built
+	parts_fields:    collections.Map(Key, Parts_Memory),   // parts_field: each field's active part, what was typed, its drums shown
+	licence_cards:   collections.Map(Key, ^Licence_Card_Memory),   // licence_card: each card's motion, kept while it is built (the heap's)
+	licence_card_flat: bool,                 // set_licence_card_flat: every card drawn without the shader
+	toolbars:        collections.Map(Key, Toolbar_Memory),   // toolbar: each tool bar's groups, their widths, its panel
+	toolbar:         Toolbar_Build,            // the tool bar being built
+	lazy_frame:      collections.Array(^Lazy),   // this build's lazy columns (lazy_settle; frame memory)
+	lazy_more:       bool,             // a lazy column showed spaces where items stand: one more frame (needs_frame)
+	dt:           f32,
+	clock:        ^f64,               // set_clock: the state's time, moved by its owner (nil: the system's)
+	window_size:  Vec2,
+	boxes_built:  int,
+	metrics:      Build_Metrics,
+	build_start:  f64,                // (now_ms)
+	last_events:  collections.Array(platform.Event),   // a copy of the last build's input (build_events)
+	anim_busy:    bool,
+	wake_ms:      int,                // ask the app loop for a timed wake (caret blink)
+	theme_serial: u64,                // Theme.serial seen by the last build
+	fade_until_ms: f64,               // box colours cross-fade until then (a palette change), else they jump
+
+	// input
+	events:      Events,
+	typed:       collections.Array(rune),
+	typed_mods:  platform.Modifiers,   // the modifiers of this frame's key presses (none: the text came without one, an input method's)
+	keys_held:   platform.Keys,        // pressed in the window and not released yet (key_held)
+	mouse:       Vec2,
+	mouse_valid: bool,
+	mods:        platform.Modifiers,
+	hot_key:     Key,
+	front_key:   Key,   // the topmost box under the pointer that draws a surface or takes a click (pointer_on)
+	active_key:  [platform.Mouse_Button]Key,
+	press_pos:   [platform.Mouse_Button]Vec2,
+	pressed_key:  [platform.Mouse_Button]Key,
+	pressed_any:  [platform.Mouse_Button]bool,   // a press happened this frame (even on nothing clickable)
+	buttons_down: bit_set[platform.Mouse_Button],   // pressed in the window and not released yet (on anything or on nothing)
+	context_taken: u64,   // the build whose right press a box took for its menu (context_take)
+	released_key: [platform.Mouse_Button]Key,
+	clicked_key:  [platform.Mouse_Button]Key,
+	double_key:   Key,
+	press_double: bool,                          // the last left press was the second of a double click (Signal.second_click)
+	release_owed: Key,                           // a left press ended with its box: `released` when that box is back
+	press_serial: [platform.Mouse_Button]u64,    // bumps at each press: a press of the same box again is another one
+	press_kept:   collections.Map(Press_Data_Key, Press_Data), // press_data: what each gesture keeps on its press
+	scroll_delta: Vec2,
+	scroll_key:   Key,
+	wheel_latch:    Key,   // the view the wheel scrolls while it turns (wheel_latched): 0 at rest
+	wheel_latch_ms: f64,   // when the wheel last turned for it
+	swipe_delta:  Vec2,   // the part of scroll_delta that fingers on a touchpad made (swipe_step)
+	swipe_end:    bool,   // the fingers left the touchpad in this build's events
+	last_click_key:  Key,
+	last_click_ms:   f64,
+	last_click_pos:  Vec2,   // (a double click is two presses close in time AND in place)
+	inspected:    Key,               // set_inspected: the box lit over everything
+	wireframe:    bool,              // set_wireframe: every box's outline, its gaps tinted by their step
+	exploded:     Exploded_View,     // set_exploded: the boxes as planes in depth, turned with the mouse
+	partial_redraw: bool,            // set_partial_redraw: each frame redraws only what changed (draw_tree)
+	partial_redraw_set: bool,        // draw_tree turned the renderer's partial redraw on: off again when the state is
+	damage:       draw.Damage_Memory, // what each box drew last frame (draw.damage_auto)
+	scrollbar_size: Scrollbar_Size,  // set_scrollbar_size
+	scrollbar_autohide: bool,        // set_scrollbar_autohide
+	scrollbar_overlay: bool,         // set_scrollbar_overlay
+	edits:        collections.Map(Key, Box_Edit),  // box_edit: what a tool imposes on boxes, build after build
+	focus_key:    Key,
+	focus_visible: bool,             // focus came from the keyboard: draw the focus ring on any focused box
+	focus_order:  collections.Array(Focus_Entry),  // Tab stops in build order (this frame)
+	tab_stops_off: collections.Array(bool),    // `tab_stops` scopes; tab_skip counts the ones that turned Tab stops off
+	tab_skip:     int,
+	views:        ^Views,                // its Views: set_views' (the program's), else &own_views (state_views)
+	own_views:    Views,                 // made at its first use, destroyed with the State
+	open_with_chooser: ^Open_With,        // the chooser of "Open with" open in this window, built by end_build
+	views_attached: collections.Array(^Views),     // the Views whose views this State builds at the end of its builds
+	views_frame_build: u64,              // the build whose views_frame built the internal windows (end_build does not)
+	views_space_stack: collections.Array(bool),    // views_frame and views_dock being built: did each push the content's box?
+	view_keys_root: Key,                 // a panel's or an internal window's body being built: its keys only while the focus is under it
+	views_hidden: bool,                  // the window is hidden: its views' windows are too (views_windows_follow)
+	// the palette its keys open: palette_keys notes it at each build, and the windows of its views open it too
+	// (views_window_build reads their style_root's); nil from begin_build until palette_keys
+	palette:      ^Command_Palette,
+	key_rooted:   bool,                  // the next build_box's key is its id's alone, not its parent's (a panel's body, built in two places)
+	key_under:    Key,                   // the next build_box's key comes from this key, not its parent's (0: its parent's; a dock space's content and zones, whose nest changes)
+	focus_field_next: bool,              // focus_next_field: the next field built in this build takes the keyboard
+	modals_open:  collections.Array(Modal_Open),   // the dialogs of the last build, bottom to top (modal_phase)
+	modals_built: collections.Array(Modal_Open),   // and of this one
+	modal_stack:  collections.Array(Modal_Scope),  // the modals being built (modal_end)
+	modal_escape: Key,               // the dialog Escape closed in the last build: the next one takes it (modal_take_escape)
+	modal_escape_taken: bool,        // a dialog took Escape in this build: the one on top at its end is closed
+	keys_behind_dialogs: bool,       // set_keys_behind_dialogs: keys reach code outside an open dialog
+	keys_claim:      Keys_Claim,     // keys_claim of the last build: the chords the widget with the keyboard keeps
+	keys_claim_next: Keys_Claim,     // and of this one
+	// the act names of the last frame (act_name: a name's hash -> its box's key), those of the frame being built, and
+	// the box go to lights
+	acts:            collections.Map(u64, Key),
+	acts_next:       collections.Map(u64, Key),
+	act_light:       Act_Light,
+	keymap:          ^Keymap,        // keymap_use: the person's keys, the program's (nil: the commands' own keys only)
+	// A sequence's first chord, pressed in this window, and when it lapses: the next key press completes the sequence or
+	// ends it. `key_second`: that press, taken out of the events at the build's start
+	key_pending:       Chord,
+	key_pending_until: f64,
+	key_second:        Chord,
+	key_second_taken:  bool,
+	tab_dir:      int,               // +1 / -1: the focus moved by Tab / Shift+Tab this frame (0: it did not)
+	tab_dir_next: int,               // the same asked during a build (focus_step): tab_dir of the next one
+	sb_owner:     collections.Map(Key, Key),       // scrollbar key -> key of the scroll box it belongs to
+	reveal_owner: collections.Map(Key, Key),       // a cut text's ellipsis key -> key of its box
+	reveal:       Text_Reveal,       // the whole text of a cut one, open in its bubble
+	sb_grab:      f32,               // pointer offset inside the thumb while dragging it
+	sb_held:      Scrollbar_Part,    // the part of the bar held (the bar: active_key); a mark: it went there (scroll_marks)
+	feel:         Feel,              // set_feel: delays, repeats, steps
+	density:      f32,               // vertical compactness: 1 = comfortable, lower = denser rows and gaps (see `dense`)
+	rounding:     f32,               // corner rounding factor applied to every rounded shape (0 = square, 1 = default)
+	time_ms:      f64,
+	inactive:     bool,              // Build_Params.inactive: the window is not the user's: carets are hidden and still
+	cursor_request: platform.Cursor,
+	clipboard_get: proc() -> string,
+	clipboard_set: proc(text: string),
+	paste:         Paste,            // the paste waiting for the clipboard's text, files or image
+
+	// popups
+	menus:           collections.Array(Menu_Level),   // the open menu and its open submenus, outermost first
+	menu_build:      collections.Array(int),          // levels whose items are being built (innermost last)
+	menu_close_pending: bool,               // an item was chosen: the menu closes when its block ends, not in the middle of it
+	menu_next:       Maybe(Menu_Level),     // a menu opened from inside a menu's block: it opens when the block ends
+	overlay_keys:    Events,                // key presses and text of this frame held for a toolkit overlay (overlay_capture_keys)
+	key_owner:       Key_Owner,             // ... which one: an open menu, the open file browser; .Program: none
+	popup_stack:     collections.Array(bool),   // one entry per open popup scope: did it push parents/tags?
+	hover_since_ms:  f64,
+	hover_key:       Key,
+	mouse_moved:     bool,            // the pointer moved this frame
+	pointer:         platform.Pointer_Info,   // the device that moved the pointer last (pointer_device)
+	list_stack:      collections.Array(^List_State),  // lists being built
+	tree_stack:      collections.Array(^Tree),        // trees being built
+	file_tree_stack: collections.Array(^File_Tree),   // file trees being built
+	file_trees:      collections.Array(^File_Tree),   // the file trees built in this State: a trash's toast finds its tree among them
+	file_tree_serial: u64,                  // counts the file trees' trashes: a toast's undo names its trash by it
+	strip_stack:     collections.Array(Strip_Build),  // strips being built
+	card_stack:      collections.Array(^Box),         // the .Plate boxes of the cards being built, innermost last (card_box)
+	strips:          collections.Array(Strip_Build),  // the strips of this build, for strips_settle after its layout
+	reorder_last:    Reorder_Last,          // the item a reorder held in the last build, for the build of its release
+	tab_lifted:      Key,                   // the tab drawn over its row: held, or gliding into its slot; 0: none
+	form_labels:     collections.Array(^Box),         // the form rows' labels of this build, for form_columns before its layout
+	// the radio buttons of this build and of the last, each with its group (its `selected`): a group is one Tab stop, the
+	// arrows move its choice (radio)
+	radios:          collections.Array(Radio_Slot),
+	radios_last:     collections.Array(Radio_Slot),
+	virtual_depth:   int,                   // > 0 inside a vlist or a lazy column (Box.virtual)
+
+	// integrated title bar
+	window:          ^platform.Window,      // Build_Params.window: gets the title bar regions after each build
+	chrome:          platform.Chrome_Regions,
+	caption_keys:    [platform.Caption_Button]Key,
+	caption_built:   bool,                  // a box with .Window_Caption was built this build
+	caption_font:    font.Font_Id,
+	caption_font_tried: bool,
+	caption_names:   [4]string,             // what screen readers call the caption buttons (set_window_button_names; "": the toolkit's)
+	caption_right_down: bool,               // the right button went down on an empty part of the title bar (caption_right_clicked)
+	caption_clicked:    bool,               // ... and came up there this frame, at caption_click_at
+	caption_click_at:   Vec2,
+
+	// smooth scrolling of scroll regions
+	scroll_cfg:      Scroll_Settings,
+	scroll_cfg_set:  bool,
+	frame_ms:        f64,                   // the frame's time (Build_Params.frame_ms, else now_ms)
+
+	// middle-click autoscroll of scroll regions: the one session, its settings, and whether it is
+	// enabled at all.
+	auto:            Autoscroll,
+	auto_cfg:        Autoscroll_Settings,
+	auto_cfg_set:    bool,
+	auto_off:        bool,       // set_autoscroll_enabled(false): on by default, every scroll region takes the wheel's click
+	// a selecting drag held near an edge scrolls the view around it: this build's mark
+	drag_auto:       Drag_Autoscroll,
+
+	// wrapped text: lines by (text, font, size, width), kept while used
+	wrap_cache:      collections.Map(Wrap_Key, Wrap_Entry),
+	// cut text: where a text is cut for a width, by (text, font, size, width, where), kept while used
+	elide_cache:     collections.Map(Elide_Key, Elide_Entry),
+	// rich text: layouts by content, the faces of bold / italic runs, the link each focused paragraph is on
+	rich_cache:      collections.Map(u64, Rich_Cache_Entry),
+	families:      collections.Map(font.Font_Id, [4]font.Font_Id),
+	rich_link:       collections.Map(Key, int),
+	rich_hits:       collections.Map(Key, Rich_Hit),   // each paragraph with links: what its middle_at reads at the next press (dropped with its box)
+	// find in page: the needle, the matches of the last layout
+	find:            Find_State,
+	// selection of text outside fields, and this build's mouse presses / releases it reads
+	sel:             Selection,
+	sel_painting:    bool,   // paint_selected: the text is painted again over the selection, in its colour (run colours give way)
+	mouse_events:    collections.Array(platform.Event),
+	// this build's pointer moves, presses and releases in their order, each with the pen as it was then: a drawing reads
+	// every move, not the last one of the frame (Pointer_Sample)
+	pointer_samples: collections.Array(Pointer_Sample),
+	// calls posted from other threads
+	posts:           Post_Queue,
+	post_budget:     int,                   // calls a build runs at most
+	posts_more:      bool,                  // the last drain left some: needs_frame
+	post_wake_own:   bool,                  // set_post_wake gave the app's own wake: Build_Params.window does not replace it
+	post_windows:    collections.Array(^platform.Window),   // the windows that hold the queue (they forget it at ui.destroy)
+	task_box:        ^Task_Box,   // where ui.task's results are posted, shut at ui.destroy (nil: no task asked yet)
+	// the file browser ui.file dialog shows, built at the end of each build while it is open (file browser; nil)
+	// never asked), and which dialog file_dialog shows (set_file_dialogs)
+	mark_dialog:     ^Mark_Dialog_Host,   // the mark editor's dialog of this State
+	files:           ^File_Pickers,   // the file pickers of this State and what they share
+	file_dialogs:    File_Dialogs,
+	// accessibility: the tree screen readers read, the requests they made
+	a11y:            A11y_Data,
+	// native child views: OS child windows hosted inside layout boxes
+	native_children:    collections.Array(Key),
+	native_rects:       collections.Array(Rect),
+	native_split:       ^Box,
+	native_has_overlay: bool,
+	native_input_rects: collections.Array(Rect),
+}

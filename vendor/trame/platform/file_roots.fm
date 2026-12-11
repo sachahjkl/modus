@@ -1,0 +1,6 @@
+#module platform
+
+// The roots of the computer's file system, as a file browser lists them among its places: the drives on Windows
+// ("C:\", "D:\"), "/" elsewhere. It asks the system: call it off the
+// interface's thread. In `allocator`, each string and the slice.
+file_roots :: proc(allocator: Allocator = context.allocator) -> []string { return file_roots_read(allocator) }

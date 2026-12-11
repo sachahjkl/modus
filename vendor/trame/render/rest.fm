@@ -1,0 +1,119 @@
+#module render
+
+@(require) fmt :: #import "std:format"
+@(require) #import "std:sync"
+@(require) time :: #import "std:temporal"
+@(require) base :: #import "../base"
+@(require) #import "../platform"
+
+// The device at rest (src/md/infrastructure/device-rest.md): a renderer whose windows are all hidden lets its device go,
+// and keeps everything a program holds of it. It is then in Cpu_Stage again, `resting`: its texture
+// handles, heaps and settings stay; the next frame_begin (or surface_init) ends the stage on a new device.
+//
+//   rest(r, others)     Awake -> Resting: the device, the adapter, the instance and every surface go; device_generation + 1
+//   wake(r)             Resting: the device is made on a thread (preload_device), no wait
+//   frame_begin         Resting -> Awake (rest_end): the device made early taken (or one made), the current window's surface
+//                       when it shows, the textures and heaps moved to it; Resting still when no device comes
+//
+// Linux (CPU_FIRST: Vulkan) and Windows (Direct3D 12): elsewhere rest answers false and nothing changes.
+
+// Whether this build's renderer can rest.
+REST_SUPPORTED :: CPU_FIRST
+
+// Lets the device go (see above). `others`: the program's other windows on this renderer (Surface), whose surfaces go
+// too; a window left out keeps a surface of an instance that is gone. False: no rest on this backend, or no device to
+// let go (in the CPU stage, at rest already).
+rest :: proc(r: ^Renderer, others: []^Surface = nil) -> bool {
+	#if !REST_SUPPORTED { return false } else {
+		if r.cpu.active && !r.cpu.resting && device_preload_state() != .Not_Started {
+			// (the stage of a start whose window never showed, a tray program started hidden: the device made early for it
+			// waits to be taken, and the driver's threads run as for any device. It goes; the end of the rest makes one)
+			release_preloaded_device()
+			rest_enter(r)
+			return true
+		}
+		if r.cpu.active || !has_device(r) { return false }
+		#if HAS_VULKAN && HAS_D3D12 {
+			if is_vulkan(r) {
+				_ = others
+				vk_rest(r)
+			} else {
+				d12_rest(r, others)
+			}
+		} else #if HAS_D3D12 {
+			d12_rest(r, others)
+		} else {
+			// (the other windows' states are the device's list: vk_rest lets their swap chains and surfaces go with it)
+			_ = others
+			vk_rest(r)
+		}
+		r.heap_generation += 1
+		// (now, not at the wake: the wake's frame builds before its frame_begin, and what it uploads then must know)
+		r.device_generation += 1
+		r.gpu_frame, r.gpu_last_frame = 0, 0
+		rest_enter(r)
+		return true
+	}
+}
+
+// The CPU stage, resting: no frame on the CPU (the renderer knows the platform window of none of its windows), a lost device
+// for the calls that do not ask the stage first.
+@(private = "file")
+rest_enter :: proc(r: ^Renderer) {
+	#if REST_SUPPORTED {
+		r.cpu.active, r.cpu.resting, r.cpu.failed = true, true, false
+		if r.cpu.shown && r.cpu.window != nil { platform.drop_pixels(r.cpu.window) }
+		r.cpu.window, r.cpu.shown = nil, false
+		r.cpu.frames, r.cpu.drawn = CPU_STAGE_FRAMES_MAX, r.size
+		r.lost = true
+		base.start_mark("render: rest")
+	}
+}
+
+// The renderer rests (rest): no device until its next frame or wake.
+resting :: proc(r: ^Renderer) -> bool {
+	#if REST_SUPPORTED { return r.cpu.resting } else { return false }
+}
+
+// Whether the renderer holds a graphics device now: false in the CPU stage (a start's, a rest) and before init.
+has_device :: proc(r: ^Renderer) -> bool {
+	#if HAS_VULKAN && HAS_D3D12 {
+		return is_vulkan(r) ? r.vk.device != nil : r.d12.device != nil
+	} else #if HAS_VULKAN {
+		return r.vk.device != nil
+	} else {
+		return r.d12.device != nil
+	}
+}
+
+// A resting renderer's device starts being made on a thread (preload_device), so that the frame that ends the rest
+// waits for it the least: when a window is about to show. Does nothing when the renderer does not rest.
+wake :: proc(r: ^Renderer) {
+	#if REST_SUPPORTED {
+		if !r.cpu.resting || device_preload_state() != .Not_Started { return }
+		_ = preload_device_start(r.software, nil, nil, r.transparent_asked, r.space, renderer_backend(r), true)
+	}
+}
+
+// The end of a rest (cpu_stage_end): a device, the current window's surface when it shows, the shaders, the textures and
+// heaps written since the rest. False: no device came; the renderer still rests, and the next frame tries again.
+@(private)
+rest_end :: proc(r: ^Renderer) -> bool {
+	#if !REST_SUPPORTED { return true } else {
+		began := time.monotonic_now()
+		ok: bool
+		#if HAS_VULKAN && HAS_D3D12 {
+			ok = is_vulkan(r) ? vk_rest_end(r) : d12_rest_end(r)
+		} else #if HAS_VULKAN {
+			ok = vk_rest_end(r)
+		} else {
+			ok = d12_rest_end(r)
+		}
+		if !ok { return false }
+		r.lost = false
+		r.cpu.resting = false
+		cpu_stage_ended(r)
+		if render_trace() { fmt.eprint("render: awake again in {:.1f} ms\n", time.duration_milliseconds(time.monotonic_since(began))) }
+		return true
+	}
+}

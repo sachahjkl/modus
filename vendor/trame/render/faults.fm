@@ -1,0 +1,71 @@
+#module render
+
+// Failures the system does not give on demand, for tests (-define:TOOLKIT_RENDER_FAULTS=true; off, fault_hit is false at compile
+// time and nothing of this is in the program): the next calls of a kind fail as if the driver had refused them, so that the paths
+// that handle it run. Per thread: tests run side by side.
+
+RENDER_FAULTS :: #config(TOOLKIT_RENDER_FAULTS, false)
+
+Fault :: enum {
+	Create_Buffer,    // Vulkan: a buffer allocation refused
+	Map,              // Vulkan: a host-mapped buffer not mapped
+	Create_Device,    // recover: no device can be had
+	Create_Swapchain, // Direct3D 12: a window's swap chain refused
+	Acquire,          // Vulkan: the swap chain has no image to give (a hidden window)
+	Recreate_Texture, // recover: a texture cannot be made again
+	Damage_Clear,     // the texture that clears a region refused
+	Resize_Buffers,   // Direct3D 12: ResizeBuffers says the device is gone
+	Composition,      // DirectComposition unavailable for a translucent window
+	D3D_Device,       // Direct3D 12: D3D12CreateDevice refused, call by call (a window's: the hardware first, then WARP)
+	D3D_Shader_Model, // Direct3D 12: CheckFeatureSupport(SHADER_MODEL) reports < 6.9 (tests SM < 6.9 -> Vulkan fallback)
+	Vk_Device,        // Vulkan: vulkan_can_draw returns false and vk_create_device is refused (tests no-graphics with both backends)
+	Alloc_Buffer,     // Direct3D 12: buffer or shader-visible descriptor heap allocation refused
+}
+
+@(private = "file", thread_local) fault_skip: [Fault]int
+@(private = "file", thread_local) fault_count: [Fault]int
+@(private = "file", thread_local) fault_fired_count: [Fault]int
+
+// Past the next `skip` calls of this kind, the next `count` fail.
+fault_arm :: proc(f: Fault, skip: int = 0, count: int = 1) {
+	fault_skip[f], fault_count[f], fault_fired_count[f] = skip, count, 0
+}
+
+// The faults armed on a thread, for a thread that works for it: the device made early (preload_device) fails as the
+// thread that asked for it would, or a test of a machine with no device gets one from the preload's thread.
+@(private)
+Fault_Arms :: struct {
+	skip, count: [Fault]int,
+}
+
+@(private)
+fault_arms_get :: proc() -> Fault_Arms {
+	#if RENDER_FAULTS { return {fault_skip, fault_count} } else { return {} }
+}
+
+@(private)
+fault_arms_set :: proc(a: Fault_Arms) {
+	#if RENDER_FAULTS { fault_skip, fault_count = a.skip, a.count }
+}
+
+// Whether calls of this kind are set to fail on this thread (a test of a machine without them).
+@(private)
+fault_armed :: proc(f: Fault) -> bool {
+	#if RENDER_FAULTS { return fault_count[f] > 0 } else { return false }
+}
+
+// How many calls failed since fault_arm.
+fault_fired :: proc(f: Fault) -> int { return fault_fired_count[f] }
+
+@(private)
+fault_hit :: #force_inline proc(f: Fault) -> bool {
+	#if RENDER_FAULTS {
+		if fault_skip[f] > 0 { fault_skip[f] -= 1; return false }
+		if fault_count[f] <= 0 { return false }
+		fault_count[f] -= 1
+		fault_fired_count[f] += 1
+		return true
+	} else {
+		return false
+	}
+}

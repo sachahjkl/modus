@@ -1,0 +1,16 @@
+#+build !linux
+#+build !windows
+#module render
+
+vk :: #import "vendor:vulkan"
+#import "../platform"
+
+// No Vulkan windows on this system yet (macOS: a Metal surface, VK_EXT_metal_surface over MoltenVK): an offscreen renderer only.
+@(private)
+vk_surface_from_handles :: proc(h: platform.Surface_Handles) -> vk.SurfaceKHR { return 0 }
+
+@(private)
+vk_platform_has_surface_ext :: proc() -> bool { return false }
+
+@(private)
+vk_queue_can_present :: proc(pd: vk.PhysicalDevice, family: u32) -> bool { return false }

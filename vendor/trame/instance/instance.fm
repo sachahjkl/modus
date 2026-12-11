@@ -1,0 +1,153 @@
+// Package instance: one running copy of an application per named resource (a profile, a document set, a machine). The
+// first process to start with a name owns it; a second start with the same name does not open a second copy on the same
+// state: it hands an opaque message (what it was asked to open) to the first one, which comes to the front, and ends.
+//
+// The interface is platform-neutral: a name (letters, digits and dots, built with `key`), an optional identity (a token
+// the owner checks so that only a copy it trusts hands over — an executable path, a version), an opaque message (`[]byte`:
+// the package never looks inside it), and a handler the owner runs on the thread that pumps its messages. No window
+// handle, no executable semantics and no Windows type cross the boundary.
+//
+// How (Windows): a named mutex says who owns the name; the owner has a message-only window whose
+// title is the name; a second start finds it, allows it to take the foreground, and sends a WM_COPYDATA with the envelope
+// below. How (Linux): a lock file (flock) says who owns the name and a Unix socket in the user's
+// runtime directory carries the envelope. The owner answers 1 (taken), 2 (another identity) or 0 (closing).
+//
+// What can go wrong, and what then: the owner has no window / socket yet (it is starting) or has just dropped it (it is
+// closing): the second start tries again for a short while, and when the lock is gone it becomes the owner itself; the
+// owner does not answer (a task keeps it busy, a hung process): after the timeout, which covers the whole exchange, the
+// second start carries on by itself. It never waits for ever and never loses its message, and the owner, when it wakes,
+// does not handle a message whose sender has gone on alone.
+//
+// An Owner is driven from the thread that called owner_start (owner_closing and owner_stop too: a window is destroyed
+// by its own thread).
+//
+// The package name is `tk_instance` (the directory is `instance`, imported as `toolkit:instance`): import it as `instance`
+// unless the application keeps a package of its own by that name.
+#module instance
+
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:memory"
+#import "std:os"
+
+// FNV-1a, 64 bits.
+@(private = "file") FNV_OFFSET_BASIS :: 0xcbf29ce484222325
+@(private = "file") FNV_PRIME :: 0x100000001b3
+@(private = "file") KEY_HEX_DIGITS :: 16
+
+// A length on the wire: a u32.
+@(private) LENGTH_PREFIX_BYTES :: 4
+// However late it is, the owner gets this long to answer: what `wait_ms` left may be nothing.
+@(private) FORWARD_MIN_MS :: 200
+// Between two attempts of `acquire` while the owner is starting or closing.
+@(private) ACQUIRE_RETRY_MS :: 40
+
+// What `acquire` came to.
+Outcome :: enum u8 {
+	First,            // this process owns the name (Owner is set): carry on, and call owner_start once a loop exists
+	Forwarded,        // the owner took the message: this start is done (exit, or just stop)
+	Other_Instance,   // the owner is a copy with a different identity: carry on by yourself, owning nothing
+	Unresponsive,     // the owner did not answer in time: carry on by yourself, and say so
+}
+
+// Where an Owner is. The system's handles of an Owner mean something only in the states that have them.
+Owner_State :: enum u8 {
+	None,      // nothing is held: the Owner of any outcome but First, and one that owner_stop ended
+	Claimed,   // the name is held, nothing serves it yet: a second start tries again
+	Serving,   // owner_start ran: pump_messages hands the messages over
+	Closing,   // owner_closing ran: the name is still held, nothing will serve it again
+}
+
+// What a second start hands over, and the trust token of the sender.
+Instance_Options :: struct {
+	name:     string,   // the unique key (letters, digits and dots): build one with `key`
+	identity: string,   // the owner hands over only to a sender with this same identity; "" means any sender is trusted
+	// how long to keep trying while the owner is starting or closing (a silent owner ends it at once); 0: WAIT_MS_DEFAULT;
+	// below 0: once (the owner still gets FORWARD_MIN_MS to answer)
+	wait_ms:  int,
+}
+
+// How long a start or a message keeps trying when its options say nothing: an owner that is starting or closing is
+// there again well within it. (Every program wrote its own 1500 or 2000.)
+WAIT_MS_DEFAULT :: 2000
+
+@(private)
+wait_of :: proc(o: Instance_Options) -> int {
+	if o.wait_ms < 0 { return 0 }
+	return o.wait_ms > 0 ? o.wait_ms : WAIT_MS_DEFAULT
+}
+
+// Whether a copy owns the name and answers: an installer's --status (trame:setup's Setup_Options.running). The PING asks
+// it nothing.
+running :: proc(o: Instance_Options) -> bool { return send(o, transmute([]byte)string(MESSAGE_PING)) == .Forwarded }
+
+// Asks the copy that owns the name to end, as its own Quit does (trame:setup's Setup_Options.quit, an installer before it
+// replaces the program). Whether it took the message.
+quit :: proc(o: Instance_Options) -> bool { return send(o, transmute([]byte)string(MESSAGE_QUIT)) == .Forwarded }
+
+// The messages every program's handler takes the same way (docs/instance.md), so that another program reaches any of
+// them: an installer, trame:setup's --status (Setup_Options.running) and --quit (Setup_Options.quit). The byte 0x02 first:
+// no path, launcher's token or word of a command line starts with it.
+MESSAGE_PING :: "\x02ping"   // nothing to do: the answer alone says that a copy runs
+MESSAGE_QUIT :: "\x02quit"   // end, as the program's own Quit does
+
+// The owner's handler: called on the thread that created the window / socket, inside pump_messages, with a message valid
+// only during the call (copy what is kept). It must be quick: the sender waits for it. `message` is the bytes the sender
+// gave `acquire` / `send`, nothing added.
+Handler :: proc(user: rawptr, message: []byte)
+
+// A name from a prefix and a path: "<prefix>.<16 hex digits of a hash of the absolute path>". Two runs on the same path
+// get the same name; another path, or another prefix (a channel: release and development never meet), gets another. On
+// Windows the case and the slash direction of the path do not matter. Letters, digits and dots only: a name is used as a
+// kernel object name and a window title.
+key :: proc(prefix, path: string, allocator: Allocator = context.temp_allocator) -> string {
+	p := path
+	if abs, err := os.absolute_path(path, context.temp_allocator); err == .None { p = abs }
+	p, _ = strings.replace_all(p, "\\", "/", context.temp_allocator)
+	p = strings.trim_right(p, "/")
+	#if PATHS_FOLD_CASE { p = (strings.to_lower(p, context.temp_allocator) or_else "") }
+	h: u64 = FNV_OFFSET_BASIS
+	for c in transmute([]u8)p { h = (h ~ u64(c)) * FNV_PRIME }
+	hex := "0123456789abcdef"
+	digits: [KEY_HEX_DIGITS]u8
+	for i in 0 ..< KEY_HEX_DIGITS { digits[KEY_HEX_DIGITS - 1 - i] = hex[h & 0xf]; h >>= 4 }
+	return (strings.concatenate([]string{prefix, ".", string(digits[:])}, allocator) or_else "")
+}
+
+// The envelope on the wire: a u32 little-endian length of the identity, the identity bytes, then the message bytes. The
+// message is carried as-is (any bytes), so the application's own codec is the only thing that reads it.
+ENVELOPE_MAX :: 1 << 20   // a message larger than this is not one (both backends refuse it)
+
+@(private)
+encode :: proc(identity: string, message: []byte, allocator: Allocator = context.temp_allocator) -> []byte {
+	n := LENGTH_PREFIX_BYTES + len(identity) + len(message)
+	out := (memory.make_slice(byte, int(n), allocator) or_else nil)
+	id_len := u32(len(identity))
+	out[0] = u8(id_len); out[1] = u8(id_len >> 8); out[2] = u8(id_len >> 16); out[3] = u8(id_len >> 24)
+	copy(out[LENGTH_PREFIX_BYTES:], transmute([]byte)identity)
+	copy(out[LENGTH_PREFIX_BYTES + len(identity):], message)
+	return out
+}
+
+// The identity and the message those bytes carry (both point into `data`). ok = false for anything that is not an envelope.
+@(private)
+decode :: proc(data: []byte) -> (identity: string, message: []byte, ok: bool) {
+	if len(data) < LENGTH_PREFIX_BYTES { return "", nil, false }
+	id_len := int(data[0]) | int(data[1]) << 8 | int(data[2]) << 16 | int(data[3]) << 24
+	if id_len < 0 || LENGTH_PREFIX_BYTES + id_len > len(data) { return "", nil, false }
+	return string(data[LENGTH_PREFIX_BYTES:LENGTH_PREFIX_BYTES + id_len]), data[LENGTH_PREFIX_BYTES + id_len:], true
+}
+
+// The same identity? An empty owner identity trusts any sender; otherwise an exact match is required. On Windows the case
+// and the slash direction do not matter (identities are often file paths).
+@(private)
+same_identity :: proc(owner, sender: string) -> bool {
+	if owner == "" { return true }
+	#if PATHS_FOLD_CASE {
+		x, _ := strings.replace_all(owner, "/", "\\", context.temp_allocator)
+		y, _ := strings.replace_all(sender, "/", "\\", context.temp_allocator)
+		return strings.equal_fold(x, y)
+	} else {
+		return owner == sender
+	}
+}

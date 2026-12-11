@@ -1,0 +1,222 @@
+// The toolkit's PNG codec: straight RGBA8 rows to a PNG file and back. Encoding uses the toolkit's flate; decoding uses
+// std:media/image (every colour type, bit depth, palette and transparency). Pure Formula, any target. See docs/png.md.
+#module png
+
+#import "base:intrinsics"
+#import "base:runtime"
+endian :: #import "std:bytes"
+#import "std:hash"
+#import "std:media/image"
+core_png :: #import "std:media/image/png"
+#import "std:simd"
+#import "../flate"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// How encode spends its time.
+Compression :: enum u8 {
+	Small,   // each row takes the filter whose bytes add up least as signed values, then flate.deflate: a file to keep
+	Fast,    // every row filtered with Sub, then flate.deflate_runs: a picture taken while a program runs
+}
+
+// What a PNG holds besides the compressed rows.
+@(private) SIGNATURE :: [8]u8{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
+@(private = "file") CONTAINER_BYTES :: 64   // the signature, IHDR and the chunks' lengths and CRCs: reserved at once
+@(private) IHDR_BYTES :: 13
+@(private = "file") BIT_DEPTH :: 8
+@(private = "file") COLOR_RGBA :: 6
+@(private) FILTERS :: 5            // None, Sub, Up, Average, Paeth
+@(private = "file") FILTER_SUB :: 1
+@(private) RGBA :: 4               // bytes of a pixel
+
+// `width` x `height` straight RGBA8 pixels, rows from the top, as a PNG file (8 bits, colour type 6). nil when the size is
+// empty or `rgba` is shorter than the size says.
+encode :: proc(rgba: []u8, width, height: int, compression: Compression = Compression.Small, allocator: Allocator = context.allocator) -> []u8 {
+	if width <= 0 || height <= 0 || len(rgba) < width * height * RGBA { return nil }
+	stride := width * RGBA
+	z: []u8
+	switch compression {
+	case .Small: z = flate.deflate(.Zlib, filter_least_sum(rgba, width, height), context.temp_allocator)
+	case .Fast:  z = flate.deflate_runs(.Zlib, filter_sub(rgba, width, height), stride + 1, context.temp_allocator)
+	}
+	buf := collections.array_make(u8, int(len(z) + CONTAINER_BYTES), allocator)
+	signature := SIGNATURE
+	collections.append_slice(&buf, signature[:])
+	ihdr: [IHDR_BYTES]u8
+	endian.put_u32(ihdr[0:], u32(width), .Big)
+	endian.put_u32(ihdr[4:], u32(height), .Big)
+	ihdr[8], ihdr[9] = BIT_DEPTH, COLOR_RGBA
+	chunk(&buf, "IHDR", ihdr[:])
+	chunk(&buf, "IDAT", z)
+	chunk(&buf, "IEND", nil)
+	return collections.to_slice(&buf)
+}
+
+// A PNG file as straight RGBA8 pixels, rows from the top: any colour type (grey, RGB, a palette, with or without alpha
+// or tRNS), any bit depth (16 bits rounded to 8). ok is false for anything that is not a whole, valid PNG.
+decode :: proc(data: []u8, allocator: Allocator = context.allocator) -> (rgba: []u8, width, height: int, ok: bool) {
+	decoded := core_png.decode(data, allocator) or { return }
+	return decoded.pixels, decoded.width, decoded.height, true
+}
+
+// Any picture std:media/image decoded (straight RGBA8) copied into `allocator`.
+rgba8_of :: proc(img: ^image.Image, allocator: Allocator = context.allocator) -> (rgba: []u8, width, height: int, ok: bool) #no_bounds_check {
+	if img == nil || img.width <= 0 || img.height <= 0 { return }
+	n := img.width * img.height * RGBA
+	if len(img.pixels) < n { return }
+	rgba, _ = memory.make_slice(u8, n, allocator)
+	copy(rgba, img.pixels[:n])
+	return rgba, img.width, img.height, true
+}
+
+// The rows, each after its filter byte, every one filtered with Sub (neighbouring pixels of an interface are often
+// equal: runs of zeros that deflate_runs packs fast).
+@(private = "file")
+filter_sub :: proc(rgba: []u8, width, height: int) -> []u8 #no_bounds_check {
+	stride := width * RGBA
+	raw, _ := memory.make_slice(u8, int((stride + 1) * height), context.temp_allocator)
+	for y in 0 ..< height {
+		out := raw[y * (stride + 1):]
+		out[0] = FILTER_SUB
+		filter_row(FILTER_SUB, raw_data(rgba[y * stride:]), nil, raw_data(out[1:]), stride)
+	}
+	return raw
+}
+
+// The rows, each after its filter byte, each with the filter whose bytes add up least as signed values (the usual guess
+// at what compresses best; of two filters with the same sum, the first).
+@(private = "file")
+filter_least_sum :: proc(rgba: []u8, width, height: int) -> []u8 #no_bounds_check {
+	stride := width * RGBA
+	raw, _ := memory.make_slice(u8, int((stride + 1) * height), context.temp_allocator)
+	zero, _ := memory.make_slice(u8, int(stride), context.temp_allocator)
+	for y in 0 ..< height {
+		row := raw_data(rgba[y * stride:])
+		up := raw_data(y > 0 ? rgba[(y - 1) * stride:] : zero)
+		out := raw[y * (stride + 1):]
+		sums := filter_sums(row, up, stride)
+		best := 0
+		for f in 1 ..< FILTERS { if sums[f] < sums[best] { best = f } }
+		out[0] = u8(best)
+		filter_row(best, row, up, raw_data(out[1:]), stride)
+	}
+	return raw
+}
+
+// The bytes a row is filtered by at once: one SSE or NEON register, 4 pixels.
+@(private) LANES :: 16
+@(private) Bytes :: #simd[LANES]u8
+
+@(private = "file")
+load :: #force_inline proc "contextless" (p: [^]u8, at: int) -> Bytes { return intrinsics.unaligned_load((^Bytes)(&p[at])) }
+
+// A byte through filter `f`: `a` the byte a pixel before it, `b` the byte above, `c` the byte above `a`.
+@(private)
+filter_byte :: #force_inline proc "contextless" (f: int, v, a, b, c: u8) -> u8 {
+	switch f {
+	case 1: return v - a
+	case 2: return v - b
+	case 3: return v - u8((int(a) + int(b)) / 2)
+	case 4: return v - paeth(a, b, c)
+	}
+	return v
+}
+
+// filter_byte, LANES bytes at once.
+@(private = "file")
+filter_bytes :: #force_inline proc "contextless" (f: int, v, a, b, c: Bytes) -> Bytes {
+	switch f {
+	case 1: return v - a
+	case 2: return v - b
+	case 3: return v - ((a & b) + intrinsics.simd_shr(a ~ b, Bytes(1)))   // (the half of a sum that does not fit a byte)
+	case 4: return v - paeth_bytes(a, b, c)
+	}
+	return v
+}
+
+// How far a filtered byte is from 0, as a signed value: 0x80 is 128 from it.
+@(private)
+magnitude :: #force_inline proc "contextless" (v: u8) -> int { return int(min(v, -v)) }
+
+// The sum of the magnitudes of LANES filtered bytes.
+@(private = "file")
+magnitudes :: #force_inline proc "contextless" (v: Bytes) -> int {
+	return int(intrinsics.simd_reduce_add_ordered(cast(#simd[LANES]u16)intrinsics.simd_min(v, -v)))
+}
+
+// What each filter makes of a row, as the sum of its bytes' magnitudes. `up`: the row above (zeros above the first).
+@(private)
+filter_sums :: proc "contextless" (row, up: [^]u8, stride: int) -> (sums: [FILTERS]int) #no_bounds_check {
+	x := 0
+	for ; x < min(RGBA, stride); x += 1 {
+		for f in 0 ..< FILTERS { sums[f] += magnitude(filter_byte(f, row[x], 0, up[x], 0)) }
+	}
+	for ; x + LANES <= stride; x += LANES {
+		v, a, b, c := load(row, x), load(row, x - RGBA), load(up, x), load(up, x - RGBA)
+		#unroll for f in 0 ..< FILTERS { sums[f] += magnitudes(filter_bytes(f, v, a, b, c)) }
+	}
+	for ; x < stride; x += 1 {
+		for f in 0 ..< FILTERS { sums[f] += magnitude(filter_byte(f, row[x], row[x - RGBA], up[x], up[x - RGBA])) }
+	}
+	return
+}
+
+// A row through filter `f`, into `out`. `up` is read by the filters that use the row above only.
+@(private)
+filter_row :: proc "contextless" (f: int, row, up, out: [^]u8, stride: int) #no_bounds_check {
+	one :: #force_inline proc "contextless" ($F: int, row, up, out: [^]u8, stride: int) #no_bounds_check {
+		ABOVE :: F >= 2
+		x := 0
+		for ; x < min(RGBA, stride); x += 1 { out[x] = filter_byte(F, row[x], 0, ABOVE ? up[x] : 0, 0) }
+		for ; x + LANES <= stride; x += LANES {
+			b, c: Bytes
+			#if ABOVE { b, c = load(up, x), load(up, x - RGBA) }
+			intrinsics.unaligned_store((^Bytes)(&out[x]), filter_bytes(F, load(row, x), load(row, x - RGBA), b, c))
+		}
+		for ; x < stride; x += 1 {
+			out[x] = filter_byte(F, row[x], row[x - RGBA], ABOVE ? up[x] : 0, ABOVE ? up[x - RGBA] : 0)
+		}
+	}
+	switch f {
+	case 0: memory.bytes_copy(out[:stride], row[:stride])
+	case 1: one(1, row, up, out, stride)
+	case 2: one(2, row, up, out, stride)
+	case 3: one(3, row, up, out, stride)
+	case 4: one(4, row, up, out, stride)
+	}
+}
+
+// Of a, b and c, the nearest to a + b - c; of two as near, the first.
+@(private)
+paeth :: proc "contextless" (a, b, c: u8) -> u8 {
+	p := int(a) + int(b) - int(c)
+	pa, pb, pc := abs(p - int(a)), abs(p - int(b)), abs(p - int(c))
+	if pa <= pb && pa <= pc { return a }
+	if pb <= pc { return b }
+	return c
+}
+
+// paeth, LANES bytes at once, in bytes: the distances pa = |b - c| and pb = |a - c| fit one; pc = |(a - c) + (b - c)| is
+// their difference when a and b lie on two sides of c, else their sum, which is compared right when it stops at 255.
+@(private)
+paeth_bytes :: #force_inline proc "contextless" (a, b, c: Bytes) -> Bytes {
+	pa := intrinsics.simd_max(b, c) - intrinsics.simd_min(b, c)
+	pb := intrinsics.simd_max(a, c) - intrinsics.simd_min(a, c)
+	two_sides := (a < c) ~ (b < c)
+	pc := intrinsics.simd_select(two_sides, intrinsics.simd_max(pa, pb) - intrinsics.simd_min(pa, pb), intrinsics.simd_saturating_add(pa, pb))
+	take_a := (pa <= pb) & (pa <= pc)
+	return intrinsics.simd_select(take_a, a, intrinsics.simd_select((pb <= pc), b, c))
+}
+
+@(private)
+chunk :: proc(buf: ^collections.Array(u8), kind: string, data: []u8) {
+	n: [4]u8
+	endian.put_u32(n[:], u32(len(data)), .Big)
+	collections.append_slice(buf, n[:])
+	start := buf.count
+	collections.append_slice(buf, transmute([]u8)(kind))
+	collections.append_slice(buf, data)
+	endian.put_u32(n[:], hash.crc32(collections.to_slice(buf)[start:]), .Big)
+	collections.append_slice(buf, n[:])
+}

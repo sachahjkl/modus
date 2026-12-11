@@ -1,0 +1,468 @@
+// Direct-manipulation canvas overlay (selection outlines, resize/radius/padding handles, and live dimension rulers).
+#module designer
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:os"
+#import "../draw"
+#import "../font"
+#import "../platform"
+#import "../ui"
+
+@(private = "file") MAX_OVERLAY_BOXES :: 16
+
+@(private = "file")
+Box_Handles :: struct {
+	box_id:      string,
+	width_idx:   int,
+	height_idx:  int,
+	radius_idx:  int,
+	padding_idx: int,
+}
+
+@(private = "file")
+Handle_Press :: struct {
+	taken:     bool,
+	start_val: f64,
+}
+
+@(private = "file")
+Guide_Draw :: struct {
+	target_rect:   draw.Rect,
+	scale:         f32,
+	accent:        draw.Color,
+	pad_color:     draw.Color,
+	badge_bg:      draw.Color,
+	badge_ink:     draw.Color,
+	mono_font:     font.Font_Id,
+	font_size:     f32,
+	has_width:     bool,
+	has_height:    bool,
+	has_radius:    bool,
+	has_padding:   bool,
+	width_val:     f32,
+	height_val:    f32,
+	radius_val:    f32,
+	padding_val:   f32,
+	active_badge:  string,
+	active_pos:    draw.Vec2,
+}
+
+// Builds direct-manipulation handles and visual geometry guides over every `ui.Box` referenced by
+// `@(designer.Rect_Handle)` or `@(designer.Padding)` annotations in `sess.schema`.
+// Call inside the stage container after the target live preview boxes have been built.
+canvas_overlay :: proc(sess: ^Session, state: ^ui.State = nil) {
+	if sess == nil do return
+	s := state != nil ? state : ui.current_state()
+	if s == nil do return
+
+	// Commit any active handle drag once the left mouse button is released.
+	if sess.drag_active && !(.Left in s.buttons_down) {
+		_ = session_commit_field_edit(sess, sess.drag_field)
+		sess.drag_active = false
+		sess.drag_field = -1
+		sess.active_handle_field = -1
+	}
+
+	groups: [MAX_OVERLAY_BOXES]Box_Handles
+	group_count := 0
+
+	for i in 0 ..< sess.schema.field_count {
+		spec := &sess.schema.fields[i]
+		if spec.hidden || spec.read_only || !sess.field_valid[i] do continue
+
+		if spec.has_rect_handle && spec.rect_handle.box_id != "" {
+			gi := find_or_add_group(&groups, &group_count, spec.rect_handle.box_id)
+			if gi >= 0 {
+				switch spec.rect_handle.axis {
+				case .Width:  groups[gi].width_idx = i
+				case .Height: groups[gi].height_idx = i
+				case .Radius: groups[gi].radius_idx = i
+				case .None:
+				}
+			}
+		}
+		if spec.has_padding_handle && spec.padding.box_id != "" {
+			gi := find_or_add_group(&groups, &group_count, spec.padding.box_id)
+			if gi >= 0 {
+				groups[gi].padding_idx = i
+			}
+		}
+	}
+
+	if group_count == 0 do return
+
+	sc := max(ui.scale(), f32(1))
+	parent_rect := ui.parent_box().rect
+	ox := parent_rect.min.x
+	oy := parent_rect.min.y
+	accent := ui.color("accent")
+	pad_color := ui.hue(.Green)
+	badge_bg := draw.mix(ui.color("well"), draw.Color{0.05, 0.06, 0.08, 1}, 0.55)
+	badge_bg.a = 0.94
+	badge_ink := ui.readable(ui.color("text"), badge_bg, 4.5)
+
+	for gi in 0 ..< group_count {
+		g := &groups[gi]
+		target := ui.box_find(s, g.box_id)
+		if target == nil || target.rect.max.x <= target.rect.min.x || target.rect.max.y <= target.rect.min.y {
+			ui.keep_animating()
+			continue
+		}
+
+		r := target.rect
+		w_px := r.max.x - r.min.x
+		h_px := r.max.y - r.min.y
+
+		gd := ui.frame_new(Guide_Draw)
+		gd^ = Guide_Draw{
+			target_rect = r,
+			scale       = sc,
+			accent      = accent,
+			pad_color   = pad_color,
+			badge_bg    = badge_bg,
+			badge_ink   = badge_ink,
+			mono_font   = ui.mono_font(),
+			font_size   = math.round(11 * sc),
+			has_width   = g.width_idx >= 0,
+			has_height  = g.height_idx >= 0,
+			has_radius  = g.radius_idx >= 0,
+			has_padding = g.padding_idx >= 0,
+			width_val   = g.width_idx >= 0 ? f32(read_scalar_field(sess, g.width_idx)) : w_px / sc,
+			height_val  = g.height_idx >= 0 ? f32(read_scalar_field(sess, g.height_idx)) : h_px / sc,
+			radius_val  = g.radius_idx >= 0 ? f32(read_scalar_field(sess, g.radius_idx)) : target.radius / sc,
+			padding_val = g.padding_idx >= 0 ? f32(read_scalar_field(sess, g.padding_idx)) : 0,
+		}
+
+		// Non-clickable floating overlay box for selection outline, padding inset guides, and dimension badges.
+		margin := 64 * sc
+		ui.next({
+			fixed_x = r.min.x - margin - ox,
+			fixed_y = r.min.y - margin - oy,
+			width   = ui.px(w_px + 2 * margin),
+			height  = ui.px(h_px + 2 * margin),
+		})
+		_ = ui.custom(
+			fmt.temp("###designer_guides_{}", g.box_id),
+			canvas_guide_draw,
+			gd,
+			{.Floating_X, .Floating_Y},
+		)
+
+		// Right-edge Width handle.
+		if g.width_idx >= 0 {
+			hw := math.round(10 * sc)
+			hh := math.round(32 * sc)
+			hx := r.max.x - hw * 0.5
+			hy := (r.min.y + r.max.y) * 0.5 - hh * 0.5
+			if dragging, val := handle_knob(
+				sess,
+				s,
+				g.width_idx,
+				fmt.temp("###dh_w_{}", g.box_id),
+				hx - ox,
+				hy - oy,
+				hw,
+				hh,
+				.Resize_H,
+				accent,
+				1,
+				0,
+			); dragging {
+				gd.active_badge = fmt.temp("W {:.0f} px", val)
+				gd.active_pos = {r.max.x + 12 * sc, (r.min.y + r.max.y) * 0.5}
+			}
+		}
+
+		// Bottom-edge Height handle.
+		if g.height_idx >= 0 {
+			hw := math.round(32 * sc)
+			hh := math.round(10 * sc)
+			hx := (r.min.x + r.max.x) * 0.5 - hw * 0.5
+			hy := r.max.y - hh * 0.5
+			if dragging, val := handle_knob(
+				sess,
+				s,
+				g.height_idx,
+				fmt.temp("###dh_h_{}", g.box_id),
+				hx - ox,
+				hy - oy,
+				hw,
+				hh,
+				.Resize_V,
+				accent,
+				0,
+				1,
+			); dragging {
+				gd.active_badge = fmt.temp("H {:.0f} px", val)
+				gd.active_pos = {(r.min.x + r.max.x) * 0.5, r.max.y + 18 * sc}
+			}
+		}
+
+		// Top-left corner Radius handle.
+		if g.radius_idx >= 0 {
+			knob := math.round(12 * sc)
+			rad_off := clamp(gd.radius_val * sc, 14 * sc, min(w_px, h_px) * 0.35)
+			hx := r.min.x + rad_off - knob * 0.5
+			hy := r.min.y + rad_off - knob * 0.5
+			if dragging, val := handle_knob(
+				sess,
+				s,
+				g.radius_idx,
+				fmt.temp("###dh_r_{}", g.box_id),
+				hx - ox,
+				hy - oy,
+				knob,
+				knob,
+				.Resize_NWSE,
+				accent,
+				0.5,
+				0.5,
+			); dragging {
+				gd.active_badge = fmt.temp("r {:.0f} px", val)
+				gd.active_pos = {r.min.x + rad_off + 14 * sc, r.min.y + rad_off}
+			}
+		}
+
+		// Top inner Padding handle.
+		if g.padding_idx >= 0 {
+			hw := math.round(26 * sc)
+			hh := math.round(8 * sc)
+			pad_off := clamp(gd.padding_val * sc, 10 * sc, h_px * 0.38)
+			hx := (r.min.x + r.max.x) * 0.5 - hw * 0.5
+			hy := r.min.y + pad_off - hh * 0.5
+			if dragging, val := handle_knob(
+				sess,
+				s,
+				g.padding_idx,
+				fmt.temp("###dh_p_{}", g.box_id),
+				hx - ox,
+				hy - oy,
+				hw,
+				hh,
+				.Resize_V,
+				pad_color,
+				0,
+				1,
+			); dragging {
+				gd.active_badge = fmt.temp("pad {:.0f} px", val)
+				gd.active_pos = {(r.min.x + r.max.x) * 0.5 + 24 * sc, r.min.y + pad_off}
+			}
+		}
+	}
+}
+
+@(private = "file")
+handle_knob :: proc(
+	sess:       ^Session,
+	s:          ^ui.State,
+	field_idx:  int,
+	id:         string,
+	fx, fy:     f32,
+	w, h:       f32,
+	cur:        platform.Cursor,
+	tint:       draw.Color,
+	dx_weight:  f32,
+	dy_weight:  f32,
+) -> (dragging: bool, cur_val: f64) {
+	sc := max(ui.scale(), f32(1))
+	rad := min(w, h) * 0.5
+	is_active := sess.active_handle_field == field_idx
+
+	ui.next({
+		fixed_x = fx,
+		fixed_y = fy,
+		width   = ui.px(w),
+		height  = ui.px(h),
+		radius  = rad,
+		bg      = is_active ? tint : draw.mix(tint, draw.Color{1, 1, 1, 1}, 0.25),
+		border  = draw.Color{1, 1, 1, 0.92},
+		cursor  = cur,
+	})
+	hb := ui.build_box({.Floating_X, .Floating_Y, .Clickable, .Draw_Background, .Draw_Border, .Draw_Hot_Effects, .Fixed_Radius}, id)
+	sig := ui.signal(hb)
+
+	cur_val = read_scalar_field(sess, field_idx)
+	p := ui.press_data(Handle_Press, hb.key)
+	if p != nil && sig.dragging {
+		s.cursor_request = cur
+		if !p.taken {
+			p.taken = true
+			p.start_val = cur_val
+		}
+		sess.active_handle_field = field_idx
+		delta_px := sig.drag_delta.x * dx_weight + sig.drag_delta.y * dy_weight
+		next_val := p.start_val + f64(delta_px / sc)
+		next_val = clamp_and_snap_field(&sess.schema.fields[field_idx], next_val)
+		if math.absolute(next_val - cur_val) > 1e-6 {
+			write_scalar_field(sess, field_idx, next_val)
+			cur_val = next_val
+			sess.drag_active = true
+			sess.drag_field = field_idx
+			session_mark_dirty(sess)
+		}
+		return true, cur_val
+	}
+	return false, cur_val
+}
+
+@(private = "file")
+canvas_guide_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	g := (^Guide_Draw)(user)
+	if g == nil do return
+	r := g.target_rect
+	sc := g.scale
+	rad := max(0, g.radius_val * sc)
+
+	// Padding inset strips & inner guide frame.
+	if g.has_padding && g.padding_val > 0 {
+		pad := min(g.padding_val * sc, min(r.max.x - r.min.x, r.max.y - r.min.y) * 0.45)
+		fill := g.pad_color * {1, 1, 1, 0.09}
+		line_col := g.pad_color * {1, 1, 1, 0.60}
+		draw.rect(dc, {{r.min.x, r.min.y}, {r.max.x, r.min.y + pad}}, fill)
+		draw.rect(dc, {{r.min.x, r.max.y - pad}, {r.max.x, r.max.y}}, fill)
+		draw.rect(dc, {{r.min.x, r.min.y + pad}, {r.min.x + pad, r.max.y - pad}}, fill)
+		draw.rect(dc, {{r.max.x - pad, r.min.y + pad}, {r.max.x, r.max.y - pad}}, fill)
+
+		inset := draw.Rect{{r.min.x + pad, r.min.y + pad}, {r.max.x - pad, r.max.y - pad}}
+		if inset.max.x > inset.min.x && inset.max.y > inset.min.y {
+			draw.rect(dc, inset, line_col, radius = max(0, rad - pad * 0.5), border = 1 * sc)
+		}
+	}
+
+	// Crisp outer selection outline.
+	draw.rect(dc, r, g.accent * {1, 1, 1, 0.88}, radius = rad, border = 1.5 * sc)
+
+	// Corner radius guide crosshair inside top-left corner.
+	if g.has_radius {
+		ro := clamp(rad, 14 * sc, min(r.max.x - r.min.x, r.max.y - r.min.y) * 0.35)
+		guide_col := g.accent * {1, 1, 1, 0.45}
+		draw.line(dc, {r.min.x + ro, r.min.y}, {r.min.x + ro, r.min.y + ro}, 1 * sc, guide_col)
+		draw.line(dc, {r.min.x, r.min.y + ro}, {r.min.x + ro, r.min.y + ro}, 1 * sc, guide_col)
+	}
+
+	// Bottom width ruler line + end-caps.
+	ruler_col := g.accent * {1, 1, 1, 0.55}
+	ry := r.max.y + 18 * sc
+	draw.line(dc, {r.min.x, ry}, {r.max.x, ry}, 1 * sc, ruler_col)
+	draw.line(dc, {r.min.x, ry - 4 * sc}, {r.min.x, ry + 4 * sc}, 1 * sc, ruler_col)
+	draw.line(dc, {r.max.x, ry - 4 * sc}, {r.max.x, ry + 4 * sc}, 1 * sc, ruler_col)
+
+	// Right height ruler line + end-caps.
+	rx := r.max.x + 18 * sc
+	draw.line(dc, {rx, r.min.y}, {rx, r.max.y}, 1 * sc, ruler_col)
+	draw.line(dc, {rx - 4 * sc, r.min.y}, {rx + 4 * sc, r.min.y}, 1 * sc, ruler_col)
+	draw.line(dc, {rx - 4 * sc, r.max.y}, {rx + 4 * sc, r.max.y}, 1 * sc, ruler_col)
+
+	// Top-left size badge: "380 × 240"
+	dim_text := fmt.temp("{:.0f} × {:.0f}", g.width_val, g.height_val)
+	draw_badge(dc, g, dim_text, {r.min.x, r.min.y - 26 * sc}, g.accent)
+
+	// Top-right geometry pills for padding and corner radius.
+	pill_x := r.max.x
+	if g.has_radius {
+		rt := fmt.temp("r {:.0f} px", g.radius_val)
+		pw := measure_badge_w(dc, g, rt)
+		pill_x -= pw
+		draw_badge(dc, g, rt, {pill_x, r.min.y - 26 * sc}, g.accent)
+		pill_x -= 6 * sc
+	}
+	if g.has_padding {
+		pt := fmt.temp("pad {:.0f} px", g.padding_val)
+		pw := measure_badge_w(dc, g, pt)
+		pill_x -= pw
+		draw_badge(dc, g, pt, {pill_x, r.min.y - 26 * sc}, g.pad_color)
+	}
+
+	// Active drag readout pill beside the dragged handle.
+	if g.active_badge != "" {
+		draw_badge(dc, g, g.active_badge, {g.active_pos.x, g.active_pos.y - 10 * sc}, g.accent, solid = true)
+	}
+}
+
+@(private = "file")
+measure_badge_w :: proc(dc: ^draw.Context, g: ^Guide_Draw, text: string) -> f32 {
+	tw := font.text_width(dc.fonts, g.mono_font, g.font_size, text)
+	return math.ceiling(tw + 14 * g.scale)
+}
+
+@(private = "file")
+draw_badge :: proc(dc: ^draw.Context, g: ^Guide_Draw, text: string, top_left: draw.Vec2, tint: draw.Color, solid: bool = false) {
+	sc := g.scale
+	bw := measure_badge_w(dc, g, text)
+	bh := math.round(20 * sc)
+	br := draw.Rect{top_left, {top_left.x + bw, top_left.y + bh}}
+
+	bg := solid ? tint : g.badge_bg
+	border := solid ? draw.Color{1, 1, 1, 0.85} : tint * {1, 1, 1, 0.65}
+	ink := solid ? draw.Color{1, 1, 1, 1} : g.badge_ink
+
+	draw.rect(dc, br, bg, radius = 5 * sc)
+	draw.rect(dc, br, border, radius = 5 * sc, border = 1 * sc)
+
+	fm := font.metrics(dc.fonts, g.mono_font, g.font_size)
+	tx := br.min.x + 7 * sc
+	ty := br.min.y + (bh - fm.line_height) * 0.5 + fm.ascent
+	_ = draw.text(dc, g.mono_font, g.font_size, {tx, ty}, ink, text)
+}
+
+@(private = "file")
+find_or_add_group :: proc(groups: ^[MAX_OVERLAY_BOXES]Box_Handles, count: ^int, box_id: string) -> int {
+	for i in 0 ..< count^ {
+		if groups[i].box_id == box_id do return i
+	}
+	if count^ >= MAX_OVERLAY_BOXES do return -1
+	idx := count^
+	count^ += 1
+	groups[idx] = Box_Handles{
+		box_id      = box_id,
+		width_idx   = -1,
+		height_idx  = -1,
+		radius_idx  = -1,
+		padding_idx = -1,
+	}
+	return idx
+}
+
+@(private = "file")
+read_scalar_field :: proc(sess: ^Session, idx: int) -> f64 {
+	ptr := session_field_ptr(sess, idx)
+	if ptr == nil do return 0
+	spec := &sess.schema.fields[idx]
+	ti := sess.field_types[idx]
+	if spec.kind == .Float do return read_float_value(ptr, ti)
+	if spec.kind == .Int {
+		signed, sv, uv := read_int_value(ptr, ti)
+		return signed ? f64(sv) : f64(uv)
+	}
+	return 0
+}
+
+@(private = "file")
+write_scalar_field :: proc(sess: ^Session, idx: int, v: f64) {
+	ptr := session_field_ptr(sess, idx)
+	if ptr == nil do return
+	spec := &sess.schema.fields[idx]
+	ti := sess.field_types[idx]
+	if spec.kind == .Float {
+		write_float_value(ptr, ti, v)
+	} else if spec.kind == .Int {
+		write_int_value(ptr, ti, i64(math.round(v)))
+	}
+}
+
+@(private = "file")
+clamp_and_snap_field :: proc(spec: ^Field_Spec, v: f64) -> f64 {
+	out := v
+	if spec.has_range {
+		if spec.range.step > 0 {
+			out = math.round(out / spec.range.step) * spec.range.step
+		}
+		if spec.range.max > spec.range.min {
+			out = clamp(out, spec.range.min, spec.range.max)
+		}
+	} else if spec.kind == .Int {
+		out = math.round(out)
+	}
+	return out
+}

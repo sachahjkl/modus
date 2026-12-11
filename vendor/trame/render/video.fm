@@ -1,0 +1,144 @@
+#module render
+
+#import "std:math"
+@(require) win :: #import "std:sys/windows"
+
+// Video pictures on the GPU. A decoder hands over a picture as planes in memory (I420 / NV12 / P010 / I420_10); `video_convert` turns it
+// into an ordinary RGBA texture with one small draw (video.bento: matrix, range, chroma upsampling, crop, rotation, HDR to
+// SDR), so everything that draws an image (clips, rounded corners, opacity, transforms, filters, planes) draws a video.
+// A picture decoded on the GPU is never copied to the CPU. The target is made by `create_video_target` and converted
+// into again for each new picture; its mip levels are made before the next frame that draws it.
+
+Video_Format :: enum u8 {
+	NV12,      // 8 bits: Y plane, then interleaved UV at half size
+	P010,      // 10 bits in the high bits of 16-bit words, same layout
+	I420,      // 8 bits: Y, U, V planes (the chroma ones at half size)
+	I420_10,   // 10 bits in the low bits of 16-bit words, three planes
+}
+
+Video_Matrix :: enum u8 { BT709, BT601, BT2020 }
+Video_Transfer :: enum u8 { SDR, PQ, HLG }
+
+VIDEO_HDR_PEAK_NITS :: 1000
+VIDEO_SDR_WHITE_NITS :: 203
+
+// A picture to convert. `size` is the size of the luma plane (the surface the decoder allocated); the visible picture is the
+// `crop_size` rectangle at `crop_origin` of it.
+Video_Picture :: struct {
+	format:      Video_Format,
+	size:        [2]int,
+	crop_origin: [2]int,
+	crop_size:   [2]int,
+	rotation:    f32,          // turns clockwise: 0, 0.25, 0.5, 0.75
+	coeffs:      Video_Matrix,
+	full_range:  bool,
+	transfer:    Video_Transfer,
+	hdr_peak_nits: f32,        // PQ / HLG: the brightest the content gets (0: VIDEO_HDR_PEAK_NITS)
+	sdr_white_nits: f32,       // what white is on the display (0: VIDEO_SDR_WHITE_NITS)
+	// a decoder's GPU texture (refused on both Vulkan and Direct3D 12; kept for callers that pass planes in memory)
+	gpu_texture: rawptr,
+	gpu_index:   u32,
+	// else in memory (rows of strides[i] bytes; 16-bit planes little-endian)
+	planes:      [3][]u8,
+	strides:     [3]int,
+}
+
+// The size of the texture a picture converts to (rotation swaps the sides).
+video_target_size :: proc(p: Video_Picture) -> [2]int {
+	if video_quarters(p) % 2 == 1 { return {p.crop_size.y, p.crop_size.x} }
+	return p.crop_size
+}
+
+// The picture's rotation as whole quarter turns, 0..3 (a rotation between two quarters goes to the nearest).
+@(private)
+video_quarters :: proc(p: Video_Picture) -> int { return int(math.round(p.rotation * 4)) %% 4 }
+
+// An RGBA texture to convert pictures into, of the visible size (video_target_size). 0: the device refused it.
+create_video_target :: proc(r: ^Renderer, w, h: int) -> Texture {
+	#if HAS_VULKAN && HAS_D3D12 {
+		return is_vulkan(r) ? vk_create_video_target(r, w, h) : d12_create_video_target(r, w, h)
+	} else #if HAS_VULKAN {
+		return vk_create_video_target(r, w, h)
+	} else {
+		return d12_create_video_target(r, w, h)
+	}
+}
+
+// Converts `p` into `dst` (a video target of video_target_size(p)). false: the picture could not be used (it stays as it
+// was).
+video_convert :: proc(r: ^Renderer, dst: Texture, p: Video_Picture) -> bool {
+	texture_written(r, dst)
+	#if HAS_VULKAN && HAS_D3D12 {
+		return is_vulkan(r) ? vk_video_convert(r, dst, p) : d12_video_convert(r, dst, p)
+	} else #if HAS_VULKAN {
+		return vk_video_convert(r, dst, p)
+	} else {
+		return d12_video_convert(r, dst, p)
+	}
+}
+
+// The YUV to RGB matrix, offsets and scales of a picture (shared by both backends).
+Video_Coefficients :: struct {
+	offset: [4]f32,
+	scale:  [4]f32,   // xyz: range expansion; w: what the sampled values are multiplied by first (bit depth)
+	m:      [3][4]f32,
+}
+
+video_coefficients :: proc(p: Video_Picture) -> Video_Coefficients {
+	kr, kb: f32 = 0.2126, 0.0722
+	switch p.coeffs {
+	case .BT709:
+	case .BT601: kr, kb = 0.299, 0.114
+	case .BT2020: kr, kb = 0.2627, 0.0593
+	}
+	kg := 1 - kr - kb
+	c: Video_Coefficients
+	c.m[0] = {1, 0, 2 * (1 - kr), 0}
+	c.m[1] = {1, -2 * kb * (1 - kb) / kg, -2 * kr * (1 - kr) / kg, 0}
+	c.m[2] = {1, 2 * (1 - kb), 0, 0}
+	ten := p.format == .P010 || p.format == .I420_10
+	levels: f32 = ten ? 1023 : 255
+	shift: f32 = ten ? 4 : 1   // 8-bit values lie on 16..235, 10-bit ones on 64..940
+	// 16-bit texels: P010 keeps its 10 bits in the high bits (65472 = 1023 << 6 is its full scale), I420_10 in the low ones
+	bits: f32 = 1
+	switch p.format {
+	case .P010: bits = 65535.0 / 65472.0
+	case .I420_10: bits = 65535.0 / 1023.0
+	case .NV12, .I420:
+	}
+	c.scale.w = bits
+	if p.full_range {
+		c.offset = {0, (128 * shift) / levels, (128 * shift) / levels, 0}
+		c.scale[0], c.scale[1], c.scale[2] = 1, 1, 1
+	} else {
+		c.offset = {(16 * shift) / levels, (128 * shift) / levels, (128 * shift) / levels, 0}
+		c.scale[0], c.scale[1], c.scale[2] = levels / (219 * shift), levels / (224 * shift), levels / (224 * shift)
+	}
+	return c
+}
+
+////////////////////////////////
+// Shared shader flags
+
+@(private)
+VIDEO_FLAG_THREE_PLANES :: 1
+@(private)
+VIDEO_FLAG_OUT_LINEAR :: 2
+@(private)
+VIDEO_FLAG_PQ :: 4
+@(private)
+VIDEO_FLAG_HLG :: 8
+
+@(private)
+Video_Constants :: struct #packed {
+	crop:     [4]f32,
+	dim:      [2]f32,
+	rotation: u32,
+	flags:    u32,
+	offset:   [4]f32,
+	scale:    [4]f32,
+	m:        [3][4]f32,
+	hdr:      [4]f32,
+}
+#assert(size_of(Video_Constants) == 128)
+

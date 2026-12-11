@@ -1,0 +1,197 @@
+#module devtools
+
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "../platform"
+#import "../ui"
+#import "std:text/ascii"
+#import "std:collections"
+#import "std:os"
+
+// The accessibility side: the tree a screen reader gets (ui.a11y_tree, the toolkit's own nodes, not a guess from the
+// boxes), and its actions, sent as an assistive technology's would be (ui.a11y_inject). A script that says "press the
+// button named Send" tests what a reader can do, and does not break when the layout moves.
+
+// The name in the protocol's vocabulary (Chrome's), for what has a different one; else the role's name in lower case
+// (Check_Box: checkbox).
+@(private)
+ax_role_name :: proc(role: platform.A11y_Role) -> string {
+	#partial switch role {
+	case .Window, .Root_Web_Area:              return "RootWebArea"
+	case .Label:                               return "StaticText"
+	case .Text_Input, .Multiline_Text_Input:   return "textbox"
+	case .Search_Input:                        return "searchbox"
+	case .Radio_Button:                        return "radio"
+	case .Scroll_View:                         return "scrollable"
+	case .Combo_Box, .Editable_Combo_Box:      return "combobox"
+	case .Generic_Container:                   return "generic"
+	}
+	s, _ := strings.remove_all(fmt.temp("{}", (proc "contextless" (_v: platform.A11y_Role) -> string { #partial switch _v { case .Unknown: return "Unknown"; case .Text_Run: return "Text_Run"; case .Cell: return "Cell"; case .Label: return "Label"; case .Image: return "Image"; case .Link: return "Link"; case .Row: return "Row"; case .List_Item: return "List_Item"; case .List_Marker: return "List_Marker"; case .Tree_Item: return "Tree_Item"; case .List_Box_Option: return "List_Box_Option"; case .Menu_Item: return "Menu_Item"; case .Menu_List_Option: return "Menu_List_Option"; case .Paragraph: return "Paragraph"; case .Generic_Container: return "Generic_Container"; case .Check_Box: return "Check_Box"; case .Radio_Button: return "Radio_Button"; case .Text_Input: return "Text_Input"; case .Button: return "Button"; case .Default_Button: return "Default_Button"; case .Pane: return "Pane"; case .Row_Header: return "Row_Header"; case .Column_Header: return "Column_Header"; case .Row_Group: return "Row_Group"; case .List: return "List"; case .Table: return "Table"; case .Layout_Table_Cell: return "Layout_Table_Cell"; case .Layout_Table_Row: return "Layout_Table_Row"; case .Layout_Table: return "Layout_Table"; case .Switch: return "Switch"; case .Menu: return "Menu"; case .Multiline_Text_Input: return "Multiline_Text_Input"; case .Search_Input: return "Search_Input"; case .Date_Input: return "Date_Input"; case .Date_Time_Input: return "Date_Time_Input"; case .Week_Input: return "Week_Input"; case .Month_Input: return "Month_Input"; case .Time_Input: return "Time_Input"; case .Email_Input: return "Email_Input"; case .Number_Input: return "Number_Input"; case .Password_Input: return "Password_Input"; case .Phone_Number_Input: return "Phone_Number_Input"; case .Url_Input: return "Url_Input"; case .Abbr: return "Abbr"; case .Alert: return "Alert"; case .Alert_Dialog: return "Alert_Dialog"; case .Application: return "Application"; case .Article: return "Article"; case .Audio: return "Audio"; case .Banner: return "Banner"; case .Blockquote: return "Blockquote"; case .Canvas: return "Canvas"; case .Caption: return "Caption"; case .Caret: return "Caret"; case .Code: return "Code"; case .Color_Well: return "Color_Well"; case .Combo_Box: return "Combo_Box"; case .Editable_Combo_Box: return "Editable_Combo_Box"; case .Complementary: return "Complementary"; case .Comment: return "Comment"; case .Content_Deletion: return "Content_Deletion"; case .Content_Insertion: return "Content_Insertion"; case .Content_Info: return "Content_Info"; case .Definition: return "Definition"; case .Description_List: return "Description_List"; case .Details: return "Details"; case .Dialog: return "Dialog"; case .Disclosure_Triangle: return "Disclosure_Triangle"; case .Document: return "Document"; case .Embedded_Object: return "Embedded_Object"; case .Emphasis: return "Emphasis"; case .Feed: return "Feed"; case .Figure_Caption: return "Figure_Caption"; case .Figure: return "Figure"; case .Footer: return "Footer"; case .Form: return "Form"; case .Grid: return "Grid"; case .Grid_Cell: return "Grid_Cell"; case .Group: return "Group"; case .Header: return "Header"; case .Heading: return "Heading"; case .Iframe: return "Iframe"; case .Iframe_Presentational: return "Iframe_Presentational"; case .Ime_Candidate: return "Ime_Candidate"; case .Keyboard: return "Keyboard"; case .Legend: return "Legend"; case .Line_Break: return "Line_Break"; case .List_Box: return "List_Box"; case .Log: return "Log"; case .Main: return "Main"; case .Mark: return "Mark"; case .Marquee: return "Marquee"; case .Math: return "Math"; case .Menu_Bar: return "Menu_Bar"; case .Menu_Item_Check_Box: return "Menu_Item_Check_Box"; case .Menu_Item_Radio: return "Menu_Item_Radio"; case .Menu_List_Popup: return "Menu_List_Popup"; case .Meter: return "Meter"; case .Navigation: return "Navigation"; case .Note: return "Note"; case .Plugin_Object: return "Plugin_Object"; case .Progress_Indicator: return "Progress_Indicator"; case .Radio_Group: return "Radio_Group"; case .Region: return "Region"; case .Root_Web_Area: return "Root_Web_Area"; case .Ruby: return "Ruby"; case .Ruby_Annotation: return "Ruby_Annotation"; case .Scroll_Bar: return "Scroll_Bar"; case .Scroll_View: return "Scroll_View"; case .Search: return "Search"; case .Section: return "Section"; case .Section_Footer: return "Section_Footer"; case .Section_Header: return "Section_Header"; case .Slider: return "Slider"; case .Spin_Button: return "Spin_Button"; case .Splitter: return "Splitter"; case .Status: return "Status"; case .Strong: return "Strong"; case .Suggestion: return "Suggestion"; case .Svg_Root: return "Svg_Root"; case .Tab: return "Tab"; case .Tab_List: return "Tab_List"; case .Tab_Panel: return "Tab_Panel"; case .Term: return "Term"; case .Time: return "Time"; case .Timer: return "Timer"; case .Title_Bar: return "Title_Bar"; case .Toolbar: return "Toolbar"; case .Tooltip: return "Tooltip"; case .Tree: return "Tree"; case .Tree_Grid: return "Tree_Grid"; case .Video: return "Video"; case .Web_View: return "Web_View"; case .Window: return "Window"; case .Pdf_Actionable_Highlight: return "Pdf_Actionable_Highlight"; case .Pdf_Root: return "Pdf_Root"; case .Graphics_Document: return "Graphics_Document"; case .Graphics_Object: return "Graphics_Object"; case .Graphics_Symbol: return "Graphics_Symbol"; case .Doc_Abstract: return "Doc_Abstract"; case .Doc_Acknowledgements: return "Doc_Acknowledgements"; case .Doc_Afterword: return "Doc_Afterword"; case .Doc_Appendix: return "Doc_Appendix"; case .Doc_Back_Link: return "Doc_Back_Link"; case .Doc_Biblio_Entry: return "Doc_Biblio_Entry"; case .Doc_Bibliography: return "Doc_Bibliography"; case .Doc_Biblio_Ref: return "Doc_Biblio_Ref"; case .Doc_Chapter: return "Doc_Chapter"; case .Doc_Colophon: return "Doc_Colophon"; case .Doc_Conclusion: return "Doc_Conclusion"; case .Doc_Cover: return "Doc_Cover"; case .Doc_Credit: return "Doc_Credit"; case .Doc_Credits: return "Doc_Credits"; case .Doc_Dedication: return "Doc_Dedication"; case .Doc_Endnote: return "Doc_Endnote"; case .Doc_Endnotes: return "Doc_Endnotes"; case .Doc_Epigraph: return "Doc_Epigraph"; case .Doc_Epilogue: return "Doc_Epilogue"; case .Doc_Errata: return "Doc_Errata"; case .Doc_Example: return "Doc_Example"; case .Doc_Footnote: return "Doc_Footnote"; case .Doc_Foreword: return "Doc_Foreword"; case .Doc_Glossary: return "Doc_Glossary"; case .Doc_Gloss_Ref: return "Doc_Gloss_Ref"; case .Doc_Index: return "Doc_Index"; case .Doc_Introduction: return "Doc_Introduction"; case .Doc_Note_Ref: return "Doc_Note_Ref"; case .Doc_Notice: return "Doc_Notice"; case .Doc_Page_Break: return "Doc_Page_Break"; case .Doc_Page_Footer: return "Doc_Page_Footer"; case .Doc_Page_Header: return "Doc_Page_Header"; case .Doc_Page_List: return "Doc_Page_List"; case .Doc_Part: return "Doc_Part"; case .Doc_Preface: return "Doc_Preface"; case .Doc_Prologue: return "Doc_Prologue"; case .Doc_Pullquote: return "Doc_Pullquote"; case .Doc_Qna: return "Doc_Qna"; case .Doc_Subtitle: return "Doc_Subtitle"; case .Doc_Tip: return "Doc_Tip"; case .Doc_Toc: return "Doc_Toc"; case .List_Grid: return "List_Grid"; case .Terminal: return "Terminal"; }; return "" })(role)), "_", context.temp_allocator)
+	return (ascii.lower(s, context.temp_allocator) or_else "")
+}
+
+// The name a reader says: its label, else the value of a text node, else a field's placeholder.
+@(private)
+ax_name_of :: proc(u: ^platform.A11y_Update, i: int) -> string {
+	if n := platform.a11y_node_string(u, i, .Label); n != "" { return n }
+	if platform.A11y_Role(u.nodes.data[i].role) == .Label { return platform.a11y_node_string(u, i, .Value) }
+	return platform.a11y_node_string(u, i, .Placeholder)
+}
+
+@(private)
+ax_write_node :: proc(sb: ^strings.Builder, srv: ^Server, u: ^platform.A11y_Update, i: int, parent: collections.Map(u64, u64)) {
+	n := u.nodes.data[i]
+	role := platform.A11y_Role(n.role)
+	fmt.write(sb, `{{"nodeId":"{:x}","ignored":false,"role":{{"type":"role","value":{}}},"name":{{"type":"computedString","value":{}}},"backendDOMNodeId":{}`, n.id, (json.quote(ax_role_name(role), context.temp_allocator) or_else `""`), (json.quote(ax_name_of(u, i), context.temp_allocator) or_else `""`), dom_id(srv, ui.Key(n.id)))
+	if role != .Label {
+		if v := platform.a11y_node_string(u, i, .Value); v != "" { fmt.write(sb, `,"value":{{"type":"string","value":{}}}`, (json.quote(v, context.temp_allocator) or_else `""`)) }
+	}
+	if d := platform.a11y_node_string(u, i, .Description); d != "" { fmt.write(sb, `,"description":{{"type":"computedString","value":{}}}`, (json.quote(d, context.temp_allocator) or_else `""`)) }
+	strings.builder_write_string(sb, `,"properties":[`)
+	count := 0
+	prop :: proc(sb: ^strings.Builder, count: ^int, name, kind, value: string) {
+		if count^ > 0 { strings.builder_write_byte(sb, ',') }
+		count^ += 1
+		fmt.write(sb, `{{"name":"{}","value":{{"type":"{}","value":{}}}}}`, name, kind, value)
+	}
+	if n.id == u.focus { prop(sb, &count, "focused", "boolean", "true") }
+	if .Focus in n.actions { prop(sb, &count, "focusable", "boolean", "true") }
+	if .Disabled in n.flags { prop(sb, &count, "disabled", "boolean", "true") }
+	if .Read_Only in n.flags { prop(sb, &count, "readonly", "boolean", "true") }
+	if .Required in n.flags { prop(sb, &count, "required", "boolean", "true") }
+	if .Busy in n.flags { prop(sb, &count, "busy", "boolean", "true") }
+	if .Modal in n.flags { prop(sb, &count, "modal", "boolean", "true") }
+	if .Has_Expanded in n.flags { prop(sb, &count, "expanded", "boolean", .Expanded in n.flags ? "true" : "false") }
+	if .Has_Selected in n.flags { prop(sb, &count, "selected", "boolean", .Selected in n.flags ? "true" : "false") }
+	for p in platform.a11y_node_props(u, i) {
+		#partial switch p.kind {
+		case .Toggled:
+			prop(sb, &count, "checked", "tristate", p.a == 1 ? `"true"` : p.a == 2 ? `"mixed"` : `"false"`)
+		case .Numeric_Value:     prop(sb, &count, "valuetext", "number", fmt.temp("{:g}", p.f))
+		case .Min_Numeric_Value: prop(sb, &count, "valuemin", "number", fmt.temp("{:g}", p.f))
+		case .Max_Numeric_Value: prop(sb, &count, "valuemax", "number", fmt.temp("{:g}", p.f))
+		case .Level:             prop(sb, &count, "level", "integer", fmt.temp("{}", p.a))
+		}
+	}
+	strings.builder_write_string(sb, `]`)
+	if par, ok := collections.get(&parent, n.id); ok { fmt.write(sb, `,"parentId":"{:x}"`, par) }
+	strings.builder_write_string(sb, `,"childIds":[`)
+	for c, k in platform.a11y_node_children(u, i) {
+		if k > 0 { strings.builder_write_byte(sb, ',') }
+		fmt.write(sb, `"{:x}"`, c)
+	}
+	strings.builder_write_string(sb, `]`)
+	// (not the protocol's: what a tool needs and has no DOM to ask)
+	if .Has_Bounds in n.flags {
+		d := dpi(srv)
+		fmt.write(sb, `,"bounds":{{"x":{:.1f},"y":{:.1f},"width":{:.1f},"height":{:.1f}}}`, n.bounds[0] / d, n.bounds[1] / d, (n.bounds[2] - n.bounds[0]) / d, (n.bounds[3] - n.bounds[1]) / d)
+	}
+	strings.builder_write_string(sb, `,"actions":[`)
+	count = 0
+	for a in platform.A11y_Action {
+		if a not_in n.actions { continue }
+		fmt.write(sb, count == 0 ? `"{}"` : `,"{}"`, (proc "contextless" (_v: platform.A11y_Action) -> string { #partial switch _v { case .Click: return "Click"; case .Focus: return "Focus"; case .Blur: return "Blur"; case .Collapse: return "Collapse"; case .Expand: return "Expand"; case .Custom_Action: return "Custom_Action"; case .Decrement: return "Decrement"; case .Increment: return "Increment"; case .Hide_Tooltip: return "Hide_Tooltip"; case .Show_Tooltip: return "Show_Tooltip"; case .Replace_Selected_Text: return "Replace_Selected_Text"; case .Scroll_Down: return "Scroll_Down"; case .Scroll_Left: return "Scroll_Left"; case .Scroll_Right: return "Scroll_Right"; case .Scroll_Up: return "Scroll_Up"; case .Scroll_Into_View: return "Scroll_Into_View"; case .Scroll_To_Point: return "Scroll_To_Point"; case .Set_Scroll_Offset: return "Set_Scroll_Offset"; case .Set_Text_Selection: return "Set_Text_Selection"; case .Set_Sequential_Focus_Navigation_Starting_Point: return "Set_Sequential_Focus_Navigation_Starting_Point"; case .Set_Value: return "Set_Value"; case .Show_Context_Menu: return "Show_Context_Menu"; }; return "" })(a))
+		count += 1
+	}
+	strings.builder_write_string(sb, `]}`)
+}
+
+@(private)
+ax_parents :: proc(u: ^platform.A11y_Update) -> collections.Map(u64, u64) {
+	parent := collections.map_make(u64, u64, u.nodes.count, context.temp_allocator)
+	for n, i in collections.to_slice(&u.nodes) { for c in platform.a11y_node_children(u, i) { collections.set(&parent, c, n.id) } }
+	return parent
+}
+
+// The nodes that answer to a role and a name (case ignored; a name is contained in the node's, `exact` for all of it).
+@(private)
+ax_matches :: proc(u: ^platform.A11y_Update, p: json.Object) -> collections.Array(int) {
+	return ax_matching(u, str((json.object_get(&p, "role") or_else nil)), str((json.object_get(&p, "accessibleName") or_else nil)) != "" ? str((json.object_get(&p, "accessibleName") or_else nil)) : str((json.object_get(&p, "name") or_else nil)), bool_of((json.object_get(&p, "exact") or_else nil)))
+}
+
+@(private)
+ax_matching :: proc(u: ^platform.A11y_Update, role_of, name_of: string, exact: bool) -> collections.Array(int) {
+	out := collections.array_make(int, 0, context.temp_allocator)
+	name := (strings.to_lower(name_of, context.temp_allocator) or_else "")
+	for n, i in collections.to_slice(&u.nodes) {
+		if role_of != "" && !ascii.equal_fold(ax_role_name(platform.A11y_Role(n.role)), role_of) { continue }
+		if name != "" {
+			have := (strings.to_lower(ax_name_of(u, i), context.temp_allocator) or_else "")
+			if exact ? have != name : !strings.contains(have, name) { continue }
+		}
+		collections.append(&out, i)
+	}
+	return out
+}
+
+@(private)
+ax_write_nodes :: proc(sb: ^strings.Builder, srv: ^Server, u: ^platform.A11y_Update, only: []int, all: bool) {
+	parent := ax_parents(u)
+	strings.builder_write_string(sb, `{"nodes":[`)
+	if all {
+		for _, i in collections.to_slice(&u.nodes) {
+			if i > 0 { strings.builder_write_byte(sb, ',') }
+			ax_write_node(sb, srv, u, i, parent)
+		}
+	} else {
+		for i, k in only {
+			if k > 0 { strings.builder_write_byte(sb, ',') }
+			ax_write_node(sb, srv, u, i, parent)
+		}
+	}
+	strings.builder_write_string(sb, "]}")
+}
+
+@(private)
+ax_action_of :: proc(name: string) -> (platform.A11y_Action, bool) {
+	for a in platform.A11y_Action {
+		if ascii.equal_fold(fmt.temp("{}", (proc "contextless" (_v: platform.A11y_Action) -> string { #partial switch _v { case .Click: return "Click"; case .Focus: return "Focus"; case .Blur: return "Blur"; case .Collapse: return "Collapse"; case .Expand: return "Expand"; case .Custom_Action: return "Custom_Action"; case .Decrement: return "Decrement"; case .Increment: return "Increment"; case .Hide_Tooltip: return "Hide_Tooltip"; case .Show_Tooltip: return "Show_Tooltip"; case .Replace_Selected_Text: return "Replace_Selected_Text"; case .Scroll_Down: return "Scroll_Down"; case .Scroll_Left: return "Scroll_Left"; case .Scroll_Right: return "Scroll_Right"; case .Scroll_Up: return "Scroll_Up"; case .Scroll_Into_View: return "Scroll_Into_View"; case .Scroll_To_Point: return "Scroll_To_Point"; case .Set_Scroll_Offset: return "Set_Scroll_Offset"; case .Set_Text_Selection: return "Set_Text_Selection"; case .Set_Sequential_Focus_Navigation_Starting_Point: return "Set_Sequential_Focus_Navigation_Starting_Point"; case .Set_Value: return "Set_Value"; case .Show_Context_Menu: return "Show_Context_Menu"; }; return "" })(a)), name) { return a, true }
+	}
+	return .Click, false
+}
+
+// Toolkit.axAction {role? name? exact? index? nodeId? action? value?}. Nothing to answer but the node asked of: the
+// action is this next build's, as a reader's would be.
+@(private)
+ax_action :: proc(sb: ^strings.Builder, srv: ^Server, s: ^ui.State, p: json.Object) -> string {
+	u := ui.a11y_tree(s)
+	action := ax_action_of(str((json.object_get(&p, "action") or_else nil)) != "" ? str((json.object_get(&p, "action") or_else nil)) : "Click") or { return "no such action (A11y_Action: Click, Focus, Set_Value, Increment...)" }
+	node := -1
+	if id := str((json.object_get(&p, "nodeId") or_else nil)); id != "" {
+		for n, i in collections.to_slice(&u.nodes) { if fmt.temp("{:x}", n.id) == id { node = i } }
+	} else {
+		ms := ax_matches(u, p)
+		idx := int(num((json.object_get(&p, "index") or_else nil)))
+		if idx >= 0 && idx < ms.count { node = ms.data[idx] }
+	}
+	if node < 0 { return "no accessible node with that role and name" }
+	n := u.nodes.data[node]
+	if action not_in n.actions { return fmt.temp("the node does not offer {}", (proc "contextless" (_v: platform.A11y_Action) -> string { #partial switch _v { case .Click: return "Click"; case .Focus: return "Focus"; case .Blur: return "Blur"; case .Collapse: return "Collapse"; case .Expand: return "Expand"; case .Custom_Action: return "Custom_Action"; case .Decrement: return "Decrement"; case .Increment: return "Increment"; case .Hide_Tooltip: return "Hide_Tooltip"; case .Show_Tooltip: return "Show_Tooltip"; case .Replace_Selected_Text: return "Replace_Selected_Text"; case .Scroll_Down: return "Scroll_Down"; case .Scroll_Left: return "Scroll_Left"; case .Scroll_Right: return "Scroll_Right"; case .Scroll_Up: return "Scroll_Up"; case .Scroll_Into_View: return "Scroll_Into_View"; case .Scroll_To_Point: return "Scroll_To_Point"; case .Set_Scroll_Offset: return "Set_Scroll_Offset"; case .Set_Text_Selection: return "Set_Text_Selection"; case .Set_Sequential_Focus_Navigation_Starting_Point: return "Set_Sequential_Focus_Navigation_Starting_Point"; case .Set_Value: return "Set_Value"; case .Show_Context_Menu: return "Show_Context_Menu"; }; return "" })(action)) }
+	r := platform.A11y_Request{action = action, target = n.id}
+	if v, has := json.object_get(&p, "value"); has {
+		#partial switch x in v {
+		case json.String:
+			r.data, r.value = .Value, x
+		case json.Integer, json.Float:
+			r.data, r.num = .Numeric_Value, num(v)
+		}
+	}
+	ui.a11y_inject(s, r)
+	platform.wake(srv.win)
+	rec_press(srv, u, node, action, p)
+	fmt.write(sb, `{{"nodeId":"{:x}","name":{}}}`, n.id, (json.quote(ax_name_of(u, node), context.temp_allocator) or_else `""`))
+	return ""
+}
+
+// Toolkit.axAudit: what a reader cannot name (ui.a11y_unnamed).
+@(private)
+ax_audit :: proc(sb: ^strings.Builder, srv: ^Server, s: ^ui.State) {
+	strings.builder_write_string(sb, `{"unnamed":[`)
+	d := f32(dpi(srv))
+	for b, i in ui.a11y_unnamed(s) {
+		if i > 0 { strings.builder_write_byte(sb, ',') }
+		fmt.write(sb, `{{"key":"{:x}","name":{},{}}}`, u64(b.key), (json.quote(b.name, context.temp_allocator) or_else `""`), rect_json(b, d))
+	}
+	strings.builder_write_string(sb, "]}")
+}

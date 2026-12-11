@@ -1,0 +1,38 @@
+#+build windows
+#module base
+
+#import "std:memory"
+win :: #import "std:sys/windows"
+#import "std:text/utf16"
+
+// Allocates a NUL-terminated UTF-16 string for Win32 wide APIs.
+utf8_to_wstring :: proc(s: string, allocator: Allocator = context.temp_allocator) -> win.wstring {
+	units, err := utf16.encode_alloc(s, allocator)
+	if err != .None || len(units) == 0 { return nil }
+	return win.wstring(raw_data(units))
+}
+
+// Allocates a UTF-16 code-unit slice without a trailing NUL.
+utf8_to_utf16 :: proc(s: string, allocator: Allocator = context.temp_allocator) -> []u16 {
+	units, err := utf16.encode_alloc(s, allocator)
+	if err != .None || len(units) == 0 { return nil }
+	return units[:len(units) - 1]
+}
+
+// Decodes a UTF-16 code-unit slice into a UTF-8 string.
+utf16_to_utf8 :: proc(units: []u16, allocator: Allocator = context.temp_allocator) -> (string, memory.Allocator_Error) {
+	return utf16.decode_alloc(units, .Replace, allocator)
+}
+
+// Decodes a NUL-terminated Win32 wide string into a UTF-8 string.
+wstring_to_utf8 :: proc(s: win.wstring, max_len: int = -1, allocator: Allocator = context.temp_allocator) -> (string, memory.Allocator_Error) {
+	if s == nil { return "", .None }
+	raw := ([^]u16)(s)
+	n := 0
+	if max_len < 0 {
+		n = utf16.terminated_length(raw)
+	} else {
+		for n < max_len && raw[n] != 0 { n += 1 }
+	}
+	return utf16.decode_alloc(raw[:n], .Replace, allocator)
+}

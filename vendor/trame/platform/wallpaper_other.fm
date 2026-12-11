@@ -1,0 +1,5 @@
+#+build !windows
+#+build !linux
+#module platform
+
+set_wallpaper :: proc(path: string) -> Wallpaper_Result { return .Unsupported }

@@ -1,0 +1,1421 @@
+#module ui
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "../draw"
+#import "std:strings"
+#import "std:text/utf8"
+#import "../font"
+#import "../platform"
+#import "std:collections"
+#import "std:os"
+
+// Popups (menus, dropdowns, tooltips) are floating boxes appended to the ROOT, so they draw above everything built so
+// far and win hit testing. Their contents inherit the style of the call site.
+//
+// Menus. One menu is open at a time, with any depth of open submenus and nested menus (`State.menus`, outermost first).
+// A menu is named by its `id`, as a widget is; the name is the window's (two menus of one id are one menu: a menu of a
+// row puts the row in its id):
+//
+//   if sig.right_clicked { ui.menu_open("item_menu", ui.mouse_pos()) }
+//   if ui.menu("item_menu") {                    // width 0: as wide as its widest item (measured on the previous frame)
+//       if ui.menu_item("Copy", "Ctrl+C").clicked { ... }
+//       ui.menu_separator()
+//       if ui.menu_submenu("Search with") {
+//           if ui.menu_item("Engine A").clicked { ... }
+//       }
+//       if ui.menu_item("Paste", "Ctrl+V", disabled = !can_paste).clicked { ... }
+//   }
+//
+// Keyboard (the open menu owns every key press and typed character of the frame): Up / Down / Home / End move over the
+// enabled items (wrapping), Right / Enter / Space open the selected submenu, Enter / Space choose the selected item,
+// Left / Escape close the innermost submenu, Escape closes the menu, what is typed filters the items (see menu_open).
+// Pointer: hovering selects, resting on a submenu item opens it (and on another item closes it) after
+// Feel.menu_hover_ms, clicking chooses; a press outside every open level closes the menu. A menu opens where asked and
+// stays on screen: it flips to the other side of the point (or of the anchor rect) when it does not fit, then is
+// clamped to the window. A level taller than the window is as tall as the window and scrolls (wheel, scroll bar; the
+// keyboard's selection is brought into view).
+//
+// A nested menu is a menu opened from inside an open one (`nested`), at a point or under a rect (a row's context menu in
+// a drop-down panel), over it; the menu stays open behind it:
+//
+//   if ui.menu("list_menu") {
+//       if row_sig.right_clicked { ui.menu_open("row_menu", ui.mouse_pos(), nested = true) }
+//       if ui.menu("row_menu") { if ui.menu_item("Open").clicked { ... } }
+//   }
+//
+// It closes like a submenu: a press outside it closes only it, Escape closes it, choosing an item closes the menu.
+
+// A menu is at least this wide; a level not measured yet is taken to be this tall.
+@(private) MENU_MIN_WIDTH_EM :: 10
+@(private = "file") MENU_FIRST_HEIGHT_EM :: 10
+// Space above the first item and below the last, and on each side of a separator's line.
+@(private = "file") MENU_PAD_EM :: 0.25
+@(private = "file") MENU_SEPARATOR_GAP_EM :: 0.2
+// The columns of a row, in em (menu_row builds them, menu_row_width measures them: one source for both).
+// (a light inset: the check close to the row's edge, the words close to the check; the wider columns were stuffing)
+@(private = "file") MENU_ROW_LEAD_EM :: 0.3    // before the icon column
+@(private = "file") MENU_ICON_EM :: 1.2        // the icon or check column
+@(private = "file") MENU_KEY_PAD_EM :: 0.5     // a shortcut's padding on each side, on top of its text_pad
+@(private = "file") MENU_ARROW_EM :: 1.2       // a submenu's arrow
+@(private = "file") MENU_ROW_TRAIL_EM :: 0.35  // after the last column
+// A dense row: a hair before its check column (the check's place in every density: at its left), the column, a hair
+// after its words
+@(private = "file") MENU_DENSE_LEAD_EM :: 0.25
+@(private = "file") MENU_DENSE_MARK_EM :: 1.0
+@(private = "file") MENU_DENSE_TRAIL_EM :: 0.3
+// A tooltip's size before it was measured.
+@(private = "file") TOOLTIP_FIRST_WIDTH_EM :: 10
+@(private = "file") TOOLTIP_FIRST_HEIGHT_EM :: 3
+// Where a tooltip goes: right of and below the pointer (below its arrow); above it, this far, when it does not fit below.
+@(private = "file") TOOLTIP_BELOW_EM :: Vec2{0.8, 1.4}
+TOOLTIP_ABOVE_EM :: 0.5
+// tooltip_text wraps its lines past this width.
+TOOLTIP_MAX_WIDTH_EM :: 28
+
+// A small weak title above a group of items (not an item: the keyboard skips it).
+menu_heading :: proc(text: string) {
+	lv, _ := menu_current()
+	em := font_size()
+	w := lv != nil ? lv.eff_width : em * MENU_MIN_WIDTH_EM
+	if lv != nil { lv.width = max(lv.width, text_width(top_style().font, em * 0.9, text) + em * 1.4) }
+	spacer(px(em * 0.2))
+	if tags("weak") {
+		next({width = px(w), height = px(dense(em * 1.5)), font_size = em * 0.9, text_pad = em * 0.7})
+		build_box({.Draw_Text}, fmt.temp("{}###mh_{}", text, hash_part(text)))
+	}
+}
+
+Menu_Item_Info :: struct {
+	key:     Key,      // the row's box (the next frame knows which item the pointer is on before it builds any)
+	enabled: bool,
+	submenu: bool,
+}
+
+Menu_Level :: struct {
+	key:          Key,
+	anchor:       Key,       // level 0: the widget that opened it (pressing it again is not a press "outside")
+	pos:          Vec2,      // where it was asked to open (top-left corner)
+	around:       Rect,      // not empty: open next to this rect (level 0, nested: below, else above; submenus: right, else left)
+	align:        Menu_Align,   // level 0, nested, below a rect: which of its edges the menu's lines up with
+	nested:       bool,      // opened with menu_open's `nested`: placed like level 0, not closed by resting on its menu's items
+	open_build:   u64,
+	built_build:  u64,
+	sel:          int,       // selected item (-1: none)
+	items, prev:  collections.Array(Menu_Item_Info),   // this frame's items / last frame's (keyboard navigation reads those)
+	width, prev_width: f32,  // natural width of the widest item: measured this frame / last frame
+	eff_width:    f32,       // width of the rows this frame
+	labels, prev_labels: f32,   // menu_control: the widest label of its rows, this frame / last frame (their column)
+	activate:     bool,      // keyboard: choose the selected item when it is built
+	open_sub:     bool,      // keyboard: open the selected submenu
+	from_keyboard: bool,     // opened from the keyboard: the first item starts selected (until its rows are known)
+	panel:        Key,
+	hover_item:   int,       // item under the pointer and since when (submenus open / close after a delay)
+	hover_since:  f64,
+	hover_held:   bool,      // a key closed its submenu: the row under the pointer opens it again only once the pointer moves
+	aim_origin:   Vec2,      // pointer position when leaving an open submenu's parent row (safe triangle aim corridor)
+	aim_has:      bool,
+	aim_ms:       f64,       // last time pointer moved within the safe triangle toward the open submenu
+	scrolls:      bool,      // its content is taller than the window: as tall as the window, scrolled
+	reveal:       bool,      // the keyboard moved the selection: scroll its row into view
+	// what is typed filters its items: a menu or a nested menu that built an item (a submenu's items come up into its
+	// menu's filter; a panel opened as a menu with no item, a slider's, has nothing to filter and no field)
+	filters:      bool,
+	had_items:    bool,      // it built an item in an earlier frame
+	query:        Line_Edit,   // what was typed: a field's text, edited by a field's keys (line_edit_key)
+	                           // (its edited_ms: when it changed or the menu opened: the caret solid, then blinking)
+	pick_first:   bool,      // the query changed: the first item that matches is selected when it is built
+	// a menu that filters stays where it was first laid out and never narrows: what is typed takes items away, and the
+	// menu that flipped or moved, narrower at each letter, ran from under the pointer
+	held:         bool,
+	held_pos:     Vec2,
+	held_width:   f32,
+	// opened from a dense scope (an instrument's dropdown, debug-panel.md): its rows in that scope's text, a dense row
+	// high, the check in its column at the left (menu_row_dense); no least width
+	dense:        bool,
+	// across, the room of what its anchor is shown in (the nearest box that clips it: a view's body, a floating
+	// window's): a list wider than its button, opened near that room's right edge, moves left to stay in it
+	inside:       Rect,
+}
+
+// What was typed in a menu that filters ("" none; a panel with no item filters nothing, whatever came in its first frame).
+@(private)
+menu_query :: proc(lv: ^Menu_Level) -> string { return lv.filters ? line_edit_string(&lv.query) : "" }
+
+// A key in a menu that filters: a field's key (line_edit_key: the caret, the selection, Ctrl+A, a word taken back, a
+// paste) goes to its query; the menu keeps what moves in its items and what chooses or closes. While nothing is typed,
+// Left, Right, Home, End and Space are the menu's (a submenu, the first and the last item, a choice: a filter starts
+// with no space, and Space chooses in a dropdown as in a system's); once something is typed, a space is typed. True: the
+// key was the query's.
+@(private = "file")
+menu_query_key :: proc(lv: ^Menu_Level, e: platform.Event) -> bool {
+	#partial switch e.key {
+	case .Up, .Down, .Page_Up, .Page_Down, .Return, .Escape, .Tab: return false
+	case .Space: return e.mods == {} && lv.query.buf.count > 0
+	case .Left, .Right, .Home, .End: if lv.query.buf.count == 0 { return false }
+	}
+	before := (strings.clone(menu_query(lv), context.temp_allocator) or_else "")
+	c0, m0 := lv.query.cursor, lv.query.mark
+	if !line_edit_key(&lv.query, lv.key, e.key, e.mods) { return false }
+	if menu_query(lv) != before { lv.pick_first, lv.sel = true, -1 }
+	if menu_query(lv) != before || lv.query.cursor != c0 || lv.query.mark != m0 { lv.query.edited_ms = now_ms() }
+	return true
+}
+
+// The level whose field takes what is typed in level `d`: the menu or the nested menu that `d` is a submenu of (a
+// submenu has no field of its own: its items come up into its menu's filter).
+@(private = "file")
+menu_query_owner :: proc(s: ^State, d: int) -> int {
+	o := d
+	for o > 0 && !s.menus.data[o].nested { o -= 1 }
+	return o
+}
+
+// A letter typed this frame waits in the menu's keys (a space is no letter: it chooses in a submenu).
+@(private = "file")
+menu_letter_waits :: proc(s: ^State) -> bool {
+	for e, i in collections.to_slice(&s.overlay_keys.list) {
+		if e.kind == .Text && e.text > ' ' && !s.overlay_keys.consumed.data[i] { return true }
+	}
+	return false
+}
+
+// Whether a row of the level that is being built is shown: nothing typed, or its label has the query's letters in order.
+@(private = "file")
+menu_matches :: proc(lv: ^Menu_Level, text: string) -> bool {
+	q := menu_query(lv)
+	if q == "" { return true }
+	_, _, ok := fuzzy_score(q, display_part(text))
+	return ok
+}
+
+// Where a menu opens: its top-left corner at a point (window pixels), or below a rect (above it when there is no room
+// below), e.g. under the button that opens it.
+Menu_At :: union { Vec2, Rect }
+
+// Below a rect, the edge the menu lines up with: its left (.Start), or its right (.End: a button at the end of a
+// toolbar, whose menu then keeps the toolbar's margin from the window's edge).
+Menu_Align :: enum u8 { Start, End }
+
+// The room across of what box `b` is shown in: the nearest box that clips it ({}: none).
+@(private = "file")
+menu_room_of :: proc(b: ^Box) -> Rect {
+	for q := b.parent; q != nil; q = q.parent {
+		if .Clip in q.flags && q.rect.max.x > q.rect.min.x { return q.rect }
+	}
+	return {}
+}
+
+// A level opened by a button follows it: the button and its room, as the last layout placed them (a view that moved,
+// a panel that scrolled while the list is open); a corner held moves by as much. A button no longer built leaves the
+// list where it was.
+@(private = "file")
+menu_anchor_follow :: proc(s: ^State, lv: ^Menu_Level) {
+	if lv.anchor == 0 || lv.around == {} { return }
+	b := collections.get(&s.boxes, lv.anchor) or_else nil
+	if b == nil || b.last_build + 1 < s.build_index { return }
+	// (a list that filters holds its corner while its rows come and go: held by its button, it moves as its button)
+	if lv.held { lv.held_pos += b.rect.min - lv.around.min }
+	lv.around = b.rect
+	lv.inside = menu_room_of(b)
+}
+
+// Opens the menu `id` at `at`, replacing any open menu. `anchor`: the box that opens the menu (dropdown button, menu bar
+// entry): pressing it again is not a press "outside", so the widget can toggle the menu itself. `from_keyboard`: the
+// first enabled item starts selected. Every menu filters what is typed (fuzzy, File Pilot's): a field at its top shows it
+// (a magnifier, a caret), the items that do not match go, a submenu's items come up into the menu, the first match is
+// selected (Enter chooses it). A letter typed in an open submenu closes it and goes to its menu's field. (No mode where a
+// typed letter selects the next item starting with it: the filter's first match does that and more, and one way to type
+// in every menu is one thing to learn.) `nested`: called in the block of an open menu, the menu opens over it, in place
+// of any submenu or nested menu that menu had open, and the menu stays open behind it (it does nothing outside a menu's
+// block); it has its own field. `align`: below a rect, the edge the menu lines up with (its width is the toolkit's to know).
+menu_open :: proc(id: string, at: Menu_At, anchor: Key = 0, from_keyboard: bool = false, nested: bool = false, align: Menu_Align = Menu_Align.Start) {
+	pos: Vec2
+	around: Rect
+	switch v in at {
+	case Vec2: pos = v
+	case Rect: pos, around = {v.min.x, v.max.y}, v
+	}
+	lv := Menu_Level{key = menu_key(id), pos = pos, around = around, align = align, nested = nested, open_build = gs().build_index, sel = -1, hover_item = -1, from_keyboard = from_keyboard, query = {edited_ms = now_ms()}}
+	if b := collections.get(&gs().boxes, anchor) or_else nil; anchor != 0 && b != nil { lv.inside = menu_room_of(b) }
+	if nested { menu_nest(lv) } else { lv.anchor = anchor; menu_push(lv) }
+}
+
+// The key of the menu `id`: the window's, not that of where it is built.
+@(private)
+menu_key :: proc(id: string) -> Key { return key_from_string(0, id) }
+
+// In the block of an open menu the rows still to come are that menu's: this one opens when the block ends (menu_end).
+@(private = "file")
+menu_push :: proc(lv: Menu_Level) {
+	s := gs()
+	if s.menu_build.count > 0 { s.menu_next = lv; return }
+	menu_pop_to(0)
+	s.menu_close_pending = false   // (the menu asked to close is gone: this one is new)
+	collections.append(&s.menus, lv)
+}
+
+// A nested menu goes over the level being built.
+@(private = "file")
+menu_nest :: proc(lv: Menu_Level) {
+	s := gs()
+	_, depth := menu_current()
+	if depth < 0 { return }
+	menu_pop_to(depth + 1)
+	collections.append(&s.menus, lv)
+}
+
+// Closes the open menu, every level of it.
+menu_close :: proc() { menu_pop_to(0) }
+
+// Whether the menu `id` is open, at any level (a nested menu too).
+menu_is_open :: proc(id: string) -> bool {
+	key := menu_key(id)
+	for lv in collections.to_slice(&gs().menus) { if lv.key == key { return true } }
+	return false
+}
+
+// Whether any menu is open.
+menu_any_open :: proc() -> bool { return gs().menus.count > 0 }
+
+// Is `p` (window pixels) on a level of the open menu (a submenu, a nested menu, a drop-down's list), as the last build
+// laid it out? The wheel there is the menu's (`wheel_consumed`): an app that routes the wheel to its own content (a
+// page) before it builds the interface gives it nothing.
+menu_at :: proc(p: Vec2) -> bool {
+	s := gs()
+	for lv in collections.to_slice(&s.menus) {
+		if b := (collections.get(&s.boxes, lv.panel) or_else {}); b != nil && draw.rect_contains(b.rect, p) { return true }
+	}
+	return false
+}
+
+// Selects item `index` of the open menu (e.g. a dropdown's current value, so the keyboard starts from it).
+menu_select :: proc(index: int) { if gs().menus.count > 0 { gs().menus.data[0].sel = index; gs().menus.data[0].reveal = true } }
+
+// Number of open levels (1 = the menu, 2 = one submenu open...).
+menu_depth :: proc() -> int { return gs().menus.count }
+
+// Where level `depth` of the open menu was laid out (last build), and its selected item (-1: none).
+menu_rect :: proc(depth: int) -> (r: Rect, sel: int, ok: bool) {
+	s := gs()
+	if depth < 0 || depth >= s.menus.count { return {}, -1, false }
+	lv := &s.menus.data[depth]
+	b := (collections.get(&s.boxes, lv.panel) or_else {})
+	if b == nil { return {}, lv.sel, false }
+	return b.rect, lv.sel, true
+}
+
+// Where item `idx` of level `depth` was laid out (last build): partly or wholly out of `menu_rect` in a level that scrolls.
+menu_item_rect :: proc(depth, idx: int) -> (r: Rect, ok: bool) {
+	s := gs()
+	if depth < 0 || depth >= s.menus.count || idx < 0 || idx >= s.menus.data[depth].items.count { return }
+	b := (collections.get(&s.boxes, s.menus.data[depth].items.data[idx].key) or_else {})
+	if b == nil { return }
+	return b.rect, true
+}
+
+@(private)
+menu_pop_to :: proc(n: int) {
+	s := gs()
+	for s.menus.count > n {
+		lv := (collections.pop(&s.menus) or_else {})
+		collections.destroy(&lv.items)
+		collections.destroy(&lv.prev)
+		line_edit_destroy(&lv.query)
+	}
+}
+
+@(private)
+menus_destroy :: proc(s: ^State) {
+	for &lv in collections.to_slice(&s.menus) { collections.destroy(&lv.items); collections.destroy(&lv.prev); line_edit_destroy(&lv.query) }
+	collections.destroy(&s.menus)
+	collections.destroy(&s.menu_build)
+	collections.destroy(&s.overlay_keys.list)
+	collections.destroy(&s.overlay_keys.consumed)
+}
+
+// What holds the keyboard of a frame before the program's code is built (overlay_capture_keys).
+@(private)
+Key_Owner :: enum u8 {
+	Program,        // nothing: the frame's keys are where they are
+	Menu,           // an open menu: its innermost level reads the queue itself (menu_level_begin)
+	File_Dialog,   // ui.file_dialog's picker shown as a dialog: its view's build gets the queue back (overlay_release_keys)
+	Text_Reveal,    // a cut text's whole text open in its bubble (text_reveal_build gets the queue back)
+}
+
+// While a toolkit overlay is open it owns the keyboard: key presses and typed text of the frame move to its queue
+// (State.overlay_keys) before any widget is built (begin_build). An overlay built after the program's code (a menu where
+// it is built, the file browser in end_build) would otherwise see a key after the program did: Escape both closed it and
+// did what the program does with Escape. A menu goes first: one is open over the browser too (its type list, its "…").
+// Key presses and typed characters stay in the order they came (Text events in the same queue).
+@(private)
+overlay_capture_keys :: proc(s: ^State, events: []platform.Event) {
+	collections.clear(&s.overlay_keys.list)
+	collections.clear(&s.overlay_keys.consumed)
+	s.key_owner = .Program
+	switch {
+	case s.menus.count > 0:
+		// (a field of an open menu has the focus, a panel's search: its keys are its own; the menu took them all, and
+		// what was typed in the field went nowhere)
+		if f := collections.get(&s.boxes, s.focus_key) or_else nil; f != nil && .Text_Input in f.flags && menu_holds(s, s.focus_key) { return }
+		s.key_owner = .Menu
+	case file_dialog_holds_keys(s):
+		// (open as a dialog of this window; as a floating window, a panel or a window of its own, it takes keys as
+		// views do)
+		s.key_owner = .File_Dialog
+	case s.reveal.open:
+		s.key_owner = .Text_Reveal
+	case:
+		return
+	}
+	at := 0   // (the keys process_events kept, in their order: what took one of them, Ctrl+zoom or autoscroll's Escape, had it)
+	for e in events {
+		if e.kind == .Key_Press {
+			if at >= s.events.list.count || s.events.list.data[at].key != e.key || s.events.list.data[at].mods != e.mods { continue }
+			at += 1
+			if s.events.consumed.data[at - 1] { continue }
+		} else if e.kind != .Text { continue }
+		collections.append(&s.overlay_keys.list, e)
+		collections.append(&s.overlay_keys.consumed, false)
+	}
+	collections.clear(&s.events.list)
+	collections.clear(&s.events.consumed)
+	collections.clear(&s.typed)
+}
+
+// The overlay `owner` is being built: the keys held for it are the frame's again, in their order, so that its fields,
+// its list and its key_press read them as everywhere. Nothing when another one holds them.
+@(private)
+overlay_release_keys :: proc(s: ^State, owner: Key_Owner) {
+	if s.key_owner != owner { return }
+	s.key_owner = .Program
+	collections.clear(&s.events.list)
+	collections.clear(&s.events.consumed)
+	collections.clear(&s.typed)
+	for e, i in collections.to_slice(&s.overlay_keys.list) {
+		if s.overlay_keys.consumed.data[i] { continue }
+		if e.kind == .Text {
+			collections.append(&s.typed, e.text)
+		} else {
+			collections.append(&s.events.list, e)
+			collections.append(&s.events.consumed, false)
+		}
+	}
+	collections.clear(&s.overlay_keys.list)
+	collections.clear(&s.overlay_keys.consumed)
+}
+
+// The open menus go over whatever the root holds (end_build, before layout): a level is built where the app builds the
+// menu (a toolbar's button), and what the app builds at the root after it (notices, a panel, a dialog) would be drawn
+// over it and take its pointer. Levels keep their order (a submenu over its menu).
+@(private)
+menus_raise :: proc(s: ^State) {
+	for lv in collections.to_slice(&s.menus) { root_raise(s, (collections.get(&s.boxes, lv.panel) or_else {})) }
+	// (the tree drag preview pill above views/panels, non-clickable, under tooltips)
+	root_raise(s, (collections.get(&s.boxes, key_from_string(s.root.key, "###tree_drag_preview")) or_else {}))
+	// (then the tooltip, over the menus: a tooltip of a menu's button, or of a panel opened as a menu, showed under it)
+	root_raise(s, (collections.get(&s.boxes, key_from_string(s.root.key, "###tooltip")) or_else {}))
+}
+
+// A box of the root, built this frame, goes last among the root's children: drawn over the others, first to take the pointer.
+@(private = "file")
+root_raise :: proc(s: ^State, b: ^Box) {
+	if b == nil || b.last_build != s.build_index || b.parent != s.root { return }
+	box_raise(b)
+}
+
+// Box `b` goes last among its parent's children: drawn over its siblings, first of them to take the pointer. Before the
+// layout only for a box the layout places alone (the root's popups); a box laid out in flow is raised after it
+// (strip_nudge's `over`: a dragged tab).
+@(private)
+box_raise :: proc(b: ^Box) {
+	p := b.parent
+	if p == nil || p.last == b { return }
+	if b.prev != nil { b.prev.next = b.next } else { p.first = b.next }
+	if b.next != nil { b.next.prev = b.prev } else { p.last = b.prev }
+	b.prev, b.next = p.last, nil
+	if p.last != nil { p.last.next = b } else { p.first = b }
+	p.last = b
+}
+
+// Levels the app stopped building close (end_build).
+@(private)
+menu_prune :: proc(s: ^State) {
+	for i in 0 ..< s.menus.count {
+		lv := &s.menus.data[i]
+		if lv.built_build != s.build_index && lv.open_build < s.build_index { menu_pop_to(i); return }
+	}
+}
+
+
+
+// Box `key` (a scroll bar: its box) is on a level of the open menu.
+@(private)
+menu_holds :: proc(s: ^State, key: Key) -> bool {
+	if s.menus.count == 0 || key == 0 { return false }
+	b := collections.get(&s.boxes, collections.get(&s.sb_owner, key) or_else key) or_else nil
+	if b == nil { return false }
+	for lv in collections.to_slice(&s.menus) {
+		if p := (collections.get(&s.boxes, lv.panel) or_else {}); p != nil && is_descendant(b, p) { return true }
+	}
+	return false
+}
+
+@(private)
+is_descendant :: proc(b, ancestor: ^Box) -> bool {
+	for p := b; p != nil; p = p.parent { if p == ancestor { return true } }
+	return false
+}
+
+@(private)
+clamp_popup :: proc(pos: Vec2, size, window: Vec2) -> Vec2 {
+	return {clamp(pos.x, 0, max(0, window.x - size.x)), clamp(pos.y, 0, max(0, window.y - size.y))}
+}
+
+// Where a level of `size` goes: next to its point or rect, flipped when it does not fit, then clamped to the window.
+@(private)
+menu_place :: proc(lv: ^Menu_Level, depth: int, size, window: Vec2, em: f32) -> Vec2 {
+	r := lv.around
+	pos := lv.pos
+	if r.max.x > r.min.x || r.max.y > r.min.y {
+		if depth == 0 || lv.nested {
+			gap := em * 0.25
+			pos = {lv.align == .End ? r.max.x - size.x : r.min.x, r.max.y + gap}
+			if pos.y + size.y > window.y && r.min.y - gap - size.y >= 0 { pos.y = r.min.y - gap - size.y }
+			// (within its anchor's room across: a list past a floating view's edge was cut by it to the eye)
+			// (a list wider than the room keeps its place by its button: pinned to the room's left edge, a list aligned
+			// to its button's end ran the other way, past the room it was to stay in)
+			if room := lv.inside; room.max.x - room.min.x >= size.x {
+				pos.x = clamp(pos.x, room.min.x, room.max.x - size.x)
+			}
+		} else {
+			pad := dense(em * MENU_PAD_EM)   // the first row lines up with the item that opened the submenu
+			pos = {r.max.x - 2, r.min.y - pad}
+			if pos.x + size.x > window.x && (r.min.x - size.x + 2 >= 0 || r.min.x > window.x - r.max.x) {
+				pos.x = r.min.x - size.x + 2
+			}
+		}
+	} else {
+		if pos.x + size.x > window.x && pos.x - size.x >= 0 { pos.x -= size.x }
+		if pos.y + size.y > window.y && pos.y - size.y >= 0 { pos.y -= size.y }
+	}
+	return clamp_popup(pos, size, window)
+}
+
+// Next enabled item from `from` in direction `dir` (wrapping); -1 when there is none.
+@(private)
+menu_step :: proc(items: []Menu_Item_Info, from, dir: int) -> int {
+	n := len(items)
+	if n == 0 { return -1 }
+	i := from
+	for _ in 0 ..< n {
+		i += dir
+		if i < 0 { i = n - 1 } else if i >= n { i = 0 }
+		if items[i].enabled { return i }
+	}
+	return -1
+}
+
+// `if menu(id, width) { menu_item(...) ... }`: builds the menu `id` while it is open (a nested menu: in the block of the
+// menu that opened it). `width` 0 = as wide as the widest item; a width given is a minimum. Closes on Escape, on a press
+// outside every open level (a nested menu: outside it and the levels it opened, which closes only it), or when an item is
+// chosen.
+//
+// The menu ends where the scope of the call ends (deferred_none): its items go in the block of its `if`. An early
+// return does not work: in `if !ui.menu(id) { return }` the scope is the `if`'s, so the menu ends before the items that
+// follow and they are built outside it. Write `if ui.menu(id) { items(app) }`; for an early return, call it as a
+// statement (`open := ui.menu(id)`), which ends the menu with the procedure.
+menu :: proc(id: string, width: f32 = 0) -> bool #expand {
+	__deferred_r0 := __menu_impl(id, width)
+	defer menu_end()
+	return __deferred_r0
+}
+
+@(private = "file")
+__menu_impl :: proc(id: string, width: f32 = 0) -> bool {
+	s := gs()
+	key := menu_key(id)
+	_, depth := menu_current()
+	if d := depth + 1; depth >= 0 && d < s.menus.count && s.menus.data[d].key == key && s.menus.data[d].nested {
+		if s.build_index > s.menus.data[d].open_build && menu_pressed_outside(s, d, 0) {
+			menu_pop_to(d)
+			next_drop(s)
+			collections.append(&s.popup_stack, false)
+			return false
+		}
+		return menu_level_begin(d, width)
+	}
+	// (open as the submenu of another menu's row (menu_submenu_of), built here, where the program always builds it: that
+	// menu's level 0 takes the presses outside, its rows close it when the pointer rests on another)
+	if depth < 0 {
+		for i in 1 ..< s.menus.count {
+			if s.menus.data[i].key == key && !s.menus.data[i].nested { return menu_level_begin(i, width) }
+		}
+	}
+	if s.menus.count == 0 || s.menus.data[0].key != key || s.menus.data[0].nested {
+		next_drop(s)
+		collections.append(&s.popup_stack, false)
+		return false
+	}
+	// a press outside every open level closes the whole menu
+	if s.build_index > s.menus.data[0].open_build && menu_pressed_outside(s, 0, s.menus.data[0].anchor) {
+		menu_close()
+		next_drop(s)
+		collections.append(&s.popup_stack, false)
+		return false
+	}
+	return menu_level_begin(0, width)
+}
+
+// A press of this frame (any button) landed outside the open levels from `from` on, and not on `anchor`.
+@(private)
+menu_pressed_outside :: proc(s: ^State, from: int, anchor: Key) -> bool {
+	hit: Key
+	any_press := false
+	for b in platform.Mouse_Button {
+		if s.pressed_any[b] { hit, any_press = s.pressed_key[b], true; break }
+	}
+	if !any_press { return false }
+	if hit != 0 && hit == anchor { return false }
+	if owner, ok := collections.get(&s.sb_owner, hit); ok { hit = owner }   // a level's scroll bar is part of it
+	hb := (collections.get(&s.boxes, hit) or_else {}) if hit != 0 else nil
+	if hb == nil { return true }
+	for lv in collections.to_slice(&s.menus)[from:] {
+		if p := (collections.get(&s.boxes, lv.panel) or_else {}); p != nil && is_descendant(hb, p) { return false }
+	}
+	return true
+}
+
+@(private)
+menu_level_begin :: proc(depth: int, width: f32) -> bool {
+	s := gs()
+	lv := &s.menus.data[depth]
+	lv.prev, lv.items = lv.items, lv.prev
+	collections.clear(&lv.items)
+	lv.prev_width, lv.width = lv.width, 0
+	lv.prev_labels, lv.labels = lv.labels, 0
+	never_built := lv.built_build == 0
+	lv.built_build = s.build_index
+	lv.activate, lv.open_sub = false, false
+	if depth == 0 { menu_anchor_follow(s, lv) }
+
+	// The pointer's item is the selected one in the frame that sees the pointer there: the rows are built in order, so
+	// a row built before the hovered one would otherwise still be drawn selected (and the hovered one not yet) until the
+	// next frame.
+	if s.hot_key != 0 && (s.mouse_moved || lv.sel < 0) {
+		for it, i in collections.to_slice(&lv.prev) { if it.enabled && it.key == s.hot_key { lv.sel = i; break } }
+	}
+	// a disabled row gets no signal: a pointer that moved onto one leaves nothing selected, not the row it came from
+	if s.mouse_moved {
+		for it in collections.to_slice(&lv.prev) {
+			if it.enabled || it.key == 0 { continue }
+			if b := (collections.get(&s.boxes, it.key) or_else {}); b != nil && draw.rect_contains(b.rect, s.mouse) { lv.sel = -1; break }
+		}
+	}
+
+	// It filters from its first build, measured with its field (the field coming a frame later made it taller after its
+	// place was held: it ran past the anchor it opened above); from then on only if it built an item, and until it closes
+	// (a filter that keeps no item keeps its field). A panel with no item loses the field before it is shown.
+	own_query := menu_query_owner(s, depth) == depth
+	if lv.prev.count > 0 { lv.had_items = true }
+	lv.filters = own_query && (never_built || lv.had_items)
+	// A letter typed while its submenus are open is this menu's: they close and its field takes it (their items come up
+	// into its filter). A space is no letter: in a submenu it chooses.
+	if lv.filters && depth < s.menus.count - 1 && s.key_owner == .Menu && menu_letter_waits(s) {
+		subs_only := true
+		for d in depth + 1 ..< s.menus.count { if s.menus.data[d].nested { subs_only = false } }
+		if subs_only { menu_pop_to(depth + 1) }
+	}
+
+	if depth == s.menus.count - 1 {
+		// the innermost level takes the keys in the order they came, until one hands over (opens a submenu, chooses)
+		items := collections.to_slice(&lv.prev)
+		// (once its rows are known: from then on the keys and the pointer say what is selected, nothing too)
+		if lv.from_keyboard && len(items) > 0 {
+			if lv.sel < 0 { lv.sel = menu_step(items, -1, 1) }
+			lv.from_keyboard = false
+		}
+		// (a paste in the field, asked in an earlier build: its text came)
+		if lv.filters && line_edit_paste_answer(&lv.query, lv.key) {
+			lv.pick_first, lv.sel = true, -1
+			lv.query.edited_ms = now_ms()
+		}
+		keys: for e, i in collections.to_slice(&s.overlay_keys.list) {
+			if s.key_owner != .Menu { break }   // (held for the file browser, not for a menu opened over it this frame)
+			if s.overlay_keys.consumed.data[i] { continue }
+			// (a submenu built before its menu, a tool's menu folded into a bar's "…": its menu, built next, closes it
+			// and takes the letter)
+			if e.kind == .Text && !own_query { continue }
+			s.overlay_keys.consumed.data[i] = true
+			valid := lv.sel >= 0 && lv.sel < len(items) && items[lv.sel].enabled
+			if e.kind == .Text {
+				// (a space before any letter is no filter: menu_query_key)
+				if lv.filters && (e.text > ' ' || (e.text == ' ' && lv.query.buf.count > 0)) {
+					buf, n := utf8.encode_rune(e.text)
+					line_edit_checkpoint(&lv.query, .Insert)
+					insert_text(&lv.query, string(buf[:n]))
+					lv.pick_first, lv.sel = true, -1
+					lv.query.edited_ms = now_ms()
+				}
+				continue
+			}
+			if lv.filters && menu_query_key(lv, e) { continue }
+			// (a menu of the bar: Left and Right go to the menu beside it, Alt+letter to that letter's menu bar)
+			if depth == 0 && menu_bar_menu_key(s, e, valid && items[lv.sel].submenu) { break keys }
+			if e.mods - {.Shift} != {} { continue }
+			#partial switch e.key { case .Down, .Up, .Home, .End, .Page_Up, .Page_Down: lv.reveal = true }
+			#partial switch e.key {
+			case .Escape, .Left:
+				if e.key == .Left && depth == 0 { continue }
+				if depth == 0 { menu_bar_escaped(s) }
+				menu_pop_to(depth)
+				// (the pointer still rests on the row of the submenu just closed: it would open it again at once, and
+				// Escape would seem to do nothing; as the system's menus, it waits for the pointer to move)
+				if depth > 0 {
+					p := &s.menus.data[depth - 1]
+					p.hover_item, p.hover_held = -1, true
+				}
+				next_drop(s)
+				collections.append(&s.popup_stack, false)
+				return false
+			case .Down: lv.sel = menu_step(items, lv.sel, 1)
+			case .Up:   lv.sel = menu_step(items, lv.sel < 0 ? len(items) : lv.sel, -1)
+			case .Home, .Page_Up: lv.sel = menu_step(items, -1, 1)
+			case .End, .Page_Down: lv.sel = menu_step(items, len(items), -1)
+			case .Right:
+				if valid && items[lv.sel].submenu { lv.open_sub = true; break keys }
+			case .Return, .Space:
+				if valid {
+					if items[lv.sel].submenu { lv.open_sub = true } else { lv.activate = true }
+					break keys
+				}
+			}
+		}
+	}
+
+	// (the rows are built in the window's style, below: the menu's sizes are in its em, not the caller's; a dense
+	// caller's in its own: an instrument's list stays dense)
+	lv.dense = dense_shown()
+	menu_style := lv.dense ? top_style()^ : s.style_stack.data[0]
+	em := menu_style.font_size
+	id := fmt.temp("###menu_{}", u64(lv.key))
+	panel := (collections.get(&s.boxes, key_from_string(s.root.key, id)) or_else {})
+	// (a re-opened menu/submenu whose old box is still cached has never been measured for this opening: eff_width is 0)
+	first := panel == nil || never_built
+	// (its content's height: the last layout's; taller than the window, it scrolls, and its panel, as wide as its rows,
+	// grows by the room its layout keeps for the scroll bar)
+	lv.scrolls = !first && panel.view_bounds.y > s.window_size.y
+	// As wide as its widest row (measured on the last frame), `width` at least: a width given is a minimum, never a cut.
+	w := max(lv.prev_width, width, lv.dense ? 0 : em * MENU_MIN_WIDTH_EM)
+	if lv.filters {
+		// (never narrower than its field's hint: a list as narrow as a dense button cut it to "Type t…")
+		w = max(w, lv.held_width, search_band_width(em, f = menu_style.font))
+		lv.held_width = w
+	}
+	// (placed with the width it is built with this frame, its frame added (what the last frame's panel had over the width
+	// it was built with): the last frame's was narrower when its rows learned their width only then (lv.prev_width), and a
+	// menu at the window's right edge showed past it, then jumped back)
+	frame_w: f32 = first ? 2 * max(1, math.round(s.scale)) : max(0, panel.size.x - lv.eff_width)
+	// (wider than the window: as wide as the window, its rows cut, each showing its whole label as a tooltip)
+	w = max(0, min(w, s.window_size.x - frame_w))
+	lv.eff_width = w
+	size := first ? Vec2{w, em * MENU_FIRST_HEIGHT_EM} : Vec2{max(panel.size.x, w + frame_w), min(panel.view_bounds.y, s.window_size.y)}
+	pos := menu_place(lv, depth, size, s.window_size, em)
+	// (a menu that filters: its corner where its first measured frame put it, held in the window)
+	if lv.filters && !first {
+		if !lv.held { lv.held, lv.held_pos = true, pos }
+		pos = clamp_popup(lv.held_pos, size, s.window_size)
+	}
+	// (wherever it is built, a menu is a menu: its own tags and the window's style, not those of the field or the dialog
+	// that opens it)
+	push_parent(s.root)
+	push_tags_isolated("floating")
+	collections.append(&s.style_stack, menu_style)
+	set_next_axis(.Y)
+	s.next_mod.fixed_x = pos.x
+	s.next_mod.fixed_y = pos.y
+	s.next_mod.width = children_sum()
+	s.next_mod.height = lv.scrolls ? px(s.window_size.y) : children_sum()
+	s.next_mod.radius = em * shape_of(.Menu)
+	if first { s.next_mod.transparency = 1; s.anim_busy = true }   // measured on this frame, shown on the next
+	p := build_box({.Clickable, .Draw_Background, .Draw_Border, .Draw_Shadow, .Clip, .View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Plate}, id)
+	p.cursor = .Arrow
+	if !lv.scrolls { view_jump(p, 0) }
+	a11y_default(p, {role = .Menu, orientation = .Y})
+	lv.panel = p.key
+	_ = signal(p)
+	push_parent(p)
+	collections.append(&s.popup_stack, true)
+	collections.append(&s.menu_build, depth)
+	// (a menu that filters has its field at its very top, from edge to edge)
+	if lv.filters {
+		next({width = px(w)})
+		search_band("menu_search", &lv.query, {owner_keys = true})
+	}
+	spacer(px(lv.dense ? dense_gap() : em * MENU_PAD_EM))
+	return true
+}
+
+// Scrolls a level that scrolls so that its row `b` (laid out in the last frame) is in view.
+@(private = "file")
+menu_reveal :: proc(lv: ^Menu_Level, b: ^Box) {
+	s := gs()
+	panel := (collections.get(&s.boxes, lv.panel) or_else {})
+	if !lv.scrolls || panel == nil || b.first_build == s.build_index { return }
+	top: f32
+	for q := b; q != nil && q != panel; q = q.parent { top += q.rel_pos.y }
+	if view_reveal(panel, top, top + b.size.y) { scrollbar_reveal(panel) }
+	view_jump(panel, panel.view_target.y)   // (a step of the keyboard jumps, as the system's menus do)
+	lv.reveal = false
+}
+
+@(private)
+push_style_copy :: proc() { collections.append(&gs().style_stack, top_style()^) }
+
+@(private)
+menu_end :: proc() {
+	s := gs()
+	if s.popup_stack.count > 0 && s.popup_stack.data[s.popup_stack.count - 1] && s.menu_build.count > 0 {
+		spacer(px(font_size() * MENU_PAD_EM))
+		(collections.pop(&s.menu_build) or_else {})
+		if s.menu_build.count == 0 && s.menu_close_pending {
+			s.menu_close_pending = false
+			menu_close()
+		}
+		if lv, opens := s.menu_next.?; opens && s.menu_build.count == 0 {
+			s.menu_next = nil
+			s.menu_close_pending = false
+			menu_close()
+			collections.append(&s.menus, lv)
+		}
+	}
+	popup_end()
+}
+
+// The end of a floating box of the root (a menu's level, a tooltip, a dialog, a popover) that its start opened.
+@(private)
+popup_end :: proc() {
+	s := gs()
+	if (collections.pop(&s.popup_stack) or_else {}) {
+		pop_parent()     // panel
+		(collections.pop(&s.style_stack) or_else {})
+		pop_tags_isolated()
+		pop_parent()     // root
+	}
+}
+
+// The level whose items are being built (nil outside a menu).
+@(private)
+menu_current :: proc() -> (^Menu_Level, int) {
+	s := gs()
+	if s.menu_build.count == 0 { return nil, -1 }
+	d := s.menu_build.data[s.menu_build.count - 1]
+	if d >= s.menus.count { return nil, -1 }
+	return &s.menus.data[d], d
+}
+
+// The width a row of `st` needs to show `label`, `shortcut` and a submenu's arrow whole: the columns menu_row lays out, in
+// the same numbers (its border, the lead, the icon column, the label and its padding, the shortcut's box as the layout
+// sizes it, the arrow, the trail). The room of a scroll bar is not in it: the panel's layout keeps it.
+@(private = "file")
+menu_row_width :: proc(st: ^Style, label, shortcut: string, submenu: bool, dense: bool = false) -> f32 {
+	em, pad := st.font_size, st.text_pad
+	w := 2 * max(1, math.round(gs().scale))   // (the row is always bordered: border_inset)
+	if dense {
+		w += em * (MENU_DENSE_LEAD_EM + MENU_DENSE_MARK_EM + MENU_DENSE_TRAIL_EM)
+	} else {
+		w += em * (MENU_ROW_LEAD_EM + MENU_ICON_EM + MENU_ROW_TRAIL_EM)
+	}
+	w += text_width(st.font, em, label) + 2 * pad
+	// (the label's two edges are rounded apart when it is placed after columns of fractional widths: it can get up to a
+	// pixel less than its share, and a label a fraction short is cut to "…" (English (United Kingdo…, at 120 dpi)
+	w += 1
+	// (the layout ceils a text box: layout_standalone)
+	if shortcut != "" { w += math.ceiling(text_width(st.font, em, shortcut) + 2 * (pad + em * MENU_KEY_PAD_EM)) }
+	if submenu && widget_icons() != 0 { w += em * (dense ? MENU_DENSE_MARK_EM : MENU_ARROW_EM) }
+	return math.ceiling(w)
+}
+
+// A dense level's row's content: a hair, the check or the icon in its column (at the left, as in every density), the
+// label, its shortcut, a submenu's arrow, a hair. The check at the right end sat on the row's edge and, the list as
+// narrow as its button, spilled past its border.
+@(private = "file")
+menu_row_dense :: proc(lv: ^Menu_Level, label, shortcut, icon: string, checked, submenu: bool, icon_font: font.Font_Id, icon_draw: Custom_Draw, icon_user: rawptr) {
+	s := gs()
+	em := font_size()
+	cell := em * MENU_DENSE_MARK_EM
+	spacer(px(em * MENU_DENSE_LEAD_EM))
+	next({width = px(cell), height = pct(1)})
+	if checked && widget_icons() != 0 {
+		if style({font = widget_icons(), text_align = .Center}) { build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###chk", ICON_CHECK)) }
+	} else if icon_draw != nil {
+		custom("###ico_img", icon_draw, icon_user)
+	} else if face := icon_font != 0 ? icon_font : (s.menu_icon_font != 0 ? s.menu_icon_font : s.icon_font); icon != "" && face != 0 {
+		if style({font = face, text_align = .Center}) { build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###ico", icon)) }
+	} else {
+		build_box({}, "###nochk")
+	}
+	if q := menu_query(lv); q != "" {
+		_, ranges, _ := fuzzy_score(q, label)
+		next({width = fill()})
+		matched_label("###lbl", label, ranges)
+	} else {
+		next({width = fill(), height = pct(1)})
+		build_box({.Draw_Text}, fmt.temp("{}###lbl", label))
+	}
+	if shortcut != "" {
+		if tags("weak") {
+			next({width = text_size(em * MENU_KEY_PAD_EM), height = pct(1)})
+			build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###key", shortcut))
+		}
+	}
+	if submenu && widget_icons() != 0 {
+		next({width = px(cell), height = pct(1), font = widget_icons(), text_align = .Center})
+		if tags("weak") { build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp(">###ico{}", parent_box().child_count)) }
+	}
+	spacer(px(em * MENU_DENSE_TRAIL_EM))
+}
+
+// One row: check mark or icon, label, shortcut (weak), submenu arrow. Returns the row's signal.
+@(private)
+menu_row :: proc(lv: ^Menu_Level, idx: int, text, shortcut, icon: string, checked, enabled, submenu, highlight: bool, icon_font: font.Font_Id = 0, icon_draw: Custom_Draw = nil, icon_user: rawptr = nil) -> Signal {
+	s := gs()
+	em := font_size()
+	label := display_part(text)
+	natural := menu_row_width(top_style(), label, shortcut, submenu, lv.dense)
+	lv.width = max(lv.width, natural)
+	width := lv.eff_width
+	sig: Signal
+	if disabled(!enabled) {
+		if tags("menu_item") {
+			if highlight { push_tags("selected") }
+			set_next_axis(.X, .Center)
+			s.next_mod.width = px(width)
+			s.next_mod.height = px(lv.dense ? dense_row_height() : dense(em * s.feel.menu_item_em))
+			// (a row: its face inset in it, a row's corners defined by row face)
+			if s.next_mod.radius == nil { s.next_mod.radius = em * shape_of(.Row) }
+			if !highlight { s.next_mod.border = Color{} }   // always bordered (layout space), visible only when selected
+			flags := Box_Flags{.Clickable, .Draw_Hot_Effects, .Draw_Background, .Draw_Border, .Row}
+			if highlight { flags += {.Chosen} }
+			b := build_box(flags, fmt.temp("###mi_{}_{}", idx, hash_part(text)))
+			if highlight { pop_tags() }
+			if idx < lv.items.count { lv.items.data[idx].key = b.key }
+			if idx == lv.sel && lv.reveal { menu_reveal(lv, b) }
+			sig = signal(b)
+			if checked {
+				a11y_default(b, {role = .Menu_Item_Check_Box, name = label, shortcut = shortcut, toggled = .True, position = idx + 1})
+			} else {
+				info := A11y_Info{role = .Menu_Item, name = label, shortcut = shortcut, position = idx + 1}
+				if submenu { info.popup = .Menu; info.expanded = false }
+				a11y_default(b, info)
+			}
+			if lv.dense {
+				if parent(b) { menu_row_dense(lv, label, shortcut, icon, checked, submenu, icon_font, icon_draw, icon_user) }
+			} else if parent(b) {
+				spacer(px(em * MENU_ROW_LEAD_EM))
+				next({width = px(em * MENU_ICON_EM), height = pct(1)})
+				if checked && widget_icons() != 0 {
+					if style({font = widget_icons(), text_align = .Center}) { build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###chk", ICON_CHECK)) }
+				} else if icon_draw != nil {
+					custom("###ico_img", icon_draw, icon_user)
+				} else if face := icon_font != 0 ? icon_font : (s.menu_icon_font != 0 ? s.menu_icon_font : s.icon_font); icon != "" && face != 0 {
+					if style({font = face, text_align = .Center}) { build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###ico", icon)) }
+				} else {
+					build_box({}, "###nochk")
+				}
+				// (a menu that filters: what was typed lit in the label)
+				if q := menu_query(lv); q != "" {
+					_, ranges, _ := fuzzy_score(q, label)
+					next({width = fill()})
+					matched_label("###lbl", label, ranges)
+				} else {
+					next({width = fill(), height = pct(1)})
+					build_box({.Draw_Text}, fmt.temp("{}###lbl", label))
+				}
+				if shortcut != "" {
+					if tags("weak") {
+						next({width = text_size(em * MENU_KEY_PAD_EM), height = pct(1)})
+						build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###key", shortcut))
+					}
+				}
+				if submenu && widget_icons() != 0 {
+					next({width = px(em * MENU_ARROW_EM), height = pct(1), font = widget_icons(), text_align = .Center})
+					if tags("weak") { build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp(">###ico{}", parent_box().child_count)) }
+				}
+				spacer(px(em * MENU_ROW_TRAIL_EM))
+			}
+		}
+	}
+	// (a row narrower than its content: the window cut the menu; its whole label in a tooltip)
+	if sig.box != nil && natural > width + 0.5 && hovered_for(sig) {
+		if tooltip() { tooltip_text(label) }
+	}
+	if sig.hovering {
+		if s.mouse_moved || lv.sel < 0 { lv.sel = idx }
+		if s.mouse_moved { lv.hover_held = false }
+		if !lv.hover_held && lv.hover_item != idx { lv.hover_item = idx; lv.hover_since = s.time_ms }
+	} else if lv.hover_item == idx {
+		lv.hover_item = -1
+	} else if !enabled && s.mouse_moved && sig.box != nil && draw.rect_contains(sig.box.rect, s.mouse) {
+		// the pointer moved onto a disabled row (it gets no signal): the row it left must not stay selected
+		lv.sel = -1
+	}
+	return sig
+}
+
+// Box `b`, a line of `text`, was laid out narrower than its text (last layout): it shows "...". For a list whose width
+// the person chose (the palette): its cut lines show their whole text as a tooltip.
+@(private)
+label_cut :: proc(b: ^Box, text: string) -> bool {
+	if b == nil || b.first_build == gs().build_index { return false }
+	return text_width(b.font, b.font_size, text) + 2 * b.text_pad > (b.rect.max.x - b.rect.min.x) + 0.5
+}
+
+// How long a diagonal pointer path inside the safe triangle holds an open submenu open without movement (ms).
+@(private = "file") MENU_SUBMENU_AIM_MS :: 300
+
+// Whether `p` lies inside (or on) the triangle (a, b, c).
+@(private = "file")
+point_in_triangle :: proc(p, a, b, c: Vec2) -> bool {
+	sign :: proc(p1, p2, p3: Vec2) -> f32 { return (p1.x - p3.x) * (p2.y - p3.y) - (p2.x - p3.x) * (p1.y - p3.y) }
+	d1, d2, d3 := sign(p, a, b), sign(p, b, c), sign(p, c, a)
+	has_neg := d1 < 0 || d2 < 0 || d3 < 0
+	has_pos := d1 > 0 || d2 > 0 || d3 > 0
+	return !(has_neg && has_pos)
+}
+
+// Whether the pointer is moving diagonally toward the open submenu at `depth + 1` inside the safe triangle formed by
+// `lv.aim_origin` and the submenu's near edge. Holds the submenu open while moving toward it so crossing sibling items
+// never accidentally closes it.
+@(private = "file")
+menu_aiming_at_submenu :: proc(s: ^State, lv: ^Menu_Level, depth: int) -> bool {
+	if !lv.aim_has || s.menus.count <= depth + 1 || s.menus.data[depth + 1].nested { return false }
+	sub := (collections.get(&s.boxes, s.menus.data[depth + 1].panel) or_else {})
+	if sub == nil { return false }
+	sr := sub.rect
+	near_x := lv.aim_origin.x <= (sr.min.x + sr.max.x) * 0.5 ? sr.min.x : sr.max.x
+	// Moving horizontally away from the submenu cancels the corridor immediately.
+	if (near_x >= lv.aim_origin.x && s.mouse.x < lv.aim_origin.x - 1) || (near_x < lv.aim_origin.x && s.mouse.x > lv.aim_origin.x + 1) {
+		lv.aim_has = false
+		return false
+	}
+	if !point_in_triangle(s.mouse, lv.aim_origin, {near_x, sr.min.y}, {near_x, sr.max.y}) {
+		lv.aim_has = false
+		return false
+	}
+	if s.mouse_moved { lv.aim_ms = s.time_ms }
+	waited := s.time_ms - lv.aim_ms
+	if waited >= MENU_SUBMENU_AIM_MS {
+		lv.aim_has = false
+		return false
+	}
+	wake_within(s, max(1, int(MENU_SUBMENU_AIM_MS - waited) + WAKE_MARGIN_MS))
+	return true
+}
+
+// The pointer has rested on item `idx` of `lv` for Feel.menu_hover_ms (asks for a timed wake while waiting).
+@(private)
+menu_hover_due :: proc(lv: ^Menu_Level, idx: int) -> bool {
+	s := gs()
+	if lv.hover_item != idx { return false }
+	waited := s.time_ms - lv.hover_since
+	hover := f64(s.feel.menu_hover_ms)
+	if waited >= hover { return true }
+	wake_within(s, max(1, int(hover - waited) + WAKE_MARGIN_MS))
+	return false
+}
+
+// One item of the menu being built. Tags used: "menu_item" (+ "selected" on the selected one). Closes the whole menu
+// when chosen (click, or Enter / Space on the selected item). A disabled item (`disabled`, or inside a `disabled`
+// scope) is shown muted and skipped by the keyboard. `icon` is a character of `icon_font` (0: State.icon_font, the
+// program's icons; a menu of the toolkit's own gives lucide_icons()).
+menu_item :: proc(text: string, shortcut: string = "", checked: bool = false, icon: string = "", disabled: bool = false, keep_open: bool = false, icon_font: font.Font_Id = 0) -> Signal {
+	return menu_item_ex(text, shortcut, checked, icon, disabled, keep_open, icon_font, nil, nil)
+}
+
+@(private)
+menu_item_ex :: proc(text: string, shortcut: string = "", checked: bool = false, icon: string = "", disabled: bool = false, keep_open: bool = false, icon_font: font.Font_Id = 0, icon_draw: Custom_Draw = nil, icon_user: rawptr = nil) -> Signal {
+	s := gs()
+	lv, depth := menu_current()
+	if lv == nil {
+		// outside a menu: a plain row (so menu bodies can be factored into procs and reused elsewhere)
+		return button(text, display_part(text))
+	}
+	if !menu_matches(lv, text) { return {} }
+	en := !disabled && s.disabled_depth == 0
+	idx := lv.items.count
+	collections.append(&lv.items, Menu_Item_Info{enabled = en})
+	if lv.pick_first && en { lv.sel, lv.pick_first, lv.reveal = idx, false, true }
+	sig := menu_row(lv, idx, text, shortcut, icon, checked, en, false, idx == lv.sel, icon_font, icon_draw, icon_user)
+	// resting on another item than the open submenu's closes that submenu unless the pointer is moving diagonally
+	// inside the safe triangle toward the open submenu (a nested menu stays: a press closes it)
+	if sig.hovering && s.menus.count > depth + 1 && !s.menus.data[depth + 1].nested && !menu_aiming_at_submenu(s, lv, depth) && menu_hover_due(lv, idx) {
+		menu_pop_to(depth + 1)
+	}
+	clicked := en && (sig.clicked || (idx == lv.sel && lv.activate))
+	sig.clicked = clicked
+	// (closed when the menu's block ends: the items after this one are still part of the menu until then, and a menu
+	// the caller opens in answer to the click is not the one that closes)
+	if clicked && !keep_open { s.menu_close_pending = true }
+	return sig
+}
+
+// A line between groups of items (not an item: the keyboard skips it).
+menu_separator :: proc() {
+	lv, _ := menu_current()
+	if lv != nil && menu_query(lv) != "" { return }   // (a search shows the matches alone)
+	em := font_size()
+	w := lv != nil ? lv.eff_width : em * MENU_MIN_WIDTH_EM
+	spacer(px(em * MENU_SEPARATOR_GAP_EM))
+	hline(px(w))
+	spacer(px(em * MENU_SEPARATOR_GAP_EM))
+}
+
+// Between a control row's label column and its widget, in em.
+@(private = "file") MENU_CONTROL_GAP_EM :: 0.8
+
+// `if menu_control(label) { ...a widget... }`: a row of the menu being built that holds a widget (a slider, swatches, a
+// toggle) rather than an act: `label` at its left, what the block builds at its right. The labels line up with the
+// items' labels; the widgets of every control row of the level start at one column, after the widest label. Not an
+// item: the keyboard skips it, and using its widget does not close the menu. A search shows it when its label matches.
+// `id` (default: the label's id part) keeps its state while its label changes. False (nothing to build): outside a
+// menu, or not matched.
+menu_control :: proc(label: string, id: string = "") -> bool #expand {
+	__deferred_r0 := __menu_control_impl(label, id)
+	defer menu_control_end(__deferred_r0)
+	return __deferred_r0
+}
+
+@(private = "file")
+__menu_control_impl :: proc(label: string, id: string = "") -> bool { return menu_control_begin(label, id) }
+
+// menu_control's start, without its deferred end (a tool bar's control row ends it itself).
+@(private)
+menu_control_begin :: proc(label: string, id: string = "") -> bool {
+	s := gs()
+	lv, _ := menu_current()
+	if lv == nil || !menu_matches(lv, label) { return false }
+	em := font_size()
+	st := top_style()
+	text := display_part(label)
+	lw := text_width(st.font, em, text)
+	lv.labels = max(lv.labels, lw)
+	// (the column of last frame's widest label: this frame's rows are not all built yet; the first frame is not shown)
+	col := max(lv.prev_labels, lw)
+	line := dense(em * s.feel.menu_item_em)
+	set_next_axis(.X, .Center)
+	s.next_mod.width = px(lv.eff_width)
+	h := children_sum()
+	h.least = line
+	s.next_mod.height = h
+	row := build_box({}, fmt.temp("###mc_{}", hash_part(id != "" ? id : label)))
+	a11y_default(row, {role = .Group, name = text})
+	// (the pointer on a row that is no act: no item stays selected under it)
+	if s.mouse_moved && row.first_build != s.build_index && draw.rect_contains(row.rect, s.mouse) { lv.sel = -1 }
+	push_parent(row)
+	spacer(px(em * (MENU_ROW_LEAD_EM + MENU_ICON_EM)))
+	// (the letters a search found lit, as an item's are: a control is found by its label too)
+	next({width = px(math.ceiling(col + 2 * st.text_pad)), height = px(line)})
+	if q := menu_query(lv); q != "" {
+		_, ranges, _ := fuzzy_score(q, text)
+		matched_label("###lbl", text, ranges)
+	} else {
+		build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###lbl", text))
+	}
+	spacer(px(em * MENU_CONTROL_GAP_EM))
+	next({width = children_sum(), height = children_sum(), axis = .X, cross = .Center})
+	push_parent(build_box({}, "###ctl"))
+	return true
+}
+
+@(private)
+menu_control_end :: proc(built: bool) {
+	if !built { return }
+	pop_parent()   // its widget's box
+	row := parent_box()
+	pop_parent()   // the row
+	lv, _ := menu_current()
+	if lv == nil { return }
+	// (its natural width: its columns as built, its widget's as measured, the trail)
+	em := font_size()
+	w := em * MENU_ROW_TRAIL_EM
+	for c := row.first; c != nil; c = c.next { w += natural_width(c) }
+	lv.width = max(lv.width, math.ceiling(w))
+}
+
+// `if menu_submenu("Label") { menu_item(...) }`: an item that opens a nested menu (to its right, or its left when there
+// is no room). Opens on click, after the pointer rests on it, or with Right / Enter / Space; the block builds the
+// submenu's items while it is open.
+menu_submenu :: proc(text: string, icon: string = "", disabled: bool = false, icon_font: font.Font_Id = 0) -> bool #expand {
+	__deferred_r0 := __menu_submenu_impl(text, icon, disabled, icon_font)
+	defer menu_end()
+	return __deferred_r0
+}
+
+@(private = "file")
+__menu_submenu_impl :: proc(text: string, icon: string = "", disabled: bool = false, icon_font: font.Font_Id = 0) -> bool {
+	return menu_submenu_begin(text, icon, disabled, icon_font, nil, nil)
+}
+
+@(private)
+menu_submenu_ex :: proc(text: string, icon: string = "", disabled: bool = false, icon_draw: Custom_Draw = nil, icon_user: rawptr = nil) -> bool #expand {
+	__deferred_r0 := __menu_submenu_ex_impl(text, icon, disabled, icon_draw, icon_user)
+	defer menu_end()
+	return __deferred_r0
+}
+
+@(private = "file")
+__menu_submenu_ex_impl :: proc(text: string, icon: string = "", disabled: bool = false, icon_draw: Custom_Draw = nil, icon_user: rawptr = nil) -> bool {
+	return menu_submenu_begin(text, icon, disabled, 0, icon_draw, icon_user)
+}
+
+@(private = "file")
+menu_submenu_begin :: proc(text: string, icon: string, disabled: bool, icon_font: font.Font_Id, icon_draw: Custom_Draw, icon_user: rawptr) -> bool {
+	s := gs()
+	lv, depth := menu_current()
+	if lv == nil { collections.append(&s.popup_stack, false); return false }
+	// (a search: the submenu's items come up into this level, the submenu itself is not shown)
+	if menu_query(lv) != "" {
+		collections.append(&s.popup_stack, false)
+		return !disabled && s.disabled_depth == 0
+	}
+	if !menu_submenu_row(lv, depth, text, icon, !disabled && s.disabled_depth == 0, key_from_string(lv.key, hash_part(text)), icon_font, icon_draw, icon_user) {
+		collections.append(&s.popup_stack, false)
+		return false
+	}
+	return menu_level_begin(depth + 1, 0)
+}
+
+// The row of a submenu in the level being built, the submenu's level `sub_key` opened over it when it is clicked, rested
+// on, or chosen with Right / Enter / Space. True: the submenu is open.
+@(private = "file")
+menu_submenu_row :: proc(lv: ^Menu_Level, depth: int, text, icon: string, en: bool, sub_key: Key, icon_font: font.Font_Id = 0, icon_draw: Custom_Draw = nil, icon_user: rawptr = nil) -> bool {
+	s := gs()
+	idx := lv.items.count
+	collections.append(&lv.items, Menu_Item_Info{enabled = en, submenu = true})
+	open := s.menus.count > depth + 1 && s.menus.data[depth + 1].key == sub_key
+	sig := menu_row(lv, idx, text, "", icon, false, en, true, idx == lv.sel || open, icon_font, icon_draw, icon_user)
+	want, kb := false, false
+	if open && sig.hovering {
+		lv.aim_origin, lv.aim_has, lv.aim_ms = s.mouse, true, s.time_ms
+	}
+	if en {
+		if sig.clicked { want = true }
+		if idx == lv.sel && lv.open_sub { want, kb = true, true; lv.open_sub = false }
+		if sig.hovering && !open && !menu_aiming_at_submenu(s, lv, depth) && menu_hover_due(lv, idx) { want = true }
+	}
+	if want && !open {
+		lv.sel = idx
+		rect := sig.box.rect
+		menu_pop_to(depth + 1)
+		collections.append(&s.menus, Menu_Level{key = sub_key, around = rect, pos = rect.min, open_build = s.build_index, sel = -1, hover_item = -1, from_keyboard = kb})
+		open = true
+	}
+	if sig.box != nil && sig.box.a11y != nil { sig.box.a11y.expanded = open }
+	return open
+}
+
+// A row of the menu being built whose submenu is the menu `id`, which the program builds where it always does
+// (`if menu(id) { ... }`, outside this menu's block): `menu` builds it as this row's submenu while it is open there. A tool
+// bar's tool folded into its "…" menu shows its own menu so. Not shown while a search filters the menu (the items of `id`
+// are not this menu's to search).
+@(private)
+menu_submenu_of :: proc(text, icon, id: string, disabled: bool = false, icon_font: font.Font_Id = 0) {
+	s := gs()
+	lv, depth := menu_current()
+	if lv == nil || menu_query(lv) != "" { return }
+	_ = menu_submenu_row(lv, depth, text, icon, !disabled && s.disabled_depth == 0, menu_key(id), icon_font)
+}
+
+// True once the pointer has rested on the box for Feel.tooltip_delay_ms: its tooltip shows (asks the app loop for a timed
+// wake while waiting). One delay for every tooltip, so that the user's setting reaches them all.
+hovered_for :: proc(sig: Signal) -> bool {
+	s := gs()
+	if !sig.hovering { return false }
+	delay := f64(s.feel.tooltip_delay_ms)
+	waited := s.time_ms - s.hover_since_ms
+	if waited >= delay { return true }
+	wake_within(s, max(1, int(delay - waited) + WAKE_MARGIN_MS))
+	return false
+}
+
+@(private = "file") BOX_TIP_SALT :: 0x7176
+
+// True once the pointer has rested on `b` (not covered by a floating layer, no button held) for Feel.tooltip_delay_ms,
+// asking the loop for a timed wake while waiting. For non-clickable boxes such as labels that hovered_for does not see.
+hovered_box_for :: proc(b: ^Box) -> bool {
+	s := gs()
+	if b == nil { return false }
+	key := key_from_u64(b.key, BOX_TIP_SALT)
+	if s.active_key[.Left] != 0 || !pointer_on(b) {
+		collections.remove(&s.timers, key)
+		return false
+	}
+	if _, waiting := collections.get(&s.timers, key); !waiting { timer_set(key, f64(s.feel.tooltip_delay_ms)) }
+	if timer_due(key) { return true }
+	if t, ok := collections.get(&s.timers, key); ok { wake_within(s, max(1, int(t.next_ms - s.time_ms) + WAKE_MARGIN_MS)) }
+	return false
+}
+
+// `if tooltip() { tooltip_text("...") }` near the pointer: below it, above it when it does not fit, inside the window.
+// Not clickable, so it never blocks the box below. It is as large as what is built in it: a size relative to the
+// window (the app's style may fill) is the content's own there.
+tooltip :: proc() -> bool #expand {
+	__deferred_r0 := __tooltip_impl()
+	defer tooltip_end()
+	return __deferred_r0
+}
+
+@(private = "file")
+__tooltip_impl :: proc() -> bool {
+	s := gs()
+	em := font_size()
+	size := tooltip_last_size(em)
+	pos := s.mouse + TOOLTIP_BELOW_EM * em
+	if pos.y + size.y > s.window_size.y && s.mouse.y - TOOLTIP_ABOVE_EM * em - size.y >= 0 { pos.y = s.mouse.y - TOOLTIP_ABOVE_EM * em - size.y }
+	tooltip_open(clamp_popup(pos, size, s.window_size), em)
+	return true
+}
+
+// The text of a tooltip: as wide as it is, up to TOOLTIP_MAX_WIDTH_EM; its lines wrap past that.
+tooltip_text :: proc(text: string) -> Signal {
+	st := top_style()
+	w := font.text_width(gs().fonts, st.font, st.font_size, text) + 2 * st.text_pad
+	next({width = px(math.ceiling(min(w, font_size() * TOOLTIP_MAX_WIDTH_EM))), height = text_size()})
+	return signal(build_box({.Draw_Text, .Text_Wrap, .No_Text_Trunc}, fmt.temp("{}###tooltip_text", text)))
+}
+
+// `tooltip` beside the pointer instead of below it: to its right (to its left when there is no room), centered on it. For
+// the rows of a list or a table, where a tooltip below the pointer would cover the rows under the one it is about.
+// `at`: beside that box instead (its right edge, its middle), for a row the keyboard reached: the pointer is elsewhere.
+tooltip_beside :: proc(at: Rect = Rect{}) -> bool #expand {
+	__deferred_r0 := __tooltip_beside_impl(at)
+	defer tooltip_end()
+	return __deferred_r0
+}
+
+@(private = "file")
+__tooltip_beside_impl :: proc(at: Rect = Rect{}) -> bool {
+	s := gs()
+	em := font_size()
+	size := tooltip_last_size(em)
+	anchored := at.max.x > at.min.x
+	gap := anchored ? em * 0.5 : em * 1.2
+	right := anchored ? at.max.x : s.mouse.x
+	left := anchored ? at.min.x : s.mouse.x
+	mid := anchored ? (at.min.y + at.max.y) * 0.5 : s.mouse.y
+	pos := Vec2{right + gap, mid - size.y * 0.5}
+	if pos.x + size.x > s.window_size.x { pos.x = left - gap - size.x }
+	tooltip_open(clamp_popup(pos, size, s.window_size), em)
+	return true
+}
+
+// `if tooltip_near(at) { tooltip_text("...") }`: a tooltip about the rectangle `at` (frame px), not about the pointer: a
+// part of a drawing that is no box (a node's header in a graph), or a box the keyboard reached. It goes below `at`,
+// above it, to its right or to its left, then at its corners, each moved inside the window: the place that covers the
+// least of `at`, centred on `at` along a side. On a tie, the one that touches the fewest rectangles of `avoid[0]`,
+// then of `avoid[1]`, and so on (frame px; a point is a rectangle of no size: a curve's); then the first in that order.
+tooltip_near :: proc(at: Rect, avoid: [][]Rect = nil) -> bool #expand {
+	__deferred_r0 := __tooltip_near_impl(at, avoid)
+	defer tooltip_end()
+	return __deferred_r0
+}
+
+@(private = "file")
+__tooltip_near_impl :: proc(at: Rect, avoid: [][]Rect = nil) -> bool {
+	s := gs()
+	em := font_size()
+	size := tooltip_last_size(em)
+	tooltip_open(tooltip_near_place(at, size, s.window_size, em * TOOLTIP_NEAR_GAP_EM, avoid), em)
+	return true
+}
+
+// tooltip_near's gap between the rectangle and the tooltip.
+@(private = "file") TOOLTIP_NEAR_GAP_EM :: 0.4
+// The lists of `avoid` that tooltip_near weighs; more are read as the last.
+@(private = "file") TOOLTIP_NEAR_TIERS :: 4
+
+// The places tooltip_near tries for a tooltip of `size` about `at`, in its order (before they are moved inside the
+// window): its sides, then its corners.
+@(private)
+tooltip_near_places :: proc(at: Rect, size: Vec2, gap: f32) -> [8]Vec2 {
+	mid := (at.min + at.max) * 0.5
+	below, above := at.max.y + gap, at.min.y - gap - size.y
+	right, left := at.max.x + gap, at.min.x - gap - size.x
+	return {
+		{mid.x - size.x * 0.5, below}, {mid.x - size.x * 0.5, above},
+		{right, mid.y - size.y * 0.5}, {left, mid.y - size.y * 0.5},
+		{right, above}, {left, above}, {right, below}, {left, below},
+	}
+}
+
+// Where tooltip_near puts a tooltip of `size` about `at` in a window of `window` (all frame px).
+@(private)
+tooltip_near_place :: proc(at: Rect, size, window: Vec2, gap: f32, avoid: [][]Rect = nil) -> Vec2 {
+	best := Vec2{}
+	least := max(f32)
+	fewest: [TOOLTIP_NEAR_TIERS]int
+	for p, pi in tooltip_near_places(at, size, gap) {
+		q := clamp_popup(p, size, window)
+		cover := Rect{{max(q.x, at.min.x), max(q.y, at.min.y)}, {min(q.x + size.x, at.max.x), min(q.y + size.y, at.max.y)}}
+		c := max(cover.max.x - cover.min.x, 0) * max(cover.max.y - cover.min.y, 0)
+		// (with the gap around the tooltip: what grazes its edge reads as covered)
+		box := Rect{q - gap, q + size + gap}
+		held: [TOOLTIP_NEAR_TIERS]int
+		for list, i in avoid {
+			for r in list {
+				if r.min.x <= box.max.x && r.max.x >= box.min.x && r.min.y <= box.max.y && r.max.y >= box.min.y {
+					held[min(i, TOOLTIP_NEAR_TIERS - 1)] += 1
+				}
+			}
+		}
+		if pi == 0 || c < least || (c == least && tooltip_near_fewer(held, fewest)) {
+			least, fewest, best = c, held, q
+		}
+	}
+	return best
+}
+
+// Whether counts `a` are fewer than `b`, the first list first.
+@(private = "file")
+tooltip_near_fewer :: proc(a, b: [TOOLTIP_NEAR_TIERS]int) -> bool {
+	for i in 0 ..< TOOLTIP_NEAR_TIERS { if a[i] != b[i] { return a[i] < b[i] } }
+	return false
+}
+
+// The size the tooltip had in the last build.
+@(private)
+tooltip_last_size :: proc(em: f32) -> Vec2 {
+	prev := (collections.get(&gs().boxes, key_from_string(gs().root.key, "###tooltip")) or_else {})
+	return prev != nil ? prev.size : Vec2{em * TOOLTIP_FIRST_WIDTH_EM, em * TOOLTIP_FIRST_HEIGHT_EM}
+}
+
+@(private)
+tooltip_open :: proc(pos: Vec2, em: f32) {
+	s := gs()
+	push_parent(s.root)
+	push_tags_isolated("floating")
+	push_style_copy()
+	st := top_style()
+	for a in Axis { if st.pref[a].kind == .Percent { st.pref[a] = text_size() } }
+	// (the words in the interface's font: an icon button builds its tooltip under its icon font, which measured the
+	// words at nearly nothing and wrapped them after their first letter)
+	st.font = s.style_stack.data[0].font
+	set_next_axis(.Y)
+	s.next_mod.fixed_x = pos.x
+	s.next_mod.fixed_y = pos.y
+	s.next_mod.width = children_sum()
+	s.next_mod.height = children_sum()
+	s.next_mod.radius = em * shape_of(.Tooltip)
+	prev := (collections.get(&s.boxes, key_from_string(s.root.key, "###tooltip")) or_else {})
+	if prev == nil || prev.last_build + 1 != s.build_index { s.next_mod.transparency = 1; s.anim_busy = true }   // measured on this frame, placed and shown on the next
+	p := build_box({.Draw_Background, .Draw_Border, .Draw_Shadow, .Plate}, "###tooltip")
+	a11y_default(p, {role = .Tooltip})
+	push_parent(p)
+	collections.append(&s.popup_stack, true)
+}
+
+@(private)
+tooltip_end :: proc() { popup_end() }
+
+

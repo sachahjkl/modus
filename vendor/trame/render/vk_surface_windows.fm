@@ -1,0 +1,32 @@
+#+build windows
+#module render
+
+win :: #import "std:sys/windows"
+vk :: #import "vendor:vulkan"
+#import "../platform"
+
+// The Vulkan surface of a window on Windows, from the neutral handles the platform package hands over (the HWND and its
+// module). 0: none (an offscreen window, a loader without VK_KHR_win32_surface).
+@(private)
+vk_surface_from_handles :: proc(h: platform.Surface_Handles) -> vk.SurfaceKHR {
+	if h.backend != .Windows || !vk_process.win32 { return 0 }
+	// (a window made with no module named, a test's: the program's own)
+	module := h.hinstance != nil ? h.hinstance : rawptr(win.GetModuleHandleW(nil))
+	info := vk.Win32SurfaceCreateInfoKHR{sType = .WIN32_SURFACE_CREATE_INFO_KHR, hinstance = vk.HINSTANCE(module), hwnd = vk.HWND(h.hwnd)}
+	s: vk.SurfaceKHR
+	if vk.CreateWin32SurfaceKHR(vk_process.instance, &info, nil, &s) != .SUCCESS { return 0 }
+	return s
+}
+
+// Whether the Vulkan instance has VK_KHR_win32_surface for windows on Windows.
+@(private)
+vk_platform_has_surface_ext :: proc() -> bool {
+	return vk_process.surfaces && vk_process.win32
+}
+
+// Whether queue family `family` on `pd` can present to Win32 windows (no HWND required).
+@(private)
+vk_queue_can_present :: proc(pd: vk.PhysicalDevice, family: u32) -> bool {
+	if vk.GetPhysicalDeviceWin32PresentationSupportKHR == nil { return true }
+	return bool(vk.GetPhysicalDeviceWin32PresentationSupportKHR(pd, family))
+}

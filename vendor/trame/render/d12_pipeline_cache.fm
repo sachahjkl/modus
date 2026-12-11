@@ -1,0 +1,146 @@
+#+build windows
+#module render
+
+@(require) #import "base:runtime"
+@(require) hash :: #import "std:crypto/sha256"
+@(require) hex :: #import "std:encoding/base"
+@(require) fmt :: #import "std:format"
+@(require) #import "std:os"
+@(require) filepath :: #import "std:path"
+@(require) thread :: #import "std:threads"
+@(require) win :: #import "std:sys/windows"
+base :: #import "../base"
+@(require) d3d12 :: #import "vendor:directx/d3d12"
+@(require) #import "../platform"
+#import "std:memory"
+#import "std:strings"
+
+// The pipeline cache of the Direct3D 12 backend (gpu-backends.md, step 4), as vk_pipeline_cache's: one
+// ID3D12PipelineLibrary per device, opened when the device is made (on the thread that makes it: the device made early's at a
+// start); a pipeline is loaded from it by its name (its key: shaders, format, blending, depth), else made and stored in it. The
+// file is in the user's cache folder, shared by every program of the toolkit:
+//     <cache>/trame/d3d12/<vendor>-<device>-<revision>-<shaders>.bin
+// <shaders> is a hash of the embedded DXIL. The runtime refuses a library of another driver or adapter (then an empty one is
+// made). The library reads the blob where it lies: the blob lives as long as the library. Written as Vulkan's (a thread, a
+// temporary name, then renamed) when pipelines were added and D12_CACHE_QUIET_FRAMES frames went by; kept in memory in a test.
+#if HAS_D3D12 {
+
+@(private) D12_CACHE_QUIET_FRAMES :: 120
+
+// The folder of the cache files ("" in a test build).
+@(private)
+d12_cache_dir :: proc(allocator: Allocator = context.allocator) -> string {
+	#if #config(TEST, false) { return "" } else {
+		base := platform.user_dir(.Cache, "", context.temp_allocator)
+		if base == "" { return "" }
+		dir, _ := strings.join([]string{base, "trame", "d3d12"}, "/", allocator)
+		return dir
+	}
+}
+
+// The device's library, from the file of dir when the runtime takes it ("": in memory only).
+@(private)
+d12_cache_open :: proc(r: ^Renderer, dir: string) {
+	v := &r.d12
+	c := &v.pcache
+	device1: ^d3d12.IDevice1
+	if hr_failed(v.device.QueryInterface(v.device, d3d12.IDevice1_UUID, (^rawptr)(&device1))) || device1 == nil { return }
+	defer device1.Release(device1)
+	if dir != "" {
+		ctx: hash.State
+		ctx = hash.init()
+		for id in D12_Shader { hash.update(&ctx, d12_shader_code(id)) }
+		digest: [32]u8
+		_digest_0 := hash.final(&ctx); _ = memory.bytes_copy(digest[:], _digest_0[:])
+		name := fmt.temp("{:x}-{:x}-{:x}-{}.bin", v.vendor, v.device_id, v.driver_ver, render_hex_encode(digest[:8]))
+		c.path, _ = strings.join([]string{dir, name}, "/", os.heap_allocator())
+		if data, ok := render_read_file(os.heap_allocator(), c.path); ok { c.data = data }
+	}
+	if len(c.data) > 0 {
+		if hr_failed(device1.CreatePipelineLibrary(device1, raw_data(c.data), d3d12.SIZE_T(len(c.data)), d3d12.IPipelineLibrary_UUID, (^rawptr)(&c.library))) {
+			c.library = nil
+			memory.free(c.data, os.heap_allocator())
+			c.data = nil
+		}
+	}
+	if c.library == nil && hr_failed(device1.CreatePipelineLibrary(device1, nil, 0, d3d12.IPipelineLibrary_UUID, (^rawptr)(&c.library))) { c.library = nil }
+	if render_trace() && c.path != "" { fmt.eprint("render: d3d12: pipeline cache {} ({} bytes read, {})\n", c.path, len(c.data), c.library != nil) }
+}
+
+// A pipeline of desc named by its key: from the library when it holds it, else made and stored there.
+@(private)
+d12_cache_pipeline :: proc(r: ^Renderer, desc: ^d3d12.GRAPHICS_PIPELINE_STATE_DESC, key: string) -> (pso: ^d3d12.IPipelineState, hr: win.HRESULT) {
+	v := &r.d12
+	c := &v.pcache
+	name := base.utf8_to_wstring(key, context.temp_allocator)
+	if c.library != nil && hr_ok(c.library.LoadGraphicsPipeline(c.library, name, desc, d3d12.IPipelineState_UUID, (^rawptr)(&pso))) && pso != nil {
+		c.loaded += 1
+		return pso, 0
+	}
+	pso = nil
+	hr = v.device.CreateGraphicsPipelineState(v.device, desc, d3d12.IPipelineState_UUID, (^rawptr)(&pso))
+	if hr_failed(hr) { return nil, hr }
+	if c.library != nil && hr_ok(c.library.StorePipeline(c.library, name, pso)) {
+		c.made += 1
+		c.quiet = 0
+	}
+	return pso, hr
+}
+
+// Once a frame: the file written when pipelines came and then none for a while.
+@(private)
+d12_cache_tick :: proc(r: ^Renderer) {
+	c := &r.d12.pcache
+	c.quiet += 1
+	if c.made != c.saved && c.quiet >= D12_CACHE_QUIET_FRAMES { d12_cache_write(r) }
+}
+
+// The library serialized now, the file written by a thread (the previous write joined first).
+@(private)
+d12_cache_write :: proc(r: ^Renderer) {
+	c := &r.d12.pcache
+	if c.library == nil || c.path == "" { c.saved = c.made; return }
+	d12_cache_join(r)
+	n := int(c.library.GetSerializedSize(c.library))
+	if n == 0 { return }
+	c.blob, _ = memory.make_slice(u8, int(n), os.heap_allocator())
+	if hr_failed(c.library.Serialize(c.library, raw_data(c.blob), d3d12.SIZE_T(n))) {
+		memory.free(c.blob, os.heap_allocator())
+		c.blob = nil
+		return
+	}
+	c.saved = c.made
+	c.writer = thread.create_and_start_with_poly_data2(c.path, c.blob, proc(path: string, blob: []u8) {
+		_ = os.make_directory_all(filepath.parent(path))
+		tmp := fmt.temp("{}.{}.tmp", path, os.pid())
+		if os.write_entire_file(tmp, blob) != .None { return }
+		from := base.utf8_to_wstring(tmp, context.temp_allocator)
+		to := base.utf8_to_wstring(path, context.temp_allocator)
+		if !win.MoveFileExW(from, to, win.MOVEFILE_REPLACE_EXISTING) { _ = os.remove(tmp) }
+	})
+}
+
+@(private)
+d12_cache_join :: proc(r: ^Renderer) {
+	c := &r.d12.pcache
+	if c.writer != nil {
+		thread.join(c.writer)
+		thread.destroy(c.writer)
+		c.writer = nil
+	}
+	if c.blob != nil { memory.free(c.blob, os.heap_allocator()); c.blob = nil }
+}
+
+// The device goes: what came since the last write is written, the library released (then the blob it read).
+@(private)
+d12_cache_close :: proc(r: ^Renderer) {
+	c := &r.d12.pcache
+	if c.made != c.saved { d12_cache_write(r) }
+	d12_cache_join(r)
+	if c.library != nil { c.library.Release(c.library) }
+	if c.data != nil { memory.free(c.data, os.heap_allocator()) }
+	if c.path != "" { memory.free(c.path, os.heap_allocator()) }
+	c^ = {}
+}
+
+}   // when HAS_D3D12

@@ -1,0 +1,135 @@
+#module base
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:trace"
+chrome :: #import "std:trace/chrome"
+
+// Cycle-counter rate (ticks per microsecond) used when converting trace timestamps to microseconds.
+Tick_Rate :: distinct u64
+
+Trace_Phase :: trace.Phase
+
+Trace_Event :: struct {
+	phase:     trace.Phase,
+	name:      string,
+	category:  string,
+	timestamp: trace.Tick,
+}
+
+// Optional CPU timeline tracer backed by std:trace and std:trace/chrome.
+// A nil ^Tracer disables recording with a single pointer check.
+Tracer :: struct {
+	inner:                 trace.Trace,
+	events:                collections.Array(Trace_Event),
+	allocator:             Allocator,
+	origin:                trace.Tick,
+	ticks_per_microsecond: Tick_Rate,
+}
+
+trace_now :: proc() -> trace.Tick {
+	return trace.cycle_clock()
+}
+
+tracer_init :: proc(
+	allocator: Allocator = context.allocator,
+	capacity: int = 256,
+	origin: trace.Tick = 0,
+	ticks_per_microsecond: Tick_Rate = 1,
+) -> Tracer {
+	return Tracer{
+		inner                 = trace.trace_make(trace.cycle_clock),
+		events                = collections.array_make(Trace_Event, capacity, allocator),
+		allocator             = allocator,
+		origin                = origin != 0 ? origin : trace_now(),
+		ticks_per_microsecond = max(ticks_per_microsecond, Tick_Rate(1)),
+	}
+}
+
+tracer_destroy :: proc(t: ^Tracer) {
+	if t == nil { return }
+	collections.destroy(&t.events)
+	t^ = {}
+}
+
+trace_begin :: proc(t: ^Tracer, name: string, category: string = "") -> trace.Tick {
+	if t == nil { return 0 }
+	now := trace_now()
+	collections.append(&t.events, Trace_Event{phase = .Begin, name = name, category = category, timestamp = now})
+	return now
+}
+
+trace_end :: proc(t: ^Tracer, name: string, category: string = "") -> trace.Tick {
+	if t == nil { return 0 }
+	now := trace_now()
+	collections.append(&t.events, Trace_Event{phase = .End, name = name, category = category, timestamp = now})
+	return now
+}
+
+trace_zone :: proc(t: ^Tracer, name: string, category: string = "") #expand {
+	_ = trace_begin(t, name, category)
+	defer _ = trace_end(t, name, category)
+}
+
+@(private = "file")
+Trace_Label :: struct {
+	name:     string,
+	category: string,
+}
+
+@(private = "file")
+trace_label_of :: proc(data: rawptr, record: ^trace.Record) -> (name: string, category: string) {
+	_ = data
+	label := (^Trace_Label)(record.fields)
+	return label.name, label.category
+}
+
+// Serialises the recorded begin/end events as Chrome Trace JSON via std:trace/chrome.
+trace_to_json :: proc(t: ^Tracer, allocator: Allocator = context.allocator) -> (string, mem.Allocator_Error) {
+	if t == nil { return "", .None }
+	evs := collections.to_slice(&t.events)
+
+	Open_Span :: struct {
+		name:     string,
+		category: string,
+		start:    trace.Tick,
+	}
+	stack := collections.array_make(Open_Span, 32, context.temp_allocator)
+	defer collections.destroy(&stack)
+
+	b := strings.builder_make(max(len(evs) * 64, 64), allocator)
+	w := chrome.Writer{
+		builder               = &b,
+		origin                = t.origin,
+		ticks_per_microsecond = i64(max(t.ticks_per_microsecond, Tick_Rate(1))),
+		process               = 1,
+		name                  = trace_label_of,
+	}
+	chrome.writer_begin(&w)
+	for ev in evs {
+		if ev.phase == .Begin {
+			collections.append(&stack, Open_Span{name = ev.name, category = ev.category, start = ev.timestamp})
+		} else if ev.phase == .End {
+			for i := stack.count - 1; i >= 0; i -= 1 {
+				sp := collections.to_slice(&stack)[i]
+				if sp.name == ev.name {
+					label := Trace_Label{name = sp.name, category = sp.category}
+					dur := ev.timestamp > sp.start ? (ev.timestamp - sp.start) : trace.Tick(0)
+					rec := trace.Record{
+						phase    = .Complete,
+						thread   = 1,
+						start    = sp.start,
+						duration = dur,
+						fields   = &label,
+					}
+					chrome.writer_record(&w, &rec)
+					stack.count = i
+					break
+				}
+			}
+		}
+	}
+	chrome.writer_end(&w)
+	return strings.to_string(&b), .None
+}

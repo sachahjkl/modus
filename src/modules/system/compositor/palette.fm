@@ -545,6 +545,7 @@ PALETTE_APP_METADATA := [?]App_Metadata {
 	{module_name = "debugger_window", display_name = "Debugger", description = "Inspect running processes, registers, and faults", category = "Development", icon_kind = .Debugger, accent = 0xEF4444},
 	{module_name = "browser", display_name = "Browser", description = "Browse web pages and local documentation", category = "Productivity", icon_kind = .Browser, accent = 0x0EA5E9},
 	{module_name = "gears", display_name = "3D Gears", description = "Real-time 3D shaded spinning gears benchmark", category = "Demos", icon_kind = .Gears, accent = 0xEF4444},
+	{module_name = "trame_demo", display_name = "Trame Showcase", description = "Native Trame GUI toolkit running on Modus OS", category = "Demos", icon_kind = .Code, accent = 0x38BDF8},
 	{module_name = "installer", display_name = "Install Modus", description = "Partition and install Modus to a target disk", category = "System", icon_kind = .Installer, accent = 0x10B981},
 	{module_name = "doom", display_name = "Doom", description = "Play Freedoom Phase 1 natively on Modus", category = "Games", icon_kind = .Gears, accent = 0xEF4444},
 }

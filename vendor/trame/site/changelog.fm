@@ -1,0 +1,924 @@
+#module site
+
+// The history of a site, from its CHANGELOG.md (Keep a Changelog: "## [x.y.z] - date", "### Added"..., "[x.y.z]: url" at the end):
+// a page with every version (changelog/) and the last ones on the home page, in place of <!-- whats-new -->. It also makes the
+// site's classic presentation, classic/ (a line of plain links, a column of text with the news beside it, classic/classic.css of the
+// site), from the same sources: the home page's sections and the versions, their links moved into classic/. Each modern page's
+// footer links its classic page ("Classic version"), each classic page the modern one ("Modern version").
+// The home page is the project's own template: its head, bar, hero, features, gallery, download section and footer are what the
+// other pages wear (docs/site.md says which).
+// Every page is a folder and its index.html, and every link names the folder ("changelog/", "../"): the address a reader sees
+// and shares is the one the canonical tag gives (build_meta).
+
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+
+HOME_PAGE         :: "index.html"
+CHANGELOG         :: "changelog"                         // the changelog's folder
+CHANGELOG_ADDRESS :: CHANGELOG + "/"                     // its address, from the root
+CHANGELOG_PAGE    :: CHANGELOG + "/" + HOME_PAGE         // its file
+ROADMAP           :: "roadmap"                           // the roadmap's folder: what comes next (ROADMAP.md)
+ROADMAP_PAGE      :: ROADMAP + "/" + HOME_PAGE
+FEATURES_ID       :: "features"                          // the home's section that is a page of its own in classic/
+SCREENSHOTS       :: "screenshots"                       // the classic page of the pictures
+CLASSIC           :: "classic"                           // the classic pages' folder in the site
+CLASSIC_LINK      :: `<a href="classic/">Classic version</a>`   // in the home page's footer
+WHATS_NEW         :: "<!-- whats-new -->"
+VERSIONS_OPEN     :: 6                     // versions unfolded on the page
+NEWS_VERSIONS     :: 3                     // versions on the home page
+NEWS_LEADS        :: 3                     // entries of each there
+LEAD_LONGEST      :: 110                   // in UTF-16 units, as a JS string counts
+LEAD_CUT          :: 107
+@(private) SUB_ITEM_INDENT :: 2
+
+Changelog_Options :: struct {
+	changes:      string,   // the CHANGELOG.md
+	// In the home page, this text is the last version ("": none): its download links can name the files of that release, a
+	// download at once rather than a page of GitHub (a site deployed with each release cannot name a file not there yet).
+	version_mark: string,
+	// The systems of the home page's download, the first shown when the reader's is not known: in place
+	// of its <!-- download --> and <!-- download-others --> marks.
+	downloads:    []Download,
+	// The site's Meta: its name titles the pages, its links fill the home page's <!-- site-nav --> and <!-- site-footer -->
+	//, its shop (Meta.shop) adds the shop's pages. A home page without the marks needs only the name ("": the
+	// home page's title).
+	meta:         Meta,
+}
+
+Item :: struct {
+	text:   string,
+	subs:   collections.Array(string),
+	in_sub: bool,   // the last line went to a sub-item
+}
+
+Block :: struct {
+	text:    string,          // a paragraph
+	items:   collections.Array(^Item),  // a list
+	is_list: bool,
+}
+
+// /^(\s*)- (.*)$/: the indentation counts characters, as a JS string does.
+list_line :: proc(l: string) -> (indent: int, text: string, ok: bool) {
+	start := len(l)
+	for r, i in l {
+		if !is_js_space(r) { start = i; break }
+		indent += 1
+	}
+	rest := l[start:]
+	if !strings.has_prefix(rest, "- ") || has_line_end(rest) { return 0, "", false }
+	return indent, rest[len("- "):], true
+}
+
+// /^### (.+)$/
+section_line :: proc(l: string) -> (name: string, ok: bool) {
+	if !strings.has_prefix(l, "### ") { return }
+	name = l[len("### "):]
+	return name, name != "" && !has_line_end(name)
+}
+
+// A version's text as blocks: paragraphs and lists (an entry may span lines; indented "- " are its sub-items).
+blocks :: proc(lines: []string) -> []^Block {
+	out := collections.array_make(^Block, 0, context.temp_allocator)
+	list, para: ^Block
+	item: ^Item
+	for raw in lines {
+		l := js_trim_right(raw)
+		if js_trim(l) == "" {
+			list, para, item = nil, nil, nil
+			continue
+		}
+		if indent, text, ok := list_line(l); ok {
+			if list == nil {
+				list, _ = memory.new(Block, context.temp_allocator)
+				list.is_list = true
+				list.items = collections.array_make(^Item, 0, context.temp_allocator)
+				_ = collections.append(&out, list)
+			}
+			para = nil
+			if indent >= SUB_ITEM_INDENT && item != nil {
+				_ = collections.append(&item.subs, text)
+				item.in_sub = true
+			} else {
+				item, _ = memory.new(Item, context.temp_allocator)
+				item.text = text
+				item.subs = collections.array_make(string, 0, context.temp_allocator)
+				_ = collections.append(&list.items, item)
+			}
+		} else if item != nil {
+			if item.in_sub {
+				last := &item.subs.data[item.subs.count - 1]
+				last^ = cat(last^, " ", js_trim(l))
+			} else {
+				item.text = cat(item.text, " ", js_trim(l))
+			}
+		} else if para != nil {
+			para.text = cat(para.text, " ", js_trim(l))
+		} else {
+			para, _ = memory.new(Block, context.temp_allocator)
+			para.text = js_trim(l)
+			_ = collections.append(&out, para)
+		}
+	}
+	return collections.to_slice(&out)
+}
+
+Section :: struct {
+	name:  string,
+	lines: collections.Array(string),
+}
+
+Release :: struct {
+	version, date, link: string,
+	intro:               collections.Array(string),
+	sections:            collections.Array(^Section),
+}
+
+// /^## \[([^\]]+)\]/: the version, and what follows it on the line.
+version_heading :: proc(l: string) -> (version, rest: string, ok: bool) {
+	if !strings.has_prefix(l, "## ") { return }
+	return bracket(l[len("## "):])
+}
+
+// What starts a text and is not a blank: \S+.
+first_word :: proc(s: string) -> string {
+	for r, i in s {
+		if is_js_space(r) { return s[:i] }
+	}
+	return s
+}
+
+parse_changelog :: proc(text: string) -> []^Release {
+	lines := split_lines(text)
+	links := collections.map_make(string, string, 0, context.temp_allocator)
+	for l in lines {
+		name, rest, ok := bracket(l)
+		if !ok || !strings.has_prefix(rest, ":") { continue }
+		url := first_word(js_trim_left(rest[1:]))
+		if url != "" { _ = collections.set(&links, name, url) }
+	}
+	releases := collections.array_make(^Release, 0, context.temp_allocator)
+	r: ^Release
+	sec: ^Section
+	for l in lines {
+		if version, rest, ok := version_heading(l); ok {
+			r, sec = nil, nil
+			if js_lower(version) != "unreleased" {
+				r, _ = memory.new(Release, context.temp_allocator)
+				r.version = version
+				// (its day, and its time since versions carry it: "2026-11-15 14:07", UTC)
+				if strings.has_prefix(rest, " - ") { r.date = release_stamp(rest[len(" - "):]) }
+				r.link, _ = collections.get(&links, version)
+				r.intro = collections.array_make(string, 0, context.temp_allocator)
+				r.sections = collections.array_make(^Section, 0, context.temp_allocator)
+				_ = collections.append(&releases, r)
+			}
+			continue
+		}
+		if strings.has_prefix(l, "## ") { r = nil; continue }
+		if r == nil { continue }
+		if _, rest, ok := bracket(l); ok && strings.has_prefix(rest, ":") { continue }
+		if name, ok := section_line(l); ok {
+			sec, _ = memory.new(Section, context.temp_allocator)
+			sec.name = js_trim(name)
+			sec.lines = collections.array_make(string, 0, context.temp_allocator)
+			_ = collections.append(&r.sections, sec)
+			continue
+		}
+		_ = collections.append(sec != nil ? &sec.lines : &r.intro, l)
+	}
+	return collections.to_slice(&releases)
+}
+
+render_blocks :: proc(bs: []^Block) -> string {
+	b := strings.builder_make(0, context.temp_allocator)
+	for block, i in bs {
+		if i > 0 { _ = strings.builder_write_byte(&b, '\n') }
+		if !block.is_list {
+			put(&b, "<p>", inline(block.text), "</p>")
+			continue
+		}
+		_, _ = strings.builder_write_string(&b, "<ul>")
+		for item in collections.to_slice(&block.items) {
+			put(&b, "<li>", inline(item.text))
+			if item.subs.count > 0 {
+				_, _ = strings.builder_write_string(&b, "<ul>")
+				for sub in collections.to_slice(&item.subs) { put(&b, "<li>", inline(sub), "</li>") }
+				_, _ = strings.builder_write_string(&b, "</ul>")
+			}
+			_, _ = strings.builder_write_string(&b, "</li>")
+		}
+		_, _ = strings.builder_write_string(&b, "</ul>")
+	}
+	return strings.to_string(&b)
+}
+
+entries :: proc(r: ^Release) -> []^Item {
+	out := collections.array_make(^Item, 0, context.temp_allocator)
+	for s in collections.to_slice(&r.sections) {
+		for block in blocks(collections.to_slice(&s.lines)) {
+			if block.is_list { _ = collections.append_slice(&out, collections.to_slice(&block.items)) }
+		}
+	}
+	return collections.to_slice(&out)
+}
+
+// What an entry is about: its bold start, else its first sentence.
+lead :: proc(text: string) -> string {
+	if bold, _, ok := match_bold(text, 0); ok { return cat("<strong>", inline(bold), "</strong>") }
+	first := first_sentence(text)
+	if utf16_length(first) <= LEAD_LONGEST { return inline(first) }
+	cut, _ := strings.replace_all(utf16_prefix(first, LEAD_CUT), "`", "", context.temp_allocator)
+	cut, _ = strings.replace_all(cut, "*", "", context.temp_allocator)
+	return inline(cat(cut, "…"))
+}
+
+leads :: proc(all: []^Item) -> string {
+	b := strings.builder_make(0, context.temp_allocator)
+	for e in all[:min(NEWS_LEADS, len(all))] { put(&b, "<li>", lead(e.text), "</li>") }
+	return strings.to_string(&b)
+}
+
+release_html :: proc(r: ^Release, open: bool) -> string {
+	b := strings.builder_make(0, context.temp_allocator)
+	put(&b, `<details class="release" id="v`, esc(r.version), `"`, open ? " open" : "", ">\n")
+	put(&b, `<summary><span class="ver">`, esc(r.version), `</span><span class="date">`, esc(r.date), "</span>")
+	if r.link != "" { put(&b, `<a class="rel" href="`, esc(r.link), `">release</a>`) }
+	put(&b, "</summary>\n", render_blocks(blocks(collections.to_slice(&r.intro))), "\n")
+	for s, i in collections.to_slice(&r.sections) {
+		if i > 0 { _ = strings.builder_write_byte(&b, '\n') }
+		put(&b, `<h3 class="`, esc(js_lower(s.name)), `">`, esc(s.name), "</h3>\n", render_blocks(blocks(collections.to_slice(&s.lines))))
+	}
+	put(&b, "\n</details>")
+	return strings.to_string(&b)
+}
+
+news_html :: proc(rs: []^Release) -> string {
+	b := strings.builder_make(0, context.temp_allocator)
+	put(&b, `<section id="news" class="news">
+<h2>What's new</h2>
+<div class="grid">
+`)
+	for r, i in rs {
+		if i > 0 { _ = strings.builder_write_byte(&b, '\n') }
+		all := entries(r)
+		anchor := cat(`<a href="`, CHANGELOG_ADDRESS, `#v`, esc(r.version), `">`)
+		put(&b, `<article class="card"><h3>`, anchor, esc(r.version), `</a> <span class="date">`, esc(r.date), "</span></h3>\n<ul>", leads(all), "</ul>")
+		if more := len(all) - NEWS_LEADS; more > 0 { put(&b, `<p class="small">`, anchor, "and ", fmt.temp("{}", more), " more</a></p>") }
+		_, _ = strings.builder_write_string(&b, "</article>")
+	}
+	put(&b, `
+</div>
+<p class="all"><a class="btn" href="`, CHANGELOG_ADDRESS, `">All versions</a></p>
+</section>`)
+	return strings.to_string(&b)
+}
+
+// The changelog's Subscribe menu, beside its title: the releases' feed (feed.xml) and the repository's
+// releases, where GitHub's Watch follows them. A <details>: it opens with no script; a press elsewhere or Escape closes
+// it. Its look is here, in the page: every site has the same variables (--bg1, --text, --edge...), so no site's style
+// sheet needs a rule of its own. No repository: the feed alone.
+subscribe_html :: proc(repository: string) -> string {
+	b := strings.builder_make(0, context.temp_allocator)
+	_, _ = strings.builder_write_string(&b, SUBSCRIBE_STYLE)
+	_, _ = strings.builder_write_string(&b, `<details class="subscribe"><summary>Subscribe</summary><ul>`)
+	_, _ = strings.builder_write_string(&b, `<li><a href="/`)
+	_, _ = strings.builder_write_string(&b, FEED_FILE)
+	_, _ = strings.builder_write_string(&b, `">RSS feed <span aria-hidden="true">↗</span></a></li>`)
+	if repository != "" {
+		_, _ = strings.builder_write_string(&b, `<li><a href="`)
+		_, _ = strings.builder_write_string(&b, esc(strings.trim_right(repository, "/")))
+		_, _ = strings.builder_write_string(&b, `/releases">Watch releases on GitHub <span aria-hidden="true">↗</span></a></li>`)
+	}
+	_, _ = strings.builder_write_string(&b, "</ul></details>\n")
+	_, _ = strings.builder_write_string(&b, SUBSCRIBE_SCRIPT)
+	return strings.to_string(&b)
+}
+
+// (the arrows are drawn with two borders, not a character: a font's ⌄ or ▸ sat low and read as a "v"; a release's
+// arrow is here, for every program's site, not in each one's style.css)
+@(private = "file")
+SUBSCRIBE_STYLE :: `<style>
+  .changelog-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .release > summary::-webkit-details-marker { display: none; }
+  .release > summary::before { content: ""; flex: none; align-self: center; width: 0.38em; height: 0.38em; margin: 0 0.2em 0 0.1em;
+    border-right: 1.5px solid var(--faint, currentColor); border-bottom: 1.5px solid var(--faint, currentColor);
+    transform: rotate(-45deg); transition: transform 0.15s; }
+  .release[open] > summary::before { transform: rotate(45deg); }
+  .subscribe { position: relative; margin: 48px 0 8px; }
+  .subscribe > summary { list-style: none; cursor: pointer; padding: 8px 14px; border: 1px solid var(--edge); border-radius: 6px;
+    background: var(--bg2); color: var(--text); font: 500 1rem var(--sans); user-select: none; }
+  .subscribe > summary::-webkit-details-marker { display: none; }
+  .subscribe > summary::after { content: ""; display: inline-block; width: 0.42em; height: 0.42em; margin: 0 2px 0.22em 10px;
+    border-right: 1.5px solid var(--weak); border-bottom: 1.5px solid var(--weak); transform: rotate(45deg);
+    transition: transform 0.15s; vertical-align: middle; }
+  .subscribe[open] > summary::after { transform: translateY(0.22em) rotate(-135deg); }
+  .subscribe > summary:hover, .subscribe[open] > summary { background: var(--bg3); }
+  .subscribe ul { position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; margin: 0; padding: 6px; list-style: none;
+    min-width: max-content; background: var(--bg1); border: 1px solid var(--edge); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
+  .subscribe a { display: block; padding: 8px 12px; border-radius: 4px; color: var(--text); text-decoration: none; font: 0.95rem var(--mono); }
+  .subscribe a:hover, .subscribe a:focus-visible { background: var(--bg3); }
+</style>
+`
+
+@(private = "file")
+SUBSCRIBE_SCRIPT :: `<script>
+  // a press outside the open menu, or Escape, closes it
+  (() => { const d = document.querySelector('.subscribe'); if (!d) return;
+    addEventListener('click', (e) => { if (d.open && !d.contains(e.target)) d.open = false; });
+    addEventListener('keydown', (e) => { if (e.key === 'Escape' && d.open) { d.open = false; d.querySelector('summary').focus(); } }); })();
+</script>
+`
+
+FILTER :: `<script>
+  // unfolds what a link points at; the filter keeps the versions whose text has all the words
+  const open = () => { const t = location.hash && document.getElementById(location.hash.slice(1)); if (t && t.tagName === 'DETAILS') { t.open = true; t.scrollIntoView() } };
+  addEventListener('hashchange', open); open();
+  const all = [...document.querySelectorAll('.release')], box = document.getElementById('filter'), count = document.getElementById('count');
+  const was = new Map(all.map((d) => [d, d.open]));
+  box.addEventListener('input', () => {
+    const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let n = 0;
+    for (const d of all) {
+      const hit = words.every((w) => d.textContent.toLowerCase().includes(w));
+      d.hidden = !hit;
+      if (hit) n++;
+      d.open = words.length ? hit : was.get(d);
+    }
+    count.textContent = words.length ? n + ' of ' + all.length + ' versions' : all.length + ' versions';
+  });
+</script>`
+
+// A link of the home page, as the classic pages point it, root-absolute (relative_links makes it relative to each page): the
+// home and the changelog are their classic pages, the features section is the classic features page, another section is
+// the classic home's, a file or another page stays the site's ("img/x.png" -> "/img/x.png").
+classic_link :: proc(href: string) -> string {
+	if has_scheme(href) || strings.has_prefix(href, "/") { return href }
+	path, id := href, ""
+	if hash := strings.index_byte(href, '#'); hash >= 0 { path, id = href[:hash], href[hash + 1:] }
+	if path == "" || path == "." || path == "./" {
+		if id == "" { return cat("/", CLASSIC, "/") }
+		return id == FEATURES_ID ? cat("/", CLASSIC, "/", FEATURES_ID, "/") : cat("/", CLASSIC, "/#", id)
+	}
+	if path == CHANGELOG_ADDRESS { return cat("/", CLASSIC, "/", href) }
+	return root_of(href, "")
+}
+
+// A piece of the home page for a page at `page` (its file, from the root: "changelog/index.html"): every link made relative
+// to that page, a section of the home ("#features") the home's.
+from_home :: proc(html, page: string) -> string {
+	s := rooted(html, "")
+	s, _ = strings.replace_all(s, ` href="#"`, ` href="/"`, context.temp_allocator)
+	s, _ = strings.replace_all(s, ` href="#`, ` href="/#`, context.temp_allocator)
+	return relative_links(s, page)
+}
+
+// The root-absolute href and src of `html` made relative to the page `page` (its file, from the root) by the shortest way:
+// from "classic/index.html", "/classic/features/" is "features/" and "/classic/" is "./"; from "changelog/index.html", "/"
+// is "../". (site_relative climbs to the root every time: "../classic/features/".)
+relative_links :: proc(html, page: string) -> string {
+	from, _ := strings.split(path_dir(page), "/", context.temp_allocator)
+	if path_dir(page) == "" { from = nil }
+	b := strings.builder_make(0, context.temp_allocator)
+	i := 0
+	scan: for i < len(html) {
+		for attr in ([2]string{`href="/`, `src="/`}) {
+			if !strings.has_prefix(html[i:], attr) || strings.has_prefix(html[i + len(attr):], "/") { continue }
+			v0 := i + len(attr) - 1
+			v1 := strings.index_byte(html[v0:], '"')
+			if v1 < 0 { break scan }
+			_, _ = strings.builder_write_string(&b, attr[:len(attr) - 1])
+			_, _ = strings.builder_write_string(&b, relative_address(html[v0:v0 + v1], from))
+			i = v0 + v1
+			continue scan
+		}
+		_ = strings.builder_write_byte(&b, html[i])
+		i += 1
+	}
+	_, _ = strings.builder_write_string(&b, html[i:])
+	return strings.to_string(&b)
+}
+
+// A root-absolute address ("/classic/features/#x") from the folder `from` (its parts: {"classic"}).
+@(private)
+relative_address :: proc(address: string, from: []string) -> string {
+	path, rest := address, ""
+	if at := strings.index_any(address, "#?"); at >= 0 { path, rest = address[:at], address[at:] }
+	path = path[1:]
+	file := path[strings.last_index_byte(path, '/') + 1:]
+	folders, _ := strings.split(path[:len(path) - len(file)], "/", context.temp_allocator)
+	folders = folders[:len(folders) - 1]   // (the empty part after the last "/")
+	common := 0
+	for common < len(from) && common < len(folders) && from[common] == folders[common] { common += 1 }
+	b := strings.builder_make(0, context.temp_allocator)
+	for _ in common ..< len(from) { _, _ = strings.builder_write_string(&b, "../") }
+	for f in folders[common:] { put(&b, f, "/") }
+	_, _ = strings.builder_write_string(&b, file)
+	if strings.builder_len(&b) == 0 { _, _ = strings.builder_write_string(&b, "./") }
+	_, _ = strings.builder_write_string(&b, rest)
+	return strings.to_string(&b)
+}
+
+// Every /\b(href|src)="([^"]*)"/ of a piece of HTML, moved into classic/ (root-absolute: classic_link).
+classic_html :: proc(html: string) -> string {
+	b := strings.builder_make(0, context.temp_allocator)
+	for i := 0; i < len(html); {
+		attribute := ""
+		if strings.has_prefix(html[i:], `href="`) { attribute = "href" } else if strings.has_prefix(html[i:], `src="`) { attribute = "src" }
+		if attribute != "" && (i == 0 || !is_word_byte(html[i - 1])) {
+			body := i + len(attribute) + len(`="`)
+			if close := strings.index_byte(html[body:], '"'); close >= 0 {
+				put(&b, attribute, `="`, classic_link(html[body:body + close]), `"`)
+				i = body + close + 1
+				continue
+			}
+		}
+		_ = strings.builder_write_byte(&b, html[i])
+		i += 1
+	}
+	return strings.to_string(&b)
+}
+
+Card :: struct {
+	title, body, id, summary: string,
+}
+
+// /<article class="card">\s*<h3>([\s\S]*?)<\/h3>([\s\S]*?)<\/article>/g
+feature_cards :: proc(section: string) -> []Card {
+	OPEN :: `<article class="card">`
+	out := collections.array_make(Card, 0, context.temp_allocator)
+	from := 0
+	for {
+		at := strings.index_string(section[from:], OPEN)
+		if at < 0 { break }
+		from += at + len(OPEN)
+		h := js_trim_left(section[from:])
+		if !strings.has_prefix(h, "<h3>") { continue }
+		h = h[len("<h3>"):]
+		title_end := strings.index_string(h, "</h3>")
+		if title_end < 0 { break }
+		rest := h[title_end + len("</h3>"):]
+		body_end := strings.index_string(rest, "</article>")
+		if body_end < 0 { break }
+		title, body := h[:title_end], rest[:body_end]
+		summary := first_sentence(plain_text(body))
+		if summary != "" && strings.index_byte(".;:", summary[len(summary) - 1]) >= 0 { summary = summary[:len(summary) - 1] }
+		_ = collections.append(&out, Card{title = title, body = js_trim(body), id = slug(plain_text(title)), summary = summary})
+		from = len(section) - len(rest) + body_end + len("</article>")
+	}
+	return collections.to_slice(&out)
+}
+
+Link :: struct {
+	href, label: string,
+}
+
+// /<a href="([^"]*)"[^>]*>([^<]*)<\/a>/g: the href first, other attributes after it (the nav's "Buy license" has a class)
+nav_links :: proc(nav: string) -> []Link {
+	OPEN :: `<a href="`
+	out := collections.array_make(Link, 0, context.temp_allocator)
+	from := 0
+	for {
+		at := strings.index_string(nav[from:], OPEN)
+		if at < 0 { break }
+		body := from + at + len(OPEN)
+		from = body
+		quote := strings.index_byte(nav[body:], '"')
+		if quote < 0 { break }
+		close := strings.index_byte(nav[body + quote:], '>')
+		if close < 0 { break }
+		text := body + quote + close + 1
+		stop := strings.index_byte(nav[text:], '<')
+		if stop < 0 { break }
+		if !strings.has_prefix(nav[text + stop:], "</a>") { continue }
+		_ = collections.append(&out, Link{nav[body:body + quote], nav[text:text + stop]})
+		from = text + stop + len("</a>")
+	}
+	return collections.to_slice(&out)
+}
+
+// /<a [^>]*?href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g
+action_links :: proc(html: string) -> []Link {
+	OPEN :: "<a "
+	HREF :: `href="`
+	out := collections.array_make(Link, 0, context.temp_allocator)
+	from := 0
+	next: for {
+		at := strings.index_string(html[from:], OPEN)
+		if at < 0 { break }
+		start := from + at + len(OPEN)
+		from = start
+		tag_end := strings.index_byte(html[start:], '>')
+		if tag_end < 0 { tag_end = len(html) - start }
+		// (the first href that the rest of the expression can follow: a lazy match stops at the first that works)
+		for p := start; p <= start + tag_end; p += 1 {
+			if !strings.has_prefix(html[p:], HREF) { continue }
+			body := p + len(HREF)
+			quote := strings.index_byte(html[body:], '"')
+			if quote < 0 { continue }
+			close := strings.index_byte(html[body + quote:], '>')
+			if close < 0 { continue }
+			label := body + quote + close + 1
+			stop := strings.index_string(html[label:], "</a>")
+			if stop < 0 { continue }
+			_ = collections.append(&out, Link{html[body:body + quote], html[label:label + stop]})
+			from = label + stop + len("</a>")
+			continue next
+		}
+	}
+	return collections.to_slice(&out)
+}
+
+// The text of a link's content: its markup gone (a button's logo, the spans of its lines), a space where a tag was, one space
+// between words. A download button says what it does (its get-main): the files are the download section's, as plain links.
+plain_label :: proc(label: string) -> string {
+	html := label
+	MAIN :: `class="get-main"`
+	if at := strings.index_string(html, MAIN); at >= 0 {
+		open := strings.index_byte(html[at:], '>')
+		close := open < 0 ? -1 : strings.index_string(html[at + open:], "</span>")
+		if close >= 0 { html = html[at + open + 1:at + open + close] }
+	}
+	b := strings.builder_make(0, context.temp_allocator)
+	space := false
+	for i := 0; i < len(html); i += 1 {
+		c := html[i]
+		if c == '<' {
+			if close := strings.index_byte(html[i:], '>'); close >= 0 { i += close; space = true; continue }
+		}
+		if c == ' ' || c == '\n' || c == '\t' || c == '\r' { space = true; continue }
+		if space && strings.builder_len(&b) > 0 { _ = strings.builder_write_byte(&b, ' ') }
+		space = false
+		_ = strings.builder_write_byte(&b, c)
+	}
+	return strings.to_string(&b)
+}
+
+Classic_Frame :: struct {
+	icon, logo, title, tagline: string,
+	nav:                        []Link,
+	foot_before, foot_after:    string,
+}
+
+// A classic page. Its addresses are root-absolute ("/classic/features/"): the page is made relative to `file` at the end.
+Classic_Page :: struct {
+	file:    string,   // from the root: "classic/features/index.html"
+	address: string,   // its own, root-absolute: "/classic/features/" (the nav marks it current)
+	title, description, modern, main, scripts: string,
+}
+
+// The address of a classic page, root-absolute ("": the classic home), and its file.
+@(private)
+classic_address :: proc(name: string) -> string { return name == "" ? cat("/", CLASSIC, "/") : cat("/", CLASSIC, "/", name, "/") }
+@(private)
+classic_file :: proc(name: string) -> string { return name == "" ? cat(CLASSIC, "/", HOME_PAGE) : cat(CLASSIC, "/", name, "/", HOME_PAGE) }
+
+classic_page :: proc(frame: Classic_Frame, p: Classic_Page) -> string {
+	b := strings.builder_make(0, context.temp_allocator)
+	put(&b, `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>`, p.title, `</title>
+<meta name="description" content="`, p.description, `">
+`, classic_html(frame.icon), `
+<link rel="stylesheet" href="/`, CLASSIC, `/classic.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="page">
+<header class="masthead">
+<img src="`, classic_link(frame.logo), `" alt="" width="48" height="48">
+<a class="name" href="/`, CLASSIC, `/">`, frame.title, `</a>
+<span class="tagline">`, frame.tagline, `</span>
+</header>
+<nav class="site" aria-label="Site">
+`)
+	for link, i in frame.nav {
+		if i > 0 { _, _ = strings.builder_write_string(&b, "\n<span class=\"sep\" aria-hidden=\"true\">-</span>") }
+		put(&b, `<a href="`, link.href, `"`, link.href == p.address ? ` aria-current="page"` : "", ">", link.label, "</a>")
+	}
+	put(&b, `
+</nav>
+`, p.main, `
+<footer class="foot">
+`, classic_html(frame.foot_before), `<a href="`, p.modern, `">Modern version</a>`, classic_html(frame.foot_after), `
+</footer>
+</div>
+`, p.scripts, `</body>
+</html>
+`)
+	return relative_links(strings.to_string(&b), p.file)
+}
+
+// A version's heading after its " - ": its day "2026-11-15", and its time when it has one ("2026-11-15 14:07", UTC): the
+// day's word, then an hh:mm word if it follows. ("UTC" is said where it shows.)
+release_stamp :: proc(rest: string) -> string {
+	day, _, more := strings.partition(strings.trim_space(rest), " ")
+	clock := first_word(more)
+	if len(clock) == 5 && clock[2] == ':' { return cat(day, " ", clock, " UTC") }
+	return day
+}
+
+// The stamp of a version as HTML's datetime: "2026-11-15" or "2026-11-15T14:07Z".
+iso_stamp :: proc(stamp: string) -> string {
+	day, _, more := strings.partition(stamp, " ")
+	clock := first_word(more)
+	if len(clock) == 5 { return cat(day, "T", clock, "Z") }
+	return day
+}
+
+news_item :: proc(r: ^Release, name: string) -> string {
+	b := strings.builder_make(0, context.temp_allocator)
+	_, _ = strings.builder_write_string(&b, "<div class=\"item\">\n")
+	if r.date != "" { put(&b, `<time class="date" datetime="`, esc(iso_stamp(r.date)), `">`, esc(r.date), "</time>: ") }
+	put(&b, `<a href="`, classic_address(CHANGELOG), `#v`, esc(r.version), `">`, esc(name), " ", esc(r.version), "</a> released.\n<ul>", leads(entries(r)), "</ul>\n</div>")
+	return strings.to_string(&b)
+}
+
+Page :: struct {
+	path, text: string,   // the path is the site's
+}
+
+// Every page this step makes, from the home page and the versions. `site_name` titles them ("": the home page's title).
+// `roadmap`: the project's ROADMAP.md ("": none), made a page of its own (roadmap/), that the changelog's lead names.
+// why: what the home page lacks.
+make_pages :: proc(index: string, releases: []^Release, site_name: string = "", repository: string = "", roadmap: string = "") -> (pages: []Page, why: string) {
+	if !strings.contains(index, WHATS_NEW) { return nil, cat("no ", WHATS_NEW) }
+	shown := releases[:min(NEWS_VERSIONS, len(releases))]
+	out := collections.array_make(Page, 0, context.temp_allocator)
+	_ = collections.append(&out, Page{HOME_PAGE, replace_text(index, WHATS_NEW, news_html(shown))})
+
+	title_at, title_end, has_title := title_span(index)
+	name := site_name != "" ? site_name : (has_title ? inner(index[title_at:title_end]) : "")
+	footer := between(index, "<footer>", "</footer>")
+	if !strings.contains(footer, CLASSIC_LINK) { return nil, cat("no ", CLASSIC_LINK, " in the footer") }
+
+	versions := strings.builder_make(0, context.temp_allocator)
+	put(&versions, `<p class="lead">Every version of `, esc(name), ", newest first. The format is ", `<a href="https://keepachangelog.com/en/1.1.0/">Keep a Changelog</a>, the versions follow <a href="https://semver.org">semantic versioning</a>.`,
+		roadmap != "" ? cat(` What comes next is in the <a href="/`, ROADMAP, `/">roadmap</a>.`) : "", `</p>
+<div class="filter"><input id="filter" type="search" placeholder="Filter by a word or a version" aria-label="Filter the versions by a word"><span id="count" class="small">`, fmt.temp("{}", len(releases)), " versions</span></div>\n")
+	for r, i in releases {
+		if i > 0 { _ = strings.builder_write_byte(&versions, '\n') }
+		_, _ = strings.builder_write_string(&versions, release_html(r, i < VERSIONS_OPEN))
+	}
+	changelog_intro := strings.to_string(&versions)
+
+	// the page wears the home page's head, bar, footer and script
+	head := between(index, "<head>", "</head>")
+	if at, end, ok := title_span(head); ok { head = replace_span(head, cat("<title>Changelog · ", esc(name), "</title>"), at, end) }
+	if at, end, ok := tag_span(head, `<meta name="description"`); ok {
+		head = replace_span(head, cat(`<meta name="description" content="Every version of `, esc(name), `, newest first.">`), at, end)
+	}
+	bar := between(index, `<header class="bar">`, "</header>")
+	script := between(index, "<script>", "</script>")
+	modern_foot := replace_text(footer, CLASSIC_LINK, cat(`<a href="`, CLASSIC, "/", CHANGELOG_ADDRESS, `">Classic version</a>`))
+	_ = collections.append(&out, Page{CHANGELOG_PAGE, from_home(cat(`<!doctype html>
+<html lang="en">
+`, head, `
+<body>
+`, bar, `
+
+<main class="changelog">
+<div class="changelog-head">
+<h1>Changelog</h1>
+`, subscribe_html(repository), `
+</div>
+`, changelog_intro, `
+</main>
+
+`, modern_foot, `
+`, script, `
+`, FILTER, `
+</body>
+</html>
+`), CHANGELOG_PAGE)})
+	if roadmap != "" { _ = collections.append(&out, roadmap_page(index, head, bar, footer, script, name, roadmap, repository)) }
+
+	hero := between(index, `<section class="hero">`, "</section>")
+	title := inner(between(hero, "<h1>", "</h1>"))
+	logo, _ := quoted_value(hero, `<img class="mark" src="`, "")
+	description, _ := quoted_value(index, `<meta name="description" content="`, ">")
+	wide := between(index, `<figure class="shot wide">`, "</figure>")
+	gallery := between(index, `<section class="gallery">`, "</section>")
+	download := download_section(index)
+	cards := feature_cards(between(index, `<section id="features"`, "</section>"))
+	parts := [6]struct {what, part: string}{{"hero", hero}, {"title", title}, {"logo", logo}, {"wide", wide}, {"gallery", gallery}, {"download", download}}
+	for p in parts {
+		if p.part == "" { return nil, cat("no ", p.what, " for the classic pages") }
+	}
+	if len(cards) == 0 { return nil, "no features for the classic pages" }
+
+	// the nav line: the home, the modern bar's links, the screenshots after the features
+	nav := collections.array_make(Link, 0, context.temp_allocator)
+	_ = collections.append(&nav, Link{classic_address(""), "home"})
+	for link in nav_links(between(index, `<nav id="nav">`, "</nav>")) { _ = collections.append(&nav, Link{classic_link(link.href), js_lower(link.label)}) }
+	after := nav.count
+	for link, i in collections.to_slice(&nav) {
+		if link.href == classic_address(FEATURES_ID) { after = i + 1; break }
+	}
+	_ = collections.insert(&nav, after, Link{classic_address(SCREENSHOTS), "screenshots"})
+
+	icon := ""
+	if at, end, ok := tag_span(index, `<link rel="icon"`); ok { icon = index[at:end] }
+	foot, _ := strings.split(inner(footer), CLASSIC_LINK, context.temp_allocator)
+	frame := Classic_Frame{icon = icon, logo = logo, title = title, tagline = description, nav = collections.to_slice(&nav), foot_before = foot[0], foot_after = foot[1]}
+
+	home_main := strings.builder_make(0, context.temp_allocator)
+	put(&home_main, `<div class="columns">
+<main id="main">
+<h1>Welcome to `, title, `</h1>
+<p>`, classic_html(inner(between(hero, `<p class="lead">`, "</p>"))), `</p>
+<p class="download">`)
+	for link, i in action_links(between(hero, `<div class="actions">`, "</div>")) {
+		if i > 0 { _, _ = strings.builder_write_string(&home_main, " - ") }
+		put(&home_main, `<a href="`, classic_link(link.href), `">`, plain_label(link.label), "</a>")
+	}
+	put(&home_main, `
+<br><span class="small">`, classic_html(inner(between(hero, `<p class="small">`, "</p>"))), `</span></p>
+<h2>Features</h2>
+<ul class="features">
+`)
+	for c, i in cards {
+		if i > 0 { _ = strings.builder_write_byte(&home_main, '\n') }
+		put(&home_main, `<li><a href="`, classic_address(FEATURES_ID), "#", c.id, `">`, c.title, "</a>: ", c.summary, "</li>")
+	}
+	put(&home_main, `
+</ul>
+`, classic_html(download), `
+</main>
+<aside aria-labelledby="news">
+<h2 id="news">News</h2>
+`)
+	for r, i in shown {
+		if i > 0 { _ = strings.builder_write_byte(&home_main, '\n') }
+		_, _ = strings.builder_write_string(&home_main, news_item(r, name))
+	}
+	put(&home_main, `
+<p><a class="all" href="`, classic_address(CHANGELOG), `">- all news -</a></p>
+</aside>
+</div>`)
+	_ = collections.append(&out, Page{classic_file(""), classic_page(frame, {
+		file = classic_file(""), address = classic_address(""), title = esc(name), description = description, modern = "/",
+		main = strings.to_string(&home_main),
+	})})
+
+	features_main := strings.builder_make(0, context.temp_allocator)
+	_, _ = strings.builder_write_string(&features_main, "<main id=\"main\">\n<h1>Features</h1>\n")
+	for c, i in cards {
+		if i > 0 { _ = strings.builder_write_byte(&features_main, '\n') }
+		put(&features_main, `<article class="card" id="`, c.id, "\">\n<h2>", c.title, "</h2>\n", classic_html(c.body), "\n</article>")
+	}
+	_, _ = strings.builder_write_string(&features_main, "\n</main>")
+	_ = collections.append(&out, Page{classic_file(FEATURES_ID), classic_page(frame, {
+		file = classic_file(FEATURES_ID), address = classic_address(FEATURES_ID), title = cat("Features · ", esc(name)),
+		description = cat("What ", esc(name), " does."), modern = cat("/#", FEATURES_ID),
+		main = strings.to_string(&features_main),
+	})})
+
+	_ = collections.append(&out, Page{classic_file(SCREENSHOTS), classic_page(frame, {
+		file = classic_file(SCREENSHOTS), address = classic_address(SCREENSHOTS), title = cat("Screenshots · ", esc(name)),
+		description = cat("Screenshots of ", esc(name), "."), modern = "/",
+		main = cat("<main id=\"main\">\n<h1>Screenshots</h1>\n", classic_html(wide), "\n", classic_html(gallery), "\n</main>"),
+		scripts = cat(classic_html(script_with_src(index)), "\n"),
+	})})
+
+	_ = collections.append(&out, Page{classic_file(CHANGELOG), classic_page(frame, {
+		file = classic_file(CHANGELOG), address = classic_address(CHANGELOG), title = cat("Changelog · ", esc(name)),
+		description = cat("Every version of ", esc(name), ", newest first."), modern = cat("/", CHANGELOG_ADDRESS), main = cat("<main id=\"main\" class=\"changelog\">\n<h1>Changelog</h1>\n", changelog_intro, "\n</main>"),
+		scripts = cat(FILTER, "\n"),
+	})})
+	return collections.to_slice(&out), ""
+}
+
+// The links of the roadmap's HTML as the site reads them: its own anchors on its page (from_home would send "#later" to
+// the home page's), a file of the repository (an intent, "src/md/features/strip.md") to its page on the repository's
+// site ("": left out of the link, its words stay).
+@(private = "file")
+roadmap_links :: proc(html, repository: string) -> string {
+	b := strings.builder_make(0, context.temp_allocator)
+	rest := html
+	ATTR :: ` href="`
+	for {
+		at := strings.index_string(rest, ATTR)
+		if at < 0 { break }
+		_, _ = strings.builder_write_string(&b, rest[:at + len(ATTR)])
+		rest = rest[at + len(ATTR):]
+		end := strings.index_byte(rest, '"')
+		if end < 0 { break }
+		link := rest[:end]
+		rest = rest[end:]
+		switch {
+		case strings.has_prefix(link, "#"):
+			_, _ = strings.builder_write_string(&b, cat("/", ROADMAP, "/", link))
+		case strings.contains(link, "://") || strings.has_prefix(link, "/") || strings.has_prefix(link, "mailto:"):
+			_, _ = strings.builder_write_string(&b, link)
+		case repository != "":
+			_, _ = strings.builder_write_string(&b, cat(strings.trim_right(repository, "/"), "/blob/master/", strings.trim_prefix(link, "./")))
+		case:
+			_, _ = strings.builder_write_string(&b, cat("/", ROADMAP, "/"))   // (no repository to point to: the link stays on the page)
+		}
+	}
+	_, _ = strings.builder_write_string(&b, rest)
+	return strings.to_string(&b)
+}
+
+// The roadmap's page (roadmap/): the project's ROADMAP.md, its title and its sections (Now, Next, Later), in the
+// changelog's dress (the home page's head, bar, footer and script, the changelog's `main`). Its first line, "# Roadmap",
+// is the page's title.
+@(private = "file")
+roadmap_page :: proc(index, head, bar, footer, script, name, roadmap, repository: string) -> Page {
+	body := roadmap
+	if strings.has_prefix(body, "# ") { _, _, body = strings.partition(body, "\n") }
+	md := render_markdown(body, allocator = context.temp_allocator)
+	html := roadmap_links(md.html, repository)
+	// (a section with no entry says so: an empty heading read as a page that failed)
+	for section in ([]string{"Now", "Next", "Later"}) {
+		id := heading_id(section, context.temp_allocator)
+		at := strings.index_string(html, cat(`<h2 id="`, id, `">`))
+		if at < 0 { continue }
+		end := at + strings.index_string(html[at:], "</h2>\n") + len("</h2>\n")
+		if end < len(html) && strings.has_prefix(html[end:], "<ul") { continue }
+		html = cat(html[:end], `<p class="small">Nothing here for now.</p>`, "\n", html[end:])
+	}
+	h := head
+	if at, end, ok := title_span(h); ok { h = replace_span(h, cat("<title>Roadmap · ", esc(name), "</title>"), at, end) }
+	if at, end, ok := tag_span(h, `<meta name="description"`); ok {
+		h = replace_span(h, cat(`<meta name="description" content="What comes next in `, esc(name), `: now, next and later.">`), at, end)
+	}
+	foot := replace_text(footer, CLASSIC_LINK, cat(`<a href="`, CLASSIC, `/">Classic version</a>`))
+	return Page{ROADMAP_PAGE, from_home(cat(`<!doctype html>
+<html lang="en">
+`, h, `
+<body>
+`, bar, `
+
+<main class="changelog roadmap">
+<h1>Roadmap</h1>
+<p class="lead">What comes next in `, esc(name), `: what is being done now, what comes next, and what comes later. What is
+done goes to the <a href="/`, CHANGELOG_ADDRESS, `">changelog</a>.</p>
+<style>
+  .roadmap h2 { position: relative; }
+  .roadmap h2 .anchor { position: absolute; left: -1em; opacity: 0; color: var(--weak); text-decoration: none; }
+  .roadmap h2:hover .anchor, .roadmap .anchor:focus-visible { opacity: 1; }
+  .roadmap h2 { margin-top: 40px; }
+  .roadmap li { margin: 10px 0; line-height: 1.6; }
+</style>
+`, html, `
+</main>
+
+`, foot, `
+`, script, `
+</body>
+</html>
+`), ROADMAP_PAGE)}
+}
+
+// The home page with the last version where it says `mark` ("": as it is).
+with_version :: proc(index, version, mark: string) -> string {
+	if mark == "" { return index }
+	s, _ := strings.replace_all(index, mark, version, context.temp_allocator)
+	return s
+}
+
+// <out> gets a copy of <site> with the pages made. What it had besides stays.
+build_changelog :: proc(site, out: string, o: Changelog_Options) -> bool {
+	index, has_index := read_utf8(cat(site, "/", HOME_PAGE))
+	changes, has_changes := read_utf8(o.changes)
+	if !has_index || !has_changes { return false }
+	releases := parse_changelog(changes)
+	if len(releases) == 0 { _ = os.write_standard_error(fmt.to_string("site: no version in {}\n", o.changes, allocator = context.allocator)); return false }
+	home, dl_why := with_downloads(index, o.downloads)
+	if dl_why != "" { _ = os.write_standard_error(fmt.to_string("site: {}/{}: {}\n", site, HOME_PAGE, dl_why, allocator = context.allocator)); return false }
+	framed, frame_why := with_frame(home, o.meta)
+	if frame_why != "" { _ = os.write_standard_error(fmt.to_string("site: {}/{}: {}\n", site, HOME_PAGE, frame_why, allocator = context.allocator)); return false }
+	// (the roadmap beside the changelog: every project keeps both)
+	dir := filepath.parent(o.changes)
+	roadmap_path := dir == "" || dir == "." ? "ROADMAP.md" : cat(dir, "/ROADMAP.md")
+	roadmap := ""
+	if os.exists(roadmap_path) { roadmap, _ = read_utf8(roadmap_path) }
+	made, why := make_pages(with_version(framed, releases[0].version, o.version_mark), releases, o.meta.name, o.meta.repository, roadmap)
+	if why != "" { _ = os.write_standard_error(fmt.to_string("site: {}/{}: {}\n", site, HOME_PAGE, why, allocator = context.allocator)); return false }
+	pages := collections.array_make(Page, 0, context.temp_allocator)
+	_ = collections.append_slice(&pages, made)
+	// (the shop's pages are pages of the site like the others: build_meta then gives them their canonical address)
+	if shop, sells := o.meta.shop.?; sells {
+		for p in licence_pages(shop) { _ = collections.append(&pages, shop_dressed(p, made[0].text)) }
+	}
+	if !copy_site(site, out) { return false }
+	for page in collections.to_slice(&pages) {
+		// (every page is a folder of its own: classic/features/index.html)
+		path := cat(out, "/", page.path)
+		folder := path[:strings.last_index_byte(path, '/')]
+		if err := os.make_directory_all(folder); err != .None && err != .Already_Exists { _ = os.write_standard_error(fmt.to_string("site: {}: {}\n", folder, int(err), allocator = context.allocator)); return false }
+		if !write_text(path, page.text) { return false }
+	}
+	_ = os.write_standard_output(fmt.to_string("{} versions: {}/{}, the last {} on the home page\n", len(releases), out, CHANGELOG_PAGE, NEWS_VERSIONS, allocator = context.allocator))
+	_ = os.write_standard_output(fmt.to_string("the classic pages: {}/{}\n", out, CLASSIC, allocator = context.allocator))
+	return true
+}

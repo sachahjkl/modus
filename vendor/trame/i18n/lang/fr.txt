@@ -1,0 +1,3315 @@
+# The toolkit's texts in French: its menus, dialogs and settings (docs/i18n.md). Written by `tk i18n`: a text the code no
+# longer has is said by it; a translation left empty is the English.
+language fr
+
+en The program runs as root: it installs nothing. Install it from your own account, not as root.
+fr Le programme tourne en root : il n'installe rien. Installez-le depuis votre propre compte, pas en root.
+
+en The program runs as root: it opens nothing with your programs.
+fr Le programme tourne en root : il n'ouvre rien avec vos programmes.
+
+en The program runs as root: it runs no plugin.
+fr Le programme tourne en root : il ne lance aucune extension.
+
+en The program runs as root: it does not update itself. Update it from your own account.
+fr Le programme tourne en root : il ne se met pas à jour. Mettez-le à jour depuis votre propre compte.
+
+en the program runs as root: it places no update
+fr le programme tourne en root : il ne met en place aucune mise à jour
+
+en The program runs as administrator: it installs nothing. Install it from your own account, not as administrator.
+fr Le programme tourne en administrateur : il n'installe rien. Installez-le depuis votre propre compte, pas en administrateur.
+
+en The program runs as administrator: it opens nothing with your programs.
+fr Le programme tourne en administrateur : il n'ouvre rien avec vos programmes.
+
+en The program runs as administrator: it runs no plugin.
+fr Le programme tourne en administrateur : il ne lance aucune extension.
+
+en The program runs as administrator: it does not update itself. Update it from your own account.
+fr Le programme tourne en administrateur : il ne se met pas à jour. Mettez-le à jour depuis votre propre compte.
+
+en the program runs as administrator: it places no update
+fr le programme tourne en administrateur : il ne met en place aucune mise à jour
+
+en unknown preference
+fr réglage inconnu
+
+en set by policy or on the command line for this run
+fr fixé par une règle ou par la ligne de commande pour cette exécution
+
+en not a valid value for this type
+fr pas une valeur valide pour ce type
+
+en out of range
+fr hors limites
+
+en not one of the allowed values
+fr pas une des valeurs permises
+
+en a colour: #rgb, #rrggbb or #rrggbbaa
+fr une couleur : #rgb, #rrggbb ou #rrggbbaa
+
+en an address with its scheme: https://…
+fr une adresse avec son schéma : https://…
+
+en keys such as Ctrl+Shift+K
+fr des touches comme Ctrl+Maj+K
+
+en a path
+fr un chemin
+
+en a size: 512, 64 KiB, 4 MiB, 2 GB
+fr une taille : 512, 64 KiB, 4 MiB, 2 GB
+
+en a time: 300 ms, 1.5 s, 2 min, 1 d
+fr une durée : 300 ms, 1,5 s, 2 min, 1 d
+
+en a share: 45% or 0.45
+fr une part : 45 % ou 0,45
+
+en Last time, {} did not close normally: the system or another program ended it.
+fr La dernière fois, {} ne s'est pas fermé normalement : le système ou un autre programme l'a arrêté.
+
+en Last time, {} ended unexpectedly.
+fr La dernière fois, {} s'est arrêté de façon inattendue.
+
+en Last time, {} stopped unexpectedly ({}).
+fr La dernière fois, {} s'est arrêté de façon inattendue ({}).
+
+en Last time, {} stopped unexpectedly.
+fr La dernière fois, {} s'est arrêté de façon inattendue.
+
+en {} {} stopped unexpectedly
+fr {} {} s'est arrêté de façon inattendue
+
+en {} stopped unexpectedly
+fr {} s'est arrêté de façon inattendue
+
+en Open the report
+fr Ouvrir le rapport
+
+en Copied
+fr Copié
+
+en Copy
+fr Copier
+
+en Report on GitHub
+fr Signaler sur GitHub
+
+en Opens a new issue with the report in it; the whole report is also put on the clipboard
+fr Ouvre un nouveau ticket avec le rapport ; le rapport entier est aussi copié dans le presse-papiers
+
+en Dismiss
+fr Fermer
+
+en Bézier
+fr Bézier
+
+en Linear
+fr Linéaire
+
+en Constant
+fr Constante
+
+en Play (Space)
+fr Lire (Espace)
+
+en Pause (Space)
+fr Pause (Espace)
+
+en Plays once: loop it
+fr Joue une fois : la faire boucler
+
+en Loops: play it once
+fr Boucle : la jouer une fois
+
+en Frame all keys (F)
+fr Cadrer toutes les clés (F)
+
+en Print as Formula source, and copy it
+fr Écrire en source Formula, et la copier
+
+en curve
+fr courbe
+
+en channel
+fr canal
+
+en key
+fr clé
+
+en Smooth handles
+fr Lisser les poignées
+
+en Handles broken: align them
+fr Poignées séparées : les aligner
+
+en Handles aligned: break them
+fr Poignées alignées : les séparer
+
+en Custom
+fr Personnalisée
+
+en easing
+fr courbe d'accélération
+
+en Out
+fr Sortie
+
+en In out
+fr Entrée et sortie
+
+en Sine
+fr Sinus
+
+en Emphasized
+fr Accentuée
+
+en Debug
+fr Débogage
+
+en Pin: this panel in a view of its own
+fr Épingler : ce panneau dans une vue à part
+
+en Filter
+fr Filtrer
+
+en ok
+fr ok
+
+en desktop integration is not available on this platform
+fr l'intégration au bureau n'est pas disponible sur ce système
+
+en the program's executable is unknown
+fr l'exécutable du programme est inconnu
+
+en invalid options
+fr options non valides
+
+en a file could not be written or removed
+fr un fichier n'a pas pu être écrit ou supprimé
+
+en the system refused
+fr le système a refusé
+
+en no administrator allowed the change
+fr aucun administrateur n'a autorisé le changement
+
+en the change for every account failed
+fr le changement pour tous les comptes a échoué
+
+en Enter the folder to install into.
+fr Indiquez le dossier d'installation.
+
+en The folder name has characters that Windows does not allow.
+fr Le nom du dossier a des caractères que Windows refuse.
+
+en The folder name has a control character.
+fr Le nom du dossier a un caractère de contrôle.
+
+en The path is too long (the files inside need room too).
+fr Le chemin est trop long (les fichiers qu'il contiendra ont besoin de place aussi).
+
+en A folder name cannot be only dots or spaces.
+fr Un nom de dossier ne peut pas être fait que de points ou d'espaces.
+
+en Not inside {}: that is the system's.
+fr Pas dans {} : ce dossier est celui du système.
+
+en No such drive or folder.
+fr Ce disque ou ce dossier n'existe pas.
+
+en {} is a file, not a folder.
+fr {} est un fichier, pas un dossier.
+
+en Cannot write in {}.
+fr Impossible d'écrire dans {}.
+
+en Use a full path.
+fr Indiquez un chemin complet.
+
+en Pick a folder, not the root.
+fr Choisissez un dossier, pas la racine.
+
+en Use a full path on a local drive, such as C:\\Users\\you\\AppData\\Local\\Programs\\{}.
+fr Indiquez un chemin complet sur un disque local, comme C:\\Users\\vous\\AppData\\Local\\Programs\\{}.
+
+en The folder name has a colon after the drive letter.
+fr Le nom du dossier a un deux-points après la lettre du disque.
+
+en Pick a folder, not the root of a drive.
+fr Choisissez un dossier, pas la racine d'un disque.
+
+en This system has no install for everyone.
+fr Ce système n'a pas d'installation pour tous.
+
+en On NixOS, the install for everyone is the Nix package in the system's configuration.
+fr Sur NixOS, l'installation pour tous est le paquet Nix dans la configuration du système.
+
+en No administrator can be asked here: polkit's pkexec is not installed.
+fr Aucun administrateur ne peut être sollicité ici : pkexec (polkit) n'est pas installé.
+
+en No administrator could be asked: no polkit agent runs in this session.
+fr Aucun administrateur n'a pu être sollicité : aucun agent polkit ne tourne dans cette session.
+
+en No administrator can be asked from this account: Windows refuses its requests.
+fr Aucun administrateur ne peut être sollicité depuis ce compte : Windows refuse ses demandes.
+
+en application menu
+fr menu des applications
+
+en the default browser setting
+fr le réglage du navigateur par défaut
+
+en application menu, default browser, PATH, session start
+fr menu des applications, navigateur par défaut, PATH, démarrage de la session
+
+en application menu, PATH, session start
+fr menu des applications, PATH, démarrage de la session
+
+en Start menu
+fr menu Démarrer
+
+en Default apps
+fr Applications par défaut
+
+en Start menu, default apps, session start
+fr menu Démarrer, applications par défaut, démarrage de la session
+
+en Start menu, session start
+fr menu Démarrer, démarrage de la session
+
+en no error
+fr aucune erreur
+
+en this system has no HTTP client (libcurl)
+fr ce système n'a pas de client HTTP (libcurl)
+
+en the address is not an http or https URL
+fr l'adresse n'est pas une URL http ou https
+
+en the request's method or a header is not valid
+fr la méthode ou un en-tête de la requête n'est pas valide
+
+en the server could not be reached
+fr le serveur est injoignable
+
+en the answer is larger than expected
+fr la réponse est plus grande que prévu
+
+en the connection was stopped
+fr la connexion a été arrêtée
+
+en nothing came in time
+fr rien n'est arrivé à temps
+
+en the connection ended
+fr la connexion s'est terminée
+
+en the server refused the WebSocket
+fr le serveur a refusé le WebSocket
+
+en unknown error
+fr erreur inconnue
+
+en The licence is empty.
+fr La licence est vide.
+
+en That is too long to be a licence key.
+fr C'est trop long pour une clé de licence.
+
+en That is not a licence key of this program: it must start with its tag and have three parts separated by dots.
+fr Ce n'est pas une clé de licence de ce programme : elle doit commencer par son étiquette et avoir trois parties séparées par des points.
+
+en The licence key is damaged: it is not valid base64url text.
+fr La clé de licence est abîmée : ce n'est pas un texte base64url valide.
+
+en The licence key is damaged: its content is not a licence.
+fr La clé de licence est abîmée : son contenu n'est pas une licence.
+
+en This licence is for another product.
+fr Cette licence est pour un autre produit.
+
+en The signature does not match: the key was altered or was not issued by the seller.
+fr La signature ne correspond pas : la clé a été modifiée ou n'a pas été émise par le vendeur.
+
+en This build has no key to check licences with.
+fr Cette version n'a pas de clé pour vérifier les licences.
+
+en The public key for licences is not valid.
+fr La clé publique des licences n'est pas valide.
+
+en The licence file could not be read.
+fr Le fichier de licence n'a pas pu être lu.
+
+en The licence could not be saved.
+fr La licence n'a pas pu être enregistrée.
+
+en gio is not there: gvfs mounts the shares
+fr gio est absent : c'est gvfs qui monte les partages
+
+en gio mount failed
+fr gio mount a échoué
+
+en shares are not supported on this system yet
+fr les partages ne sont pas encore pris en charge sur ce système
+
+en this system has no text recognition (OCR) engine
+fr ce système n'a pas de moteur de reconnaissance de texte (OCR)
+
+en no text recognition language is installed for the languages asked
+fr aucune langue de reconnaissance de texte n'est installée pour les langues demandées
+
+en the picture's size does not match its pixels
+fr la taille de l'image ne correspond pas à ses pixels
+
+en the picture is too large for text recognition
+fr l'image est trop grande pour la reconnaissance de texte
+
+en text recognition failed
+fr la reconnaissance de texte a échoué
+
+en not a picture file this program reads
+fr un fichier d'image que ce programme ne lit pas
+
+en the picture file is damaged
+fr le fichier d'image est abîmé
+
+en too large for the graphics card
+fr trop grande pour la carte graphique
+
+en All files
+fr Tous les fichiers
+
+en All files (*.*)
+fr Tous les fichiers (*.*)
+
+ctx key
+en Escape
+fr Échap
+
+ctx key
+en Enter
+fr Entrée
+
+ctx key
+en Tab
+fr Tab
+
+ctx key
+en Space
+fr Espace
+
+ctx key
+en Backspace
+fr Retour arrière
+
+ctx key
+en Delete
+fr Suppr
+
+ctx key
+en Insert
+fr Inser
+
+ctx key
+en Left
+fr Gauche
+
+ctx key
+en Right
+fr Droite
+
+ctx key
+en Up
+fr Haut
+
+ctx key
+en Down
+fr Bas
+
+ctx key
+en Home
+fr Début
+
+ctx key
+en End
+fr Fin
+
+ctx key
+en Page Up
+fr Pg préc
+
+ctx key
+en Page Down
+fr Pg suiv
+
+ctx key
+en Shift
+fr Maj
+
+ctx key
+en Ctrl
+fr Ctrl
+
+ctx key
+en Alt
+fr Alt
+
+ctx key
+en Menu
+fr Menu
+
+ctx key
+en Print
+fr Impr. écran
+
+en (Administrator)
+fr (Administrateur)
+
+en {} waiting
+en+ {} waiting
+fr {} en attente
+fr+ {} en attente
+
+en Updated to {}
+fr Mis à jour en {}
+
+en What's new: click to read it
+fr Les nouveautés : cliquez pour les lire
+
+en What's new
+fr Nouveautés
+
+en No version holds that.
+fr Aucune version ne contient cela.
+
+en Search the versions
+fr Rechercher dans les versions
+
+en Hide the changes of kind {}
+fr Masquer les changements de type {}
+
+en Show the changes of kind {}
+fr Afficher les changements de type {}
+
+en {} of {} versions
+fr {} versions sur {}
+
+en Latest
+fr Dernière
+
+en Default
+fr Par défaut
+
+en Make themes of your own: each is a few lines in this file, which explains how. They show here as soon as it is saved.
+fr Créez vos propres thèmes : chacun tient en quelques lignes de ce fichier, qui explique comment faire. Ils s'affichent ici dès qu'il est enregistré.
+
+en Open the themes file in the system's editor (made at the first click)
+fr Ouvrir le fichier des thèmes dans l'éditeur du système (créé au premier clic)
+
+en Diagnostics
+fr Diagnostics
+
+en The frames are drawn by a software rasterizer, not the graphics card: everything is slower. Updating the graphics driver usually lets the program use the card again.
+fr Les images sont dessinées par un rendu logiciel, pas par la carte graphique : tout est plus lent. En général, une mise à jour du pilote graphique permet au programme d'utiliser de nouveau la carte.
+
+en Program
+fr Programme
+
+en System
+fr Système
+
+en Graphics adapter
+fr Carte graphique
+
+en {} (software rasterizer)
+fr {} (rendu logiciel)
+
+en Graphics API
+fr API graphique
+
+en Window
+fr Fenêtre
+
+en {} × {} pixels, scale {}
+fr {} × {} pixels, échelle {}
+
+en Frames
+fr Images
+
+en none drawn yet
+fr aucune dessinée pour l'instant
+
+en the last {}: median {} ms, 95th percentile {} ms
+fr les {} dernières : médiane {} ms, 95e centile {} ms
+
+en Build
+fr Construction
+
+en median {} ms, 95th percentile {} ms
+fr médiane {} ms, 95e centile {} ms
+
+en Draw
+fr Dessin
+
+en Partial redraw
+fr Redessin partiel
+
+en on: {} of the pixels drawn
+fr activé : {} des pixels dessinés
+
+en on
+fr activé
+
+en off
+fr désactivé
+
+en The desktop's launcher cannot be changed
+fr Le lanceur du bureau ne peut pas être modifié
+
+en Installation
+fr Installation
+
+en Licence registered: thank you.
+fr Licence enregistrée : merci.
+
+en Licence removed.
+fr Licence retirée.
+
+en Licence
+fr Licence
+
+en Reading the licence…
+fr Lecture de la licence…
+
+en Thank you for supporting {}.
+fr Merci de soutenir {}.
+
+en Unregistered
+fr Non enregistré
+
+en {} is free; a licence supports its development.
+fr {} est gratuit ; une licence soutient son développement.
+
+en The licence stored here is not valid: {}
+fr La licence enregistrée ici n'est pas valide : {}
+
+en Buy a licence
+fr Acheter une licence
+
+en Paste a licence key
+fr Coller une clé de licence
+
+en Register
+fr Enregistrer la clé
+
+en Choose a licence file…
+fr Choisir un fichier de licence…
+
+en The key is checked on this computer, with no network: {} never sends it anywhere.
+fr La clé est vérifiée sur cet ordinateur, sans réseau : {} ne l'envoie nulle part.
+
+en Click again to remove the licence
+fr Cliquez encore pour retirer la licence
+
+en Remove the licence
+fr Retirer la licence
+
+en Choose a licence file
+fr Choisir un fichier de licence
+
+en {} licence
+fr Licence {}
+
+en Settings
+fr Réglages
+
+en Change
+fr Changer
+
+en Settings · {}
+fr Réglages · {}
+
+en Locked by a policy.
+fr Verrouillé par une règle.
+
+en Set on the command line for this run.
+fr Fixé par la ligne de commande pour cette exécution.
+
+en Type a folder, then Tab completes its entries
+fr Tapez un dossier : Tab complète ses entrées
+
+en Reading the folder…
+fr Lecture du dossier…
+
+en This folder cannot be read
+fr Ce dossier ne peut pas être lu
+
+en Nothing matches
+fr Aucun résultat
+
+en Off
+fr Non
+
+en On
+fr Oui
+
+en Reading the fonts…
+fr Lecture des polices…
+
+en Top panel
+fr Panneau du haut
+
+en Bottom panel
+fr Panneau du bas
+
+en How far the panel at the top of the window goes across.
+fr Jusqu'où le panneau du haut de la fenêtre s'étend en largeur.
+
+en How far the panel at the bottom of the window goes across.
+fr Jusqu'où le panneau du bas de la fenêtre s'étend en largeur.
+
+en Content
+fr Contenu
+
+en Left
+fr Gauche
+
+en Right
+fr Droite
+
+en Full
+fr Toute la largeur
+
+en Over the content only: the side panels go up to the window's top
+fr Au-dessus du contenu seul : les panneaux latéraux montent jusqu'en haut de la fenêtre
+
+en Over the left panel and the content
+fr Au-dessus du panneau de gauche et du contenu
+
+en Over the content and the right panel
+fr Au-dessus du contenu et du panneau de droite
+
+en Across the whole window
+fr Sur toute la largeur de la fenêtre
+
+en Under the content only: the side panels go down to the window's bottom
+fr Sous le contenu seul : les panneaux latéraux descendent jusqu'en bas de la fenêtre
+
+en Under the left panel and the content
+fr Sous le panneau de gauche et le contenu
+
+en Under the content and the right panel
+fr Sous le contenu et le panneau de droite
+
+en Back
+fr Retour
+
+en Search
+fr Recherche
+
+en No setting matches.
+fr Aucun réglage ne correspond.
+
+en These are technical settings: their defaults are right for most people.
+fr Ce sont des réglages techniques : leurs valeurs par défaut conviennent à la plupart des gens.
+
+en Advanced
+fr Avancé
+
+en Fold the sidebar
+fr Replier la barre latérale
+
+en Open the sidebar
+fr Ouvrir la barre latérale
+
+en Search settings
+fr Rechercher un réglage
+
+en More
+fr Plus
+
+en Export…
+fr Exporter…
+
+en Import…
+fr Importer…
+
+en Open the settings file
+fr Ouvrir le fichier des réglages
+
+en Export the settings to a file (JSON, TOML, INI or this program's own)
+fr Exporter les réglages dans un fichier (JSON, TOML, INI ou le format de ce programme)
+
+en Import settings exported by this program
+fr Importer des réglages exportés par ce programme
+
+en Restore defaults
+fr Rétablir les valeurs par défaut
+
+en Put every setting of this page back to its default
+fr Remettre chaque réglage de cette page à sa valeur par défaut
+
+en Takes effect at the next start.
+fr Prend effet au prochain démarrage.
+
+en Reset
+fr Réinitialiser
+
+en Back to the default
+fr Revenir à la valeur par défaut
+
+en {}: {} to {}
+fr {} : de {} à {}
+
+en Check now
+fr Vérifier maintenant
+
+en Install {}
+fr Installer {}
+
+en Restart now
+fr Redémarrer maintenant
+
+en Downloading {}…
+fr Téléchargement de {}…
+
+en Restart to update to {}
+fr Redémarrer pour passer à {}
+
+en the program
+fr le programme
+
+en Put {0} in the application menu, with its icon. The desktop then knows {0} by its name: its shortcuts and its windows' places come from that.
+fr Mettre {0} dans le menu des applications, avec son icône. Le bureau connaît alors {0} par son nom : ses raccourcis et la place de ses fenêtres en dépendent.
+
+en Put {0} in the Start menu, with its icon. The desktop then knows {0} by its name: its shortcuts and its windows' places come from that.
+fr Mettre {0} dans le menu Démarrer, avec son icône. Le bureau connaît alors {0} par son nom : ses raccourcis et la place de ses fenêtres en dépendent.
+
+en General
+fr Général
+
+en In the application menu
+fr Dans le menu des applications
+
+en Start with the session
+fr Démarrer avec la session
+
+en Start {} with the session, so that its shortcuts work from the start.
+fr Démarrer {} avec la session, pour que ses raccourcis marchent dès le début.
+
+en Messages
+fr Messages
+
+en Where {0} says what it did (copied, saved, deleted). System: the system's notifications, or {0}'s window where the system has none. Window: only in {0}'s window. Off: nowhere; a failure is always said.
+fr Là où {0} dit ce qu'il a fait (copié, enregistré, supprimé). Système : les notifications du système, ou sa propre fenêtre si le système n'en a pas. Fenêtre : seulement dans sa propre fenêtre. Non : nulle part ; un échec est toujours signalé.
+
+en Language
+fr Langue
+
+en The language of the interface. System: the system's, English where the program has no text in it.
+fr La langue de l'interface. Système : celle du système, l'anglais là où le programme n'a pas de texte dans cette langue.
+
+en File dialogs
+fr Fenêtres de fichiers
+
+en How files and folders are chosen to open or to save. Built in: a browser drawn by {}, the same in every theme. System: the system's own dialog.
+fr Comment les fichiers et les dossiers sont choisis pour les ouvrir ou les enregistrer. Intégré : un explorateur dessiné par {}, le même dans chaque thème. Système : la fenêtre du système.
+
+en Built in
+fr Intégré
+
+en Appearance
+fr Apparence
+
+en Theme
+fr Thème
+
+en The colours of {}'s windows.
+fr Les couleurs dans lesquelles {} affiche ses fenêtres.
+
+en Light or dark
+fr Clair ou sombre
+
+en The theme's version: the system's (light or dark, followed as it changes), dark, or light.
+fr La version du thème : celle du système (claire ou sombre, suivie quand elle change), sombre ou claire.
+
+en Dark
+fr Sombre
+
+en Light
+fr Clair
+
+en Finish
+fr Finition
+
+en How surfaces are drawn. Machined: bevelled buttons, sunken fields, carved lines. Edged: the same reliefs, crisp, with square corners. Flat: plain surfaces and thin lines. Gradient: faces lit from the top.
+fr Le dessin des surfaces. Usinée : boutons biseautés, champs en creux, lignes gravées. Nette : les mêmes reliefs, francs, aux coins carrés. Plate : surfaces unies et lignes fines. Dégradé : faces éclairées par le haut.
+
+en Machined
+fr Usinée
+
+en Edged
+fr Nette
+
+en Flat
+fr Plate
+
+en Gradient
+fr Dégradé
+
+en Glow
+fr Halo
+
+en How much the buttons and fields of the machined finish glow. 0: no halo.
+fr L'intensité du halo des boutons et des champs de la finition usinée. 0 : aucun halo.
+
+en Text size
+fr Taille du texte
+
+en The size of the text, in logical pixels.
+fr La taille du texte, en pixels logiques.
+
+en Zoom
+fr Zoom
+
+en How large the whole interface is drawn: text, rows and gaps. Ctrl+wheel, Ctrl+= and Ctrl+- change it for the run.
+fr La taille de toute l'interface : texte, lignes et espaces. Ctrl+molette, Ctrl+= et Ctrl+- la changent jusqu'à la fermeture du programme.
+
+en Density
+fr Densité
+
+en The height of rows and the vertical gaps; the text keeps its size. Lower is more compact.
+fr La hauteur des lignes et les espaces verticaux ; le texte garde sa taille. Plus bas, plus compact.
+
+en Rounding
+fr Arrondi
+
+en How round the corners are. 0: square corners. The edged finish is always square.
+fr L'arrondi des coins. 0 : coins carrés. La finition nette est toujours carrée.
+
+en Smooth corners
+fr Coins adoucis
+
+en The shape of a rounded corner: 0, a circle's arc; 1, a squircle, whose curve starts gently.
+fr La forme d'un coin arrondi : 0, un arc de cercle ; 1, une superellipse, dont la courbe commence en douceur.
+
+en Animations
+fr Animations
+
+en Whether transitions move: as the system asks (its setting to reduce motion), always, or never.
+fr Si les transitions bougent : comme le demande le système (son réglage de réduction des animations), toujours, ou jamais.
+
+en Diagrams
+fr Diagrammes
+
+en The colours of diagrams: as the program, or a theme of their own on its own background, light or dark.
+fr Les couleurs des diagrammes : celles du programme, ou un thème à eux sur son propre fond, clair ou sombre.
+
+en As the program
+fr Comme le programme
+
+en Neutral
+fr Neutre
+
+en Forest
+fr Forêt
+
+en Caret
+fr Caret
+
+en Caret motion
+fr Mouvement du caret
+
+en How the caret goes to its new place: at once, gliding, with a little spring, or stretching along the way.
+fr Comment le caret rejoint sa nouvelle place : d'un coup, en glissant, avec un petit rebond, ou en s'étirant en chemin.
+
+en None
+fr Aucune
+
+en Glide
+fr Glissement
+
+en Spring
+fr Rebond
+
+en Trail
+fr Traînée
+
+en Caret motion time
+fr Durée du mouvement du caret
+
+en How long the caret takes to reach its new place. 0: it jumps.
+fr Le temps que met le caret à rejoindre sa nouvelle place. 0 : il saute.
+
+en The system's title bar
+fr La barre de titre du système
+
+en The system draws the title bar of {0}'s windows. Off: {0} draws its own, with its tabs and buttons in it.
+fr Le système dessine la barre de titre des fenêtres. Non : {0} dessine la sienne, avec ses onglets et ses boutons.
+
+en Where messages show
+fr Position des messages
+
+en Where in the window its short messages show.
+fr L'endroit de la fenêtre où ses messages courts s'affichent.
+
+en Top left
+fr En haut à gauche
+
+en Top center
+fr En haut au centre
+
+en Top right
+fr En haut à droite
+
+en Middle left
+fr Au milieu à gauche
+
+en Middle right
+fr Au milieu à droite
+
+en Bottom left
+fr En bas à gauche
+
+en Bottom center
+fr En bas au centre
+
+en Bottom right
+fr En bas à droite
+
+en Rows of tables
+fr Lignes des tableaux
+
+en Alternating rows
+fr Lignes alternées
+
+en Every second row of a table a shade off, so that a line of numbers reads across.
+fr Une ligne sur deux d'un tableau d'une teinte voisine, pour qu'une ligne de nombres se lise d'un bout à l'autre.
+
+en Rules
+fr Filets
+
+en A thin line under each row of a table.
+fr Un trait fin sous chaque ligne d'un tableau.
+
+en Text and fonts
+fr Texte et polices
+
+en Interface font
+fr Police de l'interface
+
+en The family of the interface's text. Default: the program's.
+fr La famille du texte de l'interface. Par défaut : celle du programme.
+
+en Monospace font
+fr Police à chasse fixe
+
+en The family of code and of what lines up in columns, and its OpenType features. Default: the program's.
+fr La famille du code et de ce qui s'aligne en colonnes, et ses fonctionnalités OpenType. Par défaut : celle du programme.
+
+en Monospace font features
+fr Fonctionnalités de la police à chasse fixe
+
+en The OpenType features of the monospace font, as tags: on (zero), off (-ss01). Empty: the font's defaults.
+fr Les fonctionnalités OpenType de la police à chasse fixe, en balises : activée (zero), désactivée (-ss01). Vide : celles de la police.
+
+en Reading font
+fr Police de lecture
+
+en The family of long text to read (documents, messages). Default: the program's.
+fr La famille des longs textes à lire (documents, messages). Par défaut : celle du programme.
+
+en Emoji font
+fr Police des emoji
+
+en A font file whose emoji are drawn in place of the program's. Empty: the program's.
+fr Un fichier de police dont les emoji remplacent ceux du programme. Vide : ceux du programme.
+
+en The system's fonts as a last resort
+fr Les polices du système en dernier recours
+
+en A character no font of the program has comes from a font of the system.
+fr Un caractère qu'aucune police du programme n'a vient d'une police du système.
+
+en Emoji in colour
+fr Emoji en couleur
+
+en Emoji and other colour glyphs in their colours. Off: their outline, in the text's colour.
+fr Les emoji et les autres glyphes en couleur, dans leurs couleurs. Non : leur contour, dans la couleur du texte.
+
+en Subpixel text
+fr Texte sous-pixel
+
+en Text smoothed per colour stripe of the screen's pixels, in their order (RGB or BGR): sharper at small sizes on a screen with stripes. Off: grey smoothing, right on every screen. Auto: as the system smooths its own text, read at the start.
+fr Le texte lissé par bande de couleur des pixels de l'écran, dans leur ordre (RGB ou BGR) : plus net aux petites tailles sur un écran à bandes. Non : un lissage en gris, juste sur tout écran. Auto : comme le système lisse son propre texte, lu au démarrage.
+
+en Auto
+fr Auto
+
+en Gamma
+fr Gamma
+
+en The exponent of the power curve the text and its background are blended through (with the power curve). Higher is lighter text on a dark background.
+fr L'exposant de la courbe de puissance par laquelle le texte et son fond se mélangent (avec la courbe Puissance). Plus haut, le texte est plus clair sur un fond sombre.
+
+en Contrast
+fr Contraste
+
+en How much the edges of the letters are boosted against their background (with a curve). 0: none.
+fr Le renforcement des bords des lettres contre leur fond (avec une courbe). 0 : aucun.
+
+en Weight
+fr Graisse
+
+en The exponent each pixel's coverage is raised to: below 1 thickens the text, above 1 thins it.
+fr L'exposant appliqué à la couverture de chaque pixel : en dessous de 1, le texte s'épaissit ; au-dessus de 1, il s'affine.
+
+en Blending curve
+fr Courbe de mélange
+
+en How a letter's colour meets its background. None: as the blending space does. sRGB: in linear light, as Chromium on Windows. Power: through the gamma above, as Chromium on Linux.
+fr La rencontre de la couleur d'une lettre et de son fond. Aucune : comme le fait l'espace de mélange. sRGB : en lumière linéaire, comme Chromium sous Windows. Puissance : par le gamma ci-dessus, comme Chromium sous Linux.
+
+en Power
+fr Puissance
+
+en Blending space
+fr Espace de mélange
+
+en Where colours are mixed: in linear light (correct mixing, what the toolkit is tuned for), or in sRGB values, as web browsers do.
+fr L'endroit où les couleurs se mélangent : en lumière linéaire (un mélange juste, celui pour lequel la boîte à outils est réglée), ou en valeurs sRGB, comme le font les navigateurs web.
+
+en Subpixel positions
+fr Positions sous-pixel
+
+en The positions of a letter within a pixel. 1: whole pixels, crisper and rougher spacing; 4: the most even spacing.
+fr Les positions d'une lettre dans un pixel. 1 : pixels entiers, plus net, avec un espacement moins régulier ; 4 : l'espacement le plus régulier.
+
+en Grid fitting
+fr Calage sur la grille
+
+en Whether outlines are fitted to the pixel grid: crisper stems, shapes a little off. Auto: as the font asks.
+fr Si les contours sont calés sur la grille des pixels : des fûts plus nets, des formes un peu faussées. Auto : comme le demande la police.
+
+en Text renderer
+fr Rendu du texte
+
+en How letters reach the screen. Atlas: bitmaps the system draws, hinted per size. Slug: the outlines, drawn by the graphics card, sharp at any scale.
+fr Le chemin des lettres jusqu'à l'écran. Atlas : des images que le système dessine, ajustées à chaque taille. Slug : les contours, dessinés par la carte graphique, nets à toute échelle.
+
+en DirectWrite mode
+fr Mode DirectWrite
+
+en How DirectWrite draws the atlas's letters.
+fr La façon dont DirectWrite dessine les lettres de l'atlas.
+
+en Natural symmetric
+fr Naturel symétrique
+
+en Natural
+fr Naturel
+
+en Aliased
+fr Crénelé
+
+en Slug tolerance
+fr Tolérance de Slug
+
+en The largest distance between a letter's curve and the simpler curves Slug draws in its place. Lower is truer and heavier.
+fr La plus grande distance entre la courbe d'une lettre et les courbes plus simples que Slug dessine à sa place. Plus bas, plus fidèle et plus lourd.
+
+en Colour glyphs on a thread
+fr Glyphes en couleur sur un fil
+
+en Colour glyphs are drawn on a thread of their own: they show a moment later, and a frame never waits for them.
+fr Les glyphes en couleur sont dessinés sur un fil à eux : ils s'affichent un instant plus tard, et une image ne les attend jamais.
+
+en Atlas pages
+fr Pages de l'atlas
+
+en The pages of letters kept before the least used one is drawn over.
+fr Les pages de lettres gardées avant que la moins utilisée soit redessinée.
+
+en Colour atlas pages
+fr Pages de l'atlas en couleur
+
+en The pages of colour glyphs kept before the least used one is drawn over.
+fr Les pages de glyphes en couleur gardées avant que la moins utilisée soit redessinée.
+
+en Atlas page size
+fr Taille d'une page de l'atlas
+
+en The side of a page of the atlas.
+fr Le côté d'une page de l'atlas.
+
+en Words kept
+fr Mots gardés
+
+en The shaped words kept, so that a word measured again is not shaped again. 0: none.
+fr Les mots mis en forme qui sont gardés, pour qu'un mot mesuré à nouveau ne soit pas remis en forme. 0 : aucun.
+
+en Slug pages
+fr Pages de Slug
+
+en The pages of outlines Slug keeps before the least used one is reused.
+fr Les pages de contours que Slug garde avant que la moins utilisée soit réutilisée.
+
+en Scrolling
+fr Défilement
+
+en Middle-button scrolling
+fr Défilement au bouton du milieu
+
+en Smooth scrolling
+fr Défilement fluide
+
+en Whether a notch of the wheel glides or jumps. Follow: as the animations do.
+fr Si un cran de la molette glisse ou saute. Suivre : comme les animations.
+
+en Follow
+fr Suivre
+
+en How long a glide lasts. 0: a jump.
+fr La durée d'un glissement. 0 : un saut.
+
+en Lines per notch
+fr Lignes par cran
+
+en The lines a notch of the wheel moves, where the system does not say.
+fr Les lignes qu'un cran de la molette fait défiler, là où le système ne le dit pas.
+
+en Scroll bar width
+fr Largeur des barres de défilement
+
+en How wide every scroll bar is. Thin: half as wide as Wide.
+fr La largeur de chaque barre de défilement. Fines : moitié moins larges que Larges.
+
+en Thin
+fr Fines
+
+en Wide
+fr Larges
+
+en Hide the scroll bars
+fr Masquer les barres de défilement
+
+en A scroll bar shows only while its view moves, while the pointer is over the view, or while it is held.
+fr Une barre de défilement ne s'affiche que pendant que sa vue défile, que le pointeur est sur la vue ou qu'on la tient.
+
+en Scroll bars over the content
+fr Barres de défilement par-dessus le contenu
+
+en A scroll bar is drawn over the edge of what its view shows, which keeps no room for it.
+fr Une barre de défilement est dessinée par-dessus le bord de ce que montre sa vue, qui ne lui garde pas de place.
+
+en Glide curve
+fr Courbe du glissement
+
+en The shape of a glide. Impulse: a strong push then a long slowing, as Chromium. Ease out: a gentle slowing. Exponential: halves the distance each frame.
+fr La forme d'un glissement. Impulsion : une forte poussée puis un long ralentissement, comme Chromium. Ralenti : un ralentissement doux. Exponentielle : la distance divisée par deux à chaque image.
+
+en Impulse
+fr Impulsion
+
+en Ease out
+fr Ralenti
+
+en Exponential
+fr Exponentielle
+
+en The strength of the impulse curve: higher starts faster and slows longer.
+fr La force de la courbe Impulsion : plus haut, elle part plus vite et ralentit plus longtemps.
+
+en Fling stop speed
+fr Vitesse d'arrêt du lancer
+
+en A fling of the finger ends under this speed.
+fr Un lancer du doigt s'arrête sous cette vitesse.
+
+en Scroll with the middle button
+fr Défiler avec le bouton du milieu
+
+en A press of the wheel on a view drops an anchor; moving the pointer away scrolls, the farther the faster.
+fr Un appui sur la molette dans une vue pose une ancre ; éloigner le pointeur fait défiler, d'autant plus vite qu'il est loin.
+
+en A click latches it
+fr Un clic le verrouille
+
+en A short click of the wheel keeps the mode on until the next click; a press held ends it at its release.
+fr Un clic bref de la molette garde le mode actif jusqu'au clic suivant ; un appui maintenu le termine au relâchement.
+
+en Dead zone
+fr Zone morte
+
+en No scrolling while the pointer is this close to the anchor.
+fr Aucun défilement tant que le pointeur est aussi près de l'ancre.
+
+en Top speed
+fr Vitesse maximale
+
+en The fastest it scrolls.
+fr La plus grande vitesse de défilement.
+
+en Distance to top speed
+fr Distance jusqu'à la vitesse maximale
+
+en How far past the dead zone the top speed is reached.
+fr La distance après la zone morte à laquelle la vitesse maximale est atteinte.
+
+en Doubling distance
+fr Distance de doublement
+
+en The speed doubles for each this many pixels past the dead zone.
+fr La vitesse double à chaque fois que le pointeur dépasse la zone morte de ce nombre de pixels.
+
+en Click
+fr Clic
+
+en A press shorter than this, that hardly moved, is a click: it latches the mode.
+fr Un appui plus court que ce délai, presque immobile, est un clic : il verrouille le mode.
+
+en Click movement
+fr Mouvement d'un clic
+
+en A press that moved more than this is a drag, never a click.
+fr Un appui qui a bougé de plus que cette distance est un glissé, jamais un clic.
+
+en Input
+fr Saisie
+
+en Key repeat delay
+fr Délai de répétition des touches
+
+en A held key repeats after this long, where the system does not say (Wayland, until the compositor does).
+fr Une touche maintenue se répète après ce délai, là où le système ne le dit pas (Wayland, tant que le compositeur ne le dit pas).
+
+en Key repeat rate
+fr Vitesse de répétition des touches
+
+en Then this many times a second, likewise. 0: no repeat.
+fr Puis autant de fois par seconde, de même. 0 : aucune répétition.
+
+en Button repeat delay
+fr Délai de répétition des boutons
+
+en A held button (a number's − and +, a scroll bar's arrow) repeats after this long.
+fr Un bouton maintenu (le − et le + d'un nombre, la flèche d'une barre de défilement) se répète après ce délai.
+
+en Button repeat interval
+fr Intervalle de répétition des boutons
+
+en Then once every this much.
+fr Puis une fois à chaque intervalle.
+
+en Undo steps
+fr Étapes d'annulation
+
+en The edits a text field remembers to undo.
+fr Les modifications qu'un champ de texte retient pour les annuler.
+
+en Undo merge
+fr Regroupement des annulations
+
+en Typing within this much of the previous edit is the same undo step. 0: each edit is a step.
+fr Une saisie faite moins de ce délai après la modification précédente est la même étape d'annulation. 0 : chaque modification est une étape.
+
+en Type to find
+fr Taper pour trouver
+
+en Keys typed in a list within this much of each other add up to one word, which the list goes to.
+fr Les touches tapées dans une liste à moins de ce délai les unes des autres forment un mot, vers lequel la liste va.
+
+en Zoom step
+fr Pas du zoom
+
+en Ctrl+wheel, Ctrl+= and Ctrl+- multiply or divide the zoom by this.
+fr Ctrl+molette, Ctrl+= et Ctrl+- multiplient ou divisent le zoom par ce nombre.
+
+en Shift step
+fr Pas avec Maj
+
+en Shift multiplies the step of a slider or a number (a key, a notch of the wheel, a button).
+fr Maj multiplie le pas d'un curseur ou d'un nombre (une touche, un cran de la molette, un bouton).
+
+en Ctrl step
+fr Pas avec Ctrl
+
+en Ctrl multiplies the step of a number in text.
+fr Ctrl multiplie le pas d'un nombre dans un texte.
+
+en Alt step
+fr Pas avec Alt
+
+en Alt multiplies the step of a number in text.
+fr Alt multiplie le pas d'un nombre dans un texte.
+
+en Page step
+fr Pas d'une page
+
+en Page Up and Page Down move a slider, or a number in text, this many steps.
+fr Pg préc et Pg suiv déplacent un curseur, ou un nombre dans un texte, de ce nombre de pas.
+
+en Delays and menus
+fr Délais et menus
+
+en Tooltip delay
+fr Délai des infobulles
+
+en The pointer rests this long on something before its tooltip shows.
+fr Le pointeur reste ce temps sur un élément avant que son infobulle s'affiche.
+
+en Submenu delay
+fr Délai des sous-menus
+
+en The pointer rests this long on a submenu's item before it opens, or before another closes.
+fr Le pointeur reste ce temps sur l'élément d'un sous-menu avant qu'il s'ouvre, ou avant qu'un autre se ferme.
+
+en Menu item height
+fr Hauteur des éléments de menu
+
+en The height of a menu's item, times the density.
+fr La hauteur d'un élément de menu, multipliée par la densité.
+
+en Colour fade
+fr Fondu des couleurs
+
+en A change of theme fades every colour for this long.
+fr Un changement de thème fait passer chaque couleur en fondu pendant cette durée.
+
+en Updates
+fr Mises à jour
+
+en Update by itself
+fr Mise à jour automatique
+
+en Look for a new version of {} now and then, and install it: it takes effect at the next start.
+fr {} recherche de temps en temps une nouvelle version et l'installe : elle prend effet au prochain démarrage.
+
+en Channel
+fr Canal
+
+en The releases {} installs. Each channel publishes its own, signed for that channel.
+fr Les versions installées par {}. Chaque canal publie les siennes, signées pour ce canal.
+
+en Address
+fr Adresse
+
+en Where the updates are published (a folder of the web).
+fr L'endroit où les mises à jour sont publiées (un dossier du web).
+
+en Rendering
+fr Rendu
+
+en Presentation
+fr Présentation
+
+en Vsync: each picture waits for the screen's refresh, whole. Tearing: it is shown at once, a picture may be cut where the screen was.
+fr Synchronisation verticale : chaque image attend le rafraîchissement de l'écran et s'affiche entière. Sans synchronisation : elle s'affiche tout de suite ; une image peut être coupée en deux là où l'écran en était (déchirure).
+
+en Vsync
+fr Synchronisation verticale
+
+en Tearing
+fr Sans synchronisation (déchirures possibles)
+
+en Frames queued
+fr Images en file
+
+en The pictures that may wait for the screen. 1: the least delay from a key to the screen; more: steadier under load.
+fr Les images qui peuvent attendre l'écran. 1 : le moins de délai d'une touche à l'écran ; plus : plus régulier sous la charge.
+
+en Frame rate
+fr Images par seconde
+
+en The most pictures a second, when something moves (nothing moving, nothing is drawn): the screen's rate, a number, or no limit. Above the screen's rate, the newest picture shows: not smoother, but quicker to answer, for more power.
+fr Le plus d'images par seconde quand quelque chose bouge (rien ne bouge, rien n'est dessiné) : la fréquence de l'écran, un nombre, ou aucune limite. Au-dessus de celle de l'écran, l'image la plus récente s'affiche : pas plus fluide, mais plus prompte à répondre, pour plus d'énergie.
+
+en Screen
+fr Écran
+
+en Uncapped
+fr Sans limite
+
+en Each picture redraws only what changed in the interface.
+fr Chaque image ne redessine que ce qui a changé dans l'interface.
+
+en Blur limit
+fr Limite du flou
+
+en A blur wider than this is computed on a smaller picture: faster, softer.
+fr Un flou plus large que cette limite est calculé sur une image plus petite : plus rapide, plus doux.
+
+en Filter precision
+fr Précision des filtres
+
+en The pictures of filters (blurs, shadows) in 16-bit floats, or in 8 bits: half the memory, a little banding.
+fr Les images des filtres (flous, ombres) en flottants de 16 bits, ou en 8 bits : moitié moins de mémoire, un peu d'effet de bandes.
+
+en 16-bit floats
+fr Flottants 16 bits
+
+en 8 bits
+fr 8 bits
+
+en Keys
+fr Touches
+
+en Your keys
+fr Vos touches
+
+en The keys you set for commands, each in place of the command's own: an id, its keys ("tab_new=Ctrl+M, T;terminal=F7"). Ctrl+Enter on a command of the palette sets one.
+fr Les touches que vous avez choisies pour des commandes, chacune à la place de celles de la commande : un identifiant, ses touches (« tab_new=Ctrl+M, T;terminal=F7 »). Ctrl+Entrée sur une commande de la palette en choisit une.
+
+en Your aliases
+fr Vos alias
+
+en Letters that find a command in the palette, typed whole: an alias, an id ("nf=new_folder"). Alt+Enter on a command of the palette makes the letters typed its alias.
+fr Des lettres qui trouvent une commande dans la palette, tapées en entier : un alias, un identifiant (« nf=new_folder »). Alt+Entrée sur une commande de la palette fait des lettres tapées son alias.
+
+en How held keys and buttons repeat, what an undo takes back, and how far a step of a number goes.
+fr Comment les touches et les boutons maintenus se répètent, ce qu'une annulation défait, et de combien un nombre avance à chaque pas.
+
+en How long the interface waits before a tooltip or a submenu shows, how tall a menu's items are, and how long a change of theme fades.
+fr Combien de temps l'interface attend avant d'afficher une info-bulle ou un sous-menu, la hauteur des éléments d'un menu, et la durée du fondu d'un changement de thème.
+
+en How the interface's pictures are made and sent to the screen: the delay from a key to the screen, the work of the graphics card.
+fr Comment les images de l'interface sont produites et envoyées à l'écran : le délai entre une touche et l'écran, le travail de la carte graphique.
+
+en The keys and the aliases you set from the command palette. The reset of a field removes them all.
+fr Les touches et les alias que vous avez choisis depuis la palette de commandes. La réinitialisation d'un champ les retire tous.
+
+en The file could not be written.
+fr Le fichier n'a pas pu être écrit.
+
+en This program's settings (to import)
+fr Réglages de ce programme (pour les importer)
+
+en Export the settings
+fr Exporter les réglages
+
+en Exported to {}.
+fr Exporté dans {}.
+
+en {} could not be written.
+fr {} n'a pas pu être écrit.
+
+en This program's settings
+fr Réglages de ce programme
+
+en Import settings
+fr Importer des réglages
+
+en {} could not be read.
+fr {} n'a pas pu être lu.
+
+en Imported {} settings from {}
+en+ Imported {} settings from {}
+fr {} réglage importé de {}
+fr+ {} réglages importés de {}
+
+en {} refused ({})
+en+ {} refused ({})
+fr {} refusé ({})
+fr+ {} refusés ({})
+
+en {}; {}.
+fr {} ; {}.
+
+en Close {}, then start {} again: its settings and its install move then.
+fr Fermez {}, puis relancez {} : ses réglages et son installation suivront alors.
+
+en Another start of {} is taking over {}: start it again in a moment.
+fr Un autre lancement de {} reprend {} : relancez-le dans un instant.
+
+en {} replaces the install of {}.
+fr {} remplace l'installation de {}.
+
+en {} is installed for every account: an administrator replaces it.
+fr {} est installé pour tous les comptes : un administrateur le remplace.
+
+en {} is still installed in {}: the Nix package replaces it.
+fr {} est encore installé dans {} : le paquet Nix le remplace.
+
+en {} could not replace the install of {}: {}
+fr {} n'a pas pu remplacer l'installation de {} : {}
+
+en The settings and data of {} came along.
+fr Les réglages et les données de {} ont suivi.
+
+en The settings and data of {} came along as a copy: the earlier folder stays in {}.
+fr Les réglages et les données de {} ont suivi sous forme de copie : le dossier d'origine reste dans {}.
+
+en The settings of {} stay in {}: {} had its own already.
+fr Les réglages de {} restent dans {} : {} avait déjà les siens.
+
+en The settings of {} could not move ({}): they stay where they were.
+fr Les réglages de {} n'ont pas pu être déplacés ({}) : ils restent où ils étaient.
+
+en Start {} again to try once more.
+fr Relancez {} pour réessayer.
+
+en The command {} is now {}.
+fr La commande {} est maintenant {}.
+
+en Pin {} to the taskbar again: the pin of {} starts nothing now.
+fr Épinglez de nouveau {} à la barre des tâches : l'épingle de {} ne lance plus rien.
+
+en Install folder
+fr Dossier d'installation
+
+en Done: everything is in place.
+fr Terminé : tout est en place.
+
+en Removed. The program is deleted at the next restart.
+fr Supprimé. Le programme est effacé au prochain redémarrage.
+
+en Removed. The program is deleted when this window closes.
+fr Supprimé. Le programme est effacé à la fermeture de cette fenêtre.
+
+en Removed.
+fr Supprimé.
+
+en Two copies are installed: one for you, one for everyone. Uninstall removes both.
+fr Deux copies sont installées : une pour vous, une pour tous. Désinstaller retire les deux.
+
+en Not installed: this copy runs on its own.
+fr Non installé : cette copie fonctionne seule.
+
+en Installed: this is the installed copy.
+fr Installé : c'est la copie installée.
+
+en The installed program is missing: what is left of it can be repaired or removed.
+fr Le programme installé manque : ce qu'il en reste peut être réparé ou supprimé.
+
+en A copy is installed by an earlier setup: Repair puts this copy in its place.
+fr Une copie est installée par une installation antérieure : Réparer met cette copie à sa place.
+
+en An older copy is installed ({}): upgrade it to {}?
+fr Une copie plus ancienne est installée ({}) : la mettre à niveau vers {} ?
+
+en A newer copy is installed ({}): this one ({}) is older.
+fr Une copie plus récente est installée ({}) : celle-ci ({}) est plus ancienne.
+
+en A copy is installed ({}): this one runs on its own.
+fr Une copie est installée ({}) : celle-ci fonctionne seule.
+
+en Uninstalled: the program is deleted at the next restart.
+fr Désinstallé : le programme est effacé au prochain redémarrage.
+
+en Uninstalled: the program is deleted when this window closes.
+fr Désinstallé : le programme est effacé à la fermeture de cette fenêtre.
+
+en Installed by Nix. An earlier install left files here: they can be removed.
+fr Installé par Nix. Une installation antérieure a laissé des fichiers ici : ils peuvent être supprimés.
+
+en Installed by Nix: the Nix package has the menu entry and the icon.
+fr Installé par Nix : le paquet Nix a l'entrée du menu et l'icône.
+
+en {} Setup
+fr Installation : {}
+
+en Install for everyone
+fr Installer pour tous
+
+en Install for me only
+fr Installer pour moi seul
+
+en Upgrade to {}
+fr Passer à {}
+
+en Go back to {}
+fr Revenir à {}
+
+en Replace the installed copy
+fr Remplacer la copie installée
+
+en Repair
+fr Réparer
+
+en Update the shortcuts
+fr Mettre à jour les raccourcis
+
+en Install
+fr Installer
+
+en Not installed
+fr Non installé
+
+en {} is installed
+fr {} est installé
+
+en Installed
+fr Installé
+
+en Repair {}
+fr Réparer {}
+
+en To repair
+fr À réparer
+
+en Upgrade {}
+fr Mettre à niveau {}
+
+en Older installed
+fr Plus ancien installé
+
+en Replace {}
+fr Remplacer {}
+
+en Newer installed
+fr Plus récent installé
+
+en Other copy
+fr Autre copie
+
+en {} is uninstalled
+fr {} est désinstallé
+
+en Removed
+fr Supprimé
+
+en {} from Nix
+fr {} par Nix
+
+en Nix package
+fr Paquet Nix
+
+en Reading the install…
+fr Lecture de l'installation…
+
+en   ·  v{} installed
+fr   ·  v{} installée
+
+en Managed by Nix
+fr Géré par Nix
+
+en Nix installs and updates {}.
+fr Nix installe et met à jour {}.
+
+en By
+fr Par
+
+en Installed program
+fr Programme installé
+
+en Install location
+fr Emplacement de l'installation
+
+en Choose…
+fr Choisir…
+
+en Install for
+fr Installer pour
+
+en Everyone on this computer
+fr Tous les comptes de cet ordinateur
+
+en Only me
+fr Moi seul
+
+en The copy installed for you goes once this one is in place.
+fr La copie installée pour vous part une fois celle-ci en place.
+
+en The copy for everyone goes once yours is in place: an administrator allows it.
+fr La copie pour tous part une fois la vôtre en place : un administrateur l'autorise.
+
+en Options
+fr Options
+
+en Shortcut on the Desktop
+fr Raccourci sur le Bureau
+
+en Only with an install for everyone: Task Manager is the same for every account on this computer.
+fr Seulement avec une installation pour tous : le Gestionnaire des tâches est le même pour tous les comptes de cet ordinateur.
+
+en Details
+fr Détails
+
+en Click again to remove
+fr Cliquez encore pour supprimer
+
+en Click again to uninstall
+fr Cliquez encore pour désinstaller
+
+en Remove what is left
+fr Supprimer ce qui reste
+
+en Uninstall
+fr Désinstaller
+
+en This copy
+fr Cette copie
+
+en On NixOS, a Nix package is the better install: Nix updates it. An install here makes this copy run by itself (nix-build makes the libraries it needs).
+fr Sous NixOS, un paquet Nix est la meilleure installation : Nix le met à jour. Installé ici, ce programme fonctionne sans Nix : nix-build crée les bibliothèques dont il a besoin.
+
+en Working…
+fr En cours…
+
+en not there
+fr absent
+
+en Copy {}
+fr Copier {}
+
+en Close
+fr Fermer
+
+en Not now
+fr Pas maintenant
+
+en Do not install
+fr Ne pas installer
+
+en Open the installed copy
+fr Ouvrir la copie installée
+
+en Installed for
+fr Installé pour
+
+en Version installed
+fr Version installée
+
+en Location of this copy
+fr Emplacement de cette copie
+
+en With the session
+fr Avec la session
+
+en On the PATH
+fr Dans le PATH
+
+en Every account
+fr Tous les comptes
+
+en You
+fr Vous
+
+en {} (the installed copy)
+fr {} (la copie installée)
+
+en yes
+fr oui
+
+en yes (with its console launcher)
+fr oui (avec son lanceur de console)
+
+en Installed, but the other copy is still there: {}
+fr Installé, mais l'autre copie est toujours là : {}
+
+en Nothing was installed: {}
+fr Rien n'a été installé : {}
+
+en the install folder is unknown
+fr le dossier d'installation est inconnu
+
+en An install for everyone is updated by an administrator.
+fr Une installation pour tous est mise à jour par un administrateur.
+
+en Nothing was uninstalled: {}
+fr Rien n'a été désinstallé : {}
+
+en Applications menu
+fr Menu des applications
+
+en Icons
+fr Icônes
+
+en Installed. Start it from the applications menu, or now:
+fr Installé. Lancez-le depuis le menu des applications, ou maintenant :
+
+en Installed, but the menu entry, an icon or a file is missing.
+fr Installé, mais il manque l'entrée du menu, une icône ou un fichier.
+
+en In /opt, for every account. The system asks for an administrator's password now, and for each update.
+fr Dans /opt, pour tous les comptes. Le système demande le mot de passe d'un administrateur maintenant, et à chaque mise à jour.
+
+en In your home folder, with no administrator. Updates install by themselves.
+fr Dans votre dossier personnel, sans administrateur. Les mises à jour s'installent seules.
+
+ctx setup key
+en Start menu
+fr Menu Démarrer
+
+en Settings > Apps
+fr Paramètres > Applications
+
+en Installed. Start it from the Start menu, or now:
+fr Installé. Lancez-le depuis le menu Démarrer, ou maintenant :
+
+en Installed, but a shortcut, the Settings entry or a file is missing.
+fr Installé, mais il manque un raccourci, l'entrée des Paramètres ou un fichier.
+
+en In Program Files, for every account. Windows asks for an administrator now, and for each update.
+fr Dans Program Files, pour tous les comptes. Windows demande un administrateur maintenant, et à chaque mise à jour.
+
+en In your profile, with no administrator. Updates install by themselves.
+fr Dans votre profil, sans administrateur. Les mises à jour s'installent seules.
+
+en Waiting for the system's answer…
+fr En attente de la réponse du système…
+
+en Works in every program: {}.
+fr Marche dans tous les programmes : {}.
+
+en The system gave other keys: {}. Change them in its shortcut settings.
+fr Le système a donné d'autres touches : {}. Changez-les dans ses réglages de raccourcis.
+
+en No keys.
+fr Aucune touche.
+
+en The system gave no keys yet: choose them in its shortcut settings.
+fr Le système n'a encore donné aucune touche : choisissez-les dans ses réglages de raccourcis.
+
+en {:q} is not a shortcut: click the field and press the keys.
+fr {:q} n'est pas un raccourci : cliquez dans le champ et appuyez sur les touches.
+
+en Another program holds {}: choose other keys.
+fr Un autre programme utilise {} : choisissez d'autres touches.
+
+en The system refused this shortcut.
+fr Le système a refusé ce raccourci.
+
+en This desktop gives programs no shortcuts of their own: bind the keys in its own settings.
+fr Ce bureau ne donne pas de raccourcis propres aux programmes : associez les touches dans ses propres réglages.
+
+en {} day, {} h {} min
+en+ {} days, {} h {} min
+fr {} jour, {} h {} min
+fr+ {} jours, {} h {} min
+
+en {} h {} min
+fr {} h {} min
+
+en {} min
+fr {} min
+
+en {} s
+fr {} s
+
+en {}s
+fr {} s
+
+en {}m {:02}s
+fr {} min {:02} s
+
+en {}h {:02}m
+fr {} h {:02} min
+
+en {}d {:02}h
+fr {} j {:02} h
+
+en now
+fr maintenant
+
+en {}m
+fr {} min
+
+en {}h
+fr {} h
+
+en {}d
+fr {} j
+
+en {}w
+fr {} sem.
+
+en am
+fr am
+
+en pm
+fr pm
+
+ctx month
+en Jan
+fr janv.
+
+ctx month
+en Feb
+fr févr.
+
+ctx month
+en Mar
+fr mars
+
+ctx month
+en Apr
+fr avr.
+
+ctx month
+en May
+fr mai
+
+ctx month
+en Jun
+fr juin
+
+ctx month
+en Jul
+fr juil.
+
+ctx month
+en Aug
+fr août
+
+ctx month
+en Sep
+fr sept.
+
+ctx month
+en Oct
+fr oct.
+
+ctx month
+en Nov
+fr nov.
+
+ctx month
+en Dec
+fr déc.
+
+ctx date
+en {} {}
+fr {1} {0}
+
+ctx date and year
+en {} {}
+fr {} {}
+
+en today {}
+fr aujourd'hui {}
+
+en yesterday
+fr hier
+
+en yesterday {}
+fr hier {}
+
+ctx weekday and clock
+en {} {}
+fr {} {}
+
+en {}, {}
+fr {}, {}
+
+ctx weekday
+en Sunday
+fr dimanche
+
+ctx weekday
+en Monday
+fr lundi
+
+ctx weekday
+en Tuesday
+fr mardi
+
+ctx weekday
+en Wednesday
+fr mercredi
+
+ctx weekday
+en Thursday
+fr jeudi
+
+ctx weekday
+en Friday
+fr vendredi
+
+ctx weekday
+en Saturday
+fr samedi
+
+ctx per second
+en /s
+fr /s
+
+en {} bit
+fr {} bit
+
+en {} B
+fr {} o
+
+en kbit
+fr kbit
+
+en Mbit
+fr Mbit
+
+en Gbit
+fr Gbit
+
+en Tbit
+fr Tbit
+
+en Pbit
+fr Pbit
+
+en kB
+fr ko
+
+en KB
+fr Ko
+
+en MB
+fr Mo
+
+en GB
+fr Go
+
+en TB
+fr To
+
+en PB
+fr Po
+
+en About {}
+fr À propos de {}
+
+en Version
+fr Version
+
+en Toolkit
+fr Boîte à outils
+
+en Website
+fr Site web
+
+en Online release notes
+fr Notes en ligne
+
+en Copy version
+fr Copier la version
+
+en Version copied.
+fr Version copiée.
+
+en Copy diagnostics
+fr Copier les diagnostics
+
+en Diagnostics copied.
+fr Diagnostics copiés.
+
+en Previous
+fr Précédent
+
+en Acknowledge
+fr Acquitter
+
+en Next
+fr Suivant
+
+en Red
+fr Rouge
+
+en Green
+fr Vert
+
+en Blue
+fr Bleu
+
+en Hue
+fr Teinte
+
+en Saturation
+fr Saturation
+
+en Lightness
+fr Luminosité
+
+en Brightness
+fr Valeur
+
+en Chroma
+fr Chroma
+
+en Colour picker
+fr Sélecteur de couleur
+
+en Take back the colour it had
+fr Reprendre la couleur d'avant
+
+en New colour
+fr Nouvelle couleur
+
+en Opacity
+fr Opacité
+
+en Colour
+fr Couleur
+
+en Cancel
+fr Annuler
+
+en {} (Enter)
+fr {} (Entrée)
+
+en and {} more
+en+ and {} more
+fr et {} autre
+fr+ et {} autres
+
+en OK
+fr OK
+
+en Dock {} to
+fr Ancrer {}
+
+en Into this stack
+fr Dans cette pile
+
+en At its left
+fr À sa gauche
+
+en At its right
+fr À sa droite
+
+en Above it
+fr Au-dessus
+
+en Below it
+fr En dessous
+
+en At the left edge
+fr Au bord gauche
+
+en At the right edge
+fr Au bord droit
+
+en At the top edge
+fr Au bord haut
+
+en At the bottom edge
+fr Au bord bas
+
+en Float
+fr Détacher
+
+en Dock back
+fr Ré-ancrer
+
+en Move the tab left
+fr Déplacer l'onglet à gauche
+
+en Move the tab right
+fr Déplacer l'onglet à droite
+
+en Close {}
+fr Fermer {}
+
+en Stack menu
+fr Menu de la pile
+
+en (empty)
+fr (vide)
+
+en Open in a window
+fr Ouvrir dans une fenêtre
+
+en floating panel
+fr panneau flottant
+
+en Home
+fr Dossier personnel
+
+en Desktop
+fr Bureau
+
+en Documents
+fr Documents
+
+en Downloads
+fr Téléchargements
+
+en Pictures
+fr Images
+
+en Music
+fr Musique
+
+en Videos
+fr Vidéos
+
+en You are not allowed to read it.
+fr Vous n'avez pas le droit de le lire.
+
+en It is not there any more.
+fr Il n'existe plus.
+
+en Something of this name is there already.
+fr Un élément de ce nom existe déjà.
+
+en The folder could not be read: {}.
+fr Le dossier n'a pas pu être lu : {}.
+
+en {} could not be reached: {}
+fr {} n'a pas pu être atteint : {}
+
+en {}: this system reaches no such place by a path.
+fr {} : ce système n'atteint pas ce genre d'endroit par un chemin.
+
+en {} is not a place this program knows.
+fr {} n'est pas un endroit que ce programme connaît.
+
+en The file could not be read: {}.
+fr Le fichier n'a pas pu être lu : {}.
+
+en The folder could not be made: {}.
+fr Le dossier n'a pas pu être créé : {}.
+
+en It could not be renamed: {}.
+fr Il n'a pas pu être renommé : {}.
+
+en {} item could not be moved to the trash.
+en+ {} items could not be moved to the trash.
+fr {} élément n'a pas pu être mis à la corbeille.
+fr+ {} éléments n'ont pas pu être mis à la corbeille.
+
+en {} item could not be put back.
+en+ {} items could not be put back.
+fr {} élément n'a pas pu être remis en place.
+fr+ {} éléments n'ont pas pu être remis en place.
+
+en Name
+fr Nom
+
+en Size
+fr Taille
+
+en Modified
+fr Modifié
+
+en Kind
+fr Genre
+
+en This source lists no folder.
+fr Cette source ne liste aucun dossier.
+
+en New folder
+fr Nouveau dossier
+
+en A folder's name has no separator in it.
+fr Le nom d'un dossier ne contient pas de séparateur.
+
+en Folder
+fr Dossier
+
+en File
+fr Fichier
+
+en Image
+fr Image
+
+en Code
+fr Code
+
+en Archive
+fr Archive
+
+en Text
+fr Texte
+
+en Link
+fr Lien
+
+en Places
+fr Emplacements
+
+en Recent
+fr Récents
+
+en No preview
+fr Pas d'aperçu
+
+en Select a file to see it here.
+fr Sélectionnez un fichier pour le voir ici.
+
+en Reading…
+fr Lecture…
+
+en Copy path
+fr Copier le chemin
+
+en Copy name
+fr Copier le nom
+
+en Copy relative path
+fr Copier le chemin relatif
+
+en Open with its program
+fr Ouvrir avec son programme
+
+en Show in folder
+fr Afficher dans le dossier
+
+en Rename
+fr Renommer
+
+en Move to the trash
+fr Mettre à la corbeille
+
+en Open with
+fr Ouvrir avec
+
+en The new name
+fr Le nouveau nom
+
+en A name has no separator in it.
+fr Un nom ne contient pas de séparateur.
+
+en Nothing was moved to the trash
+fr Rien n'a été mis à la corbeille
+
+en {} moved to the trash
+fr {} mis à la corbeille
+
+en {} item moved to the trash
+en+ {} items moved to the trash
+fr {} élément mis à la corbeille
+fr+ {} éléments mis à la corbeille
+
+en Click to undo.
+fr Cliquez pour annuler.
+
+en The name was not changed
+fr Le nom n'a pas été changé
+
+en Not everything was put back
+fr Tout n'a pas été remis en place
+
+en Replace {}?
+fr Remplacer {} ?
+
+en A file of this name is in this folder already. Saving replaces it.
+fr Un fichier de ce nom est déjà dans ce dossier. L'enregistrer le remplace.
+
+en Replace
+fr Remplacer
+
+en Open
+fr Ouvrir
+
+en Save as
+fr Enregistrer sous
+
+en Save
+fr Enregistrer
+
+en Choose a folder
+fr Choisir un dossier
+
+en Choose
+fr Choisir
+
+en Back (Alt+Left)
+fr Précédent (Alt+Gauche)
+
+en Forward (Alt+Right)
+fr Suivant (Alt+Droite)
+
+en Up (Backspace)
+fr Dossier parent (Retour arrière)
+
+en A folder's path
+fr Le chemin d'un dossier
+
+en In subfolders
+fr Dans les sous-dossiers
+
+en Show the preview (Alt+P)
+fr Afficher l’aperçu (Alt+P)
+
+en Hide the preview (Alt+P)
+fr Masquer l’aperçu (Alt+P)
+
+en View (Ctrl+wheel, Ctrl+= and Ctrl+-)
+fr Vue (Ctrl+molette, Ctrl+= et Ctrl+-)
+
+en View
+fr Vue
+
+en Preview
+fr Aperçu
+
+en This folder may not be read
+fr Ce dossier ne peut pas être lu
+
+en This folder could not be read
+fr Ce dossier n'a pas pu être lu
+
+en Try again
+fr Réessayer
+
+en Reading this folder…
+fr Lecture de ce dossier…
+
+en This folder is empty
+fr Ce dossier est vide
+
+en Nothing here matches the filter
+fr Rien ici ne correspond au filtre
+
+en Nothing here to show
+fr Rien à afficher ici
+
+en Files
+fr Fichiers
+
+en The search failed
+fr La recherche a échoué
+
+en Searching…
+fr Recherche en cours…
+
+en Nothing found.
+fr Rien n'a été trouvé.
+
+en The new folder's name
+fr Le nom du nouveau dossier
+
+en Type
+fr Type
+
+en Shift+Ctrl+N
+fr Maj+Ctrl+N
+
+en Hidden files
+fr Fichiers cachés
+
+en New file
+fr Nouveau fichier
+
+en Duplicate
+fr Dupliquer
+
+en Cut
+fr Couper
+
+en Paste
+fr Coller
+
+en Show in the file manager
+fr Afficher dans le gestionnaire de fichiers
+
+en Open in a terminal
+fr Ouvrir dans un terminal
+
+en Expand all here
+fr Tout déplier ici
+
+en Collapse all
+fr Tout replier
+
+en Refresh
+fr Actualiser
+
+en copy
+fr copie
+
+en Not renamed
+fr Pas renommé
+
+en A name cannot be empty.
+fr Un nom ne peut pas être vide.
+
+en A name cannot be a dot or two dots.
+fr Un nom ne peut pas être un point ou deux points.
+
+en A name has no control character in it.
+fr Un nom ne contient pas de caractère de contrôle.
+
+en A name on Windows has no < > : | ? * or double quote in it.
+fr Sous Windows, un nom ne contient ni < > : | ? * ni guillemet droit.
+
+en A name on Windows does not end with a dot or a space.
+fr Sous Windows, un nom ne finit pas par un point ou une espace.
+
+en Windows keeps the name {} for a device.
+fr Windows réserve le nom {} à un périphérique.
+
+en an entry of that name is already there
+fr une entrée de ce nom existe déjà
+
+en it could not be moved to the trash
+fr impossible de le mettre à la corbeille
+
+en it could not be put back
+fr impossible de le remettre en place
+
+en a folder cannot go into itself
+fr un dossier ne peut pas aller dans lui-même
+
+en copied, but the original could not be removed
+fr copié, mais l'original n'a pas pu être supprimé
+
+en no terminal could be started
+fr aucun terminal n'a pu être lancé
+
+en The file was not made
+fr Le fichier n'a pas été créé
+
+en The folder was not made
+fr Le dossier n'a pas été créé
+
+en Not duplicated
+fr Pas dupliqué
+
+en Not moved to the trash
+fr Pas mis à la corbeille
+
+en Not put back
+fr Pas remis en place
+
+en Not copied
+fr Pas copié
+
+en Not moved
+fr Pas déplacé
+
+en No terminal
+fr Aucun terminal
+
+en {}+ found
+fr {}+ trouvés
+
+en {} found
+en+ {} found
+fr {} trouvé
+fr+ {} trouvés
+
+en Filter the files
+fr Filtrer les fichiers
+
+en Find
+fr Rechercher
+
+en No results
+fr Aucun résultat
+
+en {} result
+en+ {} results
+fr {} résultat
+fr+ {} résultats
+
+en Match case (Alt+C)
+fr Respecter la casse (Alt+C)
+
+en Whole word (Alt+W)
+fr Mot entier (Alt+W)
+
+en Previous match (Shift+Enter)
+fr Résultat précédent (Maj+Entrée)
+
+en Next match (Enter)
+fr Résultat suivant (Entrée)
+
+en Close (Escape)
+fr Fermer (Échap)
+
+en Features ({})
+fr Fonctionnalités ({})
+
+en Features
+fr Fonctionnalités
+
+en The font's OpenType features
+fr Les fonctionnalités OpenType de la police
+
+en Defaults
+fr Par défaut
+
+en Stylistic sets and variants
+fr Jeux stylistiques et variantes
+
+en Numbers
+fr Chiffres
+
+en Ligatures
+fr Ligatures
+
+en Letter forms
+fr Formes des lettres
+
+en {} (default)
+fr {} (par défaut)
+
+en Font
+fr Police
+
+en Search fonts
+fr Chercher une police
+
+en Other families
+fr Autres familles
+
+en monospace
+fr chasse fixe
+
+en {} OpenType features available
+fr {} fonctionnalités OpenType disponibles
+
+en No OpenType features
+fr Aucune fonctionnalité OpenType
+
+en Embedded
+fr Intégrée
+
+en {} · weights {}–{}
+fr {} · graisses {}–{}
+
+en {} · 1 weight
+fr {} · 1 graisse
+
+en {} · {} weights
+fr {} · {} graisses
+
+en Press the keys…
+fr Appuyez sur les touches…
+
+en Click, then press the keys
+fr Cliquez, puis appuyez sur les touches
+
+en Shortcut: {}
+fr Raccourci : {}
+
+en Keys of a command
+fr Touches d'une commande
+
+en Keys for {}
+fr Touches de {}
+
+en Press the keys: two for a sequence. Enter keeps them, Escape gives up, Backspace first gives the command its own keys again.
+fr Appuyez sur les touches : deux pour une séquence. Entrée les garde, Échap abandonne, Retour arrière en premier rend à la commande ses propres touches.
+
+en This key opens the command palette.
+fr Cette touche ouvre la palette de commandes.
+
+en This key does nothing while you type in a field.
+fr Cette touche ne fait rien pendant que vous tapez dans un champ.
+
+en Keep
+fr Garder
+
+en Issued
+fr Émise
+
+en Order
+fr Commande
+
+en CERTIFIED
+fr CERTIFIÉ
+
+en {} licence, {}: {}
+fr Licence {}, {} : {}
+
+en , issued {}
+fr , émise le {}
+
+en , order {}
+fr , commande {}
+
+en Turn over
+fr Retourner
+
+en Done
+fr Terminé
+
+en Drag the card to turn it; the arrows turn it too; Escape brings it back
+fr Faites glisser la carte pour la tourner ; les flèches la tournent aussi ; Échap la ramène
+
+en Turn the card over
+fr Retourner la carte
+
+en Undo
+fr Annuler
+
+en Redo
+fr Rétablir
+
+en Delete
+fr Supprimer
+
+ctx key
+en Del
+fr Suppr
+
+en Select all
+fr Tout sélectionner
+
+en Hide the password
+fr Masquer le mot de passe
+
+en Show the password
+fr Afficher le mot de passe
+
+en Clear
+fr Effacer
+
+en Tools
+fr Outils
+
+en Select and move
+fr Sélectionner et déplacer
+
+en Rectangle
+fr Rectangle
+
+en Ellipse
+fr Ellipse
+
+en Arrow
+fr Flèche
+
+en Line
+fr Trait
+
+en Pen
+fr Stylo
+
+en Highlighter
+fr Surligneur
+
+en Pixelate
+fr Pixeliser
+
+en Blur
+fr Flouter
+
+en Crop
+fr Recadrer
+
+en Edit
+fr Édition
+
+en Delete the selection
+fr Supprimer la sélection
+
+en Select every mark
+fr Tout sélectionner
+
+en Duplicate the selection
+fr Dupliquer la sélection
+
+en Bring to front
+fr Mettre au premier plan
+
+en Bring forward
+fr Avancer
+
+en Send backward
+fr Reculer
+
+en Send to back
+fr Mettre à l’arrière-plan
+
+en Remove the crop
+fr Annuler le recadrage
+
+en Zoom in
+fr Zoom avant
+
+en Zoom out
+fr Zoom arrière
+
+en Fit the picture
+fr Ajuster l’image
+
+en Actual size
+fr Taille réelle
+
+en Style
+fr Style
+
+en Fill
+fr Remplissage
+
+en No fill
+fr Sans remplissage
+
+en Width
+fr Épaisseur
+
+en Corners
+fr Coins
+
+en Solid
+fr Plein
+
+en Dashed
+fr Tirets
+
+en Dotted
+fr Pointillés
+
+en Path
+fr Chemin
+
+en Straight: drag its middle to bend it
+fr Droite : tirez son milieu pour la courber
+
+en Freehand
+fr À main levée
+
+en Heads
+fr Pointes
+
+en End
+fr Fin
+
+en Start
+fr Démarrer
+
+en Both
+fr Les deux
+
+en Bold
+fr Gras
+
+en Look
+fr Aspect
+
+en Plain
+fr Simple
+
+en Outline
+fr Contour
+
+en Box
+fr Encadré
+
+en Cells
+fr Cases
+
+en Steps
+fr Étapes
+
+en Add
+fr Ajouter
+
+en Back to content
+fr Retour au contenu
+
+en Fit the graph in view (F)
+fr Ajuster le graphe à la vue (F)
+
+en Graph
+fr Graphe
+
+en node graph
+fr graphe de nœuds
+
+en {} of {} here · Alt+wheel for the next
+fr {} sur {} ici · Alt+molette pour le suivant
+
+en No shortcut
+fr Aucun raccourci
+
+en The default
+fr Par défaut
+
+en Choose an application…
+fr Choisir une application…
+
+en {} did not start.
+fr {} n’a pas démarré.
+
+en Open {} with
+fr Ouvrir {} avec
+
+en Search applications
+fr Rechercher une application
+
+en Applications
+fr Applications
+
+en No application
+fr Aucune application
+
+en {} more: type to narrow them
+fr {} de plus : tapez pour les réduire
+
+en Always use for this type
+fr Toujours utiliser pour ce type
+
+en {} could not be kept for this type.
+fr {} n'a pas pu être retenu pour ce type.
+
+en Commands
+fr Commandes
+
+en Go to
+fr Aller à
+
+en Paths
+fr Chemins
+
+en Secrets
+fr Secrets
+
+en {}: reading…
+fr {} : lecture…
+
+en {}: could not read ({})
+fr {} : lecture impossible ({})
+
+en Put back
+fr Remettre
+
+en Run
+fr Lancer
+
+en Views
+fr Vues
+
+en Set a key
+fr Choisir une touche
+
+en Make the letters its alias
+fr Faire des lettres son alias
+
+en Show
+fr Afficher
+
+en Hide
+fr Masquer
+
+en Show {}
+fr Afficher {}
+
+en Hide {}
+fr Masquer {}
+
+en At the side
+fr Sur le côté
+
+en Below
+fr En dessous
+
+en Move to {}
+fr Déplacer vers {}
+
+en The folders above
+fr Les dossiers au-dessus
+
+en Type a path
+fr Taper un chemin
+
+en Saturation and value
+fr Saturation et valeur
+
+en Hue and saturation
+fr Teinte et saturation
+
+en Fit
+fr Ajuster
+
+en QR code: {}
+fr Code QR : {}
+
+en Marks
+fr Repères
+
+en Type to search
+fr Tapez pour rechercher
+
+en Every step is done
+fr Toutes les étapes sont terminées
+
+en in progress
+fr en cours
+
+en failed
+fr en échec
+
+en waiting
+fr en attente
+
+en Step {} of {}
+fr Étape {} sur {}
+
+en Scroll left
+fr Faire défiler vers la gauche
+
+en Scroll right
+fr Faire défiler vers la droite
+
+en Scroll up
+fr Faire défiler vers le haut
+
+en Scroll down
+fr Faire défiler vers le bas
+
+en Move tab to new window
+fr Déplacer l'onglet dans une nouvelle fenêtre
+
+en Tab lifted
+fr Onglet soulevé
+
+en New window
+fr Nouvelle fenêtre
+
+en Position {} of {}
+fr Position {} sur {}
+
+en Tab moved
+fr Onglet déplacé
+
+en Tab moved to a new window
+fr Onglet déplacé dans une nouvelle fenêtre
+
+en Tab not moved
+fr Onglet non déplacé
+
+en Reset {}
+fr Réinitialiser {}
+
+en Unsorted
+fr Non trié
+
+en Columns
+fr Colonnes
+
+en Default columns
+fr Colonnes par défaut
+
+en Names
+fr Noms
+
+en Small cards
+fr Petites cartes
+
+en Cards
+fr Cartes
+
+en Large cards
+fr Grandes cartes
+
+en Huge cards
+fr Très grandes cartes
+
+en More tools
+fr Plus d'outils
+
+en Detach
+fr Détacher
+
+en Re-attach
+fr Rattacher
+
+en Close view
+fr Fermer la vue
+
+en Detach into a window
+fr Détacher dans une fenêtre
+
+en Open as a floating window
+fr Ouvrir en fenêtre flottante
+
+en Dock left
+fr Ancrer à gauche
+
+en Dock right
+fr Ancrer à droite
+
+en Dock bottom
+fr Ancrer en bas
+
+en Minimise the panel
+fr Réduire le panneau
+
+en Maximise
+fr Agrandir
+
+en Restore
+fr Restaurer
+
+en Close the panel
+fr Fermer le panneau
+
+en New tab
+fr Nouvel onglet
+
+en right click: the panel's menu
+fr clic droit : le menu du panneau
+
+en No window: the system refused it.
+fr Pas de fenêtre : le système l'a refusée.
+
+en floating window
+fr fenêtre flottante
+
+en Panel menu
+fr Menu du panneau
+
+en Open {} in a window
+fr Ouvrir {} dans une fenêtre
+
+en Float {}
+fr Faire flotter {}
+
+en Dock {} to the left
+fr Ancrer {} à gauche
+
+en Dock {} to the right
+fr Ancrer {} à droite
+
+en Dock {} to the bottom
+fr Ancrer {} en bas
+
+en Re-attach {}
+fr Rattacher {}
+
+en Reset to {}
+fr Revenir à {}
+
+ctx window
+en Minimize
+fr Réduire
+
+ctx window
+en Maximize
+fr Agrandir
+
+ctx window
+en Close
+fr Fermer
+
+ctx window
+en Restore
+fr Restaurer
+
+en the update manifest is empty or too large
+fr le manifeste de la mise à jour est vide ou trop grand
+
+en the update signature is not well formed
+fr la signature de la mise à jour est mal formée
+
+en this build has no update key: it cannot check an update
+fr cette version n'a pas de clé de mise à jour : elle ne peut pas vérifier une mise à jour
+
+en the update key built into this build is not valid
+fr la clé de mise à jour de cette version n'est pas valide
+
+en the update is not signed by its publisher (or was altered): refused
+fr la mise à jour n'est pas signée par son éditeur (ou a été modifiée) : refusée
+
+en the update manifest is not understood
+fr le manifeste de la mise à jour n'est pas compris
+
+en the update manifest is of another format
+fr le manifeste de la mise à jour est d'un autre format
+
+en the update manifest is not for this program
+fr le manifeste de la mise à jour n'est pas pour ce programme
+
+en the update is of another channel
+fr la mise à jour est d'un autre canal
+
+en the update is for another platform
+fr la mise à jour est pour un autre système
+
+en the update names an invalid version
+fr la mise à jour indique une version non valide
+
+en the update is not newer than the installed version
+fr la mise à jour n'est pas plus récente que la version installée
+
+en the signed manifest is for another version than the release that carried it
+fr le manifeste signé est pour une autre version que la publication qui le porte
+
+en the update names an unexpected file
+fr la mise à jour indique un fichier inattendu
+
+en the update manifest carries an invalid checksum
+fr le manifeste de la mise à jour porte une somme de contrôle non valide
+
+en the update manifest carries an invalid size
+fr le manifeste de la mise à jour porte une taille non valide
+
+en the downloaded file is not the size that was signed: refused
+fr le fichier téléchargé n'a pas la taille signée : refusé
+
+en the downloaded file does not match its signed checksum: refused
+fr le fichier téléchargé ne correspond pas à sa somme de contrôle signée : refusé
+
+en the download is not a program of this system: refused
+fr le téléchargement n'est pas un programme de ce système : refusé
+
+en the update could not be written beside the program
+fr la mise à jour n'a pas pu être écrite à côté du programme
+
+en the update was not written whole
+fr la mise à jour n'a pas été écrite en entier
+
+en the running program could not be moved aside
+fr le programme en cours n'a pas pu être mis de côté
+
+en the update could not be put in place
+fr la mise à jour n'a pas pu être mise en place
+
+en a package manager updates this copy
+fr un gestionnaire de paquets met à jour cette copie
+
+en an administrator updates this copy
+fr un administrateur met à jour cette copie
+
+en A package manager updates this copy.
+fr Un gestionnaire de paquets met à jour cette copie.
+
+en An administrator updates this copy: this account cannot write its folder.
+fr Un administrateur met à jour cette copie : ce compte ne peut pas écrire dans son dossier.
+
+en Checking for a newer version…
+fr Recherche d'une version plus récente…
+
+en Downloading version {}: {} of {}.
+fr Téléchargement de la version {} : {} sur {}.
+
+en Version {} is available. The update failed: {}.
+fr La version {} est disponible. La mise à jour a échoué : {}.
+
+en Version {} is available.
+fr La version {} est disponible.
+
+en Version {} is installed: it runs at the next start.
+fr La version {} est installée : elle sera lancée au prochain démarrage.
+
+en Not checked yet.
+fr Pas encore vérifié.
+
+en The update failed: {}.
+fr La mise à jour a échoué : {}.
+
+en The last check failed: {}.
+fr La dernière vérification a échoué : {}.
+
+en Up to date.
+fr À jour.
+
+en up to date
+fr à jour
+
+en version {} is available
+fr la version {} est disponible
+
+en the server answered {} for {}
+fr le serveur a répondu {} pour {}
+
+en stopped
+fr arrêté
+
+en version {} is installed: it runs at the next start
+fr la version {} est installée : elle sera lancée au prochain démarrage
+
+en the channel {} has no address
+fr le canal {} n'a pas d'adresse
+
+en the server answered {}
+fr le serveur a répondu {}
+
+en the update has no signature: refused
+fr la mise à jour n'a pas de signature : refusée

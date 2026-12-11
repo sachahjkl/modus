@@ -2028,7 +2028,7 @@ generate_module_build_fm :: proc(
 	}
 	_ = sb_append_str(&b, "\n#run build()\n\n")
 	_ = sb_append_str(&b, MODULE_RUNTIME_PRELUDE_FM)
-	_ = sb_append_str(&b, "\nbuild :: proc() {\n\tw := compiler.workspace_create()\n\tassert(compiler.workspace_compile(w, ")
+	_ = sb_append_str(&b, "\nbuild :: proc() {\n\tw := compiler.workspace_create()\n\tassert(compiler.workspace_set_system(w, .Modus))\n\tassert(compiler.workspace_compile(w, ")
 	_ = append_quoted_literal(&b, rel_src)
 	_ = sb_append_str(&b, "))\n\traw_image := compiler.output_image(w)\n\trodata := compiler.output_rodata_start(w)\n\tdata := compiler.output_data_start(w)\n\tplaces := compiler.output_rebases(w)\n\timage_bytes := compiler.bytes_new(len(raw_image))\n\tcopy(image_bytes, raw_image)\n\trebases_bytes := compiler.bytes_new(8 * len(places))\n\trebases := ([^]u64)(raw_data(rebases_bytes))[:len(places)]\n\tfor place, index in places do rebases[index] = u64(place)\n\tsort_u64(rebases)\n\tcursor := module_image.pages_round(u64(len(image_bytes)))\n")
 
@@ -2507,6 +2507,9 @@ compute_library_tree_hash :: proc(arena: ^memory.Arena) -> string {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
 	hash_dir_files_into(arena, &b, WORK_SRC_VIEW + "/library", "library", true)
 	hash_dir_files_into(arena, &b, WORK_SRC_VIEW + "/modulus", "modulus", true)
+	if os.is_dir("vendor/trame") {
+		hash_dir_files_into(arena, &b, "vendor/trame", "vendor/trame", true)
+	}
 	hex := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&b))) or { return "" }
 	return hex
 }
@@ -2719,7 +2722,15 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "internal=" + WORK_SRC_VIEW + "/library/internal")
 	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "lex=" + WORK_SRC_VIEW + "/library/lex")
 	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "modulus=" + WORK_SRC_VIEW + "/modulus")
-	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "TARGET_OS=Freestanding")
+	if os.is_dir("vendor/std") {
+		_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "std=vendor/std")
+	}
+	if os.is_dir("vendor/trame") {
+		_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "trame=vendor/trame")
+	}
+	if os.is_dir("vendor/trame_vendor") {
+		_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "vendor=vendor/trame_vendor")
+	}
 	for def in desc.defines {
 		db := strings.builder_make(0, memory.arena_allocator(worker_arena))
 		_ = sb_append_str(&db, def.key)
@@ -2733,6 +2744,9 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 	proc_res, ran := run_capture(worker_arena, ctx.tc.formula_bin, collections.to_slice(&cmd))
 	if !ran || proc_res.exit_code != 0 {
 		res.ok = false
+		if len(proc_res.stderr_bytes) > 0 {
+			err_str(string(proc_res.stderr_bytes))
+		}
 		res.error_text = "formula compile failed"
 		res.compile_ns = os.monotonic_nanoseconds() - t0
 		return

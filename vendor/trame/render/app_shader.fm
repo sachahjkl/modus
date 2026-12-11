@@ -1,0 +1,167 @@
+#module render
+
+#import "std:strings"
+vk :: #import "vendor:vulkan"
+#import "std:collections"
+#import "std:memory"
+
+// Application shaders: a fragment function the application writes in Bento, drawn over a rounded rectangle by draw.app_shader
+// (docs/shaders.md). The application's module `app` exports `shade`; it is compiled against the renderer's module `rect` and linked
+// with the renderer's entry point app.bento (ps_app), when the program is built (`./build/shaders_tool app <name> <file.bento>
+// <dir>`): SPIR-V for Vulkan, DXIL for Direct3D 12. The vertex stage, the transforms, the clips and the corner shapes are the
+// renderer's own (vs_main). The toolkit checks the SHA-256 of the sources against the one the blobs were built from, so a blob
+// that is stale (the application's source, the toolkit's rect.bento or app.bento, or Shokado changed) is refused with a message
+// instead of drawing garbage.
+
+APP_PS_ENTRY :: "ps_app"
+
+KIND_APP :: 6   // a Rect_Inst drawn by an application shader (Batch.app says which; the instance's `aux` is the first vec4 of its parameters)
+
+MAX_APP_TEXTURES :: 4
+MAX_APP_PARAMS :: 64   // vec4 per draw
+
+// How the result of an application shader is mixed with what lies under it (the result is premultiplied: rgb * a, a).
+App_Blend :: enum u8 {
+	Normal,     // over
+	Add,        // dst + src: light (a glow adds its color, scaled by its alpha)
+	Screen,     // src + dst - src * dst
+	Multiply,   // src * dst + dst * (1 - src alpha)
+}
+
+App_Shader :: distinct int
+
+App_Shader_Desc :: struct {
+	name:  string,   // for messages
+	bento: string,   // the application's module `app` (exports shade); must stay valid as long as the shader lives
+	spirv: []u8,     // Vulkan: ps_app, written by tools/shaders from app_module_source(bento); must stay valid too
+	dxil:  []u8,     // Direct3D 12: the same entry point; must stay valid too
+	hash:  string,   // the SHA-256 of that source, as written next to the blobs (checked against the bento)
+}
+
+// One draw of an application shader: Batch.app indexes Frame_Data.apps (+ 1). The batch is a single instance (KIND_APP).
+App_Draw :: struct {
+	shader:   App_Shader,
+	textures: [MAX_APP_TEXTURES]Texture,   // 0: a transparent 1 x 1 texture
+	blend:    App_Blend,
+}
+
+@(private)
+App_Shader_Data :: struct {
+	name:   string,   // cloned
+	bento:  string,
+	spirv:  []u8,
+	dxil:   []u8,
+	hash:   string,
+	vk_module: vk.ShaderModule,
+	vk_pipes:  collections.Array(Vk_App_Pipe),
+	live:   bool,
+	d12_ready: bool,             // Direct3D 12 took the DXIL (its pipelines are made at their first draw)
+	d12_pipes: collections.Array(D12_App_Pipe),
+}
+
+// What an application shader's blobs are written from: Shokado's version, skd-llc flags, rect.bento, app.bento, and the
+// application's module.
+app_module_source_texts :: proc(rect_bento, app_entry_bento, app_bento: string, allocator: Allocator = context.allocator) -> string {
+	b := strings.builder_make(allocator = allocator)
+	write_shokado_flags(&b)
+	for s in ([]string{rect_bento, app_entry_bento, app_bento}) {
+		_ = strings.builder_write_byte(&b, '\n')
+		_, _ = strings.builder_write_string(&b, s)
+	}
+	_ = strings.builder_write_byte(&b, '\n')
+	return strings.to_string(&b)
+}
+
+// What an application shader's blobs are written from using the toolkit's embedded rect.bento and app.bento.
+app_module_source :: proc(app_bento: string, allocator: Allocator = context.allocator) -> string {
+	return app_module_source_texts(BENTO[.Rect].text, BENTO[.App].text, app_bento, allocator)
+}
+
+// The SHA-256 of app_module_source_texts, in hex (tools/shaders hashes the sources read from disk).
+app_module_hash_sources :: proc(rect_bento, app_entry_bento, app_bento: string, allocator: Allocator = context.allocator) -> string {
+	src := app_module_source_texts(rect_bento, app_entry_bento, app_bento, context.temp_allocator)
+	return render_sha256_hex_string(src, allocator)
+}
+
+// The SHA-256 of app_module_source(app_bento), in hex: what the blobs of the shader record.
+app_module_hash :: proc(app_bento: string, allocator: Allocator = context.allocator) -> string {
+	return app_module_hash_sources(BENTO[.Rect].text, BENTO[.App].text, app_bento, allocator)
+}
+
+// Registers an application shader. 0 when it cannot be had: the blob is missing, was built from other sources, or is refused by the device. Callers fall back to a drawing
+// of their own then (draw.app_shader draws nothing for shader 0 and says so).
+create_app_shader :: proc(r: ^Renderer, desc: App_Shader_Desc) -> App_Shader {
+	#if HAS_VULKAN { defer if is_vulkan(r) { vk_validation_flush() } }
+	name_cloned, _ := strings.clone(desc.name, context.allocator)
+	d := App_Shader_Data{name = name_cloned, bento = desc.bento, spirv = desc.spirv, dxil = desc.dxil, hash = desc.hash}
+	ok: bool
+	// (the CPU stage has no device: its end makes Vulkan's; Direct3D 12 keeps the DXIL, its pipelines come at the first draw)
+	#if HAS_VULKAN && HAS_D3D12 {
+		ok = is_vulkan(r) ? (cpu_stage_active(r) || vk_app_shader_make(r, &d)) : d12_app_shader_make(r, &d, desc)
+	} else #if HAS_VULKAN {
+		ok = cpu_stage_active(r) || vk_app_shader_make(r, &d)
+	} else {
+		ok = d12_app_shader_make(r, &d, desc)
+	}
+	if !ok {
+		memory.free(d.name, context.allocator)
+		return 0
+	}
+	d.live = true
+	if r.apps.count == 0 { _ = collections.append(&r.apps, App_Shader_Data{}) }   // slot 0: "none"
+	for &s, i in collections.to_slice(&r.apps) {
+		if i > 0 && !s.live {
+			s = d
+			return App_Shader(i)
+		}
+	}
+	_ = collections.append(&r.apps, d)
+	return App_Shader(r.apps.count - 1)
+}
+
+// Can the shader be drawn now? false for 0 and for a destroyed shader, and for one the device could not remake after a loss (or whose
+// pipeline the device refused): such a handle stays reserved, and draws nothing, until destroy_app_shader; the caller
+// draws its fallback (draw.app_shader says false).
+app_shader_ready :: proc(r: ^Renderer, s: App_Shader) -> bool {
+	d := app_shader_get(r, s)
+	if d == nil { return false }
+	#if HAS_VULKAN && HAS_D3D12 {
+		return is_vulkan(r) ? d.vk_module != 0 : d.d12_ready
+	} else #if HAS_VULKAN {
+		return d.vk_module != 0
+	} else {
+		return d.d12_ready
+	}
+}
+
+// Releases a shader of create_app_shader. The handle may be reused by a later one.
+destroy_app_shader :: proc(r: ^Renderer, s: App_Shader) {
+	#if HAS_VULKAN { defer if is_vulkan(r) { vk_validation_flush() } }
+	if int(s) <= 0 || int(s) >= r.apps.count || !r.apps.data[int(s)].live { return }
+	d := &r.apps.data[int(s)]
+	#if HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { vk_app_shader_release(r, d) } else { d12_app_shader_release(r, d) }
+	} else #if HAS_VULKAN {
+		vk_app_shader_release(r, d)
+	} else {
+		d12_app_shader_release(r, d)
+	}
+	memory.free(d.name, context.allocator)
+	d^ = {}
+}
+
+// Releases every application shader (renderer teardown).
+@(private)
+app_shaders_destroy :: proc(r: ^Renderer) {
+	for i in 1 ..< r.apps.count { destroy_app_shader(r, App_Shader(i)) }
+	collections.destroy(&r.apps)
+	r.apps = {}
+}
+
+@(private)
+app_shader_get :: proc(r: ^Renderer, s: App_Shader) -> ^App_Shader_Data {
+	if int(s) <= 0 || int(s) >= r.apps.count || !r.apps.data[int(s)].live { return nil }
+	return &r.apps.data[int(s)]
+}
+
+// The Direct3D 12 side (d12_app_*) compiles on Windows only.

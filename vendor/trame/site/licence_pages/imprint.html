@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Imprint · {{name}}</title>
+  <meta name="description" content="Who publishes {{name}} and sells its license.">
+  <link rel="stylesheet" href="{{stylesheet}}">
+  <style>
+{{shop_css}}  </style>
+</head>
+<body class="shop-page">
+<!-- A template of the toolkit's site package (src/site/licence_pages, docs/licence.md): a program copies it into its site,
+     or licence_pages fills it. Its style is trame:site's LICENCE_CSS, drawn from the site's colours. Its legal words are a
+     starting point: have them checked for your situation. -->
+<header class="shop-top">
+  <div class="shop-wrap">
+    <a class="shop-brand" href="{{home}}">{{icon_small}}<span>{{name}}</span></a>
+    <a class="shop-back" href="{{home}}">Back to {{name}}</a>
+  </div>
+</header>
+<main id="main" class="shop">
+<div class="shop-wrap shop-doc">
+<p class="shop-eyebrow">Legal</p>
+<h1>Imprint</h1>
+<p class="shop-fine">Last updated: {{updated}}</p>
+
+<h2>Publisher</h2>
+<p>{{name}} is published by {{publisher}}.<br>
+  {{seller_address}}</p>
+<p>Contact: <a href="mailto:{{seller_email}}">{{seller_email}}</a><br>
+  Web: <a href="{{seller_url}}">{{seller_web}}</a></p>
+{{seller_ids}}
+
+<h2>Responsible for the content</h2>
+<p>{{responsible}}, at the address above.</p>
+
+<h2>Hosting</h2>
+<p>This site is hosted by GitHub Pages: GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, United States.
+  The domain {{seller_domain}} is managed through Cloudflare, Inc., 101 Townsend Street, San Francisco, CA 94107, United
+  States, which also runs the small service that issues licenses after a purchase.</p>
+
+<h2>Payments</h2>
+<p>Licenses are sold through <a href="https://www.paddle.com">Paddle</a>, who act as Merchant of Record. Paddle handles the
+  payment, the applicable taxes, the invoice and the receipt. {{seller}} issues the license itself.</p>
+
+<h2>Software and licenses</h2>
+<p>{{code_source}} The libraries that {{name}} uses keep their own licenses. The terms of the {{product_title}} are on the
+  <a href="../terms/">terms page</a>.</p>
+
+<h2>Consumer disputes</h2>
+<p>Licenses are sold by Paddle, who handle the order, the payment and any dispute about them: contact Paddle's support
+  first. For anything about the software or the license itself, write to
+  <a href="mailto:{{seller_email}}">{{seller_email}}</a>.</p>
+</div>
+</main>
+<footer class="shop-foot">
+  <div class="shop-wrap">
+    {{footer_nav}}
+  </div>
+</footer>
+</body>
+</html>

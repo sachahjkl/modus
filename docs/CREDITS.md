@@ -63,6 +63,7 @@ Each source that the build fetches or pins and whose record gives no licence: th
 | `stage0-posix` | stage0-posix | GPL-3.0-or-later | — |
 | `std` | Formula standard library | MIT | — |
 | `tcc` | TinyCC | LGPL-2.1-or-later | — |
+| `trame` | Trame GUI toolkit | MIT | — |
 | `zstd` | Zstandard | BSD-3-Clause OR GPL-2.0-only | — |
 
 ## Reimplemented algorithms

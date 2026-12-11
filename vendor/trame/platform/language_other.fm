@@ -1,0 +1,7 @@
+#+build !windows
+#+build !linux
+#module platform
+
+// macOS: not read yet (the port comes later): no language said, so the program shows English.
+@(private)
+system_language_read :: proc(allocator: Allocator = context.allocator) -> string { return "" }

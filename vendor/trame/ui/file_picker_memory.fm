@@ -1,0 +1,218 @@
+#module ui
+
+// What each file dialog remembers, by its remember_id: the folder it was left in, its size, its split, its sort,
+// Hidden files, the recent folders (FILE_PICKER_RECENT). It is kept in memory for the run; a program that gives a file
+// (file_dialog_memory) has it read on the chores and written by a store.Writer (its own thread, atomic) each time a
+// dialog closes: the interface's thread never touches the file.
+//
+//	ui.file_dialog_memory(&app.ui, filepath.join({state_dir, "file_dialogs.txt"}))   // at the start, once
+
+#import "base:intrinsics"
+#import "base:runtime"
+fmt :: #import "std:format"
+#import "std:text/strconv"
+#import "std:strings"
+#import "../fsx"
+store :: #import "../store"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// The file's first line: another file is not read.
+FILE_MEMORY_HEADER :: "trame file dialogs 1"
+// Between two recent folders of a line (a path holds no such byte).
+@(private = "file") FILE_MEMORY_LIST_SEP :: "\x1f"
+@(private = "file") FILE_MEMORY_SAVE_WAIT_MS :: 500
+@(private = "file") FILE_MEMORY_SAVE_MOST_MS :: 3000
+
+@(private)
+File_Memory :: struct {
+	folder:     string,
+	size:       Vec2,    // ems
+	split:      f32,     // ems
+	sort:       int,
+	descending: bool,
+	sort_set:   bool,
+	hidden:     bool,
+	preview_off: bool,   // the preview closed by the person
+	recent:     collections.Array(string),
+	zoom:       int,     // the list's step (table_zoom_step): its view, its cards' size
+}
+
+@(private)
+File_Memories :: struct {
+	by_id:   collections.Map(string, File_Memory),   // (keys and strings in the heap)
+	writer:  store.Writer,
+	saving:  bool,
+	read:    ^File_Memory_Read,
+}
+
+// The reading of the file, shared by its task and the memories: the last of the two to let go frees it.
+@(private)
+File_Memory_Read :: struct {
+	state: ^State,     // nil once the memories closed
+	path:  string,
+	data:  []byte,
+	found: bool,
+	refs:  int,        // (atomic)
+}
+
+// Keeps what the file pickers of `s` remember (its dialogs' and the program's) in the file at `path`, from now on: what
+// it holds is read on the chores and merged at a next build (what a picker remembered meanwhile wins). Call it once, on
+// the interface's thread.
+file_dialog_memory :: proc(s: ^State, path: string) {
+	m := &file_pickers_of(s).memory
+	if m.saving || path == "" { return }
+	a := os.heap_allocator()
+	store.writer_open(&m.writer, path, wait_ms = FILE_MEMORY_SAVE_WAIT_MS, most_ms = FILE_MEMORY_SAVE_MOST_MS, allocator = a)
+	m.saving = true
+	r := (memory.new(File_Memory_Read, a) or_else nil)
+	r^ = {state = s, path = (strings.clone(path, a) or_else ""), refs = 2}
+	m.read = r
+	work :: proc(d: rawptr) {
+		r := (^File_Memory_Read)(d)
+		r.data, r.found = fsx.read_all(r.path, os.heap_allocator())
+	}
+	done :: proc(d: rawptr, _: u64) {
+		r := (^File_Memory_Read)(d)
+		if r.state != nil && r.state.files != nil {
+			m := &r.state.files.memory
+			m.read = nil
+			if r.found { file_memories_merge(m, string(r.data)) }
+			file_memory_read_release(r)   // (the memories' share)
+		}
+		file_memory_read_release(r)
+	}
+	lost :: proc(d: rawptr) { file_memory_read_release((^File_Memory_Read)(d)) }
+	task(s, work, done, r, lost)
+}
+
+@(private = "file")
+file_memory_read_release :: proc(r: ^File_Memory_Read) {
+	if intrinsics.atomic_sub(&r.refs, 1) != 1 { return }
+	a := os.heap_allocator()
+	memory.free(r.path, a)
+	memory.free(r.data, a)
+	memory.free(r, a)
+}
+
+// The program's end (ui.destroy): what changed is written (it waits for the disk), the memories freed.
+@(private)
+file_memories_close :: proc(m: ^File_Memories) {
+	if m.read != nil {
+		m.read.state = nil
+		file_memory_read_release(m.read)
+	}
+	if m.saving { store.writer_close(&m.writer) }
+	for _me0 in m.by_id.entries { if _me0.state != .Occupied do continue; id := _me0.key; e := _me0.value;
+		file_memory_free(&e)
+		memory.free(id, os.heap_allocator())
+	}
+	collections.destroy(&m.by_id)
+	m^ = {}
+}
+
+@(private = "file")
+file_memory_free :: proc(e: ^File_Memory) {
+	a := os.heap_allocator()
+	memory.free(e.folder, a)
+	for r in collections.to_slice(&e.recent) { memory.free(r, a) }
+	collections.destroy(&e.recent)
+	e^ = {}
+}
+
+// What dialog `id` remembers (nil: nothing yet).
+@(private)
+file_memory_of :: proc(m: ^File_Memories, id: string) -> ^File_Memory {
+	return collections.get_ptr(&m.by_id, id)
+}
+
+// The dialog closes: what it is now is remembered (`chosen`: the folder of what it chose, first of the recent ones; ""
+// for none), and written when a file keeps it.
+@(private)
+file_memory_remember :: proc(fp: ^File_Picker, chosen: string) {
+	a := os.heap_allocator()
+	m := &fp.state.files.memory
+	if (m.by_id.entries == nil) { m.by_id = collections.map_make(string, File_Memory, 0, a) }
+	id := fp.d.remember_id
+	e := file_memory_of(m, id)
+	if e == nil {
+		collections.set(&m.by_id, (strings.clone(id, a) or_else ""), {recent = collections.array_make(string, 0, a)})
+		e = file_memory_of(m, id)
+	}
+	if fp.folder != "" { memory.free(e.folder, a); e.folder = (strings.clone(fp.folder, a) or_else "") }
+	e.size, e.split, e.hidden, e.preview_off = fp.size, fp.split, fp.hidden, fp.preview_off
+	e.sort, e.descending, e.sort_set = fp.table.sort, fp.table.descending, true
+	e.zoom = fp.table.zoom
+	if chosen != "" && !file_memory_bad(chosen) {
+		for r, i in collections.to_slice(&e.recent) {
+			if r == chosen { memory.free(r, a); collections.ordered_remove(&e.recent, i); break }
+		}
+		collections.insert(&e.recent, 0, (strings.clone(chosen, a) or_else ""))
+		for e.recent.count > FILE_PICKER_RECENT { memory.free((collections.pop(&e.recent) or_else {}), a) }
+	}
+	if m.saving { store.writer_put(&m.writer, transmute([]byte)file_memories_text(m)) }
+}
+
+// A text that cannot be a field of a line (a path with a line break, a tab or the list's separator: never kept).
+@(private = "file")
+file_memory_bad :: proc(s: string) -> bool { return strings.index_any(s, "\t\r\n\x1f") >= 0 }
+
+// The file: its header, then a line per dialog,
+// `id <tab> folder <tab> width <tab> height <tab> split <tab> sort <tab> descending <tab> hidden <tab> recent... <tab> view
+// <tab> preview` (the view: the step's stable name, table_zoom_key; a line without it is in Details. The preview: 0 shown,
+// 1 closed; a line without it shows it).
+@(private)
+file_memories_text :: proc(m: ^File_Memories, allocator: Allocator = context.temp_allocator) -> string {
+	b := strings.builder_make(0, allocator)
+	strings.builder_write_string(&b, FILE_MEMORY_HEADER)
+	strings.builder_write_byte(&b, '\n')
+	for _me0 in m.by_id.entries { if _me0.state != .Occupied do continue; id := _me0.key; e := _me0.value;
+		if file_memory_bad(id) { continue }
+		folder := file_memory_bad(e.folder) ? "" : e.folder
+		fmt.write(&b, "{}\t{}\t{:.2f}\t{:.2f}\t{:.2f}\t{}\t{}\t{}\t", id, folder, e.size.x, e.size.y, e.split, e.sort, e.descending ? 1 : 0, e.hidden ? 1 : 0)
+		for r, i in collections.to_slice(&e.recent) {
+			if i > 0 { strings.builder_write_string(&b, FILE_MEMORY_LIST_SEP) }
+			strings.builder_write_string(&b, r)
+		}
+		strings.builder_write_byte(&b, '\t')
+		strings.builder_write_string(&b, table_zoom_key(e.zoom))
+		strings.builder_write_string(&b, e.preview_off ? "\t1" : "\t0")
+		strings.builder_write_byte(&b, '\n')
+	}
+	return strings.to_string(&b)
+}
+
+// The dialogs of a file's text that are not remembered already (a dialog closed before the file came is newer). A
+// line that does not read is skipped; a text of another header adds nothing.
+@(private)
+file_memories_merge :: proc(m: ^File_Memories, text: string) {
+	a := os.heap_allocator()
+	if (m.by_id.entries == nil) { m.by_id = collections.map_make(string, File_Memory, 0, a) }
+	rest := text
+	first := true
+	for raw in strings.lines_iterator(&rest) {
+		line := strings.trim_right(raw, "\r")
+		if first {
+			first = false
+			if line != FILE_MEMORY_HEADER { return }
+			continue
+		}
+		f := (strings.split(line, "\t", context.temp_allocator) or_else nil)
+		if len(f) < 9 || collections.has(&m.by_id, f[0]) { continue }
+		w, w_ok := strconv.parse_f32(f[2])
+		h, h_ok := strconv.parse_f32(f[3])
+		split, split_ok := strconv.parse_f32(f[4])
+		sort, sort_ok := strconv.parse_int(f[5], 10)
+		if !w_ok || !h_ok || !split_ok || !sort_ok || sort < TABLE_UNSORTED || sort > FILE_COLUMN_KIND { continue }
+		e := File_Memory{folder = (strings.clone(f[1], a) or_else ""), size = {w, h}, split = split, sort = sort, descending = f[6] == "1", sort_set = true, hidden = f[7] == "1"}
+		if len(f) >= 10 { e.zoom, _ = table_zoom_from_key(f[9]) }
+		if len(f) >= 11 { e.preview_off = f[10] == "1" }
+		e.recent = collections.array_make(string, 0, a)
+		list := f[8]
+		for p in strings.split_iterator(&list, FILE_MEMORY_LIST_SEP) {
+			if p != "" && e.recent.count < FILE_PICKER_RECENT { collections.append(&e.recent, (strings.clone(p, a) or_else "")) }
+		}
+		collections.set(&m.by_id, (strings.clone(f[0], a) or_else ""), e)
+	}
+}

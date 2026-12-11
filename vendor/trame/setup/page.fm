@@ -1,0 +1,185 @@
+#module setup
+
+// The install as a page of the settings (trame:prefs_page's Installation page): the same Dialog, its facts, its work and its
+// events as the modal, drawn in the flow of a page. What the page says: the program and its state, where the installed
+// copy is and which version, this copy and whether it is the installed one, each piece the install puts on the desktop
+// (the menu's entry, Settings > Apps, the start with the session, the PATH and its console launcher), the program's
+// options, and Install (Repair, Upgrade...), Uninstall, Open the installed copy.
+//
+//   ev := setup.page(&d, cfg, em)   in the page's build, each frame it is shown (setup.update runs each frame too)
+//
+// The page opens the Dialog when it is first built (the facts are read on its thread, the places watched); a build that
+// does not draw it closes it again (update), with no event: leaving a page answers nothing.
+
+fmt :: #import "std:format"
+#import "std:math"
+i18n :: #import "../i18n"
+lucide :: #import "../lucide"
+#import "../ui"
+#import "std:os"
+
+page :: proc(d: ^Dialog, o: Setup_Options, em: f32) -> (ev: Event) {
+	if !d.open {
+		start(d, o)
+		d.in_page = true
+	}
+	if s := ui.current_state(); s != nil { d.page_build = s.build_index }
+	ev = update(d, o)
+	f := &d.facts
+	is_busy := busy(d)
+	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
+	if ui.column(id = "###setup_page") {
+		// the program, what the page offers and the state in a word
+		title, badge := i18n.tr("Reading the install…"), ""
+		if d.known { title, badge = headline(f^, o) }
+		page_line()
+		if ui.row(.Center, id = "###setup_page_head") {
+			ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.8)), font_size = math.round(em * 1.15), text_pad = 0})
+			ui.label(fmt.temp("{}###setup_page_title", title))
+			if badge != "" {
+				_, tone := state_words(f^, o)
+				ui.next({width = ui.text_size(em * 1.2), height = ui.px(math.round(em * 1.8)), radius = rad(o, em, 0.3), text_pad = 0})
+				if ui.tags("button", tone) {
+					b := ui.build_box({.Draw_Background, .Draw_Border, .Draw_Text}, fmt.temp("{}###setup_page_badge", badge))
+					b.text_align = .Center
+				}
+			}
+		}
+		by_line(o, d.vendor_mark, em, "###setup_page_by")
+		if d.known {
+			words, tone := state_words(f^, o)
+			if ui.tags(tone == "accent" ? "" : tone) {
+				ui.next({width = ui.fill(), text_pad = 0})
+				ui.paragraph(fmt.temp("{}###setup_page_state", words))
+			}
+			ui.space(ui.LINE_GAP)
+			// where everything is
+			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y, radius = rad(o, em, 0.4)})
+			well: ^ui.Box
+			if ui.tags("input") { well = ui.build_box({.Draw_Background, .Draw_Border}, "###setup_page_where") }
+			if ui.parent(well) {
+				// (a well's inset: INNER_PAD above and under; where_row puts it at the sides)
+				ui.space(ui.INNER_PAD)
+				installed := f.state != .Not_Installed && f.state != .Nix_Package
+				// (one column for the keys, as wide as the widest in the language in use)
+				kw := keys_width(em, i18n.tr("Installed program"), i18n.tr("Installed for"), i18n.tr("Version installed"), i18n.tr("This copy"),
+					i18n.tr("Location of this copy"), words_menu(), words_record(), i18n.tr("With the session"), i18n.tr("On the PATH"))
+				where_row(d, "###p_exe", i18n.tr("Installed program"), installed ? f.exe : "-", installed, kw, em)
+				if installed && card(offered_scopes(o)) == 2 {
+					where_row(d, "###p_scope", i18n.tr("Installed for"), f.scope == .System ? i18n.tr("Every account") : i18n.tr("You"), false, kw, em)
+				}
+				where_row(d, "###p_version", i18n.tr("Version installed"), installed && f.version != "" ? f.version : "-", false, kw, em)
+				here := f.running_it ? fmt.temp(i18n.tr("{} (the installed copy)"), o.version) : o.version
+				where_row(d, "###p_this_version", i18n.tr("This copy"), here, false, kw, em)
+				if !f.running_it { where_row(d, "###p_this", i18n.tr("Location of this copy"), f.running, true, kw, em) }
+				yes_no :: proc(on: bool) -> string { return on ? i18n.tr("yes") : "-" }
+				where_row(d, "###p_menu", words_menu(), yes_no(f.start_lnk), false, kw, em)
+				#if SYSTEM_RECORD { where_row(d, "###p_record", words_record(), yes_no(f.record), false, kw, em) }
+				where_row(d, "###p_autostart", i18n.tr("With the session"), yes_no(f.autostart), false, kw, em)
+				#if PATH_LAUNCHER {
+					where_row(d, "###p_path", i18n.tr("On the PATH"), f.on_path ? i18n.tr("yes (with its console launcher)") : "-", false, kw, em)
+				} else {
+					where_row(d, "###p_path", i18n.tr("On the PATH"), yes_no(f.on_path), false, kw, em)
+				}
+				ui.space(ui.INNER_PAD)
+			}
+			// before an install: for whom, where it goes and its options
+			if !f.from_nix && install_label(d, o) != "" {
+				if scope_shown(d, o) {
+					ui.space(ui.ITEM_GAP)
+					if ui.tags("weak") {
+						ui.next({width = ui.fill(), text_pad = 0})
+						ui.label(fmt.temp("{}###setup_page_scope_head", i18n.tr("Install for")))
+					}
+					ui.space(ui.LINE_GAP)
+					scope_choices(d, o, em, is_busy)
+				}
+				if o.folder && f.state == .Not_Installed && d.scope == .User { page_folder(d, o, em, is_busy) }
+				ui.space(ui.ITEM_GAP)
+				ui.next({width = ui.fill()})
+				ui.checkbox("###setup_page_shortcut", i18n.tr("Shortcut on the Desktop"), &d.shortcut, wrap = true)
+				for i in 0 ..< min(len(o.choices), d.choices.count) {
+					ui.next({width = ui.fill()})
+					note := choice_note(o.choices[i], d.scope)
+					if note != "" {
+						// (off, and no click: this scope has not the part)
+						off := false
+						if ui.disabled() { ui.checkbox(fmt.temp("###setup_page_choice_{}", i), i18n.tr(o.choices[i].label), &off, wrap = true) }
+						choice_note_line(fmt.temp("###setup_page_choice_note_{}", i), note, em)
+					} else {
+						ui.checkbox(fmt.temp("###setup_page_choice_{}", i), i18n.tr(o.choices[i].label), &d.choices.data[i], wrap = true)
+					}
+				}
+			}
+			if f.nixos && f.state != .Nix_Package && f.state != .This_Copy {
+				if ui.tags("weak") {
+					ui.next({width = ui.fill(), text_pad = 0, font_size = math.round(em * 0.86)})
+					ui.paragraph(fmt.temp("{}###setup_page_nixos", i18n.tr("On NixOS, a Nix package is the better install: Nix updates it. An install here makes this copy run by itself (nix-build makes the libraries it needs).")))
+				}
+			}
+		}
+		if d.note != "" || is_busy {
+			ui.space(ui.LINE_GAP)
+			if ui.tags(is_busy ? "weak" : d.note_good ? "good" : "bad") {
+				ui.next({width = ui.fill(), text_pad = 0})
+				ui.paragraph(fmt.temp("{}###setup_page_note", is_busy ? i18n.tr("Working…") : d.note))
+			}
+		}
+		ui.space(ui.ITEM_GAP)
+		if bev := page_buttons(d, o, em); bev != .None { ev = bev }
+	}
+	return
+}
+
+@(private = "file")
+page_line :: proc() {
+	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
+}
+
+// The install folder and the system's picker, before the first install.
+@(private = "file")
+page_folder :: proc(d: ^Dialog, o: Setup_Options, em: f32, is_busy: bool) {
+	ui.space(ui.ITEM_GAP)
+	if ui.tags("weak") {
+		ui.next({width = ui.fill(), text_pad = 0})
+		ui.label(fmt.temp("{}###setup_page_loc", i18n.tr("Install location")))
+	}
+	page_line()
+	if ui.row(.Center, id = "###setup_page_folder_row") {
+		ui.next({width = ui.fill(), height = ui.px(math.round(em * 2.1)), radius = rad(o, em, 0.3)})
+		_ = ui.line_edit("###setup_page_folder", &d.folder)
+		ui.space(ui.CONTROL_GAP)
+		if button(o, "###setup_page_pick", i18n.tr("Choose…"), lucide.FOLDER_OPEN, .Primary, em) && !is_busy { pick_folder(d, o) }
+	}
+}
+
+// Install (or Repair, Upgrade...), Open the installed copy, and Uninstall on the right, which asks once before it acts.
+@(private = "file")
+page_buttons :: proc(d: ^Dialog, o: Setup_Options, em: f32) -> (ev: Event) {
+	d.at = {}
+	mark :: proc(d: ^Dialog, role: Button_Role, id: string) { if b := ui.prev_box(id); b != nil { d.at[role] = b.rect } }
+	page_line()
+	if ui.row(.Center, id = "###setup_page_buttons") {
+		if label := install_label(d, o); label != "" {
+			if button(o, "###setup_install", label, install_glyph(d), .Success, em) && !busy(d) { start_install(d, o) }
+			mark(d, .Install, "###setup_install")
+			ui.space(ui.CONTROL_GAP)
+		}
+		if d.installed != "" && d.facts.state != .This_Copy {
+			if button(o, "###setup_launch", i18n.tr("Open the installed copy"), lucide.EXTERNAL_LINK, .Success, em) { ev = open_installed(d) }
+			mark(d, .Secondary, "###setup_launch")
+			ui.space(ui.CONTROL_GAP)
+		}
+		ui.spacer(ui.fill())
+		if can_uninstall(d) {
+			nix := d.facts.state == .Nix_Package
+			words := d.confirm ? (nix ? i18n.tr("Click again to remove") : i18n.tr("Click again to uninstall")) : (nix ? i18n.tr("Remove what is left") : i18n.tr("Uninstall"))
+			if button(o, "###setup_uninstall", words, lucide.TRASH_2, .Danger, em) && !busy(d) {
+				if d.confirm { start_uninstall(d, o) } else { d.confirm = true }
+			}
+			mark(d, .Uninstall, "###setup_uninstall")
+		}
+	}
+	if d.confirm && ui.key_press(.Escape) { d.confirm = false }
+	return
+}

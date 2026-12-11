@@ -1,0 +1,1215 @@
+// Generalized pan/zoom branching history tree canvas widget (src/md/features/history-tree.md).
+// Decoupled from `trame:undo`: callers pass pre-placed `[]History_Tree_Node` slices from `undo.tree_place`
+// or any domain tree (such as browser tab session history). Zero package globals.
+#module ui
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "../draw"
+#import "../font"
+lucide :: #import "../lucide"
+#import "../platform"
+
+History_Tree_Layout :: enum u8 {
+	Horizontal,
+	Vertical,
+}
+
+History_Tree_Node :: struct {
+	id:         i32,
+	parent_idx: i32,
+	col:        i32,
+	row:        i32,
+	on_path:    bool,
+	current:    bool,
+	label:      string,
+	detail:     string,
+	children:   i32,
+}
+
+History_Tree_Options :: struct {
+	compact:      bool,
+	show_toolbar: bool,
+	show_minimap: bool,
+	allow_prune:  bool,
+}
+
+History_Tree_View :: struct {
+	center:        [2]f32,
+	zoom:          f32,
+	layout:        History_Tree_Layout,
+	initialized:   bool,
+	last_serial:   u64,
+	dragging:      bool,
+	drag_moved:    bool,
+	drag_button:   platform.Mouse_Button,
+	drag_node:     i32,
+	drag_start:    [2]f32,
+	drag_last:     [2]f32,
+	hovered:       i32,
+	vel:           [2]f32,
+	gliding:       bool,
+	going:         bool,
+	go_from:       [2]f32,
+	go_from_zoom:  f32,
+	go_to:         [2]f32,
+	go_to_zoom:    f32,
+	go_start_ms:   f64,
+	go_ms:         f64,
+	layout_from:   History_Tree_Layout,
+	layout_start:  f64,
+	layout_t:      f32,
+	revealed_id:   i32,
+	controls_rect: Rect,
+	samples:       [6][3]f64,
+	sample_n:      int,
+}
+
+History_Tree_Result :: struct {
+	clicked:        i32,
+	hovered:        i32,
+	pruned:         i32,
+	layout_changed: bool,
+}
+
+@(private = "file") HT_ZOOM_MIN :: f32(0.15)
+@(private = "file") HT_ZOOM_MAX :: f32(3.5)
+@(private = "file") HT_ZOOM_STEP :: f32(1.16)
+@(private = "file") HT_FIT_MAX_ZOOM :: f32(1.05)
+@(private = "file") HT_DRAG_THRESHOLD_PX :: f32(4.0)
+@(private = "file") HT_TRANSITION_MS :: f64(200.0)
+@(private = "file") HT_KEY_PAN_MAX_MS :: f64(130.0)
+@(private = "file") HT_INERTIA_FRICTION :: f32(6.5)
+
+@(private = "file")
+HT_Metrics :: struct {
+	node:  [2]f32,
+	pitch: [2]f32,
+}
+
+@(private = "file")
+HT_Camera :: struct {
+	center: [2]f32,
+	zoom:   f32,
+}
+
+@(private = "file")
+HT_Detail :: enum u8 {
+	Block,
+	Title,
+	Full,
+}
+
+@(private = "file")
+HT_Draw :: struct {
+	nodes:       []History_Tree_Node,
+	cam:         HT_Camera,
+	em:          f32,
+	compact:     bool,
+	from:        History_Tree_Layout,
+	to:          History_Tree_Layout,
+	t:           f32,
+	face:        font.Font_Id,
+	mono:        font.Font_Id,
+	fonts:       ^font.State,
+	scale:       f32,
+	rounding:    f32,
+	hovered:     i32,
+	bg_well:     draw.Color,
+	grid_dot:    draw.Color,
+	card_bg:     draw.Color,
+	btn_bg:      draw.Color,
+	border:      draw.Color,
+	text_ink:    draw.Color,
+	text_weak:   draw.Color,
+	accent:      draw.Color,
+	hover_tint:  draw.Color,
+	edge_weak:   draw.Color,
+}
+
+@(private = "file")
+HT_Minimap_Draw :: struct {
+	nodes:      []History_Tree_Node,
+	layout:     History_Tree_Layout,
+	compact:    bool,
+	k:          f32,
+	origin:     [2]f32,
+	view_lo:    [2]f32,
+	view_hi:    [2]f32,
+	bg:         draw.Color,
+	border:     draw.Color,
+	branch:     draw.Color,
+	path:       draw.Color,
+	accent:     draw.Color,
+	frame_fill: draw.Color,
+	radius:     f32,
+	px:         f32,
+}
+
+// Renders an interactive pan/zoom branching history tree canvas with cubic Bezier links, LOD node cards,
+// optional floating toolbar overlay, and optional corner minimap.
+history_tree :: proc(
+	id:     string,
+	view:   ^History_Tree_View,
+	nodes:  []History_Tree_Node,
+	rows:   int,
+	cols:   int,
+	serial: u64,
+	opts:   History_Tree_Options = {show_toolbar = true, show_minimap = true},
+) -> History_Tree_Result {
+	res := History_Tree_Result{clicked = -1, hovered = -1, pruned = -1}
+	if view == nil { return res }
+
+	s := gs()
+	sc := max(scale(), f32(0.5))
+	em := font_size()
+	now := s.time_ms
+	dt := clamp(s.dt, f32(0), f32(0.1))
+	anims := animations_on()
+
+	if !s.has_next || s.next_mod.width == nil { next_merge({width = fill()}) }
+	if s.next_mod.height == nil { next_merge({height = fill()}) }
+	canvas := build_box({.Clickable, .Focusable, .Scroll_Self, .Clip, .Middle_Click, .Ctrl_Wheel}, id)
+	sig := signal(canvas)
+
+	rect := canvas.rect
+	size := draw.rect_size(rect)
+	vc := draw.rect_center(rect)
+
+	if view.zoom <= 0 { view.zoom = 1 }
+	if !view.initialized {
+		view.layout_from = view.layout
+		view.layout_t = 1
+		view.hovered = -1
+		view.revealed_id = -1
+		view.drag_node = -1
+	}
+
+	if len(nodes) == 0 {
+		d := frame_new(HT_Draw)
+		d^ = ht_make_draw_colors(s, sc, em, opts.compact)
+		d.cam = {view.center, view.zoom}
+		canvas.custom, canvas.custom_user = ht_canvas_draw, d
+		if parent(canvas) {
+			spacer(fill())
+			next({width = fill(), height = px(dense(em * 2.2)), text_align = .Center})
+			if tags("weak") {
+				_ = label(fmt.temp("No history yet.###{}_empty", hash_part(id)))
+			}
+			spacer(fill())
+		}
+		return res
+	}
+
+	// Locate current node index in `nodes`.
+	cur_idx := -1
+	cur_id := i32(-1)
+	for n, i in nodes {
+		if n.current {
+			cur_idx = i
+			cur_id = n.id
+			break
+		}
+	}
+
+	l := view.layout
+	extent := ht_extent(l, rows, cols, opts.compact)
+
+	// Initialize camera once the box has a real laid-out size.
+	if !view.initialized && size.x > 1 && size.y > 1 {
+		cam := ht_initial_camera(view, nodes, cur_idx, l, extent, size, em, opts.compact, opts.show_toolbar)
+		view.center = cam.center
+		view.zoom = cam.zoom
+		view.layout_from = l
+		view.layout_t = 1
+		view.initialized = true
+		view.last_serial = serial
+		view.revealed_id = cur_id
+	} else if !view.initialized {
+		keep_animating()
+	}
+
+	busy := false
+	if view.initialized {
+		// Detect tree mutations via `serial` and reveal the new current node smoothly.
+		if serial != view.last_serial {
+			view.last_serial = serial
+			if cur_idx >= 0 && cur_id != view.revealed_id && size.x > 1 && size.y > 1 {
+				n := nodes[cur_idx]
+				p := ht_node_pos(l, n.col, n.row, opts.compact)
+				m := ht_metrics(l, opts.compact)
+				target := ht_cam_reveal(ht_target(view), size, em, p, p + m.node, 1.4)
+				ht_go(view, target, anims, now)
+				view.revealed_id = cur_id
+			}
+		}
+
+		// Wheel: Ctrl+wheel zooms around pointer; plain wheel pans (Shift+wheel horizontal).
+		if sig.scrolled != {} {
+			view.going = false
+			view.gliding = false
+			if .Ctrl in sig.mods {
+				if sig.scrolled.y != 0 {
+					next_z := clamp(view.zoom * math.pow(HT_ZOOM_STEP, -sig.scrolled.y), HT_ZOOM_MIN, HT_ZOOM_MAX)
+					c := ht_cam_zoom_at({view.center, view.zoom}, vc, em, s.mouse, next_z)
+					view.center, view.zoom = c.center, c.zoom
+				}
+			} else {
+				dv := sig.scrolled
+				if .Shift in sig.mods && dv.x == 0 { dv = {dv.y, 0} }
+				pan_px := [2]f32{-dv.x * wheel_step(canvas, .X), -dv.y * wheel_step(canvas, .Y)}
+				c := ht_cam_pan({view.center, view.zoom}, em, pan_px)
+				view.center = c.center
+			}
+		}
+
+		// Keyboard shortcuts when canvas holds focus.
+		if sig.focused && !menu_any_open() {
+			step := 56 * sc
+			move: [2]f32
+			if key_press(.Left) { move.x -= step }
+			if key_press(.Right) { move.x += step }
+			if key_press(.Up) { move.y -= step }
+			if key_press(.Down) { move.y += step }
+			if key_press(.Left, {.Shift}) { move.x -= step * 4 }
+			if key_press(.Right, {.Shift}) { move.x += step * 4 }
+			if key_press(.Up, {.Shift}) { move.y -= step * 4 }
+			if key_press(.Down, {.Shift}) { move.y += step * 4 }
+			if move != {} {
+				ht_go(view, ht_cam_pan(ht_target(view), em, -move), anims, now, HT_KEY_PAN_MAX_MS)
+			}
+			if key_press(.Equal) || key_press(.Num_Add) || key_press(.Equal, {.Shift}) {
+				ht_zoom_by(view, HT_ZOOM_STEP, vc, em, anims, now)
+			}
+			if key_press(.Minus) || key_press(.Num_Subtract) {
+				ht_zoom_by(view, 1 / HT_ZOOM_STEP, vc, em, anims, now)
+			}
+			if key_press(.N0) {
+				tcam := ht_target(view)
+				ht_zoom_by(view, 1 / max(tcam.zoom, HT_ZOOM_MIN), vc, em, anims, now)
+			}
+			if key_press(.F) {
+				ht_fit(view, extent, size, em, opts.show_toolbar, anims, now)
+			}
+			if key_press(.C) || key_press(.Home) {
+				ht_center_current(view, nodes, cur_idx, l, opts.compact, anims, now)
+			}
+			if key_press(.L) {
+				ht_switch_layout(view, nodes, l == .Horizontal ? .Vertical : .Horizontal, opts.compact, size, anims, now)
+				l = view.layout
+				extent = ht_extent(l, rows, cols, opts.compact)
+				res.layout_changed = true
+			}
+		}
+
+		// Pointer drag/pan & click detection (left-drag past 4 px threshold or middle-drag pans; short left-click selects node).
+		threshold := HT_DRAG_THRESHOLD_PX * sc
+		mouse := s.mouse
+		for btn in ([2]platform.Mouse_Button{.Left, .Middle}) {
+			if s.pressed_key[btn] == canvas.key && !view.dragging {
+				hit := ht_hit(nodes, l, {view.center, view.zoom}, vc, em, opts.compact, mouse)
+				view.dragging = true
+				view.drag_moved = btn == .Middle
+				view.drag_button = btn
+				view.drag_start = mouse
+				view.drag_last = mouse
+				view.drag_node = hit >= 0 ? nodes[hit].id : -1
+				view.sample_n = 0
+				view.going = false
+				view.gliding = false
+			}
+		}
+
+		if view.dragging {
+			if s.active_key[view.drag_button] == canvas.key {
+				if !view.drag_moved && ht_drag_started(view.drag_start, mouse, threshold) {
+					view.drag_moved = true
+				}
+				if view.drag_moved && mouse != view.drag_last {
+					c := ht_cam_pan({view.center, view.zoom}, em, mouse - view.drag_last)
+					view.center = c.center
+					view.drag_last = mouse
+				}
+				if view.drag_moved {
+					view.samples[view.sample_n % len(view.samples)] = {f64(mouse.x), f64(mouse.y), now}
+					view.sample_n += 1
+				}
+				busy = true
+			} else {
+				// Released.
+				if !view.drag_moved && view.drag_button == .Left && view.drag_node >= 0 {
+					res.clicked = view.drag_node
+				}
+				if view.drag_moved && anims {
+					ht_glide_start(view, now)
+				}
+				view.dragging = false
+				view.drag_moved = false
+				view.drag_node = -1
+			}
+		}
+
+		// Right-click on a non-current node triggers prune when allowed.
+		if sig.right_clicked && opts.allow_prune {
+			hit := ht_hit(nodes, l, {view.center, view.zoom}, vc, em, opts.compact, mouse)
+			if hit >= 0 && !nodes[hit].current {
+				res.pruned = nodes[hit].id
+			}
+		}
+
+		// Inertia glide, animated camera transitions, and layout slide.
+		if view.gliding {
+			c := ht_cam_pan({view.center, view.zoom}, em, view.vel * dt)
+			view.center = c.center
+			view.vel *= math.exp(-HT_INERTIA_FRICTION * dt)
+			min_v := 18 * sc
+			if view.vel.x * view.vel.x + view.vel.y * view.vel.y < min_v * min_v {
+				view.gliding = false
+				view.vel = {}
+			}
+			busy = true
+		}
+
+		if view.going {
+			k := f32((now - view.go_start_ms) / max(view.go_ms, 1))
+			c := ht_cam_lerp({view.go_from, view.go_from_zoom}, {view.go_to, view.go_to_zoom}, ht_ease_out(k))
+			view.center, view.zoom = c.center, c.zoom
+			if k >= 1 {
+				view.going = false
+				view.center, view.zoom = view.go_to, view.go_to_zoom
+			}
+			busy = true
+		}
+
+		if view.layout_t < 1 {
+			view.layout_t = f32((now - view.layout_start) / max(HT_TRANSITION_MS, 1))
+			if view.layout_t >= 1 { view.layout_t = 1 }
+			busy = true
+		}
+
+		if view.layout_t >= 1 && !view.going {
+			clamped := ht_cam_clamp({view.center, view.zoom}, extent)
+			view.center, view.zoom = clamped.center, clamped.zoom
+		}
+	}
+
+	// Hover hit test (only when pointer is directly over the canvas, not its overlay toolbar/minimap).
+	hovered := i32(-1)
+	if view.initialized && sig.hovering && !view.drag_moved && view.layout_t >= 1 && !view.going {
+		if hit := ht_hit(nodes, l, {view.center, view.zoom}, vc, em, opts.compact, s.mouse); hit >= 0 {
+			hovered = nodes[hit].id
+		}
+	}
+	view.hovered = hovered
+	res.hovered = hovered
+
+	// Cursor feedback.
+	switch {
+	case view.dragging && (view.drag_moved || view.drag_node < 0):
+		s.cursor_request = .Grabbing
+	case view.dragging:
+		s.cursor_request = .Hand
+	case hovered >= 0:
+		s.cursor_request = .Hand
+	case sig.hovering:
+		s.cursor_request = .Grab
+	}
+
+	// Clone node metadata into frame memory so draw callback never touches expired temp slices.
+	fa := frame_allocator()
+	draw_nodes := (memory.make_slice(History_Tree_Node, len(nodes), fa) or_else nil)
+	for n, i in nodes {
+		draw_nodes[i] = n
+		draw_nodes[i].label = (strings.clone(n.label, fa) or_else "")
+		draw_nodes[i].detail = (strings.clone(n.detail, fa) or_else "")
+	}
+
+	d := frame_new(HT_Draw)
+	d^ = ht_make_draw_colors(s, sc, em, opts.compact)
+	d.nodes = draw_nodes
+	d.cam = {view.center, view.zoom}
+	d.from = view.layout_from
+	d.to = view.layout
+	d.t = ht_ease_out(view.layout_t)
+	d.hovered = hovered
+	if view.initialized {
+		canvas.custom, canvas.custom_user = ht_canvas_draw, d
+	}
+
+	// Floating overlays: toolbar (bottom-left) and minimap (bottom-right).
+	if view.initialized && parent(canvas) {
+		if opts.show_toolbar {
+			if ht_toolbar(id, view, nodes, cur_idx, rows, cols, extent, rect, size, em, sc, opts.compact, anims, now) {
+				l = view.layout
+				extent = ht_extent(l, rows, cols, opts.compact)
+				res.layout_changed = true
+			}
+		} else {
+			view.controls_rect = {}
+		}
+		if opts.show_minimap {
+			ht_minimap(id, view, draw_nodes, l, extent, size, em, sc, opts.compact)
+		}
+	}
+
+	if busy { keep_animating() }
+	return res
+}
+
+////////////////////////////////
+// Pure geometry & camera math
+
+@(private = "file")
+ht_metrics :: proc(l: History_Tree_Layout, compact: bool) -> HT_Metrics {
+	node := compact ? [2]f32{9.2, 2.25} : [2]f32{11.0, 2.75}
+	switch l {
+	case .Horizontal: return {node, node + {2.5, 0.95}}
+	case .Vertical:   return {node, node + {1.3, 1.9}}
+	}
+	return {node, node + {2.5, 0.95}}
+}
+
+@(private = "file")
+ht_node_pos :: proc(l: History_Tree_Layout, col, row: i32, compact: bool) -> [2]f32 {
+	m := ht_metrics(l, compact)
+	switch l {
+	case .Horizontal: return {f32(col) * m.pitch.x, f32(row) * m.pitch.y}
+	case .Vertical:   return {f32(row) * m.pitch.x, f32(col) * m.pitch.y}
+	}
+	return {}
+}
+
+@(private = "file")
+ht_extent :: proc(l: History_Tree_Layout, rows, cols: int, compact: bool) -> [2]f32 {
+	if rows <= 0 || cols <= 0 { return {} }
+	m := ht_metrics(l, compact)
+	gap := m.pitch - m.node
+	n := l == .Horizontal ? [2]f32{f32(cols), f32(rows)} : [2]f32{f32(rows), f32(cols)}
+	return n * m.pitch - gap
+}
+
+@(private = "file")
+ht_to_screen :: proc(c: HT_Camera, vc: [2]f32, em: f32, w: [2]f32) -> [2]f32 {
+	return vc + (w - c.center) * (em * c.zoom)
+}
+
+@(private = "file")
+ht_to_world :: proc(c: HT_Camera, vc: [2]f32, em: f32, p: [2]f32) -> [2]f32 {
+	return c.center + (p - vc) / (em * c.zoom)
+}
+
+@(private = "file")
+ht_cam_zoom_at :: proc(c: HT_Camera, vc: [2]f32, em: f32, p: [2]f32, zoom: f32) -> HT_Camera {
+	w := ht_to_world(c, vc, em, p)
+	return {w - (p - vc) / (em * zoom), zoom}
+}
+
+@(private = "file")
+ht_cam_pan :: proc(c: HT_Camera, em: f32, d: [2]f32) -> HT_Camera {
+	return {c.center - d / (em * c.zoom), c.zoom}
+}
+
+@(private = "file")
+ht_cam_clamp :: proc(c: HT_Camera, extent: [2]f32) -> HT_Camera {
+	return {
+		center = {clamp(c.center.x, -1.5, max(extent.x, 0) + 1.5), clamp(c.center.y, -1.5, max(extent.y, 0) + 1.5)},
+		zoom   = clamp(c.zoom, HT_ZOOM_MIN, HT_ZOOM_MAX),
+	}
+}
+
+@(private = "file")
+ht_cam_contain :: proc(c: HT_Camera, extent, view_sz: [2]f32, em: f32, lo, hi: [2]f32) -> HT_Camera {
+	half := view_sz / (em * c.zoom) * 0.5
+	out := c
+	for i in 0 ..< 2 {
+		if extent[i] + lo[i] + hi[i] > half[i] * 2 {
+			out.center[i] = clamp(c.center[i], half[i] - lo[i], extent[i] + hi[i] - half[i])
+		} else {
+			out.center[i] = (extent[i] + hi[i] - lo[i]) * 0.5
+		}
+	}
+	return out
+}
+
+@(private = "file")
+ht_cam_reveal :: proc(c: HT_Camera, view_sz: [2]f32, em: f32, a, b: [2]f32, margin: f32) -> HT_Camera {
+	half := view_sz / (em * c.zoom) * 0.5
+	out := c
+	for i in 0 ..< 2 {
+		lo, hi := a[i] - margin, b[i] + margin
+		if hi - lo > half[i] * 2 {
+			out.center[i] = (a[i] + b[i]) * 0.5
+			continue
+		}
+		if lo < c.center[i] - half[i] { out.center[i] = lo + half[i] }
+		if hi > c.center[i] + half[i] { out.center[i] = hi - half[i] }
+	}
+	return out
+}
+
+@(private = "file")
+ht_cam_lerp :: proc(a, b: HT_Camera, t: f32) -> HT_Camera {
+	z := a.zoom > 0 && b.zoom > 0 ? math.exp(math.lerp(math.log(a.zoom), math.log(b.zoom), t)) : b.zoom
+	return {a.center + (b.center - a.center) * t, z}
+}
+
+@(private = "file")
+ht_ease_out :: proc(t: f32) -> f32 {
+	u := 1 - clamp(t, 0, 1)
+	return 1 - u * u * u
+}
+
+@(private = "file")
+ht_drag_started :: proc(start, now: [2]f32, threshold: f32) -> bool {
+	d := now - start
+	return d.x * d.x + d.y * d.y > threshold * threshold
+}
+
+@(private = "file")
+ht_detail :: proc(em_px: f32) -> HT_Detail {
+	switch {
+	case em_px * 0.78 >= 8.5: return .Full
+	case em_px >= 6.5:        return .Title
+	}
+	return .Block
+}
+
+@(private = "file")
+ht_text_size_step :: proc(px, base: f32) -> f32 {
+	if px <= 0 || base <= 0 { return 1 }
+	k := math.floor(math.log(px / base) / math.log(f32(1.08)) + 0.001)
+	return max(min(math.round(base * math.pow(f32(1.08), k)), math.floor(px + 0.001)), 1)
+}
+
+@(private = "file")
+ht_fit_camera :: proc(view: ^History_Tree_View, extent, size: [2]f32, em: f32, show_toolbar: bool) -> (cam: HT_Camera, need: f32) {
+	if extent.x <= 0 || extent.y <= 0 || size.x <= 0 || size.y <= 0 || em <= 0 {
+		return {extent * 0.5, 1}, 1
+	}
+	margin := em * 0.9
+	top_margin := margin
+	bottom_margin := margin
+	if show_toolbar {
+		bar_h := view.controls_rect.max.y > view.controls_rect.min.y ? (size.y - view.controls_rect.min.y + em * 0.45) : (dense(em * 2.0) + em * 1.1)
+		bottom_margin = max(bottom_margin, bar_h)
+	}
+	room := [2]f32{max(size.x - margin * 2, em * 2), max(size.y - top_margin - bottom_margin, em * 2)}
+	z := min(room.x / (extent.x * em), room.y / (extent.y * em))
+	zc := clamp(z, HT_ZOOM_MIN, HT_FIT_MAX_ZOOM)
+	target_screen_c := [2]f32{size.x * 0.5, top_margin + room.y * 0.5}
+	world_center := extent * 0.5 - (target_screen_c - size * 0.5) / (em * zc)
+	return {world_center, zc}, z
+}
+
+@(private = "file")
+ht_initial_camera :: proc(view: ^History_Tree_View, nodes: []History_Tree_Node, cur_idx: int, l: History_Tree_Layout, extent, size: [2]f32, em: f32, compact, show_toolbar: bool) -> HT_Camera {
+	fit, need := ht_fit_camera(view, extent, size, em, show_toolbar)
+	if need >= 0.45 { return fit }
+	m := ht_metrics(l, compact)
+	c := HT_Camera{extent * 0.5, clamp(f32(0.95), HT_ZOOM_MIN, HT_ZOOM_MAX)}
+	if cur_idx >= 0 && cur_idx < len(nodes) {
+		n := nodes[cur_idx]
+		c.center = ht_node_pos(l, n.col, n.row, compact) + m.node * 0.5
+	}
+	under := show_toolbar ? (dense(em * 2.1) + em * 1.1) / (em * c.zoom) : f32(0)
+	return ht_cam_contain(c, extent, size, em, {1.0, 1.0}, {1.0, 1.0 + under})
+}
+
+@(private = "file")
+ht_target :: proc(view: ^History_Tree_View) -> HT_Camera {
+	return view.going ? HT_Camera{view.go_to, view.go_to_zoom} : HT_Camera{view.center, view.zoom}
+}
+
+@(private = "file")
+ht_go :: proc(view: ^History_Tree_View, to: HT_Camera, anims: bool, now: f64, ms: f64 = -1) {
+	view.gliding = false
+	if !anims {
+		view.center, view.zoom, view.going = to.center, to.zoom, false
+		return
+	}
+	view.go_from, view.go_from_zoom = view.center, view.zoom
+	view.go_to, view.go_to_zoom = to.center, to.zoom
+	view.go_start_ms = now
+	view.go_ms = ms >= 0 ? ms : HT_TRANSITION_MS
+	view.going = true
+}
+
+@(private = "file")
+ht_zoom_by :: proc(view: ^History_Tree_View, factor: f32, vc: [2]f32, em: f32, anims: bool, now: f64) {
+	t := ht_target(view)
+	z := clamp(t.zoom * factor, HT_ZOOM_MIN, HT_ZOOM_MAX)
+	ht_go(view, ht_cam_zoom_at(t, vc, em, vc, z), anims, now)
+}
+
+@(private = "file")
+ht_fit :: proc(view: ^History_Tree_View, extent, size: [2]f32, em: f32, show_toolbar, anims: bool, now: f64) {
+	if size.x <= 0 || size.y <= 0 { return }
+	fit, _ := ht_fit_camera(view, extent, size, em, show_toolbar)
+	ht_go(view, fit, anims, now)
+}
+
+@(private = "file")
+ht_center_current :: proc(view: ^History_Tree_View, nodes: []History_Tree_Node, cur_idx: int, l: History_Tree_Layout, compact, anims: bool, now: f64) {
+	if cur_idx < 0 || cur_idx >= len(nodes) { return }
+	n := nodes[cur_idx]
+	m := ht_metrics(l, compact)
+	t := ht_target(view)
+	z := clamp(max(t.zoom, f32(0.95)), HT_ZOOM_MIN, HT_ZOOM_MAX)
+	ht_go(view, {ht_node_pos(l, n.col, n.row, compact) + m.node * 0.5, z}, anims, now)
+}
+
+@(private = "file")
+ht_switch_layout :: proc(view: ^History_Tree_View, nodes: []History_Tree_Node, next_layout: History_Tree_Layout, compact: bool, size: [2]f32, anims: bool, now: f64) {
+	if next_layout == view.layout { return }
+	old := view.layout
+	if size.x > 0 && view.initialized && len(nodes) > 0 {
+		m_old := ht_metrics(old, compact)
+		best := -1
+		best_d := f32(1e30)
+		for n, i in nodes {
+			c := ht_node_pos(old, n.col, n.row, compact) + m_old.node * 0.5 - view.center
+			dd := c.x * c.x + c.y * c.y
+			if dd < best_d {
+				best = i
+				best_d = dd
+			}
+		}
+		if best >= 0 {
+			n := nodes[best]
+			off := view.center - ht_node_pos(old, n.col, n.row, compact)
+			to := HT_Camera{ht_node_pos(next_layout, n.col, n.row, compact) + off, view.zoom}
+			ht_go(view, to, anims, now)
+		}
+	}
+	view.layout_from = old
+	view.layout = next_layout
+	view.layout_start = now
+	view.layout_t = anims ? 0 : 1
+}
+
+@(private = "file")
+ht_glide_start :: proc(view: ^History_Tree_View, now: f64) {
+	count := min(view.sample_n, len(view.samples))
+	if count < 2 { return }
+	last := view.samples[(view.sample_n - 1) % len(view.samples)]
+	if now - last[2] > 65 { return }
+	first := last
+	for i in 1 ..< count {
+		sm := view.samples[(view.sample_n - 1 - i) % len(view.samples)]
+		if last[2] - sm[2] > 80 { break }
+		first = sm
+	}
+	span := (last[2] - first[2]) / 1000
+	if span <= 0.004 { return }
+	view.vel = {f32((last[0] - first[0]) / span), f32((last[1] - first[1]) / span)}
+	view.gliding = true
+}
+
+@(private = "file")
+ht_hit :: proc(nodes: []History_Tree_Node, l: History_Tree_Layout, cam: HT_Camera, vc: [2]f32, em: f32, compact: bool, p: [2]f32) -> int {
+	w := ht_to_world(cam, vc, em, p)
+	node := ht_metrics(l, compact).node
+	for n, i in nodes {
+		a := ht_node_pos(l, n.col, n.row, compact)
+		if w.x >= a.x && w.y >= a.y && w.x < a.x + node.x && w.y < a.y + node.y {
+			return i
+		}
+	}
+	return -1
+}
+
+////////////////////////////////
+// Drawing
+
+@(private = "file")
+ht_make_draw_colors :: proc(s: ^State, sc, em: f32, compact: bool) -> HT_Draw {
+	well := color("well")
+	bg := color("background")
+	border := color("border")
+	accent := color("accent")
+	ink := color("text")
+	weak := ink
+	if tags("weak") { weak = color("text") }
+	card_bg := bg
+	if tags("card") { card_bg = color("background") }
+	btn_bg := card_bg
+	if tags("button") { btn_bg = color("background") }
+
+	hover_tint := accent
+	hover_tint.a = 0.11
+	hover_tint = tuned(hover_tint)
+
+	bg_well := draw.mix(well, bg, 0.35)
+	grid_dot := border * {1, 1, 1, 0.55}
+	edge_weak := draw.mix(bg_well, draw.mix(border, weak, 0.45), 0.85)
+	edge_weak.a = 1
+
+	return HT_Draw{
+		em         = em,
+		compact    = compact,
+		face       = top_style().font,
+		mono       = mono_font(),
+		fonts      = s.fonts,
+		scale      = sc,
+		rounding   = s.rounding,
+		hovered    = -1,
+		bg_well    = bg_well,
+		grid_dot   = grid_dot,
+		card_bg    = card_bg,
+		btn_bg     = btn_bg,
+		border     = border,
+		text_ink   = ink,
+		text_weak  = weak,
+		accent     = accent,
+		hover_tint = hover_tint,
+		edge_weak  = edge_weak,
+	}
+}
+
+@(private = "file")
+ht_draw_node_pos :: proc(d: ^HT_Draw, n: History_Tree_Node) -> [2]f32 {
+	b := ht_node_pos(d.to, n.col, n.row, d.compact)
+	if d.t >= 1 { return b }
+	a := ht_node_pos(d.from, n.col, n.row, d.compact)
+	return a + (b - a) * d.t
+}
+
+@(private = "file")
+ht_snap :: proc(r: draw.Rect) -> draw.Rect {
+	return {{math.round(r.min.x), math.round(r.min.y)}, {math.round(r.max.x), math.round(r.max.y)}}
+}
+
+@(private = "file")
+ht_scaled_text :: proc(dc: ^draw.Context, face: font.Font_Id, size, k: f32, pos: [2]f32, col: draw.Color, text: string) {
+	if text == "" { return }
+	draw.push_scale(dc, pos, k)
+	_ = draw.text(dc, face, size, pos, col, text)
+	draw.pop_transform(dc)
+}
+
+@(private = "file")
+ht_draw_dot_grid :: proc(dc: ^draw.Context, r: draw.Rect, d: ^HT_Draw) {
+	draw.rect(dc, r, d.bg_well)
+	s := d.em * d.cam.zoom
+	if s <= 0 || math.is_nan(s) || math.is_inf(s) { return }
+	step_world := f32(2.0)
+	for step_world * s < 16 * d.scale { step_world *= 2 }
+	for step_world * s > 44 * d.scale { step_world *= 0.5 }
+	sp := f64(step_world) * f64(s)
+	if sp < 8 { return }
+
+	vc := draw.rect_center(r)
+	ox := f64(vc.x) - f64(d.cam.center.x) * f64(s)
+	oy := f64(vc.y) - f64(d.cam.center.y) * f64(s)
+
+	first_x := i64(math.floor((f64(r.min.x) - ox) / sp))
+	count_x := min(int(math.ceiling(f64(r.max.x - r.min.x) / sp)) + 2, 256)
+	first_y := i64(math.floor((f64(r.min.y) - oy) / sp))
+	count_y := min(int(math.ceiling(f64(r.max.y - r.min.y) / sp)) + 2, 256)
+	dot_r := max(1.0, 1.15 * d.scale)
+
+	for ky in 0 ..< count_y {
+		y := f32(math.round(oy + f64(first_y + i64(ky)) * sp))
+		if y < r.min.y - dot_r || y > r.max.y + dot_r { continue }
+		for kx in 0 ..< count_x {
+			x := f32(math.round(ox + f64(first_x + i64(kx)) * sp))
+			if x < r.min.x - dot_r || x > r.max.x + dot_r { continue }
+			draw.rect(dc, {{x - dot_r, y - dot_r}, {x + dot_r, y + dot_r}}, d.grid_dot, dot_r)
+		}
+	}
+}
+
+@(private = "file")
+ht_canvas_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d := (^HT_Draw)(user)
+	if d == nil { return }
+	view := b.rect
+	ht_draw_dot_grid(dc, view, d)
+	if len(d.nodes) == 0 { return }
+
+	vc := draw.rect_center(view)
+	s := d.em * d.cam.zoom
+	lo := ht_to_world(d.cam, vc, d.em, view.min)
+	hi := ht_to_world(d.cam, vc, d.em, view.max)
+	node := ht_metrics(d.to, d.compact).node
+	detail := ht_detail(s)
+	vertical := d.to == .Vertical
+
+	in_view :: proc(p, sz, lo, hi: [2]f32) -> bool {
+		return !(p.x > hi.x || p.y > hi.y || p.x + sz.x < lo.x || p.y + sz.y < lo.y)
+	}
+
+	// Draw cubic Bezier edges in two passes: secondary branches first, active path on top.
+	lw := max(1.1 * d.scale, 1.25 * d.scale * clamp(d.cam.zoom, 0.7, 1.5))
+	port_r := max(2.0 * d.scale, 2.3 * d.scale * clamp(d.cam.zoom, 0.75, 1.25))
+	for pass in 0 ..< 2 {
+		want_active := pass == 1
+		for n in d.nodes {
+			if n.parent_idx < 0 || int(n.parent_idx) >= len(d.nodes) { continue }
+			pn := d.nodes[n.parent_idx]
+			active := n.on_path && pn.on_path
+			if active != want_active { continue }
+
+			pa := ht_draw_node_pos(d, pn)
+			pz := ht_draw_node_pos(d, n)
+			lo2 := [2]f32{min(pa.x, pz.x), min(pa.y, pz.y)}
+			hi2 := [2]f32{max(pa.x, pz.x), max(pa.y, pz.y)} + node
+			if !in_view(lo2, hi2 - lo2, lo, hi) { continue }
+
+			a, z, ca, cb: [2]f32
+			if vertical {
+				a = ht_to_screen(d.cam, vc, d.em, pa + {node.x * 0.5, node.y})
+				z = ht_to_screen(d.cam, vc, d.em, pz + {node.x * 0.5, 0})
+				bend := max(abs(z.y - a.y) * 0.5, 0.9 * s)
+				ca = {a.x, a.y + bend}
+				cb = {z.x, z.y - bend}
+			} else {
+				a = ht_to_screen(d.cam, vc, d.em, pa + {node.x, node.y * 0.5})
+				z = ht_to_screen(d.cam, vc, d.em, pz + {0, node.y * 0.5})
+				bend := max(abs(z.x - a.x) * 0.5, 0.9 * s)
+				ca = {a.x + bend, a.y}
+				cb = {z.x - bend, z.y}
+			}
+
+			edge_col := active ? d.accent : d.edge_weak
+			edge_w := active ? lw * 1.85 : lw * 1.05
+			draw.bezier(dc, a, ca, cb, z, edge_w, edge_col)
+
+			if detail != .Block {
+				draw.rect(dc, {{a.x - port_r, a.y - port_r}, {a.x + port_r, a.y + port_r}}, edge_col, port_r)
+				draw.rect(dc, {{z.x - port_r, z.y - port_r}, {z.x + port_r, z.y + port_r}}, edge_col, port_r)
+			}
+		}
+	}
+
+	// Draw node cards with LOD: Full (label + detail + branch badge), Title (label), Block (pill).
+	fs := ht_text_size_step(s * 0.94, d.em * 0.94)
+	fs2 := ht_text_size_step(s * 0.76, d.em * 0.76)
+	k1 := (s * 0.94) / fs
+	k2 := (s * 0.76) / fs2
+	m1 := font.metrics(d.fonts, d.face, fs)
+	m2 := font.metrics(d.fonts, d.face, fs2)
+	m1.ascent, m1.descent, m1.line_height = m1.ascent * k1, m1.descent * k1, m1.line_height * k1
+	m2.ascent, m2.descent, m2.line_height = m2.ascent * k2, m2.descent * k2, m2.line_height * k2
+
+	radius := detail == .Block ? min(0.35 * s, 3 * d.scale) : max(3 * d.scale, 0.42 * s * d.rounding)
+	bw := max(1, math.round(d.scale))
+
+	for n in d.nodes {
+		p := ht_draw_node_pos(d, n)
+		if !in_view(p, node, lo, hi) { continue }
+		r := ht_snap({ht_to_screen(d.cam, vc, d.em, p), ht_to_screen(d.cam, vc, d.em, p + node)})
+		hovered := n.id == d.hovered
+
+		if detail == .Block {
+			pill_col := n.current ? d.accent : (n.on_path ? draw.mix(d.accent, d.border, 0.35) : d.border)
+			if !n.on_path && !hovered { draw.push_alpha(dc, 0.72) }
+			draw.rect(dc, r, pill_col, radius)
+			if !n.on_path && !hovered { draw.pop_alpha(dc) }
+			continue
+		}
+
+		fade := !n.on_path && !hovered
+		if fade { draw.push_alpha(dc, 0.78) }
+
+		fill_bg: draw.Color
+		border_col: draw.Color
+		border_w := bw
+		if n.current {
+			fill_bg = draw.mix(d.card_bg, d.accent, 0.17)
+			border_col = d.accent
+			border_w = max(bw * 1.75, 1.5 * d.scale)
+		} else if n.on_path {
+			fill_bg = d.btn_bg
+			border_col = draw.mix(d.accent, d.border, 0.52)
+			border_w = bw * 1.15
+		} else {
+			fill_bg = d.card_bg
+			border_col = d.border
+		}
+
+		draw.rect(dc, r, fill_bg, radius)
+		if hovered {
+			draw.rect(dc, r, d.hover_tint, radius)
+			border_col = d.accent
+			border_w = max(border_w, bw * 1.5)
+		}
+		draw.rect(dc, r, border_col, radius, border_w)
+
+		h := r.max.y - r.min.y
+		cy := r.min.y + h * 0.5
+		dot_x := r.min.x + 0.65 * s
+		dot_r := max(2.8 * d.scale, 0.28 * s)
+
+		// Left status indicator dot (current: halo + solid accent; on_path: accent dot; branch: muted dot).
+		if n.current {
+			halo_r := dot_r * 1.75
+			draw.rect(dc, {{dot_x - halo_r, cy - halo_r}, {dot_x + halo_r, cy + halo_r}}, d.accent * {1, 1, 1, 0.25}, halo_r)
+			draw.rect(dc, {{dot_x - dot_r, cy - dot_r}, {dot_x + dot_r, cy + dot_r}}, d.accent, dot_r)
+		} else if n.on_path {
+			draw.rect(dc, {{dot_x - dot_r, cy - dot_r}, {dot_x + dot_r, cy + dot_r}}, d.accent * {1, 1, 1, 0.88}, dot_r)
+		} else {
+			draw.rect(dc, {{dot_x - dot_r * 0.85, cy - dot_r * 0.85}, {dot_x + dot_r * 0.85, cy + dot_r * 0.85}}, d.text_weak, dot_r * 0.85)
+		}
+
+		// Optional right-aligned branch count badge for fork points (children > 1).
+		right_edge := r.max.x - 0.45 * s
+		if detail == .Full && n.children > 1 {
+			badge_txt := fmt.temp("{}", n.children)
+			btw := font.text_width(d.fonts, d.mono, fs2, badge_txt) * k2
+			bh := max(m2.line_height + 0.24 * s, 1.05 * s)
+			bw_badge := max(btw + 0.65 * s, bh)
+			br := draw.Rect{{right_edge - bw_badge, cy - bh * 0.5}, {right_edge, cy + bh * 0.5}}
+			badge_tint := n.on_path ? d.accent : d.text_weak
+			draw.rect(dc, br, badge_tint * {1, 1, 1, 0.16}, bh * 0.5)
+			draw.rect(dc, br, badge_tint * {1, 1, 1, 0.55}, bh * 0.5, max(1, 0.85 * d.scale))
+			btx := br.min.x + (bw_badge - btw) * 0.5
+			bty := br.min.y + (bh - m2.line_height) * 0.5 + m2.ascent
+			ht_scaled_text(dc, d.mono, fs2, k2, {math.round(btx), math.round(bty)}, badge_tint, badge_txt)
+			right_edge = br.min.x - 0.35 * s
+		}
+
+		tx := dot_x + dot_r + 0.42 * s
+		avail := max(right_edge - tx, 0)
+		title_ink := n.current ? readable(d.text_ink, fill_bg, 4.5) : d.text_ink
+		title_text := n.label != "" ? n.label : "Edit"
+		elided_title := elide(d.face, fs, title_text, avail / k1)
+
+		if detail == .Title || n.detail == "" {
+			ty := cy + (m1.ascent - m1.descent) * 0.5
+			ht_scaled_text(dc, d.face, fs, k1, {math.round(tx), math.round(ty)}, title_ink, elided_title)
+		} else {
+			gap_y := 0.08 * s
+			top := r.min.y + (h - (m1.line_height + m2.line_height + gap_y)) * 0.5
+			ht_scaled_text(dc, d.face, fs, k1, {math.round(tx), math.round(top + m1.ascent)}, title_ink, elided_title)
+			elided_detail := elide(d.face, fs2, n.detail, avail / k2)
+			ht_scaled_text(dc, d.face, fs2, k2, {math.round(tx), math.round(top + m1.line_height + gap_y + m2.ascent)}, d.text_weak, elided_detail)
+		}
+
+		if fade { draw.pop_alpha(dc) }
+	}
+}
+
+////////////////////////////////
+// Floating toolbar & minimap
+
+@(private = "file")
+ht_toolbar :: proc(
+	id:       string,
+	view:     ^History_Tree_View,
+	nodes:    []History_Tree_Node,
+	cur_idx:  int,
+	rows:     int,
+	cols:     int,
+	extent:   [2]f32,
+	rect:     draw.Rect,
+	size:     [2]f32,
+	em:       f32,
+	sc:       f32,
+	compact:  bool,
+	anims:    bool,
+	now:      f64,
+) -> (layout_changed: bool) {
+	if size.x < em * 10 || size.y < em * 4 { return false }
+	key_base := hash_part(id)
+	h := math.round(dense(em * 1.95))
+	pad := math.round(em * 0.55)
+	bar_rad := math.round(em * 0.42)
+
+	next({
+		fixed_x = pad,
+		fixed_y = max(size.y - h - pad, pad),
+		width   = children_sum(),
+		height  = px(h),
+		axis    = .X,
+		cross   = .Center,
+		radius  = bar_rad,
+	})
+	if tags("card") {
+		bar := build_box(
+			{.Floating_X, .Floating_Y, .Draw_Background, .Draw_Border, .Clickable},
+			fmt.temp("###{}_ht_bar", key_base),
+		)
+		if bar.rect.max.x > bar.rect.min.x {
+			view.controls_rect = {bar.rect.min - rect.min, bar.rect.max - rect.min}
+		}
+		if parent(bar) {
+			vc := rect.min + size * 0.5
+			g := math.round(max(2 * sc, em * 0.2))
+			spacer(px(g * 1.5))
+
+			// Layout toggle: Horizontal / Vertical.
+			layout_label := view.layout == .Horizontal ? "Horiz" : "Vert"
+			layout_icon := view.layout == .Horizontal ? lucide.ARROW_RIGHT : lucide.ARROW_DOWN
+			if button(
+				fmt.temp("###{}_ht_layout", key_base),
+				layout_label,
+				layout_icon,
+				{size = .Small, face = .Ghost, icon_font = lucide_icons(), tip = "Switch Horizontal / Vertical layout (L)"},
+			).clicked {
+				next_l := view.layout == .Horizontal ? History_Tree_Layout.Vertical : History_Tree_Layout.Horizontal
+				ht_switch_layout(view, nodes, next_l, compact, size, anims, now)
+				layout_changed = true
+			}
+			spacer(px(g))
+
+			if button(
+				fmt.temp("###{}_ht_fit", key_base),
+				"Fit",
+				"",
+				{size = .Small, face = .Ghost, tip = "Fit whole tree (F)"},
+			).clicked {
+				cur_ext := ht_extent(view.layout, rows, cols, compact)
+				ht_fit(view, cur_ext, size, em, true, anims, now)
+			}
+			spacer(px(g))
+
+			if button(
+				fmt.temp("###{}_ht_cur", key_base),
+				"Current",
+				"",
+				{size = .Small, face = .Ghost, tip = "Center current node (C)"},
+			).clicked {
+				ht_center_current(view, nodes, cur_idx, view.layout, compact, anims, now)
+			}
+			spacer(px(g * 2))
+
+			if button(
+				fmt.temp("###{}_ht_zout", key_base),
+				"\u2212",
+				"",
+				{size = .Small, face = .Ghost, tip = "Zoom out (-)"},
+			).clicked {
+				ht_zoom_by(view, 1 / HT_ZOOM_STEP, vc, em, anims, now)
+			}
+			tcam := ht_target(view)
+			pct_label := fmt.temp("{}%", int(tcam.zoom * 100 + 0.5))
+			if button(
+				fmt.temp("###{}_ht_zpct", key_base),
+				pct_label,
+				"",
+				{size = .Small, face = .Ghost, tip = "Reset zoom to 100% (0)"},
+			).clicked {
+				ht_zoom_by(view, 1 / max(tcam.zoom, HT_ZOOM_MIN), vc, em, anims, now)
+			}
+			if button(
+				fmt.temp("###{}_ht_zin", key_base),
+				"+",
+				"",
+				{size = .Small, face = .Ghost, tip = "Zoom in (+)"},
+			).clicked {
+				ht_zoom_by(view, HT_ZOOM_STEP, vc, em, anims, now)
+			}
+			spacer(px(g * 1.5))
+		}
+	}
+	return layout_changed
+}
+
+@(private = "file")
+ht_minimap :: proc(
+	id:      string,
+	view:    ^History_Tree_View,
+	nodes:   []History_Tree_Node,
+	l:       History_Tree_Layout,
+	extent:  [2]f32,
+	size:    [2]f32,
+	em:      f32,
+	sc:      f32,
+	compact: bool,
+) {
+	if len(nodes) < 2 || size.x <= 0 || size.y <= 0 || extent.x <= 0 || extent.y <= 0 { return }
+	s := em * view.zoom
+	// Show minimap only when tree extent exceeds the viewport.
+	if extent.x * s <= size.x * 0.96 && extent.y * s <= size.y * 0.96 { return }
+
+	limit := [2]f32{min(em * 10.5, size.x * 0.28), min(em * 6.5, size.y * 0.30)}
+	if limit.x < em * 3.5 || limit.y < em * 2.2 { return }
+	k := min(limit.x / extent.x, limit.y / extent.y)
+	pad := em * 0.35
+	inner := [2]f32{max(extent.x * k, em * 2.5), max(extent.y * k, em * 1.1)}
+	box_sz := inner + pad * 2
+	margin := math.round(em * 0.55)
+	// Place minimap in the top-right corner so it stays clear of the bottom-left toolbar even in narrow panes.
+	pos := [2]f32{size.x - box_sz.x - margin, margin}
+
+	d := frame_new(HT_Minimap_Draw)
+	d.nodes = nodes
+	d.layout = l
+	d.compact = compact
+	d.k = k
+	d.origin = pad + (inner - extent * k) * 0.5
+	vc := size * 0.5
+	cam := HT_Camera{view.center, view.zoom}
+	d.view_lo = ht_to_world(cam, vc, em, {0, 0})
+	d.view_hi = ht_to_world(cam, vc, em, size)
+
+	if tags("card") {
+		d.bg = color("background")
+		d.border = color("border")
+	}
+	d.branch = color("border")
+	d.path = color("text")
+	if tags("weak") { d.path = color("text") }
+	d.accent = color("accent")
+	d.frame_fill = d.accent
+	d.frame_fill.a = 0.14
+	d.frame_fill = tuned(d.frame_fill)
+	d.radius = math.round(em * 0.38 * gs().rounding)
+	d.px = max(1, math.round(sc))
+
+	next({
+		fixed_x = pos.x,
+		fixed_y = pos.y,
+		width   = px(box_sz.x),
+		height  = px(box_sz.y),
+		cursor  = .Hand,
+	})
+	mb := custom(
+		fmt.temp("###{}_ht_minimap", hash_part(id)),
+		ht_minimap_draw,
+		d,
+		{.Floating_X, .Floating_Y, .Clickable},
+	)
+	sig := signal(mb)
+	if sig.pressed || sig.dragging {
+		w := (sig.mouse - d.origin) / k
+		view.going = false
+		view.gliding = false
+		clamped := ht_cam_clamp({w, view.zoom}, extent)
+		view.center = clamped.center
+	}
+	if sig.dragging {
+		gs().cursor_request = .Grabbing
+	} else if sig.hovering {
+		gs().cursor_request = .Hand
+	}
+}
+
+@(private = "file")
+ht_minimap_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d := (^HT_Minimap_Draw)(user)
+	if d == nil { return }
+	r := b.rect
+	draw.rect(dc, r, d.bg, d.radius)
+	draw.rect(dc, r, d.border, d.radius, d.px)
+	draw.push_clip(dc, draw.rect_pad(r, -d.px))
+
+	o := r.min + d.origin
+	node_sz := ht_metrics(d.layout, d.compact).node * d.k
+	for n in d.nodes {
+		a := ht_node_pos(d.layout, n.col, n.row, d.compact) * d.k + o
+		z := a + node_sz
+		z = {max(z.x, a.x + 2 * d.px), max(z.y, a.y + 1.5 * d.px)}
+		col := n.current ? d.accent : (n.on_path ? d.path : d.branch)
+		draw.rect(dc, {a, z}, col, d.px)
+	}
+
+	vr := draw.Rect{o + d.view_lo * d.k, o + d.view_hi * d.k}
+	draw.rect(dc, vr, d.frame_fill)
+	draw.rect(dc, ht_snap(vr), d.accent, 0, d.px)
+	draw.pop_clip(dc)
+}

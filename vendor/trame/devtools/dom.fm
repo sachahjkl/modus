@@ -1,0 +1,702 @@
+#module devtools
+
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:text/strconv"
+#import "std:strings"
+#import "../platform"
+#import "../render"
+#import "../ui"
+#import "std:text/ascii"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// The box tree as a DOM, for Chrome's DevTools: the Elements panel shows the boxes (a tag from what the box does, its name as
+// its id, its text as a text node), Layout and Computed their rects and what they are drawn with, the Accessibility tab what
+// a screen reader gets for the box, and hovering a node lights its box in the window. Styles and texts can be edited, boxes
+// removed; there is no markup to edit.
+// A node is the box's key, under a number of ours (a key does not fit in a JavaScript number): 2n for the box, 2n + 1 for its
+// text, 1 for the document. A build changes the tree: what the client has been sent is compared with it at each frame.
+// One client at a time: the last to ask for the document or to edit gets the events, and the edits of the one before it go.
+
+@(private)
+DOM_DOCUMENT :: 1
+
+// From this alpha on, a colour is written rgb(), not rgba().
+@(private)
+OPAQUE_ALPHA :: 0.999
+
+@(private)
+Dom :: struct {
+	to:     Reply_To,                // who gets the events (conn nil: nobody has asked)
+	lit:    ^Conn,                   // who highlighted a box, which goes with it (nil: no highlight of a client's)
+	ids:    collections.Map(ui.Key, int),          // the key's number (2n)
+	keys:   collections.Array(ui.Key),         // the number's key
+	sent:   collections.Map(int, collections.Array(int)),    // the children the client knows of a node
+	texts:  collections.Map(int, string),          // the text nodes it knows, as it knows them
+	search: collections.Array(int),            // DOM.performSearch
+	counts: collections.Map(int, int),             // what it was told of a node's children, those it has not asked for
+	styles: collections.Map(int, Dom_Style),       // the styles it edited
+	history: collections.Array(Dom_Edit),      // its edits, for DOM.undo and DOM.redo
+	done:   int,                     // how many of them stand: those after are undone
+	mark:   int,                     // the edits since the last DOM.markUndoableState share this
+}
+
+@(private)
+dom_id :: proc(srv: ^Server, key: ui.Key) -> int {
+	if id, ok := collections.get(&srv.dom.ids, key); ok { return id }
+	collections.append(&srv.dom.keys, key)
+	id := srv.dom.keys.count * 2
+	collections.set(&srv.dom.ids, key, id)
+	return id
+}
+
+// The box of a node (of its text node too); nil if it is not in this build.
+@(private)
+dom_box :: proc(srv: ^Server, s: ^ui.State, id: int) -> ^ui.Box {
+	k := id / 2 - 1
+	if k < 0 || k >= srv.dom.keys.count { return nil }
+	b := (collections.get(&s.boxes, srv.dom.keys.data[k]) or_else {})
+	return ui.box_current(s, b) ? b : nil
+}
+
+// The node a command is about: `nodeId` or `backendNodeId`, the same number here.
+@(private)
+dom_param :: proc(p: json.Object) -> int {
+	if v, ok := json.object_get(&p, "nodeId"); ok && num(v) != 0 { return int(num(v)) }
+	return int(num((json.object_get(&p, "backendNodeId") or_else nil)))
+}
+
+@(private)
+dom_tag :: proc(s: ^ui.State, b: ^ui.Box) -> string {
+	switch {
+	case b == s.root:                                     return "html"
+	case .Text_Input in b.flags:                          return "input"
+	case .Clickable in b.flags:                           return "button"
+	case b.flags & {.View_Scroll_X, .View_Scroll_Y} != {}: return "scroll"
+	case b.first == nil && ui.box_text(b) != "":          return "text"
+	}
+	return "box"
+}
+
+// The children of a node as the client sees them: its text, then the boxes worth showing.
+@(private)
+dom_children :: proc(srv: ^Server, s: ^ui.State, id: int) -> collections.Array(int) {
+	out := collections.array_make(int, 0, context.temp_allocator)
+	if id == DOM_DOCUMENT {
+		if s.root != nil { collections.append(&out, dom_id(srv, s.root.key)) }
+		return out
+	}
+	if id % 2 == 1 { return out }
+	b := dom_box(srv, s, id)
+	if b == nil { return out }
+	if ui.box_text(b) != "" { collections.append(&out, id + 1) }
+	for c := b.first; c != nil; c = c.next { if worth(s, c) { collections.append(&out, dom_id(srv, c.key)) } }
+	return out
+}
+
+@(private)
+dom_remember :: proc(srv: ^Server, id: int, kids: []int) {
+	list := collections.get_ptr(&srv.dom.sent, id)
+	if list == nil {
+		collections.set(&srv.dom.sent, id, {})
+		list = collections.get_ptr(&srv.dom.sent, id)
+	}
+	collections.clear(list)
+	collections.append_slice(list, kids)
+}
+
+// A node of the protocol. depth: how far down its children go with it (-1: all); a box with only a text has it with it (what
+// Elements shows on one line). remember: the client's tree holds what is written (DOM.describeNode's answer stays out of it).
+@(private)
+dom_write :: proc(sb: ^strings.Builder, srv: ^Server, s: ^ui.State, id, depth: int, remember: bool = true) {
+	if id == DOM_DOCUMENT {
+		kids := dom_children(srv, s, id)
+		fmt.write(sb, `{{"nodeId":1,"backendNodeId":1,"nodeType":9,"nodeName":"#document","localName":"","nodeValue":"","childNodeCount":{},"documentURL":"toolkit://window","baseURL":"toolkit://window","xmlVersion":"","compatibilityMode":"NoQuirksMode"`, kids.count)
+		if depth != 0 { dom_write_children(sb, srv, s, id, collections.to_slice(&kids), depth, remember) }
+		strings.builder_write_string(sb, "}")
+		return
+	}
+	b := dom_box(srv, s, id)
+	if id % 2 == 1 {
+		text := b != nil ? ui.box_text(b) : ""
+		fmt.write(sb, `{{"nodeId":{},"backendNodeId":{},"parentId":{},"nodeType":3,"nodeName":"#text","localName":"","nodeValue":{}}}`, id, id, id - 1, (json.quote(text, context.temp_allocator) or_else `""`))
+		if remember { dom_text_sent(srv, id, text) }
+		return
+	}
+	if b == nil {
+		fmt.write(sb, `{{"nodeId":{},"backendNodeId":{},"nodeType":1,"nodeName":"GONE","localName":"gone","nodeValue":"","childNodeCount":0,"attributes":[]}}`, id, id)
+		return
+	}
+	tag := dom_tag(s, b)
+	kids := dom_children(srv, s, id)
+	fmt.write(sb, `{{"nodeId":{},"backendNodeId":{},"nodeType":1,"nodeName":{},"localName":{},"nodeValue":"","childNodeCount":{},"attributes":[`, id, id, (json.quote((ascii.upper(tag, context.temp_allocator) or_else ""), context.temp_allocator) or_else `""`), (json.quote(tag, context.temp_allocator) or_else `""`), kids.count)
+	dom_write_attrs(sb, b)
+	strings.builder_write_string(sb, "]")
+	only_text := kids.count == 1 && kids.data[0] == id + 1
+	if depth != 0 || only_text { dom_write_children(sb, srv, s, id, collections.to_slice(&kids), depth, remember) }
+	if remember { collections.set(&srv.dom.counts, id, kids.count) }
+	strings.builder_write_string(sb, "}")
+}
+
+// What a box says of itself, as attributes.
+@(private)
+dom_attrs :: proc(b: ^ui.Box) -> collections.Array([2]string) {
+	out := collections.array_make([2]string, 0, context.temp_allocator)
+	attr :: proc(out: ^collections.Array([2]string), name, value: string) { if value != "" { collections.append(out, [2]string{name, value}) } }
+	attr(&out, "id", b.name)
+	if b.a11y != nil && b.a11y.role != .Unknown { attr(&out, "role", ax_role_name(b.a11y.role)) }
+	if b.a11y != nil { attr(&out, ATTR_LABEL, b.a11y.name) }
+	class := strings.builder_make(0, context.temp_allocator)
+	for f in SHOWN_FLAGS {
+		if f in b.flags { fmt.write(&class, "{}{}", strings.builder_len(&class) > 0 ? " " : "", (proc "contextless" (_v: ui.Box_Flag) -> string { #partial switch _v { case .Clickable: return "Clickable"; case .Focusable: return "Focusable"; case .Text_Input: return "Text_Input"; case .Scroll_Self: return "Scroll_Self"; case .View_Scroll_X: return "View_Scroll_X"; case .View_Scroll_Y: return "View_Scroll_Y"; case .View_Clamp_X: return "View_Clamp_X"; case .View_Clamp_Y: return "View_Clamp_Y"; case .Allow_Overflow_X: return "Allow_Overflow_X"; case .Allow_Overflow_Y: return "Allow_Overflow_Y"; case .Floating_X: return "Floating_X"; case .Floating_Y: return "Floating_Y"; case .Clip: return "Clip"; case .Disabled: return "Disabled"; case .Draw_Background: return "Draw_Background"; case .Draw_Border: return "Draw_Border"; case .Draw_Text: return "Draw_Text"; case .Draw_Shadow: return "Draw_Shadow"; case .Draw_Hot_Effects: return "Draw_Hot_Effects"; case .Draw_Focus_Ring: return "Draw_Focus_Ring"; case .Draw_Side_Top: return "Draw_Side_Top"; case .Draw_Side_Bottom: return "Draw_Side_Bottom"; case .Draw_Side_Left: return "Draw_Side_Left"; case .Draw_Side_Right: return "Draw_Side_Right"; case .No_Text_Trunc: return "No_Text_Trunc"; case .Fixed_Radius: return "Fixed_Radius"; case .Wrap: return "Wrap"; case .Text_Wrap: return "Text_Wrap"; case .Window_Caption: return "Window_Caption"; case .Hot_Within: return "Hot_Within"; case .Scrollbar_Left: return "Scrollbar_Left"; case .Scrollbar_None: return "Scrollbar_None"; case .Scrollbar_Reserve: return "Scrollbar_Reserve"; case .Strip_Wheel: return "Strip_Wheel"; case .Selectable: return "Selectable"; case .Middle_Click: return "Middle_Click"; case .Sunken: return "Sunken"; case .Groove: return "Groove"; case .Plate: return "Plate"; case .Focus_Within: return "Focus_Within"; case .Press_Stop: return "Press_Stop"; case .Ctrl_Wheel: return "Ctrl_Wheel"; case .Shift_Wheel_Free: return "Shift_Wheel_Free"; case .Held: return "Held"; case .Lit: return "Lit"; case .Selection_Block: return "Selection_Block"; case .Row: return "Row"; case .Chosen: return "Chosen"; case .Gap: return "Gap"; case .Fits_Width: return "Fits_Width"; case .Custom_Ground: return "Custom_Ground"; }; return "" })(f)) }
+	}
+	attr(&out, "class", strings.to_string(&class))
+	return out
+}
+
+@(private)
+dom_write_attrs :: proc(sb: ^strings.Builder, b: ^ui.Box) {
+	_ra_0 := dom_attrs(b); for kv, i in collections.to_slice(&_ra_0) { fmt.write(sb, `{}"{}",{}`, i > 0 ? "," : "", kv[0], (json.quote(kv[1], context.temp_allocator) or_else `""`)) }
+}
+
+// DOM.requestChildNodes: the children of a node the client does not have. Those it has are not sent again: each node of an
+// answer is a new object in Chrome's frontend, and the tree element it is unfolding would hold the old one, whose children
+// never come. (Blink's PushChildNodesToFrontend does the same.)
+@(private)
+dom_push_children :: proc(srv: ^Server, s: ^ui.State, id, depth: int) {
+	if srv.dom.to.conn == nil { return }
+	if known, ok := collections.get(&srv.dom.sent, id); ok {
+		if depth == 1 { return }
+		for k in collections.to_slice(&known) { if k % 2 == 0 { dom_push_children(srv, s, k, depth > 0 ? depth - 1 : depth) } }
+		return
+	}
+	kids := dom_children(srv, s, id)
+	dom_remember(srv, id, collections.to_slice(&kids))
+	dom_set_child_nodes(srv, s, id, collections.to_slice(&kids), depth > 0 ? depth - 1 : depth)
+}
+
+// The children of a node, sent as an event; depth: how far down they go with it.
+@(private)
+dom_set_child_nodes :: proc(srv: ^Server, s: ^ui.State, id: int, kids: []int, depth: int) {
+	sb := strings.builder_make(0, context.temp_allocator)
+	fmt.write(&sb, `{{"parentId":{},"nodes":[`, id)
+	for k, i in kids {
+		if i > 0 { strings.builder_write_byte(&sb, ',') }
+		dom_write(&sb, srv, s, k, depth)
+	}
+	strings.builder_write_string(&sb, "]}")
+	event(srv.dom.to.conn, srv.dom.to.session, "DOM.setChildNodes", strings.to_string(&sb))
+}
+
+@(private)
+dom_write_children :: proc(sb: ^strings.Builder, srv: ^Server, s: ^ui.State, id: int, kids: []int, depth: int, remember: bool = true) {
+	if remember { dom_remember(srv, id, kids) }
+	strings.builder_write_string(sb, `,"children":[`)
+	for k, i in kids {
+		if i > 0 { strings.builder_write_byte(sb, ',') }
+		dom_write(sb, srv, s, k, depth > 0 ? depth - 1 : depth, remember)
+	}
+	strings.builder_write_string(sb, "]")
+}
+
+@(private)
+dom_text_sent :: proc(srv: ^Server, id: int, text: string) {
+	if old, ok := collections.get(&srv.dom.texts, id); ok { memory.free(old, context.allocator) }
+	collections.set(&srv.dom.texts, id, (strings.clone(text, context.allocator) or_else ""))
+}
+
+// The client no longer knows this node, nor what is under it.
+@(private)
+dom_forget :: proc(srv: ^Server, id: int) {
+	if t, ok := collections.get(&srv.dom.texts, id); ok { memory.free(t, context.allocator); collections.remove(&srv.dom.texts, id) }
+	collections.remove(&srv.dom.counts, id)
+	list := collections.get(&srv.dom.sent, id) or { return }
+	for k in collections.to_slice(&list) { dom_forget(srv, k) }
+	collections.destroy(&list)
+	collections.remove(&srv.dom.sent, id)
+}
+
+@(private)
+dom_reset :: proc(srv: ^Server, s: ^ui.State, gone: bool = false) {
+	if gone {   // (its edits go with it: the window is as its program builds it again)
+		for _me0 in srv.dom.styles.entries { if _me0.state != .Occupied do continue; st := _me0.value; memory.free(st.text, context.allocator); memory.free(st.base, context.allocator) }
+		collections.clear(&srv.dom.styles)
+		dom_history_clear(&srv.dom)
+		if s != nil { ui.box_edits_clear(s) }
+	}
+	for _me1 in srv.dom.sent.entries { if _me1.state != .Occupied do continue; list := _me1.value; collections.destroy(&list) }
+	collections.clear(&srv.dom.sent)
+	collections.clear(&srv.dom.counts)
+	for _me2 in srv.dom.texts.entries { if _me2.state != .Occupied do continue; t := _me2.value; memory.free(t, context.allocator) }
+	collections.clear(&srv.dom.texts)
+	collections.clear(&srv.dom.search)
+	if srv.dom.to.conn != nil { release(srv.dom.to) }
+	srv.dom.to = {}
+	srv.dom.lit = nil
+	if s != nil { ui.set_inspected(s, 0) }
+}
+
+@(private)
+dom_destroy :: proc(srv: ^Server) {
+	dom_reset(srv, nil, gone = true)
+	collections.destroy(&srv.dom.styles)
+	collections.destroy(&srv.dom.history)
+	collections.destroy(&srv.dom.counts)
+	collections.destroy(&srv.dom.ids)
+	collections.destroy(&srv.dom.keys)
+	collections.destroy(&srv.dom.sent)
+	collections.destroy(&srv.dom.texts)
+	collections.destroy(&srv.dom.search)
+}
+
+// What changed in this build, for the nodes the client knows. Each frame, while a client looks at the tree.
+@(private)
+dom_sync :: proc(srv: ^Server, s: ^ui.State) {
+	if srv.dom.lit != nil && conn_gone(srv.dom.lit) {
+		srv.dom.lit = nil
+		ui.set_inspected(s, 0)
+	}
+	to := srv.dom.to
+	if to.conn == nil { return }
+	if conn_gone(to.conn) { dom_reset(srv, s, gone = true); return }
+	if s.root == nil || !ui.box_current(s, s.root) { return }
+	dom_sync_node(srv, s, DOM_DOCUMENT)
+}
+
+@(private)
+dom_sync_node :: proc(srv: ^Server, s: ^ui.State, id: int) {
+	old, known := collections.get(&srv.dom.sent, id)
+	to := srv.dom.to
+	kids := dom_children(srv, s, id)
+	if !known {
+		// (it has not asked for them: it still says whether there is something to unfold)
+		if n, told := collections.get(&srv.dom.counts, id); told && n != kids.count {
+			collections.set(&srv.dom.counts, id, kids.count)
+			event(to.conn, to.session, "DOM.childNodeCountUpdated", fmt.temp(`{{"nodeId":{},"childNodeCount":{}}}`, id, kids.count))
+		}
+		return
+	}
+	same := old.count == kids.count
+	if same { for k, i in collections.to_slice(&kids) { if old.data[i] != k { same = false; break } } }
+	if !same {
+		contains :: proc(list: []int, x: int) -> bool { for v in list { if v == x { return true } }; return false }
+		// what stays must be in the same order, else it goes and comes back
+		kept := collections.array_make(int, 0, context.temp_allocator)
+		for k in collections.to_slice(&old) { if contains(collections.to_slice(&kids), k) { collections.append(&kept, k) } }
+		w := 0
+		ordered := true
+		for k in collections.to_slice(&kids) { if contains(collections.to_slice(&old), k) { if kept.data[w] != k { ordered = false; break }; w += 1 } }
+		if !ordered { collections.clear(&kept) }
+		for k in collections.to_slice(&old) {
+			if contains(collections.to_slice(&kept), k) { continue }
+			event(to.conn, to.session, "DOM.childNodeRemoved", fmt.temp(`{{"parentNodeId":{},"nodeId":{}}}`, id, k))
+			dom_forget(srv, k)
+		}
+		prev := 0
+		for k in collections.to_slice(&kids) {
+			if !contains(collections.to_slice(&kept), k) {
+				sb := strings.builder_make(0, context.temp_allocator)
+				dom_write(&sb, srv, s, k, 0)
+				event(to.conn, to.session, "DOM.childNodeInserted", fmt.temp(`{{"parentNodeId":{},"previousNodeId":{},"node":{}}}`, id, prev, strings.to_string(&sb)))
+			}
+			prev = k
+		}
+		dom_remember(srv, id, collections.to_slice(&kids))
+	}
+	for k in collections.to_slice(&kids) {
+		if k % 2 == 1 {
+			b := dom_box(srv, s, k)
+			if t, ok := collections.get(&srv.dom.texts, k); ok && b != nil && t != ui.box_text(b) {
+				event(to.conn, to.session, "DOM.characterDataModified", fmt.temp(`{{"nodeId":{},"characterData":{}}}`, k, (json.quote(ui.box_text(b), context.temp_allocator) or_else `""`)))
+				dom_text_sent(srv, k, ui.box_text(b))
+			}
+		} else {
+			dom_sync_node(srv, s, k)
+		}
+	}
+}
+
+// The client gets to know the node (what a pick or a search gives it must be in its tree): its parents' children, from the top.
+@(private)
+dom_push :: proc(srv: ^Server, s: ^ui.State, id: int) {
+	if srv.dom.to.conn == nil { return }
+	b := dom_box(srv, s, id)
+	if b == nil { return }
+	chain := collections.array_make(int, 0, context.temp_allocator)
+	for p := b.parent; p != nil; p = p.parent { collections.append(&chain, dom_id(srv, p.key)) }
+	#reverse for pid in collections.to_slice(&chain) {
+		if collections.has(&srv.dom.sent, pid) { continue }
+		kids := dom_children(srv, s, pid)
+		dom_remember(srv, pid, collections.to_slice(&kids))
+		dom_set_child_nodes(srv, s, pid, collections.to_slice(&kids), 0)
+	}
+}
+
+// The deepest box worth showing at a point of the window (the last one built is on top).
+@(private)
+dom_at :: proc(s: ^ui.State, b: ^ui.Box, p: [2]f32) -> ^ui.Box {
+	if b == nil || !ui.box_current(s, b) { return nil }
+	inside := p.x >= b.rect.min.x && p.x < b.rect.max.x && p.y >= b.rect.min.y && p.y < b.rect.max.y
+	if !inside { return nil }
+	for c := b.last; c != nil; c = c.prev {
+		if r := dom_at(s, c, p); r != nil { return r }
+	}
+	return worth(s, b) ? b : nil
+}
+
+@(private)
+dom_search :: proc(srv: ^Server, s: ^ui.State, b: ^ui.Box, query: string) {
+	if !ui.box_current(s, b) || !worth(s, b) { return }
+	has :: proc(text, query: string) -> bool { return text != "" && strings.contains((strings.to_lower(text, context.temp_allocator) or_else ""), query) }
+	if has(b.name, query) || has(ui.box_text(b), query) || dom_tag(s, b) == query { collections.append(&srv.dom.search, dom_id(srv, b.key)) }
+	for c := b.first; c != nil; c = c.next { dom_search(srv, s, c, query) }
+}
+
+@(private)
+dom_px :: proc(v: f32) -> string { return fmt.temp("{:.1f}px", v) }
+
+// What a box is drawn with, as CSS's words, as it looks on the screen: sRGB (a box holds linear light). What can be edited.
+@(private)
+dom_style_editable :: proc(srv: ^Server, b: ^ui.Box) -> collections.Array([2]string) {
+	out := collections.array_make([2]string, 0, context.temp_allocator)
+	d := f32(dpi(srv))
+	px := dom_px
+	color :: proc(c: ui.Color) -> string {
+		ch :: proc(v: f32) -> int { return int(render.linear_to_srgb(v) * 255 + 0.5) }
+		if c.a >= OPAQUE_ALPHA { return fmt.temp("rgb({}, {}, {})", ch(c.r), ch(c.g), ch(c.b)) }
+		return fmt.temp("rgba({}, {}, {}, {:.2f})", ch(c.r), ch(c.g), ch(c.b), c.a)
+	}
+	if .Draw_Background in b.flags { collections.append(&out, [2]string{"background-color", color(b.bg)}) }
+	if .Draw_Border in b.flags { collections.append(&out, [2]string{"border-color", color(b.border)}) }
+	if ui.box_text(b) != "" { collections.append(&out, [2]string{"color", color(b.text_color)}) }
+	if b.transparency != 0 { collections.append(&out, [2]string{"opacity", fmt.temp("{:.2f}", 1 - b.transparency)}) }
+	collections.append(&out, [2]string{"width", px((b.rect.max.x - b.rect.min.x) / d)})
+	collections.append(&out, [2]string{"height", px((b.rect.max.y - b.rect.min.y) / d)})
+	if ui.box_text(b) != "" {
+		collections.append(&out, [2]string{"font-size", px(b.font_size / d)})
+		collections.append(&out, [2]string{"padding", px(b.text_pad / d)})
+	}
+	if b.radius > 0 { collections.append(&out, [2]string{"border-radius", px(b.radius / d)}) }
+	return out
+}
+
+// What it gets from the layout: read only.
+@(private)
+dom_style_fixed :: proc(srv: ^Server, b: ^ui.Box) -> collections.Array([2]string) {
+	out := collections.array_make([2]string, 0, context.temp_allocator)
+	d := f32(dpi(srv))
+	px := dom_px
+	collections.append(&out, [2]string{"display", "flex"})
+	collections.append(&out, [2]string{"flex-direction", b.layout_axis == .X ? "row" : "column"})
+	collections.append(&out, [2]string{"left", px(b.rect.min.x / d)})
+	collections.append(&out, [2]string{"top", px(b.rect.min.y / d)})
+	if b.flags & {.View_Scroll_X, .View_Scroll_Y} != {} {
+		collections.append(&out, [2]string{"overflow", "scroll"})
+		collections.append(&out, [2]string{"scroll-top", px(b.view_off.y / d)})
+		collections.append(&out, [2]string{"scroll-height", px(b.view_bounds.y / d)})
+	}
+	collections.append(&out, [2]string{"cursor", fmt.temp("{}", (proc "contextless" (_v: platform.Cursor) -> string { #partial switch _v { case .Arrow: return "Arrow"; case .Hand: return "Hand"; case .Text: return "Text"; case .Resize_H: return "Resize_H"; case .Resize_V: return "Resize_V"; case .Move: return "Move"; case .Not_Allowed: return "Not_Allowed"; case .None: return "None"; case .Context_Menu: return "Context_Menu"; case .Help: return "Help"; case .Progress: return "Progress"; case .Wait: return "Wait"; case .Cell: return "Cell"; case .Crosshair: return "Crosshair"; case .Vertical_Text: return "Vertical_Text"; case .Alias: return "Alias"; case .Copy: return "Copy"; case .No_Drop: return "No_Drop"; case .Grab: return "Grab"; case .Grabbing: return "Grabbing"; case .All_Scroll: return "All_Scroll"; case .Col_Resize: return "Col_Resize"; case .Row_Resize: return "Row_Resize"; case .Resize_N: return "Resize_N"; case .Resize_E: return "Resize_E"; case .Resize_S: return "Resize_S"; case .Resize_W: return "Resize_W"; case .Resize_NE: return "Resize_NE"; case .Resize_NW: return "Resize_NW"; case .Resize_SE: return "Resize_SE"; case .Resize_SW: return "Resize_SW"; case .Resize_NESW: return "Resize_NESW"; case .Resize_NWSE: return "Resize_NWSE"; case .Zoom_In: return "Zoom_In"; case .Zoom_Out: return "Zoom_Out"; }; return "" })(b.cursor))})
+	return out
+}
+
+@(private)
+dom_write_props :: proc(sb: ^strings.Builder, props: collections.Array([2]string)) {
+	for kv, i in collections.to_slice(&props) {
+		if i > 0 { strings.builder_write_byte(sb, ',') }
+		fmt.write(sb, `{{"name":"{}","value":{}}}`, kv[0], (json.quote(kv[1], context.temp_allocator) or_else `""`))
+	}
+}
+
+// An accessible node for a box, its parents and children (the Accessibility tab); a box that is no node says so.
+@(private)
+dom_ax_partial :: proc(sb: ^strings.Builder, srv: ^Server, s: ^ui.State, id: int, relatives: bool) {
+	u := ui.a11y_tree(s)
+	b := dom_box(srv, s, id)
+	i := b != nil ? ui.a11y_find(s, b.key) : -1
+	if i < 0 {
+		fmt.write(sb, `{{"nodes":[{{"nodeId":"box{}","ignored":true,"ignoredReasons":[{{"name":"uninteresting","value":{{"type":"boolean","value":true}}}}],"role":{{"type":"role","value":"none"}},"backendDOMNodeId":{},"childIds":[]}}]}}`, id, id)
+		return
+	}
+	only := collections.array_make(int, 0, context.temp_allocator)
+	collections.append(&only, i)
+	if relatives {
+		parent := ax_parents(u)
+		at := u.nodes.data[i].id
+		for {
+			up := collections.get(&parent, at) or { break }
+			found := false
+			for n, k in collections.to_slice(&u.nodes) { if n.id == up { collections.append(&only, k); found = true; break } }
+			if !found { break }
+			at = up
+		}
+		for c in platform.a11y_node_children(u, i) {
+			for n, k in collections.to_slice(&u.nodes) { if n.id == c { collections.append(&only, k); break } }
+		}
+	}
+	ax_write_nodes(sb, srv, u, collections.to_slice(&only), false)
+}
+
+// The node of an accessible node's id, as the protocol writes it.
+@(private)
+dom_ax_index :: proc(u: ^platform.A11y_Update, hex_id: string) -> int {
+	for n, i in collections.to_slice(&u.nodes) { if fmt.temp("{:x}", n.id) == hex_id { return i } }
+	return -1
+}
+
+// A box's rect as the protocol's quad, in CSS pixels.
+@(private)
+dom_quad :: proc(b: ^ui.Box, d: f64) -> string {
+	x0, y0, x1, y1 := f64(b.rect.min.x) / d, f64(b.rect.min.y) / d, f64(b.rect.max.x) / d, f64(b.rect.max.y) / d
+	return fmt.temp("[{:.1f},{:.1f},{:.1f},{:.1f},{:.1f},{:.1f},{:.1f},{:.1f}]", x0, y0, x1, y0, x1, y1, x0, y1)
+}
+
+// This client takes the tree over: it gets the events from now on, and when it goes its edits go with it. Those of a client
+// before it go now.
+@(private)
+dom_take :: proc(srv: ^Server, s: ^ui.State, to: Reply_To) {
+	dom_reset(srv, s, gone = srv.dom.to.conn != nil && srv.dom.to.conn != to.conn)
+	srv.dom.to = hold(to)
+}
+
+// The commands of DOM.
+@(private)
+cmd_dom :: proc(c: ^Cmd) -> Answer {
+	srv, s, to, p := c.srv, c.s, c.to, c.p
+	sb := &c.sb
+	d := dpi(srv)
+	// (what tells the tree's client something, or moves its edits: DOM.getDocument takes the tree over, an edit too)
+	switch c.method {
+	case "DOM.requestChildNodes", "DOM.pushNodesByBackendIdsToFrontend", "DOM.getNodeForLocation", "DOM.performSearch", "DOM.getSearchResults",
+	     "DOM.discardSearchResults", "DOM.markUndoableState", "DOM.undo", "DOM.redo":
+		if srv.dom.to.conn != nil && srv.dom.to.conn != to.conn {
+			error_reply(to, CDP_ERROR_SERVER, "another client has the tree: DOM.getDocument takes it over")
+			return .Sent
+		}
+	}
+	switch c.method {
+	case "DOM.getDocument":
+		dom_take(srv, s, to)
+		strings.builder_write_string(sb, `{"root":`)
+		dom_write(sb, srv, s, DOM_DOCUMENT, int(num((json.object_get(&p, "depth") or_else nil), 1)))
+		strings.builder_write_string(sb, "}")
+	case "DOM.requestChildNodes":
+		// (the event before the answer: on the answer the client reads the children it has)
+		dom_push_children(srv, s, dom_param(p), int(num((json.object_get(&p, "depth") or_else nil), 1)))
+		strings.builder_write_string(sb, "{}")
+	case "DOM.describeNode":
+		strings.builder_write_string(sb, `{"node":`)
+		dom_write(sb, srv, s, dom_param(p), int(num((json.object_get(&p, "depth") or_else nil), 0)), remember = false)
+		strings.builder_write_string(sb, "}")
+	case "DOM.pushNodesByBackendIdsToFrontend":
+		ids, _ := (json.object_get(&p, "backendNodeIds") or_else nil).(json.Array)
+		strings.builder_write_string(sb, `{"nodeIds":[`)
+		for v, i in json.array_slice(&ids) {
+			dom_push(srv, s, int(num(v)))
+			fmt.write(sb, "{}{}", i > 0 ? "," : "", int(num(v)))
+		}
+		strings.builder_write_string(sb, "]}")
+	case "DOM.getNodeForLocation":
+		f := f32(d)
+		b := dom_at(s, s.root, {f32(num((json.object_get(&p, "x") or_else nil))) * f, f32(num((json.object_get(&p, "y") or_else nil))) * f})
+		if b == nil { error_reply(to, CDP_ERROR_SERVER, "no box at this point"); return .Sent }
+		id := dom_id(srv, b.key)
+		dom_push(srv, s, id)
+		fmt.write(sb, `{{"backendNodeId":{},"nodeId":{},"frameId":"{}"}}`, id, id, srv.id)
+	case "DOM.getBoxModel":
+		b := dom_box(srv, s, dom_param(p))
+		if b == nil { error_reply(to, CDP_ERROR_SERVER, "this box is not in the window any more"); return .Sent }
+		q := dom_quad(b, d)
+		fmt.write(sb, `{{"model":{{"content":{},"padding":{},"border":{},"margin":{},"width":{:.0f},"height":{:.0f}}}}}`, q, q, q, q, f64(b.rect.max.x) / d - f64(b.rect.min.x) / d, f64(b.rect.max.y) / d - f64(b.rect.min.y) / d)
+	case "DOM.getContentQuads":
+		b := dom_box(srv, s, dom_param(p))
+		if b == nil { error_reply(to, CDP_ERROR_SERVER, "this box is not in the window any more"); return .Sent }
+		fmt.write(sb, `{{"quads":[{}]}}`, dom_quad(b, d))
+	case "DOM.performSearch":
+		collections.clear(&srv.dom.search)
+		if s.root != nil { dom_search(srv, s, s.root, (strings.to_lower(str((json.object_get(&p, "query") or_else nil)), context.temp_allocator) or_else "")) }
+		fmt.write(sb, `{{"searchId":"1","resultCount":{}}}`, srv.dom.search.count)
+	case "DOM.getSearchResults":
+		lo, hi := clamp(int(num((json.object_get(&p, "fromIndex") or_else nil))), 0, srv.dom.search.count), clamp(int(num((json.object_get(&p, "toIndex") or_else nil))), 0, srv.dom.search.count)
+		strings.builder_write_string(sb, `{"nodeIds":[`)
+		for id, i in collections.to_slice(&srv.dom.search)[lo:max(lo, hi)] {
+			dom_push(srv, s, id)
+			fmt.write(sb, "{}{}", i > 0 ? "," : "", id)
+		}
+		strings.builder_write_string(sb, "]}")
+	case "DOM.discardSearchResults":
+		collections.clear(&srv.dom.search)
+		strings.builder_write_string(sb, "{}")
+	case "DOM.hideHighlight":
+		ui.set_inspected(s, 0)
+		srv.dom.lit = nil
+		strings.builder_write_string(sb, "{}")
+	case "DOM.setNodeValue":
+		id := dom_param(p)
+		b := dom_box(srv, s, id)
+		if b == nil || id % 2 == 0 { error_reply(to, CDP_ERROR_SERVER, "not the text of a box in the window"); return .Sent }
+		if srv.dom.to.conn != to.conn { dom_take(srv, s, to) }
+		dom_text_edit(srv, s, id, b.key, str((json.object_get(&p, "value") or_else nil)))
+		strings.builder_write_string(sb, "{}")
+	case "DOM.removeNode":
+		b := dom_box(srv, s, dom_param(p))
+		if b == nil || b == s.root || dom_param(p) % 2 == 1 { error_reply(to, CDP_ERROR_SERVER, "this node cannot be removed"); return .Sent }
+		if srv.dom.to.conn != to.conn { dom_take(srv, s, to) }
+		dom_remove_edit(srv, s, dom_param(p), b.key)
+		strings.builder_write_string(sb, "{}")
+	case "DOM.getAttributes":
+		strings.builder_write_string(sb, `{"attributes":[`)
+		if b := dom_box(srv, s, dom_param(p)); b != nil && dom_param(p) % 2 == 0 { dom_write_attrs(sb, b) }
+		strings.builder_write_string(sb, "]}")
+	case "DOM.setAttributeValue":
+		if e := dom_attr_edit(srv, s, to, dom_param(p), [][2]string{{str((json.object_get(&p, "name") or_else nil)), str((json.object_get(&p, "value") or_else nil))}}, ""); e != "" { error_reply(to, CDP_ERROR_SERVER, e); return .Sent }
+		strings.builder_write_string(sb, "{}")
+	case "DOM.setAttributesAsText":
+		if e := dom_attr_edit(srv, s, to, dom_param(p), collections.to_slice(&attrs_parse(str((json.object_get(&p, "text") or_else nil)))), str((json.object_get(&p, "name") or_else nil))); e != "" { error_reply(to, CDP_ERROR_SERVER, e); return .Sent }
+		strings.builder_write_string(sb, "{}")
+	case "DOM.removeAttribute":
+		if e := dom_attr_edit(srv, s, to, dom_param(p), nil, str((json.object_get(&p, "name") or_else nil))); e != "" { error_reply(to, CDP_ERROR_SERVER, e); return .Sent }
+		strings.builder_write_string(sb, "{}")
+	case "DOM.markUndoableState":
+		srv.dom.mark += 1
+		strings.builder_write_string(sb, "{}")
+	case "DOM.undo":
+		dom_undo(srv, s)
+		strings.builder_write_string(sb, "{}")
+	case "DOM.redo":
+		dom_redo(srv, s)
+		strings.builder_write_string(sb, "{}")
+	case "DOM.getNodesForSubtreeByStyle":   // (the Layout tab's overlays of grids and flexboxes: there is no overlay to draw them)
+		strings.builder_write_string(sb, `{"nodeIds":[]}`)
+	case "DOM.resolveNode":
+		b := dom_box(srv, s, dom_param(p))
+		tag := b != nil ? dom_tag(s, b) : "box"
+		fmt.write(sb, `{{"object":{{"type":"object","subtype":"node","className":"{}","description":"{}","objectId":"node:{}"}}}}`, tag, tag, dom_param(p))
+	case:
+		return .Unknown
+	}
+	return .Reply
+}
+
+// The commands of CSS.
+@(private)
+cmd_css :: proc(c: ^Cmd) -> Answer {
+	srv, s, to, p := c.srv, c.s, c.to, c.p
+	sb := &c.sb
+	switch c.method {
+	case "CSS.getComputedStyleForNode":
+		b := dom_box(srv, s, dom_param(p))
+		strings.builder_write_string(sb, `{"computedStyle":[`)
+		if b != nil {
+			dom_write_props(sb, dom_style_editable(srv, b))
+			strings.builder_write_byte(sb, ',')
+			dom_write_props(sb, dom_style_fixed(srv, b))
+		}
+		strings.builder_write_string(sb, "]}")
+	case "CSS.setStyleTexts":
+		edits, _ := (json.object_get(&p, "edits") or_else nil).(json.Array)
+		style_id :: proc(v: json.Value) -> int {
+			edit, _ := v.(json.Object)
+			id, _ := strconv.parse_int(strings.trim_prefix(str((json.object_get(&edit, "styleSheetId") or_else nil)), "toolkit-"))
+			return id
+		}
+		// (all or none: an error says nothing was done)
+		for v in json.array_slice(&edits) {
+			if dom_box(srv, s, style_id(v)) == nil { error_reply(to, CDP_ERROR_SERVER, "this box is not in the window any more"); return .Sent }
+		}
+		strings.builder_write_string(sb, `{"styles":[`)
+		for v, i in json.array_slice(&edits) {
+			edit, _ := v.(json.Object)
+			id := style_id(v)
+			b := dom_box(srv, s, id)
+			if srv.dom.to.conn != to.conn { dom_take(srv, s, to) }
+			dom_style_set(srv, s, id, b, str((json.object_get(&edit, "text") or_else nil)))
+			if i > 0 { strings.builder_write_byte(sb, ',') }
+			css_write_style(sb, id, str((json.object_get(&edit, "text") or_else nil)))
+		}
+		strings.builder_write_string(sb, "]}")
+	case "CSS.getMatchedStylesForNode", "CSS.getInlineStylesForNode":
+		id := dom_param(p)
+		b := dom_box(srv, s, id)
+		strings.builder_write_string(sb, `{"attributesStyle":{"cssProperties":[`)
+		if b != nil { dom_write_props(sb, dom_style_fixed(srv, b)) }
+		strings.builder_write_string(sb, `],"shorthandEntries":[]},"inlineStyle":`)
+		css_write_style(sb, id, b != nil ? dom_style_text(srv, id, b) : "")
+		strings.builder_write_string(sb, `,"matchedCSSRules":[],"inherited":[],"inheritedPseudoElements":[],"pseudoElements":[],"cssKeyframesRules":[],"cssPositionTryRules":[],"cssPropertyRules":[],"cssPropertyRegistrations":[],"cssFunctionRules":[],"cssAtRules":[]}`)
+	case "CSS.getEnvironmentVariables", "CSS.trackComputedStyleUpdates", "CSS.trackComputedStyleUpdatesForNode":
+		strings.builder_write_string(sb, "{}")
+	case "CSS.takeComputedStyleUpdates":   // (the frontend asks again, at its own pace: the Styles panel is refreshed by the tree's events)
+		strings.builder_write_string(sb, `{"nodeIds":[]}`)
+	case "CSS.getPlatformFontsForNode":
+		strings.builder_write_string(sb, `{"fonts":[]}`)
+	case "CSS.getBackgroundColors":
+		strings.builder_write_string(sb, `{"backgroundColors":[]}`)
+	case "CSS.getAnimatedStylesForNode":
+		strings.builder_write_string(sb, `{"animationStyles":[]}`)
+	case:
+		return .Unknown
+	}
+	return .Reply
+}
+
+// The commands of Overlay.
+@(private)
+cmd_overlay :: proc(c: ^Cmd) -> Answer {
+	switch c.method {
+	case "Overlay.highlightNode":
+		b := dom_box(c.srv, c.s, dom_param(c.p))
+		ui.set_inspected(c.s, b != nil ? b.key : 0)
+		c.srv.dom.lit = b != nil ? c.to.conn : nil
+	case "Overlay.hideHighlight":
+		ui.set_inspected(c.s, 0)
+		c.srv.dom.lit = nil
+	case "Overlay.setShowDebugBorders":
+		// (the Rendering panel's "Layer borders": the toolkit's wireframe, every box and its gaps)
+		show, _ := (json.object_get(&c.p, "show") or_else nil).(json.Boolean)
+		ui.set_wireframe(c.s, bool(show))
+	case:
+		return .Unknown
+	}
+	strings.builder_write_string(&c.sb, "{}")
+	return .Reply
+}
+
+// The commands of Accessibility: the Accessibility tab, and tools.
+@(private)
+cmd_accessibility :: proc(c: ^Cmd) -> Answer {
+	srv, s, p := c.srv, c.s, c.p
+	sb := &c.sb
+	switch c.method {
+	case "Accessibility.getFullAXTree":
+		ax_write_nodes(sb, srv, ui.a11y_tree(s), nil, true)
+	case "Accessibility.queryAXTree":
+		ax_write_nodes(sb, srv, ui.a11y_tree(s), collections.to_slice(&ax_matches(ui.a11y_tree(s), p)), false)
+	case "Accessibility.getPartialAXTree":
+		dom_ax_partial(sb, srv, s, dom_param(p), (json.object_get(&p, "fetchRelatives") or_else nil) == nil || bool_of((json.object_get(&p, "fetchRelatives") or_else nil)))
+	case "Accessibility.getAXNodeAndAncestors":
+		dom_ax_partial(sb, srv, s, dom_param(p), true)
+	case "Accessibility.getRootAXNode":
+		u := ui.a11y_tree(s)
+		parent := ax_parents(u)
+		strings.builder_write_string(sb, `{"node":`)
+		wrote := false
+		for n, i in collections.to_slice(&u.nodes) {
+			if !collections.has(&parent, n.id) { ax_write_node(sb, srv, u, i, parent); wrote = true; break }
+		}
+		if !wrote { strings.builder_write_string(sb, "null") }
+		strings.builder_write_string(sb, "}")
+	case "Accessibility.getChildAXNodes":
+		u := ui.a11y_tree(s)
+		only := collections.array_make(int, 0, context.temp_allocator)
+		if i := dom_ax_index(u, str((json.object_get(&p, "id") or_else nil))); i >= 0 {
+			for k in platform.a11y_node_children(u, i) {
+				for n, x in collections.to_slice(&u.nodes) { if n.id == k { collections.append(&only, x); break } }
+			}
+		}
+		ax_write_nodes(sb, srv, u, collections.to_slice(&only), false)
+	case:
+		return .Unknown
+	}
+	return .Reply
+}

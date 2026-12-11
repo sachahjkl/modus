@@ -1,0 +1,287 @@
+#module toolbox
+
+// Formula compiler and linker commands shared by tools/trame, tools/run_tests and project tools.
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:collections"
+#import "std:text/ascii"
+fm_target :: #import "base:target"
+
+// Environment variable overriding the `formula` executable name or path.
+FORMULA_BIN_ENV :: "FORMULA_BIN"
+// Environment variable overriding the Windows linker binary (default: lld-link).
+FORMULA_LINKER_ENV :: "FORMULA_LINKER"
+// Default stack reserve on Windows --test builds (8 MiB, matching Linux's default so large test packages do not overflow the 1 MiB Windows default).
+WINDOWS_TEST_STACK :: "/STACK:8388608"
+
+// The Formula compiler binary: $FORMULA_BIN if set and non-empty, else "formula".
+formula_bin :: proc(allocator: Allocator = context.temp_allocator) -> string {
+	if env := strings.trim_space(os.get_env(FORMULA_BIN_ENV, allocator)); env != "" { return env }
+	return "formula"
+}
+
+// Normalizes a target string to Formula's --target values ("linux", "windows", "modus", or "").
+formula_target :: proc(target: string) -> string {
+	switch target {
+	case "": return ""
+	case "windows", "windows_amd64": return "windows"
+	case "linux", "linux_amd64":     return "linux"
+	case "modus":                    return "modus"
+	}
+	if strings.has_prefix(target, "windows") { return "windows" }
+	if strings.has_prefix(target, "linux") { return "linux" }
+	return target
+}
+
+// The standard collections of a Trame checkout: trame=<root>/src and vendor=<root>/vendor.
+toolkit_collections :: proc(root: string, allocator: Allocator = context.temp_allocator) -> [][2]string {
+	out := collections.array_make([2]string, 2, allocator)
+	collections.append(&out, [2]string{"trame", fmt.to_string("{}/src", root, allocator = allocator)})
+	collections.append(&out, [2]string{"vendor", fmt.to_string("{}/vendor", root, allocator = allocator)})
+	return collections.to_slice(&out)
+}
+
+// Strips a legacy "-define:" or "--define=" prefix from a define entry, returning "K=V".
+strip_define_prefix :: proc(d: string) -> string {
+	if strings.has_prefix(d, "-define:") { return d[len("-define:"):] }
+	if strings.has_prefix(d, "--define=") { return d[len("--define="):] }
+	return d
+}
+
+// Options for `formula check`.
+Formula_Check_Options :: struct {
+	pkg:         string,
+	target:      string,        // "", "linux", "windows" (also accepts "windows_amd64", "linux_amd64")
+	collections: [][2]string,   // {name, path} pairs passed as --collection name=path
+	defines:     []string,      // "K=V" (legacy "-define:K=V" accepted)
+}
+
+// Builds the argv for `formula check`.
+formula_check_cmd :: proc(o: Formula_Check_Options, allocator: Allocator = context.temp_allocator) -> []string {
+	cmd := collections.array_make(string, 8, allocator)
+	collections.append_slice(&cmd, []string{formula_bin(allocator), "check", (strings.clone(o.pkg, allocator) or_else "")})
+	if t := formula_target(o.target); t != "" {
+		collections.append_slice(&cmd, []string{"--target", (strings.clone(t, allocator) or_else "")})
+	}
+	for c in o.collections {
+		collections.append_slice(&cmd, []string{"--collection", fmt.to_string("{}={}", c[0], c[1], allocator = allocator)})
+	}
+	for d in o.defines {
+		if clean := strip_define_prefix(d); clean != "" {
+			collections.append_slice(&cmd, []string{"--define", (strings.clone(clean, allocator) or_else "")})
+		}
+	}
+	return collections.to_slice(&cmd)
+}
+
+// Runs `formula check` with `o`.
+formula_check :: proc(o: Formula_Check_Options, ro: Run_Options = Run_Options{}) -> bool {
+	return run(formula_check_cmd(o), ro)
+}
+
+// Options for building an executable (or test executable) with Formula.
+Formula_Build_Options :: struct {
+	pkg:              string,
+	out:              string,
+	root:             string,        // toolkit root for locating build/native/* ("": current directory)
+	target:           string,        // "", "linux", "windows"
+	collections:      [][2]string,
+	defines:          []string,      // "K=V" (legacy "-define:K=V" accepted)
+	release:          bool,          // --release
+	test:             bool,          // --test
+	link_native:      bool,          // link libtrame_native.a / trame_native.lib
+	link_vt:          bool,          // link libghostty-vt.a / ghostty-vt-static.lib
+	link_fontconfig:  bool,          // Linux: pass -lfontconfig (with --as-needed)
+	windows_gui:      bool,             // Windows: /SUBSYSTEM:WINDOWS
+	windows_dll:      bool,             // Windows: /DLL
+	windows_system32: bool,             // Windows: /DEPENDENTLOADFLAG:0x800
+	windows_identity: Windows_Identity, // Windows: identity flags passed to `formula build`
+	extra_link_flags: []string,         // additional linker flags (e.g. -s, /STACK:67108864)
+	extra_libs:       []string,      // additional static archives or libraries
+}
+
+// Two-stage compile + link command plan returned by formula_build_plan.
+Formula_Build_Plan :: struct {
+	compile_cmd: []string,
+	link_cmd:    []string,   // empty when `formula build` emits the executable directly
+	obj_path:    string,     // intermediate object file to remove after linking ("": none)
+}
+
+@(private = "file")
+WINDOWS_SYSTEM_LIBS :: [36]string{
+	"kernel32.lib", "user32.lib", "gdi32.lib", "shell32.lib",
+	"ole32.lib", "oleaut32.lib", "advapi32.lib", "comdlg32.lib",
+	"comctl32.lib", "dwmapi.lib", "uxtheme.lib", "imm32.lib", "winmm.lib",
+	"ws2_32.lib", "bcrypt.lib", "ntdll.lib", "shlwapi.lib", "shcore.lib",
+	"d3d11.lib", "d3d12.lib", "dxgi.lib", "dwrite.lib", "d2d1.lib", "dcomp.lib",
+	"winhttp.lib", "crypt32.lib", "mpr.lib", "userenv.lib",
+	"runtimeobject.lib", "propsys.lib", "dbghelp.lib", "psapi.lib",
+	"rpcrt4.lib", "secur32.lib", "synchronization.lib", "uiautomationcore.lib",
+}
+
+// Computes the compile and link commands for building an executable with Formula.
+// On Linux, `formula build --emit obj` emits an ELF64 .o linked with `cc -no-pie`.
+// On Windows, `formula build --emit obj --target windows` emits a COFF .obj (including `.rsrc$01`/`.rsrc$02` when
+// `windows_identity` or `@(identity)` is set) linked with `lld-link`/`link.exe`.
+formula_build_plan :: proc(o: Formula_Build_Options, allocator: Allocator = context.temp_allocator) -> Formula_Build_Plan {
+	eff_target := formula_target(o.target)
+	if eff_target == "" {
+		#if fm_target.OS == .Windows {
+			eff_target = "windows"
+		} else {
+			eff_target = "linux"
+		}
+	}
+	native_dir := o.root != "" ? fmt.to_string("{}/build/native", o.root, allocator = allocator) : "build/native"
+
+	if eff_target == "windows" {
+		// Always emit COFF .obj and link with lld-link/link.exe so Win32/D3D12/COM system libraries
+		// and native Rust/Zig static libraries resolve uniformly on Windows.
+		// Strip `.exe` before appending `.obj` (and honor `windows_identity.name` when set) because
+		// Formula derives `InternalName` and `OriginalFilename` from the `-o` stem.
+		obj_path: string
+		if o.windows_identity.name != "" {
+			obj_path = fmt.to_string("{}/{}.obj", dir_of(o.out), o.windows_identity.name, allocator = allocator)
+		} else {
+			obj_path = fmt.to_string("{}.obj", strings.trim_suffix(o.out, ".exe"), allocator = allocator)
+		}
+		compile := collections.array_make(string, 16, allocator)
+		collections.append_slice(&compile, []string{formula_bin(allocator), "build", "--emit", "obj", "--target", "windows", (strings.clone(o.pkg, allocator) or_else ""), "-o", obj_path})
+		if o.release { collections.append(&compile, "--release") }
+		if o.test { collections.append(&compile, "--test") }
+		for c in o.collections {
+			collections.append_slice(&compile, []string{"--collection", fmt.to_string("{}={}", c[0], c[1], allocator = allocator)})
+		}
+		has_embed_agility_define := false
+		for d in o.defines {
+			if clean := strip_define_prefix(d); clean != "" {
+				if strings.has_prefix(clean, "TOOLKIT_EMBED_AGILITY=") { has_embed_agility_define = true }
+				collections.append_slice(&compile, []string{"--define", (strings.clone(clean, allocator) or_else "")})
+			}
+		}
+		if !has_embed_agility_define {
+			agility_zlib := o.root != "" ? fmt.to_string("{}/build/D3D12/D3D12Core.dll.zlib", o.root, allocator = allocator) : "build/D3D12/D3D12Core.dll.zlib"
+			if os.exists(agility_zlib) {
+				collections.append_slice(&compile, []string{"--define", "TOOLKIT_EMBED_AGILITY=true"})
+			}
+		}
+		if o.windows_identity.icon != "" {
+			collections.append_slice(&compile, []string{"--icon", (strings.clone(o.windows_identity.icon, allocator) or_else "")})
+		}
+		if o.windows_identity.version != "" {
+			collections.append_slice(&compile, []string{"--version", (strings.clone(o.windows_identity.version, allocator) or_else "")})
+		}
+		if o.windows_identity.title != "" {
+			collections.append_slice(&compile, []string{"--product", (strings.clone(o.windows_identity.title, allocator) or_else "")})
+		}
+		if o.windows_identity.description != "" {
+			collections.append_slice(&compile, []string{"--description", (strings.clone(o.windows_identity.description, allocator) or_else "")})
+		}
+		if o.windows_identity.publisher != "" {
+			collections.append_slice(&compile, []string{"--publisher", (strings.clone(o.windows_identity.publisher, allocator) or_else "")})
+		}
+		if o.windows_identity.copyright != "" {
+			collections.append_slice(&compile, []string{"--copyright", (strings.clone(o.windows_identity.copyright, allocator) or_else "")})
+		}
+		linker := strings.trim_space(os.get_env(FORMULA_LINKER_ENV, allocator))
+		if linker == "" { linker = "lld-link" }
+		link := collections.array_make(string, 56, allocator)
+		collections.append_slice(&link, []string{
+			linker,
+			obj_path,
+			fmt.to_string("/OUT:{}", o.out, allocator = allocator),
+			o.windows_dll ? "/DLL" : (o.windows_gui ? "/SUBSYSTEM:WINDOWS" : "/SUBSYSTEM:CONSOLE"),
+		})
+		if o.test && !o.windows_dll && !has_windows_stack_flag(o.extra_link_flags) {
+			collections.append(&link, WINDOWS_TEST_STACK)
+		}
+		if o.windows_system32 { collections.append(&link, WINDOWS_LOAD_SYSTEM32) }
+		native_lib := fmt.to_string("{}/trame_native.lib", native_dir, allocator = allocator)
+		vt_lib := fmt.to_string("{}/ghostty-vt-static.lib", native_dir, allocator = allocator)
+		use_native := o.link_native && os.exists(native_lib)
+		use_vt := o.link_vt && os.exists(vt_lib)
+		if use_native || use_vt || len(o.extra_libs) > 0 {
+			// Native Rust/Zig staticlibs link against the static MSVC CRT; Formula's weak CRT startup
+			// yields to libcmt.lib automatically.
+			collections.append(&link, "/FORCE:MULTIPLE")
+		}
+		if use_native { collections.append(&link, native_lib) }
+		if use_vt { collections.append(&link, vt_lib) }
+		for lib in o.extra_libs { collections.append(&link, (strings.clone(lib, allocator) or_else "")) }
+		for flag in o.extra_link_flags { collections.append(&link, (strings.clone(flag, allocator) or_else "")) }
+		if use_native || use_vt || len(o.extra_libs) > 0 {
+			collections.append_slice(&link, []string{"libcmt.lib", "libvcruntime.lib", "libucrt.lib", "legacy_stdio_definitions.lib"})
+		}
+		sys_libs := WINDOWS_SYSTEM_LIBS
+		for sl in sys_libs { collections.append(&link, sl) }
+		return Formula_Build_Plan{
+			compile_cmd = collections.to_slice(&compile),
+			link_cmd    = collections.to_slice(&link),
+			obj_path    = obj_path,
+		}
+	}
+
+	// Linux: `formula build --emit obj` + `cc -no-pie`.
+	obj_path := fmt.to_string("{}.o", o.out, allocator = allocator)
+	compile := collections.array_make(string, 16, allocator)
+	collections.append_slice(&compile, []string{formula_bin(allocator), "build", "--emit", "obj", (strings.clone(o.pkg, allocator) or_else ""), "-o", obj_path})
+	if o.release { collections.append(&compile, "--release") }
+	if o.test { collections.append(&compile, "--test") }
+	for c in o.collections {
+		collections.append_slice(&compile, []string{"--collection", fmt.to_string("{}={}", c[0], c[1], allocator = allocator)})
+	}
+	for d in o.defines {
+		if clean := strip_define_prefix(d); clean != "" {
+			collections.append_slice(&compile, []string{"--define", (strings.clone(clean, allocator) or_else "")})
+		}
+	}
+
+	link := collections.array_make(string, 16, allocator)
+	collections.append_slice(&link, []string{"cc", "-no-pie", obj_path})
+	has_static_archive := false
+	native_a := fmt.to_string("{}/libtrame_native.a", native_dir, allocator = allocator)
+	vt_a := fmt.to_string("{}/libghostty-vt.a", native_dir, allocator = allocator)
+	use_native := o.link_native && os.exists(native_a)
+	use_vt := o.link_vt && os.exists(vt_a)
+	if use_native || use_vt || len(o.extra_libs) > 0 {
+		has_static_archive = true
+		collections.append_slice(&link, []string{"-Wl,--allow-multiple-definition", "-Wl,--gc-sections"})
+	}
+	if use_native { collections.append(&link, native_a) }
+	if use_vt { collections.append(&link, vt_a) }
+	for lib in o.extra_libs { collections.append(&link, (strings.clone(lib, allocator) or_else "")) }
+	if o.link_fontconfig || o.link_native {
+		collections.append_slice(&link, []string{"-Wl,--as-needed", "-lfontconfig"})
+	}
+	for flag in o.extra_link_flags { collections.append(&link, (strings.clone(flag, allocator) or_else "")) }
+	_ = has_static_archive
+	collections.append_slice(&link, []string{"-lm", "-ldl", "-lpthread", "-o", (strings.clone(o.out, allocator) or_else "")})
+	return Formula_Build_Plan{
+		compile_cmd = collections.to_slice(&compile),
+		link_cmd    = collections.to_slice(&link),
+		obj_path    = obj_path,
+	}
+}
+
+// Returns true when `flags` already specifies a Windows stack reserve (/STACK:... or -STACK:...).
+@(private = "file")
+has_windows_stack_flag :: proc(flags: []string) -> bool {
+	for f in flags {
+		if len(f) < 7 || (f[0] != '/' && f[0] != '-') { continue }
+		if ascii.equal_fold(f[1:7], "stack:") { return true }
+	}
+	return false
+}
+
+// Compiles and links an executable with Formula according to `o`, cleaning up any intermediate object file.
+formula_build_exe :: proc(o: Formula_Build_Options, ro: Run_Options = Run_Options{}) -> bool {
+	plan := formula_build_plan(o)
+	defer if plan.obj_path != "" { _ = os.remove(plan.obj_path) }
+	if !run(plan.compile_cmd, ro) { return false }
+	if len(plan.link_cmd) > 0 {
+		if !run(plan.link_cmd, ro) { return false }
+	}
+	return true
+}

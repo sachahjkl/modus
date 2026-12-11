@@ -1,0 +1,738 @@
+#module ui
+
+#import "base:runtime"
+#import "std:math"
+linalg :: #import "std:math"
+#import "std:strings"
+#import "std:text/unicode"
+#import "std:text/utf8"
+#import "../draw"
+#import "../font"
+#import "../platform"
+#import "std:collections"
+#import "std:os"
+
+// Selecting text outside text fields: labels, paragraphs and rich paragraphs built with .Selectable (`next({flags =
+// {.Selectable}})`, or a `style` scope around a whole reply). One selection for the whole window, which may run across
+// several boxes in build order (a chat reply made of many paragraphs):
+//   press and drag: select; Shift+click: extend; double click: a word; triple click: the box's paragraph;
+//   Shift+arrows / Shift+Home / Shift+End: move its moving end (when no field has the keyboard); Ctrl+C or Ctrl+Insert: copy (boxes
+//   joined by new lines); Ctrl+A on a selectable box: all of it; a press on nothing clickable: no selection (a press on
+//   a button keeps it); a press on selectable text inside a clickable box (a history item): the box's click, unless the
+//   pointer drags past SEL_DRAG_SLOP_PX first, which selects (src/md/features/text-selection.md).
+// `paragraph` and `rich_paragraph` are selectable by default (content); `label` is not (a control's name).
+// The pointer is the text cursor over selectable text (not over a link or a clickable box above it). The selection is
+// drawn with the theme's "selection" colour. Apps read it with `selected_text`, and know it changed from
+// `selection_serial` (it moves with every change) or `selection_changed` (this build).
+
+Sel_Pos :: struct {
+	box:   Key,
+	index: int,     // byte index in the box's selectable text
+}
+
+// None; a selection that stands; one the pointer is making (the button is down).
+@(private)
+Sel_Phase :: enum u8 { None, Shown, Dragging }
+
+// What a drag extends the selection by.
+@(private)
+Sel_Granularity :: enum u8 { Characters, Words, Paragraphs }
+
+@(private)
+Selection :: struct {
+	anchor, focus: Sel_Pos,
+	phase:         Sel_Phase,
+	granularity:   Sel_Granularity,
+	word_lo, word_hi: Sel_Pos,    // what the double / triple click selected (the drag keeps it)
+	serial:        u64,
+	changed_build: u64,
+	clicks:        int,
+	click_ms:      f64,
+	click_pos:     Vec2,
+	order:         collections.Array(Key),  // selectable boxes of the build, in order
+	pos_of:        collections.Map(Key, int),
+	snapshot:      collections.Array(u8),   // the selected text when this build began: what selected_text answers during it
+	snapshot_gaps: collections.Array(Sel_Gap),   // ... and the rows it reads from their containers
+	// rows built only in view: each selectable box's row this build, the containers declared this
+	// build, the one being built, and the rows of the two ends (anchor, focus) at the end of the last build
+	row_of:        collections.Map(Key, Sel_Row),
+	regions:       collections.Map(Key, Text_Rows),
+	region_stack:  collections.Array(Sel_Row),
+	ends:          [2]Sel_Row,
+	// a press on selectable text inside a clickable box: a drag past SEL_DRAG_SLOP_PX selects from here, a click is the box's
+	waiting:       bool,
+	waiting_at:    Sel_Pos,
+	waiting_pos:   Vec2,
+	waiting_taker: Key,
+	// the last press made the selection (no press elsewhere since): Ctrl+C is the selection's, not a program's command
+	copy_keys:     bool,
+}
+
+// How far a press on text in a clickable box moves before it is a selection and no longer the box's click.
+@(private) SEL_DRAG_SLOP_PX :: 4
+
+// The selected text (boxes joined by "\n"), "" for none. During a build, as the last build showed it: the boxes built so
+// far are not all of them (a Copy button above the text), and the others' text is in memory that is gone.
+selected_text :: proc(s: ^State, allocator: Allocator = context.allocator) -> string {
+	if s.sel.phase == .None { return "" }
+	if build_of == s { return sel_text_with_gaps(string(collections.to_slice(&s.sel.snapshot)), collections.to_slice(&s.sel.snapshot_gaps), allocator) }
+	return selected_text_of_boxes(s, allocator)
+}
+
+@(private)
+selected_text_of_boxes :: proc(s: ^State, allocator: Allocator) -> string {
+	gaps := collections.array_make(Sel_Gap, 0, context.temp_allocator)
+	text := sel_built_text(s, &gaps, context.temp_allocator)
+	return sel_text_with_gaps(text, collections.to_slice(&gaps), allocator)
+}
+
+// The selected text of the boxes built, and where the rows between them that are not built go (`gaps`).
+@(private)
+sel_built_text :: proc(s: ^State, gaps: ^collections.Array(Sel_Gap), allocator: Allocator) -> string {
+	sel := &s.sel
+	a, b := sel_ordered(s)
+	if a.box == 0 { return "" }
+	sb := strings.builder_make(0, allocator)
+	ia, ib := (collections.get(&sel.pos_of, a.box) or_else {}), (collections.get(&sel.pos_of, b.box) or_else {})
+	for i in ia ..= ib {
+		box := (collections.get(&s.boxes, sel.order.data[i]) or_else {})
+		text := sel_text(s, box, context.temp_allocator)
+		lo := i == ia ? a.index : 0
+		hi := i == ib ? b.index : len(text)
+		lo, hi = clamp(lo, 0, len(text)), clamp(hi, 0, len(text))
+		if i > ia { sel_gaps_between(s, sel.order.data[i - 1], sel.order.data[i], strings.builder_len(&sb), gaps) }
+		// (a block of a document after another: a blank line between, as its source has)
+		if i > ia { strings.builder_write_string(&sb, .Selection_Block in box.flags ? "\n\n" : "\n") }
+		if hi > lo { strings.builder_write_string(&sb, text[lo:hi]) }
+	}
+	return strings.to_string(&sb)
+}
+
+// Moves with every change of the selection (compare it with the value of the last build).
+selection_serial :: proc(s: ^State) -> u64 { return s.sel.serial }
+
+// Whether the selection changed in the last build.
+selection_changed :: proc(s: ^State) -> bool { return s.sel.changed_build == s.build_index }
+
+// Whether there is a selection (a non-empty one).
+has_selection :: proc(s: ^State) -> bool { return s.sel.phase != .None && s.sel.anchor != s.sel.focus }
+
+clear_selection :: proc(s: ^State) {
+	if s.sel.phase != .None { s.sel.phase = .None; sel_bump(s) }
+}
+
+// Selects all the text of a selectable box.
+select_box :: proc(s: ^State, key: Key) {
+	b := (collections.get(&s.boxes, key) or_else {}) if key != 0 else nil
+	if b == nil || .Selectable not_in b.flags { return }
+	s.sel.anchor = {key, 0}
+	s.sel.focus = {key, len(sel_text(s, b, context.temp_allocator))}
+	s.sel.phase = .Shown
+	s.sel.copy_keys = true
+	sel_bump(s)
+}
+
+// Whether Ctrl+C (Ctrl+Insert) is the text selection's this build: text is selected, the last press made it (no press
+// elsewhere since), and no text field has the keyboard. A program's command on the same chord then does not fire
+// (chord_pressed): a person who selected text in a pane copies the text, not the files of the list.
+selection_takes_copy :: proc(s: ^State) -> bool {
+	if !has_selection(s) || !s.sel.copy_keys { return false }
+	field := s.focus_key != 0 && (collections.get(&s.boxes, s.focus_key) or_else {}) != nil && .Text_Input in (collections.get(&s.boxes, s.focus_key) or_else {}).flags
+	return !field
+}
+
+// The button will not come up for this selection (the user left the window): it stands where it is.
+@(private)
+selection_drag_end :: proc(s: ^State) { if s.sel.phase == .Dragging { s.sel.phase = .Shown } }
+
+@(private)
+sel_bump :: proc(s: ^State) { s.sel.serial += 1; s.sel.changed_build = s.build_index }
+
+@(private)
+selection_destroy :: proc(s: ^State) {
+	collections.destroy(&s.sel.order); collections.destroy(&s.sel.pos_of); collections.destroy(&s.sel.snapshot); collections.destroy(&s.sel.snapshot_gaps)
+	collections.destroy(&s.sel.row_of); collections.destroy(&s.sel.regions); collections.destroy(&s.sel.region_stack)
+}
+
+// begin_build, before the last build's memory goes: what selected_text answers during this build. The rows read from
+// their containers are kept as ranges: a build costs the boxes built, not the span.
+@(private)
+selection_snapshot :: proc(s: ^State) {
+	collections.clear(&s.sel.snapshot)
+	collections.clear(&s.sel.snapshot_gaps)
+	if has_selection(s) { collections.append_slice(&s.sel.snapshot, transmute([]u8)(sel_built_text(s, &s.sel.snapshot_gaps, context.temp_allocator))) }
+}
+
+// begin_build: last build's lists go.
+@(private)
+selection_begin :: proc(s: ^State) {
+	collections.clear(&s.sel.order)
+	collections.clear(&s.sel.pos_of)
+	collections.clear(&s.sel.row_of)
+	collections.clear(&s.sel.regions)
+	collections.clear(&s.sel.region_stack)
+}
+
+// build_box: a selectable box takes its place in the order (and its row, in a container of rows).
+@(private)
+selection_note :: proc(s: ^State, b: ^Box) {
+	if .Selectable not_in b.flags { return }
+	collections.set(&s.sel.pos_of, b.key, s.sel.order.count)
+	collections.append(&s.sel.order, b.key)
+	if n := s.sel.region_stack.count; n > 0 && s.sel.region_stack.data[n - 1].row >= 0 { collections.set(&s.sel.row_of, b.key, s.sel.region_stack.data[n - 1]) }
+}
+
+// The anchor and the focus in document order.
+@(private)
+sel_ordered :: proc(s: ^State) -> (a, b: Sel_Pos) {
+	sel := &s.sel
+	pa, oka := collections.get(&sel.pos_of, sel.anchor.box)
+	pb, okb := collections.get(&sel.pos_of, sel.focus.box)
+	if !oka || !okb { return }
+	if pa < pb || (pa == pb && sel.anchor.index <= sel.focus.index) { return sel.anchor, sel.focus }
+	return sel.focus, sel.anchor
+}
+
+// The bytes of a box's text in the selection ([0, 0) for none).
+@(private)
+sel_range_of :: proc(s: ^State, key: Key, text_len: int) -> (lo, hi: int) {
+	if s.sel.phase == .None { return }
+	i := collections.get(&s.sel.pos_of, key) or { return }
+	a, b := sel_ordered(s)
+	if a.box == 0 { return }
+	ia, ib := (collections.get(&s.sel.pos_of, a.box) or_else {}), (collections.get(&s.sel.pos_of, b.box) or_else {})
+	if i < ia || i > ib { return }
+	lo = i == ia ? a.index : 0
+	hi = i == ib ? b.index : text_len
+	return clamp(lo, 0, text_len), clamp(hi, 0, text_len)
+}
+
+////////////////////////////////
+// What a selectable box shows: its text, where a point falls in it, the rectangles of a range (window coordinates)
+
+@(private)
+Sel_Kind :: enum u8 { None, Label, Wrapped, Rich }
+
+@(private)
+sel_kind :: proc(b: ^Box) -> Sel_Kind {
+	if b.custom == rich_draw && b.custom_user != nil { return .Rich }
+	if .Clickable in b.flags { return .None }   // a button's label is not text to select (a style scope may mark it)
+	if .Draw_Text in b.flags && b.text != "" { return .Text_Wrap in b.flags ? .Wrapped : .Label }
+	return .None
+}
+
+@(private)
+sel_text :: proc(s: ^State, b: ^Box, allocator: Allocator) -> string {
+	switch sel_kind(b) {
+	case .Rich: return rich_text((^Rich_Draw)(b.custom_user).runs, allocator)
+	case .Label, .Wrapped: return b.text
+	case .None:
+	}
+	return ""
+}
+
+@(private)
+Sel_Line :: struct { start, end: int, x, top, height: f32 }   // a line of plain text: bytes, its left x and box
+
+@(private)
+plain_lines :: proc(s: ^State, b: ^Box, allocator: Allocator = context.temp_allocator) -> []Sel_Line {
+	m := font.metrics(s.fonts, b.font, b.font_size)
+	out := collections.array_make(Sel_Line, 4, allocator)
+	if sel_kind(b) == .Label {
+		o := text_origin(s, b, {b.text_dim.x, b.text_dim.y})
+		collections.append(&out, Sel_Line{0, len(b.text), o.x, o.y - m.ascent, m.ascent + m.descent})
+		return collections.to_slice(&out)
+	}
+	lh := math.ceiling(m.line_height)
+	lines := wrap_lines_cached(b.font, b.font_size, b.text, b.size.x - 2 * b.text_pad)
+	y := (b.rect.min.y + b.rect.max.y) * 0.5 - f32(len(lines)) * lh * 0.5
+	for l in lines {
+		lw := font.text_width(s.fonts, b.font, b.font_size, b.text[l[0]:l[1]])
+		x: f32
+		switch b.text_align {
+		case .Left:   x = b.rect.min.x + b.text_pad
+		case .Center: x = (b.rect.min.x + b.rect.max.x - lw) * 0.5
+		case .Right:  x = b.rect.max.x - b.text_pad - lw
+		}
+		collections.append(&out, Sel_Line{l[0], l[1], math.round(x), y, lh})
+		y += lh
+	}
+	return collections.to_slice(&out)
+}
+
+@(private)
+rich_of :: proc(b: ^Box) -> (^Rich_Draw, ^Rich_Layout, Vec2) {
+	d := (^Rich_Draw)(b.custom_user)
+	l := rich_layout_cached(d.runs, d.ctx, b.size.x - 2 * b.text_pad, d.max_lines, b.text_align, d.version)
+	return d, l, b.rect.min + rich_inset(b, d, l)
+}
+
+// The byte index nearest to window point `p` (clamped into the box).
+@(private)
+sel_index_at :: proc(s: ^State, b: ^Box, p: Vec2) -> int {
+	switch sel_kind(b) {
+	case .Rich:
+		d, l, o := rich_of(b)
+		return rich_index_at(l, s.fonts, d.runs, p - o)
+	case .Label, .Wrapped:
+		lines := plain_lines(s, b)
+		if len(lines) == 0 { return 0 }
+		li := len(lines) - 1
+		for l, i in lines { if p.y < l.top + l.height { li = i; break } }
+		l := lines[li]
+		return l.start + font.index_from_x(s.fonts, b.font, b.font_size, b.text[l.start:l.end], p.x - l.x)
+	case .None:
+	}
+	return 0
+}
+
+// The window rectangles of the bytes [lo, hi) of the box's text.
+@(private)
+sel_rects :: proc(s: ^State, b: ^Box, lo, hi: int, allocator: Allocator = context.temp_allocator) -> []Rect {
+	out := collections.array_make(Rect, 4, allocator)
+	if hi <= lo { return collections.to_slice(&out) }
+	switch sel_kind(b) {
+	case .Rich:
+		d, l, o := rich_of(b)
+		for r in rich_range_rects(l, s.fonts, d.runs, lo, hi) { collections.append(&out, Rect{r.min + o, r.max + o}) }
+	case .Label, .Wrapped:
+		for l in plain_lines(s, b) {
+			a, z := max(lo, l.start), min(hi, l.end)
+			if z <= a { continue }
+			for sp in font.x_spans_of_range(s.fonts, b.font, b.font_size, b.text[l.start:l.end], a - l.start, z - l.start) {
+				collections.append(&out, Rect{{l.x + sp[0], l.top}, {l.x + sp[1], l.top + l.height}})
+			}
+		}
+	case .None:
+	}
+	return collections.to_slice(&out)
+}
+
+// The caret of byte `index`: its window rectangle (a line tall).
+@(private)
+sel_caret :: proc(s: ^State, b: ^Box, index: int) -> Rect {
+	switch sel_kind(b) {
+	case .Rich:
+		d, l, o := rich_of(b)
+		li, x := rich_caret(l, s.fonts, d.runs, index)
+		ln := l.lines[li]
+		return {o + {x, ln.y}, o + {x + 1, ln.y + ln.height}}
+	case .Label, .Wrapped:
+		lines := plain_lines(s, b)
+		for l, i in lines {
+			if index > l.end && i + 1 < len(lines) { continue }
+			x := l.x + font.x_from_index(s.fonts, b.font, b.font_size, b.text[l.start:l.end], clamp(index - l.start, 0, l.end - l.start))
+			return {{x, l.top}, {x + 1, l.top + l.height}}
+		}
+	case .None:
+	}
+	return {b.rect.min, b.rect.min}
+}
+
+// The part of the box that is on screen (inside every clipping ancestor).
+@(private)
+visible_rect :: proc(b: ^Box) -> Rect {
+	r := b.rect
+	for p := b.parent; p != nil; p = p.parent {
+		if .Clip not_in p.flags { continue }
+		r = {{max(r.min.x, p.rect.min.x), max(r.min.y, p.rect.min.y)}, {min(r.max.x, p.rect.max.x), min(r.max.y, p.rect.max.y)}}
+	}
+	return r
+}
+
+// The surface a box's text is on (.Press_Stop): nil on the window itself. A selection stays on the one it started on: what is
+// behind a dialog is still built and has its place in the order, but it is not what a drag in the dialog means.
+@(private)
+sel_surface :: proc(b: ^Box) -> ^Box {
+	for p := b.parent; p != nil; p = p.parent {
+		if .Press_Stop in p.flags { return p }
+	}
+	return nil
+}
+
+// Whether two boxes have their text on the same surface.
+@(private)
+sel_same_surface :: proc(s: ^State, a, b: Key) -> bool {
+	x, y := (collections.get(&s.boxes, a) or_else {}), (collections.get(&s.boxes, b) or_else {})
+	return x != nil && y != nil && sel_surface(x) == sel_surface(y)
+}
+
+// Whether the box that has the press or the pointer leaves it to the text of `b`: it is `b`, or the surface `b` is on.
+@(private)
+sel_open_to :: proc(s: ^State, b: ^Box, taker: Key) -> bool {
+	if taker == b.key { return true }
+	surface := sel_surface(b)
+	return surface != nil && surface.key == taker
+}
+
+// Whether box `b` is inside the box `taker` (a selectable text in a clickable row).
+@(private)
+sel_inside :: proc(b: ^Box, taker: Key) -> bool {
+	for p := b.parent; p != nil; p = p.parent {
+		if p.key == taker { return true }
+	}
+	return false
+}
+
+// The selectable box at window point `p` (the last built, which draws on top), 0 for none.
+@(private)
+sel_box_at :: proc(s: ^State, p: Vec2) -> Key {
+	for i := s.sel.order.count - 1; i >= 0; i -= 1 {
+		b := (collections.get(&s.boxes, s.sel.order.data[i]) or_else {})
+		if b != nil && sel_kind(b) != .None && draw.rect_contains(visible_rect(b), p) { return b.key }
+	}
+	return 0
+}
+
+// Vertical distance counts this much more than horizontal (rows first); a point this far past a box's edge is past any
+// of its text.
+@(private = "file") SEL_ROW_WEIGHT :: 4
+@(private = "file") SEL_PAST_EDGE_PX :: 1000
+
+// The selectable box nearest to `p` (a drag that left the text), and the point clamped into it.
+@(private)
+sel_nearest :: proc(s: ^State, p: Vec2, within: ^Box = nil) -> (Key, Vec2) {
+	best: Key
+	best_d := max(f32)
+	q := p
+	for k in collections.to_slice(&s.sel.order) {
+		b := (collections.get(&s.boxes, k) or_else {})
+		if b == nil || sel_kind(b) == .None || !sel_same_surface(s, k, s.sel.anchor.box) { continue }
+		if within != nil && !is_descendant(b, within) { continue }
+		r := visible_rect(b)
+		// (a box scrolled out of its view: its rect is clamped to the view's edge, and the moving end would jump to a
+		// paragraph that nobody sees)
+		if r.max.x <= r.min.x || r.max.y <= r.min.y { continue }
+		c := Vec2{clamp(p.x, r.min.x, r.max.x - 0.5), clamp(p.y, r.min.y, r.max.y - 0.5)}
+		d := (c.x - p.x) * (c.x - p.x) + (c.y - p.y) * (c.y - p.y) * SEL_ROW_WEIGHT   // rows first
+		if d < best_d { best, best_d, q = k, d, c }
+	}
+	// above a box: its start; below it: its end (what dragging past a paragraph means)
+	if best != 0 {
+		r := visible_rect((collections.get(&s.boxes, best) or_else {}))
+		if p.y < r.min.y { q = {r.min.x - SEL_PAST_EDGE_PX, r.min.y} }
+		if p.y >= r.max.y { q = {r.max.x + SEL_PAST_EDGE_PX, r.max.y - 0.5} }
+	}
+	return best, q
+}
+
+// While a drag is past the edge of a view around the anchor that can still scroll towards the pointer, the moving end stays
+// in that view: the pointer clamped into its visible rect, its boxes the only candidates. Else the nearest box outside (a
+// header above a conversation) takes the moving end, and the autoscroll, which follows the moving end, finds no view to
+// scroll. Once the view is at its end, the pointer is free again and the selection goes on past the view.
+@(private = "file")
+sel_drag_view :: proc(s: ^State, p: Vec2) -> (view: ^Box, q: Vec2) {
+	q = p
+	a := (collections.get(&s.boxes, s.sel.anchor.box) or_else {})
+	if a == nil { return nil, p }
+	for v := a.parent; v != nil; v = v.parent {
+		r := visible_rect(v)
+		for axis in Axis {
+			i := int(axis)
+			flag := axis == .X ? Box_Flag.View_Scroll_X : Box_Flag.View_Scroll_Y
+			if flag not_in v.flags { continue }
+			dir: f32 = p[i] < r.min[i] ? -1 : p[i] >= r.max[i] ? 1 : 0
+			if dir != 0 && drag_can_scroll(v.view_target[i], view_limit(v, axis), dir) { view = v }
+		}
+		if view != nil { break }
+	}
+	if view == nil { return nil, p }
+	r := visible_rect(view)
+	q = {clamp(p.x, r.min.x, r.max.x - 0.5), clamp(p.y, r.min.y, r.max.y - 0.5)}
+	return view, q
+}
+
+// Word bounds around byte `i`: a run of letters / digits, of spaces, or one grapheme of anything else.
+@(private)
+word_at :: proc(text: string, at: int) -> (lo, hi: int) {
+	if len(text) == 0 { return 0, 0 }
+	i := clamp(at, 0, len(text) - 1)
+	for i > 0 && text[i] & 0xC0 == 0x80 { i -= 1 }
+	kind :: proc(r: rune) -> int {
+		if unicode.is_letter(r) || unicode.is_digit(r) || r == '_' || r == '\'' { return 1 }
+		if unicode.is_space(r) { return 2 }
+		return 3
+	}
+	r0, _ := utf8.decode_rune_in_string(text[i:])
+	k := kind(r0)
+	lo, hi = i, i
+	for lo > 0 {
+		r, n := utf8.decode_last_rune_in_string(text[:lo])
+		if kind(r) != k || k == 3 { break }
+		lo -= n
+	}
+	for hi < len(text) {
+		r, n := utf8.decode_rune_in_string(text[hi:])
+		if hi > i && (kind(r) != k || k == 3) { break }
+		hi += n
+		if k == 3 { hi = font.grapheme_next(text, i); break }
+	}
+	return
+}
+
+// The paragraph ("\n"-separated) around byte `i`.
+@(private)
+para_at :: proc(text: string, at: int) -> (lo, hi: int) {
+	i := clamp(at, 0, len(text))
+	lo = strings.last_index_byte(text[:i], '\n') + 1
+	e := strings.index_byte(text[i:], '\n')
+	hi = e < 0 ? len(text) : i + e
+	return
+}
+
+// end_build, after layout: the pointer and the keys act on the selection of this build's tree.
+// A key for the selection in box `k`. It is read at the end of the build, outside every dialog, where key_press gives nothing
+// while one is open: the keys are the selection's when its box is in the dialog on top (text selected in a dialog is copied by
+// Ctrl+C), not when a dialog is over it.
+@(private = "file")
+sel_key_press :: proc(s: ^State, k: Key, key: platform.Key, mods: platform.Modifiers) -> bool {
+	if s.modals_built.count > 0 {
+		top := s.modals_built.data[s.modals_built.count - 1].panel
+		inside := false
+		for b := (collections.get(&s.boxes, k) or_else {}); b != nil; b = b.parent { if b.key == top { inside = true; break } }
+		if !inside { return false }
+	}
+	return key_press_any(key, mods)
+}
+
+@(private)
+selection_update :: proc(s: ^State) {
+	sel := &s.sel
+	before := [3]Sel_Pos{sel.anchor, sel.focus, {Key(u64(sel.phase != .None)), 0}}
+	// a selection whose boxes are gone
+	if sel.phase != .None {
+		_, oka := collections.get(&sel.pos_of, sel.anchor.box)
+		_, okb := collections.get(&sel.pos_of, sel.focus.box)
+		if !oka || !okb { sel.phase = .None }
+	}
+	for e in collections.to_slice(&s.mouse_events) {
+		#partial switch e.kind {
+		case .Mouse_Press:
+			if e.button != .Left { continue }
+			k := sel_box_at(s, e.pos)
+			b := (collections.get(&s.boxes, k) or_else {}) if k != 0 else nil
+			// a clickable box over the text (or a link in it) keeps its press
+			pressed := s.pressed_key[.Left]
+			sel.waiting = false
+			if b != nil && sel_kind(b) == .Rich {
+				d, l, o := rich_of(b)
+				if rich_link_at(l, d.runs, e.pos - o) >= 0 { b = nil }
+			}
+			if b != nil && pressed != 0 && !sel_open_to(s, b, pressed) {
+				// the text is in the box that took the press: its click, unless the pointer drags (text-selection.md)
+				if sel_inside(b, pressed) {
+					sel.waiting, sel.waiting_at, sel.waiting_pos, sel.waiting_taker = true, {k, sel_index_at(s, b, e.pos)}, e.pos, pressed
+				}
+				b = nil
+			}
+			if b == nil {
+				// a press on a button keeps it (a Copy button reads it on release); a surface is no button
+				taker := (collections.get(&s.boxes, pressed) or_else {}) if pressed != 0 else nil
+				if taker == nil || .Press_Stop in taker.flags { sel.phase = .None } else { selection_drag_end(s) }
+				sel.clicks, sel.click_ms = 0, 0   // (the next press on the text is a first one)
+				sel.copy_keys = false             // (a row picked since: Ctrl+C is the program's again)
+				continue
+			}
+			now := s.time_ms
+			if now - sel.click_ms < DOUBLE_CLICK_MS && abs(e.pos.x - sel.click_pos.x) < MULTI_CLICK_SLOP_PX * s.scale && abs(e.pos.y - sel.click_pos.y) < MULTI_CLICK_SLOP_PX * s.scale {
+				sel.clicks = sel.clicks % 3 + 1
+			} else {
+				sel.clicks = 1
+			}
+			sel.click_ms, sel.click_pos = now, e.pos
+			idx := sel_index_at(s, b, e.pos)
+			text := sel_text(s, b, context.temp_allocator)
+			switch {
+			case .Shift in e.mods && sel.phase != .None:
+				sel.focus = {k, idx}
+				sel.granularity = .Characters
+			case sel.clicks == 2:
+				lo, hi := word_at(text, idx)
+				sel.anchor, sel.focus = {k, lo}, {k, hi}
+				sel.word_lo, sel.word_hi = sel.anchor, sel.focus
+				sel.granularity = .Words
+			case sel.clicks == 3:
+				lo, hi := para_at(text, idx)
+				sel.anchor, sel.focus = {k, lo}, {k, hi}
+				sel.word_lo, sel.word_hi = sel.anchor, sel.focus
+				sel.granularity = .Paragraphs
+			case:
+				sel.anchor, sel.focus = {k, idx}, {k, idx}
+				sel.granularity = .Characters
+			}
+			sel.phase = .Dragging
+			sel.copy_keys = true
+		case .Mouse_Release:
+			if e.button == .Left { selection_drag_end(s); sel.waiting = false }
+		}
+	}
+	// a press on text in a clickable box that moved past the slop: a selection, and no click for the box
+	if sel.waiting {
+		_, there := collections.get(&sel.pos_of, sel.waiting_at.box)
+		if !there || s.active_key[.Left] != sel.waiting_taker {
+			sel.waiting = false
+		} else if s.mouse_valid && (proc "contextless" (_v: [2]f32) -> f32 { return linalg.sqrt(_v[0] * _v[0] + _v[1] * _v[1]) })(s.mouse - sel.waiting_pos) > SEL_DRAG_SLOP_PX * s.scale {
+			sel.waiting = false
+			sel.anchor, sel.focus = sel.waiting_at, sel.waiting_at
+			sel.granularity = .Characters
+			sel.phase = .Dragging
+			sel.copy_keys = true
+			sel.clicks, sel.click_ms = 0, 0
+			s.active_key[.Left] = 0   // (its release is then no click, and its drag ends)
+		}
+	}
+	// dragging: the moving end follows the pointer, into the nearest selectable box
+	if sel.phase == .Dragging && s.mouse_valid {
+		view, p := sel_drag_view(s, s.mouse)
+		k, q := sel_nearest(s, p, view)
+		if k != 0 {
+			b := (collections.get(&s.boxes, k) or_else {})
+			idx := sel_index_at(s, b, q)
+			if sel.granularity == .Characters {
+				sel.focus = {k, idx}
+			} else {
+				// by words / paragraphs: the clicked unit stays selected, the other end snaps to a unit's edge
+				text := sel_text(s, b, context.temp_allocator)
+				lo, hi := word_at(text, idx)
+				if sel.granularity == .Paragraphs { lo, hi = para_at(text, idx) }
+				p := Sel_Pos{k, idx}
+				if sel_before(s, p, sel.word_lo) {
+					sel.anchor, sel.focus = sel.word_hi, {k, lo}
+				} else {
+					sel.anchor, sel.focus = sel.word_lo, {k, hi}
+				}
+			}
+		}
+		// near or past an edge, the view around the moving end scrolls; this build's moving end is on what it shows
+		edge := sel.focus.box if sel.focus.box != 0 else sel.anchor.box
+		drag_autoscroll_mark(s, edge, {.X = true, .Y = true})
+	}
+	// keys: when no field has the keyboard
+	field := s.focus_key != 0 && (collections.get(&s.boxes, s.focus_key) or_else {}) != nil && .Text_Input in (collections.get(&s.boxes, s.focus_key) or_else {}).flags
+	if !field {
+		if has_selection(s) && (sel_key_press(s, sel.focus.box, .C, {.Ctrl}) || sel_key_press(s, sel.focus.box, .Insert, {.Ctrl})) {
+			if s.clipboard_set != nil { s.clipboard_set(selected_text_of_boxes(s, context.temp_allocator)) }
+		}
+		if sel.phase != .None {
+			fb := (collections.get(&s.boxes, sel.focus.box) or_else {})
+			if fb != nil {
+				text := sel_text(s, fb, context.temp_allocator)
+				shift := platform.Modifiers{.Shift}
+				switch {
+				case sel_key_press(s, sel.focus.box, .Left, shift):  sel_step(s, -1)
+				case sel_key_press(s, sel.focus.box, .Right, shift): sel_step(s, 1)
+				case sel_key_press(s, sel.focus.box, .Home, shift):  sel.focus.index = para_lo(text, sel.focus.index)
+				case sel_key_press(s, sel.focus.box, .End, shift):   sel.focus.index = para_hi(text, sel.focus.index)
+				case sel_key_press(s, sel.focus.box, .Up, shift):    sel_vertical(s, -1)
+				case sel_key_press(s, sel.focus.box, .Down, shift):  sel_vertical(s, 1)
+				}
+			}
+		}
+		if s.mouse_valid {
+			if k := sel_box_at(s, s.mouse); k != 0 && sel_key_press(s, k, .A, {.Ctrl}) { select_box(s, k) }
+		}
+	}
+	// the text cursor over selectable text (a clickable box or a link over it keeps its own)
+	if s.mouse_valid {
+		k := sel_box_at(s, s.mouse)
+		over := k != 0 && (s.hot_key == 0 || sel_open_to(s, (collections.get(&s.boxes, k) or_else {}), s.hot_key))
+		if over && sel_kind((collections.get(&s.boxes, k) or_else {})) == .Rich {
+			d, l, o := rich_of((collections.get(&s.boxes, k) or_else {}))
+			if rich_link_at(l, d.runs, s.mouse - o) >= 0 { over = false }
+		}
+		if over || sel.phase == .Dragging { s.cursor_request = .Text }
+	}
+	// the rows that hold the ends, which their containers build whatever at the next build (selection_held_rows)
+	sel.ends = {}
+	if sel.phase != .None { sel.ends = {(collections.get(&sel.row_of, sel.anchor.box) or_else {}), (collections.get(&sel.row_of, sel.focus.box) or_else {})} }
+	after := [3]Sel_Pos{sel.anchor, sel.focus, {Key(u64(sel.phase != .None)), 0}}
+	if after != before { sel_bump(s) }
+	if sel.phase == .Dragging { s.anim_busy = true }   // keep frames coming while the pointer drags
+}
+
+@(private) para_lo :: proc(text: string, i: int) -> int { lo, _ := para_at(text, i); return lo }
+@(private) para_hi :: proc(text: string, i: int) -> int { _, hi := para_at(text, i); return hi }
+
+// Whether p comes before q in the document.
+@(private)
+sel_before :: proc(s: ^State, p, q: Sel_Pos) -> bool {
+	pp, qq := (collections.get(&s.sel.pos_of, p.box) or_else {}), (collections.get(&s.sel.pos_of, q.box) or_else {})
+	return pp < qq || (pp == qq && p.index < q.index)
+}
+
+// Shift+Left / Right: the moving end steps by a grapheme, into the box before / after at an edge.
+@(private)
+sel_step :: proc(s: ^State, dir: int) {
+	sel := &s.sel
+	b := (collections.get(&s.boxes, sel.focus.box) or_else {})
+	text := sel_text(s, b, context.temp_allocator)
+	i := sel.focus.index
+	if dir > 0 {
+		if i < len(text) { sel.focus.index = font.grapheme_next(text, i); return }
+		p := (collections.get(&sel.pos_of, sel.focus.box) or_else {})
+		if p + 1 < sel.order.count && sel_same_surface(s, sel.order.data[p + 1], sel.focus.box) { sel.focus = {sel.order.data[p + 1], 0} }
+	} else {
+		if i > 0 { sel.focus.index = font.grapheme_prev(text, i); return }
+		p := (collections.get(&sel.pos_of, sel.focus.box) or_else {})
+		if p > 0 && sel_same_surface(s, sel.order.data[p - 1], sel.focus.box) {
+			k := sel.order.data[p - 1]
+			sel.focus = {k, len(sel_text(s, (collections.get(&s.boxes, k) or_else {}), context.temp_allocator))}
+		}
+	}
+}
+
+// Shift+Up / Down: the moving end goes a line up / down at the same x (into the box above / below).
+@(private)
+sel_vertical :: proc(s: ^State, dir: int) {
+	sel := &s.sel
+	b := (collections.get(&s.boxes, sel.focus.box) or_else {})
+	c := sel_caret(s, b, sel.focus.index)
+	h := c.max.y - c.min.y
+	p := Vec2{c.min.x, dir < 0 ? c.min.y - h * 0.5 : c.max.y + h * 0.5}
+	k := sel_box_at(s, p)
+	if k != 0 && !sel_same_surface(s, k, sel.focus.box) { k = 0 }
+	if k == 0 {
+		// past the box: the next / previous selectable box, at the same x
+		i := (collections.get(&sel.pos_of, sel.focus.box) or_else {}) + dir
+		if i < 0 || i >= sel.order.count || !sel_same_surface(s, sel.order.data[i], sel.focus.box) {
+			text := sel_text(s, b, context.temp_allocator)
+			sel.focus.index = dir < 0 ? 0 : len(text)
+			return
+		}
+		k = sel.order.data[i]
+		r := (collections.get(&s.boxes, k) or_else {}).rect
+		p.y = dir < 0 ? r.max.y - 1 : r.min.y + 1
+	}
+	sel.focus = {k, sel_index_at(s, (collections.get(&s.boxes, k) or_else {}), p)}
+}
+
+// The selected part of a selectable box's text painted again over its selection, in the theme's "selection text" colour: what
+// it covers reads whatever the text's own colour (a faint one was lost on the selection's). `paint` is how the box paints its text.
+@(private)
+paint_selected :: proc(s: ^State, dc: ^draw.Context, b: ^Box, paint: proc(s: ^State, dc: ^draw.Context, b: ^Box)) {
+	if !has_selection(s) { return }
+	text := sel_text(s, b, context.temp_allocator)
+	lo, hi := sel_range_of(s, b.key, len(text))
+	if hi <= lo { return }
+	keep := b.text_color
+	b.text_color = tuned(color_from_tags(s, b.tags_key, "selection text"))
+	s.sel_painting = true
+	for r in sel_rects(s, b, lo, hi) {
+		draw.push_clip(dc, r)
+		paint(s, dc, b)
+		draw.pop_clip(dc)
+	}
+	s.sel_painting = false
+	b.text_color = keep
+}
+
+// draw_box: the selection behind a selectable box's text.
+@(private)
+draw_selection :: proc(s: ^State, dc: ^draw.Context, b: ^Box) {
+	if !has_selection(s) { return }
+	text := sel_text(s, b, context.temp_allocator)
+	lo, hi := sel_range_of(s, b.key, len(text))
+	if hi <= lo { return }
+	col := tuned(color_from_tags(s, b.tags_key, "selection"))
+	for r in sel_rects(s, b, lo, hi) { draw.rect(dc, r, col) }
+}

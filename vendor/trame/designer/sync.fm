@@ -1,0 +1,912 @@
+// Off-thread `trame:tasks` async sync state machine, baseline/dirty tracking, and `trame:undo` history for `trame:designer`.
+#module designer
+
+#import "std:collections"
+crypto :: #import "std:hash/blake3"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:reflect"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "../fsx"
+#import "../tasks"
+#import "../ui"
+undo :: #import "../undo"
+
+Sync_State :: enum u8 {
+	Clean,
+	Dirty,
+	Writing,
+	Conflict,
+	Error,
+}
+
+// Maximum number of undo snapshots retained per designer session.
+UNDO_LIMIT :: 128
+
+// Default debounce interval before auto-save dispatches a background write.
+DEFAULT_AUTO_SAVE_DELAY_MS :: 450
+
+// Value snapshot of the bound struct (raw bytes + owned copies of all string fields so history never dangles).
+Snapshot :: struct {
+	bytes:   []u8,
+	strings: [MAX_FIELDS]string,
+}
+
+@(private)
+Worker_Result :: struct {
+	is_load:         bool,
+	load_ok:         bool,
+	write_ok:        bool,
+	status:          Patch_Status,
+	source_text:     string,
+	diff:            string,
+	message:         string,
+	locked_field:    string,
+	new_hash:        crypto.Digest,
+	has_hash:        bool,
+	has_saved_snap:  bool,
+	saved_snap:      Snapshot,
+}
+
+@(private)
+Worker_Shared :: struct {
+	lock:       sync.Mutex,
+	refs:       int,           // atomic
+	alive:      bool,
+	link:       ^ui.Task_Box,  // optional wake link back to the UI state
+	has_result: bool,
+	result:     Worker_Result,
+}
+
+@(private = "file")
+Worker_Job :: struct {
+	shared:               ^Worker_Shared,
+	is_load:              bool,
+	source_path:          string,
+	has_expected_hash:    bool,
+	expected_hash:        crypto.Digest,
+	target_symbol:        string,
+	type_name:            string,
+	entries:              []Patch_Entry,
+	force_overwrite_expr: bool,
+	has_saved_snap:       bool,
+	saved_snap:           Snapshot,
+}
+
+Session :: struct {
+	schema:              Schema,
+	data:                rawptr,
+	type_id:             typeid,
+	struct_size:         int,
+	field_offsets:       [MAX_FIELDS]uintptr,
+	field_types:         [MAX_FIELDS]^reflect.Type_Info,
+	field_valid:         [MAX_FIELDS]bool,
+
+	baseline:            Snapshot,
+	history:             undo.Tree(Snapshot),
+	owned_strings:       [MAX_FIELDS]string,
+	line_edits:          [MAX_FIELDS]ui.Line_Edit,
+	line_edit_focused:   [MAX_FIELDS]bool,
+	section_open:        [MAX_FIELDS]bool,
+	labels:              ui.Dense_Labels,
+	open_color_field:    int,
+	has_open_color:      bool,
+	open_color_build:    u64,
+	color_pick:          ui.Color_Pick,
+
+	drag_active:         bool,
+	drag_field:          int,
+	active_handle_field: int,
+
+	source_path:         string,
+	source_snapshot:     string,
+	disk_hash:           crypto.Digest,
+	has_disk_hash:       bool,
+	sync_state:          Sync_State,
+	last_diff:           string,
+	last_error:          string,
+	locked_field:        string,
+	auto_save:           bool,
+	auto_save_delay_ms:  i64,
+	dirty_tick:          time.Monotonic_Instant,
+	has_dirty_tick:      bool,
+	pending_resync:      bool,
+	in_flight:           bool,
+	live_diff_dirty:     bool,
+
+	pool:                ^tasks.Pool,
+	worker:              ^Worker_Shared,
+}
+
+// Initializes a live designer session bound to `target` with compile-time `schema`.
+// Dispatches an async file read on `trame:tasks` when `auto_load` is true (never reads on the UI thread).
+session_init :: proc(
+	sess:        ^Session,
+	schema:      Schema,
+	target:      ^$T,
+	source_path: string = "",
+	ui_state:    ^ui.State = nil,
+	pool:        ^tasks.Pool = nil,
+	auto_load:   bool = true,
+) {
+	session_init_raw(sess, schema, target, typeid_of(T), source_path, ui_state, pool, auto_load)
+}
+
+session_init_raw :: proc(
+	sess:        ^Session,
+	schema:      Schema,
+	data:        rawptr,
+	type_id:     typeid,
+	source_path: string = "",
+	ui_state:    ^ui.State = nil,
+	pool:        ^tasks.Pool = nil,
+	auto_load:   bool = true,
+) {
+	a := os.heap_allocator()
+	sess^ = {}
+	sess.schema = schema
+	sess.data = data
+	sess.type_id = type_id
+	sess.open_color_field = -1
+	sess.drag_field = -1
+	sess.active_handle_field = -1
+	sess.auto_save_delay_ms = DEFAULT_AUTO_SAVE_DELAY_MS
+	sess.pool = pool
+
+	ti := reflect.type_info_of(type_id)
+	if ti != nil {
+		sess.struct_size = ti.size
+		rf_count := reflect.struct_field_count(type_id)
+		for i in 0 ..< schema.field_count {
+			sess.section_open[i] = true
+			want := schema.fields[i].name
+			for k in 0 ..< rf_count {
+				sf := reflect.struct_field_at(type_id, k)
+				if sf.name == want {
+					sess.field_offsets[i] = sf.offset
+					sess.field_types[i] = sf.type
+					sess.field_valid[i] = true
+					break
+				}
+			}
+		}
+	}
+
+	sess.baseline = snapshot_capture(sess, a)
+	undo.tree_init(&sess.history, snapshot_capture(sess, a), "Initial", "", a)
+
+	effective_path := source_path != "" ? source_path : schema.source_file
+	sess.source_path = (strings.clone(effective_path, a) or_else "")
+
+	w := (memory.new(Worker_Shared, a) or_else nil)
+	w^ = Worker_Shared{
+		refs  = 1,
+		alive = true,
+		link  = ui_state != nil ? ui.task_link(ui_state) : nil,
+	}
+	sess.worker = w
+
+	if auto_load && sess.source_path != "" {
+		session_reload(sess)
+	}
+}
+
+// Releases all heap memory and detaches any in-flight worker job safely.
+session_destroy :: proc(sess: ^Session) {
+	a := os.heap_allocator()
+	if sess.worker != nil {
+		w := sess.worker
+		sync.mutex_lock(&w.lock)
+		w.alive = false
+		if w.has_result {
+			worker_result_destroy(&w.result)
+			w.has_result = false
+		}
+		link := w.link
+		w.link = nil
+		sync.mutex_unlock(&w.lock)
+		if link != nil { ui.task_link_release(link) }
+		worker_shared_release(w)
+		sess.worker = nil
+	}
+
+	snapshot_destroy(&sess.baseline, a)
+	undo.tree_destroy(&sess.history, snapshot_free_heap)
+	for i in 0 ..< MAX_FIELDS {
+		if len(sess.owned_strings[i]) > 0 {
+			memory.free(sess.owned_strings[i], a)
+		}
+		ui.line_edit_destroy(&sess.line_edits[i])
+	}
+	ui.dense_labels_destroy(&sess.labels)
+	ui.color_pick_destroy(&sess.color_pick)
+
+	if len(sess.source_path) > 0 do memory.free(sess.source_path, a)
+	if len(sess.source_snapshot) > 0 do memory.free(sess.source_snapshot, a)
+	if len(sess.last_diff) > 0 do memory.free(sess.last_diff, a)
+	if len(sess.last_error) > 0 do memory.free(sess.last_error, a)
+	if len(sess.locked_field) > 0 do memory.free(sess.locked_field, a)
+	sess^ = {}
+}
+
+// Seeds the in-memory source snapshot and BLAKE3 digest without touching disk (for tests or preview demos).
+session_set_source_snapshot :: proc(sess: ^Session, source: string) {
+	a := os.heap_allocator()
+	if len(sess.source_snapshot) > 0 {
+		memory.free(sess.source_snapshot, a)
+	}
+	sess.source_snapshot = (strings.clone(source, a) or_else "")
+	sess.disk_hash = crypto.hash(source)
+	sess.has_disk_hash = true
+	sess.live_diff_dirty = true
+	session_refresh_preview(sess)
+}
+
+// Returns the pointer to field `index` inside the bound struct, or nil if invalid.
+session_field_ptr :: proc(sess: ^Session, index: int) -> rawptr {
+	if sess == nil || sess.data == nil || index < 0 || index >= sess.schema.field_count || !sess.field_valid[index] {
+		return nil
+	}
+	return rawptr(uintptr(sess.data) + sess.field_offsets[index])
+}
+
+// Replaces a bound string field with a session-owned heap copy so pointers stay valid across edits.
+session_set_string_field :: proc(sess: ^Session, index: int, value: string) {
+	ptr := session_field_ptr(sess, index)
+	if ptr == nil do return
+	a := os.heap_allocator()
+	old := sess.owned_strings[index]
+	copy := (strings.clone(value, a) or_else "")
+	sess.owned_strings[index] = copy
+	(^string)(ptr)^ = copy
+	if len(old) > 0 {
+		memory.free(old, a)
+	}
+}
+
+// Returns true when field `index` currently differs from the last synced baseline snapshot.
+session_field_dirty :: proc(sess: ^Session, index: int) -> bool {
+	if sess == nil || sess.data == nil || index < 0 || index >= sess.schema.field_count || !sess.field_valid[index] {
+		return false
+	}
+	spec := &sess.schema.fields[index]
+	if spec.hidden || spec.read_only || spec.kind == .Unsupported do return false
+	ptr := session_field_ptr(sess, index)
+	if ptr == nil do return false
+
+	if spec.kind == .String {
+		return (^string)(ptr)^ != sess.baseline.strings[index]
+	}
+
+	ti := sess.field_types[index]
+	if ti == nil || ti.size <= 0 do return false
+	off := int(sess.field_offsets[index])
+	if off + ti.size > len(sess.baseline.bytes) do return false
+	cur_bytes := ([^]u8)(ptr)[:ti.size]
+	base_bytes := sess.baseline.bytes[off : off + ti.size]
+	for k in 0 ..< ti.size {
+		if cur_bytes[k] != base_bytes[k] do return true
+	}
+	return false
+}
+
+// Returns the number of currently modified fields relative to the baseline.
+session_dirty_count :: proc(sess: ^Session) -> int {
+	count := 0
+	for i in 0 ..< sess.schema.field_count {
+		if session_field_dirty(sess, i) do count += 1
+	}
+	return count
+}
+
+session_is_dirty :: proc(sess: ^Session) -> bool {
+	return session_dirty_count(sess) > 0
+}
+
+// Marks the session dirty after live edits, schedules debounced auto-save, and marks the live diff for refresh.
+session_mark_dirty :: proc(sess: ^Session) {
+	sess.live_diff_dirty = true
+	if session_is_dirty(sess) {
+		sess.dirty_tick = time.monotonic_now()
+		sess.has_dirty_tick = true
+		if sess.in_flight {
+			sess.pending_resync = true
+		} else if sess.sync_state != .Conflict {
+			sess.sync_state = .Dirty
+		}
+	} else {
+		sess.has_dirty_tick = false
+		if !sess.in_flight && sess.sync_state != .Conflict {
+			sess.sync_state = .Clean
+		}
+	}
+}
+
+// Captures a full value snapshot of the bound struct (safe to store in `trame:undo`).
+snapshot_capture :: proc(sess: ^Session, allocator: Allocator) -> Snapshot {
+	snap: Snapshot
+	if sess.data == nil || sess.struct_size <= 0 do return snap
+	snap.bytes = (memory.make_slice(u8, sess.struct_size, allocator) or_else nil)
+	copy(snap.bytes, ([^]u8)(sess.data)[:sess.struct_size])
+	for i in 0 ..< sess.schema.field_count {
+		if !sess.field_valid[i] || sess.schema.fields[i].kind != .String do continue
+		ptr := session_field_ptr(sess, i)
+		if ptr != nil {
+			snap.strings[i] = (strings.clone((^string)(ptr)^, allocator) or_else "")
+		}
+	}
+	return snap
+}
+
+// Restores a previously captured snapshot into the bound struct, keeping string pointers session-owned.
+snapshot_apply :: proc(sess: ^Session, snap: ^Snapshot) {
+	if sess.data == nil || len(snap.bytes) != sess.struct_size do return
+	copy(([^]u8)(sess.data)[:sess.struct_size], snap.bytes)
+	for i in 0 ..< sess.schema.field_count {
+		if !sess.field_valid[i] || sess.schema.fields[i].kind != .String do continue
+		session_set_string_field(sess, i, snap.strings[i])
+	}
+}
+
+snapshot_destroy :: proc(snap: ^Snapshot, allocator: Allocator) {
+	if len(snap.bytes) > 0 {
+		memory.free(snap.bytes, allocator)
+	}
+	for i in 0 ..< MAX_FIELDS {
+		if len(snap.strings[i]) > 0 {
+			memory.free(snap.strings[i], allocator)
+		}
+	}
+	snap^ = {}
+}
+
+@(private = "file")
+snapshot_free_heap :: proc(snap: ^Snapshot) {
+	a := os.heap_allocator()
+	snapshot_destroy(snap, a)
+}
+
+// Commits the current live struct state as a new child node in the branching undo tree.
+session_commit_edit :: proc(sess: ^Session, label: string, detail: string = "") -> i32 {
+	if sess == nil do return undo.NO_NODE
+	a := os.heap_allocator()
+	snap := snapshot_capture(sess, a)
+	id := undo.tree_commit(&sess.history, snap, label, detail, UNDO_LIMIT, snapshot_free_heap)
+	session_mark_dirty(sess)
+	return id
+}
+
+// Commits the current live struct state with a human-readable label and detail derived from `field_idx`.
+session_commit_field_edit :: proc(sess: ^Session, field_idx: int) -> i32 {
+	if sess == nil do return undo.NO_NODE
+	if field_idx < 0 || field_idx >= sess.schema.field_count || !sess.field_valid[field_idx] {
+		return session_commit_edit(sess, "Edit")
+	}
+	spec := &sess.schema.fields[field_idx]
+	ptr := session_field_ptr(sess, field_idx)
+	name := field_display_label(spec)
+	if ptr == nil {
+		return session_commit_edit(sess, name)
+	}
+
+	label := name
+	detail := ""
+	switch spec.kind {
+	case .Float:
+		v := read_float_value(ptr, sess.field_types[field_idx])
+		val_str := format_field_literal(context.temp_allocator, .Float, ptr, sess.field_types[field_idx], spec)
+		if spec.has_range && spec.range.unit != "" {
+			label = fmt.temp("{} {} {}", name, val_str, spec.range.unit)
+		} else {
+			label = fmt.temp("{} {}", name, val_str)
+		}
+		detail = fmt.temp("{} = {}", spec.name, val_str)
+		_ = v
+	case .Int:
+		val_str := format_field_literal(context.temp_allocator, .Int, ptr, sess.field_types[field_idx], spec)
+		if spec.has_range && spec.range.unit != "" {
+			label = fmt.temp("{} {} {}", name, val_str, spec.range.unit)
+		} else {
+			label = fmt.temp("{} {}", name, val_str)
+		}
+		detail = fmt.temp("{} = {}", spec.name, val_str)
+	case .Bool:
+		bv := read_bool_value(ptr, sess.field_types[field_idx])
+		label = fmt.temp("{} {}", name, bv ? "on" : "off")
+		detail = fmt.temp("{} = {}", spec.name, bv ? "true" : "false")
+	case .Enum:
+		val_str := format_field_literal(context.temp_allocator, .Enum, ptr, sess.field_types[field_idx], spec)
+		shown := strings.has_prefix(val_str, ".") ? val_str[1:] : val_str
+		label = fmt.temp("{} {}", name, shown)
+		detail = fmt.temp("{} = {}", spec.name, val_str)
+	case .Color:
+		c := (^ui.Color)(ptr)^
+		r := clamp(int(c[0] * 255 + 0.5), 0, 255)
+		g := clamp(int(c[1] * 255 + 0.5), 0, 255)
+		b := clamp(int(c[2] * 255 + 0.5), 0, 255)
+		label = fmt.temp("{} color", name)
+		detail = fmt.temp("#{:02X}{:02X}{:02X}", r, g, b)
+	case .String:
+		label = name
+		detail = (^string)(ptr)^
+	case .Vec2, .Vec3, .Vec4:
+		label = name
+		detail = format_field_literal(context.temp_allocator, spec.kind, ptr, sess.field_types[field_idx], spec)
+	case .Unsupported:
+	}
+
+	return session_commit_edit(sess, label, detail)
+}
+
+session_can_undo :: proc(sess: ^Session) -> bool {
+	if sess == nil do return false
+	return undo.tree_can_undo(&sess.history)
+}
+
+session_can_redo :: proc(sess: ^Session) -> bool {
+	if sess == nil do return false
+	return undo.tree_can_redo(&sess.history)
+}
+
+session_history_count :: proc(sess: ^Session) -> int {
+	if sess == nil do return 0
+	return undo.tree_node_count(&sess.history)
+}
+
+session_history_branches :: proc(sess: ^Session) -> int {
+	if sess == nil do return 0
+	return undo.tree_branch_count(&sess.history)
+}
+
+session_undo :: proc(sess: ^Session) -> bool {
+	if sess == nil do return false
+	snap := undo.tree_undo(&sess.history) or { return false }
+	snapshot_apply(sess, snap)
+	session_mark_dirty(sess)
+	session_refresh_preview(sess)
+	return true
+}
+
+session_redo :: proc(sess: ^Session) -> bool {
+	if sess == nil do return false
+	snap := undo.tree_redo(&sess.history) or { return false }
+	snapshot_apply(sess, snap)
+	session_mark_dirty(sess)
+	session_refresh_preview(sess)
+	return true
+}
+
+// Jumps directly to any alive history node, restoring its snapshot and updating the active redo path.
+session_jump :: proc(sess: ^Session, node_id: i32) -> bool {
+	if sess == nil do return false
+	snap := undo.tree_jump(&sess.history, node_id) or { return false }
+	snapshot_apply(sess, snap)
+	session_mark_dirty(sess)
+	session_refresh_preview(sess)
+	return true
+}
+
+// Removes a history branch (refuses root or strict ancestors of current).
+session_prune :: proc(sess: ^Session, node_id: i32) -> bool {
+	if sess == nil do return false
+	prev := sess.history.current
+	if !undo.tree_prune(&sess.history, node_id, snapshot_free_heap) do return false
+	if sess.history.current != prev {
+		if snap, ok := undo.tree_current(&sess.history); ok {
+			snapshot_apply(sess, snap)
+			session_mark_dirty(sess)
+			session_refresh_preview(sess)
+		}
+	}
+	return true
+}
+
+// Reverts all fields back to the last synced baseline (recording a "Reset" commit in the history tree).
+session_reset :: proc(sess: ^Session) -> bool {
+	if !session_is_dirty(sess) do return false
+	snapshot_apply(sess, &sess.baseline)
+	_ = session_commit_edit(sess, "Reset", "Reverted to baseline")
+	session_refresh_preview(sess)
+	return true
+}
+
+// Purely in-memory AST patch preview against `current_source` (zero disk I/O).
+session_preview_diff :: proc(sess: ^Session, current_source: string, allocator: Allocator = context.allocator) -> Patch_Result {
+	entries := collect_dirty_entries(sess, allocator)
+	defer {
+		for e in entries do memory.free(e.literal_source, allocator)
+		memory.free(entries, allocator)
+	}
+	return patch_source(
+		allocator,
+		current_source,
+		nil,
+		sess.schema.source_symbol,
+		sess.schema.type_name,
+		entries,
+		false,
+	)
+}
+
+// Recomputes `sess.last_diff` in memory from `sess.source_snapshot` when live values changed.
+session_refresh_preview :: proc(sess: ^Session) {
+	sess.live_diff_dirty = false
+	a := os.heap_allocator()
+	if sess.source_snapshot == "" {
+		return
+	}
+	res := session_preview_diff(sess, sess.source_snapshot, a)
+	if len(sess.last_diff) > 0 {
+		memory.free(sess.last_diff, a)
+		sess.last_diff = ""
+	}
+	if len(sess.locked_field) > 0 {
+		memory.free(sess.locked_field, a)
+		sess.locked_field = ""
+	}
+	switch res.status {
+	case .Ok:
+		sess.last_diff = res.diff
+		res.diff = ""
+		if sess.sync_state == .Error {
+			sess.sync_state = session_is_dirty(sess) ? .Dirty : .Clean
+		}
+		if len(sess.last_error) > 0 {
+			memory.free(sess.last_error, a)
+			sess.last_error = ""
+		}
+	case .No_Changes:
+		if len(sess.last_error) > 0 {
+			memory.free(sess.last_error, a)
+			sess.last_error = ""
+		}
+	case .Expression_Locked:
+		sess.locked_field = res.locked_field
+		res.locked_field = ""
+		if len(sess.last_error) > 0 do memory.free(sess.last_error, a)
+		sess.last_error = res.message
+		res.message = ""
+	case .Parse_Error, .Anchor_Not_Found, .Conflict, .Verify_Failed:
+		if len(sess.last_error) > 0 do memory.free(sess.last_error, a)
+		sess.last_error = res.message
+		res.message = ""
+	}
+	patch_result_destroy(&res, a)
+}
+
+// Dispatches an off-thread file read on `trame:tasks` to load `sess.source_path` and refresh `disk_hash`.
+session_reload :: proc(sess: ^Session) -> bool {
+	if sess.source_path == "" || sess.worker == nil do return false
+	if sess.in_flight do return false
+	a := os.heap_allocator()
+	job := (memory.new(Worker_Job, a) or_else nil)
+	job^ = Worker_Job{
+		shared      = sess.worker,
+		is_load     = true,
+		source_path = (strings.clone(sess.source_path, a) or_else ""),
+	}
+	_ = (^Atomic(int))(rawptr(&sess.worker.refs)).add(1, .Acq_Rel)
+	sess.in_flight = true
+	p := sess.pool != nil ? sess.pool : ui.chores()
+	if !tasks.add(p, worker_run, job) {
+		sess.in_flight = false
+		worker_job_destroy(job)
+		worker_shared_release(sess.worker)
+		return false
+	}
+	return true
+}
+
+// Dispatches an off-thread AST patch + `fsx.write_atomic` save on `trame:tasks` (never blocks UI thread).
+session_save :: proc(sess: ^Session, ignore_conflict: bool = false, force_overwrite_expr: bool = false) -> bool {
+	a := os.heap_allocator()
+	if sess.source_path == "" || sess.worker == nil {
+		if len(sess.last_error) > 0 do memory.free(sess.last_error, a)
+		sess.last_error = (strings.clone("no source file path configured", a) or_else "")
+		sess.sync_state = .Error
+		return false
+	}
+	if sess.in_flight {
+		sess.pending_resync = true
+		return true
+	}
+
+	entries := collect_dirty_entries(sess, a)
+	if len(entries) == 0 {
+		memory.free(entries, a)
+		sess.sync_state = .Clean
+		sess.pending_resync = false
+		return true
+	}
+
+	job := (memory.new(Worker_Job, a) or_else nil)
+	job^ = Worker_Job{
+		shared               = sess.worker,
+		is_load              = false,
+		source_path          = (strings.clone(sess.source_path, a) or_else ""),
+		has_expected_hash    = !ignore_conflict && sess.has_disk_hash,
+		expected_hash        = sess.disk_hash,
+		target_symbol        = (strings.clone(sess.schema.source_symbol, a) or_else ""),
+		type_name            = (strings.clone(sess.schema.type_name, a) or_else ""),
+		entries              = entries,
+		force_overwrite_expr = force_overwrite_expr,
+		has_saved_snap       = true,
+		saved_snap           = snapshot_capture(sess, a),
+	}
+	_ = (^Atomic(int))(rawptr(&sess.worker.refs)).add(1, .Acq_Rel)
+	sess.in_flight = true
+	sess.pending_resync = false
+	sess.sync_state = .Writing
+
+	p := sess.pool != nil ? sess.pool : ui.chores()
+	if !tasks.add(p, worker_run, job) {
+		sess.in_flight = false
+		sess.sync_state = .Error
+		worker_job_destroy(job)
+		worker_shared_release(sess.worker)
+		return false
+	}
+	return true
+}
+
+// Drains completed off-thread load/save results on the UI thread, refreshes the in-memory diff preview,
+// and triggers debounced auto-save when enabled.
+session_poll :: proc(sess: ^Session) {
+	a := os.heap_allocator()
+	if sess.worker != nil {
+		res: Worker_Result
+		got := false
+		sync.mutex_lock(&sess.worker.lock)
+		if sess.worker.has_result {
+			res = sess.worker.result
+			sess.worker.result = {}
+			sess.worker.has_result = false
+			got = true
+		}
+		sync.mutex_unlock(&sess.worker.lock)
+
+		if got {
+			sess.in_flight = false
+			if res.is_load {
+				if res.load_ok {
+					if len(sess.source_snapshot) > 0 do memory.free(sess.source_snapshot, a)
+					sess.source_snapshot = res.source_text
+					res.source_text = ""
+					sess.disk_hash = res.new_hash
+					sess.has_disk_hash = res.has_hash
+					if len(sess.last_error) > 0 {
+						memory.free(sess.last_error, a)
+						sess.last_error = ""
+					}
+					sess.sync_state = session_is_dirty(sess) ? .Dirty : .Clean
+					sess.live_diff_dirty = true
+				} else {
+					if len(sess.last_error) > 0 do memory.free(sess.last_error, a)
+					sess.last_error = res.message
+					res.message = ""
+				}
+			} else {
+				switch res.status {
+				case .Ok:
+					if res.write_ok {
+						if len(sess.source_snapshot) > 0 do memory.free(sess.source_snapshot, a)
+						sess.source_snapshot = res.source_text
+						res.source_text = ""
+						sess.disk_hash = res.new_hash
+						sess.has_disk_hash = res.has_hash
+						if len(sess.last_diff) > 0 do memory.free(sess.last_diff, a)
+						sess.last_diff = res.diff
+						res.diff = ""
+						if len(sess.last_error) > 0 {
+							memory.free(sess.last_error, a)
+							sess.last_error = ""
+						}
+						if len(sess.locked_field) > 0 {
+							memory.free(sess.locked_field, a)
+							sess.locked_field = ""
+						}
+						if res.has_saved_snap {
+							snapshot_destroy(&sess.baseline, a)
+							sess.baseline = res.saved_snap
+							res.saved_snap = {}
+							res.has_saved_snap = false
+						}
+						sess.sync_state = session_is_dirty(sess) ? .Dirty : .Clean
+					} else {
+						if len(sess.last_error) > 0 do memory.free(sess.last_error, a)
+						sess.last_error = res.message
+						res.message = ""
+						sess.sync_state = .Error
+					}
+				case .No_Changes:
+					if len(sess.last_error) > 0 {
+						memory.free(sess.last_error, a)
+						sess.last_error = ""
+					}
+					sess.sync_state = session_is_dirty(sess) ? .Dirty : .Clean
+				case .Conflict:
+					if len(sess.last_error) > 0 do memory.free(sess.last_error, a)
+					sess.last_error = res.message
+					res.message = ""
+					sess.sync_state = .Conflict
+				case .Parse_Error, .Anchor_Not_Found, .Expression_Locked, .Verify_Failed:
+					if len(sess.last_error) > 0 do memory.free(sess.last_error, a)
+					sess.last_error = res.message
+					res.message = ""
+					if len(sess.locked_field) > 0 do memory.free(sess.locked_field, a)
+					sess.locked_field = res.locked_field
+					res.locked_field = ""
+					sess.sync_state = .Error
+				}
+			}
+			worker_result_destroy(&res)
+
+			if sess.pending_resync && sess.sync_state != .Conflict && sess.sync_state != .Error {
+				sess.pending_resync = false
+				_ = session_save(sess)
+			}
+		}
+	}
+
+	if sess.live_diff_dirty && sess.source_snapshot != "" {
+		session_refresh_preview(sess)
+	}
+
+	if sess.auto_save && sess.sync_state == .Dirty && !sess.in_flight && sess.has_dirty_tick && !sess.drag_active {
+		elapsed := i64(time.duration_milliseconds(time.monotonic_since(sess.dirty_tick)))
+		if elapsed >= sess.auto_save_delay_ms {
+			_ = session_save(sess)
+		}
+	}
+}
+
+@(private = "file")
+collect_dirty_entries :: proc(sess: ^Session, allocator: Allocator) -> []Patch_Entry {
+	out := collections.array_make(Patch_Entry, 0, allocator)
+	for i in 0 ..< sess.schema.field_count {
+		if !session_field_dirty(sess, i) do continue
+		spec := &sess.schema.fields[i]
+		ptr := session_field_ptr(sess, i)
+		if ptr == nil do continue
+		lit := format_field_literal(allocator, spec.kind, ptr, sess.field_types[i], spec)
+		if lit == "" do continue
+		collections.append(&out, Patch_Entry{
+			field_name     = spec.name,
+			literal_source = lit,
+		})
+	}
+	return collections.to_slice(&out)
+}
+
+@(private = "file")
+worker_wake_noop :: proc(data: rawptr, word: u64) {}
+
+@(private = "file")
+worker_run :: proc(data: rawptr) {
+	job := (^Worker_Job)(data)
+	a := os.heap_allocator()
+	defer {
+		worker_shared_release(job.shared)
+		worker_job_destroy(job)
+	}
+
+	res := Worker_Result{is_load = job.is_load}
+
+	raw := fsx.read_all(job.source_path, a) or {
+		res.status = .Parse_Error
+		res.message = fmt.to_string("cannot read '{}'", job.source_path, allocator = a)
+		worker_deliver(job.shared, &res)
+		return
+	}
+	src := string(raw)
+
+	if job.is_load {
+		res.load_ok = true
+		res.source_text = src
+		res.new_hash = crypto.hash(src)
+		res.has_hash = true
+		worker_deliver(job.shared, &res)
+		return
+	}
+
+	defer memory.free(src, a)
+	exp: Maybe(crypto.Digest) = nil
+	if job.has_expected_hash do exp = job.expected_hash
+
+	pr := patch_source(
+		a,
+		src,
+		exp,
+		job.target_symbol,
+		job.type_name,
+		job.entries,
+		job.force_overwrite_expr,
+	)
+
+	res.status = pr.status
+	res.new_hash = pr.new_hash
+	res.has_hash = true
+	res.diff = pr.diff
+	pr.diff = ""
+	res.message = pr.message
+	pr.message = ""
+	res.locked_field = pr.locked_field
+	pr.locked_field = ""
+
+	if pr.status == .Ok {
+		if fsx.write_atomic(job.source_path, transmute([]u8)pr.patched, fsx.DOCUMENT) {
+			res.write_ok = true
+			res.source_text = pr.patched
+			pr.patched = ""
+			if job.has_saved_snap {
+				res.has_saved_snap = true
+				res.saved_snap = job.saved_snap
+				job.saved_snap = {}
+				job.has_saved_snap = false
+			}
+		} else {
+			res.write_ok = false
+			res.message = fmt.to_string("atomic write failed for '{}'", job.source_path, allocator = a)
+		}
+	}
+	patch_result_destroy(&pr, a)
+	worker_deliver(job.shared, &res)
+}
+
+@(private = "file")
+worker_deliver :: proc(shared: ^Worker_Shared, res: ^Worker_Result) {
+	sync.mutex_lock(&shared.lock)
+	if shared.alive {
+		if shared.has_result {
+			worker_result_destroy(&shared.result)
+		}
+		shared.result = res^
+		res^ = {}
+		shared.has_result = true
+		link := shared.link
+		sync.mutex_unlock(&shared.lock)
+		if link != nil {
+			ui.task_link_post(link, worker_wake_noop, nil)
+		}
+		return
+	}
+	sync.mutex_unlock(&shared.lock)
+	worker_result_destroy(res)
+}
+
+@(private = "file")
+worker_shared_release :: proc(w: ^Worker_Shared) {
+	if w == nil do return
+	if (^Atomic(int))(rawptr(&w.refs)).sub(1, .Acq_Rel) == 1 {
+		a := os.heap_allocator()
+		memory.free(w, a)
+	}
+}
+
+@(private = "file")
+worker_result_destroy :: proc(r: ^Worker_Result) {
+	a := os.heap_allocator()
+	if len(r.source_text) > 0 do memory.free(r.source_text, a)
+	if len(r.diff) > 0 do memory.free(r.diff, a)
+	if len(r.message) > 0 do memory.free(r.message, a)
+	if len(r.locked_field) > 0 do memory.free(r.locked_field, a)
+	if r.has_saved_snap do snapshot_destroy(&r.saved_snap, a)
+	r^ = {}
+}
+
+@(private = "file")
+worker_job_destroy :: proc(job: ^Worker_Job) {
+	a := os.heap_allocator()
+	if len(job.source_path) > 0 do memory.free(job.source_path, a)
+	if len(job.target_symbol) > 0 do memory.free(job.target_symbol, a)
+	if len(job.type_name) > 0 do memory.free(job.type_name, a)
+	for e in job.entries {
+		if len(e.literal_source) > 0 do memory.free(e.literal_source, a)
+	}
+	if len(job.entries) > 0 do memory.free(job.entries, a)
+	if job.has_saved_snap do snapshot_destroy(&job.saved_snap, a)
+	memory.free(job, a)
+}

@@ -1,0 +1,71 @@
+#module cdp
+
+base64 :: #import "std:encoding/base"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+
+// A screencast (Page.startScreencast): each frame the window sends is a PNG in `dir`, named frame-NNNNNN.png from 0, with its
+// time (the frame's metadata, in seconds). A frame is acknowledged as it comes, or no other follows.
+Screencast :: struct {
+	dir:   string,
+	names: collections.Array(string),
+	times: collections.Array(f64),
+}
+
+// The frames go to `sc.dir` from now on, at most one each `every_ms` (0: each one drawn).
+screencast_start :: proc(c: ^Client, sc: ^Screencast, every_ms: int = 0) -> bool {
+	c.screencast = sc
+	_, ok := call(c, "Page.startScreencast", fmt.temp(`{{"format":"png","minIntervalMs":{}}}`, every_ms))
+	if !ok { c.screencast = nil }
+	return ok
+}
+
+screencast_stop :: proc(c: ^Client) -> bool {
+	_, ok := call(c, "Page.stopScreencast")
+	c.screencast = nil
+	return ok
+}
+
+screencast_destroy :: proc(sc: ^Screencast) {
+	for n in collections.to_slice(&sc.names) { memory.free(n, context.allocator) }
+	collections.destroy(&sc.names)
+	collections.destroy(&sc.times)
+}
+
+// Handles what comes within `limit`, for a caller with nothing to ask: the frames of a screencast keep coming. !alive: the connection
+// ended.
+pump :: proc(c: ^Client, limit: time.Duration) -> (alive: bool) {
+	wait := limit
+	for {
+		message, ok, timed_out := next_message(c, wait)
+		if timed_out { return true }
+		if !ok { return false }
+		event(c, message)
+		// (what already came is handled now; the next wait is short: the limit was for the first message)
+		wait = PUMP_DRAIN
+	}
+}
+
+// A pump's wait for the messages after its first.
+@(private) PUMP_DRAIN :: time.Millisecond
+
+@(private)
+screencast_frame :: proc(c: ^Client, message: string) {
+	v, err := json.parse(transmute([]u8)(message), {}, context.temp_allocator)
+	if err.kind != .None { return }
+	o, _ := v.(json.Object)
+	if str((json.object_get(&o, "method") or_else nil)) != "Page.screencastFrame" { return }
+	p, _ := (json.object_get(&o, "params") or_else nil).(json.Object)
+	m, _ := (json.object_get(&p, "metadata") or_else nil).(json.Object)
+	id, _ := integer((json.object_get(&p, "sessionId") or_else nil))
+	png := base64.base64_decode(str((json.object_get(&p, "data") or_else nil)), true, context.temp_allocator) or { return }
+	name := fmt.to_string("frame-{:06}.png", c.screencast.names.count)
+	if os.write_entire_file(fmt.temp("{}/{}", c.screencast.dir, name), png) != .None { memory.free(name, context.allocator); return }
+	collections.append(&c.screencast.names, name)
+	collections.append(&c.screencast.times, number((json.object_get(&m, "timestamp") or_else nil)))
+	send(c, "Page.screencastFrameAck", fmt.temp(`{{"sessionId":{}}}`, id))
+}

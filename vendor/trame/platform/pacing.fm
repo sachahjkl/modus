@@ -1,0 +1,368 @@
+#module platform
+
+// The cadence model: when a frame starts, whether it waits for the screen, and how it is shown. Pure (no clock, no window,
+// no swap chain): the caller gives the time and what happened, executes the decision, and tells the model when it presented.
+// Frame_Slots is its clock; docs/pacing.md has the whole model.
+//
+//   plan := cadence_plan(display_info(w), {})            // once, and again when the monitor or its rate changes
+//   cadence_adopt(&c, plan)
+//   ...
+//   d := frame_decision(&c, {now_ns = now, idled = idled, input = input_waits, presented = shown_once, resized = size != last})
+//   if d.wait_swap_chain, wait for the swap chain's latency object; then what is left until d.wait_until_ns (taking input meanwhile)
+//   set the swap chain's latency to d.latency; ... make the frame ...; Present with no wait for a refresh if d.present_at_once
+//   cadence_presented(&c, now)
+//
+// The rate aimed for is the screen's top useful rate (a variable or dynamic refresh screen: its top mode, not the rate it
+// reports at rest), under the application's own target and ceiling; slots are one period of it apart. Each frame is in one
+// state, the first that applies:
+//
+//   Resize_Step    the window has a new size: made and shown at once (no slot, no wait for the screen), two frames may queue;
+//                  the composer would otherwise stretch the last frame, drawn for the old size, over the new one
+//   Input_Answer   input woke a window at rest (nothing presented for CADENCE_INPUT_REST_PERIODS periods): made and shown at
+//                  once, two frames may queue (the answer to a click or a key is not a refresh late)
+//   Resize_Burst   within CADENCE_RESIZE_HOLD_NS of a size change: paced by its slot, but shown at once with two frames queued
+//                  (a program that resizes the window from outside, AltSnap, waits for the thread at every step: a frame
+//                  asleep in Present for a refresh would stall each step)
+//   Rest           the loop slept before this frame and no input woke it: a new run of slots starts with it
+//   Drag           a pointer drags something inside the window (a splitter, a panel's handle, a tab): one frame per slot, as
+//                  Continuous. Not a resize step: the window keeps its size (a step skips the slot, and a pointer at 1 kHz
+//                  made a frame a millisecond). On a variable refresh screen (Cadence.variable) shown at once, two frames
+//                  queued, as a resize's burst: a frame that waits for a refresh waits for the rate the system reports (60 Hz
+//                  at rest under a dynamic refresh rate), not for the screen's top one, and the hand follows at 60 Hz what
+//                  the window's own edge moves at 180
+//   Continuous     frames follow one another (an animation, the wheel, a pointer sweeping the window): one per slot, each after
+//                  the screen took the previous one
+//
+// A frame that is neither a resize step nor an input answer waits for the swap chain's slot (unless it holds one already, or
+// nothing was presented yet: a swap chain never shown releases nothing), then what is left of its own.
+//
+// A target above the screen's rate (Cadence_Choices.target_hz, Cadence.above) is made: every frame on its slot, none waits for the
+// screen, every one shown at once. The screen shows what it can, always the newest: the same refreshes, each with fresher input.
+//
+// Cadence.uncapped lifts all of it: whatever the state, no wait and every frame shown at once. Frames are still only made when
+// there is one to make: a window at rest stays at rest.
+//
+// The start just in time (src/md/infrastructure/vblank.md): where the screen paces the frames and its vblanks are known
+// (Cadence_Inputs.vblank_ns, period_ns, lead_ns), a frame of a run (Continuous, Drag) starts as late as it can and still
+// be presented before the deadline of the refresh after the previous picture's: its input is read as close to the screen
+// as possible. Its cost is learned from the frames before it (cadence_started, cadence_presented). A frame later than its
+// start goes at once.
+
+#import "std:math"
+#import "std:slice"
+
+CADENCE_INPUT_REST_PERIODS :: 1.5            // input after this many periods without a present starts an answer (shown at once)
+CADENCE_RESIZE_HOLD_NS     :: 120_000_000    // the frames this long after a size change are part of its burst
+@(private = "file") CADENCE_ABOVE_SCREEN :: 1.01       // a target this far over the display's rate is above it (not a rounding of it)
+@(private = "file") CADENCE_SYNC_FULL_RATE :: 0.99     // a rate this near the display's (as a part of it) is every refresh
+@(private = "file") CADENCE_SYNC_TOLERANCE :: 0.01     // how near a rate must be to display / n (as a part of the rate) to be every n-th refresh
+@(private = "file") CADENCE_SYNC_MAX_DIVIDER :: 4      // the slowest vsync interval tried; below that the application times the frames
+@(private = "file") FRAME_CLOCK_DT_MIN_S :: 0.0005     // an animation step is never shorter (seconds)
+@(private = "file") FRAME_CLOCK_DT_MAX_S :: 0.1        // nor longer: after a stall the animation does not jump
+
+Cadence_State :: enum u8 { Rest, Continuous, Drag, Input_Answer, Resize_Step, Resize_Burst }
+
+// What happened since the last frame, as the caller sees it.
+Cadence_Inputs :: struct {
+	now_ns:    i64,    // the clock of the slots (any monotonic tick in ns, not 0)
+	idled:     bool,   // the loop slept before this frame (nothing moved)
+	input:     bool,   // the user's input waits (keys, pointer, buttons, touch; not other threads' wake-ups)
+	presented: bool,   // the window has presented a frame (none yet: nothing is shown at once, nothing is waited for)
+	resized:   bool,   // the window's size is not the one of the last frame
+	dragging:  bool,   // a pointer drags something inside the window
+	slot_held: bool,   // the swap chain's slot was waited for and no frame was presented since
+	// the screen's vblanks, for the start just in time (0: not known): the last one a picture was shown at (on now_ns's
+	// clock), the period, and how long before a vblank a present must be made to be shown at it
+	vblank_ns: i64,
+	period_ns: f64,
+	lead_ns:   f64,
+}
+
+// What the frame does: the caller executes it.
+Frame_Decision :: struct {
+	state:           Cadence_State,
+	wait_ns:         i64,    // how long before the frame starts (0: now)
+	wait_until_ns:   i64,    // the same, as a time on the inputs' clock
+	slot_ns:         i64,    // the slot the frame was timed for (its time on a timed cadence)
+	wait_swap_chain: bool,   // then wait for the swap chain to take a frame
+	present_at_once: bool,   // Present without waiting for a refresh (the frame may tear on a fixed refresh screen)
+	latency:         int,    // frames the swap chain may queue (1, or 2 for a frame shown at once)
+	just_in_time:    bool,   // the wait is the start just in time's, later than the slot's
+	just_in_time_late: bool, // timed just in time, but its start was already past: late for its refresh, it goes at once
+}
+
+// The model's memory of one window, from frame to frame.
+Cadence :: struct {
+	slots:        Frame_Slots,   // the clock: set from cadence_plan (cadence_adopt)
+	variable:     bool,          // the screen shows frames above the rate it reports (Cadence_Plan.variable): a drag is shown at once
+	uncapped:     bool,          // the application's choice, kept by cadence_adopt: no slot, no wait for the screen, every frame shown at once
+	above:        bool,          // the application asked for more than the screen shows (Cadence_Plan.above): slots only, every frame shown at once
+	state:        Cadence_State, // the last frame's
+	input_answer: bool,          // the last frame answered input (also when it was a resize step)
+	resize_ns:    i64,           // the last size change seen (0: none)
+	present_ns:   i64,           // the last present (cadence_presented)
+	counts:       [Cadence_State]int,   // frames decided in each state (statistics)
+	interval:     int,           // vsync refreshes per frame (Cadence_Plan.interval): the start just in time aims at every refresh only
+	cost:         Frame_Cost,    // how long a frame takes from its start to its present
+	started_ns:   i64,           // the start of the frame under way, its waits done (cadence_started; 0: none)
+}
+
+// Whether `now_ns` is within the hold after the last size change (`last_ns`, 0: none).
+cadence_resize_burst :: proc(now_ns, last_ns: i64) -> bool {
+	return last_ns != 0 && now_ns - last_ns < CADENCE_RESIZE_HOLD_NS
+}
+
+// Whether input starts an answer (shown at once) rather than continues one: the loop idled before it, or nothing was
+// presented for CADENCE_INPUT_REST_PERIODS periods.
+cadence_input_starts_answer :: proc(idled: bool, since_present_ns, period_ns: i64) -> bool {
+	return idled || f64(since_present_ns) > f64(period_ns) * CADENCE_INPUT_REST_PERIODS
+}
+
+// The decision for the frame about to start; the cadence moves to its state.
+frame_decision :: proc(c: ^Cadence, in_: Cadence_Inputs) -> (d: Frame_Decision) {
+	step := in_.resized && in_.presented
+	burst := !step && in_.presented && cadence_resize_burst(in_.now_ns, c.resize_ns)
+	if in_.resized { c.resize_ns = in_.now_ns }
+	answer := in_.input && in_.presented && cadence_input_starts_answer(in_.idled, in_.now_ns - c.present_ns, c.slots.period_ns)
+	switch {
+	case step:      d.state = .Resize_Step
+	case answer:    d.state = .Input_Answer
+	case burst:     d.state = .Resize_Burst
+	case in_.idled: d.state = .Rest
+	case in_.dragging: d.state = .Drag
+	case:           d.state = .Continuous
+	}
+	c.state, c.input_answer = d.state, answer
+	c.counts[d.state] += 1
+	d.present_at_once = cadence_at_once(c)
+	d.latency = d.present_at_once ? 2 : 1
+	escalated := c.slots.escalated   // (before this frame's slot: the start just in time reads what was found before it)
+	escalated_before := c.slots.escalated
+	d.wait_ns, d.slot_ns = frame_slot_wait(&c.slots, in_.now_ns, in_.idled, step || answer)
+	// (a resize's burst waits for its slots, as it should, but its delays are its own pacing, not a screen that paces
+	// nothing: they do not count toward a strict grid. They counted, eight of them at a window's opening made the grid
+	// strict for good, and a strict grid turns the start just in time off)
+	if burst { c.slots.delayed, c.slots.escalated = 0, escalated_before }
+	d.wait_until_ns = in_.now_ns + d.wait_ns
+	d.wait_swap_chain = !step && !answer && in_.presented && !in_.slot_held
+	if c.above { d.wait_swap_chain, d.present_at_once, d.latency = false, true, 2 }
+	if c.uncapped { d.wait_ns, d.wait_until_ns, d.wait_swap_chain, d.present_at_once, d.latency = 0, in_.now_ns, false, true, 2 }
+	// (later than the slot only: the slot stays the cap; earlier than now, the frame is late and goes at once)
+	if cost := frame_cost_estimate(&c.cost); cost > 0 && cadence_times_just_in_time(c, in_, d, escalated) {
+		start := jit_start(c.present_ns, in_.vblank_ns, in_.period_ns, in_.lead_ns, cost)
+		// (a start already past: the frame is late for its refresh, and goes now, latency first)
+		d.just_in_time_late = start <= d.wait_until_ns
+		if start > d.wait_until_ns {
+			d.wait_until_ns, d.wait_ns, d.just_in_time = start, start - in_.now_ns, true
+			// (the screen's deadlines pace the frames, not the slot's grid: a slot behind the start proves nothing,
+			// and its delays would make the grid strict. The next slot counts from this start)
+			c.slots.delayed, c.slots.escalated = 0, false
+			c.slots.next_ns = start + frame_slot_gap(&c.slots)
+		}
+	}
+	return
+}
+
+// Whether the frame decided is timed just in time: a frame of a run (not the first after a rest, not a resize's, not
+// shown at once), on a screen that paces the frames at every refresh, whose vblanks are known, after a present.
+// `escalated`: the grid had found nothing else pacing the frames before this frame.
+@(private = "file")
+cadence_times_just_in_time :: proc(c: ^Cadence, in_: Cadence_Inputs, d: Frame_Decision, escalated: bool) -> bool {
+	run := d.state == .Continuous || d.state == .Drag
+	paced := !c.slots.strict && !escalated && !c.uncapped && !c.above && c.interval <= 1
+	known := in_.vblank_ns != 0 && in_.period_ns > 0 && c.present_ns != 0 && in_.presented
+	return run && paced && known && !d.present_at_once
+}
+
+// A frame made inside another one's work or a loop of the system (a frame of the interface alone): it has no slot of its
+// own; only a new size changes its state, and the burst of a resize follows it as any other's. (The answer to input of the
+// frame around it stays: a frame of the chrome inside it is part of that answer.) Returns whether it is shown at once.
+cadence_inner_frame :: proc(c: ^Cadence, resized, presented: bool, now_ns: i64) -> (at_once: bool) {
+	if resized { c.resize_ns = now_ns }
+	c.started_ns = 0   // (inside another frame's work: neither frame's cost is measured)
+	switch {
+	case resized && presented: c.state = .Resize_Step
+	case c.state == .Resize_Step || c.state == .Resize_Burst: c.state = .Continuous
+	}
+	return cadence_at_once(c)
+}
+
+// Whether the last decided frame is shown at once.
+cadence_at_once :: proc(c: ^Cadence) -> bool {
+	return c.uncapped || c.above || c.state == .Resize_Step || c.state == .Resize_Burst || c.input_answer || (c.state == .Drag && c.variable)
+}
+
+// The plan's clock and screen taken by the cadence (once, and again when the monitor or its rate changes).
+cadence_adopt :: proc(c: ^Cadence, p: Cadence_Plan) {
+	c.slots = p.slots
+	c.variable = p.variable
+	c.above = p.above
+	c.interval = p.interval
+}
+
+// Whether the last decided frame belongs to a resize (its step or its burst).
+cadence_resizing :: proc(c: ^Cadence) -> bool { return c.state == .Resize_Step || c.state == .Resize_Burst }
+
+// A frame was presented at `now_ns`: its cost is measured from its start (cadence_started).
+cadence_presented :: proc(c: ^Cadence, now_ns: i64) {
+	c.present_ns = now_ns
+	if c.started_ns != 0 { frame_cost_add(&c.cost, now_ns - c.started_ns) }
+	c.started_ns = 0
+}
+
+// The frame decided starts at `now_ns`: its waits are done, its input is about to be read.
+cadence_started :: proc(c: ^Cadence, now_ns: i64) { c.started_ns = now_ns }
+
+////////////////////////////////
+// The start just in time
+
+// What the cost of a frame is learned from: the last FRAME_COST_SAMPLES frames, and its estimate the
+// FRAME_COST_PERCENTILE of them (not the mean: half the frames of a mean would miss their refresh).
+FRAME_COST_SAMPLES    :: 32
+FRAME_COST_MIN        :: 8          // frames measured before the estimate says anything
+FRAME_COST_PERCENTILE :: 0.9
+// What the cost does not see: the GPU after the present call, the scheduler's wake.
+JIT_MARGIN_NS         :: 1_000_000
+
+// How long a frame takes from its start to its present: the recent ones, a ring.
+Frame_Cost :: struct {
+	samples: [FRAME_COST_SAMPLES]i64,
+	count:   int,   // samples added since the start (the ring holds the last FRAME_COST_SAMPLES)
+}
+
+frame_cost_add :: proc(c: ^Frame_Cost, ns: i64) {
+	if ns <= 0 { return }
+	c.samples[c.count % FRAME_COST_SAMPLES] = ns
+	c.count += 1
+}
+
+// The FRAME_COST_PERCENTILE of the recent frames' costs; 0 before FRAME_COST_MIN of them. (A sort of 32 numbers a frame:
+// bounded, whatever the program.)
+frame_cost_estimate :: proc(c: ^Frame_Cost) -> i64 {
+	n := min(c.count, FRAME_COST_SAMPLES)
+	if n < FRAME_COST_MIN { return 0 }
+	s := c.samples
+	slice.sort(s[:n])
+	return s[max(int(math.ceiling(f64(n) * FRAME_COST_PERCENTILE)) - 1, 0)]
+}
+
+// The start of a frame that follows a picture presented at `prev_present_ns`: the latest that still presents it before
+// the deadline of the refresh after that picture's. The grid: the vblank `vblank_ns`, one every `period_ns`; a present
+// reaches a vblank when it is made `lead_ns` before it or earlier. `cost_ns`: how long the frame takes to its present.
+// Pure; the caller starts at once when the result is past.
+jit_start :: proc(prev_present_ns, vblank_ns: i64, period_ns, lead_ns: f64, cost_ns: i64) -> i64 {
+	// (the previous picture's vblank: the first whose deadline its present made; relative to the grid's vblank, for the
+	// precision of f64)
+	k := math.ceiling((f64(prev_present_ns - vblank_ns) + lead_ns) / period_ns)
+	return vblank_ns + i64((k + 1) * period_ns - lead_ns) - cost_ns - JIT_MARGIN_NS
+}
+
+// A frame of a resize's burst that would only show the step's picture again: not a step (`step`: this frame is at a size not
+// drawn yet), nothing came (`events`, `tasks`), nothing waits for a frame (`wants`). The caller does not make it.
+cadence_echo :: proc(c: ^Cadence, step: bool, events, tasks: int, wants: bool) -> bool {
+	return cadence_resizing(c) && !step && events == 0 && tasks == 0 && !wants
+}
+
+////////////////////////////////
+// The plan: the rate aimed for on a screen
+
+// Whether a screen is taken for one that shows frames above the rate it reports.
+Variable_Refresh :: enum u8 {
+	Auto,   // when its modes go higher than the rate it reports (refresh_is_variable)
+	On,     // a screen that reports its top rate but varies it (G-Sync without a dynamic rate)
+	Off,    // the rate the system reports
+}
+
+// The application's choices: everything else follows from the screen.
+Cadence_Choices :: struct {
+	target_hz: f64,                // 0: the screen's (its top rate when it is variable)
+	max_hz:    f64,                // ceiling (0: none)
+	variable:  Variable_Refresh,
+	tearing:   bool,               // frames are presented with tearing (asked for and supported)
+}
+
+// What a screen and the choices make of the cadence.
+Cadence_Plan :: struct {
+	variable:  bool,          // the screen shows frames above the rate it reports: the target is its top rate
+	hz:        f64,           // the rate aimed for
+	period_ms: f64,           // 1000 / hz: the frame budget
+	interval:  int,           // vsync refreshes per frame
+	timed:     bool,          // the application times the frames itself (its slots are the clock)
+	above:     bool,          // target_hz is above what the screen shows: the frames do not wait for it, the slots alone pace them
+	slots:     Frame_Slots,   // the cap: strict where the application paces (timed), a loose net where the screen does
+}
+
+cadence_plan :: proc(d: Display_Info, choices: Cadence_Choices) -> (p: Cadence_Plan) {
+	p.variable = cadence_variable(choices.variable, d.hz, d.max_hz)
+	p.hz = cadence_target_rate(d.hz, choices.target_hz, choices.max_hz, p.variable ? d.max_hz : 0)
+	p.period_ms = 1000 / p.hz
+	p.interval, p.timed = cadence_sync(d.hz, p.hz, choices.tearing, p.variable)
+	p.above = choices.target_hz > 0 && d.hz > 0 && p.hz > d.hz * CADENCE_ABOVE_SCREEN
+	p.slots = {period_ns = i64(p.period_ms * 1e6), strict = p.timed || p.above}
+	return
+}
+
+cadence_variable :: proc(mode: Variable_Refresh, hz, max_hz: f64) -> bool {
+	switch mode {
+	case .On:   return hz > 0
+	case .Off:  return false
+	case .Auto: return refresh_is_variable(hz, max_hz)
+	}
+	return false
+}
+
+// The rate frames aim for: the target (0: the display's, or its top rate `top_hz` when it is variable), under the ceiling.
+cadence_target_rate :: proc(display_hz, target_hz, max_hz: f64, top_hz: f64 = 0) -> f64 {
+	hz := target_hz > 0 ? target_hz : (top_hz > display_hz ? top_hz : display_hz)
+	if hz <= 0 { hz = DISPLAY_FALLBACK_HZ }
+	if max_hz > 0 { hz = min(hz, max_hz) }
+	return hz
+}
+
+// How a rate is reached on a display: vsync refreshes per frame, and whether the application times the frames itself. A rate
+// within 1 % of display / n (n = 1..4) is every n-th refresh; any other one is timed, and so is everything with tearing and
+// on a variable refresh screen. A rate above the display's cannot be shown with vsync: every refresh.
+cadence_sync :: proc(display_hz, hz: f64, tearing: bool, variable: bool = false) -> (interval: int, timed: bool) {
+	if tearing || variable { return 1, true }
+	if display_hz <= 0 || hz >= display_hz * CADENCE_SYNC_FULL_RATE { return 1, false }
+	for n in 1 ..= CADENCE_SYNC_MAX_DIVIDER {
+		if abs(display_hz / f64(n) - hz) <= hz * CADENCE_SYNC_TOLERANCE { return n, false }
+	}
+	return 1, true
+}
+
+////////////////////////////////
+// The frame clock: the time a frame shows
+
+// The time of the frames (animation timestamps, a CSS clock, smooth scrolling), in ms on the caller's clock.
+Frame_Clock :: struct {
+	frame_ms: f64,   // this frame's time
+	prev_ms:  f64,   // the previous frame's (0: none)
+	dt:       f32,   // seconds since the previous frame's time, for the interface's animations
+}
+
+// The vblank a frame starting at `now` belongs to: the latest one of the grid (`last` + k periods) not after `now`.
+// Without a grid (period 0), `now`.
+vblank_at_or_before :: proc(now, last, period: f64) -> f64 {
+	if period <= 0 { return now }
+	k := math.floor((now - last) / period)
+	return last + k * period
+}
+
+// The frame's time: on a screen with a vblank grid (`grid_period_ms` > 0), the vblank it starts at, so that motion
+// advances by whole refresh periods; on a timed cadence, the slot it was timed for (`slot_ms`, `has_slot`); else now. Never
+// before the previous frame's; `dt` is clamped to 0.5 ms .. 100 ms.
+frame_clock_advance :: proc(clk: ^Frame_Clock, now_ms, period_ms: f64, grid_last_ms, grid_period_ms: f64, slot_ms: f64, has_slot: bool) {
+	t := now_ms
+	if grid_period_ms > 0 {
+		t = vblank_at_or_before(now_ms, grid_last_ms, grid_period_ms)
+	} else if has_slot {
+		t = min(slot_ms, now_ms)
+	}
+	if t <= clk.prev_ms { t = min(now_ms, clk.prev_ms + period_ms) }   // never backwards
+	if t <= clk.prev_ms { t = clk.prev_ms }
+	clk.dt = clk.prev_ms > 0 ? f32((t - clk.prev_ms) / 1000) : f32(period_ms / 1000)
+	if clk.dt <= 0 { clk.dt = f32(period_ms / 1000) }
+	clk.dt = clamp(clk.dt, FRAME_CLOCK_DT_MIN_S, FRAME_CLOCK_DT_MAX_S)
+	clk.prev_ms, clk.frame_ms = t, t
+}

@@ -1,0 +1,229 @@
+#module render
+
+thread :: #import "std:threads"
+win :: #import "std:sys/windows"
+d3d12 :: #import "vendor:directx/d3d12"
+#import "vendor:directx/dxgi"
+#import "std:collections"
+
+// The Direct3D 12 backend's types (TOOLKIT_RENDER=d3d12; d12_*.fm, src/md/infrastructure/gpu-backends.md, step 4). Shared by
+// every system as the other backends' are: the Renderer names them, and the bindings check everywhere; the code that calls into
+// Direct3D 12 is in the Windows-only files.
+
+@(private) D12_FRAMES :: 2                    // frames in flight, a fence value each
+@(private) D12_RING_MIN_BYTES :: 4 << 20       // a slot's upload ring at first; it doubles to fit what one frame asks
+@(private) D12_ALIGN :: 256                    // ring offsets of constants, tables and instances (a root CBV's alignment)
+@(private) D12_TEXEL_ALIGN :: 512              // ring offsets of texel uploads (D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT)
+@(private) D12_PITCH_ALIGN :: 256              // row pitch of texel uploads and read-backs (D3D12_TEXTURE_DATA_PITCH_ALIGNMENT)
+@(private) D12_VIEWS_MIN :: 4096               // shader-visible descriptors of a slot at first; it doubles to fit a frame
+@(private) D12_CPU_BLOCK :: 1024               // descriptors of a block of a CPU heap
+@(private) D12_EMPTY_TABLE_BYTES :: 16         // what an empty table binds (a raw view has a size)
+@(private) D12_FENCE_WAIT_MS :: 10_000         // a fence a GPU does not reach in this time: the device is taken as lost
+@(private) D12_FENCE_WAIT_SOFTWARE_MS :: 120_000 // software (WARP) timeout, matching Vulkan's lavapipe timeout
+@(private) D12_MAX_BUFFERS :: 16               // back buffers of a swap chain (DXGI's limit)
+@(private) D12_ADAPTER_NAME_BYTES :: 256
+@(private) D12_SAID_BYTES :: 1024
+@(private) D12_MAIN_TABLES :: 8                // t2-t4, t6-t10: the frame's tables and the retained heaps
+@(private) D12_MAIN_TEXTURES :: 5              // t0, t1, t5, t11, t12: a batch's textures
+@(private) D12_APP_VIEWS :: 2 * (D12_MAIN_TABLES + 1) + MAX_APP_TEXTURES   // an application shader's draw: its tables and textures, and the main ones again after it
+// Presents of the device after which a size-bound image a window outgrew, or a swap chain replaced, goes: every back buffer
+// has been presented and given back by then (nothing says when the compositor stops reading them).
+@(private) D12_RETIRED_PRESENTS :: 2 * D12_MAX_BUFFERS
+
+// A resource and the state the commands recorded so far leave it in (one queue: recorded in order, run in order).
+D12_Resource :: struct {
+	res:   ^d3d12.IResource,
+	state: d3d12.RESOURCE_STATES,
+}
+
+// A texture: its resource, its views (indices + 1 into the device's CPU heaps; 0: none), its format and levels.
+D12_Texture :: struct {
+	using resource: D12_Resource,
+	format: dxgi.FORMAT,   // the resource's (typeless for the frame and its snapshots: the views choose)
+	srv:    i32,           // sampled: every level (a snapshot: in the frame's blend space)
+	rtv:    i32,           // drawn into: level 0 (targets, the frame); a DSV for the depth image
+	levels: int,
+	size:   [2]int,
+}
+
+// A buffer: a retained heap (DEFAULT), a slot's ring (UPLOAD, mapped for good), a read-back (READBACK, mapped when read).
+D12_Buffer :: struct {
+	res:    ^d3d12.IResource,
+	size:   int,
+	gpu:    u64,           // its GPU address
+	mapped: [^]u8,
+	state:  d3d12.RESOURCE_STATES,
+}
+
+// What goes once the GPU ran the serial it was last used in (and, for what a window's presents may read, once the device
+// made that many presents).
+@(private)
+D12_Garbage :: struct {
+	serial:   u64,
+	presents: u64,
+	obj:      ^win.IUnknown,
+}
+
+// Descriptors that only the CPU reads (the views of textures, render targets, depth): blocks of D12_CPU_BLOCK, a free list.
+@(private)
+D12_Cpu_Heap :: struct {
+	type:   d3d12.DESCRIPTOR_HEAP_TYPE,
+	blocks: collections.Array(^d3d12.IDescriptorHeap),
+	starts: collections.Array(uint),
+	inc:    uint,
+	next:   int,
+	free:   collections.Array(i32),
+}
+
+// A slot's shader-visible descriptors: a ring, emptied at the slot's fence.
+@(private)
+D12_Gpu_Heap :: struct {
+	heap: ^d3d12.IDescriptorHeap,
+	cpu:  uint,
+	gpu:  u64,
+	size: int,
+	used: int,
+}
+
+// A frame in flight: its command allocator, its upload ring, its descriptors.
+@(private)
+D12_Slot :: struct {
+	alloc:   ^d3d12.ICommandAllocator,
+	pending: bool,    // submitted; its fence value not seen reached yet
+	serial:  u64,     // the fence value its submit signals
+	ring:    D12_Buffer,
+	used:    int,
+	tables:        D12_Buffer, // the frame's storage tables in VRAM (DEFAULT heap, UAV)
+	tables_upload: D12_Buffer, // CPU-mapped UPLOAD staging buffer copied into tables via CopyBufferRegion
+	tables_used:   int,
+	views:   D12_Gpu_Heap,
+}
+
+// An application shader's pipeline: per target format and blend mode (app_shader's App_Pipe).
+@(private)
+D12_App_Pipe :: struct {
+	format: dxgi.FORMAT,
+	blend:  App_Blend,
+	pso:    ^d3d12.IPipelineState,
+}
+
+@(private)
+D12_Pipe :: struct {
+	format:  dxgi.FORMAT,
+	replace: bool,
+	dual:    bool,
+	depth:   Depth_Mode,
+	pso:     ^d3d12.IPipelineState,
+}
+
+// What is one window's: a Renderer has the one it draws to, a Surface one set aside (Window_Target.d12, exchanged whole). Every
+// renderer draws into its frame image, kept from frame to frame; a window's frame_end draws it into a back buffer and presents.
+D12_Window :: struct {
+	frame:         D12_Texture,   // the frame: frame_format storage, drawn through frame_view (its RTV)
+	frame_ready:   bool,          // it holds the last frame whole: a frame of a region draws into it in place
+	side:          D12_Texture,   // render.damage.verify: the frame drawn whole on the side (d12_damage_side_swap)
+	side_ready:    bool,
+	frame_size:    [2]int,        // the frame's and the side's allocation: r.size or larger (d12_frame_allocation)
+	copy_srv:      i32,           // the frame sampled as it is stored (ps_copy into a back buffer)
+	clear:         [4]f32,
+	clear_pending: bool,          // the frame is not cleared yet (its first pass clears it)
+	uncleared:     bool,          // this frame's region could not be cleared: the frame image is not kept (frame_ready)
+	buffers:       [D12_MAX_BUFFERS]D12_Resource,   // the swap chain's back buffers
+	buffer_rtv:    [D12_MAX_BUFFERS]i32,
+	buffer_count:  int,
+	swap_serial:   u64,           // the last submit that drew into a back buffer
+}
+
+// A swap chain replaced (a translucent window's alpha mode) or let go: it goes once its last submit ran and
+// D12_RETIRED_PRESENTS presents of the device came since.
+@(private)
+D12_Retired :: struct {
+	swapchain: ^dxgi.ISwapChain1,
+	serial:    u64,
+	presents:  u64,
+}
+
+// The pipeline cache.
+@(private)
+D12_Cache :: struct {
+	library: ^d3d12.IPipelineLibrary,
+	data:    []u8,            // the blob the library was made from: it reads it where it lies (the heap's)
+	path:    string,          // the file ("": in memory only); the heap's
+	made, saved, loaded: int, // pipelines stored, stored when it was last written, loaded from it
+	quiet:   int,             // frames since the last pipeline was stored
+	writer:  ^thread.Thread,
+	blob:    []u8,            // the writer's; the heap's
+}
+
+// Video planes.
+@(private)
+D12_Video :: struct {
+	planes: [3]struct { tex: D12_Texture },
+	pipes:  [2]^d3d12.IPipelineState,   // into R8G8B8A8_UNORM (Srgb space), R8G8B8A8_UNORM_SRGB (Linear)
+}
+
+// GPU times.
+@(private)
+D12_Prof :: struct {
+	heap:    ^d3d12.IQueryHeap,
+	results: D12_Buffer,                 // READBACK: GPU_QUERY_FRAMES slots of D12_PROF_QUERIES ticks
+	freq:    u64,                        // ticks per second
+	failed:  bool,
+	count:   [GPU_QUERY_FRAMES]int,      // timestamps written in the slot (0: free)
+	frame:   [GPU_QUERY_FRAMES]int,      // the submit the slot measured (gpu_frame at the time)
+	serial:  [GPU_QUERY_FRAMES]u64,      // the submit that resolved it
+	recs:    [GPU_QUERY_FRAMES]collections.Array(Prof_Rec),
+	trunc:   [GPU_QUERY_FRAMES]bool,
+	slot:    int,                        // the slot being recorded (-1: none)
+}
+
+// The 2D canvas: blends 0..10 are the Porter-Duff operators on every channel, 11..21 on colour only (an opaque
+// canvas); 22 replaces every channel (the blend modes, clip masks, filter passes), 23 colour only; 24 is a layer's source-over.
+@(private) D12_CANVAS_BLENDS :: 25
+@(private) D12_CANVAS_REPLACE :: 22
+@(private) D12_CANVAS_LAYER_OVER :: 24
+
+D12_Canvas :: struct {
+	rs:    ^d3d12.IRootSignature,
+	pipes: [2][D12_CANVAS_BLENDS]^d3d12.IPipelineState,   // [into RGBA8, into R8 (a clip mask)][blend]
+	fx:    ^d3d12.IPipelineState,                          // a layer's filter pass
+}
+
+D12_State :: struct {
+	factory:       ^dxgi.IFactory4,
+	adapter:       ^dxgi.IAdapter1,
+	device:        ^d3d12.IDevice,
+	queue:         ^d3d12.ICommandQueue,
+	list:          ^d3d12.IGraphicsCommandList,
+	fence:         ^d3d12.IFence,
+	event:         win.HANDLE,
+	info:          ^d3d12.IInfoQueue,   // the debug layer's messages (TOOLKIT_D3D12_DEBUG)
+	adapter_name:  [D12_ADAPTER_NAME_BYTES]u8,
+	adapter_name_len: int,
+	vendor, device_id: u32,
+	driver_ver:    u64,        // adapter UMD version (CheckInterfaceSupport), keys the pipeline cache file
+	software:      bool,
+	uma:           bool,       // D3D12_FEATURE_DATA_ARCHITECTURE.UMA
+	max_tex:       int,
+	slots:         [D12_FRAMES]D12_Slot,
+	cur:           int,       // the slot being recorded
+	open:          bool,      // the list is recording
+	serial:        u64,       // the fence value of what is being recorded
+	done:          u64,       // every serial up to it has completed
+	presents:      u64,       // presents of the device (D12_RETIRED_PRESENTS)
+	garbage:       collections.Array(D12_Garbage),
+	retired:       collections.Array(D12_Retired),
+	views, rtvs, dsvs: D12_Cpu_Heap,
+	null_srv:      i32,       // a texture slot the batch leaves empty: reads zeros
+	null_srv_uint: i32,       // the same for Slug's band texture (Texture2D<uint4>)
+	rs_main, rs_fx, rs_mip, rs_video, rs_app: ^d3d12.IRootSignature,
+	pipes, slug_pipes, fx_pipes, mip_pipes, copy_pipes: collections.Array(D12_Pipe),
+	depth:         D12_Texture,
+	depth_size:    [2]int,
+	inst_page:     int,       // instances one draw reads at most (set_instance_page; 0: all of them)
+	lost_said:     bool,
+	over_limit:    bool,
+	pf:            D12_Prof,  // GPU times
+	video:         D12_Video, // video planes
+	pcache:        D12_Cache, // the pipeline cache
+}

@@ -1,0 +1,617 @@
+// Multi-screen project model and `.trame.json` serialization for `trame:designer`.
+#module designer
+
+#import "std:collections"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+ascii :: #import "std:text/ascii"
+flowgraph :: #import "../flowgraph"
+#import "../ui"
+
+PROJECT_JSON_SCHEMA :: 1
+
+// One screen inside a multi-screen Designer project, owning its own blueprint and branching undo history.
+Screen :: struct {
+	id:      i32,
+	name:    string,
+	session: Blueprint_Session,
+}
+
+// Multi-screen Live Designer project owning an ordered list of screens.
+Project :: struct {
+	name:           string,
+	screens:        collections.Array(Screen),
+	active_index:   int,
+	next_screen_id: i32,
+	allocator:      Allocator,
+	serial:         u64,
+}
+
+@(private = "file")
+screen_destroy :: proc(sc: ^Screen, allocator: Allocator) {
+	if sc == nil do return
+	if len(sc.name) > 0 do memory.free(sc.name, allocator)
+	blueprint_session_destroy(&sc.session)
+	sc^ = {}
+}
+
+// Initializes a default multi-screen project ("Untitled App" with Dashboard and Settings screens).
+project_init :: proc(
+	p: ^Project,
+	viewport: Viewport_Preset = .Desktop,
+	dark_mode: bool = true,
+	theme_name: string = "Graphite",
+	finish: ui.Finish = .Machined,
+	rounding: f32 = 1.0,
+) {
+	a := os.heap_allocator()
+	p^ = {
+		name           = (strings.clone("Untitled App", a) or_else ""),
+		screens        = collections.array_make(Screen, 4, a),
+		active_index   = 0,
+		next_screen_id = 1,
+		allocator      = a,
+		serial         = 1,
+	}
+	_ = project_add_screen_with_look(p, "Dashboard", .Dashboard, viewport, dark_mode, theme_name, finish, rounding)
+	_ = project_add_screen_with_look(p, "Settings", .Settings, viewport, dark_mode, theme_name, finish, rounding)
+	p.active_index = 0
+}
+
+// Initializes a project starting with one screen built from `tpl`.
+project_init_template :: proc(
+	p: ^Project,
+	tpl: Template_Kind,
+	viewport: Viewport_Preset = .Desktop,
+	dark_mode: bool = true,
+	theme_name: string = "Graphite",
+	finish: ui.Finish = .Machined,
+	rounding: f32 = 1.0,
+) {
+	a := os.heap_allocator()
+	p^ = {
+		name           = (strings.clone("Untitled App", a) or_else ""),
+		screens        = collections.array_make(Screen, 4, a),
+		active_index   = 0,
+		next_screen_id = 1,
+		allocator      = a,
+		serial         = 1,
+	}
+	_ = project_add_screen_with_look(p, blueprint_template_label(tpl), tpl, viewport, dark_mode, theme_name, finish, rounding)
+	p.active_index = 0
+}
+
+// Releases all screens, undo histories, and heap strings owned by `p`.
+project_destroy :: proc(p: ^Project) {
+	if p == nil do return
+	a := p.allocator
+	if len(p.name) > 0 do memory.free(p.name, a)
+	for &sc in collections.to_slice(&p.screens) {
+		screen_destroy(&sc, a)
+	}
+	collections.destroy(&p.screens)
+	p^ = {}
+}
+
+// Returns the active screen, or nil if the project has none.
+project_active_screen :: proc(p: ^Project) -> ^Screen {
+	if p == nil || p.screens.count == 0 do return nil
+	idx := clamp(p.active_index, 0, p.screens.count - 1)
+	return &p.screens.data[idx]
+}
+
+// Returns the active screen's `Blueprint_Session`, or nil.
+project_active_session :: proc(p: ^Project) -> ^Blueprint_Session {
+	sc := project_active_screen(p)
+	return sc != nil ? &sc.session : nil
+}
+
+// Updates the project name.
+project_set_name :: proc(p: ^Project, name: string) -> bool {
+	if p == nil || name == "" || p.name == name do return false
+	if len(p.name) > 0 do memory.free(p.name, p.allocator)
+	p.name = (strings.clone(name, p.allocator) or_else "")
+	p.serial += 1
+	return true
+}
+
+// Collects all screen names in order.
+project_screen_names :: proc(p: ^Project, allocator: Allocator = context.temp_allocator) -> []string {
+	if p == nil || p.screens.count == 0 do return nil
+	out := collections.array_make(string, p.screens.count, allocator)
+	for sc in collections.to_slice(&p.screens) {
+		collections.append(&out, sc.name)
+	}
+	return collections.to_slice(&out)
+}
+
+@(private = "file")
+unique_screen_name :: proc(p: ^Project, desired: string, skip_idx: int = -1) -> string {
+	base := strings.trim_space(desired)
+	if base == "" do base = "Screen"
+	exists :: proc(p: ^Project, cand: string, skip_idx: int) -> bool {
+		for sc, i in collections.to_slice(&p.screens) {
+			if i == skip_idx do continue
+			if ascii.equal_fold(sc.name, cand) do return true
+		}
+		return false
+	}
+	if !exists(p, base, skip_idx) do return base
+	for n := 2; n < 1000; n += 1 {
+		cand := fmt.temp("{} {}", base, n)
+		if !exists(p, cand, skip_idx) do return cand
+	}
+	return base
+}
+
+@(private = "file")
+project_add_screen_with_look :: proc(
+	p: ^Project,
+	name: string,
+	tpl: Template_Kind,
+	viewport: Viewport_Preset,
+	dark_mode: bool,
+	theme_name: string,
+	finish: ui.Finish,
+	rounding: f32,
+) -> int {
+	a := p.allocator
+	unique := unique_screen_name(p, name)
+	id := p.next_screen_id
+	p.next_screen_id += 1
+
+	sc := Screen{
+		id   = id,
+		name = (strings.clone(unique, a) or_else ""),
+	}
+	doc := blueprint_make_template(tpl, a, viewport, 1.0, dark_mode, theme_name, finish, rounding)
+	_ = blueprint_set_name(&doc, unique, a)
+	if doc.nodes.count > 0 {
+		_ = blueprint_set_label(&doc, doc.nodes.data[0].id, unique, a, sync_actions = false)
+	}
+	blueprint_session_init_from(&sc.session, doc, unique, "New screen", a)
+	collections.append(&p.screens, sc)
+	p.active_index = p.screens.count - 1
+	p.serial += 1
+	return p.active_index
+}
+
+// Appends a new screen created from `tpl` (inheriting the active screen's appearance), selects it, and returns its index.
+project_add_screen :: proc(p: ^Project, name: string, tpl: Template_Kind = .Blank) -> int {
+	if p == nil do return -1
+	vp := Viewport_Preset.Desktop
+	dm := true
+	tn := "Graphite"
+	fn := ui.Finish.Machined
+	rd := f32(1.0)
+	if cur := project_active_session(p); cur != nil {
+		vp = cur.doc.viewport
+		dm = cur.doc.dark_mode
+		tn = cur.doc.theme_name
+		fn = cur.doc.finish
+		rd = cur.doc.rounding
+	}
+	lbl := name != "" ? name : blueprint_template_label(tpl)
+	return project_add_screen_with_look(p, lbl, tpl, vp, dm, tn, fn, rd)
+}
+
+// Renames screen `idx`, updates its root title, and syncs `Navigate_Screen` action parameters across all screens.
+project_rename_screen :: proc(p: ^Project, idx: int, new_name: string) -> bool {
+	if p == nil || idx < 0 || idx >= p.screens.count do return false
+	trimmed := strings.trim_space(new_name)
+	if trimmed == "" do return false
+	sc := &p.screens.data[idx]
+	if sc.name == trimmed do return false
+
+	old_name := (strings.clone(sc.name, context.temp_allocator) or_else "")
+	unique := unique_screen_name(p, trimmed, idx)
+	if len(sc.name) > 0 do memory.free(sc.name, p.allocator)
+	sc.name = (strings.clone(unique, p.allocator) or_else "")
+	_ = blueprint_set_name(&sc.session.doc, unique, sc.session.allocator)
+	if sc.session.doc.nodes.count > 0 {
+		_ = blueprint_set_label(&sc.session.doc, sc.session.doc.nodes.data[0].id, unique, sc.session.allocator, sync_actions = false)
+	}
+
+	// Keep Navigate_Screen wires across every screen pointing at the renamed screen.
+	for &other in collections.to_slice(&p.screens) {
+		action_graph_rename_screen(&other.session.doc, old_name, unique, other.session.allocator)
+	}
+	p.serial += 1
+	return true
+}
+
+// Duplicates screen `idx`, selects the copy, and returns its index.
+project_duplicate_screen :: proc(p: ^Project, idx: int) -> int {
+	if p == nil || idx < 0 || idx >= p.screens.count do return -1
+	a := p.allocator
+	src := &p.screens.data[idx]
+	desired := fmt.temp("{} Copy", src.name)
+	unique := unique_screen_name(p, desired)
+	id := p.next_screen_id
+	p.next_screen_id += 1
+
+	doc := blueprint_clone(&src.session.doc, a)
+	_ = blueprint_set_name(&doc, unique, a)
+	if doc.nodes.count > 0 {
+		_ = blueprint_set_label(&doc, doc.nodes.data[0].id, unique, a, sync_actions = false)
+	}
+	sc := Screen{
+		id   = id,
+		name = (strings.clone(unique, a) or_else ""),
+	}
+	blueprint_session_init_from(&sc.session, doc, unique, "Duplicated screen", a)
+	collections.append(&p.screens, sc)
+	p.active_index = p.screens.count - 1
+	p.serial += 1
+	return p.active_index
+}
+
+// Deletes screen `idx` when more than one screen exists. Returns false when only one screen remains.
+project_delete_screen :: proc(p: ^Project, idx: int) -> bool {
+	if p == nil || p.screens.count <= 1 || idx < 0 || idx >= p.screens.count do return false
+	screen_destroy(&p.screens.data[idx], p.allocator)
+	for i := idx; i + 1 < p.screens.count; i += 1 {
+		p.screens.data[i] = p.screens.data[i + 1]
+	}
+	p.screens.count -= 1
+	if p.active_index >= p.screens.count {
+		p.active_index = p.screens.count - 1
+	} else if p.active_index > idx {
+		p.active_index -= 1
+	}
+	p.serial += 1
+	return true
+}
+
+// Switches the active screen to `idx`.
+project_select_screen :: proc(p: ^Project, idx: int) -> bool {
+	if p == nil || idx < 0 || idx >= p.screens.count do return false
+	if p.active_index == idx do return false
+	p.active_index = idx
+	p.serial += 1
+	return true
+}
+
+// Switches the active screen by name (case-insensitive ASCII match). Used by `Navigate_Screen` actions.
+project_select_screen_by_name :: proc(p: ^Project, name: string) -> bool {
+	if p == nil || name == "" do return false
+	for sc, i in collections.to_slice(&p.screens) {
+		if sc.name == name {
+			p.active_index = i
+			p.serial += 1
+			return true
+		}
+	}
+	for sc, i in collections.to_slice(&p.screens) {
+		if ascii.equal_fold(sc.name, name) {
+			p.active_index = i
+			p.serial += 1
+			return true
+		}
+	}
+	return false
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// `.trame.json` Project Serialization & Deserialization
+
+// Serializes the entire multi-screen project (screens, widget trees, properties, and action graphs) to JSON.
+project_to_json :: proc(p: ^Project, allocator: Allocator = context.allocator) -> string {
+	b := strings.builder_make(4096, allocator)
+	if p == nil {
+		strings.builder_write_string(&b, "{}")
+		return strings.to_string(&b)
+	}
+
+	w := json.writer_make(&b, 2)
+	json.write_object_begin(&w)
+	json.write_key(&w, "schema");         json.write_int(&w, PROJECT_JSON_SCHEMA)
+	json.write_key(&w, "name");           json.write_string(&w, p.name)
+	json.write_key(&w, "active_index");   json.write_int(&w, i64(p.active_index))
+	json.write_key(&w, "next_screen_id"); json.write_int(&w, i64(p.next_screen_id))
+	json.write_key(&w, "screens")
+	json.write_array_begin(&w)
+	for sc in collections.to_slice(&p.screens) {
+		write_screen_json(&w, &sc)
+	}
+	json.write_array_end(&w)
+	json.write_object_end(&w)
+	strings.builder_write_byte(&b, '\n')
+	return strings.to_string(&b)
+}
+
+@(private = "file")
+write_screen_json :: proc(w: ^json.Writer, sc: ^Screen) {
+	doc := &sc.session.doc
+	json.write_object_begin(w)
+	json.write_key(w, "id");   json.write_int(w, i64(sc.id))
+	json.write_key(w, "name"); json.write_string(w, sc.name)
+	json.write_key(w, "blueprint")
+	json.write_object_begin(w)
+	json.write_key(w, "name");        json.write_string(w, doc.name)
+	json.write_key(w, "next_id");     json.write_int(w, i64(doc.next_id))
+	json.write_key(w, "selected_id"); json.write_int(w, i64(doc.selected_id))
+	json.write_key(w, "viewport");    json.write_int(w, i64(doc.viewport))
+	json.write_key(w, "zoom");        json.write_float(w, f64(doc.zoom))
+	json.write_key(w, "dark_mode");   json.write_bool(w, doc.dark_mode)
+	json.write_key(w, "theme_name");  json.write_string(w, doc.theme_name)
+	json.write_key(w, "finish");      json.write_int(w, i64(doc.finish))
+	json.write_key(w, "rounding");    json.write_float(w, f64(doc.rounding))
+	json.write_key(w, "template");    json.write_int(w, i64(doc.template))
+
+	json.write_key(w, "nodes")
+	json.write_array_begin(w)
+	for n in collections.to_slice(&doc.nodes) {
+		json.write_object_begin(w)
+		json.write_key(w, "id");             json.write_int(w, i64(n.id))
+		json.write_key(w, "parent_id");      json.write_int(w, i64(n.parent_id))
+		json.write_key(w, "kind");           json.write_int(w, i64(n.kind))
+		json.write_key(w, "label");          json.write_string(w, n.label)
+		json.write_key(w, "placeholder");    json.write_string(w, n.placeholder)
+		json.write_key(w, "secondary_text"); json.write_string(w, n.secondary_text)
+		json.write_key(w, "options");        json.write_string(w, n.options)
+		json.write_key(w, "intent");         json.write_int(w, i64(n.intent))
+		json.write_key(w, "face");           json.write_int(w, i64(n.face))
+		json.write_key(w, "hue");            json.write_int(w, i64(n.hue))
+		json.write_key(w, "align");          json.write_int(w, i64(n.align))
+		json.write_key(w, "width_mode");     json.write_int(w, i64(n.width_mode))
+		json.write_key(w, "width_value");    json.write_float(w, f64(n.width_value))
+		json.write_key(w, "height_mode");    json.write_int(w, i64(n.height_mode))
+		json.write_key(w, "height_value");   json.write_float(w, f64(n.height_value))
+		json.write_key(w, "font_size");      json.write_float(w, f64(n.font_size))
+		json.write_key(w, "padding");        json.write_float(w, f64(n.padding))
+		json.write_key(w, "gap");            json.write_float(w, f64(n.gap))
+		json.write_key(w, "radius");         json.write_float(w, f64(n.radius))
+		json.write_key(w, "columns");        json.write_int(w, i64(n.columns))
+		json.write_key(w, "checked");        json.write_bool(w, n.checked)
+		json.write_key(w, "enabled");        json.write_bool(w, n.enabled)
+		json.write_key(w, "value");          json.write_float(w, f64(n.value))
+		json.write_key(w, "min_value");      json.write_float(w, f64(n.min_value))
+		json.write_key(w, "max_value");      json.write_float(w, f64(n.max_value))
+		json.write_key(w, "step");           json.write_float(w, f64(n.step))
+		json.write_key(w, "selected_index"); json.write_int(w, i64(n.selected_index))
+		json.write_object_end(w)
+	}
+	json.write_array_end(w)
+
+	json.write_key(w, "actions")
+	write_actions_json(w, &doc.actions)
+
+	json.write_object_end(w)
+	json.write_object_end(w)
+}
+
+@(private = "file")
+write_actions_json :: proc(w: ^json.Writer, g: ^flowgraph.Graph) {
+	json.write_object_begin(w)
+	json.write_key(w, "next_id"); json.write_int(w, i64(g.next_id))
+
+	json.write_key(w, "nodes")
+	json.write_array_begin(w)
+	for n in collections.to_slice(&g.nodes) {
+		json.write_object_begin(w)
+		json.write_key(w, "id");   json.write_int(w, i64(n.id))
+		json.write_key(w, "kind"); json.write_int(w, i64(n.kind))
+		json.write_key(w, "x");    json.write_float(w, f64(n.pos.x))
+		json.write_key(w, "y");    json.write_float(w, f64(n.pos.y))
+		pcount := 0
+		if n.kind >= 0 && n.kind < len(ACTION_CATALOG.nodes) {
+			pcount = min(len(ACTION_CATALOG.nodes[n.kind].params), flowgraph.PARAMS_MAX)
+		}
+		json.write_key(w, "params")
+		json.write_array_begin(w)
+		for pi in 0 ..< pcount {
+			pr := n.params[pi]
+			json.write_object_begin(w)
+			json.write_key(w, "number"); json.write_float(w, pr.number)
+			json.write_key(w, "text");   json.write_string(w, pr.text)
+			json.write_object_end(w)
+		}
+		json.write_array_end(w)
+		json.write_object_end(w)
+	}
+	json.write_array_end(w)
+
+	json.write_key(w, "links")
+	json.write_array_begin(w)
+	for l in collections.to_slice(&g.links) {
+		json.write_object_begin(w)
+		json.write_key(w, "from_node"); json.write_int(w, i64(l.from_node))
+		json.write_key(w, "from_port"); json.write_int(w, i64(l.from_port))
+		json.write_key(w, "to_node");   json.write_int(w, i64(l.to_node))
+		json.write_key(w, "to_port");   json.write_int(w, i64(l.to_port))
+		json.write_object_end(w)
+	}
+	json.write_array_end(w)
+
+	json.write_object_end(w)
+}
+
+// Parses a `.trame.json` document into a live `Project` owning all screens, widgets, and action graphs.
+project_from_json :: proc(data: []u8, allocator: Allocator = {}) -> (proj: Project, ok: bool) {
+	a := allocator.procedure != nil ? allocator : os.heap_allocator()
+	root, perr := json.parse(data, {}, context.temp_allocator)
+	if perr.kind != .None do return {}, false
+	if _, is_obj := root.(json.Object); !is_obj do return {}, false
+
+	schema := json.integer(root, "schema", default = 0)
+	if schema != PROJECT_JSON_SCHEMA do return {}, false
+
+	screens_arr := json.array(root, "screens")
+	if json.array_len(&screens_arr) == 0 do return {}, false
+
+	proj = Project{
+		name           = (strings.clone(json.text(root, "name", default = "Untitled App"), a) or_else ""),
+		screens        = collections.array_make(Screen, json.array_len(&screens_arr), a),
+		active_index   = int(json.integer(root, "active_index", default = 0)),
+		next_screen_id = i32(max(json.integer(root, "next_screen_id", default = 1), 1)),
+		allocator      = a,
+		serial         = 1,
+	}
+
+	max_sid := i32(0)
+	for sv in json.array_slice(&screens_arr) {
+		sc := parse_screen_json(sv, a) or {
+			project_destroy(&proj)
+			return {}, false
+		}
+		if sc.id > max_sid do max_sid = sc.id
+		collections.append(&proj.screens, sc)
+	}
+	if proj.screens.count == 0 {
+		project_destroy(&proj)
+		return {}, false
+	}
+	if proj.next_screen_id <= max_sid do proj.next_screen_id = max_sid + 1
+	proj.active_index = clamp(proj.active_index, 0, proj.screens.count - 1)
+	return proj, true
+}
+
+@(private = "file")
+parse_screen_json :: proc(sv: json.Value, a: Allocator) -> (sc: Screen, ok: bool) {
+	if _, is_obj := sv.(json.Object); !is_obj do return {}, false
+	bpv := json.path(sv, "blueprint") or { return {}, false }
+	if _, is_bp := bpv.(json.Object); !is_bp do return {}, false
+
+	sid := i32(max(json.integer(sv, "id", default = 1), 1))
+	sname := json.text(sv, "name", default = "Screen")
+
+	nodes_arr := json.array(bpv, "nodes")
+	doc := Blueprint{
+		name        = (strings.clone(json.text(bpv, "name", default = sname), a) or_else ""),
+		nodes       = collections.array_make(Blueprint_Node, max(json.array_len(&nodes_arr), 1), a),
+		next_id     = i32(max(json.integer(bpv, "next_id", default = 2), 2)),
+		selected_id = i32(max(json.integer(bpv, "selected_id", default = 1), 1)),
+		viewport    = Viewport_Preset(clamp(int(json.integer(bpv, "viewport", default = 0)), 0, 3)),
+		zoom        = clamp(f32(json.number(bpv, "zoom", default = 1.0)), 0.75, 1.5),
+		dark_mode   = json.boolean(bpv, "dark_mode", default = true),
+		theme_name  = (strings.clone(json.text(bpv, "theme_name", default = "Graphite"), a) or_else ""),
+		finish      = ui.Finish(clamp(int(json.integer(bpv, "finish", default = i64(ui.Finish.Machined))), 0, 3)),
+		rounding    = clamp(f32(json.number(bpv, "rounding", default = 1.0)), 0, 2),
+		template    = Template_Kind(clamp(int(json.integer(bpv, "template", default = 0)), 0, int(Template_Kind.Auth))),
+		serial      = 1,
+	}
+
+	max_nid := i32(0)
+	for nv in json.array_slice(&nodes_arr) {
+		if _, is_n := nv.(json.Object); !is_n do continue
+		nid := i32(max(json.integer(nv, "id", default = 1), 1))
+		if nid > max_nid do max_nid = nid
+		node := Blueprint_Node{
+			id             = nid,
+			parent_id      = i32(max(json.integer(nv, "parent_id", default = 0), 0)),
+			kind           = Node_Kind(clamp(int(json.integer(nv, "kind", default = 0)), 0, int(Node_Kind.Breadcrumb))),
+			label          = (strings.clone(json.text(nv, "label"), a) or_else ""),
+			placeholder    = (strings.clone(json.text(nv, "placeholder"), a) or_else ""),
+			secondary_text = (strings.clone(json.text(nv, "secondary_text"), a) or_else ""),
+			options        = (strings.clone(json.text(nv, "options"), a) or_else ""),
+			intent         = ui.Intent(clamp(int(json.integer(nv, "intent", default = 0)), 0, 5)),
+			face           = ui.Button_Face(clamp(int(json.integer(nv, "face", default = 0)), 0, 4)),
+			hue            = ui.Hue(clamp(int(json.integer(nv, "hue", default = 0)), 0, 7)),
+			align          = Node_Align(clamp(int(json.integer(nv, "align", default = 0)), 0, 3)),
+			width_mode     = Size_Mode(clamp(int(json.integer(nv, "width_mode", default = 1)), 0, 3)),
+			width_value    = f32(json.number(nv, "width_value", default = 220)),
+			height_mode    = Size_Mode(clamp(int(json.integer(nv, "height_mode", default = 0)), 0, 3)),
+			height_value   = f32(json.number(nv, "height_value", default = 28)),
+			font_size      = f32(json.number(nv, "font_size", default = 0)),
+			padding        = f32(json.number(nv, "padding", default = 0)),
+			gap            = f32(json.number(nv, "gap", default = 10)),
+			radius         = f32(json.number(nv, "radius", default = -1)),
+			columns        = i32(clamp(int(json.integer(nv, "columns", default = 2)), 1, 4)),
+			checked        = json.boolean(nv, "checked", default = false),
+			enabled        = json.boolean(nv, "enabled", default = true),
+			value          = f32(json.number(nv, "value", default = 50)),
+			min_value      = f32(json.number(nv, "min_value", default = 0)),
+			max_value      = f32(json.number(nv, "max_value", default = 100)),
+			step           = f32(json.number(nv, "step", default = 1)),
+			selected_index = i32(json.integer(nv, "selected_index", default = 0)),
+		}
+		collections.append(&doc.nodes, node)
+	}
+	if doc.nodes.count == 0 {
+		collections.append(&doc.nodes, blueprint_default_node(.Root, 0, 1, a))
+		max_nid = 1
+	}
+	if doc.next_id <= max_nid do doc.next_id = max_nid + 1
+	if blueprint_find(&doc, doc.selected_id) == nil {
+		doc.selected_id = doc.nodes.data[0].id
+	}
+
+	if actv, has_act := json.path(bpv, "actions"); has_act && actv != nil {
+		parse_actions_json(actv, &doc.actions, a)
+	}
+
+	sc = Screen{
+		id   = sid,
+		name = (strings.clone(sname, a) or_else ""),
+	}
+	blueprint_session_init_from(&sc.session, doc, sname, "Loaded project", a)
+	return sc, true
+}
+
+@(private = "file")
+parse_actions_json :: proc(actv: json.Value, g: ^flowgraph.Graph, a: Allocator) {
+	if _, is_obj := actv.(json.Object); !is_obj do return
+	ctx := context
+	ctx.allocator = a
+	push_context ctx {
+		g.nodes = collections.array_make(flowgraph.Node, 8, a)
+		g.links = collections.array_make(flowgraph.Link, 8, a)
+		g.next_id = u64(max(json.integer(actv, "next_id", default = 1), 1))
+
+		max_id := u64(0)
+		nodes_arr := json.array(actv, "nodes")
+		for nv in json.array_slice(&nodes_arr) {
+			if _, is_n := nv.(json.Object); !is_n do continue
+			nid := u64(max(json.integer(nv, "id", default = 1), 1))
+			kind := int(json.integer(nv, "kind", default = -1))
+			if kind < 0 || kind >= ACTION_NODE_COUNT do continue
+			if nid > max_id do max_id = nid
+			node := flowgraph.Node{
+				id   = nid,
+				kind = kind,
+				pos  = {f32(json.number(nv, "x", default = 0)), f32(json.number(nv, "y", default = 0))},
+			}
+			// Initialize defaults from catalog first, then apply saved values.
+			def := &ACTION_CATALOG.nodes[kind]
+			for pd, pi in def.params {
+				if pi >= flowgraph.PARAMS_MAX do break
+				node.params[pi] = flowgraph.Param{
+					number = pd.default_number,
+					text   = (strings.clone(pd.default_text, a) or_else ""),
+					color  = pd.default_color,
+				}
+			}
+			params_arr := json.array(nv, "params")
+			for pv, pi in json.array_slice(&params_arr) {
+				if pi >= flowgraph.PARAMS_MAX || pi >= len(def.params) do break
+				if _, is_p := pv.(json.Object); !is_p do continue
+				p := flowgraph.Param{
+					number = json.number(pv, "number", default = def.params[pi].default_number),
+					text   = json.text(pv, "text", default = def.params[pi].default_text),
+					color  = def.params[pi].default_color,
+				}
+				flowgraph.param_set(&node, pi, p)
+			}
+			collections.append(&g.nodes, node)
+		}
+		if g.next_id <= max_id do g.next_id = max_id + 1
+
+		links_arr := json.array(actv, "links")
+		for lv in json.array_slice(&links_arr) {
+			if _, is_l := lv.(json.Object); !is_l do continue
+			l := flowgraph.Link{
+				from_node = u64(max(json.integer(lv, "from_node", default = 0), 0)),
+				from_port = u32(max(json.integer(lv, "from_port", default = 0), 0)),
+				to_node   = u64(max(json.integer(lv, "to_node", default = 0), 0)),
+				to_port   = u32(max(json.integer(lv, "to_port", default = 0), 0)),
+			}
+			if flowgraph.graph_node(g, l.from_node) != nil && flowgraph.graph_node(g, l.to_node) != nil {
+				collections.append(&g.links, l)
+			}
+		}
+	}
+}

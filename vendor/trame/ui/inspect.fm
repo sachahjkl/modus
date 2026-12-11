@@ -1,0 +1,125 @@
+#module ui
+
+#import "std:strings"
+#import "../font"
+#import "../platform"
+#import "std:collections"
+#import "std:memory"
+
+// What a tool reads of a box from outside a build (devtools, tests): its text as shown, plain or rich. Between end_build
+// and the next begin_build (the frame memory it points into is freed then). Temp memory for a rich paragraph's text.
+// The runs of a rich paragraph's box, as built (nil: the box is no rich paragraph): what a test or a tool reads of its
+// styles, a highlight's background among them.
+box_rich_runs :: proc(b: ^Box) -> []Rich_Run {
+	if b == nil || b.custom != rich_draw || b.custom_user == nil { return nil }
+	return (^Rich_Draw)(b.custom_user).runs
+}
+
+box_text :: proc(b: ^Box) -> string {
+	if b == nil { return "" }
+	if b.custom == rich_draw && b.custom_user != nil {
+		return rich_text((^Rich_Draw)(b.custom_user).runs)
+	}
+	// (a field: its text as shown, else the hint it shows)
+	if b.custom == line_edit_draw && b.custom_user != nil {
+		d := (^Line_Edit_Draw)(b.custom_user)
+		if d.text != "" { return d.text }
+		return !d.focused || d.placeholder_focused ? d.placeholder : ""
+	}
+	return b.text
+}
+
+// What a tool (Chrome's DevTools) imposes on a box, whatever the program builds: applied after each build, before the layout.
+Box_Edit_Field :: enum { Background, Border, Text_Color, Opacity, Radius, Font_Size, Padding, Width, Height, Text, Removed, Aria_Label }
+Box_Edit :: struct {
+	set:                   bit_set[Box_Edit_Field],
+	bg, border, text_color: Color,
+	opacity, radius, font_size, padding, width, height: f32,   // (frame pixels)
+	text:                  string,   // owned
+	aria_label:            string,   // owned: the name a reader gets
+}
+
+box_edit :: proc(s: ^State, key: Key) -> ^Box_Edit {
+	if !collections.has(&s.edits, key) { collections.set(&s.edits, key, {}) }
+	return collections.get_ptr(&s.edits, key)
+}
+
+box_edits_clear :: proc(s: ^State) {
+	for _me0 in s.edits.entries { if _me0.state != .Occupied do continue; e := _me0.value; memory.free(e.text, context.allocator); memory.free(e.aria_label, context.allocator) }
+	collections.clear(&s.edits)
+}
+
+@(private)
+box_edits_apply :: proc(s: ^State) {
+	for _me0 in s.edits.entries { if _me0.state != .Occupied do continue; key := _me0.key; e := _me0.value;
+		b := (collections.get(&s.boxes, key) or_else {})
+		if !box_current(s, b) || e.set == {} { continue }
+		if .Background in e.set { b.target_bg, b.bg = e.bg, e.bg; b.flags += {.Draw_Background} }
+		if .Border in e.set { b.target_border, b.border = e.border, e.border; b.flags += {.Draw_Border} }
+		if .Text_Color in e.set { b.target_text, b.text_color = e.text_color, e.text_color }
+		if .Opacity in e.set { b.transparency = 1 - e.opacity }
+		if .Radius in e.set { b.radius = e.radius }
+		if .Font_Size in e.set { b.font_size = e.font_size }
+		if .Padding in e.set { b.text_pad = e.padding }
+		if .Text in e.set {
+			// (the frame's copy, as any box's text: the edit's own may be replaced or cleared before the next build, which a
+			// tool reading this one must not see)
+			text := (strings.clone(e.text, frame_allocator()) or_else "")
+			if b.custom == rich_draw && b.custom_user != nil {
+				d := (^Rich_Draw)(b.custom_user)
+				if len(d.runs) > 0 {
+					d.runs = d.runs[:1]
+					d.runs[0].text = text
+					d.version = 0   // (its hash: the text changed)
+				}
+			} else {
+				b.text = text
+			}
+		}
+		if e.set & {.Text, .Font_Size} != {} && b.text != "" {
+			m := font.metrics(s.fonts, b.font, b.font_size)
+			b.text_dim = {font.text_width(s.fonts, b.font, b.font_size, b.text), m.line_height}
+		}
+		if .Aria_Label in e.set {
+			if b.a11y == nil { b.a11y = (memory.new(A11y_Info, frame_allocator()) or_else nil) }
+			b.a11y.name = (strings.clone(e.aria_label, frame_allocator()) or_else "")
+		}
+		if .Width in e.set { b.pref[.X] = px(e.width) }
+		if .Height in e.set { b.pref[.Y] = px(e.height) }
+		if .Removed in e.set && b.parent != nil {
+			p := b.parent
+			if b.prev != nil { b.prev.next = b.next } else { p.first = b.next }
+			if b.next != nil { b.next.prev = b.prev } else { p.last = b.prev }
+			b.prev, b.next = nil, nil
+			p.child_count -= 1
+		}
+	}
+}
+
+// A box lit over everything (Chrome's DevTools, hovering a node); 0: none. The next frame shows it.
+set_inspected :: proc(s: ^State, key: Key) { s.inspected = key }
+
+// Whether the box was built by the last build (a box kept from an older one is about to go: its memory is not to be read).
+box_current :: proc(s: ^State, b: ^Box) -> bool { return b != nil && b.last_build == s.build_index }
+
+// The box with the focus, the one under the pointer (last build).
+focus_key_of :: proc(s: ^State) -> Key { return s.focus_key }
+hot_key_of :: proc(s: ^State) -> Key { return s.hot_key }
+
+// What the last build cost (milliseconds), and the items of its lazy columns that were built. total_ms runs from
+// begin_build to the end of end_build, the app's own code and the accessibility tree included.
+Build_Metrics :: struct {
+	build_ms, layout_ms, total_ms: f64,
+	lazy_built:                    int,
+}
+
+build_metrics :: proc(s: ^State) -> Build_Metrics { return s.metrics }
+
+// The input the last build took (until the next build).
+build_events :: proc(s: ^State) -> []platform.Event { return collections.to_slice(&s.last_events) }
+
+// The box of a key, if the last build made it.
+box_of :: proc(s: ^State, key: Key) -> ^Box {
+	b := (collections.get(&s.boxes, key) or_else {}) if key != 0 else nil
+	return box_current(s, b) ? b : nil
+}

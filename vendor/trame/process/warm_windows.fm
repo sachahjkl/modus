@@ -1,0 +1,42 @@
+#+build windows
+#module process
+
+// Windows Defender image-scan warming for freshly installed or updated executables.
+//
+// Spawning a newly written executable with CREATE_SUSPENDED | CREATE_NO_WINDOW and immediately
+// terminating it forces Windows Defender's synchronous CreateProcessW image scan to run during
+// install/update completion (on a worker thread) instead of stalling the user's next launch.
+// Reading or memory-mapping the file does not trigger the same scan cache entry.
+
+win :: #import "std:sys/windows"
+#import "std:text/ascii"
+base :: #import "../base"
+#import "std:os"
+
+@(private = "file") WARM_EXIT_WAIT_MS :: win.DWORD(1000)
+
+// Pre-warms Windows Defender's image scan cache for `exe` without running any of its code.
+// Always run off the UI thread (install/update worker). No-op when elevated or non-.exe.
+warm_defender :: proc(exe: string, loc := #caller_location) -> bool {
+	base.blocking("process.warm_defender", loc)
+	if base.restricted() || len(exe) < 4 || !ascii.equal_fold(exe[len(exe) - 4:], ".exe") { return false }
+
+	app := base.utf8_to_wstring(exe, context.temp_allocator)
+	// Use the system directory as CWD so even the momentary suspended process never pins the install folder.
+	sys_buf: [win.MAX_PATH]u16
+	sys_len := win.GetSystemDirectoryW(win.wstring(&sys_buf[0]), win.MAX_PATH)
+	dir: win.LPCWSTR = sys_len > 0 && sys_len < win.MAX_PATH ? win.wstring(&sys_buf[0]) : nil
+
+	si := win.STARTUPINFOW{cb = size_of(win.STARTUPINFOW)}
+	pi: win.PROCESS_INFORMATION
+	flags := win.DWORD(win.CREATE_SUSPENDED | win.CREATE_NO_WINDOW)
+	if !win.CreateProcessW(app, nil, nil, nil, false, flags, nil, dir, &si, &pi) {
+		return false
+	}
+	_ = win.TerminateProcess(pi.hProcess, 0)
+	// Wait briefly for kernel teardown so an immediate rename/delete does not see a lingering image mapping.
+	_ = win.WaitForSingleObject(pi.hProcess, WARM_EXIT_WAIT_MS)
+	win.CloseHandle(pi.hThread)
+	win.CloseHandle(pi.hProcess)
+	return true
+}

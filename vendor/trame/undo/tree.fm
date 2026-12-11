@@ -1,0 +1,454 @@
+// Branching undo tree: every edit commits a child node without discarding prior redo futures.
+// Normal Undo/Redo follows each node's `active_child` so linear history feels identical to `Stack($T)`,
+// while every alternate branch stays reachable by `tree_jump` and inspectable via `tree_place`.
+#module undo
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+
+NO_NODE :: i32(-1)
+
+Tree_Node :: struct($T: typeid) {
+	value:        T,
+	label:        string,
+	detail:       string,
+	parent:       i32,
+	first_child:  i32,
+	last_child:   i32,
+	next_sibling: i32,
+	active_child: i32,
+	depth:        i32,
+	alive:        bool,
+}
+
+Tree :: struct($T: typeid) {
+	nodes:       collections.Array(Tree_Node(T)),
+	root:        i32,
+	current:     i32,
+	serial:      u64,
+	alive_count: int,
+	allocator:   Allocator,
+}
+
+Placed_Node :: struct {
+	id:         i32,
+	parent_idx: i32,
+	col:        i32,
+	row:        i32,
+	on_path:    bool,
+	current:    bool,
+	label:      string,
+	detail:     string,
+	children:   i32,
+}
+
+// Initializes `t` with `initial` as its root node (id 0).
+tree_init :: proc(t: ^Tree($T), initial: T, label: string = "Initial", detail: string = "", allocator: Allocator = context.allocator) {
+	t^ = Tree(T){
+		nodes       = collections.array_make(Tree_Node(T), 16, allocator),
+		root        = 0,
+		current     = 0,
+		serial      = 1,
+		alive_count = 1,
+		allocator   = allocator,
+	}
+	label_copy, _ := strings.clone(label, allocator)
+	detail_copy, _ := strings.clone(detail, allocator)
+	collections.append(&t.nodes, Tree_Node(T){
+		value        = initial,
+		label        = label_copy,
+		detail       = detail_copy,
+		parent       = NO_NODE,
+		first_child  = NO_NODE,
+		last_child   = NO_NODE,
+		next_sibling = NO_NODE,
+		active_child = NO_NODE,
+		depth        = 0,
+		alive        = true,
+	})
+}
+
+// Commits `next_value` as a new child of `t.current`, preserving any existing sibling branches.
+// When `limit > 0` and `alive_count >= limit`, evicts the oldest non-ancestor leaf node
+// without ever evicting `root`, `current`, or any ancestor of `current`.
+tree_commit :: proc(
+	t:          ^Tree($T),
+	next_value: T,
+	label:      string,
+	detail:     string = "",
+	limit:      int = 0,
+	free_step:  proc(step: ^T) = nil,
+) -> i32 {
+	if t.nodes.count == 0 || t.root == NO_NODE || !tree_node_alive(t, t.current) {
+		alloc := t.allocator.procedure != nil ? t.allocator : context.allocator
+		tree_init(t, next_value, label, detail, alloc)
+		return t.root
+	}
+
+	for limit > 0 && t.alive_count >= limit {
+		evict_id := tree_find_evictable_leaf(t)
+		if evict_id == NO_NODE { break }
+		tree_unlink_child(t, evict_id)
+		tree_free_node_storage(t, evict_id, free_step)
+		t.alive_count -= 1
+	}
+
+	parent_id := t.current
+	parent_depth := t.nodes.data[parent_id].depth
+	new_id := i32(t.nodes.count)
+
+	label_copy, _ := strings.clone(label, t.allocator)
+	detail_copy, _ := strings.clone(detail, t.allocator)
+	collections.append(&t.nodes, Tree_Node(T){
+		value        = next_value,
+		label        = label_copy,
+		detail       = detail_copy,
+		parent       = parent_id,
+		first_child  = NO_NODE,
+		last_child   = NO_NODE,
+		next_sibling = NO_NODE,
+		active_child = NO_NODE,
+		depth        = parent_depth + 1,
+		alive        = true,
+	})
+
+	parent := &t.nodes.data[parent_id]
+	if parent.first_child == NO_NODE {
+		parent.first_child = new_id
+		parent.last_child = new_id
+	} else {
+		t.nodes.data[parent.last_child].next_sibling = new_id
+		parent.last_child = new_id
+	}
+	parent.active_child = new_id
+	t.current = new_id
+	t.alive_count += 1
+	t.serial += 1
+	return new_id
+}
+
+// Moves `current` to its parent, recording the previous node as `parent.active_child` for Redo.
+tree_undo :: proc(t: ^Tree($T)) -> (val: ^T, ok: bool) {
+	if !tree_can_undo(t) { return nil, false }
+	prev := t.current
+	parent_id := t.nodes.data[prev].parent
+	t.nodes.data[parent_id].active_child = prev
+	t.current = parent_id
+	t.serial += 1
+	return &t.nodes.data[parent_id].value, true
+}
+
+// Moves `current` forward to its `active_child`.
+tree_redo :: proc(t: ^Tree($T)) -> (val: ^T, ok: bool) {
+	if !tree_can_redo(t) { return nil, false }
+	next_id := t.nodes.data[t.current].active_child
+	t.current = next_id
+	t.serial += 1
+	return &t.nodes.data[next_id].value, true
+}
+
+// Jumps `current` to any alive node `id` and updates `active_child` along the `root -> id` path.
+tree_jump :: proc(t: ^Tree($T), id: i32) -> (val: ^T, ok: bool) {
+	if !tree_node_alive(t, id) { return nil, false }
+	for cur := id; cur != NO_NODE; {
+		p := t.nodes.data[cur].parent
+		if p == NO_NODE { break }
+		t.nodes.data[p].active_child = cur
+		cur = p
+	}
+	t.current = id
+	t.serial += 1
+	return &t.nodes.data[id].value, true
+}
+
+// Removes `id` and its entire subtree. Refuses pruning `root` or any strict ancestor of `current`.
+// If `id == current`, moves `current` to its parent first.
+tree_prune :: proc(t: ^Tree($T), id: i32, free_step: proc(step: ^T) = nil) -> bool {
+	if !tree_node_alive(t, id) { return false }
+	if id == t.root { return false }
+	if tree_is_strict_ancestor_of_current(t, id) { return false }
+
+	if id == t.current {
+		t.current = t.nodes.data[id].parent
+	}
+
+	tree_unlink_child(t, id)
+
+	stack := collections.array_make(i32, 16, context.temp_allocator)
+	collections.append(&stack, id)
+	for stack.count > 0 {
+		nid, _ := collections.pop(&stack)
+		if !tree_node_alive(t, nid) { continue }
+		for c := t.nodes.data[nid].first_child; c != NO_NODE; c = t.nodes.data[c].next_sibling {
+			collections.append(&stack, c)
+		}
+		tree_free_node_storage(t, nid, free_step)
+		t.alive_count -= 1
+	}
+
+	t.serial += 1
+	return true
+}
+
+tree_can_undo :: proc(t: ^Tree($T)) -> bool {
+	if t == nil || !tree_node_alive(t, t.current) { return false }
+	p := t.nodes.data[t.current].parent
+	return tree_node_alive(t, p)
+}
+
+tree_can_redo :: proc(t: ^Tree($T)) -> bool {
+	if t == nil || !tree_node_alive(t, t.current) { return false }
+	ac := t.nodes.data[t.current].active_child
+	return tree_node_alive(t, ac)
+}
+
+tree_current :: proc(t: ^Tree($T)) -> (val: ^T, ok: bool) {
+	if t == nil || !tree_node_alive(t, t.current) { return nil, false }
+	return &t.nodes.data[t.current].value, true
+}
+
+tree_node_count :: proc(t: ^Tree($T)) -> int {
+	if t == nil { return 0 }
+	return t.alive_count
+}
+
+// Returns the number of distinct branches (alive leaf nodes).
+tree_branch_count :: proc(t: ^Tree($T)) -> int {
+	if t == nil || t.alive_count <= 0 { return 0 }
+	branches := 0
+	for i in 0 ..< t.nodes.count {
+		n := &t.nodes.data[i]
+		if n.alive && n.first_child == NO_NODE {
+			branches += 1
+		}
+	}
+	return branches
+}
+
+// Frees every alive node and re-initializes `t` with `initial` as its root.
+tree_reset :: proc(t: ^Tree($T), initial: T, label: string = "Initial", detail: string = "", free_step: proc(step: ^T) = nil) {
+	alloc := t.allocator.procedure != nil ? t.allocator : context.allocator
+	for i in 0 ..< t.nodes.count {
+		if t.nodes.data[i].alive {
+			tree_free_node_storage(t, i32(i), free_step)
+		}
+	}
+	collections.clear(&t.nodes)
+	if t.nodes.allocator.procedure == nil {
+		t.nodes = collections.array_make(Tree_Node(T), 16, alloc)
+	}
+	t.allocator = alloc
+	t.root = 0
+	t.current = 0
+	t.alive_count = 1
+	t.serial += 1
+	label_copy, _ := strings.clone(label, alloc)
+	detail_copy, _ := strings.clone(detail, alloc)
+	collections.append(&t.nodes, Tree_Node(T){
+		value        = initial,
+		label        = label_copy,
+		detail       = detail_copy,
+		parent       = NO_NODE,
+		first_child  = NO_NODE,
+		last_child   = NO_NODE,
+		next_sibling = NO_NODE,
+		active_child = NO_NODE,
+		depth        = 0,
+		alive        = true,
+	})
+}
+
+// Frees every alive node and releases the tree's node array.
+tree_destroy :: proc(t: ^Tree($T), free_step: proc(step: ^T) = nil) {
+	if t == nil { return }
+	for i in 0 ..< t.nodes.count {
+		if t.nodes.data[i].alive {
+			tree_free_node_storage(t, i32(i), free_step)
+		}
+	}
+	collections.destroy(&t.nodes)
+	t^ = {}
+	t.root = NO_NODE
+	t.current = NO_NODE
+}
+
+// Pure deterministic DFS placement: visits `active_child` first on the parent's lane so the active
+// lineage stays on row 0 while alternate branches pack cleanly below without overlap.
+// Marks `on_path` for ancestors of `current` (inclusive) AND `active_child` descendants of `current`.
+tree_place :: proc(t: ^Tree($T), allocator: Allocator = context.temp_allocator) -> (placed: []Placed_Node, rows: int, cols: int) {
+	if t == nil || t.alive_count <= 0 || !tree_node_alive(t, t.root) {
+		return nil, 0, 0
+	}
+
+	on_path, _ := memory.make_slice(bool, t.nodes.count, context.temp_allocator)
+	if tree_node_alive(t, t.current) {
+		for a := t.current; a != NO_NODE && tree_node_alive(t, a); a = t.nodes.data[a].parent {
+			on_path[a] = true
+		}
+		for d := t.nodes.data[t.current].active_child; d != NO_NODE && tree_node_alive(t, d); d = t.nodes.data[d].active_child {
+			on_path[d] = true
+		}
+	}
+
+	Item :: struct {
+		id:         i32,
+		col:        i32,
+		parent_idx: i32,
+		row:        i32,
+	}
+
+	out := collections.array_make(Placed_Node, t.alive_count, allocator)
+	stack := collections.array_make(Item, t.alive_count, context.temp_allocator)
+	siblings := collections.array_make(i32, 8, context.temp_allocator)
+
+	collections.append(&stack, Item{id = t.root, col = 0, parent_idx = NO_NODE, row = NO_NODE})
+	next_row := i32(0)
+
+	for stack.count > 0 {
+		it, _ := collections.pop(&stack)
+		if !tree_node_alive(t, it.id) { continue }
+		n := &t.nodes.data[it.id]
+
+		row := it.row
+		if row < 0 {
+			row = next_row
+			next_row += 1
+		}
+
+		// Count alive children and pick primary child (`active_child` first, else `first_child`).
+		primary := tree_node_alive(t, n.active_child) ? n.active_child : NO_NODE
+		collections.clear(&siblings)
+		child_count := i32(0)
+		for c := n.first_child; c != NO_NODE; c = t.nodes.data[c].next_sibling {
+			if !tree_node_alive(t, c) { continue }
+			child_count += 1
+			if primary == NO_NODE {
+				primary = c
+			} else if c != primary {
+				collections.append(&siblings, c)
+			}
+		}
+
+		idx := i32(out.count)
+		collections.append(&out, Placed_Node{
+			id         = it.id,
+			parent_idx = it.parent_idx,
+			col        = it.col,
+			row        = row,
+			on_path    = on_path[it.id],
+			current    = it.id == t.current,
+			label      = n.label,
+			detail     = n.detail,
+			children   = child_count,
+		})
+		if int(it.col) + 1 > cols {
+			cols = int(it.col) + 1
+		}
+
+		// Push secondary siblings in reverse chronological order so they pop in order, then push primary last so it pops first on `row`.
+		for k := siblings.count - 1; k >= 0; k -= 1 {
+			collections.append(&stack, Item{
+				id         = siblings.data[k],
+				col        = it.col + 1,
+				parent_idx = idx,
+				row        = NO_NODE,
+			})
+		}
+		if primary != NO_NODE {
+			collections.append(&stack, Item{
+				id         = primary,
+				col        = it.col + 1,
+				parent_idx = idx,
+				row        = row,
+			})
+		}
+	}
+
+	return collections.to_slice(&out), int(next_row), cols
+}
+
+@(private = "file")
+tree_node_alive :: proc(t: ^Tree($T), id: i32) -> bool {
+	return id >= 0 && int(id) < t.nodes.count && t.nodes.data[id].alive
+}
+
+@(private = "file")
+tree_is_ancestor_or_current :: proc(t: ^Tree($T), id: i32) -> bool {
+	if id == t.root || id == t.current { return true }
+	for cur := t.current; cur != NO_NODE && tree_node_alive(t, cur); cur = t.nodes.data[cur].parent {
+		if cur == id { return true }
+	}
+	return false
+}
+
+@(private = "file")
+tree_is_strict_ancestor_of_current :: proc(t: ^Tree($T), id: i32) -> bool {
+	if !tree_node_alive(t, t.current) { return false }
+	for cur := t.nodes.data[t.current].parent; cur != NO_NODE && tree_node_alive(t, cur); cur = t.nodes.data[cur].parent {
+		if cur == id { return true }
+	}
+	return false
+}
+
+// Finds the lowest-index (oldest) alive leaf node that is not `root`, `current`, or an ancestor of `current`.
+@(private = "file")
+tree_find_evictable_leaf :: proc(t: ^Tree($T)) -> i32 {
+	for i in 0 ..< t.nodes.count {
+		id := i32(i)
+		n := &t.nodes.data[i]
+		if !n.alive || n.first_child != NO_NODE { continue }
+		if tree_is_ancestor_or_current(t, id) { continue }
+		return id
+	}
+	return NO_NODE
+}
+
+@(private = "file")
+tree_unlink_child :: proc(t: ^Tree($T), id: i32) {
+	parent_id := t.nodes.data[id].parent
+	if !tree_node_alive(t, parent_id) { return }
+	p := &t.nodes.data[parent_id]
+	prev := NO_NODE
+	for c := p.first_child; c != NO_NODE; c = t.nodes.data[c].next_sibling {
+		if c == id {
+			next := t.nodes.data[c].next_sibling
+			if prev == NO_NODE {
+				p.first_child = next
+			} else {
+				t.nodes.data[prev].next_sibling = next
+			}
+			if p.last_child == id {
+				p.last_child = prev
+			}
+			break
+		}
+		prev = c
+	}
+	if p.active_child == id {
+		p.active_child = p.last_child
+	}
+}
+
+@(private = "file")
+tree_free_node_storage :: proc(t: ^Tree($T), id: i32, free_step: proc(step: ^T)) {
+	n := &t.nodes.data[id]
+	if free_step != nil {
+		free_step(&n.value)
+	}
+	if len(n.label) > 0 {
+		memory.free(n.label, t.allocator)
+	}
+	if len(n.detail) > 0 {
+		memory.free(n.detail, t.allocator)
+	}
+	n.label = ""
+	n.detail = ""
+	n.parent = NO_NODE
+	n.first_child = NO_NODE
+	n.last_child = NO_NODE
+	n.next_sibling = NO_NODE
+	n.active_child = NO_NODE
+	n.alive = false
+}

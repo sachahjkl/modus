@@ -1,0 +1,356 @@
+#+build linux
+#module dbus
+
+// The connection: the Unix-socket transport, the SASL EXTERNAL authentication, the Hello handshake, and the send /
+// receive / dispatch loop. Linux only (every D-Bus desktop is); a non-Linux build gets the stub backend,
+// which reports the bus unreachable.
+//
+// The socket is non-blocking from the moment it is connected, so nothing here waits without a limit on the UI thread: the
+// handshake polls against a deadline, and dispatch() reads whatever arrived, parses out whole messages and routes them
+// (replies to waiters / async handlers, signals to subscribers). conn_fd gives the socket to the window loop's poll(2). A
+// synchronous call writes the message then pumps the socket (with a bounded poll) until its reply's serial comes back.
+// A connection that fails anywhere goes through conn_lost, which closes the socket.
+
+#import "std:strings"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+libc :: #foreign "system:c"
+@(default_calling_convention = "c", private)
+#foreign libc {
+	socket  :: proc(domain, type, protocol: i32) -> i32 ---
+	connect :: proc(fd: i32, addr: rawptr, len: u32) -> i32 ---
+	send    :: proc(fd: i32, buf: rawptr, len: uint, flags: i32) -> int ---
+	recv    :: proc(fd: i32, buf: rawptr, len: uint, flags: i32) -> int ---
+	fcntl   :: proc(fd: i32, cmd: i32, #c_vararg args: ..any) -> i32 ---
+	setsockopt :: proc(fd: i32, level, name: i32, value: rawptr, len: u32) -> i32 ---
+	getuid  :: proc() -> u32 ---
+	close   :: proc(fd: i32) -> i32 ---
+	@(link_name="poll") poll_c :: proc(fds: rawptr, nfds: uint, timeout: i32) -> i32 ---
+}
+
+@(private) AF_UNIX :: 1
+@(private) SOCK_STREAM :: 1
+@(private) F_GETFL :: 3
+@(private) F_SETFL :: 4
+@(private) O_NONBLOCK :: 0o4000
+@(private) MSG_NOSIGNAL :: 0x4000
+@(private) SOL_SOCKET :: 1
+@(private) SO_SNDTIMEO :: 21
+@(private) POLLIN_C :: i16(0x0001)
+@(private) POLLOUT_C :: i16(0x0004)
+// A full socket: how long the bus gets to make room before the connection is given up (half a message may have gone).
+@(private) SEND_STALL_MS :: 5000
+@(private) UNIX_PATH_BYTES :: 108
+// How long a peer gets to take the connection, and then to answer the authentication: this runs on the UI thread.
+@(private) HANDSHAKE_MS :: BUS_CALL_TIMEOUT_MS
+@(private) MS_PER_SECOND :: 1000
+// The server's lines in the authentication are short.
+@(private) AUTH_LINE_BYTES :: 512
+@(private) U32_DECIMAL_DIGITS :: 10
+
+@(private)
+Sockaddr_Un :: struct {
+	family: u16,
+	path:   [UNIX_PATH_BYTES]u8,
+}
+
+@(private)
+Pollfd_C :: struct { fd: i32, events: i16, revents: i16 }
+
+@(private)
+Timeval_C :: struct { sec, usec: i64 }
+
+// Opens a connection to the bus, authenticates and does Hello. Returns nil when there is no bus or the handshake
+// failed; the caller treats that as "the desktop service is unavailable" and falls back.
+// `unix_fds`: the connection asks to pass file descriptors (call_with_fds; conn_unix_fds says whether the bus agreed).
+// Off by default: the agreement costs one more round trip of the handshake, which only a caller that passes files needs.
+connect_bus :: proc(bus: Bus_Kind, allocator: Allocator = context.allocator, unix_fds: bool = false) -> ^Conn {
+	addr := bus_address(bus)
+	if addr == "" { return nil }
+	return connect_bus_address(addr, allocator, unix_fds)
+}
+
+// Opens a connection to a bus named by its D-Bus address string (the AT-SPI bus, say, whose address comes from
+// org.a11y.Bus.GetAddress). Same handshake as connect_bus.
+connect_bus_address :: proc(addr: string, allocator: Allocator = context.allocator, unix_fds: bool = false) -> ^Conn {
+	path := unix_path_of(addr)
+	if path == "" { return nil }
+	fd := socket(AF_UNIX, SOCK_STREAM, 0)
+	if fd < 0 { return nil }
+	sa: Sockaddr_Un
+	sa.family = AF_UNIX
+	addrlen: u32
+	// an abstract socket name starts with a NUL byte in the address (Linux); "@" in the address stands for it
+	if path[0] == '@' {
+		sa.path[0] = 0
+		n := copy(sa.path[1:], path[1:])
+		addrlen = u32(size_of(u16) + 1 + n)
+	} else {
+		n := min(len(path), len(sa.path) - 1)
+		copy(sa.path[:], path[:n])
+		addrlen = u32(size_of(u16) + n + 1)
+	}
+	if !connect_bounded(fd, &sa, addrlen) { close(fd); return nil }
+	set_nonblocking(fd)
+	c := (memory.new(Conn, allocator) or_else nil)
+	c.allocator = allocator
+	c.fd = fd
+	c.serial = 1
+	c.in_buf = collections.array_make(u8, 0, allocator)
+	c.waiters = collections.array_make(Waiter, 0, allocator)
+	c.reply_arenas = collections.array_make(^memory.Growing_Arena, 0, allocator)
+	c.subs = collections.array_make(Subscription, 0, allocator)
+	c.pending = collections.array_make(Pending, 0, allocator)
+	c.msg_arena = memory.growing_arena_make(os.page_allocator())
+	if !auth_external(c, unix_fds) || !hello(c) { conn_close(c); return nil }
+	c.state = .Ready
+	return c
+}
+
+// connect(2), limited: a listener whose backlog is full holds a blocking connect back for as long as SO_SNDTIMEO says.
+@(private)
+connect_bounded :: proc(fd: i32, sa: ^Sockaddr_Un, addrlen: u32) -> bool {
+	limit := Timeval_C{sec = HANDSHAKE_MS / MS_PER_SECOND}
+	if setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, size_of(limit)) < 0 { return false }
+	for {
+		if connect(fd, sa, addrlen) == 0 { return true }
+		if posix.errno() != .EINTR { return false }
+	}
+}
+
+// The socket's fd for a program's own poll(2). -1 once the connection is lost: nothing is left to wait on. Readable means
+// "call dispatch".
+conn_fd :: proc(c: ^Conn) -> i32 { return c == nil ? -1 : c.fd }
+
+conn_name :: proc(c: ^Conn) -> string { return c == nil ? "" : c.unique_name }
+
+// Whether file descriptors can go on this connection: asked at connect_bus (`unix_fds`), and the bus agreed.
+conn_unix_fds :: proc(c: ^Conn) -> bool { return c != nil && c.unix_fds }
+
+// False once the bus is gone, for good: the Conn stays valid (every call on it fails at once) until conn_close.
+conn_alive :: proc(c: ^Conn) -> bool { return c != nil && c.state == .Ready }
+
+// The one way into Lost. The socket goes with it: at EOF it stays readable, and would wake a poll(2) loop for ever. What was
+// read and the calls still waiting are dispatch's to finish.
+@(private)
+conn_lost :: proc(c: ^Conn) {
+	if c.state == .Lost { return }
+	c.state = .Lost
+	close(c.fd)
+	c.fd = -1
+}
+
+// Frees the connection, whatever its state. Not from one of its handlers: they run on what it frees.
+conn_close :: proc(c: ^Conn) {
+	if c == nil { return }
+	assert(c.running == 0, "conn_close from one of the connection's handlers")
+	conn_lost(c)
+	a := c.allocator
+	for s in collections.to_slice(&c.subs) { memory.free(s.rule, a); memory.free(s.iface, a); memory.free(s.member, a); memory.free(s.path, a) }
+	collections.destroy(&c.subs)
+	if c.exports != nil { for e in collections.to_slice(c.exports) { memory.free(e.path, a) }; collections.destroy(c.exports); memory.free(c.exports, a) }
+	collections.destroy(&c.pending)
+	collections.destroy(&c.in_buf)
+	memory.free(c.unique_name, a)
+	memory.destroy(&c.msg_arena)
+	collections.destroy(&c.waiters)
+	for arena in collections.to_slice(&c.reply_arenas) { memory.destroy(arena); memory.free(arena, a) }
+	collections.destroy(&c.reply_arenas)
+	memory.free(c, a)
+}
+
+////////////////////////////////
+// addresses
+
+@(private)
+bus_address :: proc(bus: Bus_Kind) -> string {
+	switch bus {
+	case .Session:
+		if a := posix.getenv("DBUS_SESSION_BUS_ADDRESS"); a != nil && string(a) != "" { return string(a) }
+		// the well-known per-user path
+		if rt := posix.getenv("XDG_RUNTIME_DIR"); rt != nil && string(rt) != "" {
+			return (strings.concatenate([]string{"unix:path=", string(rt), "/bus"}, context.temp_allocator) or_else "")
+		}
+	case .System:
+		if a := posix.getenv("DBUS_SYSTEM_BUS_ADDRESS"); a != nil && string(a) != "" { return string(a) }
+		return "unix:path=/var/run/dbus/system_bus_socket"
+	}
+	return ""
+}
+
+// The Unix socket path out of a D-Bus address ("unix:path=/run/..." or "unix:abstract=..."; the first of a list). An
+// abstract name comes back with a leading '@'.
+@(private)
+unix_path_of :: proc(addr: string) -> string {
+	rest := addr
+	for entry in strings.split_iterator(&rest, ";") {
+		if !strings.has_prefix(entry, "unix:") { continue }
+		fields := entry[len("unix:"):]
+		kv := fields
+		for pair in strings.split_iterator(&kv, ",") {
+			if strings.has_prefix(pair, "path=") { return pair[len("path="):] }
+			if strings.has_prefix(pair, "abstract=") {
+				return (strings.concatenate([]string{"@", pair[len("abstract="):]}, context.temp_allocator) or_else "")
+			}
+		}
+	}
+	return ""
+}
+
+////////////////////////////////
+// authentication (SASL EXTERNAL)
+
+// The SASL exchange: a leading NUL byte, then "AUTH EXTERNAL <hex uid>", "BEGIN". We read line by line, HANDSHAKE_MS at
+// most. The server answers "OK <guid>" on success. `unix_fds`: "NEGOTIATE_UNIX_FD" before BEGIN; a bus that refuses
+// it ("ERROR") still gives a connection, with no fds.
+@(private)
+auth_external :: proc(c: ^Conn, unix_fds: bool) -> bool {
+	// the mandatory leading NUL (the "credentials" byte)
+	zero := [1]u8{0}
+	if !send_all(c.fd, zero[:]) { return false }
+	uid := getuid()
+	hex := uid_hex(uid, context.temp_allocator)
+	line := (strings.concatenate([]string{"AUTH EXTERNAL ", hex, "\r\n"}, context.temp_allocator) or_else "")
+	if !send_all(c.fd, transmute([]u8)line) { return false }
+	line_buf: [AUTH_LINE_BYTES]u8
+	resp := read_line(c.fd, line_buf[:], HANDSHAKE_MS)
+	if !strings.has_prefix(resp, "OK ") { return false }
+	if unix_fds {
+		ask := "NEGOTIATE_UNIX_FD\r\n"
+		if !send_all(c.fd, transmute([]u8)ask) { return false }
+		c.unix_fds = read_line(c.fd, line_buf[:], HANDSHAKE_MS) == "AGREE_UNIX_FD"
+	}
+	begin := "BEGIN\r\n"
+	if !send_all(c.fd, transmute([]u8)begin) { return false }
+	return true
+}
+
+// The uid as lowercase ASCII-hex of its decimal string (D-Bus EXTERNAL wants the hex of the uid's *text*).
+@(private)
+uid_hex :: proc(uid: u32, allocator: Allocator = context.allocator) -> string {
+	dec := u32_to_string(uid, context.temp_allocator)
+	b := strings.builder_make(0, allocator)
+	for ch in transmute([]u8)dec {
+		strings.builder_write_byte(&b, hex_digit(ch >> 4))
+		strings.builder_write_byte(&b, hex_digit(ch & 0xf))
+	}
+	return strings.to_string(&b)
+}
+
+@(private)
+hex_digit :: proc(v: u8) -> u8 { return v < 10 ? '0' + v : 'a' + (v - 10) }
+
+@(private)
+u32_to_string :: proc(v: u32, allocator: Allocator = context.allocator) -> string {
+	if v == 0 { return (strings.clone("0", allocator) or_else "") }
+	buf: [U32_DECIMAL_DIGITS]u8
+	i := len(buf)
+	x := v
+	for x > 0 { i -= 1; buf[i] = '0' + u8(x % 10); x /= 10 }
+	return (strings.clone(string(buf[i:]), allocator) or_else "")
+}
+
+// Reads one CRLF line of the handshake from the non-blocking socket, within limit_ms however slowly it comes; "" when no
+// whole line came. Bounded to a small buffer. A byte at a time: what follows the line is not the handshake's.
+@(private)
+read_line :: proc(fd: i32, buf: []u8, limit_ms: int) -> string {
+	start := time.monotonic_now()
+	n := 0
+	for n < len(buf) {
+		one: [1]u8
+		r := recv(fd, &one[0], 1, 0)
+		if r > 0 {
+			buf[n] = one[0]; n += 1
+			if n >= 2 && buf[n - 2] == '\r' && buf[n - 1] == '\n' { return string(buf[:n - 2]) }
+			continue
+		}
+		if r == 0 { return "" }
+		#partial switch posix.errno() {
+		case .EINTR:
+			continue
+		case .EAGAIN:
+			left := remaining_ms(start, limit_ms)
+			if left <= 0 { return "" }
+			pfd := Pollfd_C{fd = fd, events = POLLIN_C}
+			poll_c(&pfd, 1, i32(left))
+			continue
+		}
+		return ""
+	}
+	return ""
+}
+
+@(private)
+send_all :: proc(fd: i32, data: []u8) -> bool {
+	off := 0
+	for off < len(data) {
+		n := send(fd, &data[off], uint(len(data)) - uint(off), MSG_NOSIGNAL)
+		if n > 0 { off += int(n); continue }
+		if n == 0 { return false }
+		#partial switch posix.errno() {
+		case .EINTR:
+			continue
+		case .EAGAIN:   // (a full socket is no lost one)
+			pfd := Pollfd_C{fd = fd, events = POLLOUT_C}
+			if poll_c(&pfd, 1, SEND_STALL_MS) != 0 { continue }
+		}
+		return false
+	}
+	return true
+}
+
+// The most descriptors one message carries (the control buffer's size; the portals pass one or two).
+@(private) MAX_UNIX_FDS :: 8
+
+// `data` with `fds` in the ancillary data of its first byte (SCM_RIGHTS: the bus duplicates them for the receiver);
+// what sendmsg leaves goes as send_all sends. The descriptors stay the caller's.
+@(private)
+send_with_fds :: proc(fd: i32, data: []u8, fds: []i32) -> bool {
+	if len(fds) == 0 { return send_all(fd, data) }
+	if len(fds) > MAX_UNIX_FDS || len(data) == 0 { return false }
+	// (a cmsghdr then the ints, aligned as CMSG_SPACE wants: 8 bytes on Linux, hence words of 8 bytes)
+	control: [(size_of(posix.cmsghdr) + MAX_UNIX_FDS * size_of(i32)) / 8 + 1]u64
+	payload := len(fds) * size_of(i32)
+	cmsg := (^posix.cmsghdr)(&control[0])
+	cmsg.cmsg_level = posix.SOL_SOCKET
+	cmsg.cmsg_type = posix.SCM_RIGHTS
+	cmsg.cmsg_len = cast(uint)(size_of(posix.cmsghdr) + payload)
+	copy(posix.CMSG_DATA(cmsg)[:payload], ([^]u8)(raw_data(fds))[:payload])
+	iov := posix.iovec{iov_base = raw_data(data), iov_len = uint(len(data))}
+	msg := posix.msghdr{msg_iov = &iov, msg_iovlen = 1, msg_control = &control[0], msg_controllen = cast(uint)((size_of(posix.cmsghdr) + payload + 7) &~ 7)}
+	for {
+		n := posix.sendmsg(posix.FD(fd), &msg, {.NOSIGNAL})
+		if n > 0 { return send_all(fd, data[n:]) }
+		#partial switch posix.errno() {
+		case .EINTR:
+			continue
+		case .EAGAIN:
+			pfd := Pollfd_C{fd = fd, events = POLLOUT_C}
+			if poll_c(&pfd, 1, SEND_STALL_MS) != 0 { continue }
+		}
+		return false
+	}
+}
+
+@(private)
+set_nonblocking :: proc(fd: i32) {
+	fl := fcntl(fd, F_GETFL)
+	if fl >= 0 { fcntl(fd, F_SETFL, fl | O_NONBLOCK) }
+}
+
+////////////////////////////////
+// Hello
+
+@(private)
+hello :: proc(c: ^Conn) -> bool {
+	msg, ok := call(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", "", nil, BUS_CALL_TIMEOUT_MS)
+	if !ok || msg.type != .Method_Return { return false }
+	r := msg_reader(&msg)
+	name := r_string(&r)
+	c.unique_name = (strings.clone(name, c.allocator) or_else "")
+	return c.unique_name != ""
+}

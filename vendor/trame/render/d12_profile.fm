@@ -1,0 +1,138 @@
+#+build windows
+#module render
+
+@(require) d3d12 :: #import "vendor:directx/d3d12"
+#import "std:collections"
+
+// Direct3D 12: GPU time of frame_submit (gpu_ms) and of each of its steps (set_gpu_profile), as vk_profile does it. A
+// timestamp query heap of GPU_QUERY_FRAMES slots: a timed submit writes the submit's start, one timestamp after each step, and
+// the end, then resolves them into the slot's part of a READBACK buffer, in the frame's list. A slot is read once the GPU ran
+// that submit (its serial), at a later timed submit: the CPU never waits; a submit that finds its slot still unread is not timed.
+#if HAS_D3D12 {
+
+@(private) D12_PROF_QUERIES :: 1024   // per slot: the start, then one after each step; later steps are counted in the last
+
+@(private)
+d12_timestamps :: proc(r: ^Renderer) -> bool { return r.d12.device != nil }
+
+@(private)
+d12prof_init :: proc(r: ^Renderer) -> bool {
+	v := &r.d12
+	p := &v.pf
+	if p.heap != nil { return true }
+	if p.failed || v.device == nil { return false }
+	freq: u64
+	desc := d3d12.QUERY_HEAP_DESC{Type = .TIMESTAMP, Count = GPU_QUERY_FRAMES * D12_PROF_QUERIES}
+	ok := hr_ok(v.queue.GetTimestampFrequency(v.queue, &freq)) && freq > 0
+	ok = ok && hr_ok(v.device.CreateQueryHeap(v.device, &desc, d3d12.IQueryHeap_UUID, (^rawptr)(&p.heap)))
+	if ok { p.results, ok = d12_buffer_make(r, GPU_QUERY_FRAMES * D12_PROF_QUERIES * size_of(u64), .READBACK) }
+	if !ok {
+		if p.heap != nil { p.heap.Release(p.heap); p.heap = nil }
+		p.failed = true
+		return false
+	}
+	p.freq, p.slot = freq, -1
+	return true
+}
+
+@(private)
+d12prof_release :: proc(v: ^D12_State) {
+	if v.pf.heap != nil { v.pf.heap.Release(v.pf.heap) }
+	d12_buffer_free(&v.pf.results)
+	for &recs in v.pf.recs { collections.destroy(&recs) }
+	v.pf = {slot = -1}
+}
+
+// Reads the slots whose submit ran: the latest becomes gpu_ms / gpu_profile.
+@(private)
+d12prof_collect :: proc(r: ^Renderer) {
+	v := &r.d12
+	p := &v.pf
+	if p.heap == nil { return }
+	// (the fence read, nothing submitted: it is called with the frame's list open)
+	d12_completed(r)
+	for slot in 0 ..< GPU_QUERY_FRAMES {
+		n := p.count[slot]
+		if n < 2 || slot == p.slot || p.serial[slot] > v.done { continue }
+		p.count[slot] = 0
+		data := d12_map_read(&p.results)
+		if data == nil { continue }
+		ticks := ([^]u64)(data[slot * D12_PROF_QUERIES * size_of(u64):])
+		frame := p.frame[slot]
+		ms_per_tick := MS_PER_SECOND / f64(p.freq)
+		ms := ticks[n - 1] >= ticks[0] ? f32(f64(ticks[n - 1] - ticks[0]) * ms_per_tick) : 0
+		if frame >= r.gpu_last_frame - 1 {
+			r.gpu_last_ms = ms
+			r.gpu_last_frame = frame + 1
+		}
+		if r.prof.on {
+			prof := Gpu_Profile{frame = frame, total_ms = ms, truncated = p.trunc[slot]}
+			prev := ticks[0]
+			for rec, i in collections.to_slice(&p.recs[slot]) {
+				if i + 1 >= n { break }
+				if rec.kind == .Draw_Frame || rec.kind == .Draw_Layer { prof.target_changes += 1 }
+				profile_add(&prof, rec, ticks[i + 1], &prev, ms_per_tick)
+			}
+			r.prof.last = prof
+			r.prof.have = true
+		}
+		d12_unmap(&p.results)
+	}
+}
+
+// Start of a timed submit: its slot taken, the first timestamp.
+@(private)
+d12prof_begin :: proc(r: ^Renderer, cmd: ^d3d12.IGraphicsCommandList) {
+	p := &r.d12.pf
+	p.slot = -1
+	if !d12prof_init(r) { return }
+	d12prof_collect(r)
+	slot := r.gpu_frame % GPU_QUERY_FRAMES
+	if p.count[slot] != 0 { return }   // (its previous results are not read yet: this submit is not timed)
+	p.slot = slot
+	p.frame[slot] = r.gpu_frame
+	p.trunc[slot] = false
+	collections.clear(&p.recs[slot])
+	cmd.EndQuery(cmd, p.heap, .TIMESTAMP, u32(slot * D12_PROF_QUERIES))
+	p.count[slot] = 1
+}
+
+// A step was just recorded: a timestamp after it (the profile on), or nothing.
+@(private)
+d12prof_step :: proc(r: ^Renderer, cmd: ^d3d12.IGraphicsCommandList, kind: Gpu_Step, w, h: int, pixels, bytes: int) {
+	p := &r.d12.pf
+	slot := p.slot
+	if slot < 0 || !r.prof.on { return }
+	n := p.count[slot]
+	if n >= D12_PROF_QUERIES - 1 {   // (the last query is the end's)
+		if p.recs[slot].count > 0 {
+			last := &p.recs[slot].data[p.recs[slot].count - 1]
+			last.pixels += pixels
+			last.bytes += bytes
+		}
+		p.trunc[slot] = true
+		return
+	}
+	cmd.EndQuery(cmd, p.heap, .TIMESTAMP, u32(slot * D12_PROF_QUERIES + n))
+	p.count[slot] = n + 1
+	_ = collections.append(&p.recs[slot], Prof_Rec{kind = kind, w = i32(w), h = i32(h), pixels = pixels, bytes = bytes, detail = Gpu_Step_Rec{batch = -1}})
+}
+
+// End of a timed submit: the last timestamp, and the slot's queries resolved into its part of the read-back buffer.
+@(private)
+d12prof_end :: proc(r: ^Renderer, cmd: ^d3d12.IGraphicsCommandList) {
+	p := &r.d12.pf
+	slot := p.slot
+	if slot < 0 { return }
+	if p.count[slot] < 2 || p.trunc[slot] {
+		idx := p.count[slot]
+		cmd.EndQuery(cmd, p.heap, .TIMESTAMP, u32(slot * D12_PROF_QUERIES + idx))
+		p.count[slot] = idx + 1
+	}
+	cmd.ResolveQueryData(cmd, p.heap, .TIMESTAMP, u32(slot * D12_PROF_QUERIES), u32(p.count[slot]), p.results.res, u64(slot * D12_PROF_QUERIES * size_of(u64)))
+	p.serial[slot] = r.d12.serial
+	p.slot = -1
+	r.gpu_frame += 1
+}
+
+}   // when HAS_D3D12

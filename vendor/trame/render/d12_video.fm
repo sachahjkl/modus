@@ -1,0 +1,115 @@
+#+build windows
+#module render
+
+@(require) win :: #import "std:sys/windows"
+@(require) d3d12 :: #import "vendor:directx/d3d12"
+@(require) #import "vendor:directx/dxgi"
+
+// Video pictures on the Direct3D 12 backend, as vk_video does them: the planes come from memory (I420, NV12, P010,
+// I420_10), each a texture kept between pictures (made again when its size or format changes, the old one through the
+// garbage), written through the open slot's ring; video's shaders draw the picture into level 0 of the target in the open
+// list, and the target's mips are drawn before it is next sampled. A decoder's texture (gpu_texture, Direct3D 11's) is refused.
+#if HAS_D3D12 {
+
+d12_create_video_target :: proc(r: ^Renderer, w, h: int) -> Texture {
+	return create_texture_rgba(r, w, h, true)
+}
+
+@(private)
+d12_video_format :: proc(format: Video_Format, plane: int) -> dxgi.FORMAT {
+	ten := format == .P010 || format == .I420_10
+	interleaved := plane > 0 && (format == .NV12 || format == .P010)
+	if ten { return interleaved ? .R16G16_UNORM : .R16_UNORM }
+	return interleaved ? .R8G8_UNORM : .R8_UNORM
+}
+
+@(private)
+d12_video_plane_upload :: proc(r: ^Renderer, i: int, w, h: int, format: dxgi.FORMAT, texel: int, data: []u8, stride: int) -> bool {
+	pl := &r.d12.video.planes[i]
+	if w <= 0 || h <= 0 || stride < w * texel || len(data) < stride * (h - 1) + w * texel { return false }
+	if pl.tex.res == nil || pl.tex.size != {w, h} || pl.tex.format != format {
+		d12_garbage_texture(r, &pl.tex)   // (a picture of the old size may still be drawn from it)
+		t := d12_texture_make(r, {w, h}, 1, format, format, false) or { return false }
+		pl.tex = t
+	}
+	d12_write_texels(r, &pl.tex, 0, 0, w, h, raw_data(data), stride, texel)
+	d12_state(r, &pl.tex.resource, D12_READ)
+	return true
+}
+
+@(private)
+d12_video_release :: proc(r: ^Renderer) {
+	vv := &r.d12.video
+	for &p in vv.planes { d12_texture_free(r, &p.tex) }
+	for p in vv.pipes { if p != nil { p.Release(p) } }
+	vv^ = {}
+}
+
+d12_video_convert :: proc(r: ^Renderer, dst: Texture, p: Video_Picture) -> bool {
+	defer d12_debug_flush(r)
+	v := &r.d12
+	if r.lost || v.device == nil || int(dst) <= 0 || int(dst) >= r.textures.count { return false }
+	td := &r.textures.data[int(dst)]
+	target := video_target_size(p)
+	if td.kind != .RGBA || td.d12.res == nil || !td.mips || td.w != target.x || td.h != target.y || p.crop_size.x <= 0 || p.crop_size.y <= 0 { return false }
+	if p.gpu_texture != nil || len(p.planes[0]) == 0 { return false }
+	vv := &v.video
+	ten := p.format == .P010 || p.format == .I420_10
+	w, h := p.size.x, p.size.y
+	bpt := ten ? 2 : 1
+	cw, ch := (w + 1) / 2, (h + 1) / 2
+	flags: u32
+	if !d12_video_plane_upload(r, 0, w, h, d12_video_format(p.format, 0), bpt, p.planes[0], p.strides[0]) { return false }
+	views: [3]i32
+	if p.format == .NV12 || p.format == .P010 {
+		if !d12_video_plane_upload(r, 1, cw, ch, d12_video_format(p.format, 1), bpt * 2, p.planes[1], p.strides[1]) { return false }
+		views = {vv.planes[0].tex.srv, vv.planes[1].tex.srv, vv.planes[1].tex.srv}
+	} else {
+		if !d12_video_plane_upload(r, 1, cw, ch, d12_video_format(p.format, 1), bpt, p.planes[1], p.strides[1]) { return false }
+		if !d12_video_plane_upload(r, 2, cw, ch, d12_video_format(p.format, 2), bpt, p.planes[2], p.strides[2]) { return false }
+		views = {vv.planes[0].tex.srv, vv.planes[1].tex.srv, vv.planes[2].tex.srv}
+		flags |= VIDEO_FLAG_THREE_PLANES
+	}
+	co := video_coefficients(p)
+	if td.space == .Linear { flags |= VIDEO_FLAG_OUT_LINEAR }   // (the target's view is sRGB: written linear, stored sRGB)
+	switch p.transfer {
+	case .SDR:
+	case .PQ: flags |= VIDEO_FLAG_PQ
+	case .HLG: flags |= VIDEO_FLAG_HLG
+	}
+	vc := Video_Constants{
+		crop = {f32(p.crop_origin.x), f32(p.crop_origin.y), f32(p.crop_origin.x + p.crop_size.x), f32(p.crop_origin.y + p.crop_size.y)},
+		dim = {f32(max(w, 1)), f32(max(h, 1))},
+		rotation = u32(video_quarters(p) * 90), flags = flags, offset = co.offset, scale = co.scale, m = co.m,
+		hdr = {p.sdr_white_nits > 0 ? p.sdr_white_nits : VIDEO_SDR_WHITE_NITS, p.hdr_peak_nits > 0 ? p.hdr_peak_nits : VIDEO_HDR_PEAK_NITS, 0, 0},
+	}
+	ring, offset, ok := d12_upload(r, &vc, size_of(vc), D12_ALIGN)
+	if !ok || !d12_views_reserve(r, 3) { return false }
+	i := td.d12.format == .R8G8B8A8_UNORM_SRGB ? 1 : 0
+	if vv.pipes[i] == nil {
+		vv.pipes[i] = d12_pipeline_create(r, v.rs_video, .Video_VS, .Video_PS, td.d12.format, false, {LogicOp = .NOOP, RenderTargetWriteMask = 0xF})
+		if vv.pipes[i] == nil { return false }
+	}
+	rtv := d12_rtv_make(r, td.d12.res, td.d12.format, 0)   // (level 0: the levels below are drawn from it)
+	if rtv == 0 { return false }
+	defer d12_cpu_free(&v.rtvs, &rtv)
+	cmd := d12_cmd(r)
+	if cmd == nil { return false }
+	d12_state(r, &td.d12.resource, {.RENDER_TARGET})
+	cmd.SetGraphicsRootSignature(cmd, v.rs_video)
+	cmd.SetPipelineState(cmd, vv.pipes[i])
+	cmd.IASetPrimitiveTopology(cmd, .TRIANGLELIST)
+	cmd.SetGraphicsRootConstantBufferView(cmd, 0, d3d12.GPU_VIRTUAL_ADDRESS(ring.gpu + u64(offset)))
+	cmd.SetGraphicsRootDescriptorTable(cmd, 1, d12_views_table(r, views[:]))
+	handle := d12_cpu_handle(&v.rtvs, rtv)
+	cmd.OMSetRenderTargets(cmd, 1, &handle, false, nil)
+	viewport := d3d12.VIEWPORT{0, 0, f32(td.w), f32(td.h), 0, 1}
+	scissor := win.RECT{0, 0, i32(td.w), i32(td.h)}
+	cmd.RSSetViewports(cmd, 1, &viewport)
+	cmd.RSSetScissorRects(cmd, 1, &scissor)
+	cmd.DrawInstanced(cmd, FULLSCREEN_VERTICES, 1, 0, 0)
+	td.mips_dirty = td.mips   // (the levels are drawn from level 0 before the next frame: d12_generate_mips)
+	return true
+}
+
+}   // when HAS_D3D12

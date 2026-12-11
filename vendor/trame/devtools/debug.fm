@@ -1,0 +1,70 @@
+#module devtools
+
+// The program's debug panels (trame:debug, src/md/features/debug-panel.md) for the tools: Toolkit.debugPanels lists them
+// and their values, Toolkit.debugSet {path, value} sets one, Toolkit.debugPress {path} presses an act. On the interface
+// thread before this frame's build: the program's code under the call runs there, and the build shows it.
+
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:strings"
+debug :: #import "../debug"
+#import "../ui"
+#import "std:memory"
+#import "std:os"
+
+// "": answered in `sb`; else why not.
+@(private)
+debug_command :: proc(sb: ^strings.Builder, s: ^ui.State, method: string, p: json.Object) -> string {
+	switch method {
+	case "Toolkit.debugPanels":
+		debug.list(s, sb)
+		return ""
+	case "Toolkit.debugSet":
+		path := str((json.object_get(&p, "path") or_else nil))
+		if path == "" { return "debugSet: a path" }
+		text := debug_value_text((json.object_get(&p, "value") or_else nil)) or { return "debugSet: a value (a number, a bool, a string or an array of numbers)" }
+		if e := debug.set(s, path, text); e != "" { return fmt.temp("debugSet: {}", e) }
+	case "Toolkit.debugPress":
+		path := str((json.object_get(&p, "path") or_else nil))
+		if path == "" { return "debugPress: a path" }
+		if e := debug.press(s, path); e != "" { return fmt.temp("debugPress: {}", e) }
+	}
+	strings.builder_write_string(sb, "{}")
+	return ""
+}
+
+// A window served gets the debug surface: its View panel, the window's key (debug.attach).
+@(private)
+debug_attach :: proc(s: ^ui.State) { _ = debug.attach(s) }
+
+// A JSON value as the text debug.set reads: a number, a bool, a string as it is, an array of numbers as "1,2,3"; what
+// else (a curve's keys: objects, lists of lists) as its JSON text (curve-editor.md, "The tools").
+@(private)
+debug_value_text :: proc(v: json.Value) -> (text: string, ok: bool) {
+	#partial switch x in v {
+	case json.Integer: return fmt.temp("{}", x), true
+	case json.Float:   return fmt.temp("{}", x), true
+	case json.Boolean: return x ? "true" : "false", true
+	case json.String:  return x, true
+	case json.Array:
+		flat := true
+		for e in json.array_slice(&x) {
+			#partial switch _ in e {
+			case json.Array, json.Object: flat = false
+			}
+		}
+		if !flat { return debug_value_json(v) }
+		parts := (memory.make_slice(string, json.array_len(&x), context.temp_allocator) or_else nil)
+		for e, i in json.array_slice(&x) { parts[i] = debug_value_text(e) or_return }
+		return (strings.join(parts, ",", context.temp_allocator) or_else ""), true
+	case json.Object:
+		return debug_value_json(v)
+	}
+	return "", false
+}
+
+@(private)
+debug_value_json :: proc(v: json.Value) -> (text: string, ok: bool) {
+	data, err := json.marshal(v, {}, context.temp_allocator)
+	return string(data), err == .None
+}

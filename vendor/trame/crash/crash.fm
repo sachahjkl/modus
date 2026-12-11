@@ -1,0 +1,278 @@
+// Package crash: a report of each crash of a program, written by the program itself as it dies, and what the next start learns of
+// it. Nothing is sent anywhere: the report is a text file in the program's folder, for the person to open or copy.
+//
+//	install        once, at the start: the handler of crashes (Linux: the fatal signals; Windows: the unhandled exceptions)
+//	begin_session  a session runs: an end without a report (a kill, a power cut) is found at the next start
+//	end_session    the clean end of the session
+//	last_report    the report of a crash since the last clean end (the start after a crash says so)
+//	report_parse   a report's text as a Report; report_text the other way
+//
+// The handler writes the report with no allocation and no lock: its buffers are taken at install, the text is written with system
+// calls only (implemented per OS). The faulting thread's stack comes first, then every other thread's, the modules with their base
+// addresses, the last lines of the log and the settings that differ from their default (two Sources the program gives: this
+// package imports neither the log nor the configuration). The frames are addresses with their module and offset: what
+// toolbox.crash_symbolize names offline with the build's map or binary.
+//
+// Importing the package does nothing: a program opts in with one call to install.
+#module crash
+
+#import "base:intrinsics"
+#import "base:runtime"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:text/strconv"
+#import "std:strings"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
+#import "../fsx"
+#import "../platform"
+
+// What a report's file name ends with, and the names of the folder's other files.
+REPORT_EXTENSION :: ".txt"
+SESSION_PREFIX :: "session"        // session-<pid>.txt: a session of that process runs, its id and start (begin_session)
+CLEAN_END_FILE :: "clean-end.txt"  // the start of the last session that ended cleanly (end_session): a report older than it was seen
+// The prefixes of the reports' file names, by kind.
+CRASH_PREFIX :: "crash"
+UNCLEAN_PREFIX :: "unclean"
+EXIT_PREFIX :: "exit"
+
+// The room for each text the handler keeps (longer text is cut).
+NAME_BYTES :: 128
+DIR_BYTES :: 1024
+SOURCE_BYTES :: 64 * 1024   // what a Source may give
+
+// Writes text into `buf` and returns how many bytes it wrote. It runs in the crash handler, on a thread that may hold any lock: it
+// allocates nothing, takes no lock and waits for nothing (copy a snapshot the program keeps).
+Source_Proc :: proc "contextless" (user: rawptr, buf: []u8) -> int
+
+Source :: struct {
+	text: Source_Proc,   // nil: no such section
+	user: rawptr,
+}
+
+Install_Options :: struct {
+	program:    string,   // the program's name: its report folder and the report's "program" line
+	version:    string,
+	commit:     string,   // the source's commit ("": not known)
+	report_dir: string,   // "": platform.user_dir(.State, program)/crashes
+	minidump:   bool,     // Windows: a minidump beside each report (<report>.dmp)
+	log_tail:   Source,   // the last lines of the log (tk_log.tail)
+	settings:   Source,   // the settings that differ from their default, one per line
+}
+
+// What install keeps for the handler, in fixed buffers: nothing is allocated while the process is crashing.
+@(private)
+Kept :: struct {
+	installed: i32,   // (atomic)
+	program:   [NAME_BYTES]u8, program_len: int,
+	version:   [NAME_BYTES]u8, version_len: int,
+	commit:    [NAME_BYTES]u8, commit_len: int,
+	build:     [NAME_BYTES]u8, build_len: int,
+	dir:       [DIR_BYTES]u8, dir_len: int,
+	minidump:  bool,
+	log_tail:  Source,
+	settings:  Source,
+	source:    [SOURCE_BYTES]u8,   // what a Source gives, in the handler
+	session_open: i32,             // (atomic) begin_session ran, end_session not yet
+}
+
+@(private)
+kept: Kept
+
+@(private) kept_program :: proc "contextless" () -> string { return string(kept.program[:kept.program_len]) }
+@(private) kept_version :: proc "contextless" () -> string { return string(kept.version[:kept.version_len]) }
+@(private) kept_commit :: proc "contextless" () -> string { return string(kept.commit[:kept.commit_len]) }
+@(private) kept_build :: proc "contextless" () -> string { return string(kept.build[:kept.build_len]) }
+@(private) kept_dir :: proc "contextless" () -> string { return string(kept.dir[:kept.dir_len]) }
+
+@(private)
+keep :: proc(buf: []u8, s: string) -> int { return copy(buf, s) }
+
+// What a Source gives, through the handler's buffer, as the section `name`.
+@(private)
+write_source :: proc "contextless" (o: ^Out, name: string, s: Source) {
+	n := 0
+	if s.text != nil { n = clamp(s.text(s.user, kept.source[:]), 0, len(kept.source)) }
+	out_text_section(o, name, kept.source[:n])
+}
+
+// Installs the handler of crashes, once for the process (a second call does nothing and returns false). False too where this system
+// has no handler (fallback backend): begin_session and last_report still work there.
+install :: proc(o: Install_Options) -> bool {
+	if intrinsics.atomic_exchange(&kept.installed, 1) != 0 { return false }
+	kept.program_len = keep(kept.program[:], o.program)
+	kept.version_len = keep(kept.version[:], o.version)
+	kept.commit_len = keep(kept.commit[:], o.commit)
+	dir := o.report_dir
+	if dir == "" { dir = default_report_dir(o.program, context.temp_allocator) }
+	kept.dir_len = keep(kept.dir[:], dir)
+	kept.minidump = o.minidump
+	kept.log_tail, kept.settings = o.log_tail, o.settings
+	kept.build_len = read_build(kept.build[:])
+	return install_handler()
+}
+
+// The folder where `program`'s reports go when Install_Options.report_dir is "": platform.user_dir(.State, program)/crashes ("": the system
+// has no such folder).
+default_report_dir :: proc(program: string, allocator: Allocator = context.allocator) -> string {
+	state := platform.user_dir(.State, program, context.temp_allocator)
+	if state == "" { return "" }
+	return (strings.concatenate([]string{state, "/crashes"}, allocator) or_else "")
+}
+
+// The folder of the reports install was given ("": install was not called).
+report_dir :: proc() -> string { return kept_dir() }
+
+// The build of the running executable, as a report names it (Linux: its GNU build id, Windows: its PE time stamp and size).
+build_id :: proc() -> string { return kept_build() }
+
+// (SYSTEM_NAME, the system as a report names it, "<os> <arch>": defined per OS)
+
+////////////////////////////////
+// Sessions
+
+// A session starts. A file of its own in the report folder says it runs (session_file: its process id and start); end_session
+// removes it. Every session file found here whose process is gone (or whose id now names another process) is a session that
+// ended with no report at all (a kill, the out-of-memory killer, a power cut, a fail-fast): this writes an "unclean" report for
+// it, which last_report then gives, and removes its file. Another instance's file, its process alive, is left alone. Call it
+// at the start, after install, before the interface's loop (it reads and writes files on the calling thread).
+begin_session :: proc() {
+	dir := kept_dir()
+	if dir == "" { return }
+	fsx.make_dirs(dir)
+	pid := u64(os.pid())
+	for f in fsx.list_files(dir, context.temp_allocator) {
+		if !is_session_name(f.name) { continue }
+		path := in_dir(dir, f.name, context.temp_allocator)
+		prev := fsx.read_all(path, context.temp_allocator) or { continue }
+		s := parse_session(string(prev))
+		if s.pid == 0 || s.pid == pid { continue }
+		now, alive := process_started(s.pid)
+		if alive && now == s.start { continue }
+		write_unclean(dir, s)
+		_ = fsx.delete_file(path)
+	}
+	start, _ := process_started(pid)
+	text := fmt.temp("pid: {}\nstart: {}\nprogram: {}\nversion: {}\n", pid, start, kept_program(), kept_version())
+	_ = fsx.write_atomic(in_dir(dir, session_file(pid, context.temp_allocator), context.temp_allocator), transmute([]u8)text)
+	intrinsics.atomic_store(&kept.session_open, 1)
+}
+
+// The name of the session file of process `pid`: session-<pid>.txt.
+session_file :: proc(pid: u64, allocator: Allocator = context.allocator) -> string {
+	return fmt.to_string("{}-{}{}", SESSION_PREFIX, pid, REPORT_EXTENSION, allocator = allocator)
+}
+
+// A session file's name, this version's (session-<pid>.txt) or an older one's single session.txt: both are read at a start.
+@(private)
+is_session_name :: proc(name: string) -> bool {
+	return strings.has_prefix(name, SESSION_PREFIX) && strings.has_suffix(name, REPORT_EXTENSION)
+}
+
+// The session ends cleanly: its own file goes, and becomes clean-end.txt, which keeps its time: the session's start. What was
+// written before the session began, it saw (the crash bar shows it at the start); what another instance wrote while it ran,
+// it did not, and last_report still gives it. An end whose start is older than the one clean-end.txt has says nothing new: its
+// file only goes. A thread of its own does the files, and the call waits for it (as config.user_writer_stop waits for its
+// writer): the thread that calls it at the end of the program is often the one that ran the interface, which makes no disk
+// call, and the files must be there before the process ends.
+end_session :: proc() {
+	intrinsics.atomic_store(&kept.session_open, 0)
+	dir := kept_dir()
+	if dir == "" { return }
+	t := thread.create_and_start_with_data(rawptr(&dir), session_close)
+	if t == nil { session_close(&dir); return }   // (no thread to be had: the files all the same)
+	thread.join(t)
+	thread.destroy(t)
+}
+
+@(private = "file")
+session_close :: proc(data: rawptr) {
+	dir := (^string)(data)^
+	own := in_dir(dir, session_file(u64(os.pid()), context.temp_allocator), context.temp_allocator)
+	clean := in_dir(dir, CLEAN_END_FILE, context.temp_allocator)
+	_, began, has_own := fsx.stat(own)
+	if !has_own { return }
+	_, seen, has_seen := fsx.stat(clean)
+	if !has_seen || began > seen {
+		if fsx.replace(own, clean, false) { return }
+	}
+	_ = fsx.delete_file(own)
+}
+
+// The newest report written since the last clean end: the program crashed (or was killed) last time, and can say so ("open the
+// report", "copy it"). ok is false when there is none, or the last session ended cleanly after it. Reads the folder on the calling thread.
+last_report :: proc(allocator: Allocator = context.allocator) -> (path: string, ok: bool) {
+	dir := kept_dir()
+	if dir == "" { return }
+	_, clean, has_clean := fsx.stat(in_dir(dir, CLEAN_END_FILE, context.temp_allocator))
+	best_stamp: i64
+	best := ""
+	for f in fsx.list_files(dir, context.temp_allocator) {
+		if !is_report_name(f.name) { continue }
+		full := in_dir(dir, f.name, context.temp_allocator)
+		_, stamp, good := fsx.stat(full)
+		if !good || (has_clean && stamp <= clean) { continue }
+		if best == "" || stamp > best_stamp || (stamp == best_stamp && f.name > best) {
+			best, best_stamp = f.name, stamp
+		}
+	}
+	if best == "" { return }
+	return in_dir(dir, best, allocator), true
+}
+
+// A file of the report folder, with the system's separator only: a program opens and copies last_report's path, and on
+// Windows "C:\...\crash" + "/" + name was a path with both separators.
+@(private = "file")
+in_dir :: proc(dir, name: string, allocator: Allocator) -> string {
+	p, _ := strings.join([]string{dir, name}, "/", allocator)
+	return p
+}
+
+@(private)
+is_report_name :: proc(name: string) -> bool {
+	if !strings.has_suffix(name, REPORT_EXTENSION) { return false }
+	for p in ([3]string{CRASH_PREFIX, UNCLEAN_PREFIX, EXIT_PREFIX}) {
+		if strings.has_prefix(name, p) && len(name) > len(p) && name[len(p)] == '-' { return true }
+	}
+	return false
+}
+
+@(private)
+Session :: struct {
+	pid, start:       u64,
+	program, version: string,
+}
+
+@(private)
+parse_session :: proc(text: string) -> (s: Session) {
+	rest := text
+	for line in strings.lines_iterator(&rest) {
+		key, value, ok := split_field(strings.trim_right(line, "\r"))
+		if !ok { continue }
+		switch key {
+		case "pid":     s.pid, _ = strconv.parse_u64(value, 10)
+		case "start":   s.start, _ = strconv.parse_u64(value, 10)
+		case "program": s.program = value
+		case "version": s.version = value
+		}
+	}
+	return
+}
+
+// The report of a session that ended with none of its own.
+@(private)
+write_unclean :: proc(dir: string, s: Session) {
+	now := unix_now()
+	date_buf, name_buf: [64]u8
+	r := Report{
+		program = s.program, version = s.version, system = SYSTEM_NAME, date = out_date(date_buf[:], now), pid = s.pid,
+		kind = KIND_UNCLEAN, reason = UNCLEAN_REASON, complete = true,
+	}
+	text := report_text(r, context.temp_allocator)
+	name := out_report_name(name_buf[:], UNCLEAN_PREFIX, now, s.pid)
+	_ = fsx.write_atomic(in_dir(dir, name, context.temp_allocator), transmute([]u8)text)
+}
+
+@(private)
+unix_now :: proc() -> i64 { secs, _ := time.instant_to_unix_seconds(time.instant_now()); return secs }

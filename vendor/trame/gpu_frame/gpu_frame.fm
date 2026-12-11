@@ -1,0 +1,115 @@
+// Module gpu_frame: pictures of the screen that stay on the graphics card, between the compositor that draws them
+// (trame:capture) and the encoder that reads them (trame:h264). Neither of the two knows the other: the capture makes a Pool and
+// gives its images to the compositor as dmabufs, the encoder makes a Target and converts a View of an image to NV12 in it.
+//
+// Linux, NVIDIA's driver: Vulkan makes the images (exported as dmabufs) and the NV12 (exported to CUDA). Nothing is
+// opened before device_open; a system without it answers false, and the recording goes through the processor.
+//
+// Every call blocks (the driver, a fence): a worker's. Each failure is an answer, never a crash: the caller goes back to
+// pixels in memory. See src/md/features/gpu-recording.md.
+#module gpu_frame
+
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:os"
+
+// The images of a pool: the frame given last, the one before it (still readable), the one the compositor draws.
+POOL_IMAGES :: 3
+
+// DRM's four characters of the two formats taken: B, G, R, then X or A, in memory.
+FOURCC_XRGB8888 :: u32(0x34325258)
+FOURCC_ARGB8888 :: u32(0x34325241)
+
+// What a test makes fail (Stream_Options.gpu_fault): each step that can, as if the driver or the compositor had.
+Fault :: enum u8 {
+	None,
+	No_Vulkan,       // no loader, or no device of a kind taken
+	No_Modifier,     // no layout that both sides take
+	Pool,            // the images cannot be made
+	Buffer_Refused,  // the compositor does not take the dmabufs
+	Buffer_Late,     // it answers for them after the wait for it
+	Import,          // the encoder's driver does not take the NV12
+	Device_Lost,     // the third conversion fails, and every one after it
+	Late,            // the third conversion's job runs past its time, and ends after it
+	Stuck,           // the same, and nothing ever sees it end
+	Unfinished,      // the compositor gives the third frame, and every one after it, before it has drawn it
+	Unfinished_Once, // the first frame only (or a finished one taken for such)
+}
+FAULT_AT :: 3
+
+// What an encoder reads: a part of an image, upright.
+View :: struct {
+	image:    ^Image,   // nil: no picture on the card
+	x, y:     i32,      // the part's place and size, pixels of the upright picture
+	width:    i32,
+	height:   i32,
+	turn:     u8,       // wl_output.transform's values: how the image is turned
+	y_invert: bool,     // its rows are bottom to top
+}
+
+Status :: enum u8 {
+	Done,
+	Unfinished,   // the image still holds what it was filled with: the compositor had not drawn it all
+	Failed,
+}
+
+// The recording leaves the card: whoever finds that it does not work says so here, and the stream that owns the image
+// gives pixels from its next frame on. Any thread.
+refuse :: proc(image: ^Image) {
+	if image == nil || image.pool == nil { return }
+	intrinsics.atomic_store(&image.pool.refused, true)
+}
+
+refused :: proc(pool: ^Pool) -> bool { return pool != nil && intrinsics.atomic_load(&pool.refused) }
+
+// How many frames in a row may be unfinished before the recording leaves the card: a compositor that never draws in time.
+// One is dropped and asked again: it may have been a finished one that shows the colour by chance.
+UNFINISHED_MAX :: 3
+
+// The frame of `image` was not finished in the time given to it: dropped. The stream asks it again, at once; after
+// UNFINISHED_MAX in a row it leaves the card (refuse). Any thread.
+unfinished :: proc(image: ^Image) {
+	if image == nil || image.pool == nil { return }
+	if intrinsics.atomic_add(&image.pool.unfinished_run, 1) + 1 >= UNFINISHED_MAX {
+		refuse(image)
+	} else {
+		intrinsics.atomic_store(&image.pool.again, true)
+	}
+}
+
+// The frame of `image` was read.
+finished :: proc(image: ^Image) {
+	if image == nil || image.pool == nil { return }
+	intrinsics.atomic_store(&image.pool.unfinished_run, 0)
+}
+
+// Whether a frame must be asked again, said once.
+again_take :: proc(pool: ^Pool) -> bool { return pool != nil && intrinsics.atomic_exchange(&pool.again, false) }
+
+// The buffer pixel under an upright pixel of `v`: buffer x = x * to_x[0] + y * to_x[1] + to_x[2], and y with to_y.
+// (frame_from_buffer_into's turns, as one linear map for the shader: the tests hold the two equal.)
+view_map :: proc(v: View, buffer_width, buffer_height: i32) -> (to_x, to_y: [3]i32) {
+	w, h := buffer_width, buffer_height
+	quarter := v.turn & 1 != 0
+	upright_w := quarter ? h : w
+	// the upright x as the turn reads it: mirrored when flipped
+	sign, from := i32(1), v.x
+	if v.turn >= 4 { sign, from = -1, upright_w - 1 - v.x }
+	switch v.turn & 3 {
+	case 0: to_x, to_y = {sign, 0, from}, {0, 1, v.y}
+	case 1: to_x, to_y = {0, 1, v.y}, {-sign, 0, h - 1 - from}
+	case 2: to_x, to_y = {-sign, 0, w - 1 - from}, {0, -1, h - 1 - v.y}
+	case 3: to_x, to_y = {0, -1, w - 1 - v.y}, {sign, 0, from}
+	}
+	if v.y_invert { to_y = {-to_y[0], -to_y[1], h - 1 - to_y[2]} }
+	return
+}
+
+// The modifiers of both lists, in the first one's order.
+modifiers_common :: proc(a, b: []u64, allocator: Allocator = context.temp_allocator) -> []u64 {
+	out := collections.array_make(u64, 0, allocator)
+	for m in a {
+		for n in b { if m == n { collections.append(&out, m); break } }
+	}
+	return collections.to_slice(&out)
+}

@@ -1,0 +1,1026 @@
+// Pure, identity-anchored AST patcher for `.fm` source files (`std:lang/lexer`, `std:lang/parser`, `std:crypto`).
+#module designer
+
+#import "std:collections"
+crypto :: #import "std:hash/blake3"
+fmt :: #import "std:format"
+#import "std:lang/lexer"
+#import "std:math"
+#import "std:memory"
+#import "std:lang/parser"
+#import "std:reflect"
+#import "std:slice"
+#import "std:strings"
+
+Patch_Entry :: struct {
+	field_name:     string,
+	literal_source: string,
+}
+
+Patch_Status :: enum u8 {
+	Ok,
+	No_Changes,
+	Parse_Error,
+	Anchor_Not_Found,
+	Expression_Locked,
+	Conflict,
+	Verify_Failed,
+}
+
+Patch_Result :: struct {
+	status:       Patch_Status,
+	patched:      string,
+	diff:         string,
+	message:      string,
+	locked_field: string,
+	new_hash:     crypto.Digest,
+}
+
+patch_result_destroy :: proc(r: ^Patch_Result, allocator: Allocator = context.allocator) {
+	if len(r.patched) > 0 do memory.free(r.patched, allocator)
+	if len(r.diff) > 0 do memory.free(r.diff, allocator)
+	if len(r.message) > 0 do memory.free(r.message, allocator)
+	if len(r.locked_field) > 0 do memory.free(r.locked_field, allocator)
+	r^ = {}
+}
+
+@(private = "file")
+Span_Edit :: struct {
+	start:       int,
+	end:         int,
+	replacement: string,
+}
+
+// Re-anchors on `target_symbol` (or struct `type_name` defaults when `target_symbol == ""`), patches only dirty
+// field literals in descending byte-span order while preserving comments and surrounding whitespace byte-for-byte,
+// verifies the patched result parses without errors, and returns a unified line diff.
+patch_source :: proc(
+	allocator:            Allocator,
+	source:               string,
+	expected_hash:        Maybe(crypto.Digest),
+	target_symbol:        string,
+	type_name:            string,
+	entries:              []Patch_Entry,
+	force_overwrite_expr: bool = false,
+) -> Patch_Result {
+	cur_hash := crypto.hash(source)
+	if exp, has_exp := expected_hash.?; has_exp {
+		if cur_hash != exp {
+			return Patch_Result{
+				status   = .Conflict,
+				message  = (strings.clone("source file changed on disk since last sync", allocator) or_else ""),
+				new_hash = cur_hash,
+			}
+		}
+	}
+
+	if len(entries) == 0 {
+		return Patch_Result{
+			status   = .No_Changes,
+			patched  = (strings.clone(source, allocator) or_else ""),
+			new_hash = cur_hash,
+		}
+	}
+
+	parse_buf_size := max(len(source) * 192 + 256 * 1024, 1024 * 1024)
+	parse_buf := (memory.make_slice(u8, parse_buf_size, allocator) or_else nil)
+	defer memory.free(parse_buf, allocator)
+
+	parse_arena := memory.arena_make(parse_buf)
+	ast, parsed := parser.parse_source(source, memory.arena_allocator(&parse_arena))
+	if !parsed || ast.had_error {
+		msg := ast.error_text != "" ? ast.error_text : "failed to parse source file"
+		return Patch_Result{
+			status   = .Parse_Error,
+			message  = (strings.clone(msg, allocator) or_else ""),
+			new_hash = cur_hash,
+		}
+	}
+
+	comp_node := parser.NO_NODE
+	struct_node := parser.NO_NODE
+	if target_symbol != "" {
+		comp_node = find_compound_anchor(&ast, ast.nodes[ast.root].a, target_symbol)
+	} else if type_name != "" {
+		struct_node = find_struct_anchor(&ast, ast.nodes[ast.root].a, type_name)
+	}
+
+	if comp_node == parser.NO_NODE && struct_node == parser.NO_NODE {
+		label := target_symbol != "" ? target_symbol : type_name
+		return Patch_Result{
+			status   = .Anchor_Not_Found,
+			message  = fmt.to_string("could not locate declaration '{}'", label, allocator = allocator),
+			new_hash = cur_hash,
+		}
+	}
+
+	edits := collections.array_make(Span_Edit, len(entries) + 2, allocator)
+	defer collections.destroy(&edits)
+
+	owned_inserts := collections.array_make(string, 2, allocator)
+	defer {
+		for s in collections.to_slice(&owned_inserts) {
+			memory.free(s, allocator)
+		}
+		collections.destroy(&owned_inserts)
+	}
+
+	handled := (memory.make_slice(bool, len(entries), allocator) or_else nil)
+	defer memory.free(handled, allocator)
+
+	if comp_node != parser.NO_NODE {
+		comp := ast.nodes[comp_node]
+		for cur := comp.b; cur != parser.NO_NODE; cur = ast.nodes[cur].next {
+			n := ast.nodes[cur]
+			if n.kind != .Field_Init || (n.flags & parser.NODE_FLAG_KEYED_INIT) != 0 {
+				continue
+			}
+			fname := tok_text(&ast, n.token)
+			idx := find_entry_index(entries, fname)
+			if idx < 0 { continue }
+			handled[idx] = true
+
+			val_start, val_end, span_ok := field_init_value_span(&ast, n.token)
+			if !span_ok { continue }
+			if source[val_start:val_end] == entries[idx].literal_source { continue }
+
+			if !force_overwrite_expr && !is_editable_literal_expr(&ast, n.a) {
+				return Patch_Result{
+					status       = .Expression_Locked,
+					locked_field = (strings.clone(fname, allocator) or_else ""),
+					message      = fmt.to_string("field '{}' is initialized by a non-literal expression", fname, allocator = allocator),
+					new_hash     = cur_hash,
+				}
+			}
+
+			collections.append(&edits, Span_Edit{
+				start       = val_start,
+				end         = val_end,
+				replacement = entries[idx].literal_source,
+			})
+		}
+
+		// Collect missing entries to insert cleanly before the closing `}`.
+		missing := collections.array_make(Patch_Entry, 0, allocator)
+		defer collections.destroy(&missing)
+		for e, i in entries {
+			if !handled[i] {
+				collections.append(&missing, e)
+			}
+		}
+
+		if missing.count > 0 {
+			open_tok := comp.token
+			close_tok := matching_close_brace(&ast, open_tok) or {
+				return Patch_Result{
+					status   = .Parse_Error,
+					message  = (strings.clone("unterminated compound literal", allocator) or_else ""),
+					new_hash = cur_hash,
+				}
+			}
+			append_compound_insertions(
+				allocator,
+				&ast,
+				comp_node,
+				open_tok,
+				close_tok,
+				collections.to_slice(&missing),
+				&edits,
+				&owned_inserts,
+			)
+		}
+	} else {
+		// Struct default initializers fallback.
+		st := ast.nodes[struct_node]
+		for cur := st.a; cur != parser.NO_NODE; cur = ast.nodes[cur].next {
+			n := ast.nodes[cur]
+			if n.kind != .Field { continue }
+			fname := tok_text(&ast, n.token)
+			idx := find_entry_index(entries, fname)
+			if idx < 0 { continue }
+			handled[idx] = true
+
+			if n.b != parser.NO_NODE {
+				val_start, val_end, span_ok := struct_field_default_span(&ast, n.token)
+				if !span_ok { continue }
+				if source[val_start:val_end] == entries[idx].literal_source { continue }
+
+				if !force_overwrite_expr && !is_editable_literal_expr(&ast, n.b) {
+					return Patch_Result{
+						status       = .Expression_Locked,
+						locked_field = (strings.clone(fname, allocator) or_else ""),
+						message      = fmt.to_string("field '{}' default is a non-literal expression", fname, allocator = allocator),
+						new_hash     = cur_hash,
+					}
+				}
+				collections.append(&edits, Span_Edit{
+					start       = val_start,
+					end         = val_end,
+					replacement = entries[idx].literal_source,
+				})
+			} else {
+				ins_pos, ok := struct_field_end_pos(&ast, n.token)
+				if ok {
+					ins := fmt.to_string(" = {}", entries[idx].literal_source, allocator = allocator)
+					collections.append(&owned_inserts, ins)
+					collections.append(&edits, Span_Edit{
+						start       = ins_pos,
+						end         = ins_pos,
+						replacement = ins,
+					})
+				}
+			}
+		}
+	}
+
+	if edits.count == 0 {
+		return Patch_Result{
+			status   = .No_Changes,
+			patched  = (strings.clone(source, allocator) or_else ""),
+			new_hash = cur_hash,
+		}
+	}
+
+	// Sort spans in descending `start` order (tie-break by descending `end`) and verify non-overlap.
+	edit_slice := collections.to_slice(&edits)
+	slice.sort_by(edit_slice, proc(a, b: Span_Edit) -> bool {
+		if a.start != b.start do return a.start > b.start
+		return a.end > b.end
+	})
+	for i := 1; i < len(edit_slice); i += 1 {
+		if edit_slice[i].end > edit_slice[i - 1].start {
+			return Patch_Result{
+				status   = .Verify_Failed,
+				message  = (strings.clone("overlapping byte spans computed", allocator) or_else ""),
+				new_hash = cur_hash,
+			}
+		}
+	}
+
+	// Splice in descending order by applying edits over a mutable copy (or single-pass reverse walk).
+	patched := splice_descending(allocator, source, edit_slice)
+	if patched == source {
+		return Patch_Result{
+			status   = .No_Changes,
+			patched  = patched,
+			new_hash = cur_hash,
+		}
+	}
+
+	// Re-parse patched source to guarantee valid syntax before any write.
+	verify_buf_size := max(len(patched) * 192 + 256 * 1024, 1024 * 1024)
+	verify_buf := (memory.make_slice(u8, verify_buf_size, allocator) or_else nil)
+	defer memory.free(verify_buf, allocator)
+	verify_arena := memory.arena_make(verify_buf)
+	verify_ast, verify_ok := parser.parse_source(patched, memory.arena_allocator(&verify_arena))
+	if !verify_ok || verify_ast.had_error {
+		err_msg := verify_ast.error_text != "" ? verify_ast.error_text : "patched source failed verification parse"
+		memory.free(patched, allocator)
+		return Patch_Result{
+			status   = .Verify_Failed,
+			message  = (strings.clone(err_msg, allocator) or_else ""),
+			new_hash = cur_hash,
+		}
+	}
+
+	new_hash := crypto.hash(patched)
+	diff := build_unified_diff(allocator, source, patched)
+	return Patch_Result{
+		status   = .Ok,
+		patched  = patched,
+		diff     = diff,
+		new_hash = new_hash,
+	}
+}
+
+@(private = "file")
+tok_text :: proc(a: ^parser.Ast, tok: u32) -> string {
+	if int(tok) >= len(a.tokens) do return ""
+	return lexer.token_text(a.source, a.tokens[tok])
+}
+
+@(private = "file")
+find_entry_index :: proc(entries: []Patch_Entry, name: string) -> int {
+	for e, i in entries {
+		if e.field_name == name do return i
+	}
+	return -1
+}
+
+@(private = "file")
+unwrap_compound :: proc(a: ^parser.Ast, node_id: u32) -> u32 {
+	cur := node_id
+	for depth := 0; depth < 16 && cur != parser.NO_NODE && int(cur) < len(a.nodes); depth += 1 {
+		n := a.nodes[cur]
+		#partial switch n.kind {
+		case .Expr_Compound:
+			return cur
+		case .Expr_Cast, .Expr_Transmute:
+			cur = n.b
+		case .Expr_Unary:
+			cur = n.a
+		case:
+			return parser.NO_NODE
+		}
+	}
+	return parser.NO_NODE
+}
+
+@(private = "file")
+find_compound_anchor :: proc(a: ^parser.Ast, head: u32, symbol: string) -> u32 {
+	for cur := head; cur != parser.NO_NODE; cur = a.nodes[cur].next {
+		n := a.nodes[cur]
+		#partial switch n.kind {
+		case .Decl_Const, .Decl_Var:
+			if tok_text(a, n.token) == symbol {
+				if comp := unwrap_compound(a, n.b); comp != parser.NO_NODE {
+					return comp
+				}
+			}
+		case .Decl_When:
+			if found := find_compound_anchor(a, n.b, symbol); found != parser.NO_NODE do return found
+			if found := find_compound_anchor(a, n.c, symbol); found != parser.NO_NODE do return found
+		}
+	}
+	return parser.NO_NODE
+}
+
+@(private = "file")
+find_struct_anchor :: proc(a: ^parser.Ast, head: u32, type_name: string) -> u32 {
+	for cur := head; cur != parser.NO_NODE; cur = a.nodes[cur].next {
+		n := a.nodes[cur]
+		#partial switch n.kind {
+		case .Decl_Struct:
+			if tok_text(a, n.token) == type_name do return cur
+		case .Decl_When:
+			if found := find_struct_anchor(a, n.b, type_name); found != parser.NO_NODE do return found
+			if found := find_struct_anchor(a, n.c, type_name); found != parser.NO_NODE do return found
+		}
+	}
+	return parser.NO_NODE
+}
+
+// Returns true only when `node_id` is a plain literal (scalar, signed number, string, bool, enum shorthand,
+// or nested compound literal of plain literals). Non-literal expressions such as `BASE_W * 2` or calls return false.
+@(private = "file")
+is_editable_literal_expr :: proc(a: ^parser.Ast, node_id: u32) -> bool {
+	if node_id == parser.NO_NODE || int(node_id) >= len(a.nodes) do return false
+	n := a.nodes[node_id]
+	#partial switch n.kind {
+	case .Expr_Int, .Expr_Float, .Expr_String, .Expr_Char, .Expr_Bool, .Expr_Nil:
+		return true
+	case .Expr_Selector:
+		// Enum shorthand `.Center` has no left-hand operand (`n.a == NO_NODE`).
+		return n.a == parser.NO_NODE
+	case .Expr_Unary:
+		if int(n.token) >= len(a.tokens) do return false
+		op := a.tokens[n.token].kind
+		if op != .Plus && op != .Minus do return false
+		if n.a == parser.NO_NODE || int(n.a) >= len(a.nodes) do return false
+		ak := a.nodes[n.a].kind
+		return ak == .Expr_Int || ak == .Expr_Float
+	case .Expr_Compound:
+		for cur := n.b; cur != parser.NO_NODE; cur = a.nodes[cur].next {
+			elem := a.nodes[cur]
+			if elem.kind == .Field_Init {
+				if !is_editable_literal_expr(a, elem.a) do return false
+			} else {
+				if !is_editable_literal_expr(a, cur) do return false
+			}
+		}
+		return true
+	case:
+		return false
+	}
+}
+
+@(private = "file")
+field_init_value_span :: proc(a: ^parser.Ast, field_tok: u32) -> (start, end: int, ok: bool) {
+	eq_tok := int(field_tok) + 1
+	if eq_tok >= len(a.tokens) || a.tokens[eq_tok].kind != .Assign do return 0, 0, false
+	start_tok := eq_tok + 1
+	if start_tok >= len(a.tokens) do return 0, 0, false
+
+	depth := 0
+	cur := start_tok
+	for cur < len(a.tokens) {
+		k := a.tokens[cur].kind
+		if depth == 0 && (k == .Comma || k == .Right_Brace || k == .End_Of_File) {
+			break
+		}
+		if k == .Left_Paren || k == .Left_Brace || k == .Left_Bracket {
+			depth += 1
+		} else if k == .Right_Paren || k == .Right_Brace || k == .Right_Bracket {
+			if depth > 0 do depth -= 1
+		}
+		cur += 1
+	}
+	if cur <= start_tok do return 0, 0, false
+	first := a.tokens[start_tok]
+	last := a.tokens[cur - 1]
+	return int(first.start), int(last.start + last.length), true
+}
+
+@(private = "file")
+struct_field_default_span :: proc(a: ^parser.Ast, name_tok: u32) -> (start, end: int, ok: bool) {
+	cur := int(name_tok) + 1
+	depth := 0
+	eq_tok := -1
+	for cur < len(a.tokens) {
+		k := a.tokens[cur].kind
+		if depth == 0 {
+			if k == .Assign {
+				eq_tok = cur
+				break
+			}
+			if k == .Comma || k == .Semicolon || k == .Right_Brace || k == .End_Of_File {
+				break
+			}
+		}
+		if k == .Left_Paren || k == .Left_Brace || k == .Left_Bracket {
+			depth += 1
+		} else if k == .Right_Paren || k == .Right_Brace || k == .Right_Bracket {
+			if depth > 0 do depth -= 1
+		}
+		cur += 1
+	}
+	if eq_tok < 0 || eq_tok + 1 >= len(a.tokens) do return 0, 0, false
+	start_tok := eq_tok + 1
+	depth = 0
+	cur = start_tok
+	for cur < len(a.tokens) {
+		k := a.tokens[cur].kind
+		if depth == 0 && (k == .Comma || k == .Semicolon || k == .Right_Brace || k == .End_Of_File) {
+			break
+		}
+		if k == .Left_Paren || k == .Left_Brace || k == .Left_Bracket {
+			depth += 1
+		} else if k == .Right_Paren || k == .Right_Brace || k == .Right_Bracket {
+			if depth > 0 do depth -= 1
+		}
+		cur += 1
+	}
+	if cur <= start_tok do return 0, 0, false
+	first := a.tokens[start_tok]
+	last := a.tokens[cur - 1]
+	return int(first.start), int(last.start + last.length), true
+}
+
+@(private = "file")
+struct_field_end_pos :: proc(a: ^parser.Ast, name_tok: u32) -> (pos: int, ok: bool) {
+	cur := int(name_tok) + 1
+	depth := 0
+	for cur < len(a.tokens) {
+		k := a.tokens[cur].kind
+		if depth == 0 && (k == .Comma || k == .Semicolon || k == .Right_Brace || k == .End_Of_File) {
+			break
+		}
+		if k == .Left_Paren || k == .Left_Brace || k == .Left_Bracket {
+			depth += 1
+		} else if k == .Right_Paren || k == .Right_Brace || k == .Right_Bracket {
+			if depth > 0 do depth -= 1
+		}
+		cur += 1
+	}
+	if cur <= int(name_tok) + 1 do return 0, false
+	last := a.tokens[cur - 1]
+	return int(last.start + last.length), true
+}
+
+@(private = "file")
+matching_close_brace :: proc(a: ^parser.Ast, open_tok: u32) -> (close_tok: u32, ok: bool) {
+	if int(open_tok) >= len(a.tokens) || a.tokens[open_tok].kind != .Left_Brace do return 0, false
+	depth := 0
+	for i := int(open_tok); i < len(a.tokens); i += 1 {
+		k := a.tokens[i].kind
+		if k == .Left_Brace {
+			depth += 1
+		} else if k == .Right_Brace {
+			depth -= 1
+			if depth == 0 do return u32(i), true
+		}
+	}
+	return 0, false
+}
+
+@(private = "file")
+line_indent_before :: proc(source: string, byte_pos: int) -> string {
+	p := byte_pos
+	if p > len(source) do p = len(source)
+	line_start := p
+	for line_start > 0 && source[line_start - 1] != '\n' {
+		line_start -= 1
+	}
+	end := line_start
+	for end < p && (source[end] == ' ' || source[end] == '\t') {
+		end += 1
+	}
+	return source[line_start:end]
+}
+
+@(private = "file")
+append_compound_insertions :: proc(
+	allocator:     Allocator,
+	a:             ^parser.Ast,
+	comp_node:     u32,
+	open_tok:      u32,
+	close_tok:     u32,
+	missing:       []Patch_Entry,
+	edits:         ^collections.Array(Span_Edit),
+	owned_inserts: ^collections.Array(string),
+) {
+	source := a.source
+	open_byte := int(a.tokens[open_tok].start)
+	close_byte := int(a.tokens[close_tok].start)
+	non_empty := close_tok > open_tok + 1
+	has_trailing_comma := non_empty && a.tokens[close_tok - 1].kind == .Comma
+
+	is_multiline := strings.index_byte(source[open_byte:close_byte], '\n') >= 0
+	if is_multiline {
+		// Detect indentation from first field if available, else opening brace line + tab.
+		field_indent := "\t"
+		first_item := a.nodes[comp_node].b
+		if first_item != parser.NO_NODE && int(a.nodes[first_item].token) < len(a.tokens) {
+			ftok := a.tokens[a.nodes[first_item].token]
+			detected := line_indent_before(source, int(ftok.start))
+			if len(detected) > 0 do field_indent = detected
+		} else {
+			base_indent := line_indent_before(source, open_byte)
+			field_indent = strings.concatenate([]string{base_indent, "\t"}, allocator) or_else "\t"
+			collections.append(owned_inserts, field_indent)
+		}
+
+		// Ensure the last existing item ends with a comma before any inline comment on its line.
+		if non_empty && !has_trailing_comma {
+			prev := a.tokens[close_tok - 1]
+			comma_pos := int(prev.start + prev.length)
+			collections.append(edits, Span_Edit{
+				start       = comma_pos,
+				end         = comma_pos,
+				replacement = ",",
+			})
+		}
+
+		// Insert new lines right at the start of the closing `}` line (after the last `\n` before `}`).
+		ins_pos := close_byte
+		for ins_pos > open_byte && source[ins_pos - 1] != '\n' {
+			ins_pos -= 1
+		}
+
+		b := strings.builder_make(0, allocator)
+		for e in missing {
+			strings.builder_write_string(&b, field_indent)
+			strings.builder_write_string(&b, e.field_name)
+			strings.builder_write_string(&b, " = ")
+			strings.builder_write_string(&b, e.literal_source)
+			strings.builder_write_string(&b, ",\n")
+		}
+		ins := strings.to_string(&b)
+		collections.append(owned_inserts, ins)
+		collections.append(edits, Span_Edit{
+			start       = ins_pos,
+			end         = ins_pos,
+			replacement = ins,
+		})
+	} else {
+		b := strings.builder_make(0, allocator)
+		if non_empty {
+			if has_trailing_comma {
+				strings.builder_write_string(&b, " ")
+			} else {
+				strings.builder_write_string(&b, ", ")
+			}
+		}
+		for e, i in missing {
+			if i > 0 do strings.builder_write_string(&b, ", ")
+			strings.builder_write_string(&b, e.field_name)
+			strings.builder_write_string(&b, " = ")
+			strings.builder_write_string(&b, e.literal_source)
+		}
+		ins := strings.to_string(&b)
+		collections.append(owned_inserts, ins)
+		collections.append(edits, Span_Edit{
+			start       = close_byte,
+			end         = close_byte,
+			replacement = ins,
+		})
+	}
+}
+
+// Applies sorted descending non-overlapping edits to produce the patched source in a single allocation.
+@(private = "file")
+splice_descending :: proc(allocator: Allocator, source: string, desc_edits: []Span_Edit) -> string {
+	total_len := len(source)
+	for e in desc_edits {
+		total_len += len(e.replacement) - (e.end - e.start)
+	}
+	if total_len < 0 do total_len = 0
+	out := (memory.make_slice(u8, total_len, allocator) or_else nil)
+
+	// Walk edits from the end of the source backward (descending `start` order).
+	src_tail := len(source)
+	dst_tail := total_len
+	for e in desc_edits {
+		suffix_len := src_tail - e.end
+		if suffix_len > 0 {
+			dst_tail -= suffix_len
+			copy(out[dst_tail : dst_tail + suffix_len], source[e.end : src_tail])
+		}
+		rep_len := len(e.replacement)
+		if rep_len > 0 {
+			dst_tail -= rep_len
+			copy(out[dst_tail : dst_tail + rep_len], e.replacement)
+		}
+		src_tail = e.start
+	}
+	if src_tail > 0 {
+		copy(out[:src_tail], source[:src_tail])
+	}
+	return string(out)
+}
+
+// Builds a clean unified line diff between `before` and `after` with 2 lines of surrounding context.
+build_unified_diff :: proc(allocator: Allocator, before, after: string) -> string {
+	old_lines := split_lines_no_cr(allocator, before)
+	defer memory.free(old_lines, allocator)
+	new_lines := split_lines_no_cr(allocator, after)
+	defer memory.free(new_lines, allocator)
+
+	prefix := 0
+	for prefix < len(old_lines) && prefix < len(new_lines) && old_lines[prefix] == new_lines[prefix] {
+		prefix += 1
+	}
+	if prefix == len(old_lines) && prefix == len(new_lines) {
+		return ""
+	}
+
+	suffix := 0
+	for suffix < len(old_lines) - prefix && suffix < len(new_lines) - prefix &&
+	    old_lines[len(old_lines) - 1 - suffix] == new_lines[len(new_lines) - 1 - suffix] {
+		suffix += 1
+	}
+
+	old_mid := old_lines[prefix : len(old_lines) - suffix]
+	new_mid := new_lines[prefix : len(new_lines) - suffix]
+
+	Diff_Op :: struct {
+		tag:  u8, // ' ', '-', '+'
+		text: string,
+	}
+	ops := collections.array_make(Diff_Op, len(old_mid) + len(new_mid) + 8, allocator)
+	defer collections.destroy(&ops)
+
+	// Leading context (up to 2 lines).
+	ctx_before := min(2, prefix)
+	for i := prefix - ctx_before; i < prefix; i += 1 {
+		collections.append(&ops, Diff_Op{' ', old_lines[i]})
+	}
+
+	// LCS inside changed window when bounded, else straightforward remove/add block.
+	m := len(old_mid)
+	n := len(new_mid)
+	if m * n <= 8192 && m > 0 && n > 0 {
+		cols := n + 1
+		dp := (memory.make_slice(i32, (m + 1) * cols, allocator) or_else nil)
+		defer memory.free(dp, allocator)
+		for i := m - 1; i >= 0; i -= 1 {
+			for j := n - 1; j >= 0; j -= 1 {
+				if old_mid[i] == new_mid[j] {
+					dp[i * cols + j] = dp[(i + 1) * cols + (j + 1)] + 1
+				} else {
+					a := dp[(i + 1) * cols + j]
+					b := dp[i * cols + (j + 1)]
+					dp[i * cols + j] = a >= b ? a : b
+				}
+			}
+		}
+		i, j := 0, 0
+		for i < m || j < n {
+			if i < m && j < n && old_mid[i] == new_mid[j] {
+				collections.append(&ops, Diff_Op{' ', old_mid[i]})
+				i += 1
+				j += 1
+			} else if i < m && (j == n || dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)]) {
+				collections.append(&ops, Diff_Op{'-', old_mid[i]})
+				i += 1
+			} else {
+				collections.append(&ops, Diff_Op{'+', new_mid[j]})
+				j += 1
+			}
+		}
+	} else {
+		for l in old_mid do collections.append(&ops, Diff_Op{'-', l})
+		for l in new_mid do collections.append(&ops, Diff_Op{'+', l})
+	}
+
+	// Trailing context (up to 2 lines).
+	ctx_after := min(2, suffix)
+	tail_start := len(old_lines) - suffix
+	for i := 0; i < ctx_after; i += 1 {
+		collections.append(&ops, Diff_Op{' ', old_lines[tail_start + i]})
+	}
+
+	hunk_old_start := prefix - ctx_before + 1
+	hunk_new_start := prefix - ctx_before + 1
+	hunk_old_count := ctx_before + len(old_mid) + ctx_after
+	hunk_new_count := ctx_before + len(new_mid) + ctx_after
+
+	b := strings.builder_make(0, allocator)
+	fmt.write(&b, "@@ -{},{} +{},{} @@\n", hunk_old_start, hunk_old_count, hunk_new_start, hunk_new_count)
+	for op in collections.to_slice(&ops) {
+		strings.builder_write_byte(&b, op.tag)
+		strings.builder_write_string(&b, op.text)
+		strings.builder_write_byte(&b, '\n')
+	}
+	return strings.to_string(&b)
+}
+
+@(private = "file")
+split_lines_no_cr :: proc(allocator: Allocator, text: string) -> []string {
+	out := collections.array_make(string, 32, allocator)
+	rest := text
+	for line in strings.lines_iterator(&rest) {
+		collections.append(&out, strings.trim_right(line, "\r"))
+	}
+	return collections.to_slice(&out)
+}
+
+// Formats a runtime field value at `data_ptr` as a clean Formula source literal.
+format_field_literal :: proc(
+	allocator: Allocator,
+	kind:      Field_Kind,
+	data_ptr:  rawptr,
+	ti:        ^reflect.Type_Info,
+	spec:      ^Field_Spec,
+) -> string {
+	if data_ptr == nil do return ""
+	switch kind {
+	case .Float:
+		v := read_float_value(data_ptr, ti)
+		decimals := 3
+		if spec != nil && spec.has_range && spec.range.step > 0 && spec.range.step < 0.001 {
+			decimals = 4
+		}
+		return format_clean_float(allocator, v, decimals)
+	case .Int:
+		signed, sv, uv := read_int_value(data_ptr, ti)
+		if signed {
+			return fmt.to_string("{}", sv, allocator = allocator)
+		}
+		return fmt.to_string("{}", uv, allocator = allocator)
+	case .Bool:
+		v := read_bool_value(data_ptr, ti)
+		return (strings.clone(v ? "true" : "false", allocator) or_else "")
+	case .String:
+		s := (^string)(data_ptr)^
+		return format_quoted_string(allocator, s)
+	case .Color:
+		c := (^[4]f32)(data_ptr)^
+		r := format_clean_float(allocator, f64(c[0]), 3)
+		g := format_clean_float(allocator, f64(c[1]), 3)
+		b := format_clean_float(allocator, f64(c[2]), 3)
+		a := format_clean_float(allocator, f64(c[3]), 3)
+		defer {
+			memory.free(r, allocator)
+			memory.free(g, allocator)
+			memory.free(b, allocator)
+			memory.free(a, allocator)
+		}
+		return fmt.to_string("{{{}, {}, {}, {}}}", r, g, b, a, allocator = allocator)
+	case .Vec2:
+		return format_vec_literal(allocator, data_ptr, ti, 2)
+	case .Vec3:
+		return format_vec_literal(allocator, data_ptr, ti, 3)
+	case .Vec4:
+		return format_vec_literal(allocator, data_ptr, ti, 4)
+	case .Enum:
+		val := read_enum_value(data_ptr, ti)
+		if spec != nil {
+			for i in 0 ..< spec.enum_variant_count {
+				if spec.enum_variants[i].value == val {
+					return fmt.to_string(".{}", spec.enum_variants[i].name, allocator = allocator)
+				}
+			}
+		}
+		return fmt.to_string("{}", val, allocator = allocator)
+	case .Unsupported:
+		return ""
+	}
+	return ""
+}
+
+// Formats a float with up to `max_decimals` fractional digits and strips noisy trailing zeros.
+format_clean_float :: proc(allocator: Allocator, v: f64, max_decimals: int = 3) -> string {
+	val := v
+	if math.absolute(val) < 1e-9 do val = 0
+	raw: string = switch max_decimals {
+	case 0: fmt.to_string("{:.0f}", val, allocator = allocator)
+	case 1: fmt.to_string("{:.1f}", val, allocator = allocator)
+	case 2: fmt.to_string("{:.2f}", val, allocator = allocator)
+	case 4: fmt.to_string("{:.4f}", val, allocator = allocator)
+	case:   fmt.to_string("{:.3f}", val, allocator = allocator)
+	}
+	defer memory.free(raw, allocator)
+
+	trimmed := raw
+	if strings.index_byte(trimmed, '.') >= 0 {
+		trimmed = strings.trim_right(trimmed, "0")
+		trimmed = strings.trim_right(trimmed, ".")
+	}
+	if trimmed == "-0" || trimmed == "" do trimmed = "0"
+	return (strings.clone(trimmed, allocator) or_else "")
+}
+
+@(private)
+format_quoted_string :: proc(allocator: Allocator, s: string) -> string {
+	b := strings.builder_make(len(s) + 2, allocator)
+	strings.builder_write_byte(&b, '"')
+	for i in 0 ..< len(s) {
+		ch := s[i]
+		switch ch {
+		case '"':  strings.builder_write_string(&b, `\"`)
+		case '\\': strings.builder_write_string(&b, `\\`)
+		case '\n': strings.builder_write_string(&b, `\n`)
+		case '\r': strings.builder_write_string(&b, `\r`)
+		case '\t': strings.builder_write_string(&b, `\t`)
+		case:      strings.builder_write_byte(&b, ch)
+		}
+	}
+	strings.builder_write_byte(&b, '"')
+	return strings.to_string(&b)
+}
+
+@(private = "file")
+format_vec_literal :: proc(allocator: Allocator, data_ptr: rawptr, ti: ^reflect.Type_Info, count: int) -> string {
+	elem_is_f64 := false
+	if ti != nil {
+		base := reflect.type_info_base(ti)
+		if arr, ok := base.variant.(reflect.Type_Info_Array); ok && arr.elem_size == 8 {
+			elem_is_f64 = true
+		}
+	}
+	b := strings.builder_make(0, allocator)
+	strings.builder_write_byte(&b, '{')
+	for i in 0 ..< count {
+		if i > 0 do strings.builder_write_string(&b, ", ")
+		v := elem_is_f64 ? (([^]f64)(data_ptr))[i] : f64((([^]f32)(data_ptr))[i])
+		part := format_clean_float(allocator, v, 3)
+		strings.builder_write_string(&b, part)
+		memory.free(part, allocator)
+	}
+	strings.builder_write_byte(&b, '}')
+	return strings.to_string(&b)
+}
+
+@(private)
+read_float_value :: proc(data_ptr: rawptr, ti: ^reflect.Type_Info) -> f64 {
+	if ti != nil {
+		base := reflect.type_info_base(ti)
+		if base != nil && base.size == 8 do return (^f64)(data_ptr)^
+	}
+	return f64((^f32)(data_ptr)^)
+}
+
+@(private)
+write_float_value :: proc(data_ptr: rawptr, ti: ^reflect.Type_Info, v: f64) {
+	if ti != nil {
+		base := reflect.type_info_base(ti)
+		if base != nil && base.size == 8 {
+			(^f64)(data_ptr)^ = v
+			return
+		}
+	}
+	(^f32)(data_ptr)^ = f32(v)
+}
+
+@(private)
+read_int_value :: proc(data_ptr: rawptr, ti: ^reflect.Type_Info) -> (signed: bool, sv: i64, uv: u64) {
+	if ti == nil do return true, i64((^int)(data_ptr)^), 0
+	base := reflect.type_info_base(ti)
+	if base == nil do return true, i64((^int)(data_ptr)^), 0
+	if info, ok := base.variant.(reflect.Type_Info_Integer); ok {
+		if info.signed {
+			switch base.size {
+			case 1: return true, i64((^i8)(data_ptr)^), 0
+			case 2: return true, i64((^i16)(data_ptr)^), 0
+			case 4: return true, i64((^i32)(data_ptr)^), 0
+			case 8: return true, (^i64)(data_ptr)^, 0
+			}
+		} else {
+			switch base.size {
+			case 1: return false, 0, u64((^u8)(data_ptr)^)
+			case 2: return false, 0, u64((^u16)(data_ptr)^)
+			case 4: return false, 0, u64((^u32)(data_ptr)^)
+			case 8: return false, 0, (^u64)(data_ptr)^
+			}
+		}
+	}
+	return true, i64((^int)(data_ptr)^), 0
+}
+
+@(private)
+write_int_value :: proc(data_ptr: rawptr, ti: ^reflect.Type_Info, v: i64) {
+	if ti == nil {
+		(^int)(data_ptr)^ = int(v)
+		return
+	}
+	base := reflect.type_info_base(ti)
+	if base == nil {
+		(^int)(data_ptr)^ = int(v)
+		return
+	}
+	if info, ok := base.variant.(reflect.Type_Info_Integer); ok {
+		if info.signed {
+			switch base.size {
+			case 1: (^i8)(data_ptr)^ = i8(clamp(v, i64(min(i8)), i64(max(i8))))
+			case 2: (^i16)(data_ptr)^ = i16(clamp(v, i64(min(i16)), i64(max(i16))))
+			case 4: (^i32)(data_ptr)^ = i32(clamp(v, i64(min(i32)), i64(max(i32))))
+			case 8: (^i64)(data_ptr)^ = v
+			}
+		} else {
+			clamped := v < 0 ? u64(0) : u64(v)
+			switch base.size {
+			case 1: (^u8)(data_ptr)^ = u8(min(clamped, u64(max(u8))))
+			case 2: (^u16)(data_ptr)^ = u16(min(clamped, u64(max(u16))))
+			case 4: (^u32)(data_ptr)^ = u32(min(clamped, u64(max(u32))))
+			case 8: (^u64)(data_ptr)^ = clamped
+			}
+		}
+		return
+	}
+	(^int)(data_ptr)^ = int(v)
+}
+
+@(private)
+read_bool_value :: proc(data_ptr: rawptr, ti: ^reflect.Type_Info) -> bool {
+	if ti != nil {
+		base := reflect.type_info_base(ti)
+		if base != nil {
+			switch base.size {
+			case 1: return (^bool)(data_ptr)^
+			case 2: return (^b16)(data_ptr)^ != false
+			case 4: return (^b32)(data_ptr)^ != false
+			case 8: return (^b64)(data_ptr)^ != false
+			}
+		}
+	}
+	return (^bool)(data_ptr)^
+}
+
+@(private)
+write_bool_value :: proc(data_ptr: rawptr, ti: ^reflect.Type_Info, v: bool) {
+	if ti != nil {
+		base := reflect.type_info_base(ti)
+		if base != nil {
+			switch base.size {
+			case 1: (^bool)(data_ptr)^ = v
+			case 2: (^b16)(data_ptr)^ = b16(v)
+			case 4: (^b32)(data_ptr)^ = b32(v)
+			case 8: (^b64)(data_ptr)^ = b64(v)
+			}
+			return
+		}
+	}
+	(^bool)(data_ptr)^ = v
+}
+
+@(private)
+read_enum_value :: proc(data_ptr: rawptr, ti: ^reflect.Type_Info) -> i64 {
+	if ti != nil {
+		base := reflect.type_info_base(ti)
+		if base != nil {
+			if e, ok := base.variant.(reflect.Type_Info_Enum); ok && e.base != nil {
+				signed, sv, uv := read_int_value(data_ptr, e.base)
+				return signed ? sv : i64(uv)
+			}
+			switch base.size {
+			case 1: return i64((^u8)(data_ptr)^)
+			case 2: return i64((^u16)(data_ptr)^)
+			case 4: return i64((^i32)(data_ptr)^)
+			case 8: return (^i64)(data_ptr)^
+			}
+		}
+	}
+	return i64((^int)(data_ptr)^)
+}
+
+@(private)
+write_enum_value :: proc(data_ptr: rawptr, ti: ^reflect.Type_Info, v: i64) {
+	if ti != nil {
+		base := reflect.type_info_base(ti)
+		if base != nil {
+			if e, ok := base.variant.(reflect.Type_Info_Enum); ok && e.base != nil {
+				write_int_value(data_ptr, e.base, v)
+				return
+			}
+			switch base.size {
+			case 1: (^u8)(data_ptr)^ = u8(v)
+			case 2: (^u16)(data_ptr)^ = u16(v)
+			case 4: (^i32)(data_ptr)^ = i32(v)
+			case 8: (^i64)(data_ptr)^ = v
+			}
+			return
+		}
+	}
+	(^int)(data_ptr)^ = int(v)
+}

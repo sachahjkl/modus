@@ -1,0 +1,398 @@
+#module cdp
+
+// A timeline of what happened in a toolkit window: each action with when it happened and a picture of the window after it, the
+// time of every frame in between. One folder per run:
+//
+//   index.html     a page that stands alone (the pictures are in it): send it with a bug report
+//   timeline.json  the steps and frames; `play` runs it again and compares
+//   trace.json     Chrome's trace format: chrome://tracing, https://ui.perfetto.dev
+//   steps.txt      the actions, a script for `play`
+//   step-NNN.png   the pictures (step-NNN.diff.png: where one differs from the reference)
+//
+// What was on screen and what was typed is in there as is: a run on real data is not to be shared as it stands.
+//
+// While it runs a step only takes its picture, as the window's encoder made it (fast, large), and keeps it in memory. Smaller
+// pictures, comparisons and files all come at the end: a run does not wait for them, and what they cost does not show in the
+// frames it measures.
+
+#import "base:runtime"
+base64 :: #import "std:encoding/base"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:threads"
+
+// A pixel counts as different over this (of 255 on any channel); a step may differ on this share of its pixels (numbers shown
+// live, a caret).
+PIXEL_DELTA :: 32
+MAX_SHARE   :: 0.004
+// How long a step waits for the window to rest before its picture.
+SETTLE_MS :: 1500
+// How often a recording asks what was done, when nothing was.
+@(private) RECORD_POLL :: 250 * time.Millisecond
+@(private) FRAMES_ALL_AFTER :: "1e15"   // a build no window reaches: only `now` comes back
+
+Frame :: struct {
+	build:                                        int,
+	t, frame_ms, build_ms, layout_ms, total_ms: f64,
+}
+
+Step :: struct {
+	t:        f64,
+	line:     string,
+	image:    string,
+	settled:  bool,
+	compared: bool,     // there was a reference to compare with
+	against:  string,   // its line ("" and compared: the reference has no such step)
+	in_reference: bool,
+	share:    f64,
+	has_share: bool,
+	diff:     string,
+	differs:  bool,
+}
+
+Timeline_Result :: struct {
+	steps, failed: int,
+	lines:         []string,   // the actions, without the start
+}
+
+@(private)
+Run :: struct {
+	c:           ^Client,
+	dir, kind:   string,
+	steps:       collections.Array(Step),
+	frames:      collections.Array(Frame),
+	pictures:    collections.Array([]byte),
+	last_build:  int,
+	base:        f64,
+	against:     []Step,   // the reference's steps (nil: none)
+	against_dir: string,
+	max_diff:    f64,
+	failed:      int,
+}
+
+// A script's lines, from a script or from a timeline.json (its steps, with when they happened: `times`, and its folder).
+Script :: struct {
+	lines: []string,
+	times: []f64,   // nil: a script, no times
+	dir:   string,  // a timeline's folder: its reference
+}
+
+read_script :: proc(file: string, allocator: Allocator = context.allocator) -> (s: Script, ok: bool) {
+	data := os.read_entire_file(file, allocator) or { return }
+	text := string(data)
+	lines := collections.array_make(string, 0, allocator)
+	if strings.has_suffix(file, ".json") {
+		steps := timeline_steps(text, allocator) or { return }
+		times := collections.array_make(f64, 0, allocator)
+		for st in steps {
+			if st.line == "start" { continue }
+			collections.append(&lines, st.line)
+			collections.append(&times, st.t)
+		}
+		return {collections.to_slice(&lines), collections.to_slice(&times), (strings.clone(filepath.parent(file), allocator) or_else "")}, true
+	}
+	for l in (strings.split_lines(text, context.temp_allocator) or_else nil) {
+		line := strings.trim_suffix(l, "\r")
+		if strings.trim_space(line) == "" || strings.has_prefix(line, "#") { continue }
+		collections.append(&lines, line)
+	}
+	return {lines = collections.to_slice(&lines)}, true
+}
+
+// The steps of a timeline.json: their line, time and picture.
+timeline_steps :: proc(text: string, allocator: Allocator = context.allocator) -> (steps: []Step, ok: bool) {
+	v, err := json.parse(transmute([]u8)(text), {}, context.temp_allocator)
+	if err.kind != .None { return }
+	o, _ := v.(json.Object)
+	list := (json.object_get(&o, "steps") or_else nil).(json.Array) or { return }
+	out := (memory.make_slice(Step, json.array_len(&list), allocator) or_else nil)
+	for item, i in json.array_slice(&list) {
+		st, _ := item.(json.Object)
+		out[i] = {t = number((json.object_get(&st, "t") or_else nil)), line = (strings.clone(str((json.object_get(&st, "line") or_else nil)), allocator) or_else ""), image = (strings.clone(str((json.object_get(&st, "image") or_else nil)), allocator) or_else "")}
+	}
+	return out, true
+}
+
+@(private)
+run_begin :: proc(r: ^Run) -> bool {
+	res := call(r.c, "Toolkit.frames", `{"after":` + FRAMES_ALL_AFTER + `}`) or { return false }
+	o, _ := res.(json.Object)
+	r.base = number((json.object_get(&o, "now") or_else nil))
+	st := call(r.c, "Toolkit.state") or { return false }
+	so, _ := st.(json.Object)
+	r.last_build, _ = integer((json.object_get(&so, "build") or_else nil))
+	return run_step(r, "start", r.base)
+}
+
+// The frames since the last pull; the clock's time now.
+@(private)
+run_pull :: proc(r: ^Run) -> (now: f64, ok: bool) {
+	res := call(r.c, "Toolkit.frames", fmt.temp(`{{"after":{}}}`, r.last_build)) or { return 0, false }
+	o, _ := res.(json.Object)
+	list, _ := (json.object_get(&o, "frames") or_else nil).(json.Array)
+	for item in json.array_slice(&list) {
+		f, _ := item.(json.Object)
+		build, _ := integer((json.object_get(&f, "build") or_else nil))
+		collections.append(&r.frames, Frame{build, number((json.object_get(&f, "t") or_else nil)) - r.base, number((json.object_get(&f, "frameMs") or_else nil)), number((json.object_get(&f, "buildMs") or_else nil)), number((json.object_get(&f, "layoutMs") or_else nil)), number((json.object_get(&f, "totalMs") or_else nil))})
+		r.last_build = max(r.last_build, build)
+	}
+	return number((json.object_get(&o, "now") or_else nil)), true
+}
+
+// After an action: the window at rest, its picture.
+@(private)
+run_step :: proc(r: ^Run, line: string, at: f64) -> bool {
+	/* temp_guard */   // (a picture's base64 is large: what is kept is copied out)
+	idle := wait_idle(r.c, SETTLE_MS * time.Millisecond) or { return false }
+	png := screenshot(r.c) or { return false }
+	collections.append(&r.pictures, png)
+	collections.append(&r.steps, Step{t = at - r.base, line = (strings.clone(line, context.allocator) or_else ""), image = fmt.to_string("step-{:03}.png", r.steps.count), settled = idle})
+	_, pulled := run_pull(r)
+	return pulled
+}
+
+// A step's picture written as it is kept, and compared with the reference.
+@(private)
+run_settle :: proc(r: ^Run, s: ^Step, n: int) {
+	/* temp_guard */
+	pic, decoded := png_decode(r.pictures.data[n], context.temp_allocator)
+	memory.free(r.pictures.data[n], context.allocator)
+	r.pictures.data[n] = nil
+	if decoded && !png_write(fmt.temp("{}/{}", r.dir, s.image), pic) { _ = os.write_standard_error(fmt.to_string("{}/{} cannot be written\n", r.dir, s.image)) }
+	if r.against == nil { return }
+	s.compared = true
+	if n < len(r.against) {
+		other := r.against[n]
+		s.against, s.in_reference = other.line, true
+		reference, read := png_read(fmt.temp("{}/{}", r.against_dir, other.image), context.temp_allocator)
+		cmp := decoded && read ? compare(reference, pic, PIXEL_DELTA, context.temp_allocator) : Comparison{size_differs = true}
+		s.has_share = true
+		if cmp.size_differs {
+			s.share = 1
+		} else {
+			s.share = cmp.share
+			if cmp.share > r.max_diff {
+				s.diff = fmt.to_string("{}.diff.png", strings.trim_suffix(s.image, ".png"))
+				png_write(fmt.temp("{}/{}", r.dir, s.diff), cmp.diff)
+			}
+		}
+		s.differs = s.share > r.max_diff
+	} else {
+		s.differs = true
+	}
+	if s.differs { r.failed += 1 }
+}
+
+@(private)
+run_finish :: proc(r: ^Run, failure: string) -> Timeline_Result {
+	for &s, n in collections.to_slice(&r.steps) { run_settle(r, &s, n) }
+	if r.against != nil && len(r.against) > r.steps.count && failure == "" { r.failed += len(r.against) - r.steps.count }
+	end: f64
+	if r.steps.count > 0 {
+		end = r.steps.data[r.steps.count - 1].t
+		if r.frames.count > 0 { end = max(end, r.frames.data[r.frames.count - 1].t) }
+	}
+	when_ := time_text(time.instant_now())
+	data := timeline_json(r, failure, end, when_, false)
+	write_file(fmt.temp("{}/timeline.json", r.dir), data)
+	lines := collections.array_make(string, 0, context.allocator)
+	steps := strings.builder_make(0, context.temp_allocator)
+	for s in collections.to_slice(&r.steps) {
+		if s.line == "start" { continue }
+		collections.append(&lines, (strings.clone(s.line, context.allocator) or_else ""))
+		fmt.write(&steps, "{}\n", s.line)
+	}
+	if lines.count == 0 { strings.builder_write_string(&steps, "\n") }
+	write_file(fmt.temp("{}/steps.txt", r.dir), strings.to_string(&steps))
+	write_file(fmt.temp("{}/trace.json", r.dir), chrome_trace(r))
+	write_file(fmt.temp("{}/index.html", r.dir), timeline_page(timeline_json(r, failure, end, when_, true)))
+	return {r.steps.count, r.failed, collections.to_slice(&lines)}
+}
+
+@(private)
+write_file :: proc(path, text: string) {
+	if err := os.write_entire_file(path, transmute([]u8)(text)); err != .None { _ = os.write_standard_error(fmt.to_string("{}: {}\n", path, err)) }
+}
+
+@(private)
+run_destroy :: proc(r: ^Run) {
+	for p in collections.to_slice(&r.pictures) { memory.free(p, context.allocator) }
+	collections.destroy(&r.pictures)
+	for s in collections.to_slice(&r.steps) {
+		memory.free(s.line, context.allocator)
+		memory.free(s.image, context.allocator)
+		if s.diff != "" { memory.free(s.diff, context.allocator) }
+	}
+	collections.destroy(&r.steps)
+	collections.destroy(&r.frames)
+}
+
+// ISO 8601 in UTC, to the millisecond, as JS's toISOString.
+@(private)
+time_text :: proc(t: time.Instant) -> string {
+	y, mo, d := time.date(t)
+	h, mi, s, ns := time.precise_clock(t)
+	return fmt.temp("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z", y, int(mo), d, h, mi, s, ns / 1_000_000)
+}
+
+// timeline.json, or the data of the page (`inline`: the pictures in it, the frames' times only).
+@(private)
+timeline_json :: proc(r: ^Run, failure: string, end: f64, when_: string, inline: bool) -> string {
+	b := strings.builder_make(0, context.temp_allocator)
+	fmt.write(&b, `{{"kind":{},"when":{},"durationMs":{},"failed":{}`, (json.quote(r.kind, context.temp_allocator) or_else `""`), (json.quote(when_, context.temp_allocator) or_else `""`), json_number(end), r.failed)
+	if failure != "" { fmt.write(&b, `,"error":{}`, (json.quote(failure, context.temp_allocator) or_else `""`)) }
+	strings.builder_write_string(&b, `,"steps":[`)
+	for s, i in collections.to_slice(&r.steps) {
+		if i > 0 { strings.builder_write_byte(&b, ',') }
+		image := inline ? data_url(fmt.temp("{}/{}", r.dir, s.image)) : s.image
+		fmt.write(&b, "\n {{\"t\":{},\"line\":{},\"image\":{},\"settled\":{}", json_number(s.t), (json.quote(s.line, context.temp_allocator) or_else `""`), (json.quote(image, context.temp_allocator) or_else `""`), s.settled)
+		if s.compared { fmt.write(&b, `,"against":{}`, s.in_reference ? (json.quote(s.against, context.temp_allocator) or_else `""`) : "null") }
+		if s.has_share { fmt.write(&b, `,"share":{}`, json_number(s.share)) }
+		if s.diff != "" { fmt.write(&b, `,"diff":{}`, (json.quote(inline ? data_url(fmt.temp("{}/{}", r.dir, s.diff)) : s.diff, context.temp_allocator) or_else `""`)) }
+		if s.compared { fmt.write(&b, `,"differs":{}`, s.differs) }
+		strings.builder_write_byte(&b, '}')
+	}
+	strings.builder_write_string(&b, "\n],\"frames\":[")
+	for f, i in collections.to_slice(&r.frames) {
+		if i > 0 { strings.builder_write_byte(&b, ',') }
+		if inline {
+			fmt.write(&b, `{{"t":{},"totalMs":{},"build":{}}}`, json_number(f.t), json_number(f.total_ms), f.build)
+		} else {
+			fmt.write(&b, "\n {{\"build\":{},\"t\":{},\"frameMs\":{},\"buildMs\":{},\"layoutMs\":{},\"totalMs\":{}}}", f.build, json_number(f.t), json_number(f.frame_ms), json_number(f.build_ms), json_number(f.layout_ms), json_number(f.total_ms))
+		}
+	}
+	strings.builder_write_string(&b, "\n]}\n")
+	return strings.to_string(&b)
+}
+
+@(private)
+data_url :: proc(path: string) -> string {
+	data := os.read_entire_file(path, context.temp_allocator) or { return "" }
+	encoded, _ := base64.base64_encode(data, true, context.temp_allocator)
+	return fmt.temp("data:image/png;base64,{}", encoded)
+}
+
+// Chrome's trace format: a slice per build and its layout, a mark per step.
+@(private)
+chrome_trace :: proc(r: ^Run) -> string {
+	us :: proc(ms: f64) -> i64 { return i64(ms * 1000 + (ms >= 0 ? 0.5 : -0.5)) }
+	b := strings.builder_make(0, context.temp_allocator)
+	strings.builder_write_string(&b, `{"traceEvents":[{"ph":"M","pid":1,"tid":1,"name":"process_name","args":{"name":"toolkit window"}},{"ph":"M","pid":1,"tid":1,"name":"thread_name","args":{"name":"UI"}}`)
+	for f in collections.to_slice(&r.frames) {
+		// (a frame is sampled at the next frame's start: its build ended before that; the order and lengths are what they were)
+		ts := f.t - f.total_ms
+		fmt.write(&b, `,{{"ph":"X","pid":1,"tid":1,"name":"build","cat":"ui","ts":{},"dur":{},"args":{{"build":{},"frameMs":{}}}}}`, us(ts), us(f.total_ms), f.build, json_number(f.frame_ms))
+		fmt.write(&b, `,{{"ph":"X","pid":1,"tid":1,"name":"layout","cat":"ui","ts":{},"dur":{}}}`, us(ts + f.build_ms), us(f.layout_ms))
+		fmt.write(&b, `,{{"ph":"C","pid":1,"tid":1,"name":"frame ms","ts":{},"args":{{"frameMs":{}}}}}`, us(f.t), json_number(f.frame_ms))
+	}
+	for s in collections.to_slice(&r.steps) {
+		fmt.write(&b, `,{{"ph":"i","pid":1,"tid":1,"s":"t","name":{},"cat":"step","ts":{}}}`, (json.quote(s.line, context.temp_allocator) or_else `""`), us(s.t))
+	}
+	strings.builder_write_string(&b, `],"displayTimeUnit":"ms"}`)
+	return strings.to_string(&b)
+}
+
+Record_Options :: struct {
+	dir:      string,
+	stop:     ^bool,   // set (atomically, from any thread) to end the recording
+	injected: bool,    // the protocol's events too (a test of the recorder)
+}
+
+// What a person does in the window, until `stop` is set (or the window goes away: what was seen is kept). The result's lines
+// are the caller's.
+record_timeline :: proc(c: ^Client, o: Record_Options) -> Timeline_Result {
+	r := Run{c = c, dir = o.dir, kind = "recorded", max_diff = MAX_SHARE}
+	defer run_destroy(&r)
+	_ = os.make_directory_all(o.dir)
+	failure := ""
+	recording: for _ in 0 ..< 1 {
+		if _, ok := call(c, "Toolkit.startRecording", fmt.temp(`{{"injected":{}}}`, o.injected)); !ok { failure = c.failure; break recording }
+		if !run_begin(&r) { failure = c.failure; break recording }
+		for !(^Atomic(bool))(rawptr(o.stop)).load(.Acquire) {
+			n, ok := record_poll(&r)
+			if !ok { failure = c.failure; break recording }
+			if _, pulled := run_pull(&r); !pulled { failure = c.failure; break recording }
+			if n == 0 { threads.sleep(RECORD_POLL) }
+		}
+		if _, ok := record_poll(&r); !ok { failure = c.failure; break recording }
+		if _, ok := call(c, "Toolkit.stopRecording"); !ok { failure = c.failure }
+	}
+	if failure != "" { _ = os.write_standard_output(fmt.to_string("the recording ended: {}\n", failure)) }
+	return run_finish(&r, failure)
+}
+
+// The lines done since the last poll, each a step. How many came.
+@(private)
+record_poll :: proc(r: ^Run) -> (n: int, ok: bool) {
+	res := call(r.c, "Toolkit.pollRecording") or { return 0, false }
+	o, _ := res.(json.Object)
+	list, _ := (json.object_get(&o, "lines") or_else nil).(json.Array)
+	// (copied: a step's own calls reuse the temporary memory)
+	lines := collections.array_make(string, 0, context.temp_allocator)
+	times := collections.array_make(f64, 0, context.temp_allocator)
+	for item in json.array_slice(&list) {
+		l, _ := item.(json.Object)
+		collections.append(&lines, str((json.object_get(&l, "line") or_else nil)))
+		collections.append(&times, number((json.object_get(&l, "t") or_else nil)))
+	}
+	for line, i in collections.to_slice(&lines) {
+		if line == "idle" { continue }
+		if !run_step(r, line, times.data[i]) { return 0, false }
+	}
+	return lines.count, true
+}
+
+Play_Options :: struct {
+	source:   string,   // a script, or a timeline.json
+	dir:      string,
+	against:  string,   // the run to compare with ("": the timeline played, if it is one)
+	realtime: bool,     // the recorded pauses kept
+	max_diff: f64,      // 0: MAX_SHARE
+}
+
+// A script or a timeline.json run again, a picture after each action, compared with `against` or the timeline it plays.
+play_timeline :: proc(c: ^Client, o: Play_Options) -> Timeline_Result {
+	script := read_script(o.source, context.temp_allocator) or { _ = os.write_standard_output(fmt.to_string("the run ended: {} cannot be read\n", o.source)); return {failed = 1} }
+	reference := o.against != "" ? o.against : script.dir
+	r := Run{c = c, dir = o.dir, kind = "played", max_diff = o.max_diff > 0 ? o.max_diff : MAX_SHARE}
+	defer run_destroy(&r)
+	if reference != "" {
+		if text, err := os.read_entire_file(fmt.temp("{}/timeline.json", reference), context.temp_allocator); err == .None {
+			r.against, _ = timeline_steps(string(text), context.temp_allocator)
+			r.against_dir = reference
+		}
+	}
+	_ = os.make_directory_all(o.dir)
+	failure := ""
+	playing: for _ in 0 ..< 1 {
+		if !run_begin(&r) { failure = c.failure; break playing }
+		last: f64
+		for line, i in script.lines {
+			if line == "idle" { continue }
+			if o.realtime && script.times != nil {
+				gap := script.times[i] - last
+				last = script.times[i]
+				if gap > 0 { threads.sleep(time.Duration(gap * f64(time.Millisecond))) }
+			}
+			w := words(line)
+			if len(w) == 0 { continue }
+			known, ok := act(c, w[0], w[1:])
+			if !known { failure = fmt.temp("not an action: {}", line); break playing }
+			if !ok { failure = c.failure; break playing }
+			now, pulled := run_pull(&r)
+			if !pulled || !run_step(&r, line, now) { failure = c.failure; break playing }
+		}
+	}
+	if failure != "" {
+		r.failed += 1
+		_ = os.write_standard_output(fmt.to_string("the run ended: {}\n", failure))
+	}
+	return run_finish(&r, failure)
+}

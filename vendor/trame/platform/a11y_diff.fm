@@ -1,0 +1,219 @@
+#module platform
+
+mem :: #import "std:memory"
+#import "std:collections"
+#import "std:os"
+
+// Incremental updates, two ways:
+//   a11y_diff        a program that rebuilds its whole tree each frame (an immediate-mode interface) hands it over;
+//                    the diff keeps a hash of every node the adapter has and writes only the nodes new or changed.
+//   a11y_diff_patch  a program that knows what changed (a document's mutations) hands over only those nodes, each
+//                    complete; nothing else of the tree is made again.
+// Nodes that went away need nothing: their parent changed (its children), and the adapter drops what no parent reaches
+// any more; the diff forgets them too (a node put back later is sent whole).
+A11y_Diff :: struct {
+	sent: collections.Map(u64, u64),     // node -> hash of what the adapter has
+	kids: collections.Map(u64, []u64),   // node -> its children as the adapter has them (to forget what a patch takes away)
+	seen: collections.Map(u64, bool),    // scratch
+	out:  A11y_Update,
+	root: u64,             // the root of the last diff
+	nodes_sent: int,       // in the last diff (tests, statistics)
+}
+
+a11y_diff_destroy :: proc(d: ^A11y_Diff) {
+	collections.destroy(&d.sent)
+	for _me0 in d.kids.entries { if _me0.state != .Occupied do continue; k := _me0.value; mem.free(k, context.allocator) }
+	collections.destroy(&d.kids)
+	collections.destroy(&d.seen)
+	a11y_update_destroy(&d.out)
+	d^ = {}
+}
+
+// Forgets what the adapter has: the next diff sends the whole tree (after a refused update, or when the adapter asks).
+a11y_diff_reset :: proc(d: ^A11y_Diff) {
+	collections.clear(&d.sent)
+	for _me0 in d.kids.entries { if _me0.state != .Occupied do continue; k := _me0.value; mem.free(k, context.allocator) }
+	collections.clear(&d.kids)
+}
+
+// Whether the adapter has node `id` (as far as the diff knows).
+a11y_diff_has :: proc(d: ^A11y_Diff, id: u64) -> bool { return collections.has(&d.sent, id) }
+
+@(private)
+diff_keep_kids :: proc(d: ^A11y_Diff, id: u64, children: []u64) {
+	if old, ok := collections.get(&d.kids, id); ok {
+		if len(old) == len(children) { copy(old, children); return }
+		mem.free(old, context.allocator)
+	}
+	collections.set(&d.kids, id, len(children) > 0 ? clone_ids(children) : nil)
+}
+
+@(private)
+clone_ids :: proc(ids: []u64) -> []u64 {
+	c, _ := mem.make_slice(u64, len(ids), context.allocator)
+	copy(c, ids)
+	return c
+}
+
+@(private)
+diff_forget :: proc(d: ^A11y_Diff, id: u64) {
+	collections.remove(&d.sent, id)
+	if k, ok := collections.get(&d.kids, id); ok {
+		mem.free(k, context.allocator)
+		collections.remove(&d.kids, id)
+	}
+}
+
+// Writes into d.out the nodes of `full` the adapter does not have as they are (all of them with `whole`, or when
+// nothing was sent before); returns d.out, which may hold no node (nothing changed: no need to send it, but the focus
+// may have moved: compare out.focus with the last one sent).
+a11y_diff :: proc(d: ^A11y_Diff, full: ^A11y_Update, all: bool = false) -> ^A11y_Update {
+	a11y_update_clear(&d.out)
+	whole := all || d.sent.count == 0 || full.root != d.root   // (another root: a whole tree states it)
+	if whole { a11y_diff_reset(d) }
+	d.root = full.root
+	d.out.root, d.out.focus, d.out.tree, d.out.tree_info = full.root, full.focus, full.tree, whole
+	collections.clear(&d.seen)
+	d.nodes_sent = 0
+	for i in 0 ..< full.nodes.count {
+		id := full.nodes.data[i].id
+		h := a11y_node_hash(full, i)
+		collections.set(&d.seen, id, true)
+		if !whole {
+			if old, ok := collections.get(&d.sent, id); ok && old == h { continue }
+		}
+		collections.set(&d.sent, id, h)
+		diff_keep_kids(d, id, a11y_node_children(full, i))
+		a11y_copy_node(&d.out, full, i)
+		d.nodes_sent += 1
+	}
+	if d.sent.count > d.seen.count {
+		gone := collections.array_make(u64, d.sent.count - d.seen.count, context.temp_allocator)
+		for _me0 in d.sent.entries { if _me0.state != .Occupied do continue; id := _me0.key; if !collections.has(&d.seen, id) { collections.append(&gone, id) } }
+		for id in collections.to_slice(&gone) { diff_forget(d, id) }
+	}
+	return &d.out
+}
+
+// Node by node: `changed` holds the nodes that are new or changed since the last update (each with all its properties
+// and children; a node whose children changed is sent with its new list), its root and focus those of the tree. Writes
+// into d.out those the adapter does not already have as they are; the children a node lost are forgotten with
+// everything under them (unless `changed` puts them under another node). The first update of a tree is a whole one:
+// without one before (or after a11y_diff_reset), the patch is sent as a whole tree and must then be the whole tree.
+a11y_diff_patch :: proc(d: ^A11y_Diff, changed: ^A11y_Update) -> ^A11y_Update {
+	a11y_update_clear(&d.out)
+	whole := d.sent.count == 0 || changed.root != d.root
+	if whole { a11y_diff_reset(d) }
+	d.root = changed.root
+	d.out.root, d.out.focus, d.out.tree, d.out.tree_info = changed.root, changed.focus, changed.tree, whole
+	d.nodes_sent = 0
+	// the children every changed node has now: a child moved from one node to another is not forgotten
+	collections.clear(&d.seen)
+	for i in 0 ..< changed.nodes.count {
+		for c in a11y_node_children(changed, i) { collections.set(&d.seen, c, true) }
+	}
+	lost := collections.array_make(u64, 0, context.temp_allocator)
+	for i in 0 ..< changed.nodes.count {
+		id := changed.nodes.data[i].id
+		h := a11y_node_hash(changed, i)
+		if old, ok := collections.get(&d.sent, id); ok && old == h && !whole { continue }
+		if old, ok := collections.get(&d.kids, id); ok {
+			for c in old { if !collections.has(&d.seen, c) { collections.append(&lost, c) } }
+		}
+		collections.set(&d.sent, id, h)
+		diff_keep_kids(d, id, a11y_node_children(changed, i))
+		a11y_copy_node(&d.out, changed, i)
+		d.nodes_sent += 1
+	}
+	// what no node reaches any more: the lost children and their subtrees
+	for lost.count > 0 {
+		id, _ := collections.pop(&lost)
+		if id == d.root || !collections.has(&d.sent, id) { continue }
+		if k, ok := collections.get(&d.kids, id); ok { collections.append_slice(&lost, k) }
+		diff_forget(d, id)
+	}
+	return &d.out
+}
+
+// `tree` as an update leaves it: a whole tree replaces it; else the nodes of `u` replace theirs, and what no node reaches from
+// the root any more goes, as an adapter drops it. For an adapter that answers from the tree it keeps.
+a11y_tree_merge :: proc(tree, u: ^A11y_Update) {
+	at := collections.map_make(u64, int, tree.nodes.count + u.nodes.count, context.temp_allocator)   // id -> where: >= 0 in `tree`, < 0 in `u`
+	if !u.tree_info { for n, i in collections.to_slice(&tree.nodes) { collections.set(&at, n.id, i) } }
+	for n, i in collections.to_slice(&u.nodes) { collections.set(&at, n.id, -i - 1) }
+	root := u.root != 0 ? u.root : tree.root
+	out: A11y_Update
+	seen := collections.map_make(u64, bool, at.count, context.temp_allocator)
+	walk := collections.array_make(u64, 0, context.temp_allocator)
+	collections.append(&walk, root)
+	for walk.count > 0 {
+		id, _ := collections.pop(&walk)
+		if collections.has(&seen, id) { continue }
+		collections.set(&seen, id, true)
+		i := collections.get(&at, id) or { continue }
+		from := i >= 0 ? tree : u
+		k := i >= 0 ? i : -i - 1
+		a11y_copy_node(&out, from, k)
+		collections.append_slice(&walk, a11y_node_children(from, k))
+	}
+	out.root, out.focus, out.tree, out.tree_info = root, u.focus, u.tree, true
+	a11y_update_destroy(tree)
+	tree^ = out
+}
+
+// Copies node `i` of `src` (with its children and properties) at the end of `dst`.
+a11y_copy_node :: proc(dst: ^A11y_Update, src: ^A11y_Update, i: int) {
+	n := src.nodes.data[i]
+	a11y_node(dst, n.id, A11y_Role(n.role), n.flags, n.actions)
+	dst.nodes.data[dst.nodes.count - 1].bounds = n.bounds
+	a11y_children(dst, a11y_node_children(src, i))
+	for p in a11y_node_props(src, i) {
+		#partial switch prop_storage(p.kind) {
+		case .Bytes:  a11y_bytes(dst, p.kind, collections.to_slice(&src.bytes)[p.a:][:p.len])
+		case .Ids:    a11y_ids(dst, p.kind, collections.to_slice(&src.ids)[p.a:][:p.len])
+		case .Floats: a11y_floats(dst, p.kind, collections.to_slice(&src.floats)[p.a:][:p.len])
+		case:         a11y_prop(dst, p)
+		}
+	}
+}
+
+@(private)
+Prop_Storage :: enum u8 { Inline, Bytes, Ids, Floats }
+
+@(private)
+prop_storage :: proc(k: A11y_Prop_Kind) -> Prop_Storage {
+	#partial switch k {
+	case .Label ..= .Column_Index_Text, .Character_Lengths, .Word_Starts, .Tree_Id: return .Bytes
+	case .Controls ..= .Radio_Group, .Text_Selection: return .Ids
+	case .Character_Positions, .Character_Widths, .Transform: return .Floats
+	}
+	return .Inline
+}
+
+@(private = "file") FNV64_OFFSET_BASIS :: 0xcbf29ce484222325
+@(private = "file") FNV64_PRIME :: 0x100000001b3
+
+// A hash of everything node `i` says (not where its data sits in the update).
+a11y_node_hash :: proc(u: ^A11y_Update, i: int) -> u64 {
+	h: u64 = FNV64_OFFSET_BASIS
+	mix :: proc(h: ^u64, b: []u8) { for c in b { h^ = (h^ ~ u64(c)) * FNV64_PRIME } }
+	n := u.nodes.data[i]
+	head := [4]u64{n.id, u64(n.role), u64(transmute(u32)n.flags), u64(transmute(u32)n.actions)}
+	mix(&h, mem.slice_to_bytes(head[:]))
+	b := n.bounds
+	mix(&h, mem.slice_to_bytes(b[:]))
+	mix(&h, mem.slice_to_bytes(a11y_node_children(u, i)))
+	for p in a11y_node_props(u, i) {
+		k := [2]u64{u64(p.kind), u64(p.len)}
+		mix(&h, mem.slice_to_bytes(k[:]))
+		switch prop_storage(p.kind) {
+		case .Bytes:  mix(&h, collections.to_slice(&u.bytes)[p.a:][:p.len])
+		case .Ids:    mix(&h, mem.slice_to_bytes(collections.to_slice(&u.ids)[p.a:][:p.len]))
+		case .Floats: mix(&h, mem.slice_to_bytes(collections.to_slice(&u.floats)[p.a:][:p.len]))
+		case .Inline:
+			v := [2]u64{p.a, transmute(u64)p.f}
+			mix(&h, mem.slice_to_bytes(v[:]))
+		}
+	}
+	return h
+}

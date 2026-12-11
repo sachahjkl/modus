@@ -1,0 +1,67 @@
+#version 450
+// A picture of the screen to NV12 (BT.709, limited range), matching the integers of h264 colour conversion: the tests hold
+// the two equal, byte for byte. One invocation makes 4 x 2 luma samples and the 2 chroma samples under them.
+// Compiled to nv12.spv by: ./build/trame gpu_frame_shader
+layout(local_size_x = 16, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D picture;
+layout(binding = 1, std430) writeonly buffer Out { uint words[]; };
+layout(binding = 2, std430) buffer Seen { uint unfinished; uint alpha_kept; };
+layout(push_constant) uniform P {
+	ivec4 size;     // the encoded picture's width and height, the view's width and height
+	ivec4 to_x;     // buffer x = x * to_x.x + y * to_x.y + to_x.z; w: the rows of the luma plane
+	ivec4 to_y;     // buffer y, the same; w: the words of a row
+	uvec4 poison;   // what the picture was filled with before the compositor drew it
+} p;
+
+// Of one row of the group: its pixels of the picture, and those that still are what it was filled with.
+int inside;
+int stale;
+
+ivec3 at(int x, int y) {
+	// (an odd side: the last column or row counts twice; a picture of another size: cut, black where it ends)
+	bool own = x < p.size.x && y < p.size.y;
+	x = min(x, p.size.x - 1);
+	y = min(y, p.size.y - 1);
+	if (x >= p.size.z || y >= p.size.w) { return ivec3(0); }
+	ivec2 from = ivec2(x * p.to_x.x + y * p.to_x.y + p.to_x.z, x * p.to_y.x + y * p.to_y.y + p.to_y.z);
+	uvec4 c = uvec4(texelFetch(picture, from, 0) * 255.0 + 0.5);
+	if (own) {
+		inside += 1;
+		if (c == p.poison) { stale += 1; }
+		else if (c.a == p.poison.a) { alpha_kept = 1u; }
+	}
+	return ivec3(c.rgb);
+}
+
+// A row of the group with nothing drawn in it (four pixels, fewer at the picture's edge).
+void row_end() {
+	if (inside > 0 && stale == inside) { unfinished = 1u; }
+	inside = 0;
+	stale = 0;
+}
+
+uint luma(ivec3 c) { return uint(16 + ((11966 * c.r + 40254 * c.g + 4064 * c.b + 32768) >> 16)); }
+
+void main() {
+	int gx = int(gl_GlobalInvocationID.x), y = int(gl_GlobalInvocationID.y) * 2;
+	if (gx >= p.to_y.w || y >= p.to_x.w) { return; }
+	inside = 0;
+	stale = 0;
+	ivec3 top[4], low[4];
+	for (int k = 0; k < 4; k += 1) { top[k] = at(gx * 4 + k, y); }
+	row_end();
+	for (int k = 0; k < 4; k += 1) { low[k] = at(gx * 4 + k, y + 1); }
+	row_end();
+	uint row0 = 0u, row1 = 0u, chroma = 0u;
+	for (int k = 0; k < 4; k += 2) {
+		row0 |= (luma(top[k]) | luma(top[k + 1]) << 8) << (8 * k);
+		row1 |= (luma(low[k]) | luma(low[k + 1]) << 8) << (8 * k);
+		ivec3 s = top[k] + top[k + 1] + low[k] + low[k + 1];
+		int u = 128 + ((-6596 * s.r - 22189 * s.g + 28785 * s.b + 131072) >> 18);
+		int v = 128 + ((28785 * s.r - 26145 * s.g - 2640 * s.b + 131072) >> 18);
+		chroma |= (uint(u) | uint(v) << 8) << (8 * k);
+	}
+	words[y * p.to_y.w + gx] = row0;
+	words[(y + 1) * p.to_y.w + gx] = row1;
+	words[(p.to_x.w + y / 2) * p.to_y.w + gx] = chroma;
+}

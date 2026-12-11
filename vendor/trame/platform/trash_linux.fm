@@ -1,0 +1,143 @@
+#+build linux
+#module platform
+
+// The trash of the freedesktop.org specification (Trash 1.0), which every Linux desktop reads: a file goes to the home
+// trash ($XDG_DATA_HOME/Trash) when it is on the same volume, else to the trash at the top of its own volume
+// (<top>/.Trash-<uid>). Beside it, info/<name>.trashinfo says where it was and when it went, so that the desktop's trash
+// can put it back too. The file is renamed, never copied: a trash is always on the file's volume.
+
+#import "std:collections"
+libc :: #import "std:sys/posix"
+fmt :: #import "std:format"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:sys/posix"
+base :: #import "../base"
+fsx :: #import "../fsx"
+#import "std:os"
+
+// Moves `path` to the system's trash. `in_trash`: where it is now (put_back's argument), in `allocator`. It asks the
+// disk: call it from a task.
+move_to_trash :: proc(path: string, allocator: Allocator = context.allocator, loc := #caller_location) -> (in_trash: string, ok: bool) {
+	base.blocking("platform.move_to_trash", loc)
+	clean := strings.trim_right(path, "/")
+	if clean == "" { return }
+	dev := trash_device_of(clean) or { return }
+	data := user_dir_base(.Data)
+	if data == "" { return }
+	dir := fsx.path_join(data, "Trash")
+	_ = linux.mkdir(trash_cpath(data), {.IRUSR, .IWUSR, .IXUSR})   // (a new account may have no ~/.local/share yet)
+	if hdev, hok := trash_device_of(data); !hok || hdev != dev {
+		dir = fsx.path_join(trash_volume_top(clean, dev), fmt.temp(".Trash-{}", u32(linux.getuid())))
+	}
+	files := fsx.path_join(dir, "files")
+	info := fsx.path_join(dir, "info")
+	for d in ([]string{dir, files, info}) {
+		if e := linux.mkdir(trash_cpath(d), {.IRUSR, .IWUSR, .IXUSR}); e != .NONE && e != .EEXIST { return }
+	}
+	// Claim a unique .trashinfo with O_EXCL via fsx.create_unique so two programs never take the same slot.
+	// If Trash/files/<name> already holds an orphan without a .trashinfo, keep the skipped placeholder until
+	// return so the next create_unique call advances to the next numbered name.
+	info_name := (strings.concatenate([]string{filepath.base_name(clean), ".trashinfo"}, context.temp_allocator) or_else "")
+	text := fmt.temp("[Trash Info]\nPath={}\nDeletionDate={}\n", trash_url_path(clean), trash_local_time())
+	skipped := collections.array_make(string, 0, context.temp_allocator)
+	defer for p in collections.to_slice(&skipped) { _ = fsx.delete_file(p) }
+	for {
+		f, info_path, made := fsx.create_unique(info, info_name, private = true, allocator = context.temp_allocator)
+		if !made { return }
+		name := strings.trim_suffix(filepath.base_name(info_path), ".trashinfo")
+		to := fsx.path_join(files, name)
+		if _, taken := trash_device_of(to); taken {
+			_ = os.close(f)
+			collections.append(&skipped, info_path)
+			continue
+		}
+		wrote := trash_write_all(f, transmute([]u8)text)
+		if os.close(f) != .None { wrote = false }
+		if !wrote {
+			_ = fsx.delete_file(info_path)
+			return
+		}
+		err := linux.renameat2(linux.AT_FDCWD, trash_cpath(clean), linux.AT_FDCWD, trash_cpath(to), {.NOREPLACE})
+		if err == .EEXIST {
+			collections.append(&skipped, info_path)
+			continue
+		}
+		if err != .NONE {
+			_ = fsx.delete_file(info_path)
+			return
+		}
+		return (strings.clone(to, allocator) or_else ""), true
+	}
+}
+
+// Puts back what move_to_trash moved to `in_trash`, at `to` (where it was), and removes its .trashinfo. False when
+// something is at `to` again: it never goes over it. It asks the disk: call it from a task.
+put_back :: proc(in_trash, to: string, loc := #caller_location) -> bool {
+	base.blocking("platform.put_back", loc)
+	if in_trash == "" || to == "" { return false }
+	if linux.renameat2(linux.AT_FDCWD, trash_cpath(in_trash), linux.AT_FDCWD, trash_cpath(to), {.NOREPLACE}) != .NONE { return false }
+	// (<trash>/files/<name> -> <trash>/info/<name>.trashinfo)
+	trash := filepath.parent(filepath.parent(in_trash))
+	linux.unlink(trash_cpath(fsx.path_join(fsx.path_join(trash, "info"), (strings.concatenate([]string{filepath.base_name(in_trash), ".trashinfo"}, context.temp_allocator) or_else ""))))
+	return true
+}
+
+@(private = "file")
+trash_write_all :: proc(f: os.File, data: []byte) -> bool {
+	at := 0
+	for at < len(data) {
+		n, err := os.write(f, data[at:])
+		if err != .None || n <= 0 { return false }
+		at += n
+	}
+	return true
+}
+
+@(private = "file")
+trash_cpath :: proc(path: string) -> cstring { return (strings.clone_to_cstring(path, context.temp_allocator) or_else nil) }
+
+// The device of `path` itself (a link not followed: the link goes to the trash, not what it points to).
+@(private = "file")
+trash_device_of :: proc(path: string) -> (dev: u64, ok: bool) {
+	sx: linux.Statx
+	if linux.statx(linux.AT_FDCWD, trash_cpath(path), {.SYMLINK_NOFOLLOW}, {.TYPE}, &sx) != .NONE { return }
+	return u64(sx.dev_major) << 32 | u64(sx.dev_minor), true
+}
+
+// The folder at the top of the volume that holds `path`: the last folder up the path still on device `dev`.
+@(private = "file")
+trash_volume_top :: proc(path: string, dev: u64) -> string {
+	at := path
+	for {
+		up := filepath.parent(at)
+		if up == at || up == "" || up == "." { return at }
+		d, ok := trash_device_of(up)
+		if !ok || d != dev { return at }
+		at = up
+	}
+}
+
+// The path as the specification writes it: every byte but the unreserved ones and '/' as %XX.
+@(private = "file")
+trash_url_path :: proc(path: string) -> string {
+	b := strings.builder_make(0, context.temp_allocator)
+	for i in 0 ..< len(path) {
+		c := path[i]
+		switch c {
+		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '_', '.', '~', '/': strings.builder_write_byte(&b, c)
+		case: fmt.write(&b, "%{:02X}", c)
+		}
+	}
+	return strings.to_string(&b)
+}
+
+// "2026-11-20T14:00:05", the local time, as the specification asks.
+@(private = "file")
+trash_local_time :: proc() -> string {
+	now := libc.time(nil)
+	tm: posix.tm
+	if posix.localtime_r(&now, &tm) == nil { return "" }
+	return fmt.temp("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
+}

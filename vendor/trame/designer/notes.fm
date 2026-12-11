@@ -1,0 +1,55 @@
+// Typed compile-time `@(...)` notes for the live GUI designer (`trame:designer`, src/md/features/designer.md).
+#module designer
+
+// Marks a struct as editable in the live designer and names the constant or global compound literal to patch.
+// Leaving `source_symbol` empty falls back to the struct's own field default initializers.
+Editable :: struct {
+	source_symbol: string,
+	label:         string,
+}
+
+// Starts a collapsible inspector section from the annotated field forward.
+Section :: struct {
+	title: string,
+}
+
+// Overrides the human-readable label derived from the field name.
+Label :: struct {
+	text: string,
+}
+
+// Bounds, step, and display unit for scalar numbers and vectors.
+Range :: struct {
+	min:  f64,
+	max:  f64,
+	step: f64,
+	unit: string,
+}
+
+// Marks an RGBA color field (`ui.Color` / `[4]f32`) for swatch and color-picker editing.
+Color :: struct {}
+
+// Which box geometry dimension a `Rect_Handle` drags on the live canvas overlay.
+Handle_Axis :: enum u8 {
+	None,
+	Width,
+	Height,
+	Radius,
+}
+
+// Binds a scalar field to a direct-manipulation handle over the named `ui.Box`.
+Rect_Handle :: struct {
+	box_id: string,
+	axis:   Handle_Axis,
+}
+
+// Binds a padding scalar field to inset drag guides over the named `ui.Box`.
+Padding :: struct {
+	box_id: string,
+}
+
+// Omits a field from the inspector and canvas overlay.
+Hidden :: struct {}
+
+// Displays a field as a read-only watch without allowing edits or source patching.
+Read_Only :: struct {}

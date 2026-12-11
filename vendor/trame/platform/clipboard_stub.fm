@@ -1,0 +1,24 @@
+#+build !windows
+#+build !linux
+#module platform
+
+// A file URI's path names a drive (file:///C:/x is C:/x): uri_list_to_paths.
+@(private) URI_PATHS_HAVE_DRIVES :: false
+
+// The rich clipboard on the systems that have no implementation yet (clipboard has the API and the conversions):
+// nothing is there, nothing can be written. Linux has its own.
+
+clipboard_sequence :: proc() -> u32 { return 0 }
+clipboard_formats :: proc() -> Clipboard_Formats { return {} }
+clipboard_format_names :: proc(w: ^Window, allocator: Allocator = context.allocator) -> []string { return nil }
+clipboard_get_image :: proc(w: ^Window, allocator: Allocator = context.allocator) -> (img: Clipboard_Image, ok: bool) { return }
+clipboard_get_html :: proc(w: ^Window, allocator: Allocator = context.allocator) -> (html, source_url: string, ok: bool) { return }
+clipboard_get_files :: proc(w: ^Window, allocator: Allocator = context.allocator) -> (paths: []string, ok: bool) { return }
+clipboard_files_cut :: proc(w: ^Window) -> bool { return false }
+clipboard_request :: proc(w: ^Window, format: Clipboard_Format) -> u64 { return 0 }   // (no read: no answer comes)
+clipboard_set :: proc(w: ^Window, c: Clipboard_Content) -> bool { return false }
+clipboard_set_html :: proc(w: ^Window, html: string, text: string = "", source_url: string = "") -> bool { return false }
+clipboard_set_image :: proc(w: ^Window, img: Clipboard_Image) -> bool { return false }
+clipboard_set_files :: proc(w: ^Window, paths: []string) -> bool { return false }
+clipboard_watch :: proc(w: ^Window, on: bool) -> bool { return !on }
+clipboard_changed :: proc(w: ^Window) -> bool { return false }

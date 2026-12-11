@@ -1,0 +1,163 @@
+#module cdp
+
+// A script: a command per line, as `tk cdp play` runs it and as the window's recorder (Toolkit.startRecording) writes it.
+// The words of a line, its options (--name value, or --name alone), the actions on the window.
+
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:text/strconv"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:os"
+#import "std:threads"
+
+Command_Options :: struct {
+	rest:  collections.Array(string),       // the words that are no option
+	named: collections.Map(string, string),     // an option alone has the value ""
+}
+
+// The options of a command's words: "--name value", "--name" alone when the next word is an option or there is none.
+options :: proc(words: []string, allocator: Allocator = context.temp_allocator) -> (o: Command_Options) {
+	o.rest = collections.array_make(string, 0, allocator)
+	o.named = collections.map_make(string, string, 0, allocator)
+	for i := 0; i < len(words); i += 1 {
+		w := words[i]
+		if !strings.has_prefix(w, "--") { collections.append(&o.rest, w); continue }
+		if i + 1 < len(words) && !strings.has_prefix(words[i + 1], "--") {
+			collections.set(&o.named, w[2:], words[i + 1])
+			i += 1
+		} else {
+			collections.set(&o.named, w[2:], "")
+		}
+	}
+	return
+}
+
+has_option :: proc(o: ^Command_Options, name: string) -> bool { return collections.has(&o.named, name) }
+
+// The value of an option; `default` when it is not given or has none.
+option :: proc(o: ^Command_Options, name: string, default: string = "") -> string {
+	v := collections.get(&o.named, name) or_else ""
+	return v != "" ? v : default
+}
+
+// A number of a script (a word that is not one counts as 0).
+word_number :: proc(word: string) -> f64 {
+	n, _ := strconv.parse_f64(word)
+	return n
+}
+
+// A number as JSON, as JavaScript writes it: a whole one without its ".0", what is not a number as null.
+json_number :: proc(n: f64) -> string {
+	if n != n || n == math.INF_F64 || n == math.NEG_INF_F64 { return "null" }
+	if n == math.truncate(n) && abs(n) < 1e15 { return fmt.temp("{}", i64(n)) }
+	data, err := (proc(_v: f64, _a: Allocator) -> ([]u8, json.Parse_Error) { return transmute([]u8)fmt.to_string("{}", _v, allocator = _a), json.Parse_Error{} })(f64(n), context.temp_allocator)
+	return err.kind == .None ? string(data) : "null"
+}
+
+// A line of a script: words, with JSON's quoted strings (what the recorder writes).
+words :: proc(line: string, allocator: Allocator = context.temp_allocator) -> []string {
+	out := collections.array_make(string, 0, allocator)
+	i := 0
+	for i < len(line) {
+		if is_blank(line[i]) { i += 1; continue }
+		if line[i] == '"' {
+			if end := quoted_end(line, i); end > 0 {
+				s, err := json.parse(transmute([]u8)(line[i:end]), {}, allocator)
+				if v, is_string := s.(json.String); err.kind == .None && is_string {
+					collections.append(&out, v)
+					i = end
+					continue
+				}
+			}
+		}
+		start := i
+		for i < len(line) && !is_blank(line[i]) { i += 1 }
+		collections.append(&out, line[start:i])
+	}
+	return collections.to_slice(&out)
+}
+
+@(private)
+is_blank :: proc(c: byte) -> bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f' }
+
+// Where the string that opens at `at` ends (after its quote), or -1.
+@(private)
+quoted_end :: proc(s: string, at: int) -> int {
+	for i := at + 1; i < len(s); i += 1 {
+		switch s[i] {
+		case '\\': i += 1
+		case '"':  return i + 1
+		}
+	}
+	return -1
+}
+
+// A box by its name (--name) or by its text (the other words).
+@(private)
+query :: proc(o: ^Command_Options) -> string {
+	if name := option(o, "name"); name != "" { return fmt.temp(`"name":{}`, (json.quote(name, context.temp_allocator) or_else `""`)) }
+	return fmt.temp(`"text":{}`, (json.quote((strings.join(collections.to_slice(&o.rest), " ", context.temp_allocator) or_else ""), context.temp_allocator) or_else `""`))
+}
+
+@(private)
+arg :: proc(o: ^Command_Options, i: int) -> f64 { return i < o.rest.count ? word_number(o.rest.data[i]) : 0 }
+
+// The commands that act on the window (what a script holds). !known: `command` is not one of them. !ok: it failed (said).
+act :: proc(c: ^Client, command: string, args: []string) -> (known, ok: bool) {
+	o := options(args)
+	params: string
+	method := "Input.dispatchMouseEvent"
+	button := option(&o, "button", "left")
+	switch command {
+	case "click":
+		method = "Toolkit.click"
+		params = fmt.temp(`{{{},"index":{},"count":{},"button":{}}}`, query(&o), json_number(word_number(option(&o, "index", "0"))), json_number(word_number(option(&o, "count", "1"))), (json.quote(button, context.temp_allocator) or_else `""`))
+	case "move":
+		params = fmt.temp(`{{"type":"mouseMoved","x":{},"y":{}}}`, json_number(arg(&o, 0)), json_number(arg(&o, 1)))
+	case "down":
+		params = fmt.temp(`{{"type":"mousePressed","x":{},"y":{},"button":{},"buttons":{},"clickCount":1}}`, json_number(arg(&o, 0)), json_number(arg(&o, 1)), (json.quote(button, context.temp_allocator) or_else `""`), button == "right" ? 2 : 1)
+	case "up":
+		params = fmt.temp(`{{"type":"mouseReleased","x":{},"y":{},"button":{},"buttons":0,"clickCount":1}}`, json_number(arg(&o, 0)), json_number(arg(&o, 1)), (json.quote(button, context.temp_allocator) or_else `""`))
+	case "wheel":
+		params = fmt.temp(`{{"type":"mouseWheel","x":{},"y":{},"deltaX":{},"deltaY":{}}}`, json_number(arg(&o, 0)), json_number(arg(&o, 1)), json_number(arg(&o, 3) * 100), json_number(arg(&o, 2) * 100))
+	case "key":
+		return true, o.rest.count > 0 && key(c, o.rest.data[0])
+	case "type":
+		return true, type_text(c, (strings.join(collections.to_slice(&o.rest), " ", context.temp_allocator) or_else ""))
+	case "demo":
+		return true, o.rest.count > 0 && demo_state(c, o.rest.data[0])
+	case "debug-set":
+		return true, o.rest.count > 1 && debug_set(c, o.rest.data[0], (strings.join(collections.to_slice(&o.rest)[1:], " ", context.temp_allocator) or_else ""))
+	case "debug-press":
+		return true, o.rest.count > 0 && debug_press(c, o.rest.data[0])
+	case "wait":
+		threads.sleep(time.Duration(arg(&o, 0) * f64(time.Millisecond)))
+		return true, true
+	case "wait-for":
+		method = "Toolkit.waitFor"
+		timeout := option(&o, "timeout")
+		params = fmt.temp(`{{{},"gone":{}{}}}`, query(&o), has_option(&o, "gone"), timeout != "" ? fmt.temp(`,"timeout":{}`, json_number(word_number(timeout))) : "")
+	case "idle":
+		timeout := option(&o, "timeout")
+		r := call(c, "Toolkit.waitIdle", timeout != "" ? fmt.temp(`{{"timeout":{}}}`, json_number(word_number(timeout))) : "{}") or { return true, false }
+		res, _ := r.(json.Object)
+		if idle, _ := (json.object_get(&res, "idle") or_else nil).(json.Boolean); !idle { _ = os.write_standard_output("still moving at the timeout\n") }
+		return true, true
+	case "press":
+		method = "Toolkit.axAction"
+		b := strings.builder_make(0, context.temp_allocator)
+		fmt.write(&b, `{{"name":{},"action":{},"index":{}`, (json.quote((strings.join(collections.to_slice(&o.rest), " ", context.temp_allocator) or_else ""), context.temp_allocator) or_else `""`), (json.quote(option(&o, "action", "Click"), context.temp_allocator) or_else `""`), json_number(word_number(option(&o, "index", "0"))))
+		if role := option(&o, "role"); role != "" { fmt.write(&b, `,"role":{}`, (json.quote(role, context.temp_allocator) or_else `""`)) }
+		if has_option(&o, "value") { fmt.write(&b, `,"value":{}`, (json.quote((collections.get(&o.named, "value") or_else {}), context.temp_allocator) or_else `""`)) }
+		if has_option(&o, "number") { fmt.write(&b, `,"value":{}`, json_number(word_number((collections.get(&o.named, "number") or_else {})))) }
+		strings.builder_write_string(&b, "}")
+		params = strings.to_string(&b)
+	case:
+		return false, false
+	}
+	_, ok = call(c, method, params)
+	return true, ok
+}

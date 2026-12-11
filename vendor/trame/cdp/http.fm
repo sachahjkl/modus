@@ -1,0 +1,65 @@
+#module cdp
+
+fmt :: #import "std:format"
+net :: #import "std:net/address"
+#import "std:text/strconv"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:text/ascii"
+#import "std:collections"
+#import "std:os"
+#import "std:net/socket"
+
+@(private) HTTP_READ_LIMIT :: 10 * time.Second
+
+// A GET on this machine's `port` (the discovery of a devtools server: /json/list, /json/version). Plain HTTP, nothing further:
+// the protocol's servers listen on 127.0.0.1 only. The body is in the temporary allocator.
+http_get :: proc(port: int, path: string) -> (status: int, body: string, ok: bool) {
+	sock := (proc(_ep: struct { address: net.Ip_Address, port: int }) -> (socket.Socket_Handle, socket.Socket_Error) { _s, _err := socket.tcp_connect(net.Socket_Address{address = _ep.address, port = u16(_ep.port)}); return _s.handle, _err })(struct { address: net.Ip_Address, port: int }{address = net.IP4_LOOPBACK, port = port}) or { return }
+	defer (proc(_h: socket.Socket_Handle) { _s := socket.Tcp_Stream{handle = _h}; socket.tcp_close(&_s) })(sock)
+	_ = socket.tcp_set_timeout(socket.Tcp_Stream{handle = sock}, HTTP_READ_LIMIT)
+	head := fmt.temp("GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nAccept: application/json\r\n\r\n", path, port)
+	if _, e := socket.tcp_write(socket.Tcp_Stream{handle = sock}, transmute([]byte)head); e != .None { return }
+	raw := collections.array_make(byte, 0, context.temp_allocator)
+	chunk: [16 * 1024]byte
+	for {
+		n, e := socket.tcp_read(socket.Tcp_Stream{handle = sock}, chunk[:])
+		if e != .None || n == 0 { break }
+		collections.append_slice(&raw, chunk[:n])
+	}
+	return http_parse(string(collections.to_slice(&raw)))
+}
+
+// A response's status and body, its chunks joined.
+http_parse :: proc(raw: string) -> (status: int, body: string, ok: bool) {
+	end := strings.index_string(raw, "\r\n\r\n")
+	if end < 0 { return }
+	head := raw[:end]
+	body = raw[end + 4:]
+	first := head[:max(strings.index_string(head, "\r\n"), 0)]
+	if first == "" { first = head }
+	fields := (strings.fields(first, context.temp_allocator) or_else nil)
+	if len(fields) < 2 { return }
+	status, ok = strconv.parse_int(fields[1])
+	if !ok { return }
+	for line in (strings.split_lines(head, context.temp_allocator) or_else nil) {
+		colon := strings.index_byte(line, ':')
+		if colon < 0 || !ascii.equal_fold(strings.trim_space(line[:colon]), "transfer-encoding") { continue }
+		if ascii.equal_fold(strings.trim_space(line[colon + 1:]), "chunked") { body, ok = http_unchunk(body) }
+	}
+	return
+}
+
+http_unchunk :: proc(text: string) -> (out: string, ok: bool) {
+	b := strings.builder_make(0, context.temp_allocator)
+	rest := text
+	for {
+		line := strings.index_string(rest, "\r\n")
+		if line < 0 { return "", false }
+		n, parsed := strconv.parse_int(rest[:line], 16)
+		if !parsed || line + 2 + n > len(rest) { return "", false }
+		if n == 0 { return strings.to_string(&b), true }
+		strings.builder_write_string(&b, rest[line + 2:line + 2 + n])
+		rest = rest[min(line + 4 + n, len(rest)):]
+	}
+}

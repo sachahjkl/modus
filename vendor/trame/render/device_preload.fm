@@ -1,0 +1,318 @@
+#module render
+
+fmt :: #import "std:format"
+#import "std:sync"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
+vk :: #import "vendor:vulkan"
+base :: #import "../base"
+#import "std:collections"
+
+_ :: vk   // (the Vulkan backend's only)
+
+// The graphics device made early, on a thread of its own. The first device of a process is the longest step of a
+// renderer's start: it loads the graphics driver (Direct3D 11, measured: 416 to 480 ms the first time in a process, 25 ms
+// a second time; the shaders and buffers take about 1 ms, the swap chain 5 to 60). A program that knows it will render
+// calls preload_device as early as it can and does the rest of its start meanwhile; the next init or init_offscreen that
+// asks for that kind of device takes it, waiting for the thread if it has not finished. Only the device: the swap chain
+// needs the window, and init makes it as before. On Vulkan the device is made without a surface; init then makes the
+// window's surface and checks the device can present to it (else it lets the device go and makes its own as before).
+//
+//   preload_device(software)    Not_Started -> Creating; the thread then sets Ready or Failed
+//   init / init_offscreen       wait for the thread; Ready and of the kind asked for: the renderer takes the device
+//                               (otherwise it is released); in every case the state is Not_Started again
+//   release_preloaded_device    a program that will not render after all lets it go
+
+Device_Preload_State :: enum i32 {
+	Not_Started,   // nothing asked for, or what was made has been taken or released
+	Creating,      // the thread is making the device
+	Ready,         // made: the next init of its kind takes it
+	Failed,        // the thread could not make it: init makes its own (and meets the same failure, or falls back to WARP)
+}
+
+@(private)
+Device_Preload :: struct {
+	lock:   sync.Mutex,             // preload_device, take and release: one at a time (renderers may start on several threads)
+	state:  Atomic(Device_Preload_State),   // atomic: the thread writes Ready or Failed, readers need no lock
+	software: bool,                 // a software device was asked for
+	backend:  Backend,              // the backend the worker is making (or fell back to)
+	backend_pinned: bool,           // caller already chose the backend (backend_choose / wake)
+	transparent: bool,              // the window it is for (the format of its first pipelines, early_pipeline_format)
+	space:  Blend_Space,
+	worker: ^thread.Thread,
+	began:  time.Monotonic_Instant,
+	held:   Renderer,               // where the thread makes the device: d12 (Direct3D 12), vk (Vulkan)
+	done:   proc(user: rawptr),     // preload_device's or preload_when_done's: called by the thread once the device is made (or failed)
+	user:   rawptr,
+	done_lock: sync.Mutex,          // done and user, set while the thread runs (preload_when_done); not `lock`, held by a join
+	faults: Fault_Arms,             // the asking thread's (fault arms are per thread), the worker's too
+	// what the thread knows of its adapter, before the device (a Preload_Adapter; preload_adapter_wait): said as soon as the
+	// adapter answers, milliseconds before the device and its pipelines. The fields below are written before it is said
+	adapter:          sync.Futex,
+	adapter_name:     [VK_ADAPTER_NAME_BYTES]u8,
+	adapter_name_len: int,
+	adapter_software: bool,
+	validation:       Vk_Said, // Vulkan validation messages captured on the preload thread, merged on join
+}
+
+// What the device made early has for an adapter (preload_adapter_wait).
+Preload_Adapter :: enum u32 {
+	Unknown,   // not said yet
+	Vulkan,    // a device that draws everything
+	None,      // none: the device will fail
+}
+
+// Says what the device's thread found for an adapter, once (make_preloaded_device).
+@(private)
+preload_adapter_say :: proc(kind: Preload_Adapter) {
+	if Preload_Adapter(preload.adapter.load(.Acquire)) != .Unknown { return }
+	preload.adapter.store(u32(kind), .Release)
+	sync.futex_broadcast(&preload.adapter)
+	base.start_mark("render: adapter made early")
+}
+
+// What the device being made early has for an adapter, waiting for its thread to know (the adapter request: milliseconds
+// on lavapipe, where the device and its pipelines take a hundred). .None when no device is being made.
+@(private)
+preload_adapter_wait :: proc() -> Preload_Adapter {
+	for {
+		kind := Preload_Adapter(preload.adapter.load(.Acquire))
+		if kind != .Unknown { return kind }
+		if device_preload_state() == .Not_Started { return .None }
+		// (said before the state turns Ready or Failed: a thread that ended has said it)
+		sync.futex_wait(&preload.adapter, u32(Preload_Adapter.Unknown))
+	}
+}
+
+@(private)
+preload: Device_Preload
+
+// Starts making the device on a thread of its own: `software`, the software rasterizer (as init_offscreen's). False: one is
+// already being made or waits to be taken, or no thread could be started (init then makes the device as usual).
+// `done`, when given, is called on that thread once the state is Ready or Failed: a program's loop that sleeps until
+// an event wakes itself with it (platform.wake), then opens its windows while the device waits. `transparent` and
+// `space`: the window's (init_window's), so that the thread makes the first frame's pipelines in its format; a host's window
+// is transparent, in linear light.
+preload_device :: proc(software: bool = false, done: proc(user: rawptr) = nil, user: rawptr = nil, transparent: bool = true, space: Blend_Space = Blend_Space.Linear) -> bool {
+	return preload_device_start(software, done, user, transparent, space, active_backend(), active_backend_chosen())
+}
+
+@(private)
+preload_device_start :: proc(software: bool, done: proc(user: rawptr), user: rawptr, transparent: bool, space: Blend_Space, backend: Backend, pinned: bool) -> bool {
+	sync.mutex_lock(&preload.lock); defer sync.mutex_unlock(&preload.lock)
+	if preload.state.load(.Acquire) != .Not_Started { return false }
+	preload.software = software
+	preload.backend = backend
+	preload.backend_pinned = pinned
+	preload.transparent, preload.space = transparent, space
+	preload.faults = fault_arms_get()
+	preload.done, preload.user = done, user
+	preload.began = time.monotonic_now()
+	base.start_mark("render: device asked")
+	preload.adapter.store(u32(Preload_Adapter.Unknown), .Release)
+	preload.state.store(.Creating, .Release)
+	preload.worker = thread.create_and_start(make_preloaded_device)
+	if preload.worker == nil {
+		discard_held()
+		preload.state.store(.Not_Started, .Release)
+		return false
+	}
+	return true
+}
+
+// Where the device made early is now.
+device_preload_state :: proc() -> Device_Preload_State { return preload.state.load(.Acquire) }
+
+// Lets the device made early go (waiting for the thread first): for a program that ends up not rendering.
+release_preloaded_device :: proc() {
+	sync.mutex_lock(&preload.lock); defer sync.mutex_unlock(&preload.lock)
+	if preload.state.load(.Acquire) == .Not_Started { return }
+	join_worker()
+	#if HAS_VULKAN {
+		vk_validation_merge(preload.validation)
+		preload.validation = {}
+		defer vk_validation_flush()
+	}
+	discard_held()
+	preload.state.store(.Not_Started, .Release)
+}
+
+// The device made early, moved into `r` when it is of the kind and backend asked for (`software`, `backend`). False: there is
+// none (or it failed, or is of the other kind/backend: it is released), and the caller makes its own.
+@(private)
+take_preloaded_device :: proc(r: ^Renderer, software: bool, backend: Backend) -> bool {
+	sync.mutex_lock(&preload.lock); defer sync.mutex_unlock(&preload.lock)
+	if preload.state.load(.Acquire) == .Not_Started { return false }
+	waited := time.monotonic_now()
+	join_worker()
+	#if HAS_VULKAN {
+		vk_validation_merge(preload.validation)
+		preload.validation = {}
+		defer vk_validation_flush()
+	}
+	state := preload.state.load(.Acquire)
+	took := state == .Ready && preload.software == software && preload.backend == backend
+	if took {
+		#if HAS_VULKAN && HAS_D3D12 {
+			if backend == .Vulkan {
+				r.vk = preload.held.vk
+				r.software = preload.held.software
+				r.slug.failed = preload.held.slug.failed
+			} else {
+				r.d12 = preload.held.d12
+				r.software = preload.held.software
+			}
+		} else #if HAS_VULKAN {
+			r.vk = preload.held.vk
+			r.software = preload.held.software
+			r.slug.failed = preload.held.slug.failed
+		} else {
+			r.d12 = preload.held.d12
+			r.software = preload.held.software
+		}
+		preload.held = {}
+	} else {
+		discard_held()
+	}
+	preload.state.store(.Not_Started, .Release)
+	if render_trace() {
+		fmt.eprint("render: device made early ({}, {}): waited {:.1f} ms for it, {:.1f} ms after it was asked for, {:.0f} ms after the process started\n", state, took ? "taken" : "not taken", time.duration_milliseconds(time.monotonic_since(waited)), time.duration_milliseconds(time.monotonic_since(preload.began)), base.start_ms())
+	}
+	return took
+}
+
+@(private = "file")
+make_preloaded_vk :: proc() -> bool {
+	#if HAS_VULKAN {
+		// (the device, its shaders, and the pipelines of a window's first frame in the format it will have: a window's frame image
+		// is the renderer's own, BGRA8 in the blend space, so it is known before the window. On NVIDIA a pipeline is milliseconds)
+		preload.held.backend = .Vulkan
+		ok := vk_process_open() && vk_create_device(&preload.held, preload.software, on_worker = true)
+		if ok {
+			v := &preload.held.vk
+			preload.adapter_name_len = copy(preload.adapter_name[:], vk_adapter_name(&preload.held))
+			preload.adapter_software = v.cpu_adapter
+		}
+		preload_adapter_say(ok ? .Vulkan : .None)
+		base.start_mark("render: device made early")
+		if ok { ok = vk_make_shaders(&preload.held) }
+		if ok {
+			format: vk.Format = preload.space == .Srgb ? .B8G8R8A8_UNORM : .B8G8R8A8_SRGB
+			vk_instance_pipeline(&preload.held, format, false, false, false)
+			vk_instance_pipeline(&preload.held, format, false, true, false)
+			vk_depth_pipelines(&preload.held, format, true)
+		}
+		preload.validation = vk_validation_take()
+		return ok
+	} else {
+		return false
+	}
+}
+
+@(private = "file")
+make_preloaded_d12 :: proc(announce_early: bool) -> bool {
+	#if HAS_D3D12 {
+		preload.held.backend = .D3D12
+		// Enumerate DXGI adapters first (no Agility extraction, no CreateDevice, no pipeline cache disk read) so
+		// cpu_stage_begin on the UI thread unblocks immediately, while device creation runs on this worker thread.
+		name, is_sw, found := d12_probe_adapter(preload.software)
+		if found {
+			preload.adapter_name_len = copy(preload.adapter_name[:], name)
+			preload.adapter_software = is_sw
+		}
+		if announce_early { preload_adapter_say(found ? .Vulkan : .None) }
+		if !found { return false }
+		ok := d12_create_device(&preload.held, preload.software)
+		if !ok && !preload.software && preload.held.failure.error != .Shader_Model {
+			// (no hardware device: WARP draws, as init's own fallback; never fall back to WARP on Shader_Model)
+			preload.held.failure = {}
+			ok = d12_create_device(&preload.held, true)
+		}
+		if ok {
+			preload.adapter_name_len = copy(preload.adapter_name[:], d12_adapter_name(&preload.held))
+			preload.adapter_software = preload.held.d12.software
+		}
+		if !announce_early && ok { preload_adapter_say(.Vulkan) }
+		base.start_mark("render: device made early")
+		ok = ok && d12_make_shaders(&preload.held)
+		if ok { d12_preload_pipelines(&preload.held, preload.transparent, preload.space) }
+		return ok
+	} else {
+		_ = announce_early
+		return false
+	}
+}
+
+@(private = "file")
+make_preloaded_device :: proc() {
+	fault_arms_set(preload.faults)
+	ok: bool
+	#if HAS_VULKAN && HAS_D3D12 {
+		if preload.backend == .Vulkan {
+			ok = make_preloaded_vk()
+		} else {
+			ok = make_preloaded_d12(announce_early = preload.backend_pinned)
+			if !ok && !preload.backend_pinned && vulkan_can_draw(preload.software) {
+				d12_release_device(&preload.held, nil)
+				preload.held = {}
+				preload.backend = .Vulkan
+				ok = make_preloaded_vk()
+			} else if !ok {
+				preload_adapter_say(.None)
+			}
+		}
+	} else #if HAS_VULKAN {
+		ok = make_preloaded_vk()
+	} else {
+		ok = make_preloaded_d12(announce_early = true)
+	}
+	// (the state and the callback under done_lock: a callback given by preload_when_done is called once, here or there)
+	sync.mutex_lock(&preload.done_lock)
+	preload.state.store(ok ? Device_Preload_State.Ready : Device_Preload_State.Failed, .Release)
+	done, user := preload.done, preload.user
+	sync.mutex_unlock(&preload.done_lock)
+	if done != nil { done(user) }
+}
+
+// `done(user)` once the device made early is Ready or Failed: on its thread when it is still being made, at once (on
+// this one) when it is made already. For a loop that sleeps until an event, when the device was asked for by another
+// (host's at the process's start). False: no device is being made or waits to be taken.
+preload_when_done :: proc(done: proc(user: rawptr), user: rawptr) -> bool {
+	sync.mutex_lock(&preload.done_lock)
+	state := preload.state.load(.Acquire)
+	if state == .Creating { preload.done, preload.user = done, user }
+	sync.mutex_unlock(&preload.done_lock)
+	switch state {
+	case .Creating: return true
+	case .Ready, .Failed: if done != nil { done(user) }; return true
+	case .Not_Started: return false
+	}
+	return false
+}
+
+@(private = "file")
+join_worker :: proc() {
+	if preload.worker == nil { return }
+	thread.join(preload.worker)
+	thread.destroy(preload.worker)
+	preload.worker = nil
+}
+
+// What the thread made, released (the whole of it, or what it made before it failed).
+@(private = "file")
+discard_held :: proc() {
+	#if HAS_VULKAN && HAS_D3D12 {
+		if preload.backend == .Vulkan {
+			_, backings := vk_release_device(&preload.held.vk, nil)
+			collections.destroy(&backings)
+		} else {
+			d12_release_device(&preload.held, nil)
+		}
+	} else #if HAS_VULKAN {
+		_, backings := vk_release_device(&preload.held.vk, nil)
+		collections.destroy(&backings)
+	} else {
+		d12_release_device(&preload.held, nil)
+	}
+	preload.held = {}
+}

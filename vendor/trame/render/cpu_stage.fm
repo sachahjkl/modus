@@ -1,0 +1,437 @@
+#module render
+
+// (required: without CPU_FIRST the procedures below are empty)
+@(require) #import "base:runtime"
+@(require) fmt :: #import "std:format"
+#import "std:os"
+#import "std:sync"
+@(require) time :: #import "std:temporal"
+@(require) win :: #import "std:sys/windows"
+@(require) base :: #import "../base"
+#import "../platform"
+#import "std:collections"
+#import "std:memory"
+#import "base:target"
+
+// The CPU stage (src/md/infrastructure/cpu-first-frames.md): a renderer that has no device yet draws its first frame on
+// the CPU and gives the pixels to the window through the platform. Its textures, heaps and settings are the renderer's
+// from the start; the end of the stage gives them their GPU objects in the same slots, and the frame after the first
+// one is drawn on the GPU.
+//
+//   init_window(cpu_first = true)   Active when the device made early is still being made, else the usual init
+//   frame_begin/submit/end          the first frame: cleared, CPU-rasterised, shown (platform.show_pixels)
+//   a frame at another size         on the CPU again (CPU_STAGE_FRAMES_MAX in all): the size a tiling compositor gives
+//                                   the window it maps, which it shows only once a picture of that size comes
+//   the next frame_begin            cpu_stage_end: waits for the device, makes the surface and the pipelines, moves the
+//                                   textures and the heaps to the device; the frame is then drawn on the GPU
+//
+// TOOLKIT_CPU_SHADOW=1 keeps a CPU copy of what a GPU renderer is given, and draws each frame on the CPU too: a test
+// compares the two pictures (cpu_shadow_pixels).
+
+// The most frames of a stage: the first, and those at a size the window was given since (a tiling compositor's tile).
+CPU_STAGE_FRAMES_MAX :: 3
+
+// Off (-define:TOOLKIT_CPU_FIRST=false): no stage, no copies, no rasteriser in the program. Linux on Vulkan (the platform
+// shows the pixels on Wayland and X11), Windows on Direct3D 12 or Vulkan (a layered popup over the client area), and
+// Modus (permanent CPU stage blitting BGRA frames to modus:display via platform.show_pixels).
+CPU_FIRST :: #config(TOOLKIT_CPU_FIRST, true) && ((HAS_VULKAN && target.OS == .Linux) || HAS_D3D12 || target.OS == .Modus)
+
+// What the renderer keeps on the CPU while a CPU rasteriser can read it.
+Cpu_Stage :: struct {
+	active:  bool,              // no device yet: frames are drawn on the CPU
+	shadow:  bool,              // TOOLKIT_CPU_SHADOW: each GPU frame is drawn on the CPU too
+	failed:  bool,              // the end of the stage failed (init_failure says why): the frames stay on the CPU
+	window:  ^platform.Window,  // where the CPU frames are shown
+	frames:  int,               // frames drawn in the stage
+	drawn:   [2]int,            // the size of the last one
+	raster_ms: f64,             // the last one's rasterising (a trace's)
+	cores:   int,               // the processor's cores, read once: the CPU rasteriser's bands
+	shown:   bool,              // a CPU frame is on the window: drop_pixels after the first GPU present
+	shown_at: u64,              // r.present.presents when the stage ended (the first GPU present is the next one)
+	exact:   bool,              // the last CPU frame drew everything its Frame_Data asked (cpu_frame_exact)
+	texels:  collections.Array([]u8),     // by texture id: the texels as the GPU stores them (nil: none kept)
+	heaps:   [Heap_Kind]collections.Array(u8),   // the retained heaps' contents, while the stage is active
+	frame:   collections.Array([4]f32),   // the frame, premultiplied, in the blend space's values
+	bgra:    collections.Array(u8),       // the frame encoded for the window (B, G, R, A, premultiplied)
+	clear:   [4]f32,            // frame_begin's
+	init:    Cpu_Stage_Init,    // what init_window was asked, for the end of the stage
+	resting: bool,              // a running renderer let its device go (device rest): no CPU frame, the end takes a new device
+}
+
+@(private)
+Cpu_Stage_Init :: struct {
+	surface:     platform.Surface_Handles,
+	transparent: bool,
+	space:       Blend_Space,
+}
+
+// The renderer draws on the CPU: its first frame, before the device.
+cpu_stage_active :: proc(r: ^Renderer) -> bool {
+	#if CPU_FIRST { return r.cpu.active } else { return false }
+}
+
+// After a frame of a loop: `owed`, the stage is on and its next frame must come at once (it ends the stage, on the GPU:
+// nothing else may ask for it); `failed`, the device did not come (init_failure says why) and the frames stay on the CPU.
+// What a program with its own loop asks after each frame, as host does.
+cpu_stage_next :: proc(r: ^Renderer) -> (owed, failed: bool) {
+	#if CPU_FIRST {
+		// (a rest owes no frame: it ends at the next frame a shown window asks for)
+		if !r.cpu.active || r.cpu.resting { return }
+		#if target.OS == .Modus { return false, false }
+		return !r.cpu.failed, r.cpu.failed
+	} else {
+		return
+	}
+}
+
+// The last frame drawn on the CPU had nothing it could not draw (no layer, filter, blend mode, picture, plane or
+// application shader): the GPU's next frame shows the same picture.
+cpu_frame_exact :: proc(r: ^Renderer) -> bool {
+	#if CPU_FIRST { return r.cpu.exact } else { return false }
+}
+
+// TOOLKIT_CPU_FIRST=0 turns the stage off; read once per process.
+@(private)
+cpu_first_wanted :: proc() -> bool {
+	@(static) state: Atomic(int)   // 0: unknown, 1: off, 2: on (every thread reads the same environment)
+	s := state.load(.Acquire)
+	if s == 0 {
+		s = os.get_env("TOOLKIT_CPU_FIRST", context.temp_allocator) == "0" ? 1 : 2
+		state.store(s, .Release)
+	}
+	return s == 2
+}
+
+// TOOLKIT_CPU_SHADOW=1: a GPU renderer keeps CPU copies and draws each frame on the CPU too (tests).
+@(private)
+cpu_shadow_wanted :: proc() -> bool {
+	return os.get_env("TOOLKIT_CPU_SHADOW", context.temp_allocator) == "1"
+}
+
+// Enters the stage when it can show something sooner: the device made early is still being made, and the window can
+// show pixels. False: the caller makes the device now (init as before).
+@(private)
+cpu_stage_begin :: proc(r: ^Renderer, w: ^platform.Window, surface: platform.Surface_Handles, size: [2]int, transparent: bool, space: Blend_Space, under_children: bool = false) -> bool {
+	#if !CPU_FIRST { return false } else {
+		if w == nil { return false }
+		#if target.OS == .Modus {
+			r.under_children = under_children
+			if !platform.can_show_pixels(w) { return false }
+			r.cpu = {active = true, failed = true, window = w, init = {surface = surface, transparent = transparent, space = space}}
+		} else {
+			if !cpu_first_wanted() { return false }
+			if device_preload_state() != .Creating { return false }
+			r.under_children = under_children
+			if !platform.can_show_pixels(w) { return false }
+			// (a device is coming: its adapter is known in milliseconds. None: init fails now, with the no-graphics sentence
+			// of a failed host_open)
+			if preload_adapter_wait() != .Vulkan { return false }
+			// (what adapter_info says during the stage: the adapter that will draw)
+			#if HAS_VULKAN && HAS_D3D12 {
+				r.backend = preload.backend
+				if is_vulkan(r) {
+					r.vk.adapter_name_len = copy(r.vk.adapter_name[:], preload.adapter_name[:preload.adapter_name_len])
+					r.vk.cpu_adapter = preload.adapter_software
+				} else {
+					r.d12.adapter_name_len = copy(r.d12.adapter_name[:], preload.adapter_name[:preload.adapter_name_len])
+					r.d12.software = preload.adapter_software
+				}
+			} else #if HAS_D3D12 {
+				r.backend = .D3D12
+				r.d12.adapter_name_len = copy(r.d12.adapter_name[:], preload.adapter_name[:preload.adapter_name_len])
+				r.d12.software = preload.adapter_software
+			} else {
+				r.backend = .Vulkan
+				r.vk.adapter_name_len = copy(r.vk.adapter_name[:], preload.adapter_name[:preload.adapter_name_len])
+				r.vk.cpu_adapter = preload.adapter_software
+			}
+			r.cpu = {active = true, window = w, init = {surface = surface, transparent = transparent, space = space}}
+		}
+		r.surface_handles = surface
+		#if HAS_D3D12 { r.hwnd = win.HWND(surface.hwnd) }
+		r.size = size
+		r.transparent, r.transparent_asked = transparent, transparent
+		r.space = space
+		// (what an init sets on a renderer's first slot: it keeps them, the slot being there)
+		_ = collections.append(&r.textures, Texture_Data{})
+		r.corner_smoothing = 1
+		r.blur_sigma_limit = DEFAULT_BLUR_SIGMA_LIMIT
+		r.text = text_rendering_default(space)
+		r.id = renderer_live_alloc()
+		base.start_mark("render: CPU stage")
+		return true
+	}
+}
+
+// Ends the stage: the device (waited for), the surface, the pipelines, then the textures and heaps moved to it. False:
+// no device (init_failure says why); the renderer stays on the CPU.
+cpu_stage_end :: proc(r: ^Renderer) -> bool {
+	#if !CPU_FIRST { return true } else {
+		if !r.cpu.active { return true }
+		if r.cpu.resting { return rest_end(r) }
+		if r.cpu.failed { return false }
+		if r.hidden { return false }   // (not failed: it ends once the window is back, surface_remake)
+		in_ := r.cpu.init
+		in_.surface = r.surface_handles
+		size := r.size
+		#if target.OS == .Modus {
+			return false
+		} else #if HAS_VULKAN && HAS_D3D12 {
+			return is_vulkan(r) ? vk_cpu_stage_end(r, in_, size) : d12_cpu_stage_end(r, in_, size)
+		} else #if HAS_D3D12 {
+			return d12_cpu_stage_end(r, in_, size)
+		} else {
+			return vk_cpu_stage_end(r, in_, size)
+		}
+	}
+}
+
+// The device has everything the stage held: the frames are the GPU's from now on, and the CPU copies go.
+@(private)
+cpu_stage_ended :: proc(r: ^Renderer) {
+	#if CPU_FIRST {
+		r.cpu.active = false
+		r.cpu.shown_at = r.present.presents
+		if !r.cpu.shadow { cpu_mirror_free(r) }
+		for &h in r.cpu.heaps { collections.destroy(&h); h = {} }
+		base.start_mark("render: device after the CPU stage")
+	}
+}
+
+// The bytes a texel takes in a texture's CPU copy (as the GPU stores it).
+@(private)
+cpu_texel_bytes :: proc(td: ^Texture_Data) -> int {
+	#partial switch td.kind {
+	case .R8: return 1
+	case .RGBA, .Slug_Bands: return 4
+	case .Slug_Curves: return TEXEL_BYTES_FP16
+	case .Data: return td.data_format == .R8 ? 1 : 4
+	}
+	return 0
+}
+
+// Whether the renderer keeps CPU copies of what it is given now.
+@(private)
+cpu_mirroring :: #force_inline proc(r: ^Renderer) -> bool {
+	#if CPU_FIRST { return r.cpu.active || r.cpu.shadow } else { return false }
+}
+
+// A texture of the stage: a slot with no GPU object, its CPU copy zeroed.
+@(private)
+cpu_texture_add :: proc(r: ^Renderer, td: Texture_Data) -> Texture {
+	#if !CPU_FIRST { return 0 } else {
+		if td.w <= 0 || td.h <= 0 { return 0 }
+		t := add_texture(r, td)
+		cpu_mirror_made(r, t)
+		return t
+	}
+}
+
+// A texture just made: its CPU copy, zeroed, when copies are kept.
+@(private)
+cpu_mirror_made :: proc(r: ^Renderer, t: Texture) {
+	#if CPU_FIRST {
+		if t == 0 || !cpu_mirroring(r) { return }
+		td := &r.textures.data[int(t)]
+		bpp := cpu_texel_bytes(td)
+		if bpp == 0 { return }
+		for r.cpu.texels.count <= int(t) { _ = collections.append(&r.cpu.texels, nil) }
+		memory.free(r.cpu.texels.data[int(t)], context.allocator)
+		r.cpu.texels.data[int(t)], _ = memory.make_slice(u8, td.w * td.h * bpp, context.allocator)
+	}
+}
+
+// A texture destroyed: its copy goes.
+@(private)
+cpu_mirror_gone :: proc(r: ^Renderer, t: Texture) {
+	#if CPU_FIRST {
+		if int(t) <= 0 || int(t) >= r.cpu.texels.count { return }
+		memory.free(r.cpu.texels.data[int(t)], context.allocator)
+		r.cpu.texels.data[int(t)] = nil
+	}
+}
+
+// Rows written into a texture's copy: w x h texels at (x, y), `pitch` bytes apart in `pixels`.
+@(private)
+cpu_mirror_write :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: rawptr, pitch: int) {
+	#if CPU_FIRST {
+		if r.cpu.resting && int(t) > 0 && int(t) < r.textures.count && (int(t) >= r.cpu.texels.count || r.cpu.texels.data[int(t)] == nil) {
+			// (a texture of before the rest, written now: its copy, zeroed, the rest of it lost with the device)
+			cpu_mirror_made(r, t)
+		}
+		if int(t) <= 0 || int(t) >= r.cpu.texels.count || r.cpu.texels.data[int(t)] == nil || pixels == nil { return }
+		td := &r.textures.data[int(t)]
+		bpp := cpu_texel_bytes(td)
+		if x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > td.w || y + h > td.h { return }
+		dst := r.cpu.texels.data[int(t)]
+		src := ([^]u8)(pixels)
+		for row in 0 ..< h {
+			copy(dst[((y + row) * td.w + x) * bpp:][:w * bpp], src[row * pitch:][:w * bpp])
+		}
+	}
+}
+
+@(private)
+cpu_mirror_free :: proc(r: ^Renderer) {
+	#if CPU_FIRST {
+		for t in collections.to_slice(&r.cpu.texels) { memory.free(t, context.allocator) }
+		collections.destroy(&r.cpu.texels)
+		r.cpu.texels = {}
+	}
+}
+
+// What the stage holds, released (destroy).
+@(private)
+cpu_stage_destroy :: proc(r: ^Renderer) {
+	#if CPU_FIRST {
+		if r.cpu.active && device_preload_state() != .Not_Started { release_preloaded_device() }
+		if r.cpu.shown && r.cpu.window != nil { platform.drop_pixels(r.cpu.window) }
+		cpu_mirror_free(r)
+		for &h in r.cpu.heaps { collections.destroy(&h) }
+		collections.destroy(&r.cpu.frame)
+		collections.destroy(&r.cpu.bgra)
+		r.cpu = {}
+	}
+}
+
+// heap_grow during the stage: the heap's room on the CPU (the device's limits are not known: none).
+@(private)
+cpu_heap_grow :: proc(r: ^Renderer, kind: Heap_Kind, need: int) -> bool {
+	h := &r.heaps[kind]
+	ncap := max(h.cap * 2, h.cap + need, HEAP_MIN)
+	old := h.cap
+	h.cap = ncap
+	#if CPU_FIRST { _ = collections.resize(&r.cpu.heaps[kind], ncap * HEAP_STRIDE[kind]) }
+	insert_free(h, old, ncap - old)
+	return true
+}
+
+@(private)
+cpu_heap_write :: proc(r: ^Renderer, kind: Heap_Kind, offset: int, data: rawptr, n: int) {
+	#if CPU_FIRST {
+		h := &r.heaps[kind]
+		stride := HEAP_STRIDE[kind]
+		if n <= 0 || offset < 0 || offset + n > h.cap || r.cpu.heaps[kind].count < h.cap * stride { return }
+		copy(collections.to_slice(&r.cpu.heaps[kind])[offset * stride:][:n * stride], ([^]u8)(data)[:n * stride])
+	}
+}
+
+// frame_begin of the stage: the frame cleared to `clear` (linear, premultiplied), in the blend space's values.
+@(private)
+cpu_frame_begin :: proc(r: ^Renderer, clear: [4]f32) {
+	#if CPU_FIRST {
+		c := clear
+		if r.space == .Srgb && c.a > 0 {
+			for k in 0 ..< 3 { c[k] = linear_to_srgb(c[k] / c.a) * c.a }
+		}
+		r.cpu.clear = c
+		r.cpu.drawn = r.size
+		r.opaque_frames = frame_opaque(clear)
+		n := max(r.size.x, 0) * max(r.size.y, 0)
+		_ = collections.resize(&r.cpu.frame, n)
+		for &p in collections.to_slice(&r.cpu.frame) { p = c }
+	}
+}
+
+// frame_end of the stage: the frame encoded and shown on the window. A present, as the GPU's are counted.
+@(private)
+cpu_frame_end :: proc(r: ^Renderer) {
+	#if CPU_FIRST {
+		t0 := time.monotonic_now()
+		cpu_encode_bgra(r)
+		t1 := time.monotonic_now()
+		// (counted shown or not: a window not on the screen yet must not keep the stage for ever)
+		r.cpu.frames += 1
+		shown := platform.show_pixels(r.cpu.window, collections.to_slice(&r.cpu.bgra), r.size, r.opaque_frames)
+		if !shown { return }
+		if r.cpu.shown && render_trace() {
+			fmt.eprint("render: CPU frame {} ({}x{}) shown {:.0f} ms after the process started\n", r.cpu.frames, r.size.x, r.size.y, base.start_ms())
+		}
+		r.cpu.shown = true
+		r.present.presents += 1
+		r.present.input = {}
+		if !r.first_present_noted {
+			r.first_present_noted = true
+			first := base.start_mark("render: first frame shown")
+			if render_trace() {
+				fmt.eprint("render: first present {:.0f} ms after the process started (on the CPU: rasterised in {:.2f} ms, encoded in {:.2f} ms, shown in {:.2f} ms)\n", base.start_ms(), r.cpu.raster_ms, time.duration_milliseconds(time.monotonic_diff(t0, t1)), time.duration_milliseconds(time.monotonic_since(t1)))
+				if first { base.start_print() }
+			}
+		}
+	}
+}
+
+// The first GPU present after a CPU frame shown: the window's CPU picture is not needed any more.
+@(private)
+cpu_after_present :: proc(r: ^Renderer) {
+	#if CPU_FIRST {
+		if !r.cpu.shown || r.cpu.active || r.present.presents <= r.cpu.shown_at { return }
+		r.cpu.shown = false
+		#if HAS_D3D12 { if is_d3d12(r) { d12_before_drop_pixels(r) } }
+		platform.drop_pixels(r.cpu.window)
+		base.start_mark("render: first frame on the GPU")
+		if render_trace() { fmt.eprint("render: first GPU present {:.0f} ms after the process started ({} frames on the CPU before it)\n", base.start_ms(), r.cpu.frames) }
+	}
+}
+
+// The frame as the window gets it: premultiplied B, G, R, A bytes, sRGB-encoded as an 8-bit frame stores them.
+@(private)
+cpu_encode_bgra :: proc(r: ^Renderer) {
+	#if CPU_FIRST {
+		n := r.cpu.frame.count
+		_ = collections.resize(&r.cpu.bgra, n * 4)
+		out := collections.to_slice(&r.cpu.bgra)
+		if r.space == .Srgb {
+			for p, i in collections.to_slice(&r.cpu.frame) {
+				out[i * 4 + 0] = cpu_unorm8(p.b)
+				out[i * 4 + 1] = cpu_unorm8(p.g)
+				out[i * 4 + 2] = cpu_unorm8(p.r)
+				out[i * 4 + 3] = cpu_unorm8(p.a)
+			}
+		} else {
+			enc := cpu_encode_table()
+			for p, i in collections.to_slice(&r.cpu.frame) {
+				out[i * 4 + 0] = enc[cpu_encode_index(p.b)]
+				out[i * 4 + 1] = enc[cpu_encode_index(p.g)]
+				out[i * 4 + 2] = enc[cpu_encode_index(p.r)]
+				out[i * 4 + 3] = cpu_unorm8(p.a)
+			}
+		}
+	}
+}
+
+// The CPU frame of a renderer with TOOLKIT_CPU_SHADOW (or in the stage) as read_pixels gives a frame: RGBA8,
+// premultiplied, sRGB-encoded in a linear blend space. nil: none drawn.
+cpu_shadow_pixels :: proc(r: ^Renderer, allocator: Allocator = context.allocator) -> []u8 {
+	#if !CPU_FIRST { return nil } else {
+		if r.cpu.frame.count == 0 { return nil }
+		cpu_encode_bgra(r)
+		out, _ := memory.make_slice(u8, r.cpu.bgra.count, allocator)
+		swap_red_blue(raw_data(out), r.cpu.bgra.data, r.cpu.bgra.count / 4)
+		return out
+	}
+}
+
+@(private)
+cpu_unorm8 :: #force_inline proc "contextless" (v: f32) -> u8 { return u8(clamp(v, 0, 1) * 255 + 0.5) }
+
+// sRGB encoding by a table of CPU_ENCODE_STEPS linear steps: exact to the byte for every step but the darkest, where the
+// curve is steepest; there the step is made finer by the table's size.
+@(private) CPU_ENCODE_STEPS :: 16384
+
+@(private)
+cpu_encode_index :: #force_inline proc "contextless" (v: f32) -> int {
+	return int(clamp(v, 0, 1) * (CPU_ENCODE_STEPS - 1) + 0.5)
+}
+
+@(private)
+cpu_encode_table :: proc() -> ^[CPU_ENCODE_STEPS]u8 {
+	@(static) table: [CPU_ENCODE_STEPS]u8
+	@(static) once: sync.Once
+	sync.once_do(&once, proc() {
+		for i in 0 ..< CPU_ENCODE_STEPS {
+			table[i] = u8(clamp(linear_to_srgb(f32(i) / (CPU_ENCODE_STEPS - 1)) * 255 + 0.5, 0, 255))
+		}
+	})
+	return &table
+}

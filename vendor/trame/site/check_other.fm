@@ -1,0 +1,9 @@
+#+build !windows
+#module site
+
+fmt :: #import "std:format"
+#import "std:os"
+
+// A process ended by its number.
+@(private)
+site_kill :: proc(pid: int) { run_quiet({"kill", "-9", fmt.temp("{}", pid)}) }

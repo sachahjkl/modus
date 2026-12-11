@@ -1,0 +1,395 @@
+#module toolbox
+
+cli :: #import "../cli"
+
+// THIRD-PARTY-NOTICES: the licences of what a program's executable holds besides its own code, as a binary's distribution
+// must give them:
+//
+//   - Trame (MIT) and its attributions (NOTICE.md), the fonts it embeds (Roboto, Paper Mono), Lucide's icons;
+//   - Formula's standard library (MIT, beside the compiler or in FORMULA_ROOT);
+//   - the toolkit's works of the program's features (FEATURE_NOTICES: libghostty-vt with Feature.Vt);
+//   - the works the program states (Project.works): a library it links or a font it embeds, with its licence's text;
+//   - the Rust crates of the toolkit's native libraries the program links (native_crates of Project.features) and of its
+//     own (Project.crates): those a library's build links (not its build scripts' crates, not a procedural macro, not a
+//     path crate: the program's code or the toolkit's), from `cargo metadata`, each with its licence files.
+//
+// One file covers every target the program ships (NOTICES_TARGETS): it goes beside each build, and its check must say the
+// same on every system. A crate only one system links (windows on Windows) is listed for both: a licence given that a
+// binary does not need costs a line, one missing breaks the licence.
+
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:strings"
+#import "std:text/ascii"
+#import "std:collections"
+#import "std:memory"
+#import "base:target"
+
+NOTICES_FILE :: "THIRD-PARTY-NOTICES"
+// The targets whose crates the notices give: those the programs ship.
+@(rodata) NOTICES_TARGETS := [2]string{"x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"}
+// What a crate's licence files are named, in upper case.
+@(rodata) NOTICE_FILE_PREFIXES := [5]string{"LICENSE", "LICENCE", "COPYING", "NOTICE", "PATENTS"}
+
+@(private = "file") NOTICE_RULE :: "================================================================================"
+
+// A work the executable holds and its licence's texts.
+Notice_Work :: struct {
+	name, licence: string,
+	texts:         []string,
+}
+
+// A work a program states (Project.works): its licence's text is the file `file` (relative to the project's root) or
+// `text`, one of them.
+Project_Work :: struct {
+	name, licence: string,
+	file, text:    string,
+	// a crate's name: this text is that crate's licence, for a crate that ships no licence file (webview2-com: its
+	// repository has one, its package none). It is listed with the crates, not as a work
+	crate:         string,
+}
+
+// A Rust crate linked into the executable.
+Notice_Crate :: struct {
+	name, version, licence: string,
+	texts:                  []string,
+	source:                 string,   // where its source is, for a licence that asks it of a binary (WEAK_COPYLEFT); else ""
+}
+
+// The licences under which a binary that holds the work says where its source is (EPL-2.0's section 3, MPL-2.0's 3.2,
+// the LGPL's object code): a crate under one is listed with its repository.
+@(rodata) WEAK_COPYLEFT := [5]string{"EPL", "MPL", "LGPL", "CDDL", "EUPL"}
+
+// The toolkit's files of a notice: the work, its licence, the file in the toolkit's checkout.
+@(rodata) TOOLKIT_NOTICES := [6][3]string{
+	{"Trame", "MIT", "LICENSE"},
+	{"Trame's attributions (the RAD Debugger's design, MIT; Slug's shader, MIT)", "MIT", "NOTICE.md"},
+	{"Roboto (the embedded interface font)", "Apache-2.0", "src/font/data/Roboto-LICENSE.txt"},
+	{"Paper Mono (the embedded monospace font)", "OFL-1.1", "src/font/data/PaperMono-OFL.txt"},
+	{"Lucide (the icons)", "ISC", "src/lucide/LICENSE.txt"},
+	{"The Nix snowflake (the setup's screen for a copy from the Nix store)", "CC-BY-4.0", "src/setup/nix-snowflake-LICENSE.txt"},
+}
+
+// The toolkit's works a feature links that are not Rust crates: the feature, the work, its licence, the file in the
+// toolkit's checkout.
+@(rodata) FEATURE_NOTICES := [1]struct{ feature: Feature, work: [3]string }{
+	{.Vt, {"libghostty-vt (Ghostty's terminal emulation, trame:vt)", "MIT", "src/vt/GHOSTTY-LICENSE.txt"}},
+}
+
+// The licence texts of crates the toolkit links that ship no licence file in their package (their repositories have
+// them), in the toolkit's checkout: a crate's name, then its files. A program never states them itself.
+@(rodata) ACCESSKIT_LICENCE_FILES := [3]string{"native/a11y/licences/accesskit-LICENSE-MIT", "native/a11y/licences/accesskit-LICENSE-APACHE", "native/a11y/licences/accesskit-LICENSE.chromium"}
+// (alloc-stdlib: hayro's Brotli decoder's; alloc-no-stdlib, of the same repository, ships the text)
+@(rodata) ALLOC_STDLIB_LICENCE_FILES := [1]string{"native/pdf/licences/alloc-stdlib-LICENSE"}
+// (filesearch: fff's crates and its LMDB store; lmdb-master-sys's own code is Apache-2.0, the LMDB it builds OpenLDAP's)
+@(rodata) FFF_LICENCE_FILES := [1]string{"native/filesearch/licences/fff-LICENSE"}
+@(rodata) HEED_LICENCE_FILES := [1]string{"native/filesearch/licences/heed-LICENSE"}
+@(rodata) LMDB_LICENCE_FILES := [2]string{"src/font/data/Roboto-LICENSE.txt", "native/filesearch/licences/lmdb-OpenLDAP-LICENSE"}
+@(rodata) GLIDESORT_LICENCE_FILES := [1]string{"native/filesearch/licences/glidesort-LICENSE-MIT"}
+TOOLKIT_CRATE_LICENCES := [12]struct{ crate: string, files: []string }{
+	{"accesskit", ACCESSKIT_LICENCE_FILES[:]},
+	{"accesskit_consumer", ACCESSKIT_LICENCE_FILES[:]},
+	{"accesskit_windows", ACCESSKIT_LICENCE_FILES[:]},
+	{"alloc-stdlib", ALLOC_STDLIB_LICENCE_FILES[:]},
+	{"fff-grep", FFF_LICENCE_FILES[:]},
+	{"fff-query-parser", FFF_LICENCE_FILES[:]},
+	{"fff-search", FFF_LICENCE_FILES[:]},
+	{"glidesort", GLIDESORT_LICENCE_FILES[:]},
+	{"heed", HEED_LICENCE_FILES[:]},
+	{"heed-traits", HEED_LICENCE_FILES[:]},
+	{"heed-types", HEED_LICENCE_FILES[:]},
+	{"lmdb-master-sys", LMDB_LICENCE_FILES[:]},
+}
+
+// The `notices` command of a project's tool: `notices` writes THIRD-PARTY-NOTICES, `notices --check` fails when it is not
+// what it would write (`p` copied).
+notices_command :: proc(p: Project) -> Command {
+	kept, _ := memory.new_clone(p, context.allocator)
+	return {name = "notices", usage = "[--check]: " + NOTICES_FILE + ", the licences of the toolkit, its fonts and icons, Formula's standard library, the program's works and the native libraries' crates", run_with = notices_run, user = kept}
+}
+
+@(private = "file")
+notices_run :: proc(args: []string, user: rawptr) -> cli.Exit {
+	if len(args) > 1 || len(args) == 1 && args[0] != "--check" { _ = os.write_standard_error("notices [--check]\n"); return .Usage }
+	return done(third_party_notices((^Project)(user)^, NOTICES_FILE, len(args) == 1))
+}
+
+// Reads Formula's MIT LICENSE from `FORMULA_ROOT` or beside the `formula` executable on `PATH`.
+@(private = "file")
+formula_licence_text :: proc() -> (text: string, path_tried: string, ok: bool) {
+	candidates := collections.array_make(string, 8, context.temp_allocator)
+	if root := strings.trim_right(strings.trim_space(os.get_env("FORMULA_ROOT", context.temp_allocator)), "/\\"); root != "" {
+		collections.append(&candidates, fmt.temp("{}/LICENSE", root))
+		collections.append(&candidates, fmt.temp("{}/share/doc/formula/LICENSE", root))
+	}
+	path_env := os.get_env("PATH", context.temp_allocator)
+	sep := ":"
+	exe := "formula"
+	#if target.OS == .Windows {
+		sep = ";"
+		exe = "formula.exe"
+	}
+	path_dirs, _ := strings.split(path_env, sep, context.temp_allocator)
+	for dir in path_dirs {
+		d := strings.trim_right(strings.trim_space(dir), "/\\")
+		if d == "" do continue
+		bin := fmt.temp("{}/{}", d, exe)
+		if !os.exists(bin) do continue
+		collections.append(&candidates, fmt.temp("{}/LICENSE", d))
+		collections.append(&candidates, fmt.temp("{}/../share/doc/formula/LICENSE", d))
+		break
+	}
+	for c in collections.to_slice(&candidates) {
+		if data, err := os.read_entire_file(c, context.temp_allocator); err == .None && len(data) > 0 {
+			return string(data), c, true
+		}
+	}
+	tried := candidates.count > 0 ? candidates.data[0] : "FORMULA_ROOT/LICENSE"
+	return "", tried, false
+}
+
+// Where two texts part, for a person: the first line that differs, as each has it.
+@(private)
+first_difference :: proc(old, new: string) -> string {
+	a, b := old, new
+	for n := 1; ; n += 1 {
+		la, more_a := strings.lines_iterator(&a)
+		lb, more_b := strings.lines_iterator(&b)
+		if !more_a && !more_b { return "they differ in their ends of line" }
+		if la != lb || more_a != more_b { return fmt.temp("line {} is {:q}, would be {:q}", n, la, lb) }
+	}
+}
+
+// Writes the notices of the project's executable at `out`, or with `check_only` says whether `out` is what it would write.
+// why: "" when it is written (or up to date).
+third_party_notices :: proc(p: Project, out: string, check_only: bool = false) -> (why: string) {
+	gt := toolkit_dir(p)
+	works := collections.array_make(Notice_Work, 0, context.temp_allocator)
+	for f in TOOLKIT_NOTICES {
+		data := os.read_entire_file(fmt.temp("{}/{}", gt, f[2]), context.temp_allocator) or { return fmt.temp("{}/{} cannot be read", gt, f[2]) }
+		t_slice, _ := slice.clone([]string{string(data)}, context.temp_allocator)
+		collections.append(&works, Notice_Work{f[0], f[1], t_slice})
+	}
+	formula_text, formula_licence, formula_ok := formula_licence_text()
+	if !formula_ok { return fmt.temp("Formula's licence cannot be read ({})", formula_licence) }
+	formula_slice, _ := slice.clone([]string{formula_text}, context.temp_allocator)
+	collections.append(&works, Notice_Work{"Formula standard library", "MIT", formula_slice})
+	for f in FEATURE_NOTICES {
+		if f.feature not_in p.features { continue }
+		data := os.read_entire_file(fmt.temp("{}/{}", gt, f.work[2]), context.temp_allocator) or { return fmt.temp("{}/{} cannot be read", gt, f.work[2]) }
+		f_slice, _ := slice.clone([]string{string(data)}, context.temp_allocator)
+		collections.append(&works, Notice_Work{f.work[0], f.work[1], f_slice})
+	}
+	given := collections.map_make(string, string, 8, context.temp_allocator)   // a crate's name: the licence text the program gives it
+	for c in TOOLKIT_CRATE_LICENCES {
+		texts := collections.array_make(string, 0, context.temp_allocator)
+		for f in c.files {
+			data := os.read_entire_file(fmt.temp("{}/{}", gt, f), context.temp_allocator) or { return fmt.temp("{}/{} cannot be read", gt, f) }
+			collections.append(&texts, string(data))
+		}
+		collections.set(&given, c.crate, (strings.join(collections.to_slice(&texts), "\n\n", context.temp_allocator) or_else ""))
+	}
+	for w in p.works {
+		if (w.file == "") == (w.text == "") { return fmt.temp("the work {} states neither or both of a licence file and a text", w.name) }
+		text := w.text
+		if w.file != "" {
+			data := os.read_entire_file(w.file, context.temp_allocator) or { return fmt.temp("{} (the licence of {}) cannot be read", w.file, w.name) }
+			text = string(data)
+		}
+		if w.crate != "" { collections.set(&given, w.crate, text); continue }
+		w_slice, _ := slice.clone([]string{text}, context.temp_allocator)
+		collections.append(&works, Notice_Work{w.name, w.licence, w_slice})
+	}
+
+	crates := collections.array_make(Notice_Crate, 0, context.temp_allocator)
+	// The libraries as the file names them, and their manifests.
+	libraries := collections.array_make(string, 0, context.temp_allocator)
+	manifests := collections.array_make(string, 0, context.temp_allocator)
+	// (a program whose own library carries the toolkit's crates names them in its own manifests, p.crates: the toolkit's
+	// are not built, and their lock files want crates its vendoring does not have)
+	for dir in native_crates(p.features) {
+		if p.native_carried { break }
+		collections.append(&libraries, fmt.temp("Trame's {}", dir))
+		collections.append(&manifests, fmt.temp("{}/{}/Cargo.toml", gt, dir))
+	}
+	for m in p.crates {
+		collections.append(&libraries, dir_of(m))
+		collections.append(&manifests, m)
+	}
+	for manifest in collections.to_slice(&manifests) {
+		cmd := collections.array_make(string, 0, context.temp_allocator)
+		// (not --offline: a system's build fetches only its own target's crates, and the file needs every target's)
+		collections.append_slice(&cmd, []string{"cargo", "metadata", "--format-version", "1", "--locked", "--manifest-path", manifest})
+		for target in NOTICES_TARGETS { collections.append_slice(&cmd, []string{"--filter-platform", target}) }
+		meta, mcode := capture(collections.to_slice(&cmd))
+		if mcode != 0 { return fmt.temp("cargo metadata of {} failed", manifest) }
+		linked, cwhy := notices_crates(meta, given)
+		if cwhy != "" { return cwhy }
+		for c in linked {
+			seen := false
+			for x in collections.to_slice(&crates) { seen ||= x.name == c.name && x.version == c.version }
+			if !seen { collections.append(&crates, c) }
+		}
+	}
+	slice.sort_by(collections.to_slice(&crates), crate_less)
+	text := notices_text(p, collections.to_slice(&works), collections.to_slice(&crates), collections.to_slice(&libraries))
+	// (one file for every system: a licence read on Windows may end its lines with CRLF,
+	// the same licence elsewhere with LF; the file is committed with LF)
+	text, _ = strings.replace_all(text, "\r\n", "\n", context.temp_allocator)
+	if check_only {
+		old := os.read_entire_file(out, context.temp_allocator) or { return fmt.temp("{} cannot be read (the notices command writes it)", out) }
+		if string(old) != text { return fmt.temp("{} is not up to date (the notices command writes it): {}", out, first_difference(string(old), text)) }
+		_ = os.write_standard_output(fmt.temp("{} is up to date\n", out))
+		return ""
+	}
+	if os.write_entire_file(out, transmute([]u8)(text)) != .None { return fmt.temp("{} cannot be written", out) }
+	_ = os.write_standard_output(fmt.temp("wrote {}\n", out))
+	return ""
+}
+
+// The text of the notices: the list of the works and crates, then each work's texts, then each crate's text once with
+// the crates that ship it. libraries: the native libraries whose crates they are, as the list names them.
+notices_text :: proc(p: Project, works: []Notice_Work, crates: []Notice_Crate, libraries: []string) -> string {
+	b := strings.builder_make(0, context.temp_allocator)
+	strings.builder_write_string(&b, "Third-party notices\n\n")
+	fmt.write(&b, "{} is under the {} licence (LICENSE). Its executable also holds the works below, each under its own\n", p.name, p.licence != "" ? p.licence : "MIT")
+	strings.builder_write_string(&b, "licence, whose text follows. This file is written by the notices command of the project's tool.\n\n")
+	for w in works { fmt.write(&b, "- {}: {}\n", w.name, w.licence) }
+	if len(crates) > 0 {
+		fmt.write(&b, "- the Rust crates of the native libraries ({}):\n", (strings.join(libraries, ", ", context.temp_allocator) or_else ""))
+		for c in crates {
+			fmt.write(&b, "  - {} {}: {}", c.name, c.version, c.licence)
+			if c.source != "" { fmt.write(&b, "; its source: {}", c.source) }
+			strings.builder_write_byte(&b, '\n')
+		}
+	}
+	for w in works {
+		fmt.write(&b, "\n{}\n{} ({})\n{}\n\n", NOTICE_RULE, w.name, w.licence, NOTICE_RULE)
+		for t, i in w.texts {
+			if i > 0 { strings.builder_write_string(&b, "\n----\n\n") }
+			strings.builder_write_string(&b, strings.trim_space(t))
+			strings.builder_write_byte(&b, '\n')
+		}
+	}
+	Group :: struct { text: string, names: collections.Array(string) }
+	groups := collections.array_make(Group, 0, context.temp_allocator)
+	at := collections.map_make(string, int, 64, context.temp_allocator)
+	for c in crates {
+		for t in c.texts {
+			key := sha256_hex(transmute([]u8)strings.trim_space(t))
+			k, seen := collections.get(&at, key)
+			if !seen {
+				k = groups.count
+				collections.set(&at, key, k)
+				collections.append(&groups, Group{text = t, names = collections.array_make(string, 0, context.temp_allocator)})
+			}
+			name := fmt.temp("{} {}", c.name, c.version)
+			if !slice.contains(collections.to_slice(&groups.data[k].names), name) { collections.append(&groups.data[k].names, name) }
+		}
+	}
+	for g in collections.to_slice(&groups) {
+		fmt.write(&b, "\n{}\n{}\n{}\n\n{}\n", NOTICE_RULE, (strings.join(collections.to_slice(&g.names), ", ", context.temp_allocator) or_else ""), NOTICE_RULE, strings.trim_space(g.text))
+	}
+	return strings.to_string(&b)
+}
+
+// The crates a library links, from its `cargo metadata` (JSON): from its own package, the dependencies of the normal kind
+// (not a build script's, not a test's, not a procedural macro), crate after crate, but the path crates; each with its licence files (those
+// named NOTICE_FILE_PREFIXES, every file of a LICENSES/ folder, and the file its manifest names), sorted by name; a crate that ships none takes the text
+// `given` holds for its name (Project_Work.crate). why: the metadata cannot be read, or crates ship no licence file and
+// none is given (every one named).
+notices_crates :: proc(metadata: string, given: collections.Map(string, string) = {}) -> (out: []Notice_Crate, why: string) {
+	given_map := given
+	root, err := json.parse(metadata, {}, context.temp_allocator)
+	if err.kind != .None { return nil, "cargo metadata's output cannot be read" }
+	by_id := collections.map_make(string, json.Value, 128, context.temp_allocator)
+	_ra_0 := json.array(root, "packages"); for p in json.array_slice(&_ra_0) { collections.set(&by_id, json.text(p, "id"), p) }
+	nodes := collections.map_make(string, json.Value, 128, context.temp_allocator)
+	_ra_1 := json.array(root, "resolve", "nodes"); for n in json.array_slice(&_ra_1) { collections.set(&nodes, json.text(n, "id"), n) }
+	linked := collections.map_make(string, bool, 128, context.temp_allocator)
+	todo := collections.array_make(string, 0, context.temp_allocator)
+	collections.append(&todo, json.text(root, "resolve", "root"))
+	for todo.count > 0 {
+		id, _ := collections.pop(&todo)
+		node_val, _ := collections.get(&nodes, id)
+		_ra_2 := json.array(node_val, "deps"); for dep in json.array_slice(&_ra_2) {
+			normal := false
+			_ra_3 := json.array(dep, "dep_kinds"); for k in json.array_slice(&_ra_3) {
+				// (a normal dependency's kind is an explicit null; a missing kind is none)
+				if kv, found := json.path(k, "kind"); found && json.is_null(kv) { normal = true }
+			}
+			pkg := json.text(dep, "pkg")
+			pkg_val, _ := collections.get(&by_id, pkg)
+			// (a procedural macro runs in the compiler: none of it is linked)
+			if !normal || collections.has(&linked, pkg) || proc_macro(pkg_val) { continue }
+			collections.set(&linked, pkg, true)
+			collections.append(&todo, pkg)
+		}
+	}
+	list := collections.array_make(Notice_Crate, 0, context.temp_allocator)
+	missing := collections.array_make(string, 0, context.temp_allocator)   // (all of them in one answer, not one per run)
+	for _me0 in linked.entries { if _me0.state != .Occupied do continue; id := _me0.key;
+		p, _ := collections.get(&by_id, id)
+		// (a path crate has no source: the program's code or the toolkit's, whose licences the file gives already. Its
+		// crates were walked above. A third party's crate kept in a project is one of the program's works)
+		if json.text(p, "source") == "" { continue }
+		folder := filepath.parent(json.text(p, "manifest_path"))
+		names := collections.array_make(string, 0, context.temp_allocator)
+		licence_files :: proc(folder, under: string, names: ^collections.Array(string)) {
+			fis := os.read_directory(folder, context.temp_allocator) or { return }
+			// (REUSE's LICENSES/ folder holds the texts by their identifier, EPL-2.0.txt: every file of it is one)
+			every := (ascii.upper(filepath.base_name(folder), context.temp_allocator) or_else "") == "LICENSES" || (ascii.upper(filepath.base_name(folder), context.temp_allocator) or_else "") == "LICENCES"
+			for fi in fis {
+				if fi.type == .Directory { continue }
+				up := (ascii.upper(fi.name, context.temp_allocator) or_else "")
+				for prefix in NOTICE_FILE_PREFIXES {
+					if every || strings.has_prefix(up, prefix) { collections.append(names, under == "" ? fi.name : fmt.temp("{}/{}", under, fi.name)); break }
+				}
+			}
+		}
+		licence_files(folder, "", &names)
+		// (a crate that carries another work keeps that work's licence with it, one level down, whatever its root has:
+		// libwebp-sys's vendor/COPYING and PATENTS, hayro-font's assets/LICENSE_FOXIT for the fonts it embeds)
+		if fis, ferr := os.read_directory(folder, context.temp_allocator); ferr == .None {
+			for fi in fis { if fi.type == .Directory { licence_files(fmt.temp("{}/{}", folder, fi.name), fi.name, &names) } }
+		}
+		if lf := json.text(p, "license_file"); lf != "" && !slice.contains(collections.to_slice(&names), lf) { collections.append(&names, lf) }
+		slice.sort(collections.to_slice(&names))
+		texts := collections.array_make(string, 0, context.temp_allocator)
+		for n in collections.to_slice(&names) {
+			if data, rerr := os.read_entire_file(fmt.temp("{}/{}", folder, n), context.temp_allocator); rerr == .None { collections.append(&texts, string(data)) }
+		}
+		if texts.count == 0 {
+			if text, ok := collections.get(&given_map, json.text(p, "name")); ok {
+				collections.append(&texts, text)
+			} else {
+				collections.append(&missing, fmt.temp("{} {}", json.text(p, "name"), json.text(p, "version")))
+				continue
+			}
+		}
+		licence := json.text(p, "license")
+		source := ""
+		for l in WEAK_COPYLEFT { if strings.contains((ascii.upper(licence, context.temp_allocator) or_else ""), l) { source = json.text(p, "repository") } }
+		collections.append(&list, Notice_Crate{json.text(p, "name"), json.text(p, "version"), licence != "" ? licence : "see its licence file", collections.to_slice(&texts), source})
+	}
+	if missing.count > 0 {
+		slice.sort(collections.to_slice(&missing))
+		return nil, fmt.temp("these crates ship no licence file (give each its text: a work with `crate`): {}", (strings.join(collections.to_slice(&missing), ", ", context.temp_allocator) or_else ""))
+	}
+	slice.sort_by(collections.to_slice(&list), crate_less)
+	return collections.to_slice(&list), ""
+}
+
+@(private = "file")
+crate_less :: proc(a, b: Notice_Crate) -> bool { return a.name != b.name ? a.name < b.name : a.version < b.version }
+
+@(private = "file")
+proc_macro :: proc(p: json.Value) -> bool {
+	_ra_0 := json.array(p, "targets"); for t in json.array_slice(&_ra_0) {
+		_ra_1 := json.array(t, "kind"); for k in json.array_slice(&_ra_1) { if json.text(k) == "proc-macro" { return true } }
+	}
+	return false
+}

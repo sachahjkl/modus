@@ -1,0 +1,983 @@
+#module font
+
+#import "base:runtime"
+#import "std:math"
+turn :: #import "../turn"
+#import "std:os"
+#import "std:slice"
+#import "std:collections"
+#import "std:memory"
+
+// The COLR / CPAL interpreter: color glyphs of an OpenType font (COLR version 0 layers, version 1 paint graphs with
+// gradients, transforms, compositions and clip boxes; the palette is CPAL's first) drawn by this package itself, on
+// the CPU, from the font's tables and glyph outlines. Nothing here talks to the platform: the tables arrive as bytes
+// (`colr_open`) and the outlines through a callback, so a Linux build draws the same emoji as Windows.
+//
+// A glyph is drawn at a pixel size into a premultiplied float canvas and handed back as straight
+// alpha RGBA8 (`Colr_Bitmap`). The caller caches it (the atlas' Color pages): drawing again at another size reuses the
+// outlines the caller keeps, only the scan conversion is repeated.
+//
+// Fonts come from the web: every offset is checked, and a graph with a cycle (PaintColrGlyph reaching itself) or with
+// more than COLR_MAX_PAINTS nodes is refused as a whole (the glyph is then drawn as its plain outline by the caller).
+// Variable COLR (Var* paints and their delta sets) is read as its default instance: the variation index bases are
+// skipped, which is what a font without variation data means anyway.
+
+COLR_MAX_PAINTS :: 1 << 16
+COLR_MAX_DEPTH :: 96
+// Largest side of a canvas, pixels.
+COLR_CANVAS_LIMIT :: 4096
+// Levels of PaintComposite inside one another that a glyph may have (each level keeps two canvas-sized surfaces alive).
+COLR_MAX_COMPOSITES :: 8
+// Bytes of float surfaces (the canvas and the layers of the composites) alive at once; a glyph over it is refused.
+COLR_SURFACE_LIMIT :: 256 << 20
+// Work a glyph may cost, in pixels visited: COLR_WORK_PER_PIXEL times the canvas' area, between the floor and the ceiling.
+// An outline costs COLR_QUAD_COST per curve to scan. A glyph over it is refused whole (drawn as its outline by the caller).
+COLR_WORK_PER_PIXEL :: 256
+COLR_WORK_FLOOR :: 1 << 22
+COLR_WORK_CEIL :: 1 << 26
+COLR_QUAD_COST :: 16
+// Work of a stop of a color line, read and sorted (in the measuring pass too): what bounds the memory of the stops.
+@(private) COLR_STOP_COST :: 16
+// Work of the measuring pass (which only visits outlines).
+COLR_MEASURE_WORK :: 1 << 24
+// The most vertical samples per pixel row (Colr_Params.samples, Settings.colr_samples).
+@(private) COLR_SAMPLES_MAX :: 64
+// Work per pixel of a PaintComposite (two surfaces cleared, composited and added to the parent) and of a gradient's fill.
+@(private) COLR_COMPOSITE_PIXEL_COST :: 4
+@(private) COLR_GRADIENT_PIXEL_COST :: 4
+// A radial gradient is taken as having no quadratic term under the first, and as giving no solution under the second.
+@(private) COLR_RADIAL_DEGENERATE_EPS :: 1e-9
+@(private) COLR_RADIAL_NO_ROOT_EPS :: 1e-12
+
+// The palette index of the text color.
+@(private) PALETTE_TEXT_COLOR :: 0xFFFF
+
+// The sizes of the tables and their records.
+@(private) COLR_HEADER_BYTES :: 14
+@(private) CPAL_HEADER_BYTES :: 14
+@(private) COLR_BASE_RECORD_BYTES :: 6         // BaseGlyphRecord
+@(private) COLR_LAYER_RECORD_BYTES :: 4        // LayerRecord
+@(private) COLR_LIST_COUNT_BYTES :: 4          // what BaseGlyphList and LayerList start with
+@(private) COLR_BASE_PAINT_RECORD_BYTES :: 6   // BaseGlyphPaintRecord
+@(private) COLR_LAYER_PAINT_BYTES :: 4         // an entry of LayerList
+@(private) COLR_CLIP_LIST_HEADER_BYTES :: 5
+@(private) COLR_CLIP_RECORD_BYTES :: 7
+@(private) CPAL_COLOR_BYTES :: 4
+@(private) COLOR_STOP_BYTES :: 6
+@(private) VAR_COLOR_STOP_BYTES :: 10
+@(private) COLOR_LINE_HEADER_BYTES :: 3
+// The sides of a clip box, as curves.
+@(private) COLR_BOX_QUADS :: 4
+
+Colr :: struct {
+	colr, cpal:     []u8,
+	version:        int,
+	base_v0:        int,   // BaseGlyphRecords (version 0), offset in COLR
+	n_base_v0:      int,
+	layers_v0:      int,   // LayerRecords
+	n_layers_v0:    int,
+	base_list:      int,   // BaseGlyphList (version 1), 0: none
+	n_base_list:    int,
+	layer_list:     int,
+	n_layer_list:   int,
+	clip_list:      int,
+	n_clips:        int,
+	n_entries:      int,   // CPAL: entries of a palette
+	colors:         int,   // offset of palette 0's first entry in CPAL
+}
+
+// Reads the two tables (that stay valid and unchanged while the result is used). nil when there is no usable COLR.
+colr_open :: proc(colr_table, cpal_table: []u8, allocator: Allocator = context.allocator) -> ^Colr {
+	r := Rd{d = colr_table}
+	if len(colr_table) < COLR_HEADER_BYTES { return nil }
+	c := (memory.new(Colr, allocator) or_else nil)
+	c.colr, c.cpal = colr_table, cpal_table
+	c.version = rd_u16(&r, 0)
+	c.n_base_v0 = rd_u16(&r, 2)
+	c.base_v0 = rd_u32(&r, 4)
+	c.layers_v0 = rd_u32(&r, 8)
+	c.n_layers_v0 = rd_u16(&r, 12)
+	// the offsets of a part that has no records are not read (a font may leave them at any value)
+	if c.n_base_v0 == 0 { c.base_v0 = 0 }
+	if c.n_layers_v0 == 0 { c.layers_v0 = 0 }
+	if c.version > 1 || r.bad || c.base_v0 + c.n_base_v0 * COLR_BASE_RECORD_BYTES > len(colr_table) || c.layers_v0 + c.n_layers_v0 * COLR_LAYER_RECORD_BYTES > len(colr_table) {
+		memory.free(c, allocator)
+		return nil
+	}
+	if c.version == 1 {
+		bl, ll, cl := rd_u32(&r, 14), rd_u32(&r, 18), rd_u32(&r, 22)
+		if r.bad { memory.free(c, allocator); return nil }
+		if bl != 0 {
+			// a base glyph list that does not fit in the table is a table that cannot be trusted: its glyphs would be
+			// unknown here and left to the system, which is what the check of nested paints exists to avoid
+			if bl + COLR_LIST_COUNT_BYTES > len(colr_table) { memory.free(c, allocator); return nil }
+			c.base_list, c.n_base_list = bl, rd_u32(&r, bl)
+			if bl + COLR_LIST_COUNT_BYTES + c.n_base_list * COLR_BASE_PAINT_RECORD_BYTES > len(colr_table) { memory.free(c, allocator); return nil }
+		}
+		if ll != 0 && ll + COLR_LIST_COUNT_BYTES <= len(colr_table) {
+			c.layer_list, c.n_layer_list = ll, rd_u32(&r, ll)
+			if ll + COLR_LIST_COUNT_BYTES + c.n_layer_list * COLR_LAYER_PAINT_BYTES > len(colr_table) { c.layer_list, c.n_layer_list = 0, 0 }
+		}
+		if cl != 0 && cl + COLR_CLIP_LIST_HEADER_BYTES <= len(colr_table) && rd_u8(&r, cl) == 1 {
+			c.clip_list, c.n_clips = cl, rd_u32(&r, cl + 1)
+			if cl + COLR_CLIP_LIST_HEADER_BYTES + c.n_clips * COLR_CLIP_RECORD_BYTES > len(colr_table) { c.clip_list, c.n_clips = 0, 0 }
+		}
+	}
+	if len(cpal_table) >= CPAL_HEADER_BYTES {
+		p := Rd{d = cpal_table}
+		n_entries, n_palettes, n_records, first := rd_u16(&p, 2), rd_u16(&p, 4), rd_u16(&p, 6), rd_u32(&p, 8)
+		if !p.bad && n_palettes > 0 {
+			idx0 := rd_u16(&p, 12)   // first record of palette 0
+			if !p.bad && first + (idx0 + n_entries) * CPAL_COLOR_BYTES <= len(cpal_table) && idx0 + n_entries <= n_records {
+				c.n_entries, c.colors = n_entries, first + idx0 * CPAL_COLOR_BYTES
+			}
+		}
+	}
+	return c
+}
+
+colr_destroy :: proc(c: ^Colr, allocator: Allocator = context.allocator) {
+	if c != nil { memory.free(c, allocator) }
+}
+
+// Whether glyph `gid` has color layers or a paint graph.
+colr_has_glyph :: proc(c: ^Colr, gid: u16) -> bool {
+	_, kind := colr_find(c, gid)
+	return kind != .None
+}
+
+Colr_Kind :: enum u8 { None, Layers, Graph }
+
+// Where the glyph's description is: a paint table offset (Graph), or the index of its first BaseGlyphRecord (Layers).
+colr_find :: proc(c: ^Colr, gid: u16) -> (at: int, kind: Colr_Kind) {
+	d := c.colr
+	if c.n_base_list > 0 {
+		lo, hi := 0, c.n_base_list
+		for lo < hi {
+			mid := (lo + hi) / 2
+			o := c.base_list + COLR_LIST_COUNT_BYTES + mid * COLR_BASE_PAINT_RECORD_BYTES
+			g := int(d[o]) << 8 | int(d[o + 1])
+			switch {
+			case g < int(gid): lo = mid + 1
+			case g > int(gid): hi = mid
+			case:
+				off := int(d[o + 2]) << 24 | int(d[o + 3]) << 16 | int(d[o + 4]) << 8 | int(d[o + 5])
+				// an offset outside the table is still a graph (an unreadable one: it is refused when read, and is
+				// not left to the system as a glyph without color description would be)
+				if off <= 0 || c.base_list + off >= len(d) { return len(d), .Graph }
+				return c.base_list + off, .Graph
+			}
+		}
+	}
+	lo, hi := 0, c.n_base_v0
+	for lo < hi {
+		mid := (lo + hi) / 2
+		o := c.base_v0 + mid * COLR_BASE_RECORD_BYTES
+		g := int(d[o]) << 8 | int(d[o + 1])
+		switch {
+		case g < int(gid): lo = mid + 1
+		case g > int(gid): hi = mid
+		case: return o, .Layers
+		}
+	}
+	return 0, .None
+}
+
+// The clip box of a base glyph (font units, y up: x0 y0 x1 y1), if the font gives one.
+colr_clip_box :: proc(c: ^Colr, gid: u16) -> (box: [4]f32, ok: bool) {
+	if c.n_clips == 0 { return }
+	r := Rd{d = c.colr}
+	lo, hi := 0, c.n_clips
+	for lo < hi {
+		mid := (lo + hi) / 2
+		o := c.clip_list + COLR_CLIP_LIST_HEADER_BYTES + mid * COLR_CLIP_RECORD_BYTES
+		first, last := rd_u16(&r, o), rd_u16(&r, o + 2)
+		switch {
+		case int(gid) < first: hi = mid
+		case int(gid) > last: lo = mid + 1
+		case:
+			b := c.clip_list + rd_u24(&r, o + 4)
+			f := rd_u8(&r, b)
+			if r.bad || (f != 1 && f != 2) { return }
+			box = {f32(rd_i16(&r, b + 1)), f32(rd_i16(&r, b + 3)), f32(rd_i16(&r, b + 5)), f32(rd_i16(&r, b + 7))}
+			return box, !r.bad && box[2] > box[0] && box[3] > box[1]
+		}
+	}
+	return
+}
+
+////////////////////////////////
+// Reading
+
+Rd :: struct {
+	d:   []u8,
+	bad: bool,   // a read went outside the table
+}
+
+rd_u8 :: #force_inline proc "contextless" (r: ^Rd, o: int) -> int {
+	if o < 0 || o >= len(r.d) { r.bad = true; return 0 }
+	return int(r.d[o])
+}
+
+rd_u16 :: #force_inline proc "contextless" (r: ^Rd, o: int) -> int {
+	if o < 0 || o + 2 > len(r.d) { r.bad = true; return 0 }
+	return int(r.d[o]) << 8 | int(r.d[o + 1])
+}
+
+rd_i16 :: #force_inline proc "contextless" (r: ^Rd, o: int) -> int { return int(i16(rd_u16(r, o))) }
+
+rd_u24 :: #force_inline proc "contextless" (r: ^Rd, o: int) -> int {
+	if o < 0 || o + 3 > len(r.d) { r.bad = true; return 0 }
+	return int(r.d[o]) << 16 | int(r.d[o + 1]) << 8 | int(r.d[o + 2])
+}
+
+rd_u32 :: #force_inline proc "contextless" (r: ^Rd, o: int) -> int {
+	if o < 0 || o + 4 > len(r.d) { r.bad = true; return 0 }
+	return int(r.d[o]) << 24 | int(r.d[o + 1]) << 16 | int(r.d[o + 2]) << 8 | int(r.d[o + 3])
+}
+
+// F2DOT14
+rd_f2 :: #force_inline proc "contextless" (r: ^Rd, o: int) -> f32 { return f32(rd_i16(r, o)) / 16384 }
+
+// Fixed 16.16
+rd_fixed :: #force_inline proc "contextless" (r: ^Rd, o: int) -> f32 { return f32(i32(rd_u32(r, o))) / 65536 }
+
+// The CPAL color of an entry, straight RGBA in 0 ..= 1 (transparent when the palette has no such entry).
+colr_palette :: proc(c: ^Colr, index: int) -> [4]f32 {
+	if index < 0 || index >= c.n_entries { return {} }
+	o := c.colors + index * CPAL_COLOR_BYTES
+	return {f32(c.cpal[o + 2]) / 255, f32(c.cpal[o + 1]) / 255, f32(c.cpal[o]) / 255, f32(c.cpal[o + 3]) / 255}
+}
+
+////////////////////////////////
+// Drawing
+
+// What `colr_render` needs from the font and its outlines.
+Colr_Source :: struct {
+	colr:    ^Colr,
+	upem:    f32,
+	// The outline of a glyph in em units, nil when it has none. The outline stays valid until the render ends.
+	outline: proc(user: rawptr, gid: u16) -> ^Outline,
+	user:    rawptr,
+}
+
+Colr_Bitmap :: struct {
+	px:      []u8,        // w * h RGBA, straight alpha, sRGB (allocated with the allocator given to colr_render)
+	w, h:    int,
+	origin:  [2]int,      // the pen position (whole pixel) on the bitmap
+	uses_fg: bool,        // some paint is in the text color
+}
+
+Colr_Params :: struct {
+	size:    f32,         // em size in pixels
+	x:       f32,         // horizontal offset of the pen inside its pixel
+	fg:      [3]u8,       // text color, sRGB
+	samples: int,         // vertical samples per pixel row of the scan conversion
+	surface_limit: int,   // bytes of surfaces alive at once; 0: COLR_SURFACE_LIMIT
+	work_limit:    int,   // pixels a glyph may visit; 0: from the canvas' area (COLR_WORK_PER_PIXEL, between COLR_WORK_FLOOR and COLR_WORK_CEIL)
+}
+
+// The scratch memory of a render (surfaces, masks, gradient stops) comes from one arena per thread, reused from one glyph to the next:
+// a glyph is drawn in a few hundred microseconds, the reserve and release of fresh pages would be a good part of that. An arena that a
+// large canvas made grow is given back at once, and colr_thread_done gives back the one of a thread that stops drawing.
+COLR_ARENA_KEEP :: 4 << 20
+
+@(private, thread_local) tls_arena: memory.Growing_Arena
+@(private, thread_local) tls_arena_ok: bool
+
+@(private)
+render_arena :: proc() -> ^memory.Growing_Arena {
+	if !tls_arena_ok {
+		tls_arena = memory.growing_arena_make(os.page_allocator())
+		tls_arena_ok = true
+	}
+	return &tls_arena
+}
+
+@(private)
+render_arena_done :: proc(a: ^memory.Growing_Arena) {
+	if a.total_allocated > COLR_ARENA_KEEP { colr_thread_done() } else { memory.clear(a) }
+}
+
+// Gives back the calling thread's scratch memory (call before a thread that drew color glyphs ends).
+colr_thread_done :: proc() {
+	if tls_arena_ok {
+		memory.destroy(&tls_arena)
+		tls_arena_ok = false
+	}
+}
+
+@(private)
+Walk :: struct {
+	src:       Colr_Source,
+	rd:        Rd,
+	alloc:     Allocator,
+	arena:     ^memory.Growing_Arena,
+	fg:        [3]f32,
+	used_fg:   bool,
+	budget:    int,
+	work:      int,            // pixels (and curves, at a cost) that may still be visited
+	live:      int,            // bytes of surfaces alive
+	limit:     int,            // ... that may be
+	composites: int,           // PaintComposite levels being walked
+	depth:     int,
+	stack:     [COLR_MAX_DEPTH + 2]u16,   // glyphs being painted through PaintColrGlyph
+	nstack:    int,
+	measuring: bool,
+	lo, hi:    [2]f32,         // bounds of what is painted, font units (measuring)
+	samples:   int,
+	surf:      ^Surface,
+	clip:      Clip,
+	m:         Mat,
+}
+
+// Whether the paint graph of `gid` has a PaintGlyph inside the paint of another PaintGlyph (a clip inside a clip, directly
+// or through transforms, layers, compositions and PaintColrGlyph). Direct2D of Windows 11 24H2 as first released
+// (d2d1.dll 10.0.26100.1, the image of GitHub's windows-2025 runners) crashes on such a graph, a null read inside
+// d2d1.dll with nothing a caller could catch, so a face that is drawn by the system is not given these glyphs
+// (`colr_draws`). The result leans towards the interpreter: a graph that cannot be read to its end (a cycle, an offset
+// outside the table, a format this reader does not know, more paints than the budget) counts as nested, because it may
+// hold the pattern that kills Direct2D further on. The interpreter refuses such a graph and the glyph is drawn as its outline.
+colr_nests_glyph :: proc(c: ^Colr, gid: u16) -> bool {
+	at, kind := colr_find(c, gid)
+	if kind != .Graph { return false }
+	n := Nest{c = c, rd = Rd{d = c.colr}, budget = COLR_MAX_PAINTS}
+	n.stack[0], n.nstack = gid, 1
+	return nest_paint(&n, at, false) || n.rd.bad
+}
+
+@(private)
+Nest :: struct {
+	c:      ^Colr,
+	rd:     Rd,
+	budget: int,
+	depth:  int,
+	stack:  [COLR_MAX_DEPTH + 2]u16,   // glyphs being walked through PaintColrGlyph (as many as the interpreter's)
+	nstack: int,
+}
+
+@(private)
+nest_paint :: proc(n: ^Nest, off: int, inside: bool) -> bool {
+	n.budget -= 1
+	n.depth += 1
+	defer n.depth -= 1
+	if n.rd.bad || n.budget <= 0 || n.depth > COLR_MAX_DEPTH { n.rd.bad = true; return false }
+	r := &n.rd
+	p := decode_paint(r, off)
+	switch p.kind {
+	case .Layers:
+		if r.bad || p.first + p.count > n.c.n_layer_list { r.bad = true; return false }
+		for i in 0 ..< p.count {
+			po := rd_u32(r, n.c.layer_list + COLR_LIST_COUNT_BYTES + (p.first + i) * COLR_LAYER_PAINT_BYTES)
+			if r.bad { return false }
+			if nest_paint(n, n.c.layer_list + po, inside) { return true }
+		}
+	case .Glyph:
+		if inside { return true }
+		if r.bad { return false }
+		return nest_paint(n, p.child, true)
+	case .Colr_Glyph:
+		if r.bad || n.nstack >= len(n.stack) || slice.contains(n.stack[:n.nstack], p.gid) { r.bad = true; return false }
+		at, kind := colr_find(n.c, p.gid)
+		if kind != .Graph { r.bad = true; return false }
+		n.stack[n.nstack] = p.gid
+		n.nstack += 1
+		defer n.nstack -= 1
+		return nest_paint(n, at, inside)
+	case .Transform:
+		if r.bad { return false }
+		return nest_paint(n, p.child, inside)
+	case .Composite:
+		if r.bad { return false }
+		return nest_paint(n, p.child, inside) || nest_paint(n, p.backdrop, inside)
+	case .Solid, .Gradient:   // leaves
+	case .Unknown: r.bad = true   // a format this reader does not know (the interpreter refuses it too)
+	}
+	return false
+}
+
+// Draws glyph `gid`. ok = false: the glyph has no color description, or its graph is invalid. A glyph with a valid
+// description that paints nothing returns ok with an empty bitmap (w = h = 0).
+colr_render :: proc(src: Colr_Source, gid: u16, p: Colr_Params, allocator: Allocator) -> (bm: Colr_Bitmap, ok: bool) {
+	c := src.colr
+	at, kind := colr_find(c, gid)
+	if kind == .None || src.upem <= 0 || p.size <= 0 { return {}, false }
+	arena := render_arena()
+	if arena == nil { return {}, false }
+	defer render_arena_done(arena)
+	w := Walk{
+		src = src, rd = Rd{d = c.colr}, alloc = memory.allocator(arena), arena = arena, budget = COLR_MAX_PAINTS,
+		fg = {f32(p.fg[0]) / 255, f32(p.fg[1]) / 255, f32(p.fg[2]) / 255}, samples = clamp(p.samples, 1, COLR_SAMPLES_MAX),
+		m = MAT_IDENTITY, lo = {max(f32), max(f32)}, hi = {-max(f32), -max(f32)},
+		work = COLR_MEASURE_WORK, limit = p.surface_limit > 0 ? p.surface_limit : COLR_SURFACE_LIMIT,
+	}
+	w.stack[0], w.nstack = gid, 1
+
+	// the box that is painted: the font's clip box, else what the outlines of the graph cover
+	box, has_box := colr_clip_box(c, gid)
+	if has_box {
+		w.lo, w.hi = {box[0], box[1]}, {box[2], box[3]}
+	} else {
+		w.measuring = true
+		walk_glyph(&w, at, kind)
+		w.measuring = false
+		if w.rd.bad || w.budget <= 0 { return {}, false }
+		w.budget = COLR_MAX_PAINTS
+		w.depth = 0
+		w.used_fg = false
+	}
+	if w.hi.x <= w.lo.x || w.hi.y <= w.lo.y { return {}, !w.rd.bad }   // paints nothing
+
+	k := p.size / src.upem
+	x0 := int(math.floor(w.lo.x * k + p.x)) - 1
+	x1 := int(math.ceiling(w.hi.x * k + p.x)) + 1
+	y0 := int(math.floor(-w.hi.y * k)) - 1
+	y1 := int(math.ceiling(-w.lo.y * k)) + 1
+	cw, ch := x1 - x0, y1 - y0
+	if cw <= 0 || ch <= 0 || cw > COLR_CANVAS_LIMIT || ch > COLR_CANVAS_LIMIT { return {}, false }
+	w.work = p.work_limit > 0 ? p.work_limit : clamp(COLR_WORK_PER_PIXEL * cw * ch, COLR_WORK_FLOOR, COLR_WORK_CEIL)
+	w.surf = walk_surface(&w, cw, ch)
+	if w.surf == nil { return {}, false }
+	w.clip = Clip{r = {0, 0, cw, ch}}
+	w.m = {k, 0, 0, -k, f32(-x0) + p.x, f32(-y0)}
+	if has_box {
+		w.clip = rect_clip(w.m, box, w.clip.r, w.samples, w.alloc)
+		if w.clip.r[2] <= w.clip.r[0] || w.clip.r[3] <= w.clip.r[1] { return {}, true }
+	}
+	w.stack[0], w.nstack = gid, 1
+	walk_glyph(&w, at, kind)
+	if w.rd.bad || w.budget <= 0 { return {}, false }
+
+	bm = surface_to_bitmap(w.surf, {-x0, -y0}, allocator)
+	bm.uses_fg = w.used_fg
+	return bm, true
+}
+
+// A box (font units) under m as a clip: the pixels it covers, with their coverage.
+@(private)
+rect_clip :: proc(m: Mat, box: [4]f32, within: [4]int, samples: int, alloc: Allocator) -> Clip {
+	o: Outline
+	o.quads = collections.array_make(Quad, int(COLR_BOX_QUADS), alloc)
+	pts := [4][2]f32{{box[0], box[1]}, {box[2], box[1]}, {box[2], box[3]}, {box[0], box[3]}}
+	for i in 0 ..< 4 {
+		a, b := pts[i], pts[(i + 1) % 4]
+		collections.append(&o.quads, Quad{{a, b, b}})
+	}
+	rect, cov, ok := colr_cover(&o, m, within, samples, alloc)
+	if !ok { return Clip{} }
+	return Clip{rect, cov}
+}
+
+@(private)
+surface_to_bitmap :: proc(s: ^Surface, origin: [2]int, allocator: Allocator) -> Colr_Bitmap {
+	// trimmed to the pixels that have ink
+	x0, y0, x1, y1 := s.w, s.h, 0, 0
+	for y in 0 ..< s.h {
+		for x in 0 ..< s.w {
+			if s.px[y * s.w + x].a * 255 < 0.5 { continue }
+			x0, y0 = min(x0, x), min(y0, y)
+			x1, y1 = max(x1, x + 1), max(y1, y + 1)
+		}
+	}
+	if x1 <= x0 || y1 <= y0 { return {} }
+	bw, bh := x1 - x0, y1 - y0
+	bm := Colr_Bitmap{px = (memory.make_slice(u8, int(bw * bh * 4), allocator) or_else nil), w = bw, h = bh, origin = {origin.x - x0, origin.y - y0}}
+	for y in 0 ..< bh {
+		for x in 0 ..< bw {
+			p := s.px[(y0 + y) * s.w + x0 + x]
+			o := (y * bw + x) * 4
+			if p.a <= 0 { continue }
+			inv := 1 / p.a
+			bm.px[o] = u8(clamp(p.r * inv * 255 + 0.5, 0, 255))
+			bm.px[o + 1] = u8(clamp(p.g * inv * 255 + 0.5, 0, 255))
+			bm.px[o + 2] = u8(clamp(p.b * inv * 255 + 0.5, 0, 255))
+			bm.px[o + 3] = u8(clamp(p.a * 255 + 0.5, 0, 255))
+		}
+	}
+	return bm
+}
+
+@(private)
+walk_glyph :: proc(w: ^Walk, at: int, kind: Colr_Kind) {
+	switch kind {
+	case .Graph: walk_paint(w, at)
+	case .Layers:
+		// version 0: each layer is a glyph filled with a palette color, drawn in order
+		first, n := rd_u16(&w.rd, at + 2), rd_u16(&w.rd, at + 4)
+		c := w.src.colr
+		if w.rd.bad || first + n > c.n_layers_v0 { w.rd.bad = true; return }
+		for i in 0 ..< n {
+			w.budget -= 1
+			if w.budget <= 0 || w.rd.bad { w.rd.bad = true; return }
+			o := c.layers_v0 + (first + i) * COLR_LAYER_RECORD_BYTES
+			gid := rd_u16(&w.rd, o)
+			col := palette_color(w, rd_u16(&w.rd, o + 2), 1)
+			fill_glyph(w, u16(gid), proc[col](w: ^Walk) { fill_solid(w, col) })
+		}
+	case .None:
+	}
+}
+
+// The palette entry as straight RGBA; 0xFFFF is the text color. `alpha` multiplies the color's own.
+@(private)
+palette_color :: proc(w: ^Walk, index: int, alpha: f32) -> [4]f32 {
+	if index == PALETTE_TEXT_COLOR {
+		w.used_fg = true
+		return {w.fg.r, w.fg.g, w.fg.b, clamp(alpha, 0, 1)}
+	}
+	col := colr_palette(w.src.colr, index)
+	col.a = clamp(col.a * alpha, 0, 1)
+	return col
+}
+
+// What the readers of a paint graph (the interpreter, colr_nests_glyph, colr_dump) do with a paint.
+@(private)
+Paint_Kind :: enum u8 { Unknown, Layers, Solid, Gradient, Glyph, Colr_Glyph, Transform, Composite }
+
+// A paint table's fields (offsets absolute in COLR). A read outside the table leaves 0 and marks the reader bad.
+@(private)
+Paint :: struct {
+	kind:         Paint_Kind,
+	format:       int,
+	child:        int,        // Glyph, Transform: the paint below; Composite: the source
+	backdrop:     int,        // Composite
+	mode:         int,        // Composite, as read (it may be past Composite_Mode's last)
+	count, first: int,        // Layers: in the layer list
+	gid:          u16,        // Glyph, Colr_Glyph
+	palette:      int,        // Solid
+	alpha:        f32,        // Solid
+	line:         int,        // Gradient: its color line
+	var:          bool,       // Gradient: a variable format (the stops are longer)
+	gradient:     Gradient,   // Gradient: its geometry, no stops yet
+	m:            Mat,        // Transform (translate, scale, rotate, skew, around a center or not)
+}
+
+// Reads the paint at `off`: every format's fields are read here, and only here.
+@(private)
+decode_paint :: proc(r: ^Rd, off: int) -> (p: Paint) {
+	sub :: #force_inline proc(r: ^Rd, off, at: int) -> int { return off + rd_u24(r, off + at) }
+	point :: #force_inline proc(r: ^Rd, at: int) -> [2]f32 { return {f32(rd_i16(r, at)), f32(rd_i16(r, at + 2))} }
+	p.format = rd_u8(r, off)
+	switch p.format {
+	case 1:   // PaintColrLayers
+		p.kind = .Layers
+		p.count, p.first = rd_u8(r, off + 1), rd_u32(r, off + 2)
+	case 2, 3:   // PaintSolid
+		p.kind = .Solid
+		p.palette, p.alpha = rd_u16(r, off + 1), rd_f2(r, off + 3)
+	case 4, 5:   // PaintLinearGradient
+		p.kind, p.line, p.var = .Gradient, sub(r, off, 1), p.format == 5
+		p.gradient = Gradient{kind = .Linear, p0 = point(r, off + 4), p1 = point(r, off + 8), p2 = point(r, off + 12)}
+	case 6, 7:   // PaintRadialGradient
+		p.kind, p.line, p.var = .Gradient, sub(r, off, 1), p.format == 7
+		p.gradient = Gradient{kind = .Radial, p0 = point(r, off + 4), r0 = f32(rd_u16(r, off + 8)), p1 = point(r, off + 10), r1 = f32(rd_u16(r, off + 14))}
+	case 8, 9:   // PaintSweepGradient
+		p.kind, p.line, p.var = .Gradient, sub(r, off, 1), p.format == 9
+		// the font's sweep angles are half turns with a bias of 1.0 (half a turn), so that a whole turn can be written
+		p.gradient = Gradient{kind = .Sweep, p0 = point(r, off + 4), a0 = (rd_f2(r, off + 8) + 1) * 0.5, a1 = (rd_f2(r, off + 10) + 1) * 0.5}
+	case 10:   // PaintGlyph
+		p.kind, p.child, p.gid = .Glyph, sub(r, off, 1), u16(rd_u16(r, off + 4))
+	case 11:   // PaintColrGlyph
+		p.kind, p.gid = .Colr_Glyph, u16(rd_u16(r, off + 1))
+	case 12 ..= 31:
+		p.kind, p.child = .Transform, sub(r, off, 1)
+		switch p.format {
+		case 12, 13:   // PaintTransform
+			tm := sub(r, off, 4)
+			p.m = {rd_fixed(r, tm), rd_fixed(r, tm + 4), rd_fixed(r, tm + 8), rd_fixed(r, tm + 12), rd_fixed(r, tm + 16), rd_fixed(r, tm + 20)}
+		case 14, 15:   // PaintTranslate
+			p.m = mat_translate(f32(rd_i16(r, off + 4)), f32(rd_i16(r, off + 6)))
+		case 16, 17:   // PaintScale
+			p.m = mat_scale(rd_f2(r, off + 4), rd_f2(r, off + 6))
+		case 18, 19:   // PaintScaleAroundCenter
+			p.m = mat_around(mat_scale(rd_f2(r, off + 4), rd_f2(r, off + 6)), point(r, off + 8))
+		case 20, 21:   // PaintScaleUniform
+			s := rd_f2(r, off + 4)
+			p.m = mat_scale(s, s)
+		case 22, 23:   // PaintScaleUniformAroundCenter
+			s := rd_f2(r, off + 4)
+			p.m = mat_around(mat_scale(s, s), point(r, off + 6))
+		case 24, 25:   // PaintRotate
+			p.m = rotation(rd_f2(r, off + 4))
+		case 26, 27:   // PaintRotateAroundCenter
+			p.m = mat_around(rotation(rd_f2(r, off + 4)), point(r, off + 6))
+		case 28, 29:   // PaintSkew
+			p.m = skew(rd_f2(r, off + 4), rd_f2(r, off + 6))
+		case 30, 31:   // PaintSkewAroundCenter
+			p.m = mat_around(skew(rd_f2(r, off + 4), rd_f2(r, off + 6)), point(r, off + 8))
+		}
+	case 32:   // PaintComposite
+		p.kind, p.child, p.mode, p.backdrop = .Composite, sub(r, off, 1), rd_u8(r, off + 4), sub(r, off, 5)
+	}
+	return
+}
+
+// Stop `i` of the color line at `line`.
+@(private)
+color_stop :: #force_inline proc(r: ^Rd, line, i: int, var: bool) -> (t: f32, palette: int, alpha: f32) {
+	o := line + COLOR_LINE_HEADER_BYTES + i * (var ? VAR_COLOR_STOP_BYTES : COLOR_STOP_BYTES)
+	return rd_f2(r, o), rd_u16(r, o + 2), rd_f2(r, o + 4)
+}
+
+// Paint table at `off` (absolute in COLR).
+@(private)
+walk_paint :: proc(w: ^Walk, off: int) {
+	if w.rd.bad { return }
+	w.budget -= 1
+	w.depth += 1
+	defer w.depth -= 1
+	if w.budget <= 0 || w.depth > COLR_MAX_DEPTH { w.rd.bad = true; return }
+	r := &w.rd
+	p := decode_paint(r, off)
+	switch p.kind {
+	case .Layers:
+		c := w.src.colr
+		if r.bad || p.first + p.count > c.n_layer_list { r.bad = true; return }
+		for i in 0 ..< p.count {
+			po := rd_u32(r, c.layer_list + COLR_LIST_COUNT_BYTES + (p.first + i) * COLR_LAYER_PAINT_BYTES)
+			if r.bad { return }
+			walk_paint(w, c.layer_list + po)
+		}
+	case .Solid:
+		col := palette_color(w, p.palette, p.alpha)
+		if r.bad { return }
+		fill_solid(w, col)
+	case .Gradient:
+		g := p.gradient
+		if r.bad || !read_color_line(w, &g, p.line, p.var) { return }
+		fill_gradient(w, &g)
+	case .Glyph:
+		if r.bad { return }
+		sub := p.child
+		fill_glyph(w, p.gid, proc[sub](w: ^Walk) { walk_paint(w, sub) })
+	case .Colr_Glyph:
+		if r.bad { return }
+		if slice.contains(w.stack[:w.nstack], p.gid) || w.nstack >= len(w.stack) { r.bad = true; return }   // a cycle
+		at, kind := colr_find(w.src.colr, p.gid)
+		if kind != .Graph { r.bad = true; return }
+		w.stack[w.nstack] = p.gid
+		w.nstack += 1
+		// the referenced glyph's own clip box bounds what it paints (what Direct2D does with it)
+		if box, has := colr_clip_box(w.src.colr, p.gid); has {
+			clip_box_scope(w, box, at)
+		} else {
+			walk_paint(w, at)
+		}
+		w.nstack -= 1
+	case .Transform:
+		with_matrix(w, p.child, p.m)
+	case .Composite:
+		if r.bad { return }
+		composite_paints(w, p.child, Composite_Mode(p.mode), p.backdrop, p.mode <= int(Composite_Mode.Hsl_Luminosity))
+	case .Unknown:
+		r.bad = true   // a format this reader does not know: refuse the glyph rather than draw it wrong
+	}
+}
+
+// The font's F2Dot14 angle, in half turns, counter-clockwise (y up).
+@(private)
+rotation :: proc(half_turns: f32) -> Mat {
+	s, c := turn.sincos(half_turns * 0.5)
+	return {c, s, -s, c, 0, 0}
+}
+
+// The paint spec: x' = x - tan(xSkew) y, y' = y + tan(ySkew) x (the font's angles: half turns, counter-clockwise).
+@(private)
+skew :: proc(ax, ay: f32) -> Mat {
+	return {1, turn.tan(ay * 0.5), -turn.tan(ax * 0.5), 1, 0, 0}
+}
+
+// The paint at `at` clipped to a box (font units, in the current transform).
+@(private)
+clip_box_scope :: proc(w: ^Walk, box: [4]f32, at: int) {
+	if w.measuring {
+		for c in ([4][2]f32{{box[0], box[1]}, {box[2], box[1]}, {box[0], box[3]}, {box[2], box[3]}}) {
+			t := mat_apply(w.m, c)
+			w.lo.x, w.lo.y = min(w.lo.x, t.x), min(w.lo.y, t.y)
+			w.hi.x, w.hi.y = max(w.hi.x, t.x), max(w.hi.y, t.y)
+		}
+		walk_paint(w, at)
+		return
+	}
+	temp := memory.mark(w.arena)
+	defer memory.reset(w.arena, temp)
+	rc := rect_clip(w.m, box, w.clip.r, w.samples, w.alloc)
+	if rc.r[2] <= rc.r[0] || rc.r[3] <= rc.r[1] { return }
+	saved := w.clip
+	w.clip = clip_and(&saved, rc.r, rc.cov, w.alloc)
+	walk_paint(w, at)
+	w.clip = saved
+}
+
+@(private)
+with_matrix :: proc(w: ^Walk, sub: int, local: Mat) {
+	if w.rd.bad { return }
+	saved := w.m
+	w.m = mat_mul(w.m, local)
+	walk_paint(w, sub)
+	w.m = saved
+}
+
+@(private)
+composite_paints :: proc(w: ^Walk, source: int, mode: Composite_Mode, backdrop: int, known: bool) {
+	if w.measuring {
+		walk_paint(w, backdrop)
+		walk_paint(w, source)
+		return
+	}
+	if !known || w.composites >= COLR_MAX_COMPOSITES { w.rd.bad = true; return }
+	parent := w.surf
+	// two surfaces cleared, composited and added to the parent
+	if !charge(w, COLR_COMPOSITE_PIXEL_COST * parent.w * parent.h) { return }
+	temp := memory.mark(w.arena)
+	live := w.live
+	defer {
+		w.live = live
+		memory.reset(w.arena, temp)
+	}
+	w.composites += 1
+	defer w.composites -= 1
+	bd := walk_surface(w, parent.w, parent.h)
+	if bd == nil { return }
+	w.surf = bd
+	walk_paint(w, backdrop)
+	sc := walk_surface(w, parent.w, parent.h)
+	if sc == nil { w.surf = parent; return }
+	w.surf = sc
+	walk_paint(w, source)
+	w.surf = parent
+	if w.rd.bad { return }
+	surface_composite(mode, sc, bd)
+	for i in 0 ..< len(bd.px) { over(&parent.px[i], bd.px[i]) }
+}
+
+// The work of a step, in pixels visited. False (and the glyph is refused) when the glyph's allowance is spent.
+@(private)
+charge :: proc(w: ^Walk, n: int) -> bool {
+	w.work -= n
+	if w.work < 0 { w.rd.bad = true; return false }
+	return true
+}
+
+// A surface of the size of the canvas, if the glyph may still have one (surfaces alive are counted until the caller restores `w.live`).
+@(private)
+walk_surface :: proc(w: ^Walk, cw, ch: int) -> ^Surface {
+	bytes := cw * ch * size_of([4]f32)
+	if cw <= 0 || ch <= 0 || bytes > w.limit - w.live { w.rd.bad = true; return nil }
+	s := surface_make(cw, ch, w.alloc)
+	if s == nil { w.rd.bad = true; return nil }
+	w.live += bytes
+	return s
+}
+
+////////////////////////////////
+// Fills
+
+// Clips to the outline of glyph `gid`, then runs `body` (the paint below it). Measuring only widens the bounds.
+@(private)
+fill_glyph :: proc(w: ^Walk, gid: u16, body: proc[..](w: ^Walk)) {
+	o := w.src.outline(w.src.user, gid)
+	om := mat_mul(w.m, mat_scale(w.src.upem, w.src.upem))   // outlines are in em units, paints in font units
+	if o != nil && !charge(w, o.quads.count * COLR_QUAD_COST) { return }
+	if w.measuring {
+		if o != nil && o.quads.count > 0 {
+			for q in collections.to_slice(&o.quads) {
+				for p in q.p {
+					t := mat_apply(om, p)
+					w.lo.x, w.lo.y = min(w.lo.x, t.x), min(w.lo.y, t.y)
+					w.hi.x, w.hi.y = max(w.hi.x, t.x), max(w.hi.y, t.y)
+				}
+			}
+		}
+		body(w)
+		return
+	}
+	if o == nil || o.quads.count == 0 { return }
+	temp := memory.mark(w.arena)
+	defer memory.reset(w.arena, temp)
+	rect, cov, ok := colr_cover(o, om, w.clip.r, w.samples, w.alloc, &w.work)
+	if w.work < 0 { w.rd.bad = true; return }
+	if !ok { return }
+	if !charge(w, (rect[2] - rect[0]) * (rect[3] - rect[1])) { return }
+	saved := w.clip
+	w.clip = clip_and(&saved, rect, cov, w.alloc)
+	body(w)
+	w.clip = saved
+}
+
+// The area of the clip, which a fill visits.
+@(private)
+clip_area :: proc(w: ^Walk) -> int {
+	return max(w.clip.r[2] - w.clip.r[0], 0) * max(w.clip.r[3] - w.clip.r[1], 0)
+}
+
+@(private)
+fill_solid :: proc(w: ^Walk, col: [4]f32) {
+	if w.measuring || !charge(w, clip_area(w)) { return }
+	pm := [4]f32{col.r * col.a, col.g * col.a, col.b * col.a, col.a}
+	s := w.surf
+	for y in w.clip.r[1] ..< w.clip.r[3] {
+		for x in w.clip.r[0] ..< w.clip.r[2] {
+			c := clip_cov(&w.clip, x, y)
+			if c <= 0 { continue }
+			over(&s.px[y * s.w + x], pm * c)
+		}
+	}
+}
+
+Gradient_Kind :: enum u8 { Linear, Radial, Sweep }
+
+@(private)
+Stop :: struct {
+	t:   f32,
+	col: [4]f32,   // straight RGBA
+}
+
+@(private)
+Gradient :: struct {
+	kind:       Gradient_Kind,
+	p0, p1, p2: [2]f32,
+	r0, r1:     f32,
+	a0, a1:     f32,   // sweep: turns, counter-clockwise from +x (y up)
+	extend:     int,   // 0 pad, 1 repeat, 2 reflect
+	empty:      bool,  // paints nothing
+	stops:      collections.Array(Stop),
+}
+
+@(private)
+read_color_line :: proc(w: ^Walk, g: ^Gradient, off: int, var: bool) -> bool {
+	r := &w.rd
+	g.extend = rd_u8(r, off)
+	n := rd_u16(r, off + 1)
+	stride := var ? VAR_COLOR_STOP_BYTES : COLOR_STOP_BYTES
+	if r.bad || n == 0 || off + COLOR_LINE_HEADER_BYTES + n * stride > len(r.d) { r.bad = true; return false }
+	if g.extend > 2 { g.extend = 0 }
+	if !charge(w, n * COLR_STOP_COST) { return false }
+	if failing(.Colr_Stops) { r.bad = true; return false }
+	stops := collections.array_make(Stop, 0, w.alloc)
+	collections.reserve(&stops, n) or { r.bad = true; return false }
+	g.stops = stops
+	for i in 0 ..< n {
+		t, palette, alpha := color_stop(r, off, i, var)
+		collections.append(&g.stops, Stop{t, palette_color(w, palette, alpha)})
+	}
+	slice.stable_sort_by(collections.to_slice(&g.stops), proc(a, b: Stop) -> bool { return a.t < b.t })
+	// every stop at one offset: with repeat or reflect the line is ill-formed and nothing is painted (pad: a step)
+	if g.extend != 0 && g.stops.data[0].t == g.stops.data[g.stops.count - 1].t { g.empty = true }
+	return !r.bad
+}
+
+// The gradient's color at t, with the extend mode applied, premultiplied.
+@(private)
+gradient_color :: proc(g: ^Gradient, t: f32, first, last: f32) -> [4]f32 {
+	s := collections.to_slice(&g.stops)
+	u: f32
+	if last > first {
+		u = (t - first) / (last - first)
+		switch g.extend {
+		case 1: u -= math.floor(u)
+		case 2:
+			u = math.mod(u, 2)
+			if u < 0 { u += 2 }
+			if u > 1 { u = 2 - u }
+		case: u = clamp(u, 0, 1)
+		}
+		u = first + u * (last - first)
+	} else {
+		u = t >= last ? max(f32) : -max(f32)   // all stops at one offset: a hard step
+	}
+	col: [4]f32
+	switch {
+	case u <= s[0].t: col = s[0].col
+	case u >= s[len(s) - 1].t: col = s[len(s) - 1].col
+	case:
+		// the first stop after s[0] at u or past it (a color line can have 65 535 of them)
+		i, hi := 1, len(s) - 1
+		for i < hi {
+			mid := (i + hi) / 2
+			if s[mid].t < u { i = mid + 1 } else { hi = mid }
+		}
+		a, b := s[i - 1], s[i]
+		f: f32 = b.t > a.t ? (u - a.t) / (b.t - a.t) : 1
+		col = a.col + (b.col - a.col) * f
+	}
+	return {col.r * col.a, col.g * col.a, col.b * col.a, col.a}
+}
+
+@(private)
+fill_gradient :: proc(w: ^Walk, g: ^Gradient) {
+	if w.measuring || g.empty { return }
+	inv, ok := mat_invert(w.m)
+	if !ok || !charge(w, COLR_GRADIENT_PIXEL_COST * clip_area(w)) { return }
+	first, last := g.stops.data[0].t, g.stops.data[g.stops.count - 1].t
+	s := w.surf
+	// geometry of the three kinds, in the gradient's own space
+	v: [2]f32
+	vv: f32
+	a, cdd, dr: f32
+	cd: [2]f32
+	switch g.kind {
+	case .Linear:
+		// the color line runs along p0p1 projected on the normal of p0p2: lines of equal color are parallel to p0p2
+		d1, d2 := g.p1 - g.p0, g.p2 - g.p0
+		n := [2]f32{-d2.y, d2.x}
+		nn := n.x * n.x + n.y * n.y
+		if nn == 0 { return }
+		k := (d1.x * n.x + d1.y * n.y) / nn
+		v = n * k
+		vv = v.x * v.x + v.y * v.y
+		if vv == 0 { return }
+	case .Radial:
+		cd = g.p1 - g.p0
+		dr = g.r1 - g.r0
+		a = cd.x * cd.x + cd.y * cd.y - dr * dr
+		cdd = a
+	case .Sweep:
+		if g.a1 == g.a0 && g.extend != 0 { return }   // ill-formed
+	}
+	for y in w.clip.r[1] ..< w.clip.r[3] {
+		for x in w.clip.r[0] ..< w.clip.r[2] {
+			c := clip_cov(&w.clip, x, y)
+			if c <= 0 { continue }
+			p := mat_apply(inv, {f32(x) + 0.5, f32(y) + 0.5})
+			t: f32
+			switch g.kind {
+			case .Linear:
+				d := p - g.p0
+				t = (d.x * v.x + d.y * v.y) / vv
+			case .Radial:
+				pd := p - g.p0
+				b := pd.x * cd.x + pd.y * cd.y + g.r0 * dr
+				cc := pd.x * pd.x + pd.y * pd.y - g.r0 * g.r0
+				s0: f32
+				if abs(cdd) < COLR_RADIAL_DEGENERATE_EPS {
+					if abs(b) < COLR_RADIAL_NO_ROOT_EPS { continue }
+					s0 = cc / (2 * b)
+					if g.r0 + s0 * dr < 0 { continue }
+				} else {
+					disc := b * b - a * cc
+					if disc < 0 { continue }
+					sq := math.sqrt(disc)
+					s1, s2 := (b + sq) / a, (b - sq) / a
+					if s1 < s2 { s1, s2 = s2, s1 }
+					switch {
+					case g.r0 + s1 * dr >= 0: s0 = s1
+					case g.r0 + s2 * dr >= 0: s0 = s2
+					case: continue
+					}
+				}
+				t = s0
+			case .Sweep:
+				// counter-clockwise from +x, 0 <= angle < 1: the only angles the gradient is sampled at
+				ang := turn.wrap(turn.atan2(p.y - g.p0.y, p.x - g.p0.x))
+				switch {
+				case g.a1 != g.a0: t = (ang - g.a0) / (g.a1 - g.a0)
+				case ang >= g.a0: t = 2   // start = end with pad: a step
+				case: t = -1
+				}
+			}
+			col := gradient_color(g, t, first, last)
+			over(&s.px[y * s.w + x], col * c)
+		}
+	}
+}

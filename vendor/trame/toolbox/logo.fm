@@ -1,0 +1,120 @@
+#module toolbox
+
+cli :: #import "../cli"
+
+// The files a program makes from its logo: the program draws it (a proc that gives a canvas of a size), the toolbox draws
+// each size large and shrinks it (src/md/infrastructure/logo-files.md), then writes what every program needs of it: its
+// PNG files, the .ico of its Windows executable, the project's picture.
+
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "../paint"
+#import "std:memory"
+
+// The sizes Windows asks an .ico for: Explorer's lists and tiles, the taskbar, the window's corner, at every scale.
+@(rodata) ICO_SIZES := [9]int{16, 20, 24, 32, 40, 48, 64, 128, 256}
+
+// The project's picture: what the repository and opencode's sessions of it show.
+PROJECT_IMAGE      :: ".project/image.png"
+PROJECT_IMAGE_SIZE :: 512
+
+// A shrink's step at most: the cubic filter of paint.resize keeps a clean edge down to a quarter, not below.
+LOGO_SHRINK_STEP :: 4
+
+// What write_logo writes. Each size is drawn for itself (draw), never scaled from another size's file.
+Logo :: struct {
+	// The picture `pixels` wide as it must read once shrunk to `size` (a small size drops its details): a canvas the
+	// toolbox frees. `pixels` is `size` times LOGO_SHRINK_STEP as often as it takes to reach draw_size.
+	draw:          proc(pixels, size: int, user: rawptr) -> paint.Canvas,
+	user:          rawptr,
+	draw_size:     int,      // the least width a size is drawn at before it is shrunk (0: master; with neither, at its size)
+	dir:           string,   // the folder of the PNG files ("assets")
+	master:        int,      // <dir>/logo.png at that size; 0: none
+	sizes:         []int,    // <dir>/logo_<size>.png
+	ico:           string,   // the .ico ("assets/papier.ico"); "": none
+	ico_sizes:     []int,    // nil: ICO_SIZES
+	ico_png_from:  int,      // the sizes below are classic DIBs (old readers); 0: all PNG
+	project_image: bool,     // PROJECT_IMAGE, PROJECT_IMAGE_SIZE px
+	files:         []Logo_File,   // more PNG files, anywhere (the site's logo)
+}
+
+// A PNG file of the logo at a size.
+Logo_File :: struct {
+	path: string,
+	size: int,
+}
+
+// The logo at `size` pixels square: drawn at Logo.draw_size or more, then shrunk (logo_shrink). A canvas to free.
+logo_picture :: proc(logo: Logo, size: int) -> paint.Canvas {
+	least := logo.draw_size > 0 ? logo.draw_size : logo.master
+	side := max(size, 1)
+	pixels := side
+	for pixels < least { pixels *= LOGO_SHRINK_STEP }
+	return logo_shrink(logo.draw(pixels, side, logo.user), side)
+}
+
+// `big` shrunk to `size` pixels square, by LOGO_SHRINK_STEP at most at each step. `big` is destroyed, or returned when
+// it is no wider than `size`. A logo of layers (Wren's) shrinks each layer with it before it draws the next one over it.
+logo_shrink :: proc(big: paint.Canvas, size: int) -> paint.Canvas {
+	c := big
+	for c.width > size {
+		next := max(size, c.width / LOGO_SHRINK_STEP)
+		small := paint.resize(c, next, next)
+		paint.canvas_destroy(&c)
+		c = small
+	}
+	return c
+}
+
+// Writes the files of the logo and says each. why: "" when all are written, else the file that is not.
+write_logo :: proc(logo: Logo) -> (why: string) {
+	png :: proc(logo: Logo, size: int, path: string) -> string {
+		c := logo_picture(logo, size)
+		defer paint.canvas_destroy(&c)
+		_ = os.make_directory_all(filepath.parent(path))
+		if !paint.write_png(c, path) { return fmt.temp("{} cannot be written", path) }
+		_ = os.write_standard_output(fmt.temp("wrote {}\n", path))
+		return ""
+	}
+	if logo.master > 0 {
+		if why = png(logo, logo.master, fmt.temp("{}/logo.png", logo.dir)); why != "" { return }
+	}
+	for size in logo.sizes {
+		if why = png(logo, size, fmt.temp("{}/logo_{}.png", logo.dir, size)); why != "" { return }
+	}
+	if logo.ico != "" {
+		sizes := logo.ico_sizes != nil ? logo.ico_sizes : ICO_SIZES[:]
+		entries, _ := memory.make_slice(paint.Ico_Entry, len(sizes), context.temp_allocator)
+		for size, i in sizes {
+			c := logo_picture(logo, size)
+			defer paint.canvas_destroy(&c)
+			data := size >= logo.ico_png_from ? paint.png_encode(c, context.temp_allocator) : paint.dib_encode(c, context.temp_allocator)
+			entries[i] = {size, data}
+		}
+		_ = os.make_directory_all(filepath.parent(logo.ico))
+		if os.write_entire_file(logo.ico, paint.ico_encode(entries, context.temp_allocator)) != .None {
+			return fmt.temp("{} cannot be written", logo.ico)
+		}
+		_ = os.write_standard_output(fmt.temp("wrote {}\n", logo.ico))
+	}
+	if logo.project_image {
+		if why = png(logo, PROJECT_IMAGE_SIZE, PROJECT_IMAGE); why != "" { return }
+	}
+	for f in logo.files {
+		if why = png(logo, f.size, f.path); why != "" { return }
+	}
+	return ""
+}
+
+// The `logo` command of a project's tool: write_logo of `logo` (copied; its slices must live as long as the tool).
+logo_command :: proc(logo: Logo) -> Command {
+	p, _ := memory.new_clone(logo, context.allocator)
+	return {name = "logo", usage = "the files of the logo, drawn by the toolkit's paint package", run_with = logo_run, user = p}
+}
+
+@(private = "file")
+logo_run :: proc(args: []string, user: rawptr) -> cli.Exit {
+	if len(args) > 0 { _ = os.write_standard_error("logo takes no argument\n"); return .Usage }
+	return done(write_logo((^Logo)(user)^))
+}

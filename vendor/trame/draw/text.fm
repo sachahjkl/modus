@@ -1,0 +1,471 @@
+#module draw
+
+#import "std:math"
+#import "../font"
+#import "../render"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// Text: shaped glyph runs (font.shape) drawn from the font package's atlas pages. Coverage glyphs are KIND_GLYPH
+// instances sampling a gray page (t0: a page change starts a batch); color glyphs (emoji) are KIND_IMAGE instances of a
+// color page, like any image. Each context keeps one texture per page and uploads what changed before submitting.
+
+// Glyphs are re-rasterized at the on-screen size when the transform scales text by more than this (either way);
+// within it the bitmap is stretched (press "squish" animations must not fill the atlas with in-between sizes).
+TEXT_RASTER_TOLERANCE :: 0.1
+// Largest size text is rasterized at when scaled (font.raster_size_limit may cap it further).
+@(private) TEXT_RASTER_SIZE_MAX :: 4096
+
+// A translation whose scale is off 1 by at most this keeps text on the pixel grid: glyphs land as they were rasterized.
+@(private) PIXEL_GRID_SCALE_TOLERANCE :: 1e-4
+
+// A translation at unit scale: what it moves stays on the grid of the pixels (by whole pixels, or by the same fraction
+// for every glyph).
+@(private)
+on_pixel_grid :: proc(m: Affine) -> bool {
+	t :: PIXEL_GRID_SCALE_TOLERANCE
+	return abs(m.a - 1) <= t && abs(m.d - 1) <= t && abs(m.b) <= t && abs(m.c) <= t
+}
+
+// One run of text drawn on the target, for a test to read what was drawn whatever the glyphs were drawn from (Slug
+// outlines, the coverage atlas, bitmaps of the font's rasterizer, DirectWrite's on Windows): the instances do not say
+// the text's size (an atlas glyph's quad is its bitmap's). Set Context.text_marks to a list to have them: glyph_run (and
+// so text, text_ex) appends one mark per run it draws in the frame, nothing while a picture is recorded (its space is
+// not the target's). The program clears the list when it wants.
+Text_Mark :: struct {
+	pos:    Vec2,   // the pen at the start of the run on the baseline, in the target's pixels
+	size:   f32,    // the text's size on the target: pixels per em (the run's size times the transform's scale)
+	glyphs: int,    // glyphs in the run
+}
+
+// glyph_run_stroke: outlines are read within this part of an em, a curve is this many lines.
+@(private) STROKE_TOLERANCE_EM :: 1.0 / 1024
+@(private) STROKE_CURVE_LINES :: 6
+
+// The outlines of `glyphs` as `glyph_run` places them, stroked: a line of `width` along their edges, half inside and half outside, its joins round. What has no outline (a
+// bitmap) is left out.
+glyph_run_stroke :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []font.Glyph_Pos, width: f32) {
+	if width <= 0 || size <= 0 || c.fonts == nil { return }
+	points := collections.array_make(Vec2, 64, context.temp_allocator)
+	for g in glyphs {
+		o := font.Outline{quads = collections.array_make(font.Quad, 0, context.temp_allocator), ends = collections.array_make(int, 0, context.temp_allocator)}
+		if !font.glyph_outline(c.fonts, g.face, g.id, STROKE_TOLERANCE_EM, &o) { continue }
+		at := pos + {g.x, g.y}
+		first := 0
+		for end in collections.to_slice(&o.ends) {
+			collections.clear(&points)
+			for q in collections.to_slice(&o.quads)[first:end] {
+				straight := q.p[1] == q.p[2]
+				if points.count == 0 { collections.append(&points, at + {q.p[0].x, -q.p[0].y} * size) }
+				for i in 1 ..= (straight ? 1 : STROKE_CURVE_LINES) {
+					t := f32(i) / (straight ? 1 : STROKE_CURVE_LINES)
+					u := 1 - t
+					p := q.p[0] * (u * u) + q.p[1] * (2 * u * t) + q.p[2] * (t * t)
+					collections.append(&points, at + {p.x, -p.y} * size)
+				}
+			}
+			polyline(c, collections.to_slice(&points), width, color)
+			first = end
+		}
+	}
+}
+
+@(private)
+Glyph_Tex :: struct {
+	tex:            render.Texture,
+	kind:           font.Page_Kind,
+	size:           int,
+	version:        u64,    // atlas page version uploaded
+	verified_frame: u64,    // frame serial at which tex/kind/size were last checked against atlas_page_info
+}
+
+// What a context keeps of the atlas.
+Glyph_Pages :: struct {
+	pages: collections.Array(Glyph_Tex),
+	frame: u64,
+}
+
+@(private)
+text_destroy :: proc(c: ^Context) {
+	if c.fonts != nil { font.atlas_remove_user(c.fonts, c) }
+	for p in collections.to_slice(&c.glyphs.pages) {
+		if p.tex != 0 && p.tex != c.atlas { render.destroy_texture(c.renderer, p.tex) }
+	}
+	if c.atlas != 0 { render.destroy_texture(c.renderer, c.atlas) }
+	collections.destroy(&c.glyphs.pages)
+}
+
+@(private)
+text_begin_frame :: proc(c: ^Context) {
+	c.slug_atlas_budget = font.SLUG_ATLAS_FRAME_BUDGET
+	c.glyphs.frame += 1
+	if c.fonts != nil { font.atlas_begin_frame(c.fonts, c) }
+}
+
+@(private)
+text_end_frame :: proc(c: ^Context) {
+	if c.fonts != nil { font.atlas_end_frame(c.fonts, c) }
+}
+
+// The device was recreated: the page textures kept their handles but lost their contents. The atlas still has every
+// bitmap on the CPU, so the pages upload again whole at the end of the frame; recorded pictures stay valid.
+@(private)
+text_device_reset :: proc(c: ^Context) {
+	for &p in collections.to_slice(&c.glyphs.pages) { p.version = 0; p.verified_frame = 0 }
+}
+
+// The atlas page whose texture (in this context) is `tex`, -1 when none.
+@(private)
+glyph_page_of :: proc(c: ^Context, tex: render.Texture) -> i32 {
+	if tex == 0 { return -1 }
+	for p, i in collections.to_slice(&c.glyphs.pages) { if p.tex == tex { return i32(i) } }
+	return -1
+}
+
+// The texture of atlas page `page`, made on first use (the first gray page reuses the context's `atlas`).
+@(private)
+glyph_texture :: proc(c: ^Context, page: int) -> render.Texture {
+	if page >= 0 && page < c.glyphs.pages.count {
+		gt := &c.glyphs.pages.data[page]
+		if gt.tex != 0 && gt.verified_frame == c.glyphs.frame && c.glyphs.frame != 0 {
+			return gt.tex
+		}
+	}
+	for c.glyphs.pages.count <= page { collections.append(&c.glyphs.pages, Glyph_Tex{}) }
+	gt := &c.glyphs.pages.data[page]
+	kind, size, _ := font.atlas_page_info(c.fonts, page)
+	if gt.tex != 0 && gt.kind == kind && gt.size == size {
+		gt.verified_frame = c.glyphs.frame
+		return gt.tex
+	}
+	if gt.tex != 0 && gt.tex != c.atlas { render.destroy_texture(c.renderer, gt.tex) }
+	gt^ = Glyph_Tex{kind = kind, size = size, verified_frame = c.glyphs.frame}
+	switch kind {
+	case .Gray:
+		reuse := c.atlas != 0 && render.texture_size(c.renderer, c.atlas).x == size
+		for other in collections.to_slice(&c.glyphs.pages) { if other.tex == c.atlas && other.tex != 0 { reuse = false } }
+		gt.tex = reuse ? c.atlas : render.create_texture_r8(c.renderer, size)
+	case .Color:
+		gt.tex = render.create_texture_rgba(c.renderer, size, size, false)
+	}
+	return gt.tex
+}
+
+// Uploads the atlas changes this context has not seen. Called by end_frame.
+@(private)
+text_upload :: proc(c: ^Context) {
+	if c.fonts == nil { return }
+	n := font.atlas_page_count(c.fonts)
+	for i in 0 ..< n {
+		tex := glyph_texture(c, i)
+		if tex == 0 { continue }
+		gt := &c.glyphs.pages.data[i]
+		gt.version = font.atlas_sync_page(c.fonts, i, gt.version, proc[c](page: int, kind: font.Page_Kind, x, y, w, h: int, pixels: []u8, stride: int) {
+			tex := c.glyphs.pages.data[page].tex
+			switch kind {
+			case .Gray: render.update_texture_r8(c.renderer, tex, x, y, w, h, pixels, stride)
+			case .Color: render.update_texture_rgba(c.renderer, tex, x, y, w, h, pixels, stride)
+			}
+		})
+	}
+}
+
+// A glyph with nothing to draw. A color glyph still being drawn (font.Glyph_Image.pending) shows in a later frame; a
+// picture recorded without it is stale once it is ready.
+@(private)
+glyph_missing :: proc(c: ^Context, img: font.Glyph_Image, ready: u64) {
+	if !img.pending { return }
+	c.glyphs_pending += 1   // (the layers and planes open now are not kept in Layer_Cache)
+	if c.rec == nil || c.rec.glyphs_pending { return }
+	c.rec.glyphs_pending = true
+	c.rec.pending_ready = ready   // read before the lookups: a glyph finished since makes it differ
+}
+
+// The current batch samples `tex` as its coverage texture (t0); a different one starts a new batch.
+// LCD glyphs also separate from batches that bind an image or layer composite, so that layers stay off rect_dual.
+@(private)
+use_glyph_tex :: proc(c: ^Context, tex: render.Texture, lcd: bool = false) {
+	b := &c.batches.data[c.batches.count - 1]
+	if b.tex == tex && (!lcd || b.image == 0) {
+		if lcd { c.batch_has_lcd = true }
+		return
+	}
+	if c.insts.count > b.first {
+		close_batch(c)
+		start_batch(c)
+		b = &c.batches.data[c.batches.count - 1]
+	}
+	b.tex = tex
+	if lcd { c.batch_has_lcd = true }
+}
+
+// Draws `s` (shaped with the cascade's fallback and features, bidi resolved with the direction of its first strong
+// character) with the pen starting at `pos` = (left, baseline). Returns the advance width (local units). Layout
+// (advances, kerning) always uses `size`, so a transformed string measures as font.text_width says.
+text :: proc(c: ^Context, id: font.Font_Id, size: f32, pos: Vec2, color: Color, s: string) -> f32 {
+	return text_ex(c, id, size, pos, color, s, {})
+}
+
+// `text` with shaping options (direction, letter / word spacing).
+text_ex :: proc(c: ^Context, id: font.Font_Id, size: f32, pos: Vec2, color: Color, s: string, o: font.Shape_Options) -> f32 {
+	if len(s) == 0 { return 0 }
+	sh := font.shape(c.fonts, id, size, s, o, context.temp_allocator)
+	glyph_run(c, size, pos, color, sh.glyphs)
+	return sh.width
+}
+
+// Draws glyphs shaped by font.shape (or any list of positioned glyphs) with the text origin at `pos` = (left, baseline).
+// This is the one entry point a painter needs: positions come from the shaped run, faces from its fallback.
+//
+// While a picture is recorded the glyphs go into it with the atlas pages they use (font.Page_Ref): the picture is
+// stale once one of those pages is reused or the rendering settings change. Text is rasterized for the picture's
+// `raster_scale` times the slot's scale; positions are baked (subpixel snapped) only at the picture's own scale, else
+// they stay in local units and the replay transforms them.
+glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []font.Glyph_Pos) {
+	if len(glyphs) == 0 || size <= 0 || c.fonts == nil { return }
+	xf, alpha, shape := cur(c)
+	col := color
+	col.a *= alpha
+	if col.a <= 0 { return }
+	if c.text_marks != nil && c.rec == nil {
+		collections.append(c.text_marks, Text_Mark{pos = affine_apply(xf.m, pos), size = size * affine_scale_factor(xf.m), glyphs = len(glyphs)})
+	}
+	sf := affine_scale_factor(xf.m) * c.raster_scale   // while recording: the scale the picture is expected at
+	// k: raster size / layout size. Scaled text gets bitmaps at its screen size: sharp, not a blurred or aliased
+	// stretch of the 1x bitmap.
+	k: f32 = 1
+	if abs(sf - 1) > TEXT_RASTER_TOLERANCE { k = clamp(size * sf, 1, TEXT_RASTER_SIZE_MAX) / size }
+	// a glyph's bitmap must fit an atlas page: bigger text gets a smaller bitmap, drawn stretched
+	capped := false
+	if lim := font.raster_size_limit(c.fonts); size * k > lim { k, capped = lim / size, true }
+	raster := size * k
+	// baked on the CPU: uniform scale + translation (in a picture only at its own scale: the screen is not known)
+	baked := xf.simple && (c.rec == nil || k == 1)
+	gpu: u32 = xf.simple ? 0 : gpu_xform(c, xf)
+	noted := false   // a picture knows this slot's text is made of bitmaps (picture_note_text)
+	sc, o := xf.m.a, Vec2{xf.m.e, xf.m.f}
+	st: f32 = 1   // screen size / bitmap size, when the bitmap is smaller than the text (capped)
+	if capped { st = size * sc / raster }
+	slug := c.fonts.settings.text_renderer == .Slug
+	page_size := f32(c.fonts.settings.page_size)
+	// a coverage per colour stripe: for bitmaps that land on the screen's pixels as they are, and text that runs along the stripes
+	stripes := c.fonts.settings.subpixel_text
+	lcd := stripes != .Off && render.text_subpixel_supported(c.renderer, slug)
+	lcd_bitmaps := lcd && !slug && baked && !capped
+	// Small static text on the pixel grid in Slug mode draws from cached Gray coverage pages (KIND_GLYPH) rasterized with
+	// the exact Slug formula; large, zoomed, rotated, skewed, or animated-scale text stays Slug. On the grid: a translation
+	// at unit scale of the screen, or of a picture's space at its own scale. A picture's slot that only moves its text (a
+	// column, a scrolled box) is on the grid too: its text takes the path direct drawing takes, and the picture goes stale
+	// when the slot leaves the grid or comes back to it (picture_stale), so that both stay the same.
+	unit_raster := abs(c.raster_scale - 1) <= PIXEL_GRID_SCALE_TOLERANCE
+	on_grid := on_pixel_grid(xf.m) && (c.rec == nil || unit_raster)
+	small := slug && size <= font.SLUG_ATLAS_MAX_PPEM && k == 1
+	// Only record grid state at unit raster_scale: a picture recorded with raster_scale in [0.9, 1.1] != 1 has k == 1
+	// but intentionally skips the grid atlas and must not go stale on every unit-scale replay.
+	if c.rec != nil && small && unit_raster { picture_note_grid(c, xf.gpu, on_grid) }
+	lcd_side: f32 = !lcd || !slug || !(xf.simple || on_grid) ? 0 : (stripes == .Bgr ? -1 : 1)
+	use_slug_atlas := small && on_grid && !c.renderer.slug.failed && (!lcd || render.text_subpixel_supported(c.renderer, false))
+	// the text color as color glyphs with text-color layers are drawn in it (sRGB; computed only when an .Atlas color glyph is needed)
+	enc :: #force_inline proc(v: f32) -> u8 { return u8(clamp(render.linear_to_srgb(clamp(v, 0, 1)) * 255 + 0.5, 0, 255)) }
+	ready := font.color_ready_generation(c.fonts)
+	// What each glyph is drawn from, looked up for the whole run (the atlas lock taken once, shared with the other threads
+	// that draw): cached coverage atlas (for small static Slug text), Slug data, or regular atlas bitmaps.
+	n := len(glyphs)
+	STACK_N :: 64
+	pens_buf: [STACK_N]f32
+	pens := n <= STACK_N ? pens_buf[:n] : (memory.make_slice(f32, int(n), context.temp_allocator) or_else nil)
+	if use_slug_atlas {
+		skip_buf: [STACK_N]bool
+		items_buf: [STACK_N]font.Slug_Atlas_Item
+		skip: []bool
+		cl: Rect
+		if c.rec == nil {
+			cl = c.clips.data[c.clips.count - 1].rect
+			skip = n <= STACK_N ? skip_buf[:n] : (memory.make_slice(bool, int(n), context.temp_allocator) or_else nil)
+			margin := size * 2
+			for g, i in glyphs {
+				gx, gy := pos.x + g.x + o.x, pos.y + g.y + o.y
+				skip[i] = gx + margin <= cl.min.x || gx - margin >= cl.max.x || gy + margin <= cl.min.y || gy - margin >= cl.max.y
+			}
+		}
+		items := n <= STACK_N ? items_buf[:n] : (memory.make_slice(font.Slug_Atlas_Item, int(n), context.temp_allocator) or_else nil)
+		font.slug_atlas_glyphs(c.fonts, glyphs, size, pos.x + o.x, lcd, pens, items, &c.slug_atlas_budget, skip)
+		need_atlas := false
+		for it in items { if it.kind == .Atlas { need_atlas = true; break } }
+		imgs: []font.Glyph_Image
+		if need_atlas {
+			fg := [3]u8{enc(color.r), enc(color.g), enc(color.b)}
+			reqs := (memory.make_slice(font.Glyph_Request, int(n), context.temp_allocator) or_else nil)
+			for g, i in glyphs {
+				if items[i].kind != .Atlas { continue }
+				// Snap with slot translation (+ o.x) so .Atlas aligns on the same pixel grid as .Hit.
+				lx := pos.x + o.x + g.x
+				sub := 0
+				pens[i], sub = font.subpixel(c.fonts, lx)
+				reqs[i] = {g.face, g.id, u8(sub), false}
+			}
+			imgs = (memory.make_slice(font.Glyph_Image, int(n), context.temp_allocator) or_else nil)
+			font.glyph_images(c.fonts, raster, reqs, imgs, fg)
+		}
+		// The pens are on the grid of the pixels (the screen's, or the picture's space): a slot's own units are that less
+		// its translation, which the replay adds back.
+		home := xf.simple ? Vec2{} : o
+		_ = collections.reserve(&c.insts, c.insts.count + n)
+		last_page := i32(-1)
+		last_lcd := false
+		last_tex: render.Texture = 0
+		for g, i in glyphs {
+			ly := pos.y + g.y
+			switch items[i].kind {
+			case .Blank:
+				continue
+			case .Hit:
+				if c.rec != nil && !noted { picture_note_text(c, xf.gpu, sf); noted = true }
+				img := items[i].img
+				x0 := pens[i] + img.offset.x
+				y0 := math.round(ly + o.y) + img.offset.y
+				dst := [4]f32{x0, y0, x0 + img.size.x, y0 + img.size.y}
+				if c.rec == nil && (dst[2] <= cl.min.x || dst[0] >= cl.max.x || dst[3] <= cl.min.y || dst[1] >= cl.max.y) { continue }
+				if img.page != last_page || img.lcd != last_lcd {
+					last_tex = glyph_texture(c, int(img.page))
+					last_page = img.page
+					last_lcd = img.lcd
+					if last_tex != 0 { use_glyph_tex(c, last_tex, img.lcd) }
+				}
+				if last_tex == 0 { continue }
+				if c.rec != nil { picture_note_page(c.rec, img) }
+				collections.append(&c.insts, render.Rect_Inst{
+					dst = dst - {home.x, home.y, home.x, home.y}, src = img.uv, colors = {col, col, col, col}, use_tex = render.KIND_GLYPH, soft = 1,
+					tex_size = page_size, xform = gpu, clip = shape, flags = img.lcd ? render.FLAG_LCD : 0,
+				})
+			case .Fallback:
+				// (the frame's sample budget is spent: drawn from its outline this time, at the pen the atlas glyph has, so
+				// that a picture recorded now draws what direct drawing draws once the glyph is cached)
+				sg := items[i].slug
+				if c.rec != nil { picture_note_slug(c.rec, sg) }
+				ix, sub := font.subpixel(c.fonts, pos.x + o.x + g.x)
+				pen := ix + f32(sub) / f32(c.fonts.settings.subpixel_steps)
+				if xf.simple {
+					slug_inst(c, sg, pen, math.round(ly * sc + o.y), size * sc, col, 0, shape, size * sc, lcd_side)
+				} else {
+					slug_inst(c, sg, pen - o.x, math.round(ly + o.y) - o.y, size, col, gpu, shape, size, lcd_side)
+				}
+			case .Atlas:
+				if c.rec != nil && !noted { picture_note_text(c, xf.gpu, sf); noted = true }
+				img := imgs[i]
+				if img.page < 0 { glyph_missing(c, img, ready); continue }
+				x0 := pens[i] + img.offset.x
+				y0 := math.round(ly + o.y) + img.offset.y
+				dst := [4]f32{x0, y0, x0 + img.size.x, y0 + img.size.y}
+				if c.rec == nil && (dst[2] <= cl.min.x || dst[0] >= cl.max.x || dst[3] <= cl.min.y || dst[1] >= cl.max.y) { continue }
+				tex := glyph_texture(c, int(img.page))
+				if tex == 0 { continue }
+				if c.rec != nil { picture_note_page(c.rec, img) }
+				if img.color {
+					r := Rect{{(dst[0] - o.x) / sc, (dst[1] - o.y) / sc}, {(dst[2] - o.x) / sc, (dst[3] - o.y) / sc}}
+					image_inst(c, tex, r, img.uv, {1, 1, 1, color.a}, {}, texture_flags(c, tex))
+					continue
+				}
+				use_glyph_tex(c, tex, img.lcd)
+				collections.append(&c.insts, render.Rect_Inst{
+					dst = dst - {home.x, home.y, home.x, home.y}, src = img.uv, colors = {col, col, col, col}, use_tex = render.KIND_GLYPH, soft = 1,
+					tex_size = page_size, xform = gpu, clip = shape, flags = img.lcd ? render.FLAG_LCD : 0,
+				})
+			}
+		}
+		return
+	}
+	slugs: []font.Slug_Glyph
+	if slug {
+		// screen-aligned text says its size on the screen: small sizes may get outlines hinted for it
+		slugs = (memory.make_slice(font.Slug_Glyph, int(n), context.temp_allocator) or_else nil)
+		font.slug_glyphs(c.fonts, glyphs, xf.simple ? size * sc : 0, slugs)
+	}
+	reqs := (memory.make_slice(font.Glyph_Request, int(n), context.temp_allocator) or_else nil)   // face 0 (drawn by Slug): no bitmap
+	for g, i in glyphs {
+		if slug && slugs[i].kind != .Atlas { continue }
+		lx := pos.x + g.x
+		sub := 0
+		if k == 1 {
+			// layout and raster sizes agree: snap in local units
+			pens[i], sub = font.subpixel(c.fonts, lx)
+		} else if baked {
+			// bitmap at screen size: snap the pen on the screen pixel grid
+			pens[i], sub = font.subpixel(c.fonts, lx * sc + o.x)
+		}
+		reqs[i] = {g.face, g.id, u8(sub), lcd_bitmaps}
+	}
+	imgs := (memory.make_slice(font.Glyph_Image, int(n), context.temp_allocator) or_else nil)
+	fg := [3]u8{enc(color.r), enc(color.g), enc(color.b)}
+	font.glyph_images(c.fonts, raster, reqs, imgs, fg)
+	for g, i in glyphs {
+		lx, ly := pos.x + g.x, pos.y + g.y
+		if slug {
+			// The outline is drawn as it is: at any scale or transform, the pen unrounded across, the baseline on a
+			// whole pixel (of the screen when baked, else of the local space at the 1:1 scale) as the bitmaps' is.
+			if sg := slugs[i]; sg.kind != .Atlas {
+				if sg.kind == .Curves {
+					if c.rec != nil { picture_note_slug(c.rec, sg) }
+					if xf.simple {
+						oy := ly * sc + o.y
+						slug_inst(c, sg, lx * sc + o.x, math.round(oy), size * sc, col, 0, shape, size * sc, lcd_side)
+					} else {
+						slug_inst(c, sg, lx, k == 1 ? math.round(ly) : ly, size, col, gpu, shape, size * sc)
+					}
+				}
+				continue
+			}
+		}
+		if c.rec != nil && !noted { picture_note_text(c, xf.gpu, sf); noted = true }
+		// where the bitmap goes: screen pixels (baked) or local units (GPU transform, or a picture's slot)
+		dst: [4]f32
+		img := imgs[i]
+		if img.page < 0 { glyph_missing(c, img, ready); continue }
+		ix := pens[i]
+		if baked {
+			if k == 1 {
+				// layout and raster sizes agree: snapped in local units, then scaled (sc is within the tolerance of 1)
+				x0 := ix + img.offset.x
+				y0 := math.round(ly) + img.offset.y
+				dst = {x0 * sc + o.x, y0 * sc + o.y, (x0 + img.size.x) * sc + o.x, (y0 + img.size.y) * sc + o.y}
+			} else {
+				// bitmap at screen size: the pen snapped on the screen pixel grid
+				x0 := ix + img.offset.x * st
+				y0 := math.round(ly * sc + o.y) + img.offset.y * st
+				dst = {x0, y0, x0 + img.size.x * st, y0 + img.size.y * st}
+			}
+		} else if k == 1 {
+			// local units snapped as when baked (a picture recorded at its own scale and replayed rotated draws
+			// what direct drawing draws)
+			x0 := ix + img.offset.x
+			y0 := math.round(ly) + img.offset.y
+			dst = {x0, y0, x0 + img.size.x, y0 + img.size.y}
+		} else {
+			x0 := lx + img.offset.x / k
+			y0 := ly + img.offset.y / k
+			dst = {x0, y0, x0 + img.size.x / k, y0 + img.size.y / k}
+		}
+		// wholly outside the clip (screen pixels, nothing recorded: a picture is replayed elsewhere): no instance. Text drawn
+		// in strips (a find's matches: the text again in each piece of its rows) cost every glyph in every strip.
+		if baked && c.rec == nil {
+			cl := c.clips.data[c.clips.count - 1].rect
+			if dst[2] <= cl.min.x || dst[0] >= cl.max.x || dst[3] <= cl.min.y || dst[1] >= cl.max.y { continue }
+		}
+		tex := glyph_texture(c, int(img.page))
+		if tex == 0 { continue }
+		if c.rec != nil { picture_note_page(c.rec, img) }
+		if img.color {
+			// an image of the color page: image_inst applies the transform, so give it local units
+			r := Rect{{dst[0], dst[1]}, {dst[2], dst[3]}}
+			if baked { r = Rect{(r.min - o) / sc, (r.max - o) / sc} }
+			image_inst(c, tex, r, img.uv, {1, 1, 1, color.a}, {}, texture_flags(c, tex))
+			continue
+		}
+		use_glyph_tex(c, tex, img.lcd)
+		collections.append(&c.insts, render.Rect_Inst{
+			dst = dst, src = img.uv, colors = {col, col, col, col}, use_tex = render.KIND_GLYPH, soft = 1,
+			tex_size = page_size, xform = gpu, clip = shape, flags = img.lcd ? render.FLAG_LCD : 0,
+		})
+	}
+}

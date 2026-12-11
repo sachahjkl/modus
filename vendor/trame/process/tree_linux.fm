@@ -1,0 +1,418 @@
+#+build linux
+#module process
+
+// The tree on Linux (process-trees.md, "Linux: a keeper per tree"). The program starts its own executable again as the
+// keeper; the keeper forks the child into a group of its own, then waits on the life pipe and on the child. Between a
+// fork and an exec only system calls run.
+
+#import "base:runtime"
+fmt :: #import "std:format"
+#import "std:io"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/linux"
+time :: #import "std:temporal"
+base :: #import "../base"
+#import "std:collections"
+#import "std:memory"
+
+// The hidden argument of a keeper's process.
+@(private = "file") KEEPER_ARG :: "--trame-process-keeper"
+// The keeper's descriptors past the standard three.
+@(private = "file") KEEP_LIFE :: i32(3)     // the life pipe: a byte is a signal for the group; its end, the tree's
+@(private = "file") KEEP_SPEC :: i32(4)     // what to run, written once by the program
+@(private = "file") KEEP_REPORT :: i32(5)   // the child's pid, or an error, for the program
+@(private = "file") REPORT_PID :: u8('P')
+@(private = "file") REPORT_ERROR :: u8('E')
+@(private = "file") REPORT_BYTES :: 5            // a tag and an i32
+// The spec's count of environment strings when the child takes the keeper's own (the program's).
+@(private = "file") ENV_INHERIT :: max(u32)
+@(private = "file") PR_SET_PDEATHSIG :: 1
+@(private = "file") FD_CLOEXEC :: 1
+// Tree.process.handle once the keeper's pidfd is closed (the keeper reaped).
+@(private = "file") NO_PIDFD :: ~uintptr(0)
+// The spec's flags. TERMINAL: the child's standard input is a pseudo-terminal's secondary end, which becomes its
+// controlling terminal.
+@(private = "file") SPEC_TERMINAL :: u32(1)
+@(private = "file") TIOCSCTTY :: 0x540E
+// The signals the keeper ignores (a terminal's Ctrl+C and hangup reach the program's group; the life pipe ends the
+// tree then), and that the child gets back as default.
+@(private = "file") KEEPER_IGNORES :: [5]linux.Signal{.SIGINT, .SIGTERM, .SIGHUP, .SIGQUIT, .SIGPIPE}
+
+tree_start :: proc(desc: os.Process_Desc, loc := #caller_location) -> (t: Tree, err: os.Error) {
+	base.blocking("process.tree_start", loc)
+	/* temp_guard */   // (as start)
+	null, nerr := linux.open("/dev/null", {.RDWR, .CLOEXEC})
+	if nerr != .NONE { return {}, errno_to_os_error(nerr) }
+	defer linux.close(null)
+	return tree_start_ends(desc, {end_fd(desc.stdin, null), end_fd(desc.stdout, null), end_fd(desc.stderr, null)}, 0, "process.tree_start")
+}
+
+// `terminal`: the secondary end of a pseudo-terminal (its descriptor). It is the child's three ends and its controlling
+// terminal; desc.stdin, stdout and stderr are not used. The caller keeps it and closes it after the start.
+tree_start_terminal :: proc(desc: os.Process_Desc, terminal: uintptr, loc := #caller_location) -> (t: Tree, err: os.Error) {
+	base.blocking("process.tree_start_terminal", loc)
+	/* temp_guard */
+	fd := i32(terminal)
+	return tree_start_ends(desc, {fd, fd, fd}, SPEC_TERMINAL, "process.tree_start_terminal")
+}
+
+@(private = "file")
+tree_start_ends :: proc(desc: os.Process_Desc, ends: [3]i32, flags: u32, what: string) -> (t: Tree, err: os.Error) {
+	if len(desc.command) == 0 { return {}, .Invalid_Command }
+	if !base.may_start(desc.command[0]) {
+		_ = os.write_standard_error(fmt.temp("{}: {} refused: {}\n", what, desc.command[0], base.restricted_reason()))
+		return {}, .Permission_Denied
+	}
+	resolved := resolve(desc.command[0], desc.env) or { return {}, .Not_Found }
+	spec := spec_encode(resolved, desc.working_dir, desc.command, desc.env, flags)
+
+	life, spec_pipe, report: [2]i32
+	if e := linux.pipe2(&life, {.CLOEXEC}); e != .NONE { return {}, errno_to_os_error(e) }
+	if e := linux.pipe2(&spec_pipe, {.CLOEXEC}); e != .NONE {
+		close_all(life[:])
+		return {}, errno_to_os_error(e)
+	}
+	if e := linux.pipe2(&report, {.CLOEXEC}); e != .NONE {
+		close_all(life[:]); close_all(spec_pipe[:])
+		return {}, errno_to_os_error(e)
+	}
+	fds := [6]i32{ends[0], ends[1], ends[2], life[0], spec_pipe[0], report[1]}
+	argv := cstrings({executable_path(), KEEPER_ARG})
+	envp := environment_cstrings()
+	sync.mutex_lock(&start_lock)
+	keeper, serr := spawn_raw("/proc/self/exe", argv, envp, nil, fds[:])
+	sync.mutex_unlock(&start_lock)
+	close_all({life[0], spec_pipe[0], report[1]})
+	if serr != .NONE {
+		close_all({life[1], spec_pipe[1], report[0]})
+		return {}, errno_to_os_error(serr)
+	}
+
+	// (a keeper that ends before it read its spec makes this write fail, not this process end)
+	broken_pipe_ignore()
+	write_all(spec_pipe[1], spec)
+	linux.close(spec_pipe[1])
+	child: linux.Pid
+	child_err: linux.Errno
+	msg: [REPORT_BYTES]u8
+	n := 0
+	for {
+		r, e := linux.read(report[0], msg[n:])
+		if e == .EINTR { continue }
+		if e != .NONE || r <= 0 { break }
+		n += r
+		if n < REPORT_BYTES { continue }
+		value := (^i32)(&msg[1])^
+		if msg[0] == REPORT_PID { child = linux.Pid(value) } else { child_err = linux.Errno(value) }
+		n = 0
+	}
+	linux.close(report[0])
+	if child == 0 || child_err != .NONE {
+		linux.close(life[1])
+		info: linux.Sig_Info
+		for linux.waitid(.PID, linux.Id(keeper), &info, {.WEXITED}, nil) == .EINTR {}
+		return {}, errno_to_os_error(child_err != .NONE ? child_err : linux.Errno.ECHILD)
+	}
+	pidfd, perr := linux.pidfd_open(keeper, {})
+	if perr != .NONE {
+		// (the keeper ends with the life pipe; it is this process's child, reaped here)
+		linux.close(life[1])
+		info: linux.Sig_Info
+		for linux.waitid(.PID, linux.Id(keeper), &info, {.WEXITED}, nil) == .EINTR {}
+		return {}, errno_to_os_error(perr)
+	}
+	return Tree{process = {pid = i32(int(keeper)), handle = rawptr(uintptr(uintptr(pidfd)))}, pid = int(child), keep = uintptr(life[1])}, .None
+}
+
+tree_signal :: proc(t: ^Tree, sig: Signal) -> bool {
+	if t.keep == TREE_GONE || t.ended { return false }
+	b := [1]u8{u8(linux_signal(sig))}
+	n, e := linux.write(i32(t.keep), b[:])
+	return e == .NONE && n == 1
+}
+
+tree_kill :: proc(t: ^Tree) {
+	if t.keep == TREE_GONE { return }
+	linux.close(i32(t.keep))
+	t.keep = TREE_GONE
+}
+
+tree_wait :: proc(t: ^Tree, timeout: time.Duration) -> (end: Tree_End, ended: bool) {
+	if t.ended { return t.end, true }
+	if uintptr(t.process.handle) == NO_PIDFD || int(t.process.pid) <= 0 { return }
+	limit := i32(-1)
+	if timeout >= 0 { limit = i32(min(time.duration_milliseconds(timeout), f64(max(i32)))) }
+	fds := [1]linux.Poll_Fd{{fd = i32(uintptr(t.process.handle)), events = {.IN}}}
+	start := time.monotonic_now()
+	ms := limit
+	for {
+		n, e := linux.poll(fds[:], ms)
+		if e == .EINTR {
+			// (what is left of the whole limit, not of the last wait)
+			if limit > 0 { ms = max(0, limit - i32(time.duration_milliseconds(time.monotonic_since(start)))) }
+			continue
+		}
+		if e != .NONE || n == 0 { return }
+		break
+	}
+	info: linux.Sig_Info
+	for linux.waitid(.PID, linux.Id(int(t.process.pid)), &info, {.WEXITED}, nil) == .EINTR {}
+	#partial switch linux.Sig_Child_Code(info.code) {
+	case .KILLED, .DUMPED: t.end = {signaled = true, code = int(info.status)}
+	case:                  t.end = {code = int(info.status)}
+	}
+	t.ended = true
+	linux.close(i32(uintptr(t.process.handle)))
+	t.process.handle = rawptr(uintptr(NO_PIDFD))
+	return t.end, true
+}
+
+tree_close :: proc(t: ^Tree) {
+	tree_kill(t)
+	if !t.ended { _, _ = tree_wait(t, TREE_CLOSE_BOUND) }
+	if uintptr(t.process.handle) != NO_PIDFD {
+		linux.close(i32(uintptr(t.process.handle)))
+		t.process.handle = rawptr(uintptr(NO_PIDFD))
+	}
+}
+
+@(private = "file")
+close_all :: proc(fds: []i32) { for fd in fds { linux.close(fd) } }
+
+@(private = "file")
+write_all :: proc(fd: i32, data: []u8) {
+	rest := data
+	for len(rest) > 0 {
+		n, e := linux.write(fd, rest)
+		if e == .EINTR { continue }
+		if e != .NONE || n <= 0 { return }
+		rest = rest[n:]
+	}
+}
+
+// What the keeper runs: its flags (SPEC_*), the counts of the arguments and of the environment (ENV_INHERIT: the
+// keeper's own), then the path, the folder, the arguments and the environment, each a length and its bytes. In temp
+// memory.
+@(private = "file")
+spec_encode :: proc(path, dir: string, argv: []string, env: []string, flags: u32) -> []u8 {
+	b := collections.array_make(u8, 0, context.temp_allocator)
+	put_u32 :: proc(b: ^collections.Array(u8), v: u32) { v := v; _ = collections.append_slice(b, ([^]u8)(&v)[:4]) }
+	put :: proc(b: ^collections.Array(u8), s: string) { put_u32(b, u32(len(s))); _ = collections.append_slice(b, transmute([]u8)(s)) }
+	put_u32(&b, flags)
+	put_u32(&b, u32(len(argv)))
+	if env == nil {
+		put_u32(&b, ENV_INHERIT)
+	} else {
+		count: u32
+		for e in env { if e != "" && strings.index_byte(e, 0) < 0 { count += 1 } }
+		put_u32(&b, count)
+	}
+	put(&b, path)
+	put(&b, dir)
+	for a in argv { put(&b, a) }
+	for e in env {
+		if e == "" || strings.index_byte(e, 0) >= 0 { continue }
+		put(&b, e)
+	}
+	return collections.to_slice(&b)
+}
+
+@(private = "file")
+Spec :: struct {
+	path, dir: cstring,
+	argv, envp: [^]cstring,
+	flags:      u32,
+}
+
+@(private = "file")
+spec_decode :: proc(data: []u8) -> (s: Spec, ok: bool) {
+	rest := data
+	get_u32 :: proc(rest: ^[]u8) -> (v: u32, ok: bool) {
+		if len(rest) < 4 { return }
+		v = (^u32)(raw_data(rest^))^
+		rest^ = rest[4:]
+		return v, true
+	}
+	get :: proc(rest: ^[]u8) -> (s: cstring, ok: bool) {
+		n := get_u32(rest) or_return
+		if int(n) > len(rest) { return }
+		s, _ = strings.clone_to_cstring(string(rest[:n]), context.allocator)
+		rest^ = rest[n:]
+		return s, true
+	}
+	s.flags = get_u32(&rest) or_return
+	argc := get_u32(&rest) or_return
+	envc := get_u32(&rest) or_return
+	if argc == 0 || int(argc) > len(data) || (envc != ENV_INHERIT && int(envc) > len(data)) { return }
+	s.path = get(&rest) or_return
+	dir := get(&rest) or_return
+	s.dir = dir != "" ? dir : nil
+	argv, _ := memory.make_slice(cstring, int(argc + 1), context.allocator)
+	for i in 0 ..< argc { argv[i] = get(&rest) or_return }
+	s.argv = raw_data(argv)
+	if envc == ENV_INHERIT {
+		s.envp = environment_cstrings()
+	} else {
+		envp, _ := memory.make_slice(cstring, int(envc + 1), context.allocator)
+		for i in 0 ..< envc { envp[i] = get(&rest) or_return }
+		s.envp = raw_data(envp)
+	}
+	return s, true
+}
+
+// The keeper: the program's executable started again by tree_start, before the program's main runs.
+@(init, private = "file")
+keeper_init :: proc "contextless" () {
+	context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+	if len(os.args) < 2 || os.args[1] != KEEPER_ARG { return }
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	linux.exit_group(keeper_main())
+}
+
+@(private = "file")
+keeper_main :: proc() -> i32 {
+	// (a signal blocked or ignored by the program's thread survives the exec: the keeper starts from a clean state)
+	empty: linux.Sig_Set
+	_ = linux.rt_sigprocmask(.SIG_SETMASK, &empty, nil)
+	for sig in KEEPER_IGNORES { disposition(sig, .SIG_IGN) }
+	data := collections.array_make(u8, 0, context.allocator)
+	buf: [4096]u8
+	for {
+		n, e := linux.read(KEEP_SPEC, buf[:])
+		if e == .EINTR { continue }
+		if e != .NONE || n <= 0 { break }
+		_ = collections.append_slice(&data, buf[:n])
+	}
+	linux.close(KEEP_SPEC)
+	spec := spec_decode(collections.to_slice(&data)) or {
+		report(KEEP_REPORT, REPORT_ERROR, i32(linux.Errno.EINVAL))
+		return 127
+	}
+	_ = linux.fcntl(KEEP_REPORT, linux.F_SETFD, i32(FD_CLOEXEC))
+	// (the child's exec: an errno, or the end of the pipe at the exec. The pid is reported after it, so its session
+	// and its group exist by then, and a tree_signal right after tree_start reaches them)
+	exec_pipe: [2]i32
+	if e := linux.pipe2(&exec_pipe, {.CLOEXEC}); e != .NONE {
+		report(KEEP_REPORT, REPORT_ERROR, i32(e))
+		return 127
+	}
+	me := linux.getpid()
+	child, err := linux.fork()
+	if err != .NONE {
+		report(KEEP_REPORT, REPORT_ERROR, i32(err))
+		return 127
+	}
+	if child == 0 { tree_child(spec, me, exec_pipe[1]) }
+	linux.close(exec_pipe[1])
+	code: i32
+	got := 0
+	for got < size_of(code) {
+		n, e := linux.read(exec_pipe[0], ([^]u8)(&code)[got:size_of(code)])
+		if e == .EINTR { continue }
+		if e != .NONE || n <= 0 { break }
+		got += n
+	}
+	linux.close(exec_pipe[0])
+	if spec.flags & SPEC_TERMINAL != 0 {
+		// (the keeper's three ends are the terminal's secondary end too: held here, the program's reader would see the
+		// terminal's end only at the keeper's, and the keeper outlives the child by its group's kill)
+		if null, e := linux.open("/dev/null", {.RDWR}); e == .NONE {
+			for fd in 0 ..< 3 { _, _ = linux.dup2(null, i32(fd)) }
+			if null > 2 { linux.close(null) }
+		}
+	}
+	if got == size_of(code) {
+		report(KEEP_REPORT, REPORT_ERROR, code)
+		info: linux.Sig_Info
+		for linux.waitid(.PID, linux.Id(child), &info, {.WEXITED}, nil) == .EINTR {}
+		return 127
+	}
+	report(KEEP_REPORT, REPORT_PID, i32(child))
+	linux.close(KEEP_REPORT)
+
+	pidfd, perr := linux.pidfd_open(child, {})
+	if perr != .NONE {
+		_ = linux.kill(-child, .SIGKILL)
+	} else {
+		fds := [2]linux.Poll_Fd{{fd = KEEP_LIFE, events = {.IN}}, {fd = i32(pidfd), events = {.IN}}}
+		watch: for {
+			_, e := linux.poll(fds[:], -1)
+			if e == .EINTR { continue }
+			if e != .NONE || fds[1].revents != {} { break }
+			if fds[0].revents == {} { continue }
+			signals: [64]u8
+			n, re := linux.read(KEEP_LIFE, signals[:])
+			if re == .EINTR || re == .EAGAIN { continue }
+			// (the life pipe's end: the program is gone, or it killed the tree)
+			if re != .NONE || n <= 0 { break }
+			// (the child is not reaped yet: its pid is still the group's id)
+			for s in signals[:n] { _ = linux.kill(-child, linux.Signal(s)) }
+		}
+	}
+	// (what the child left running, or the whole tree: the group's id is still the unreaped child's)
+	_ = linux.kill(-child, .SIGKILL)
+	info: linux.Sig_Info
+	for linux.waitid(.PID, linux.Id(child), &info, {.WEXITED}, nil) == .EINTR {}
+	#partial switch linux.Sig_Child_Code(info.code) {
+	case .EXITED:
+		return info.status
+	case .KILLED, .DUMPED:
+		// (the same end as the child's, for the program that waits on the keeper; no core file of the keeper)
+		sig := linux.Signal(info.status)
+		no_core := linux.RLimit{}
+		_ = linux.setrlimit(.CORE, &no_core)
+		disposition(sig, .SIG_DFL)
+		_ = linux.kill(linux.getpid(), sig)
+		return 128 + info.status
+	}
+	return 127
+}
+
+// The child, between the keeper's fork and its exec. An error goes to the keeper on `exec_report`.
+@(private = "file")
+tree_child :: proc "contextless" (spec: Spec, keeper: linux.Pid, exec_report: i32) -> ! {
+	fail :: proc "contextless" (fd: i32, e: linux.Errno) -> ! {
+		code := i32(e)
+		_, _ = linux.write(fd, ([^]u8)(&code)[:size_of(code)])
+		linux.exit_group(127)
+	}
+	for sig in KEEPER_IGNORES { disposition(sig, .SIG_DFL) }
+	// (a session of its own, not only a group: a child in a background group of the program's terminal would stop
+	// at its first read of /dev/tty (a git prompt); without a terminal, that open fails at once. The session's id is
+	// the group's: kill(-pid) reaches the group)
+	if _, e := linux.setsid(); e != .NONE { fail(exec_report, e) }
+	// (a session leader without a controlling terminal takes the one it names: the pseudo-terminal on its input. A
+	// shell's job control and a program's /dev/tty need it)
+	if spec.flags & SPEC_TERMINAL != 0 {
+		if r := linux.ioctl(0, TIOCSCTTY, 0); int(r) < 0 { fail(exec_report, linux.Errno(-int(r))) }
+	}
+	_ = linux.prctl(PR_SET_PDEATHSIG, uint(linux.Signal.SIGKILL), 0, 0, 0)
+	// (the keeper ended before the setting: nothing would kill this child at its end)
+	if linux.getppid() != keeper { linux.exit_group(127) }
+	linux.close(KEEP_LIFE)
+	linux.close(KEEP_REPORT)
+	// (what the keeper's own start opened stays here)
+	_ = linux.close_range(3, max(i32), {.CLOEXEC})
+	if spec.dir != nil {
+		if e := linux.chdir(spec.dir); e != .NONE { fail(exec_report, e) }
+	}
+	e := linux.execve(spec.path, spec.argv, spec.envp)
+	fail(exec_report, e)
+}
+
+@(private = "file")
+report :: proc "contextless" (fd: i32, tag: u8, value: i32) {
+	msg: [REPORT_BYTES]u8
+	msg[0] = tag
+	(^i32)(&msg[1])^ = value
+	_, _ = linux.write(fd, msg[:])
+}
+
+@(private = "file")
+disposition :: proc "contextless" (sig: linux.Signal, how: linux.Sig_Action_Special) {
+	act: linux.Sig_Action
+	act.special = how
+	_ = linux.rt_sigaction(sig, &act, nil)
+}

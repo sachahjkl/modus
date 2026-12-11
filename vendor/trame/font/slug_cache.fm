@@ -1,0 +1,318 @@
+#module font
+
+#import "base:runtime"
+#import "std:math"
+#import "std:sync"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// The Slug glyph store: per (face, glyph) the curve and band texels of slug_build, kept in pages that mirror the two GPU
+// textures (curves RGBA16F, bands RG16UI, both SLUG_TEXTURE_WIDTH wide; page k is row k of each). A glyph's data lies
+// in one page, bump-allocated. Pages are never cleared while a frame may still draw from them (the same clock as the
+// atlas: see raster): when `Settings.slug_pages` are all in use the least recently used page no current frame
+// draws from is cleared and reused (its glyphs are forgotten, its epoch bumps and recorded pictures that drew from it
+// go stale, see Page_Ref), else one more is made. Draw contexts upload the pages that changed (slug_sync_page).
+// Lookups and the store share the atlas lock.
+
+Slug_Kind :: enum u8 {
+	Curves,   // drawn by the Slug shaders from the data at `loc`
+	Blank,    // nothing to draw (a space)
+	Atlas,    // not drawable this way (a color glyph, an outline the provider lacks, too much data): use the atlas
+}
+
+Slug_Glyph :: struct {
+	kind:      Slug_Kind,
+	page:      i32,
+	epoch:     u32,
+	loc:       [2]u16,     // glyph band data in the band texture (x, y = page)
+	band_max:  [2]u8,      // vertical bands - 1, horizontal bands - 1
+	transform: [4]f32,     // band scale x, y, offset x, y
+	bbox:      [4]f32,     // em units, y up
+	orient:    i8,         // +1: outer contours clockwise (y up, TrueType), -1: counter-clockwise (CFF); the side stem darkening pushes
+	hinted:    bool,       // its outline was hinted for one size (slug_glyph's ppem)
+}
+
+@(private)
+Slug_Page :: struct {
+	curves:    [][4]math.Float16,   // SLUG_TEXTURE_WIDTH texels
+	bands:     [][2]u16,
+	cu, bu:    int,        // texels used
+	version:   u64,
+	last_used: u64,        // atlas clock
+	epoch:     u32,
+	glyphs:    int,
+}
+
+@(private)
+Slug_Store :: struct {
+	pages:     collections.Array(^Slug_Page),
+	glyphs:    collections.Map(u64, Slug_Glyph),
+	provider:  Outline_Provider,
+	outline_source: Atomic(u64), // atomic: bumps when outlines would come out otherwise (a provider, a tolerance)
+	evictions: int,
+	built:     int,           // glyphs built (diagnostics)
+	blanks:    int,
+}
+
+// A glyph key: the hinted size, the slot of the face, the glyph.
+@(private) SLUG_KEY_PPEM_SHIFT :: 48
+@(private) SLUG_KEY_SLOT_SHIFT :: 16
+// Hinted glyphs are kept per this fraction of a pixel per em.
+@(private) SLUG_PPEM_STEPS_PER_PX :: 4
+// The size a glyph is asked at to learn whether it is a color glyph.
+@(private) SLUG_COLOR_PROBE_SIZE_PX :: 32
+
+@(private)
+slug_key :: #force_inline proc(face: Font_Id, gid: u16, ppem_q: u16 = 0) -> u64 { return u64(ppem_q) << SLUG_KEY_PPEM_SHIFT | u64(int(face) & FONT_INDEX_MASK) << SLUG_KEY_SLOT_SHIFT | u64(gid) }
+
+// The slot of the face of a key.
+@(private)
+slug_key_slot :: #force_inline proc(k: u64) -> int { return int(k >> SLUG_KEY_SLOT_SHIFT) & FONT_INDEX_MASK }
+
+@(private)
+slug_init :: proc(st: ^Slug_Store) {
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	st.glyphs = collections.map_make(u64, Slug_Glyph, 0, context.allocator)
+	// the provider is the backend's (init sets it)
+}
+
+@(private)
+slug_destroy :: proc(st: ^Slug_Store) {
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	for p in collections.to_slice(&st.pages) { memory.free(p.curves, context.allocator); memory.free(p.bands, context.allocator); memory.free(p, context.allocator) }
+	collections.destroy(&st.pages)
+	collections.destroy(&st.glyphs)
+}
+
+@(private)
+slug_forget_face :: proc(st: ^Slug_Store, face: Font_Id) {
+	// keys hold the slot of a face, as glyph keys do: what is kept for the slot goes with the font in it
+	slot := int(face) & FONT_INDEX_MASK
+	for _me0 in st.glyphs.entries { if _me0.state != .Occupied do continue; k := _me0.key; g := _me0.value; if slug_key_slot(k) == slot { slug_forget(st, k, g) } }
+}
+
+// Forgets one glyph. Its data stays in its page until the page is reused: a frame may be drawing from it.
+@(private)
+slug_forget :: proc(st: ^Slug_Store, k: u64, g: Slug_Glyph) {
+	if g.kind == .Curves { st.pages.data[g.page].glyphs -= 1 }
+	collections.remove(&st.glyphs, k)
+}
+
+// Forgets the glyphs of the color faces (whether color glyphs are drawn in color changed). Caller holds the atlas lock.
+@(private)
+slug_forget_color :: proc(s: ^State) {
+	st := &s.atlas.slug
+	for _me0 in st.glyphs.entries { if _me0.state != .Occupied do continue; k := _me0.key; g := _me0.value; if slot_ptr(s, slug_key_slot(k)).color { slug_forget(st, k, g) } }
+}
+
+// Forgets every glyph and clears every page (settings that shape the data changed).
+@(private)
+slug_clear :: proc(st: ^Slug_Store) {
+	collections.clear(&st.glyphs)
+	for p in collections.to_slice(&st.pages) { slug_page_reset(p) }
+}
+
+@(private)
+slug_page_reset :: proc(p: ^Slug_Page) {
+	p.cu, p.bu, p.glyphs = 0, 0, 0
+	p.version += 1
+	p.epoch += 1
+}
+
+// Replaces where outlines come from (a TrueType / CFF reader on another platform, a test). Glyphs already built stay; those
+// that had no curves are asked of it.
+slug_set_provider :: proc(s: ^State, p: Outline_Provider) {
+	atlas_lock(&s.atlas)
+	defer atlas_unlock(&s.atlas)
+	st := &s.atlas.slug
+	st.provider = p
+	_ = st.outline_source.add(1, .Acq_Rel)
+	for _me0 in st.glyphs.entries { if _me0.state != .Occupied do continue; k := _me0.key; g := _me0.value; if g.kind == .Atlas { slug_forget(st, k, g) } }
+}
+
+// The glyph data of `gid` of `face`, built on first use. Call from the threads that draw (the atlas lock is taken).
+// `ppem`: the size the glyph is drawn at on the screen (pixels per em, 0: unknown or transformed); at Settings.slug_hint_ppem
+// or less, and when the backend has a hinter, the glyph of that size is hinted (a glyph per size, sizes in quarter pixels).
+slug_glyph :: proc(s: ^State, face: Font_Id, gid: u16, ppem: f32 = 0) -> Slug_Glyph {
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	a := &s.atlas
+	// the store is keyed by the face's slot: only a live face leaves anything in it (unload forgets what a face left there)
+	if face_ptr(s, face) == nil { return SLUG_NOT_DRAWN }
+	atlas_lock(a)
+	defer atlas_unlock(a)
+	ppem_q := slug_ppem(s, ppem)
+	key := slug_key(face, gid, ppem_q)
+	if g, ok := slug_cached(a, key); ok { return g }
+	g, keep := slug_make(s, face, gid, f32(ppem_q) / SLUG_PPEM_STEPS_PER_PX)
+	if keep { collections.set(&a.slug.glyphs, key, g) }
+	return g
+}
+
+// `slug_glyph` of each of `glyphs` (one ppem) into `out` (as long as `glyphs`): the atlas lock is taken once, shared, for
+// the data already built (threads that draw at once look up side by side), then alone once per glyph built.
+slug_glyphs :: proc(s: ^State, glyphs: []Glyph_Pos, ppem: f32, out: []Slug_Glyph) {
+	a := &s.atlas
+	ppem_q := slug_ppem(s, ppem)
+	found := (memory.make_slice(bool, len(glyphs), context.temp_allocator) or_else nil)
+	sync.rw_mutex_shared_lock(&a.mu)
+	for g, i in glyphs {
+		if face_ptr(s, g.face) == nil { out[i], found[i] = SLUG_NOT_DRAWN, true; continue }
+		out[i], found[i] = slug_cached(a, slug_key(g.face, g.id, ppem_q))
+	}
+	sync.rw_mutex_shared_unlock(&a.mu)
+	for g, i in glyphs { if !found[i] { out[i] = slug_glyph(s, g.face, g.id, ppem) } }
+}
+
+// The hinted size a glyph drawn at `ppem` is kept for (0: not hinted).
+@(private)
+slug_ppem :: #force_inline proc(s: ^State, ppem: f32) -> u16 {
+	if ppem <= 0 || ppem > s.settings.slug_hint_ppem || s.tb == nil || s.tb.outline_hinted == nil { return 0 }
+	return u16(clamp(math.round(ppem * SLUG_PPEM_STEPS_PER_PX), 1, f32(max(u16))))
+}
+
+// The data kept for `key`, its page marked as used by the current frames (see glyph_cached). Caller holds the atlas lock,
+// shared or alone.
+@(private)
+slug_cached :: #force_inline proc(a: ^Atlas, key: u64) -> (g: Slug_Glyph, ok: bool) {
+	g, ok = collections.get(&a.slug.glyphs, key)
+	if ok && g.kind == .Curves { page_touch(a, &a.slug.pages.data[g.page].last_used) }
+	return
+}
+
+// What a glyph that is not in the store draws from.
+@(private) SLUG_NOT_DRAWN :: Slug_Glyph{kind = .Atlas, page = -1}
+
+// Caller holds the atlas lock. `keep`: the answer holds for the next lookups (no room in the store is this frame's).
+@(private)
+slug_make :: proc(s: ^State, face: Font_Id, gid: u16, ppem: f32 = 0) -> (g: Slug_Glyph, keep: bool) {
+	st := &s.atlas.slug
+	f := face_ptr(s, face)
+	if f == nil || st.provider == nil || !s.ok { return SLUG_NOT_DRAWN, true }
+	if f.color && s.settings.color_glyphs && platform_color_glyph(s, f, gid, SLUG_COLOR_PROBE_SIZE_PX) { return SLUG_NOT_DRAWN, true }
+	o: Outline
+	defer outline_destroy(&o)
+	if ppem > 0 {
+		if !s.tb.outline_hinted(s, face, gid, ppem, s.settings.slug_tolerance, &o) { return SLUG_NOT_DRAWN, true }
+	} else if !st.provider(s, face, gid, s.settings.slug_tolerance, &o) { return SLUG_NOT_DRAWN, true }
+	if o.quads.count == 0 { st.blanks += 1; return Slug_Glyph{kind = .Blank, page = -1}, true }
+	b: Slug_Built
+	defer slug_built_destroy(&b)
+	if !slug_build(&o, &b) { return SLUG_NOT_DRAWN, true }
+	pi := slug_alloc(s, b.curves.count, b.bands.count)
+	if pi < 0 { return SLUG_NOT_DRAWN, false }
+	p := st.pages.data[pi]
+	cx, bx := p.cu, p.bu
+	slug_patch_lists(&b, cx, pi)
+	copy(p.curves[cx:], collections.to_slice(&b.curves))
+	copy(p.bands[bx:], collections.to_slice(&b.bands))
+	p.cu += b.curves.count
+	p.bu += b.bands.count
+	p.version += 1
+	p.last_used = s.atlas.clock
+	p.glyphs += 1
+	st.built += 1
+	return Slug_Glyph{
+		kind = .Curves, page = i32(pi), epoch = p.epoch, loc = {u16(bx), u16(pi)},
+		band_max = {u8(b.n_v - 1), u8(b.n_h - 1)}, transform = b.transform, bbox = b.bbox,
+		orient = outline_orient(&o), hinted = ppem > 0,
+	}, true
+}
+
+// A page with room for `nc` curve texels and `nb` band texels, -1 when the glyph cannot be stored.
+@(private)
+slug_alloc :: proc(s: ^State, nc, nb: int) -> int {
+	if failing(.Slug_Alloc) { return -1 }
+	a := &s.atlas
+	st := &a.slug
+	for i := st.pages.count - 1; i >= 0; i -= 1 {
+		p := st.pages.data[i]
+		if p.cu + nc <= SLUG_TEXTURE_WIDTH && p.bu + nb <= SLUG_TEXTURE_WIDTH { return i }
+	}
+	if st.pages.count >= s.settings.slug_pages {
+		victim := atlas_victim(a, collections.to_slice(&st.pages))
+		if victim >= 0 {
+			for _me0 in st.glyphs.entries { if _me0.state != .Occupied do continue; k := _me0.key; g := _me0.value; if g.kind == .Curves && int(g.page) == victim { collections.remove(&st.glyphs, k) } }
+			slug_page_reset(st.pages.data[victim])
+			st.evictions += 1
+			return victim
+		}
+	}
+	if st.pages.count >= SLUG_MAX_PAGES { return -1 }
+	p := (memory.new(Slug_Page, context.allocator) or_else nil)
+	p.curves = (memory.make_slice([4]math.Float16, int(SLUG_TEXTURE_WIDTH), context.allocator) or_else nil)
+	p.bands = (memory.make_slice([2]u16, int(SLUG_TEXTURE_WIDTH), context.allocator) or_else nil)
+	p.version = 1
+	collections.append(&st.pages, p)
+	return st.pages.count - 1
+}
+
+// The most pages (texture rows) the store ever makes, whatever the setting asks.
+SLUG_MAX_PAGES :: 2048
+
+slug_page_count :: proc(s: ^State) -> int {
+	atlas_lock(&s.atlas)
+	defer atlas_unlock(&s.atlas)
+	return s.atlas.slug.pages.count
+}
+
+Slug_Upload_Proc :: proc[..](page: int, curves: [][4]math.Float16, bands: [][2]u16)
+
+// Calls `upload` with the used part of page `i` when it changed after version `since`. Returns the version the caller now has.
+slug_sync_page :: proc(s: ^State, i: int, since: u64, upload: Slug_Upload_Proc) -> u64 {
+	a := &s.atlas
+	atlas_lock(a)
+	defer atlas_unlock(a)
+	st := &a.slug
+	if i < 0 || i >= st.pages.count { return since }
+	p := st.pages.data[i]
+	if since == p.version { return since }
+	if p.cu > 0 || p.bu > 0 { upload(i, p.curves[:p.cu], p.bands[:p.bu]) }
+	return p.version
+}
+
+// Whether the pages `refs` point at are all still as they were (nothing reused); if so they count as used by the
+// current frame, like atlas_pages_hold.
+slug_pages_hold :: proc(s: ^State, refs: []Page_Ref) -> bool {
+	a := &s.atlas
+	atlas_lock(a)
+	defer atlas_unlock(a)
+	st := &a.slug
+	for r in refs {
+		if r.page < 0 || int(r.page) >= st.pages.count || st.pages.data[r.page].epoch != r.epoch { return false }
+	}
+	for r in refs { st.pages.data[r.page].last_used = a.clock }
+	return true
+}
+
+Slug_Stats :: struct {
+	pages:     int,
+	glyphs:    int,    // glyphs with data in the store
+	built:     int,    // built since the start
+	evictions: int,
+	curve_bytes, band_bytes: int,   // CPU memory of the pages (the GPU textures are as large)
+	used_bytes: int,                // texels holding data
+}
+
+slug_stats :: proc(s: ^State) -> (r: Slug_Stats) {
+	atlas_lock(&s.atlas)
+	defer atlas_unlock(&s.atlas)
+	st := &s.atlas.slug
+	r.pages, r.built, r.evictions = st.pages.count, st.built, st.evictions
+	for p in collections.to_slice(&st.pages) {
+		r.glyphs += p.glyphs
+		r.curve_bytes += len(p.curves) * size_of([4]math.Float16)
+		r.band_bytes += len(p.bands) * size_of([2]u16)
+		r.used_bytes += p.cu * size_of([4]math.Float16) + p.bu * size_of([2]u16)
+	}
+	return
+}
+
+// +1 when the outline's contours are wound clockwise overall (y up: TrueType's outer contours), -1 counter-clockwise
+// (CFF): the signed area of the endpoints of its curves.
+@(private)
+outline_orient :: proc(o: ^Outline) -> i8 {
+	area: f32
+	for q in collections.to_slice(&o.quads) { area += q.p[0].x * q.p[2].y - q.p[2].x * q.p[0].y }
+	return area <= 0 ? 1 : -1
+}

@@ -1,0 +1,819 @@
+#+build windows
+#module render
+
+@(require) #import "base:intrinsics"
+@(require) #import "base:runtime"
+@(require) fmt :: #import "std:format"
+@(require) mem :: #import "std:memory"
+@(require) win :: #import "std:sys/windows"
+@(require) d3d12 :: #import "vendor:directx/d3d12"
+@(require) #import "vendor:directx/dxgi"
+#import "std:collections"
+
+// The 2D canvas on Direct3D 12: the replay of Canvas_List (its states, pools and layers), drawn with canvas.bento's shaders.
+//
+// - One root signature for the quads and the filter passes, on Bento's bindings: b0 CGlobals, b1 Fx, a table of the three
+//   storage tables (u0-u2: heap, paints, stops, in the slot's ring of tables), a table of the three textures (t0-t2 of space1:
+//   the paint's image or a pass's source, the clip mask, the backdrop), five static samplers (s0-s4 of space2).
+// - A submit reserves at its start what its replay writes in the open slot: the instances, the tables, a CGlobals per target
+//   bound, two constant buffers per filter pass, the texels of putImageData, a table of textures per draw, the mips of its
+//   sources. Nothing submits the slot in the middle of a replay, so the bindings and the instances' buffer stay valid.
+// - States are tracked as the frame's (d12_state): a target leaves the render-target state for a copy of its backdrop or a
+//   putImageData, and each draw puts it back.
+// - A read-back is a READBACK buffer and the serial of its copy: canvas_read waits for it, canvas_read_ready asks the fence.
+#if HAS_D3D12 {
+
+@(private) D12_CANVAS_SAMPLERS :: 5
+@(private) D12_CANVAS_TEXTURES :: 3    // src, clip, back
+@(private) D12_CANVAS_TABLES :: 3      // heap, paints, stops
+
+@(private)
+d12_canvas_texture_create :: proc(r: ^Renderer, w, h: int, target, mips: bool) -> Texture {
+	defer d12_debug_flush(r)
+	if r.d12.device == nil || r.lost { return 0 }
+	limit := d12_max_texture_size(r)
+	if w <= 0 || h <= 0 || w > limit || h > limit { return 0 }
+	td := Texture_Data{w = w, h = h, size = max(w, h), kind = .RGBA, space = .Srgb, canvas = target ? CANVAS_TEX_TARGET : CANVAS_TEX_SOURCE}
+	td.mips = mips && (w > 1 || h > 1)
+	if !canvas_texture_objects(r, &td) { return 0 }
+	return add_texture(r, td)
+}
+
+// The GPU objects of a canvas texture (also what recover makes again, empty): RGBA8 of sRGB-encoded values (R8 a clip mask);
+// a target, a scratch or a mask is drawn into; mips are drawn from level 0 (d12_fill_mips).
+@(private)
+canvas_texture_objects :: proc(r: ^Renderer, td: ^Texture_Data) -> bool {
+	format: dxgi.FORMAT = td.canvas == CANVAS_TEX_MASK ? .R8_UNORM : .R8G8B8A8_UNORM
+	levels := 1
+	if td.mips { for s := max(td.w, td.h); s > 1; s /= 2 { levels += 1 } }
+	t := d12_texture_make(r, {td.w, td.h}, levels, format, format, td.canvas >= CANVAS_TEX_TARGET, td.mips) or { return false }
+	td.d12, td.mip_count, td.mips_dirty = t, levels, td.mips
+	return true
+}
+
+@(private)
+d12_canvas_upload :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: []u8, stride: int) -> bool {
+	defer d12_debug_flush(r)
+	if int(t) <= 0 || int(t) >= r.textures.count || r.lost { return false }
+	td := &r.textures.data[int(t)]
+	if td.canvas == 0 || td.canvas == CANVAS_TEX_MASK || w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > td.w || y + h > td.h { return false }
+	pitch := stride > 0 ? stride : w * 4
+	if len(pixels) < pitch * (h - 1) + w * 4 { return false }
+	d12_write_texels(r, &td.d12, x, y, w, h, raw_data(pixels), pitch, 4)
+	if td.mips { td.mips_dirty = true }
+	r.canvas.stats.uploads += 1
+	r.canvas.stats.upload_bytes += w * h * 4
+	return true
+}
+
+@(private)
+d12_canvas_clear :: proc(r: ^Renderer, t: Texture, color: [4]f32) {
+	defer d12_debug_flush(r)
+	if int(t) <= 0 || int(t) >= r.textures.count || r.lost { return }
+	td := &r.textures.data[int(t)]
+	if td.canvas != CANVAS_TEX_TARGET || td.d12.rtv == 0 { return }
+	cmd := d12_cmd(r)
+	if cmd == nil { return }
+	c := color
+	d12_state(r, &td.d12.resource, {.RENDER_TARGET})
+	cmd.ClearRenderTargetView(cmd, d12_cpu_handle(&r.d12.rtvs, td.d12.rtv), &c, 0, nil)
+	if td.mips { td.mips_dirty = true }
+}
+
+////////////////////////////////
+// Pipeline
+
+@(private)
+canvas_pipeline_ensure :: proc(r: ^Renderer) -> bool {
+	cp := &r.canvas
+	if cp.d12.rs != nil { return true }
+	if cp.failed { return false }
+	if d12_canvas_init(r) { return true }
+	canvas_pipeline_release(r)
+	cp.failed = true
+	return false
+}
+
+@(private)
+d12_canvas_init :: proc(r: ^Renderer) -> bool {
+	if !d12_null_views(r) { return false }
+	tables := [1]d3d12.DESCRIPTOR_RANGE{{RangeType = .UAV, NumDescriptors = D12_CANVAS_TABLES, BaseShaderRegister = 0, RegisterSpace = 0}}
+	textures := [1]d3d12.DESCRIPTOR_RANGE{{RangeType = .SRV, NumDescriptors = D12_CANVAS_TEXTURES, BaseShaderRegister = 0, RegisterSpace = 1}}
+	params := [4]d3d12.ROOT_PARAMETER{d12_cbv(0), d12_cbv(1), d12_table(tables[:]), d12_table(textures[:])}
+	// (Direct3D 11's five: point, linear and anisotropic clamped, linear and point repeated; every level)
+	samplers: [D12_CANVAS_SAMPLERS]d3d12.STATIC_SAMPLER_DESC
+	samplers[0] = d12_sampler(0, false, D12_LOD_MAX)
+	samplers[0].Filter = .MIN_MAG_MIP_POINT
+	samplers[1] = d12_sampler(1, false, D12_LOD_MAX)
+	samplers[2] = d12_sampler(2, false, D12_LOD_MAX)
+	samplers[2].Filter, samplers[2].MaxAnisotropy = .ANISOTROPIC, CANVAS_MAX_ANISOTROPY
+	samplers[3] = d12_sampler(3, true, D12_LOD_MAX)
+	samplers[4] = d12_sampler(4, true, D12_LOD_MAX)
+	samplers[4].Filter = .MIN_MAG_MIP_POINT
+	r.canvas.d12.rs = d12_root_signature(r, params[:], samplers[:], true)
+	return r.canvas.d12.rs != nil
+}
+
+// The blend of a canvas pipeline (D12_CANVAS_BLENDS). The Porter-Duff operators take the same factors for colour and alpha:
+// the formulas are on premultiplied values.
+@(private)
+d12_canvas_blend :: proc(blend: int) -> d3d12.RENDER_TARGET_BLEND_DESC {
+	Factors :: struct { src, dst: d3d12.BLEND }
+	f := [CANVAS_PORTER_DUFF_LAST + 1]Factors{
+		{.ONE, .INV_SRC_ALPHA},             // source-over
+		{.DEST_ALPHA, .ZERO},               // source-in
+		{.INV_DEST_ALPHA, .ZERO},           // source-out
+		{.DEST_ALPHA, .INV_SRC_ALPHA},      // source-atop
+		{.INV_DEST_ALPHA, .ONE},            // destination-over
+		{.ZERO, .SRC_ALPHA},                // destination-in
+		{.ZERO, .INV_SRC_ALPHA},            // destination-out
+		{.INV_DEST_ALPHA, .SRC_ALPHA},      // destination-atop
+		{.ONE, .ONE},                       // lighter
+		{.ONE, .ZERO},                      // copy
+		{.INV_DEST_ALPHA, .INV_SRC_ALPHA},  // xor
+	}
+	ALL :: 0xF
+	RGB :: 0x7
+	ops :: CANVAS_PORTER_DUFF_LAST + 1
+	switch {
+	case blend < 2 * ops:
+		o := f[blend % ops]
+		mask: u8 = blend < ops ? ALL : RGB
+		return {BlendEnable = true, SrcBlend = o.src, DestBlend = o.dst, BlendOp = .ADD, SrcBlendAlpha = o.src, DestBlendAlpha = o.dst, BlendOpAlpha = .ADD, LogicOp = .NOOP, RenderTargetWriteMask = mask}
+	case blend == D12_CANVAS_REPLACE: return {LogicOp = .NOOP, RenderTargetWriteMask = ALL}
+	case blend == D12_CANVAS_REPLACE + 1: return {LogicOp = .NOOP, RenderTargetWriteMask = RGB}
+	}
+	return {BlendEnable = true, SrcBlend = .ONE, DestBlend = .INV_SRC_ALPHA, BlendOp = .ADD, SrcBlendAlpha = .ONE, DestBlendAlpha = .INV_SRC_ALPHA, BlendOpAlpha = .ADD, LogicOp = .NOOP, RenderTargetWriteMask = ALL}
+}
+
+// The quads' pipeline into a canvas texture (mask: an R8 clip mask) with a blend of D12_CANVAS_BLENDS.
+@(private)
+d12_canvas_pso :: proc(r: ^Renderer, mask: bool, blend: int) -> ^d3d12.IPipelineState {
+	c := &r.canvas.d12
+	slot := &c.pipes[mask ? 1 : 0][blend]
+	if slot^ != nil { return slot^ }
+	elems: [6]d3d12.INPUT_ELEMENT_DESC
+	for i in 0 ..< 6 {
+		elems[i] = {SemanticName = "TEXCOORD", SemanticIndex = u32(i), Format = i == 5 ? .R32G32B32A32_UINT : .R32G32B32A32_FLOAT,
+			AlignedByteOffset = u32(i * 16), InputSlotClass = .PER_INSTANCE_DATA, InstanceDataStepRate = 1}
+	}
+	desc := d3d12.GRAPHICS_PIPELINE_STATE_DESC{
+		pRootSignature = c.rs, VS = d12_bytecode(.Canvas_VS), PS = d12_bytecode(.Canvas_PS), SampleMask = max(u32),
+		RasterizerState = {FillMode = .SOLID, CullMode = .NONE, DepthClipEnable = true},
+		InputLayout = {pInputElementDescs = &elems[0], NumElements = len(elems)},
+		PrimitiveTopologyType = .TRIANGLE, NumRenderTargets = 1, SampleDesc = {Count = 1},
+	}
+	desc.BlendState.RenderTarget[0] = d12_canvas_blend(blend)
+	desc.RTVFormats[0] = mask ? .R8_UNORM : .R8G8B8A8_UNORM
+	pso, hr := d12_cache_pipeline(r, &desc, fmt.temp("canvas.{}.{}", mask, blend))
+	if pso == nil { fmt.eprint("render: d3d12: a canvas pipeline (blend {}) was refused: 0x{:x}\n", blend, u32(hr)) }
+	slot^ = pso
+	return pso
+}
+
+// A layer's filter pass: a full-screen triangle, the shader's result written.
+@(private)
+d12_canvas_fx_pso :: proc(r: ^Renderer) -> ^d3d12.IPipelineState {
+	c := &r.canvas.d12
+	if c.fx != nil { return c.fx }
+	desc := d3d12.GRAPHICS_PIPELINE_STATE_DESC{
+		pRootSignature = c.rs, VS = d12_bytecode(.Canvas_Full_VS), PS = d12_bytecode(.Canvas_Fx_PS), SampleMask = max(u32),
+		RasterizerState = {FillMode = .SOLID, CullMode = .NONE, DepthClipEnable = true},
+		PrimitiveTopologyType = .TRIANGLE, NumRenderTargets = 1, SampleDesc = {Count = 1},
+	}
+	desc.BlendState.RenderTarget[0] = d12_canvas_blend(D12_CANVAS_REPLACE)
+	desc.RTVFormats[0] = .R8G8B8A8_UNORM
+	pso, hr := d12_cache_pipeline(r, &desc, "canvas.fx")
+	if pso == nil { fmt.eprint("render: d3d12: the canvas filter pipeline was refused: 0x{:x}\n", u32(hr)) }
+	c.fx = pso
+	return pso
+}
+
+// Releases what the device holds for the canvas (the device is going, the GPU idle). Textures and their bookkeeping stay:
+// recover makes the textures again, empty; masks, layers and pooled textures are dropped.
+@(private)
+canvas_pipeline_release :: proc(r: ^Renderer) {
+	cp := &r.canvas
+	c := &cp.d12
+	for &row in c.pipes { for &p in row { if p != nil { p.Release(p); p = nil } } }
+	if c.fx != nil { c.fx.Release(c.fx); c.fx = nil }
+	if c.rs != nil { c.rs.Release(c.rs); c.rs = nil }
+	for _me0 in cp.states.entries { if _me0.state != .Occupied do continue; s := _me0.value;
+		for _me1 in s.masks.entries { if _me1.state != .Occupied do continue; m := _me1.value; destroy_texture(r, m) }
+		collections.clear(&s.masks)
+	}
+	for p in collections.to_slice(&cp.pool) { destroy_texture(r, p.tex) }
+	collections.clear(&cp.pool)
+	collections.clear(&cp.layers)
+	cp.failed = false
+}
+
+////////////////////////////////
+// Submit
+
+@(private)
+D12_Canvas_Exec :: struct {
+	r:          ^Renderer,
+	cp:         ^Canvas_Pipeline,
+	list:       ^Canvas_List,
+	target:     Texture,
+	state:      ^Canvas_State,
+	cmd:        ^d3d12.IGraphicsCommandList,
+	open:       collections.Array(Canvas_Open),   // the layers begun and not ended, innermost last: draws go to the last one, or to the canvas
+	cur:        Texture,                // the render target bound (0: none, the next draw binds where it goes)
+	cur_origin: [2]i32,
+	cur_size:   [2]i32,
+	bound_src, bound_clip, bound_back: Texture,
+	bound_pso:  ^d3d12.IPipelineState,
+	main_bound: bool,                   // the root signature, the tables and the instances are bound (a mip fill binds others)
+	vb:         d3d12.VERTEX_BUFFER_VIEW,
+	tables:     d3d12.GPU_DESCRIPTOR_HANDLE,
+	back, snap: Texture,
+}
+
+@(private)
+d12_canvas_submit :: proc(r: ^Renderer, target: Texture, list: ^Canvas_List) -> bool {
+	defer d12_debug_flush(r)
+	v := &r.d12
+	if int(target) <= 0 || int(target) >= r.textures.count || r.lost || v.device == nil { return false }
+	if r.textures.data[int(target)].canvas != CANVAS_TEX_TARGET || r.textures.data[int(target)].d12.rtv == 0 { return false }
+	if !canvas_pipeline_ensure(r) { return false }
+	cp := &r.canvas
+	cp.submits += 1
+	cp.stats.submits += 1
+	if len(list.cmds) == 0 { return true }
+
+	// what the replay writes in the slot, counted from above
+	binds, passes, texels, levels := 1, 0, 0, 0
+	for cmd in list.cmds {
+		#partial switch cmd.kind {
+		case .Draw, .Clip_Make: binds += 1
+		case .Layer_Fx: passes += 2 * CANVAS_BLUR_MAX_REDUCTIONS + 2
+		case .Put: texels += align_up(max(int(cmd.box[2]), 0) * 4, D12_PITCH_ALIGN) * max(int(cmd.box[3]), 0) + 2 * D12_TEXEL_ALIGN
+		}
+	}
+	for s in list.sources {
+		if int(s) > 0 && int(s) < r.textures.count && r.textures.data[int(s)].mips { levels += r.textures.data[int(s)].d12.levels }
+	}
+	inst_bytes := len(list.insts) * size_of(Canvas_Inst)
+	slack :: 2 * D12_TEXEL_ALIGN   // (d12_upload's alignment and its reservation's)
+	ring := align_up(max(inst_bytes, D12_EMPTY_TABLE_BYTES), D12_ALIGN) + slack
+	ring += (binds + passes) * (size_of(Canvas_Globals) + slack) + passes * (size_of(Canvas_Fx_Constants) + slack) + texels
+	tables := d12_table_bytes(len(list.heap), 16) + d12_table_bytes(len(list.paints), size_of(Canvas_Paint)) + d12_table_bytes(len(list.stops), 16)
+	views := D12_CANVAS_TABLES + D12_CANVAS_TEXTURES * (binds + passes) + levels
+	; {
+		sl := &v.slots[v.cur]
+		fits := sl.ring.res != nil && align_up(sl.used, D12_TEXEL_ALIGN) + ring <= sl.ring.size && sl.views.heap != nil && sl.views.used + views <= sl.views.size
+		fits &&= sl.tables.res != nil && sl.tables_upload.res != nil && sl.tables_used + tables <= sl.tables.size
+		if !fits && (sl.used > 0 || sl.views.used > 0 || sl.tables_used > 0) { d12_flush(r) }
+	}
+	if !d12_slot_ready(r) { return false }
+	if !d12_ring_reserve(r, ring) { d12_over_limit(v, "canvas uploads", ring); return false }
+	if !d12_tables_reserve(r, tables) { d12_over_limit(v, "canvas tables", tables); return false }
+	if !d12_views_reserve(r, views) { return false }
+
+	x := D12_Canvas_Exec{r = r, cp = cp, list = list, target = target, state = canvas_state(r, target), bound_src = -1, bound_clip = -1, bound_back = -1}
+	defer collections.destroy(&x.open)
+	sl := &v.slots[v.cur]
+	vb_ring, vb_at, vb_ok := d12_upload(r, nil, max(inst_bytes, D12_EMPTY_TABLE_BYTES), D12_ALIGN)
+	if !vb_ok { return false }
+	if inst_bytes > 0 { intrinsics.mem_copy(vb_ring.mapped[vb_at:], raw_data(list.insts), inst_bytes) }
+	x.vb = {BufferLocation = d3d12.GPU_VIRTUAL_ADDRESS(vb_ring.gpu + u64(vb_at)), SizeInBytes = u32(max(inst_bytes, D12_EMPTY_TABLE_BYTES)), StrideInBytes = size_of(Canvas_Inst)}
+	tables_start := sl.tables_used
+	he, he_size, b_he := d12_table_write(r, nil, raw_data(list.heap), len(list.heap), 16)
+	pa, pa_size, b_pa := d12_table_write(r, nil, raw_data(list.paints), len(list.paints), size_of(Canvas_Paint))
+	st, st_size, b_st := d12_table_write(r, nil, raw_data(list.stops), len(list.stops), 16)
+	tables_end := sl.tables_used
+	cpu, gpu := d12_views_take(r, D12_CANVAS_TABLES)
+	inc := v.views.inc
+	d12_raw_view(r, sl.tables.res, he, he_size, cpu)
+	d12_raw_view(r, sl.tables.res, pa, pa_size, {ptr = cpu.ptr + inc})
+	d12_raw_view(r, sl.tables.res, st, st_size, {ptr = cpu.ptr + 2 * inc})
+	x.tables = gpu
+	x.cmd = d12_cmd(r)
+	if x.cmd == nil { return false }
+	d12_tables_upload(r, tables_start, tables_end)
+	cp.stats.insts += len(list.insts)
+	cp.stats.upload_bytes += inst_bytes + b_he + b_pa + b_st
+
+	for cmd in list.cmds {
+		switch cmd.kind {
+		case .Draw: d12x_draw(&x, cmd)
+		case .Clip_Make: d12x_clip_make(&x, cmd)
+		case .Clip_Free:
+			if m, ok := collections.get(&x.state.masks, cmd.id); ok {
+				pool_release(r, m)
+				_ = collections.remove(&x.state.masks, cmd.id)
+				if x.bound_clip == m { x.bound_clip = -1 }
+			}
+		case .Put: d12x_put(&x, cmd)
+		case .Snapshot:
+			if d12x_scratch(&x, &x.snap) {
+				d12x_copy_region(&x, x.snap, cmd.box)
+				x.bound_src = -1
+			}
+		case .Layer_Begin: d12x_layer_begin(&x, cmd)
+		case .Layer_End: if x.open.count > 0 { _, _ = collections.pop(&x.open) }
+		case .Layer_Fx: d12x_layer_fx(&x, cmd)
+		case .Layer_Free:
+			if l, ok := collections.get(&cp.layers, cmd.id); ok {
+				d12x_layer_release(&x, l.tex)
+				_ = collections.remove(&cp.layers, cmd.id)
+			}
+		case .Clear:
+			td := &r.textures.data[int(target)]
+			c := cmd.color
+			d12_state(r, &td.d12.resource, {.RENDER_TARGET})
+			x.cmd.ClearRenderTargetView(x.cmd, d12_cpu_handle(&v.rtvs, td.d12.rtv), &c, 0, nil)
+		}
+	}
+	for _me0 in cp.layers.entries { if _me0.state != .Occupied do continue; id := _me0.key; l := _me0.value; pool_release(r, l.tex); _ = collections.remove(&cp.layers, id) }   // (a list that did not free its layers)
+	if x.back != 0 { pool_release(r, x.back) }
+	if x.snap != 0 { pool_release(r, x.snap) }
+	pool_recycle(r)
+	td := &r.textures.data[int(target)]
+	if td.mips { td.mips_dirty = true }
+	return true
+}
+
+@(private)
+d12x_main_bind :: proc(x: ^D12_Canvas_Exec) {
+	if x.main_bound { return }
+	x.main_bound = true
+	x.cmd.SetGraphicsRootSignature(x.cmd, x.cp.d12.rs)
+	x.cmd.IASetPrimitiveTopology(x.cmd, .TRIANGLESTRIP)
+	x.cmd.IASetVertexBuffers(x.cmd, 0, 1, &x.vb)
+	x.cmd.SetGraphicsRootDescriptorTable(x.cmd, 2, x.tables)
+	x.bound_pso, x.cur = nil, 0
+	x.bound_src, x.bound_clip, x.bound_back = -1, -1, -1
+}
+
+// Makes tex the render target (its viewport, and the constants of a canvas pixel origin).
+@(private)
+d12x_bind_target :: proc(x: ^D12_Canvas_Exec, tex: Texture, origin: [2]i32) {
+	r := x.r
+	td := &r.textures.data[int(tex)]
+	size := [2]i32{i32(td.w), i32(td.h)}
+	if x.main_bound && x.cur == tex && x.cur_origin == origin && x.cur_size == size { return }
+	d12x_main_bind(x)
+	back := [2]f32{f32(r.textures.data[int(x.target)].w), f32(r.textures.data[int(x.target)].h)}
+	gl := Canvas_Globals{viewport = {f32(size.x), f32(size.y)}, origin = {f32(origin.x), f32(origin.y)}, back_dim = back}
+	if ring, at, ok := d12_upload(r, &gl, size_of(gl)); ok {
+		addr := d3d12.GPU_VIRTUAL_ADDRESS(ring.gpu + u64(at))
+		x.cmd.SetGraphicsRootConstantBufferView(x.cmd, 0, addr)
+		x.cmd.SetGraphicsRootConstantBufferView(x.cmd, 1, addr)   // (the quads read no Fx: b1 is a filter pass's)
+	}
+	d12_state(r, &td.d12.resource, {.RENDER_TARGET})
+	rtv := d12_cpu_handle(&r.d12.rtvs, td.d12.rtv)
+	x.cmd.OMSetRenderTargets(x.cmd, 1, &rtv, false, nil)
+	viewport := d3d12.VIEWPORT{0, 0, f32(size.x), f32(size.y), 0, 1}
+	x.cmd.RSSetViewports(x.cmd, 1, &viewport)
+	x.bound_src, x.bound_clip, x.bound_back = -1, -1, -1
+	x.cur, x.cur_origin, x.cur_size = tex, origin, size
+}
+
+// Binds where draws go now. False: into a layer that does not exist, they go nowhere.
+@(private)
+d12x_bind_open :: proc(x: ^D12_Canvas_Exec) -> bool {
+	if x.open.count == 0 {
+		d12x_bind_target(x, x.target, {0, 0})
+		return true
+	}
+	top := x.open.data[x.open.count - 1]
+	if top.tex == 0 { return false }
+	d12x_bind_target(x, top.tex, top.origin)
+	return true
+}
+
+// A layer's texture goes back to the pool: nothing may draw into it or read it from now on.
+@(private)
+d12x_layer_release :: proc(x: ^D12_Canvas_Exec, tex: Texture) {
+	pool_release(x.r, tex)
+	if x.bound_src == tex { x.bound_src = -1 }
+	if x.cur == tex { x.cur = 0 }
+	for &o in collections.to_slice(&x.open) { if o.tex == tex { o.tex = 0 } }
+}
+
+// The texture a Canvas_Cmd.source names (0: none).
+@(private)
+d12x_source :: proc(x: ^D12_Canvas_Exec, source: i32) -> Texture {
+	switch {
+	case source == CANVAS_SRC_NONE: return 0
+	case source == CANVAS_SRC_SNAPSHOT: return x.snap
+	case source <= CANVAS_SRC_LAYER0:
+		if l, ok := collections.get(&x.cp.layers, CANVAS_SRC_LAYER0 - source); ok { return l.tex }
+		return 0
+	case source >= 0 && int(source) < len(x.list.sources): return x.list.sources[source]
+	}
+	return 0
+}
+
+@(private)
+d12x_valid :: proc(x: ^D12_Canvas_Exec, t: Texture) -> bool {
+	return int(t) > 0 && int(t) < x.r.textures.count && x.r.textures.data[int(t)].d12.res != nil
+}
+
+// The mips of a texture the next draw samples, when its level 0 changed: drawn before the draw binds its target (a fill binds
+// its own pipeline).
+@(private)
+d12x_mips :: proc(x: ^D12_Canvas_Exec, t: Texture) {
+	if !d12x_valid(x, t) { return }
+	td := &x.r.textures.data[int(t)]
+	if !td.mips || !td.mips_dirty { return }
+	td.mips_dirty = false
+	s := D12_Submit{cmd = x.cmd}
+	d12_fill_mips(x.r, &s, &td.d12)
+	x.main_bound = false
+}
+
+// The textures of the next draw (src, clip, back), read: the render target itself reads as nothing, as on Direct3D 11.
+@(private)
+d12x_bind_inputs :: proc(x: ^D12_Canvas_Exec, src, clip, back: Texture) {
+	r := x.r
+	in_ := [D12_CANVAS_TEXTURES]Texture{src, clip, back}
+	views: [D12_CANVAS_TEXTURES]i32
+	for &t, i in in_ {
+		if t == x.cur || !d12x_valid(x, t) { t = 0; continue }
+		d12_state(r, &r.textures.data[int(t)].d12.resource, D12_READ)
+		views[i] = r.textures.data[int(t)].d12.srv
+	}
+	if in_[0] == x.bound_src && in_[1] == x.bound_clip && in_[2] == x.bound_back { return }
+	x.cmd.SetGraphicsRootDescriptorTable(x.cmd, 3, d12_views_table(r, views[:]))
+	x.bound_src, x.bound_clip, x.bound_back = in_[0], in_[1], in_[2]
+}
+
+@(private)
+d12x_pso :: proc(x: ^D12_Canvas_Exec, pso: ^d3d12.IPipelineState) {
+	if pso == x.bound_pso { return }
+	x.cmd.SetPipelineState(x.cmd, pso)
+	x.bound_pso = pso
+}
+
+// Instances [first, first + count) into the bound target, back in the render-target state (a copy may have taken it).
+@(private)
+d12x_draw_instances :: proc(x: ^D12_Canvas_Exec, first, count: int) {
+	d12_state(x.r, &x.r.textures.data[int(x.cur)].d12.resource, {.RENDER_TARGET})
+	x.cmd.DrawInstanced(x.cmd, QUAD_VERTICES, u32(count), 0, u32(first))
+	x.cp.stats.draws += 1
+}
+
+@(private)
+d12x_scissor :: proc(x: ^D12_Canvas_Exec, box: [4]i32) -> (rc: win.RECT, ok: bool) {
+	rc = win.RECT{
+		left = clamp(box[0] - x.cur_origin.x, 0, x.cur_size.x), top = clamp(box[1] - x.cur_origin.y, 0, x.cur_size.y),
+		right = clamp(box[2] - x.cur_origin.x, 0, x.cur_size.x), bottom = clamp(box[3] - x.cur_origin.y, 0, x.cur_size.y),
+	}
+	return rc, rc.right > rc.left && rc.bottom > rc.top
+}
+
+// A scratch texture the size of the canvas (the backdrop of the blend modes, the snapshot of drawImage(itself)).
+@(private)
+d12x_scratch :: proc(x: ^D12_Canvas_Exec, t: ^Texture) -> bool {
+	if t^ != 0 { return true }
+	td := &x.r.textures.data[int(x.target)]
+	t^ = pool_acquire(x.r, td.w, td.h, false)
+	return t^ != 0
+}
+
+// The box of the canvas into the same place of dst.
+@(private)
+d12x_copy_region :: proc(x: ^D12_Canvas_Exec, dst: Texture, box: [4]i32) {
+	r := x.r
+	td := &r.textures.data[int(x.target)]
+	x0, y0 := clamp(box[0], 0, i32(td.w)), clamp(box[1], 0, i32(td.h))
+	x1, y1 := clamp(box[2], x0, i32(td.w)), clamp(box[3], y0, i32(td.h))
+	if x1 <= x0 || y1 <= y0 { return }
+	dd := &r.textures.data[int(dst)].d12
+	d12_state(r, &td.d12.resource, {.COPY_SOURCE})
+	d12_state(r, &dd.resource, {.COPY_DEST})
+	to := d3d12.TEXTURE_COPY_LOCATION{pResource = dd.res, Type = .SUBRESOURCE_INDEX}
+	from := d3d12.TEXTURE_COPY_LOCATION{pResource = td.d12.res, Type = .SUBRESOURCE_INDEX}
+	b := d3d12.BOX{left = u32(x0), top = u32(y0), front = 0, right = u32(x1), bottom = u32(y1), back = 1}
+	x.cmd.CopyTextureRegion(x.cmd, &to, u32(x0), u32(y0), 0, &from, &b)
+	x.cp.stats.copies += 1
+}
+
+@(private)
+d12x_draw :: proc(x: ^D12_Canvas_Exec, cmd: Canvas_Cmd) {
+	r := x.r
+	if cmd.count <= 0 { return }
+	src := d12x_source(x, cmd.source)
+	clip: Texture
+	if cmd.clip != 0 { clip, _ = collections.get(&x.state.masks, cmd.clip) }
+	d12x_mips(x, src)
+	if !d12x_bind_open(x) { return }
+	main := x.open.count == 0
+	rc := d12x_scissor(x, cmd.box) or { return }
+	x.cmd.RSSetScissorRects(x.cmd, 1, &rc)
+	op := min(int(cmd.op), CANVAS_COMPOSITE_OPS - 1)
+	rgb_only := main && x.state.opaque
+	blend: int = switch {
+	case !main && op == 0: D12_CANVAS_LAYER_OVER
+	case op <= CANVAS_PORTER_DUFF_LAST: op + (rgb_only ? CANVAS_PORTER_DUFF_LAST + 1 : 0)
+	case: D12_CANVAS_REPLACE + (rgb_only ? 1 : 0)   // (a blend mode: the shader writes the result)
+	}
+	pso := d12_canvas_pso(r, false, blend)
+	if pso == nil { return }
+	d12x_pso(x, pso)
+	if op >= CANVAS_BLEND_MODE_FIRST && main {
+		// a blend mode reads the backdrop: a copy of what the draw covers, taken again when an instance overlaps an earlier
+		// one of the group (the later one must see the earlier one's result)
+		if !d12x_scratch(x, &x.back) { return }
+		insts := x.list.insts
+		end := cmd.first + cmd.count
+		from := cmd.first
+		empty := [4]i32{max(i32), max(i32), min(i32), min(i32)}
+		ub := empty
+		group :: proc(x: ^D12_Canvas_Exec, from, to: int, ub: [4]i32, src, clip: Texture) {
+			if to <= from || ub[2] <= ub[0] || ub[3] <= ub[1] { return }
+			d12x_copy_region(x, x.back, ub)
+			d12x_bind_inputs(x, src, clip, x.back)
+			d12x_draw_instances(x, from, to - from)
+		}
+		for k in cmd.first ..< end {
+			b := insts[k].box
+			ib := [4]i32{i32(b[0]), i32(b[1]), i32(b[2]) + 1, i32(b[3]) + 1}
+			ib = {max(ib[0], rc.left + x.cur_origin.x), max(ib[1], rc.top + x.cur_origin.y), min(ib[2], rc.right + x.cur_origin.x), min(ib[3], rc.bottom + x.cur_origin.y)}
+			overlap := false
+			for m in max(from, k - CANVAS_BACKDROP_GROUP_MAX) ..< k {
+				mb := insts[m].box
+				if mb[0] < b[2] + 1 && b[0] < mb[2] + 1 && mb[1] < b[3] + 1 && b[1] < mb[3] + 1 { overlap = true; break }
+			}
+			if overlap || k - from >= CANVAS_BACKDROP_GROUP_MAX {
+				group(x, from, k, ub, src, clip)
+				from, ub = k, empty
+			}
+			ub = {min(ub[0], ib[0]), min(ub[1], ib[1]), max(ub[2], ib[2]), max(ub[3], ib[3])}
+		}
+		group(x, from, end, ub, src, clip)
+		return
+	}
+	d12x_bind_inputs(x, src, clip, 0)
+	d12x_draw_instances(x, cmd.first, cmd.count)
+}
+
+@(private)
+d12x_clip_make :: proc(x: ^D12_Canvas_Exec, cmd: Canvas_Cmd) {
+	r, cp := x.r, x.cp
+	td := &r.textures.data[int(x.target)]
+	m := pool_acquire(r, td.w, td.h, true)
+	if m == 0 { return }
+	if old, ok := collections.get(&x.state.masks, cmd.id); ok { pool_release(r, old) }
+	_ = collections.set(&x.state.masks, cmd.id, m)
+	cp.stats.clip_masks += 1
+	md := &r.textures.data[int(m)].d12
+	zero := [4]f32{}
+	d12_state(r, &md.resource, {.RENDER_TARGET})
+	x.cmd.ClearRenderTargetView(x.cmd, d12_cpu_handle(&r.d12.rtvs, md.rtv), &zero, 0, nil)
+	if cmd.count <= 0 { return }
+	pso := d12_canvas_pso(r, true, D12_CANVAS_REPLACE)
+	if pso == nil { return }
+	defer x.cur = 0   // (the next draw binds where it goes)
+	d12x_bind_target(x, m, {0, 0})
+	rc := d12x_scissor(x, cmd.box) or { return }
+	x.cmd.RSSetScissorRects(x.cmd, 1, &rc)
+	d12x_pso(x, pso)
+	parent: Texture
+	if cmd.clip != 0 { parent, _ = collections.get(&x.state.masks, cmd.clip) }
+	d12x_bind_inputs(x, 0, parent, 0)
+	d12x_draw_instances(x, cmd.first, cmd.count)
+}
+
+@(private)
+d12x_put :: proc(x: ^D12_Canvas_Exec, cmd: Canvas_Cmd) {
+	r := x.r
+	b := cmd.box
+	w, h := int(b[2]), int(b[3])
+	pix := x.list.pixels
+	if cmd.pix < 0 || cmd.pix + w * h * 4 > len(pix) || w <= 0 || h <= 0 { return }
+	td := &r.textures.data[int(x.target)]
+	x0, y0 := int(b[0]), int(b[1])
+	if x0 < 0 || y0 < 0 || x0 + w > td.w || y0 + h > td.h { return }
+	d12_write_texels(r, &td.d12, x0, y0, w, h, raw_data(pix[cmd.pix:]), w * 4, 4)
+	x.cp.stats.uploads += 1
+	x.cp.stats.upload_bytes += w * h * 4
+}
+
+@(private)
+d12x_layer_begin :: proc(x: ^D12_Canvas_Exec, cmd: Canvas_Cmd) {
+	r, cp := x.r, x.cp
+	origin := [2]i32{cmd.box[0], cmd.box[1]}
+	w, h := int(cmd.box[2] - cmd.box[0]), int(cmd.box[3] - cmd.box[1])
+	if w <= 0 || h <= 0 { _ = collections.append(&x.open, Canvas_Open{0, origin}); return }
+	if old, ok := collections.get(&cp.layers, cmd.id); ok {
+		d12x_layer_release(x, old.tex)
+		_ = collections.remove(&cp.layers, cmd.id)
+	}
+	t := pool_acquire(r, w, h, false)
+	_ = collections.append(&x.open, Canvas_Open{t, origin})
+	if t == 0 { return }
+	_ = collections.set(&cp.layers, cmd.id, Canvas_Layer{tex = t, box = cmd.box, live = true})
+	cp.stats.layers += 1
+	ld := &r.textures.data[int(t)].d12
+	zero := [4]f32{}
+	d12_state(r, &ld.resource, {.RENDER_TARGET})
+	x.cmd.ClearRenderTargetView(x.cmd, d12_cpu_handle(&r.d12.rtvs, ld.rtv), &zero, 0, nil)
+}
+
+// One full-screen pass of a layer's filter chain: src through the shader into dst (both of the layer's size, except the
+// reductions of a big blur).
+@(private)
+d12x_fx_pass :: proc(x: ^D12_Canvas_Exec, src, dst: Texture, mode: u32, dir: [2]f32, taps: ^[MAX_BLUR_TAPS / 2][4]f32, ntaps: int, m: ^[20]f32) {
+	r, cp := x.r, x.cp
+	sd, dd := &r.textures.data[int(src)], &r.textures.data[int(dst)]
+	fc := Canvas_Fx_Constants{mode = mode, ntaps = u32(ntaps), dir = dir, src_dim = {f32(sd.w), f32(sd.h)}}
+	if taps != nil { for i in 0 ..< min(32, MAX_BLUR_TAPS / 2) { fc.taps[i] = taps[i] } }
+	if m != nil {
+		for row in 0 ..< 4 { fc.m[row] = {m[row * 5], m[row * 5 + 1], m[row * 5 + 2], m[row * 5 + 3]} }
+		fc.m[4] = {m[4], m[9], m[14], m[19]}
+	}
+	gl := Canvas_Globals{viewport = {f32(dd.w), f32(dd.h)}}
+	pso := d12_canvas_fx_pso(r)
+	if pso == nil { return }
+	gring, gat, gok := d12_upload(r, &gl, size_of(gl))
+	fring, fat, fok := d12_upload(r, &fc, size_of(fc))
+	if !gok || !fok { return }
+	d12x_main_bind(x)
+	d12_state(r, &sd.d12.resource, D12_READ)
+	d12_state(r, &dd.d12.resource, {.RENDER_TARGET})
+	d12x_pso(x, pso)
+	x.cmd.IASetPrimitiveTopology(x.cmd, .TRIANGLELIST)
+	x.cmd.SetGraphicsRootConstantBufferView(x.cmd, 0, d3d12.GPU_VIRTUAL_ADDRESS(gring.gpu + u64(gat)))
+	x.cmd.SetGraphicsRootConstantBufferView(x.cmd, 1, d3d12.GPU_VIRTUAL_ADDRESS(fring.gpu + u64(fat)))
+	views := [D12_CANVAS_TEXTURES]i32{sd.d12.srv, 0, 0}
+	x.cmd.SetGraphicsRootDescriptorTable(x.cmd, 3, d12_views_table(r, views[:]))
+	rtv := d12_cpu_handle(&r.d12.rtvs, dd.d12.rtv)
+	x.cmd.OMSetRenderTargets(x.cmd, 1, &rtv, false, nil)
+	viewport := d3d12.VIEWPORT{0, 0, f32(dd.w), f32(dd.h), 0, 1}
+	x.cmd.RSSetViewports(x.cmd, 1, &viewport)
+	rc := win.RECT{0, 0, i32(dd.w), i32(dd.h)}
+	x.cmd.RSSetScissorRects(x.cmd, 1, &rc)
+	x.cmd.DrawInstanced(x.cmd, FULLSCREEN_VERTICES, 1, 0, 0)
+	cp.stats.draws += 1
+	// (the quads' topology, target and textures are bound again by the next draw)
+	x.main_bound = false
+}
+
+@(private)
+d12x_layer_fx :: proc(x: ^D12_Canvas_Exec, cmd: Canvas_Cmd) {
+	r, cp := x.r, x.cp
+	src := collections.get(&cp.layers, cmd.id2) or { return }
+	w, h := r.textures.data[int(src.tex)].w, r.textures.data[int(src.tex)].h
+	dst_tex := pool_acquire(r, w, h, false)
+	if dst_tex == 0 { return }
+	switch cmd.fx {
+	case .Copy:
+		m: [20]f32
+		d12x_fx_pass(x, src.tex, dst_tex, CANVAS_FX_DOWN, {}, nil, 0, &m)
+	case .Matrix:
+		m := cmd.color_matrix
+		d12x_fx_pass(x, src.tex, dst_tex, CANVAS_FX_MATRIX, {}, nil, 0, &m)
+	case .Blur:
+		d12x_blur(x, src.tex, dst_tex, cmd.sigma)
+	}
+	// the layer id replaced, or id2 itself: an open one goes on in what replaces it
+	if old, had := collections.get(&cp.layers, cmd.id); had {
+		for &o in collections.to_slice(&x.open) { if o.tex == old.tex { o = {dst_tex, {src.box[0], src.box[1]}} } }
+		d12x_layer_release(x, old.tex)
+	}
+	_ = collections.set(&cp.layers, cmd.id, Canvas_Layer{tex = dst_tex, box = src.box, live = true})
+}
+
+// A gaussian blur of src into dst (same size), both directions; a big one on an image reduced by 2, 4, 8... (as Direct3D 11).
+@(private)
+d12x_blur :: proc(x: ^D12_Canvas_Exec, src, dst: Texture, sigma: f32) {
+	r := x.r
+	w, h := r.textures.data[int(src)].w, r.textures.data[int(src)].h
+	m: [20]f32
+	if sigma <= CANVAS_BLUR_MIN_SIGMA { d12x_fx_pass(x, src, dst, CANVAS_FX_DOWN, {}, nil, 0, &m); return }
+	levels := 0
+	s := sigma
+	for s > CANVAS_BLUR_DIRECT_SIGMA && levels < CANVAS_BLUR_MAX_REDUCTIONS { s *= 0.5; levels += 1 }
+	chain: [CANVAS_BLUR_MAX_REDUCTIONS + 1]Texture   // chain[l]: the image reduced l times (chain[0] is the source)
+	sizes: [CANVAS_BLUR_MAX_REDUCTIONS + 1][2]int
+	chain[0], sizes[0] = src, {w, h}
+	for l in 1 ..= levels {
+		sizes[l] = {max((sizes[l - 1].x + 1) / 2, 1), max((sizes[l - 1].y + 1) / 2, 1)}
+		chain[l] = pool_acquire(r, sizes[l].x, sizes[l].y, false)
+		if chain[l] == 0 {
+			for k in 1 ..< l { pool_release(r, chain[k]) }
+			d12x_fx_pass(x, src, dst, CANVAS_FX_DOWN, {}, nil, 0, &m)
+			return
+		}
+		d12x_fx_pass(x, chain[l - 1], chain[l], CANVAS_FX_DOWN, {}, nil, 0, &m)
+	}
+	cw, ch := sizes[levels].x, sizes[levels].y
+	taps: [MAX_BLUR_TAPS / 2][4]f32
+	n := blur_taps(s, &taps)
+	tmp := pool_acquire(r, cw, ch, false)
+	if tmp == 0 {
+		for k in 1 ..= levels { pool_release(r, chain[k]) }
+		d12x_fx_pass(x, src, dst, CANVAS_FX_DOWN, {}, nil, 0, &m)
+		return
+	}
+	last := levels == 0 ? dst : chain[levels]
+	d12x_fx_pass(x, chain[levels], tmp, CANVAS_FX_BLUR, {1 / f32(cw), 0}, &taps, n, nil)
+	d12x_fx_pass(x, tmp, last, CANVAS_FX_BLUR, {0, 1 / f32(ch)}, &taps, n, nil)
+	pool_release(r, tmp)
+	for l := levels; l >= 1; l -= 1 {
+		next := l > 1 ? chain[l - 1] : dst
+		d12x_fx_pass(x, chain[l], next, CANVAS_FX_DOWN, {}, nil, 0, &m)
+	}
+	for l in 1 ..= levels { pool_release(r, chain[l]) }
+}
+
+////////////////////////////////
+// Read-back
+
+// Copies the box of level 0 of a canvas texture into a READBACK buffer and waits for it: the buffer mapped (nil: refused).
+@(private)
+d12_canvas_copy_wait :: proc(r: ^Renderer, t: ^D12_Texture, box: [4]i32, bpp: int) -> (b: D12_Buffer, row: int, p: [^]u8) {
+	buf, pitch, ok := d12_copy_to_host(r, t, box, bpp)
+	if !ok { return }
+	serial := r.d12.serial
+	d12_serial_wait(r, serial)
+	if r.d12.done < serial { d12_garbage_buffer(r, &buf); return }
+	p = d12_map_read(&buf)
+	if p == nil { d12_garbage_buffer(r, &buf); return }
+	return buf, pitch, p
+}
+
+@(private)
+d12_canvas_read_mask :: proc(r: ^Renderer, t: Texture, id: i32, out: []u8) -> bool {
+	defer d12_debug_flush(r)
+	if int(t) <= 0 || int(t) >= r.textures.count || r.lost { return false }
+	s := collections.get(&r.canvas.states, t) or { return false }
+	m := collections.get(&s.masks, id) or { return false }
+	td := &r.textures.data[int(m)]
+	if len(out) < td.w * td.h || td.d12.res == nil { return false }
+	buf, row, p := d12_canvas_copy_wait(r, &td.d12, {0, 0, i32(td.w), i32(td.h)}, 1)
+	if p == nil { return false }
+	defer { d12_unmap(&buf); d12_buffer_free(&buf) }
+	for y in 0 ..< td.h { copy(out[y * td.w:][:td.w], p[y * row:][:td.w]) }
+	return true
+}
+
+@(private)
+d12_canvas_read :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, out: []u8) -> bool {
+	defer d12_debug_flush(r)
+	if int(t) <= 0 || int(t) >= r.textures.count || r.lost || w <= 0 || h <= 0 || len(out) < w * h * 4 { return false }
+	td := &r.textures.data[int(t)]
+	if td.canvas == 0 || td.canvas == CANVAS_TEX_MASK || td.d12.res == nil { return false }
+	mem.zero_slice(out[:w * h * 4])
+	x0, y0 := max(x, 0), max(y, 0)
+	x1, y1 := min(x + w, td.w), min(y + h, td.h)
+	if x1 <= x0 || y1 <= y0 { return true }
+	buf, row, p := d12_canvas_copy_wait(r, &td.d12, {i32(x0), i32(y0), i32(x1), i32(y1)}, 4)
+	if p == nil { return false }
+	defer { d12_unmap(&buf); d12_buffer_free(&buf) }
+	bw := (x1 - x0) * 4
+	for yy in y0 ..< y1 { copy(out[((yy - y) * w + (x0 - x)) * 4:][:bw], p[(yy - y0) * row:][:bw]) }
+	r.canvas.stats.reads += 1
+	r.canvas.stats.read_bytes += (x1 - x0) * (y1 - y0) * 4
+	return true
+}
+
+@(private)
+d12_canvas_read_begin :: proc(r: ^Renderer, t: Texture, x, y, w, h: int) -> (rd: Canvas_Read, ok: bool) {
+	defer d12_debug_flush(r)
+	if int(t) <= 0 || int(t) >= r.textures.count || r.lost || w <= 0 || h <= 0 { return }
+	td := &r.textures.data[int(t)]
+	if td.canvas == 0 || td.canvas == CANVAS_TEX_MASK || td.d12.res == nil { return }
+	if x < 0 || y < 0 || x + w > td.w || y + h > td.h { return }
+	rd.d12, rd.d12_row = d12_copy_to_host(r, &td.d12, {i32(x), i32(y), i32(x + w), i32(y + h)}, 4) or_return
+	rd.d12_serial = r.d12.serial
+	rd.w, rd.h, rd.generation = w, h, r.device_generation
+	return rd, true
+}
+
+@(private)
+d12_canvas_read_ready :: proc(r: ^Renderer, rd: Canvas_Read) -> bool {
+	if rd.d12.res == nil || r.lost || rd.generation != r.device_generation { return true }   // (canvas_read_finish says it failed)
+	return d12_serial_done(r, rd.d12_serial)
+}
+
+@(private)
+d12_canvas_read_finish :: proc(r: ^Renderer, rd: ^Canvas_Read, out: []u8) -> bool {
+	defer d12_canvas_read_cancel(r, rd)
+	if rd.d12.res == nil || r.lost || rd.generation != r.device_generation || len(out) < rd.w * rd.h * 4 { return false }
+	d12_serial_wait(r, rd.d12_serial)
+	if r.d12.done < rd.d12_serial { return false }
+	p := d12_map_read(&rd.d12)
+	if p == nil { return false }
+	defer d12_unmap(&rd.d12)
+	for y in 0 ..< rd.h { copy(out[y * rd.w * 4:][:rd.w * 4], p[y * rd.d12_row:][:rd.w * 4]) }
+	r.canvas.stats.reads += 1
+	r.canvas.stats.read_bytes += rd.w * rd.h * 4
+	return true
+}
+
+// The read-back's buffer goes once its copy has run (one of an earlier device: that device is idle, it goes now).
+@(private)
+d12_canvas_read_cancel :: proc(r: ^Renderer, rd: ^Canvas_Read) {
+	if rd.d12.res != nil {
+		if rd.generation == r.device_generation && r.d12.done < rd.d12_serial { d12_garbage_buffer(r, &rd.d12) } else { d12_buffer_free(&rd.d12) }
+	}
+	rd^ = {}
+}
+
+}   // when HAS_D3D12

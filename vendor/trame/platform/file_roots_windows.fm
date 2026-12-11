@@ -1,0 +1,24 @@
+#+build windows
+#module platform
+
+#import "std:strings"
+#import "std:collections"
+
+kernel32_roots :: #foreign "system:Kernel32.lib"
+@(default_calling_convention = "system", private = "file")
+#foreign kernel32_roots {
+	GetLogicalDrives :: proc() -> u32 ---
+}
+
+// The letters of the drives the system has, each "X:\".
+@(private)
+file_roots_read :: proc(allocator: Allocator = context.allocator) -> []string {
+	mask := GetLogicalDrives()
+	out := collections.array_make(string, 4, allocator)
+	for i in 0 ..< 26 {
+		if mask & (1 << u32(i)) == 0 { continue }
+		letter := [3]u8{u8('A' + i), ':', '\\'}
+		collections.append(&out, (strings.clone(string(letter[:]), allocator) or_else ""))
+	}
+	return collections.to_slice(&out)
+}

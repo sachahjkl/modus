@@ -1,0 +1,7 @@
+#+build !windows
+#module process
+
+#import "std:os"
+
+// The program's arguments (without the program's own name).
+command_line_args :: proc(allocator: Allocator = context.temp_allocator) -> []string { return os.args[1:] }

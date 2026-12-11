@@ -1,0 +1,818 @@
+// Package draw: immediate-mode drawing on top of render + font.
+//
+// Primitives are appended to one instance list; a new GPU batch starts only when the clip rect changes or when an
+// image needs a different texture than the batch's (glyphs and shapes never break a batch).
+// Colors are LINEAR rgba (use `srgb` / `hex` to author them), whatever the renderer's blend space (render.Blend_Space:
+// where they are mixed, linear light or sRGB values). A transform stack (2D affine, see `Affine`) and an alpha
+// stack apply to everything drawn while they are pushed. Uniform scale + translation (press "squish", zoom) is baked
+// on the CPU; rotation, skew and non-uniform scale go to the GPU as a per-instance transform, with shapes evaluated
+// in local space (exact rounded corners, 1 px antialiasing under any transform).
+#module draw
+
+#import "std:math"
+#import "../font"
+#import "../render"
+#import "std:collections"
+
+Color :: [4]f32
+Vec2  :: [2]f32
+
+Rect :: struct { min, max: Vec2 }
+
+WHITE :: Color{1, 1, 1, 1}
+
+// A coordinate beyond any screen: the bounds of what has no clip yet.
+@(private) RECT_UNBOUNDED :: 1e9
+
+rect_size :: proc(r: Rect) -> Vec2 { return r.max - r.min }
+rect_center :: proc(r: Rect) -> Vec2 { return (r.min + r.max) * 0.5 }
+rect_contains :: proc(r: Rect, p: Vec2) -> bool { return p.x >= r.min.x && p.x < r.max.x && p.y >= r.min.y && p.y < r.max.y }
+rect_pad :: proc(r: Rect, d: f32) -> Rect { return {r.min - d, r.max + d} }
+rect_shift :: proc(r: Rect, d: Vec2) -> Rect { return {r.min + d, r.max + d} }
+rect_intersect :: proc(a, b: Rect) -> Rect {
+	return {{max(a.min.x, b.min.x), max(a.min.y, b.min.y)}, {min(a.max.x, b.max.x), min(a.max.y, b.max.y)}}
+}
+
+// sRGB (0..1) to the linear color the renderer expects
+srgb :: proc(r, g, b: f32, a: f32 = 1) -> Color {
+	return {render.srgb_decode(r), render.srgb_decode(g), render.srgb_decode(b), a}
+}
+
+// HSV (all 0..1, the hue in turns: it wraps) to a linear color
+hsv :: proc(h, s, v: f32, a: f32 = 1) -> Color {
+	hh := (h - math.floor(h)) * 6
+	i := int(hh)
+	f := hh - f32(i)
+	p, q, t := v * (1 - s), v * (1 - s * f), v * (1 - s * (1 - f))
+	r, g, b: f32
+	switch i {
+	case 0: r, g, b = v, t, p
+	case 1: r, g, b = q, v, p
+	case 2: r, g, b = p, v, t
+	case 3: r, g, b = p, q, v
+	case 4: r, g, b = t, p, v
+	case: r, g, b = v, p, q
+	}
+	return srgb(r, g, b, a)
+}
+
+// sRGB (0..1) hue/sat/val of a 0xRRGGBBAA color
+hsv_from_hex :: proc(v: u32) -> (h, s, val: f32) {
+	r, g, b := f32((v >> 24) & 255) / 255, f32((v >> 16) & 255) / 255, f32((v >> 8) & 255) / 255
+	mx, mn := max(r, g, b), min(r, g, b)
+	d := mx - mn
+	val = mx
+	s = mx == 0 ? 0 : d / mx
+	switch {
+	case d == 0: h = 0
+	case mx == r: h = math.mod((g - b) / d, 6) / 6
+	case mx == g: h = ((b - r) / d + 2) / 6
+	case: h = ((r - g) / d + 4) / 6
+	}
+	if h < 0 { h += 1 }
+	return
+}
+
+// 0xRRGGBBAA in sRGB
+hex :: proc(v: u32) -> Color {
+	return srgb(f32((v >> 24) & 255) / 255, f32((v >> 16) & 255) / 255, f32((v >> 8) & 255) / 255, f32(v & 255) / 255)
+}
+
+mix :: proc(a, b: Color, t: f32) -> Color { return a + (b - a) * t }
+
+Blend_Space :: render.Blend_Space
+
+// Where the corner colors of rect_corners (gradients) are interpolated across the primitive.
+Interpolation :: enum u8 {
+	Target,   // the blend space of the target drawn into (the default)
+	Srgb,     // sRGB values: CSS gradients (CSS Images 4: `in srgb`, the default)
+	Linear,   // linear light (CSS `in srgb-linear`)
+}
+
+// How images drawn from now on (image, image_corners, image_cover, image_tiled) are sampled.
+Image_Filter :: enum u8 {
+	Smooth,     // trilinear with mips (the default)
+	Pixelated,  // nearest neighbour when magnifying, trilinear when minifying (CSS image-rendering: pixelated)
+	Nearest,    // nearest neighbour at every scale (CSS image-rendering: crisp-edges)
+}
+
+// The alpha that makes `color` over `over` look, blended in `space`, as it does at `alpha` blended in linear light
+// (luminance match; colors linear). For colors tuned for one space (a theme's translucent hover, a selection tint)
+// drawn in the other one. Identity in Linear, or when color and backdrop have the same luminance.
+alpha_like_linear :: proc(space: Blend_Space, color: Color, alpha: f32, over: Color) -> f32 {
+	if space == .Linear || alpha <= 0 || alpha >= 1 { return alpha }
+	y :: proc(c: Color) -> f32 { return clamp(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, 0, 1) }
+	yc, yb := y(color), y(over)
+	sc, sb := render.linear_to_srgb(yc), render.linear_to_srgb(yb)
+	if abs(sc - sb) < 1.0 / 255 { return alpha }
+	want := render.linear_to_srgb(alpha * yc + (1 - alpha) * yb)
+	return clamp((want - sb) / (sc - sb), 0, 1)
+}
+
+// Luminances closer than this have no step to scale.
+@(private) LUMINANCE_EPSILON :: 1e-6
+
+// The alpha that makes `color` over `over` look, blended in `space`, as it does at `alpha` blended in sRGB values (a
+// perceptual step: the theme's hover and press fills are fractions of the way to a tint in sRGB values, so they read
+// as the same step over dark and light surfaces). Identity in Srgb, or when color and backdrop have the same luminance.
+alpha_like_srgb :: proc(space: Blend_Space, color: Color, alpha: f32, over: Color) -> f32 {
+	if space == .Srgb || alpha <= 0 || alpha >= 1 { return alpha }
+	y :: proc(c: Color) -> f32 { return clamp(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, 0, 1) }
+	yc, yb := y(color), y(over)
+	if abs(yc - yb) < LUMINANCE_EPSILON { return alpha }
+	sc, sb := render.linear_to_srgb(yc), render.linear_to_srgb(yb)
+	want := render.srgb_to_linear(sb + alpha * (sc - sb))
+	return clamp((want - yb) / (yc - yb), 0, 1)
+}
+
+// Legacy scale + offset transform (p' = p * scale + offset); the stack now holds `Affine`s (see affine_from_xform).
+Xform :: struct { scale: f32, offset: Vec2 }
+
+// One level of the transform stack. `simple` (uniform scale + translation) is baked into the instances on the CPU;
+// otherwise the matrix goes to the frame's GPU table the first time something is drawn with it (`gpu`, 0 = not yet).
+Transform :: struct {
+	m:      Affine,
+	simple: bool,
+	gpu:    u32,
+}
+
+// One level of the clip stack: the screen scissor, plus an optional shape evaluated per pixel (index into the
+// frame's clip table, 0 = none) for rounded or transformed clips.
+Clip :: struct {
+	rect:  Rect,
+	shape: u32,
+}
+
+Context :: struct {
+	fonts:    ^font.State,
+	renderer: ^render.Renderer,
+	atlas:    render.Texture,
+	insts:    collections.Array(render.Rect_Inst),
+	insts_low: int,   // frames in a row that used little of insts' room (render.shrink_due)
+	batches:  collections.Array(render.Batch),
+	clips:    collections.Array(Clip),
+	alphas:   collections.Array(f32),
+	xforms:   collections.Array(Transform),
+	xform_table: collections.Array(render.Xform_Data),   // GPU transforms of this frame (entry 0 unused)
+	clip_table:  collections.Array(render.Clip_Data),    // clip shapes of this frame (entry 0 unused)
+	clip_points: collections.Array([2]f32),              // polygon clip vertices of this frame
+	layers:   collections.Array(render.Layer),           // offscreen layers of this frame (push_layer), by id - 1
+	ops:      collections.Array(render.Op),              // clears, copies and filter passes of this frame, in order
+	open_layers: collections.Array(Open_Layer),
+	planes:   collections.Array(Open_Plane),             // planes being drawn
+	filter_store: collections.Array(Filter),             // the filters of open layers (Open_Layer.filters indexes it)
+	target:   int,                             // where new batches draw: 0 = the frame, else a layer id
+	circular: bool,                            // set_circular_corners
+	interp:   Interpolation,                   // set_interpolation
+	image_filter: Image_Filter,                // set_image_filter
+	size:     Vec2,
+	grads:    collections.Array([4]f32),                 // gradient table of this frame (or of the picture being recorded)
+	replays:  collections.Array(render.Replay),          // pictures drawn this frame
+	replay_idents: collections.Array(u64),               // per replay: what decides its pixels (replay's `compare`), 0: redrawn every frame
+	replay_bounds: collections.Array(Rect),              // per replay: where the picture draws (screen, before the scissor)
+	glyphs:   Glyph_Pages,                     // textures of the font atlas pages
+	slug_runs: collections.Array([2]int),                // instances of KIND_SLUG: [first, count) of `insts`
+	apps:     collections.Array(render.App_Draw),        // application shader draws of this frame
+	app_params: collections.Array([4]f32),               // their parameters
+	slug:     Slug_GPU,                        // textures of the font's Slug glyph pages
+	slug_atlas_budget: int,                    // remaining per-frame sample budget for small-text Slug atlas misses
+	batch_has_lcd:     bool,                   // current batch holds a FLAG_LCD glyph (kept apart from b.image != 0 batches)
+	// retained drawing (Picture)
+	rec:      ^Picture,                        // the picture being recorded, nil = drawing the frame
+	saved:    Saved_Frame,                     // the frame's lists while a picture is recorded
+	raster_scale: f32,                         // while recording: screen pixels per picture unit expected (text raster size)
+	pictures: collections.Array(^Picture),               // pictures holding retained heap ranges (eviction)
+	frame_no: u64,
+	retained_budget: int,                      // bytes of retained heaps kept before evicting unused pictures, 0 = no limit
+	device_generation: u64,                    // render.Renderer.device_generation seen last
+	layer_cache: Layer_Cache,                  // filter results kept across frames
+	glyphs_pending: u64,                       // color glyphs met that were still being drawn (glyph_missing)
+	text_marks: ^collections.Array(Text_Mark),           // nil: off. A test's list of the text runs drawn (Text_Mark)
+	in_frame: bool,                            // between begin_frame and end_frame
+	floor:    Stack_Levels,                    // what the pops stop at: the root, or what the innermost layer or plane opened with
+	// automatic damage (Damage_Memory): this frame's
+	auto_memory:   ^Damage_Memory,             // damage_auto: the last frame to compare with (nil: no automatic damage)
+	auto_whole:    bool,                       // damage_whole
+	span_stack:    collections.Array(u64),               // the spans open
+	span_cuts:     collections.Array(Span_Cut),          // where what is drawn changes span
+	span_volatile: collections.Array(u64),               // spans redrawn every frame (damage_volatile)
+	layer_reach:   collections.Array(Layer_Reach),       // by layer id - 1: where its content shows (layer_add appends both)
+	target_frames: collections.Array(u64),               // by texture id: the frame that drew into it last as a layer (kept across frames)
+}
+
+// How deep the clip, alpha and transform stacks are. A layer or a plane owns what is pushed above the levels it opened with:
+// the pops inside it stop there, and what is left there ends with it.
+@(private)
+Stack_Levels :: struct { clips, alphas, xforms: int }
+
+// What is pushed from now on belongs to what just opened. Returns the floor to go back to when it closes.
+@(private)
+floor_raise :: proc(c: ^Context) -> (outer: Stack_Levels) {
+	outer = c.floor
+	c.floor = {c.clips.count, c.alphas.count, c.xforms.count}
+	return
+}
+
+// What was left pushed above the floor ends.
+@(private)
+floor_settle :: proc(c: ^Context) {
+	if c.clips.count > c.floor.clips {
+		close_batch(c)
+		_ = collections.resize(&c.clips, c.floor.clips)
+		start_batch(c)
+	}
+	if c.alphas.count > c.floor.alphas { _ = collections.resize(&c.alphas, c.floor.alphas) }
+	if c.xforms.count > c.floor.xforms { _ = collections.resize(&c.xforms, c.floor.xforms) }
+}
+
+// What an open layer is: closed by pop_layer, pop_mask or offscreen_end.
+@(private)
+Layer_Kind :: enum u8 {
+	Plain,       // push_layer, push_effects
+	Masked,      // push_mask
+	Offscreen,   // offscreen_begin: closed by offscreen_end, never composited
+}
+
+// What is being drawn in a masked layer.
+@(private)
+Mask_Draw :: enum u8 {
+	Content,   // the layer itself: its content, or between two mask layers
+	Layer,     // the mask layer `Open_Layer.mask`
+	Cut,       // a mask layer that has no target: an empty clip takes its drawing away
+}
+
+// A layer being drawn (push_layer / push_effects ... pop_layer).
+Open_Layer :: struct {
+	id:      int,       // 0: no layer (fallback to per-primitive alpha)
+	alpha:   f32,
+	parent:  int,       // the target to go back to
+	filters: [2]int,    // [first, end) of Context.filter_store
+	blend:   Blend_Mode,
+	xform:   Affine,    // the transform when it was pushed (filter lengths and offsets are in that local space)
+	kind:    Layer_Kind,
+	floor:   Stack_Levels,   // the floor it goes back to
+	planes:  int,            // the planes open when it opened: those above end with it
+	// a masked layer (push_mask): the content is layer `id`; mask layers are drawn one after the other into layer
+	// `mask` and folded into `coverage` (mask_layer, pop_mask)
+	mask_draw: Mask_Draw,
+	mask:     int,               // the mask layer being drawn (Mask_Draw.Layer)
+	mask_mode: Mask_Mode,
+	mask_op:  Mask_Op,
+	coverage: render.Image_Ref,  // the mask layers drawn so far, composited (tex 0: none yet)
+	cache:   Cache_Ask, // Layer_Effects.cache_id: a kept result composited (cache.hit: nothing drawn), or one to keep
+	region:  Rect,      // screen region of the layer
+	pending0: u64,      // Context.glyphs_pending when it was opened
+}
+
+init :: proc(c: ^Context, r: ^render.Renderer, fonts: ^font.State) {
+	c.renderer = r
+	c.fonts = fonts
+	c.atlas = render.create_texture_r8(r, fonts.settings.page_size > 0 ? fonts.settings.page_size : font.ATLAS_SIZE)
+	c.device_generation = r.device_generation
+	c.raster_scale = 1
+}
+
+// Frees the context's memory. The pictures it holds give their GPU ranges back and keep their recording: replayed in
+// another context, they upload there; picture_destroy frees them. One still being recorded keeps what was recorded.
+destroy :: proc(c: ^Context) {
+	picture_end(c)
+	for c.pictures.count > 0 { picture_release(c.pictures.data[c.pictures.count - 1]) }
+	collections.destroy(&c.insts); collections.destroy(&c.batches); collections.destroy(&c.clips); collections.destroy(&c.alphas); collections.destroy(&c.xforms)
+	collections.destroy(&c.xform_table); collections.destroy(&c.clip_table); collections.destroy(&c.clip_points); collections.destroy(&c.layers); collections.destroy(&c.ops)
+	collections.destroy(&c.open_layers); collections.destroy(&c.planes); collections.destroy(&c.filter_store); collections.destroy(&c.grads); collections.destroy(&c.replays); collections.destroy(&c.replay_idents); collections.destroy(&c.replay_bounds); collections.destroy(&c.pictures); collections.destroy(&c.slug_runs)
+	collections.destroy(&c.apps); collections.destroy(&c.app_params)
+	collections.destroy(&c.span_stack); collections.destroy(&c.span_cuts); collections.destroy(&c.span_volatile); collections.destroy(&c.layer_reach); collections.destroy(&c.target_frames)
+	saved_destroy(&c.saved)
+	slug_gpu_destroy(c)
+	text_destroy(c)
+	cache_destroy(c)
+	c^ = {}   // (init again on the same struct must not append to what was freed here)
+}
+
+begin_frame :: proc(c: ^Context, size: Vec2) {
+	assert(c.rec == nil, "draw.begin_frame while a picture is being recorded")
+	// a lost device is recreated before anything is drawn: the atlas page textures came back empty (same handles)
+	if c.renderer.lost { render.recover(c.renderer) }
+	if c.renderer.device_generation != c.device_generation {
+		c.device_generation = c.renderer.device_generation
+		text_device_reset(c)
+		slug_gpu_device_reset(c)
+	}
+	collections.clear(&c.slug_runs); collections.clear(&c.apps); collections.clear(&c.app_params)
+	if render.shrink_due(c.insts.capacity, c.insts.count, &c.insts_low) { collections.shrink(&c.insts, max(c.insts.count * 2, render.SHRINK_MIN_ELEMS)) }
+	collections.clear(&c.insts); collections.clear(&c.batches); collections.clear(&c.clips); collections.clear(&c.alphas); collections.clear(&c.xforms)
+	collections.clear(&c.xform_table); collections.clear(&c.clip_table); collections.clear(&c.clip_points); collections.clear(&c.layers); collections.clear(&c.ops)
+	collections.clear(&c.open_layers); collections.clear(&c.planes); collections.clear(&c.filter_store); collections.clear(&c.grads); collections.clear(&c.replays); collections.clear(&c.replay_idents); collections.clear(&c.replay_bounds)
+	collections.clear(&c.span_stack); collections.clear(&c.span_cuts); collections.clear(&c.span_volatile); collections.clear(&c.layer_reach)
+	c.auto_memory, c.auto_whole = nil, false
+	c.frame_no += 1
+	cache_begin_frame(c)
+	c.raster_scale = 1
+	c.target = 0
+	c.circular = false
+	c.interp = .Target
+	c.image_filter = .Smooth
+	c.size = size
+	text_begin_frame(c)
+	collections.append(&c.clips, Clip{rect = {{0, 0}, size}})
+	collections.append(&c.alphas, 1)
+	collections.append(&c.xforms, Transform{m = AFFINE_IDENTITY, simple = true})
+	collections.append(&c.xform_table, render.Xform_Data{})
+	collections.append(&c.clip_table, render.Clip_Data{})
+	c.floor = {1, 1, 1}
+	c.in_frame = true
+	start_batch(c)
+}
+
+@(private)
+start_batch :: proc(c: ^Context) {
+	top := c.clips.data[c.clips.count - 1]
+	cl := top.rect
+	c.batch_has_lcd = false
+	collections.append(&c.batches, render.Batch{clip = {cl.min.x, cl.min.y, cl.max.x, cl.max.y}, tex = c.atlas, first = c.insts.count, target = c.target, shape = top.shape})
+}
+
+// Records a step that is not a draw call (it runs between the batches recorded before and after it).
+@(private)
+add_op :: proc(c: ^Context, op: render.Op) {
+	close_batch(c)
+	collections.append(&c.ops, op)
+	collections.append(&c.batches, render.Batch{first = c.insts.count, target = c.target, op = c.ops.count})
+	start_batch(c)
+}
+
+@(private)
+close_batch :: proc(c: ^Context) {
+	b := &c.batches.data[c.batches.count - 1]
+	b.count = c.insts.count - b.first
+}
+
+// The batch an image instance of `tex` joins. t1 holds one image per batch: a different image starts a new batch (glyphs
+// and shapes do not care; the shader picks repeat or clamp per instance).
+@(private)
+image_batch :: proc(c: ^Context, tex: render.Texture) -> ^render.Batch {
+	b := &c.batches.data[c.batches.count - 1]
+	if b.image != tex || c.batch_has_lcd {
+		if (b.image != 0 || c.batch_has_lcd) && c.insts.count > b.first {
+			close_batch(c)
+			start_batch(c)
+			b = &c.batches.data[c.batches.count - 1]
+		}
+		b.image = tex
+	}
+	return b
+}
+
+////////////////////////////////
+// Clips
+
+// Clips to `r` (current local space). Without a transform, or with only scale + translation, this is the GPU
+// scissor (free). Under rotation / skew the scissor is the screen bounds and the exact rect is clipped per pixel
+// (as push_clip_rounded with zero radii).
+push_clip :: proc(c: ^Context, r: Rect) {
+	xf := c.xforms.data[c.xforms.count - 1]
+	if c.rec != nil {
+		// the screen is not known yet: a clip of the picture, turned into the scissor at replay
+		push_clip_shape(c, r, render.Clip_Data{kind = render.CLIP_RRECT, flags = render.CLIP_SCISSOR, center = rect_center(r), half_size = rect_half(r)})
+		return
+	}
+	if !xf.simple { push_clip_rounded(c, r, {}); return }
+	s, o := xf.m.a, Vec2{xf.m.e, xf.m.f}
+	parent := c.clips.data[c.clips.count - 1]
+	t := rect_intersect(Rect{r.min * s + o, r.max * s + o}, parent.rect)
+	close_batch(c)
+	collections.append(&c.clips, Clip{rect = t, shape = parent.shape})
+	start_batch(c)
+}
+
+// Clips to a rounded rect in the current local space (any transform): `overflow: hidden` with `border-radius`, or a
+// clip inside a rotated element. Corner order as rect_corners (top-left, bottom-left, top-right, bottom-right); the
+// corner shape (circular / squircle) is the one rects use, so a clip matches a rect drawn with the same radii.
+// Coverage is antialiased and nests: everything drawn is multiplied by every enclosing shape (up to
+// render.MAX_CLIP_DEPTH shapes deep; deeper ones are ignored). Costs a little pixel-shader work per clipped pixel.
+push_clip_rounded :: proc(c: ^Context, r: Rect, radii: [4]f32) {
+	xf := c.xforms.data[c.xforms.count - 1]
+	if xf.simple && radii == {} { push_clip(c, r); return }
+	push_clip_shape(c, r, render.Clip_Data{
+		kind = render.CLIP_RRECT, flags = c.circular ? render.CLIP_CIRCLE : 0,
+		center = rect_center(r), half_size = rect_half(r), radii = radii,
+	})
+}
+
+@(private)
+rect_half :: proc(r: Rect) -> Vec2 {
+	half := rect_size(r) * 0.5
+	return {max(half.x, 0), max(half.y, 0)}
+}
+
+// Pushes a clip shape whose local bounds are `bounds` (the scissor is their screen bounds): the transform's inverse,
+// the antialiasing scale and the parent link are filled in here.
+@(private)
+push_clip_shape :: proc(c: ^Context, bounds: Rect, shape: render.Clip_Data) {
+	xf := c.xforms.data[c.xforms.count - 1]
+	parent := c.clips.data[c.clips.count - 1]
+	if c.rec != nil {
+		// a clip of the picture: in the space of the current slot, its scissor computed at replay
+		d := shape
+		d.xform = xf.gpu
+		d.parent = parent.shape
+		collections.append(&c.clip_table, d)
+		collections.append(&c.rec.clip_rects, bounds)
+		close_batch(c)
+		collections.append(&c.clips, Clip{shape = u32(c.clip_table.count - 1)})
+		start_batch(c)
+		return
+	}
+	inv, ok := affine_inverse(xf.m)
+	// 1 px of slack: the scissor is integer, the shape's antialiased edge is not
+	scissor := rect_intersect(rect_pad(affine_bounds(xf.m, bounds), 1), parent.rect)
+	if !ok { scissor = {} }
+	d := shape
+	d.inv = {inv.a, inv.b, inv.c, inv.d, inv.e, inv.f}
+	d.px = affine_scale_factor(xf.m)
+	d.parent = parent.shape
+	collections.append(&c.clip_table, d)
+	close_batch(c)
+	collections.append(&c.clips, Clip{rect = scissor, shape = u32(c.clip_table.count - 1)})
+	start_batch(c)
+}
+
+// Ends the clip pushed last. Stops at the root, and at the start of the layer or plane being drawn (what it was opened in is
+// not its to end).
+pop_clip :: proc(c: ^Context) {
+	if c.clips.count <= c.floor.clips { return }
+	close_batch(c)
+	(collections.pop(&c.clips) or_else {})
+	start_batch(c)
+}
+
+// Current scissor rect (screen pixels). While a picture is recorded the screen is not known: every clip is a shape of the picture,
+// and the scissor is as large as can be (it is worked out at replay).
+current_clip :: proc(c: ^Context) -> Rect {
+	if c.rec != nil { return Rect{{-RECT_UNBOUNDED, -RECT_UNBOUNDED}, {RECT_UNBOUNDED, RECT_UNBOUNDED}} }
+	return c.clips.data[c.clips.count - 1].rect
+}
+
+////////////////////////////////
+// Alpha and transforms
+
+push_alpha :: proc(c: ^Context, a: f32) { collections.append(&c.alphas, c.alphas.data[c.alphas.count - 1] * a) }
+// Ends the alpha pushed last. Stops as pop_clip does.
+pop_alpha :: proc(c: ^Context) { if c.alphas.count > c.floor.alphas { (collections.pop(&c.alphas) or_else {}) } }
+
+// Rounded corners drawn from now on (rects, images, rounded clips) are circular arcs when `on`, whatever the
+// renderer's corner shape (render.set_corner_smoothing, the squircle of the UI): content that follows its own rules,
+// such as CSS border-radius, sets it around its drawing. Returns the previous setting. begin_frame resets it.
+set_circular_corners :: proc(c: ^Context, on: bool) -> (previous: bool) {
+	previous = c.circular
+	c.circular = on
+	return
+}
+
+// Where the corner colors of what is drawn from now on (rect_corners) are interpolated. Returns the previous setting.
+// begin_frame resets it to .Target.
+set_interpolation :: proc(c: ^Context, interp: Interpolation) -> (previous: Interpolation) {
+	previous = c.interp
+	c.interp = interp
+	return
+}
+
+// How images drawn from now on (image, image_corners, image_cover, image_tiled) are sampled. Returns the previous
+// setting. begin_frame resets it to .Smooth.
+set_image_filter :: proc(c: ^Context, filter: Image_Filter) -> (previous: Image_Filter) {
+	previous = c.image_filter
+	c.image_filter = filter
+	return
+}
+
+// The blend space of what is drawn now: the open layer's, or the frame's.
+blend_space :: proc(c: ^Context) -> Blend_Space {
+	if c.target > 0 { return c.layers.data[c.target - 1].space }
+	return c.renderer.space
+}
+
+// Layers opened and not closed yet.
+layer_depth :: proc(c: ^Context) -> int { return c.open_layers.count }
+
+// Everything drawn next goes through `m` first, then through the transforms already pushed (CSS nesting: push the
+// element's `transform` with its transform-origin folded in, see affine_around). Pop with pop_transform.
+// While a picture is recorded, each pushed transform is a slot of the picture (see picture_set_slot).
+push_transform :: proc(c: ^Context, m: Affine) {
+	n := affine_mul(c.xforms.data[c.xforms.count - 1].m, m)
+	if c.rec != nil { push_new_slot(c, m, n); return }
+	collections.append(&c.xforms, Transform{m = n, simple = affine_is_scale_translate(n)})
+}
+pop_transform :: proc(c: ^Context) { if c.xforms.count > c.floor.xforms { (collections.pop(&c.xforms) or_else {}) } }
+
+// Scale everything drawn next by `s` around `center` (screen space, i.e. applied after the current transform).
+push_scale :: proc(c: ^Context, center: Vec2, s: f32) {
+	m := c.xforms.data[c.xforms.count - 1].m
+	// new(p) = (cur(p) - center) * s + center
+	n := Affine{m.a * s, m.b * s, m.c * s, m.d * s, (m.e - center.x) * s + center.x, (m.f - center.y) * s + center.y}
+	if c.rec != nil {
+		inv, _ := affine_inverse(m)
+		push_new_slot(c, affine_mul(inv, n), n)
+		return
+	}
+	collections.append(&c.xforms, Transform{m = n, simple = affine_is_scale_translate(n)})
+}
+// Same as pop_transform (pops push_scale or push_transform).
+pop_xform :: proc(c: ^Context) { pop_transform(c) }
+
+// Local -> screen transform of what is drawn now (its affine_inverse maps a screen point back, for hit testing).
+current_transform :: proc(c: ^Context) -> Affine { return c.xforms.data[c.xforms.count - 1].m }
+
+@(private)
+cur :: proc(c: ^Context) -> (xf: ^Transform, alpha: f32, shape: u32) {
+	return &c.xforms.data[c.xforms.count - 1], c.alphas.data[c.alphas.count - 1], c.clips.data[c.clips.count - 1].shape
+}
+
+// GPU table index of the current transform (uploaded on first use).
+@(private)
+gpu_xform :: proc(c: ^Context, xf: ^Transform) -> u32 {
+	if c.rec != nil { return xf.gpu }   // the slot, made when it was pushed
+	if xf.gpu == 0 {
+		m := xf.m
+		collections.append(&c.xform_table, render.Xform_Data{m = {m.a, m.b, m.c, m.d, m.e, m.f}})
+		xf.gpu = u32(c.xform_table.count - 1)
+	}
+	return xf.gpu
+}
+
+////////////////////////////////
+// Primitives
+
+// A rectangle (screen pixels) wholly outside the clip is no instance: the batch's scissor is the clip, nothing of it
+// would show. Only when nothing is recorded (a picture is replayed elsewhere). A program that draws a row per line of a
+// long text needs no cull of its own for the frame to stay bounded (plume: a 52 MB line, selected, drew 2.9 million
+// rectangles). The pixel of margin covers an antialiased edge and a clip that does not fall on whole pixels.
+@(private)
+outside_clip :: proc(c: ^Context, dst: [4]f32) -> bool {
+	if c.rec != nil { return false }
+	cl := c.clips.data[c.clips.count - 1].rect
+	return dst[2] + CLIP_CULL_MARGIN <= cl.min.x || dst[0] - CLIP_CULL_MARGIN >= cl.max.x || dst[3] + CLIP_CULL_MARGIN <= cl.min.y || dst[1] - CLIP_CULL_MARGIN >= cl.max.y
+}
+@(private) CLIP_CULL_MARGIN :: 1
+
+Rect_Style :: struct {
+	radius: [4]f32,     // top-left, bottom-left, top-right, bottom-right
+	border: f32,        // > 0: outline only
+	soft:   f32,        // > 1: soft edge (shadows)
+}
+
+// Filled (or outlined) rounded rect, uniform color.
+rect :: proc(c: ^Context, r: Rect, color: Color, radius: f32 = 0, border: f32 = 0, soft: f32 = 1, backdrop: Color = {}) {
+	rect_corners(c, r, {color, color, color, color}, {radius, radius, radius, radius}, border, soft, backdrop)
+}
+
+// Filled triangle, antialiased at any angle and scale via the polygon clip path.
+triangle :: proc(c: ^Context, a, b, d: Vec2, color: Color) {
+	pts := [3]Vec2{a, b, d}
+	bounds := Rect{{min(a.x, b.x, d.x), min(a.y, b.y, d.y)}, {max(a.x, b.x, d.x), max(a.y, b.y, d.y)}}
+	if bounds.max.x <= bounds.min.x || bounds.max.y <= bounds.min.y { return }
+	push_clip_polygon(c, pts[:])
+	// Pad one screen pixel past the bounds so the fill rect's own soft edge never double-softens the triangle edges.
+	m := c.xforms.data[c.xforms.count - 1].m
+	det := abs(affine_determinant(m))
+	pad: f32 = det > 0 ? math.sqrt(m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d) / det : 0
+	rect(c, rect_pad(bounds, pad), color)
+	pop_clip(c)
+}
+
+// A line from `a` to `b`, `width` across, with round ends, its edges antialiased at any angle: a rounded rect turned along it.
+line :: proc(c: ^Context, a, b: Vec2, width: f32, color: Color) {
+	d := b - a
+	length := math.sqrt(d.x * d.x + d.y * d.y)
+	half := width * 0.5
+	if length == 0 {
+		rect(c, {a - half, a + half}, color, half)
+		return
+	}
+	dir := d / length
+	push_transform(c, Affine{a = dir.x, b = dir.y, c = -dir.y, d = dir.x, e = a.x, f = a.y})
+	rect(c, {{-half, -half}, {length + half, half}}, color, half)
+	pop_transform(c)
+}
+
+// A line through `points`. Its pieces meet on round ends: in a translucent color their overlaps show, draw it in a layer then.
+polyline :: proc(c: ^Context, points: []Vec2, width: f32, color: Color) {
+	for i in 1 ..< len(points) { line(c, points[i - 1], points[i], width, color) }
+}
+
+// Per-corner colors (gradients) and radii; corner order: top-left, bottom-left, top-right, bottom-right. Colors are
+// interpolated premultiplied, in the space set_interpolation chooses.
+// `backdrop` (opaque, linear; alpha 0: not known): what a ring (`border` > 0) is drawn over. In a linear blend space the
+// pixels its curved edges cut weigh then as they do blended in sRGB values, as a browser draws them: a thin dark ring on
+// a light surface is as heavy in its corners as along its sides (linear light makes them paler).
+rect_corners :: proc(c: ^Context, r: Rect, colors: [4]Color, radii: [4]f32, border: f32 = 0, soft: f32 = 1, backdrop: Color = {}) {
+	xf, alpha, shape := cur(c)
+	flags: u32 = c.circular ? render.FLAG_CIRCLE : 0
+	switch c.interp {
+	case .Target:
+	case .Srgb: flags |= render.FLAG_LERP_SRGB
+	case .Linear: flags |= render.FLAG_LERP_LINEAR
+	}
+	inst := render.Rect_Inst{colors = colors, soft = soft, use_tex = render.KIND_SHAPE, tex_size = font.ATLAS_SIZE, clip = shape, flags = flags}
+	// (a shape samples no texture: its src carries the backdrop, in atlas units as the vertex shader divides it)
+	if border > 0 && backdrop.a > 0 { inst.src = backdrop * font.ATLAS_SIZE }
+	if xf.simple {
+		s, o := xf.m.a, Vec2{xf.m.e, xf.m.f}
+		inst.dst = {r.min.x * s + o.x, r.min.y * s + o.y, r.max.x * s + o.x, r.max.y * s + o.y}
+		if outside_clip(c, inst.dst) { return }
+		inst.radii, inst.border = radii * s, border * s
+		if soft > 1 { inst.soft = soft * s }
+	} else {
+		inst.dst = {r.min.x, r.min.y, r.max.x, r.max.y}
+		inst.radii, inst.border = radii, border
+		inst.xform = gpu_xform(c, xf)
+	}
+	for i in 0 ..< 4 { inst.colors[i].a *= alpha }
+	if c.rec == nil && xf.simple && inst.soft <= 1 {
+		if inst.border <= 0 && inst.radii == {} && rect_is_whole_pixels(inst.dst) {
+			inst.flags |= render.FLAG_PLAIN
+			collections.append(&c.insts, inst)
+			return
+		}
+		if inst.clip == 0 && (inst.radii != {} || inst.border > 0) && inst.colors[0] == inst.colors[1] && inst.colors[0] == inst.colors[2] && inst.colors[0] == inst.colors[3] {
+			if split_rounded_rect(c, inst) { return }
+		}
+	}
+	collections.append(&c.insts, inst)
+}
+
+// Minimum inner rectangle dimensions and area (pixels) where splitting a rounded or bordered rectangle pays for
+// the 3-4 extra strip instances by removing per-pixel SDF math (and skipping the empty hole of bordered rects).
+@(private) SPLIT_MIN_INNER_DIM  :: 16
+@(private) SPLIT_MIN_INNER_AREA :: 64 * 64
+// Upper bound of rect.bento's corner_boost (1 + 0.25 * corner_smoothing) for squircle corners.
+@(private) SPLIT_SQUIRCLE_BOOST :: 1.25
+
+@(private)
+rect_is_whole_pixels :: proc(dst: [4]f32) -> bool {
+	return math.floor(dst[0]) == dst[0] && math.floor(dst[1]) == dst[1] && math.floor(dst[2]) == dst[2] && math.floor(dst[3]) == dst[3]
+}
+
+// Splits a large uniform-color screen-space rounded or bordered rectangle into four disjoint edge/corner strips
+// (FLAG_SUBRECT, evaluating the parent SDF only on the rim) plus one interior whole-pixel quad (FLAG_PLAIN, no SDF,
+// omitted when border > 0). Returns false when the inner box is too small to pay.
+@(private)
+split_rounded_rect :: proc(c: ^Context, inst: render.Rect_Inst) -> bool {
+	x0, y0, x1, y1 := inst.dst[0], inst.dst[1], inst.dst[2], inst.dst[3]
+	if x1 <= x0 || y1 <= y0 { return false }
+	boost: f32 = (inst.flags & render.FLAG_CIRCLE) != 0 ? 1.0 : SPLIT_SQUIRCLE_BOOST
+	rt := max(inst.radii[0], inst.radii[2])
+	rb := max(inst.radii[1], inst.radii[3])
+	mt, mb, ml, mr: f32
+	if inst.border <= 0 {
+		mt = max(rt * boost, 1.0)
+		mb = max(rb * boost, 1.0)
+		ml, mr = 1.0, 1.0
+	} else {
+		mt = inst.border + max(rt - inst.border, 0) * boost + 1.0
+		mb = inst.border + max(rb - inst.border, 0) * boost + 1.0
+		ml = inst.border + 1.0
+		mr = inst.border + 1.0
+	}
+	ix0, iy0 := math.ceiling(x0 + ml), math.ceiling(y0 + mt)
+	ix1, iy1 := math.floor(x1 - mr), math.floor(y1 - mb)
+	iw, ih := ix1 - ix0, iy1 - iy0
+	if iw < SPLIT_MIN_INNER_DIM || ih < SPLIT_MIN_INNER_DIM || iw * ih < SPLIT_MIN_INNER_AREA { return false }
+
+	strip := inst
+	strip.flags |= render.FLAG_SUBRECT
+	strip.colors[1] = inst.dst
+	strips := [4][4]f32{
+		{x0, y0, x1, iy0},   // top (covers top corners)
+		{x0, iy1, x1, y1},   // bottom (covers bottom corners)
+		{x0, iy0, ix0, iy1}, // left straight edge
+		{ix1, iy0, x1, iy1}, // right straight edge
+	}
+	for s in strips {
+		if s[2] <= s[0] || s[3] <= s[1] || outside_clip(c, s) { continue }
+		strip.dst = s
+		collections.append(&c.insts, strip)
+	}
+	if inst.border <= 0 {
+		inner := inst
+		inner.dst = {ix0, iy0, ix1, iy1}
+		inner.radii = {}
+		inner.flags |= render.FLAG_PLAIN
+		if !outside_clip(c, inner.dst) { collections.append(&c.insts, inner) }
+	}
+	return true
+}
+
+////////////////////////////////
+// Images
+
+// Draws the `src` sub-rectangle of `tex` (texels; the zero Rect = the whole texture) into `dst`, bilinear with mips,
+// multiplied by `tint` (linear, straight alpha) and the alpha stack, with rounded corners like `rect`.
+// `tex` comes from render.create_texture_rgba. Works under any transform.
+image :: proc(c: ^Context, tex: render.Texture, dst: Rect, src: Rect = {}, tint: Color = WHITE, radius: f32 = 0) {
+	image_corners(c, tex, dst, src, tint, {radius, radius, radius, radius})
+}
+
+// The part of a picture of `size` that fills `dst` without distorting it, centred (CSS object-fit: cover).
+cover_src :: proc(size: Vec2, dst: Rect) -> Rect {
+	d := rect_size(dst)
+	if size.x <= 0 || size.y <= 0 || d.x <= 0 || d.y <= 0 { return {} }
+	k := min(size.x / d.x, size.y / d.y)   // texels per unit
+	part := d * k
+	at := (size - part) * 0.5
+	return {at, at + part}
+}
+
+// `image` filling `dst`, cropped rather than distorted (CSS object-fit: cover).
+image_cover :: proc(c: ^Context, tex: render.Texture, dst: Rect, tint: Color = WHITE, radius: f32 = 0) {
+	ts := render.texture_size(c.renderer, tex)
+	if ts.x == 0 { return }
+	image(c, tex, dst, cover_src({f32(ts.x), f32(ts.y)}, dst), tint, radius)
+}
+
+// `image` with per-corner radii (top-left, bottom-left, top-right, bottom-right).
+image_corners :: proc(c: ^Context, tex: render.Texture, dst: Rect, src: Rect, tint: Color, radii: [4]f32) {
+	ts := render.texture_size(c.renderer, tex)
+	if ts.x == 0 { return }
+	s := src
+	if s == {} { s = {{0, 0}, {f32(ts.x), f32(ts.y)}} }
+	image_inst(c, tex, dst, {s.min.x, s.min.y, s.max.x, s.max.y}, tint, radii, texture_flags(c, tex) | image_filter_flags(c))
+}
+
+// FLAG_TEX_SRGB for an RGBA texture stored in sRGB (render.texture_space).
+@(private)
+texture_flags :: proc(c: ^Context, tex: render.Texture) -> u32 {
+	return render.texture_space(c.renderer, tex) == .Srgb ? render.FLAG_TEX_SRGB : 0
+}
+
+// FLAG_IMAGE_* for the active Image_Filter (applied to image primitives, never to internal layer composites).
+@(private)
+image_filter_flags :: proc(c: ^Context) -> u32 {
+	switch c.image_filter {
+	case .Smooth:    return 0
+	case .Pixelated: return render.FLAG_IMAGE_PIXELATED
+	case .Nearest:   return render.FLAG_IMAGE_NEAREST
+	}
+	return 0
+}
+
+// Repeats the whole texture (CSS background-repeat): one copy lands on `tile` (local coords, may be smaller or larger
+// than the texture, any offset), copies repeat in both directions and `dst` crops them. One instance, seamless
+// (hardware wrap addressing, mips follow the tile size). For a single-axis repeat make `dst` one tile tall / wide;
+// for repeating a sub-rectangle of a texture (sprite sheets), draw one `image` per tile instead.
+image_tiled :: proc(c: ^Context, tex: render.Texture, dst: Rect, tile: Rect, tint: Color = WHITE, radii: [4]f32 = {}) {
+	ts := render.texture_size(c.renderer, tex)
+	tsz := rect_size(tile)
+	if ts.x == 0 || tsz.x == 0 || tsz.y == 0 { return }
+	k := Vec2{f32(ts.x), f32(ts.y)} / tsz   // texels per local unit
+	uv0 := (dst.min - tile.min) * k
+	uv1 := (dst.max - tile.min) * k
+	image_inst(c, tex, dst, {uv0.x, uv0.y, uv1.x, uv1.y}, tint, radii, render.FLAG_TILE | texture_flags(c, tex) | image_filter_flags(c))
+}
+
+@(private)
+image_inst :: proc(c: ^Context, tex: render.Texture, dst: Rect, src: [4]f32, tint: Color, radii: [4]f32, flags: u32) {
+	xf, alpha, shape := cur(c)
+	col := tint
+	col.a *= alpha
+	inst := render.Rect_Inst{src = src, colors = {col, col, col, col}, soft = 1, use_tex = render.KIND_IMAGE, tex_size = 1, clip = shape, flags = flags | (c.circular ? render.FLAG_CIRCLE : 0)}
+	if xf.simple {
+		s, o := xf.m.a, Vec2{xf.m.e, xf.m.f}
+		inst.dst = {dst.min.x * s + o.x, dst.min.y * s + o.y, dst.max.x * s + o.x, dst.max.y * s + o.y}
+		if outside_clip(c, inst.dst) { return }
+		inst.radii = radii * s
+	} else {
+		inst.dst = {dst.min.x, dst.min.y, dst.max.x, dst.max.y}
+		inst.radii = radii
+		inst.xform = gpu_xform(c, xf)
+	}
+	image_batch(c, tex)   // (after the cull: a picture not drawn starts no batch)
+	collections.append(&c.insts, inst)
+}
+
+// Uploads new glyphs (text_upload / slug_upload), then draws the whole frame. Call once per frame after all primitives: a second call does
+// nothing, and what is drawn after it is dropped by the next begin_frame.
+end_frame :: proc(c: ^Context) {
+	if !c.in_frame { return }
+	c.in_frame = false
+	picture_end(c)   // an unbalanced picture_begin: what was recorded is kept, not drawn
+	// (each ends what was opened in it, so that neither stack has to go first)
+	for c.planes.count > 0 { discard_plane(c, pop_plane(c)) }   // unbalanced push_plane: dropped
+	for c.open_layers.count > 0 { pop_layer(c) }   // unbalanced push_layer: composite what was drawn
+	close_batch(c)
+	auto := c.auto_memory
+	if auto != nil { damage_auto_finish(c) }   // (every instance is in: the region is built before the frame goes)
+	text_upload(c)
+	slug_upload(c)
+	render.frame_submit(c.renderer, render.Frame_Data{
+		insts = collections.to_slice(&c.insts), batches = collections.to_slice(&c.batches),
+		xforms = c.xform_table.count > 1 ? collections.to_slice(&c.xform_table) : nil,
+		clips = c.clip_table.count > 1 ? collections.to_slice(&c.clip_table) : nil,
+		points = collections.to_slice(&c.clip_points), layers = collections.to_slice(&c.layers), ops = collections.to_slice(&c.ops),
+		grads = collections.to_slice(&c.grads), replays = collections.to_slice(&c.replays),
+		slug_runs = collections.to_slice(&c.slug_runs), slug_curves = c.slug.curves, slug_bands = c.slug.bands,
+		apps = collections.to_slice(&c.apps), app_params = collections.to_slice(&c.app_params),
+		subpixel = c.fonts != nil && c.fonts.settings.subpixel_text != .Off,
+	})
+	if auto != nil { damage_auto_drawn(c, auto) }
+	text_end_frame(c)
+}

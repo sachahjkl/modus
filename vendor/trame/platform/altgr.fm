@@ -1,0 +1,95 @@
+#module platform
+
+// AltGr state machine for Windows keyboard layouts (French, German, Spanish, UK Extended, etc.).
+//
+// On AltGr layouts, pressing physical Right Alt makes Windows inject a synthetic Left Ctrl
+// (VK_CONTROL, non-extended) immediately before Right Alt (VK_MENU, extended) with the same
+// message timestamp. Without filtering, current_mods reports {.Ctrl, .Alt} and steals @, €, {, },
+// [, ], ~, \ as Ctrl+Alt shortcuts, and releasing AltGr acts like Alt on menu bars.
+//
+// Pure and platform-independent so unit tests verify every sequence on Linux and Windows.
+
+AltGr_Key :: enum u8 {
+	Other,
+	Control,
+	Menu,
+}
+
+AltGr_State :: struct {
+	altgr_down:     bool, // Right Alt is held as AltGr (paired with synthetic Left Ctrl)
+	synthetic_ctrl: bool, // saw synthetic Left Ctrl down; waiting for paired extended VK_MENU down
+	lctrl_physical: bool, // user physically pressed Left Ctrl (not a synthetic AltGr prefix)
+}
+
+Key_Mod_State :: struct {
+	lctrl, rctrl:   bool,
+	lshift, rshift: bool,
+	lalt, ralt:     bool,
+}
+
+// Resets tracked state when keyboard focus leaves the window so no key stays stuck.
+altgr_reset :: proc(s: ^AltGr_State) {
+	s^ = {}
+}
+
+// Advances the AltGr state machine on a WM_KEYDOWN / WM_SYSKEYDOWN / WM_KEYUP / WM_SYSKEYUP event.
+// `extended`: lParam bit 24 (true for Right Ctrl and Right Alt, false for Left Ctrl and Left Alt).
+// `paired_rmenu`: for non-extended VK_CONTROL, whether the immediately queued key message has the
+// same timestamp, the same press/release direction, wParam == VK_MENU, and extended == true.
+// Returns `suppress == true` when the message is part of synthetic AltGr and must not emit a
+// Key_Press / Key_Release of .Ctrl or .Alt (matching Linux's ISO_Level3_Shift).
+altgr_step :: proc(s: ^AltGr_State, key: AltGr_Key, down: bool, extended: bool, paired_rmenu: bool) -> (suppress: bool) {
+	switch key {
+	case .Control:
+		if extended { return false }   // Right Ctrl is never synthetic AltGr
+		if down {
+			if paired_rmenu {
+				s.synthetic_ctrl = true
+				return true
+			}
+			s.lctrl_physical = true
+			return false
+		}
+		if paired_rmenu || (s.altgr_down && !s.lctrl_physical) {
+			return true
+		}
+		s.lctrl_physical = false
+		return false
+
+	case .Menu:
+		if !extended { return false }  // Left Alt is never AltGr
+		if down {
+			if s.synthetic_ctrl || s.altgr_down {
+				s.synthetic_ctrl = false
+				s.altgr_down = true
+				return true
+			}
+			return false
+		}
+		if s.altgr_down || s.synthetic_ctrl {
+			s.altgr_down = false
+			s.synthetic_ctrl = false
+			return true
+		}
+		return false
+
+	case .Other:
+		// If a paired VK_MENU did not immediately follow synthetic VK_CONTROL, clear the pending bit.
+		s.synthetic_ctrl = false
+		return false
+	}
+	return false
+}
+
+// Computes logical Modifiers from physical left/right key states, stripping synthetic Left Ctrl
+// and Right Alt while AltGr is active. Genuine LCtrl+LAlt, RCtrl+LAlt, RCtrl+RAlt, and non-AltGr
+// LCtrl+RAlt keep {.Ctrl, .Alt}.
+altgr_filter_mods :: proc(s: AltGr_State, k: Key_Mod_State) -> (m: Modifiers) {
+	// AltGr is active when Windows paired synthetic LCtrl with RAlt and RAlt is still held,
+	// or when LCtrl+RAlt are both down without a physical LCtrl press (e.g. held before focus).
+	altgr := k.ralt && (s.altgr_down || (k.lctrl && !s.lctrl_physical))
+	if k.rctrl || (k.lctrl && (!altgr || s.lctrl_physical)) { m += {.Ctrl} }
+	if k.lshift || k.rshift { m += {.Shift} }
+	if k.lalt || (k.ralt && !altgr) { m += {.Alt} }
+	return
+}

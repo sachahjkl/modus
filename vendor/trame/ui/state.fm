@@ -1,0 +1,1435 @@
+#module ui
+
+#import "base:runtime"
+fmt :: #import "std:format"
+#import "std:log"
+#import "std:strings"
+#import "std:math"
+mem :: #import "std:memory"
+time :: #import "std:temporal"
+base :: #import "../base"
+#import "../draw"
+#import "../font"
+turn :: #import "../turn"
+#import "../platform"
+timefmt :: #import "../timefmt"
+#import "std:collections"
+#import "std:os"
+#import "std:threads"
+
+// The state selected by the last `begin_build` (or `init`, `use`). Public procs operate on it (like raddebugger's `ui_state`), through `gs`.
+@(private, thread_local) current: ^State   // (of this thread: several apps of a process build their interfaces on threads of their own)
+
+NO_STATE_MESSAGE :: "ui: no begin_build on this thread"
+
+@(private)
+ui_trap :: proc(msg: string, loc := #caller_location) -> ! {
+	if context.assertion_failed != nil {
+		context.assertion_failed(msg, loc)
+	}
+	panic(msg)
+}
+
+// The thread's current state. A public proc called on a thread where no begin_build (nor init, use) selected one stops here, saying so,
+// instead of crashing further on a nil state: one branch.
+@(private)
+gs :: #force_inline proc() -> ^State {
+	if current == nil { ui_trap(NO_STATE_MESSAGE) }
+	return current
+}
+
+// The process's clock: the first init starts it, from any thread (atomic), and no later State restarts it.
+@(private) tick_origin: Atomic(i64)
+
+@(private)
+ui_arena_allocator :: proc(a: ^mem.Growing_Arena) -> Allocator {
+	if a.backing.procedure == nil {
+		a^ = mem.growing_arena_make(os.page_allocator())
+	}
+	return mem.growing_arena_allocator(a)
+}
+
+init :: proc(s: ^State, fonts: ^font.State, theme: ^Theme) {
+	// the state is current from here: an app may read it (scale, font_size, focus...) before its first build, e.g.
+	// routing the input of its first frame
+	use(s)
+	s.fonts = fonts
+	s.theme = theme
+	s.zoom = 1
+	s.layout_warnings = #config(DEBUG, false)
+	s.scale = 1
+	s.toast_pos = .Bottom_Right   // (a toast at the top covers a window's toolbar: a press meant for it lands on the toast)
+	s.rounding = 1
+	s.density = 1
+	set_feel(s, FEEL_DEFAULT)
+	s.sb_owner = collections.map_make(Key, Key, 0, context.allocator)
+	s.reveal_owner = collections.map_make(Key, Key, 0, context.allocator)
+	s.arena = mem.growing_arena_make(os.page_allocator())
+	s.boxes = collections.map_make(Key, ^Box, 0, context.allocator)
+	s.anims = collections.map_make(Key, Animation, 0, context.allocator)
+	s.swaps = collections.map_make(Key, ^Swap_Memory, 0, context.allocator)
+	s.timers = collections.map_make(Key, Timer, 0, context.allocator)
+	s.tag_sets = collections.map_make(Key, []string, 0, context.allocator)
+	s.qr_codes = collections.map_make(Key, Qr_Cached, 0, context.allocator)
+	s.licence_cards = collections.map_make(Key, ^Licence_Card_Memory, 0, context.allocator)
+	s.toolbars = collections.map_make(Key, Toolbar_Memory, 0, context.allocator)
+	s.color_memo = collections.map_make([2]u64, Color, 0, context.allocator)
+	s.wrap_cache = collections.map_make(Wrap_Key, Wrap_Entry, 0, context.allocator)
+	s.elide_cache = collections.map_make(Elide_Key, Elide_Entry, 0, context.allocator)
+	post_init(s)
+	_, _ = tick_origin.compare_exchange(0, i64(time.monotonic_now()), .Seq_Cst, .Seq_Cst)
+	// (every program's dates on the local clock: the machine's offset, read on its own thread; the first init starts it)
+	timefmt.local_offset_watch()
+}
+
+// Makes s the state the public procs operate on (a program with several windows, one state each, goes back to a window's
+// state after building or drawing another's: begin_build, draw_tree and init select the state they are given). The state
+// is the caller's and stays selected until `destroy` forgets it, wherever it lives (rawptr: kept on purpose).
+use :: proc(s: ^State) { current = (^State)(rawptr(s)) }
+
+// How long destroy waits for the family loads that still read the fonts (State.font_jobs).
+FONT_JOBS_BOUND :: 5 * time.Second
+
+// Frees everything `init` and the builds allocated (the fonts and the theme are the caller's). It waits for the
+// family loads still reading the fonts (at most FONT_JOBS_BOUND), so the caller may free them once it returns.
+destroy :: proc(s: ^State) {
+	// (the file browser first: its view is closed as the program's close, its `done` not called; then the other views
+	// end with VIEW_CANCELLED and their Views forget it)
+	file_pickers_destroy(s)
+	mark_dialog_destroy(s)
+	open_with_state_gone(s)
+	views_state_gone(s)
+	debug_hook_destroy(s)   // (after the views: its window's view is closed with them)
+	box_edits_clear(s)
+	collections.destroy(&s.edits)
+	draw.damage_memory_destroy(&s.damage)
+	task_box_shut(s)  // (first: a task that ends from now on posts nothing to this State)
+	logo_destroy(&s.logo)   // (before the renderer goes: host destroys the State first)
+	post_destroy(s)   // (then: the threads still posting get false from now on)
+	// A family's load still reads `fonts` on a chore, and the owner frees them once this returns: wait for it, bounded
+	// (a system's font lookup ends; the bound only keeps a hung lookup from holding the window's close forever).
+	for start := time.monotonic_now(); s.font_jobs.load(.Seq_Cst) > 0; {
+		if time.monotonic_since(start) > FONT_JOBS_BOUND { log.warn(fmt.to_string("ui.destroy: {} font loads still running", s.font_jobs.load(.Seq_Cst), allocator = context.allocator)); break }
+		threads.sleep(time.Millisecond)
+	}
+	for _me0 in s.boxes.entries { if _me0.state != .Occupied do continue; b := _me0.value; mem.free(b, os.heap_allocator()) }
+	for b in collections.to_slice(&s.free_boxes) { mem.free(b, os.heap_allocator()) }
+	collections.destroy(&s.boxes)
+	collections.destroy(&s.free_boxes)
+	collections.destroy(&s.anims)
+	collections.destroy(&s.wheel_rest)
+	line_edit_destroy(&s.number_edit)
+	line_edit_destroy(&s.drag_edit)
+	collections.destroy(&s.timers)
+	for _me1 in s.toolbars.entries { if _me1.state != .Occupied do continue; m := _me1.value;
+		for g in collections.to_slice(&m.groups) { collections.destroy(&g.items) }
+		collections.destroy(&m.groups)
+	}
+	collections.destroy(&s.toolbars)
+	press_data_destroy(s)
+	collections.destroy(&s.tag_sets)
+	collections.destroy(&s.color_memo)
+	text_cache_destroy(s)
+	collections.destroy(&s.sb_owner)
+	collections.destroy(&s.reveal_owner)
+	text_reveal_close(s)
+	collections.destroy(&s.bar.entries)
+	collections.destroy(&s.bar.entries_prev)
+	collections.destroy(&s.parent_stack)
+	collections.destroy(&s.style_stack)
+	collections.destroy(&s.tag_stack)
+	collections.destroy(&s.disabled_stack)
+	collections.destroy(&s.tab_stops_off)
+	collections.destroy(&s.tag_marks)
+	collections.destroy(&s.tag_keys)
+	collections.destroy(&s.tag_bases)
+	collections.destroy(&s.events.list)
+	collections.destroy(&s.events.consumed)
+	collections.destroy(&s.typed)
+	paste_destroy(&s.paste)
+	collections.destroy(&s.focus_order)
+	collections.destroy(&s.popup_stack)
+	collections.destroy(&s.modal_stack)
+	collections.destroy(&s.views_space_stack)
+	collections.destroy(&s.modals_open)
+	collections.destroy(&s.modals_built)
+	collections.destroy(&s.list_stack)
+	collections.destroy(&s.tree_stack)
+	collections.destroy(&s.file_tree_stack)
+	collections.destroy(&s.file_trees)
+	collections.destroy(&s.strip_stack)
+	collections.destroy(&s.card_stack)
+	collections.destroy(&s.strips)
+	collections.destroy(&s.form_labels)
+	collections.destroy(&s.radios)
+	collections.destroy(&s.radios_last)
+	menus_destroy(s)
+	platform.chrome_regions_destroy(&s.chrome)
+	wrap_cache_destroy(s)
+	collections.destroy(&s.elide_cache)
+	rich_cache_destroy(s)
+	text_faces_destroy(s)
+	for _me2 in s.layout_warned.entries { if _me2.state != .Occupied do continue; m := _me2.value; mem.free(m, context.allocator) }
+	collections.destroy(&s.layout_warned)
+	collections.destroy(&s.lazy_heights)
+	collections.destroy(&s.lazy_columns)
+	qr_destroy(s)
+	morph_destroy(s)
+	swap_destroy(s)
+	collections.destroy(&s.wheels)
+	collections.destroy(&s.parts_fields)
+	licence_card_destroy(s)
+	collections.destroy(&s.lazy_frame)
+	find_destroy(s)
+	selection_destroy(s)
+	a11y_destroy(s)
+	collections.destroy(&s.mouse_events)
+	collections.destroy(&s.pointer_samples)
+	collections.destroy(&s.acts)
+	collections.destroy(&s.acts_next)
+	collections.destroy(&s.last_events)
+	collections.destroy(&s.native_children)
+	collections.destroy(&s.native_rects)
+	collections.destroy(&s.native_input_rects)
+	mem.growing_arena_destroy(&s.arena)
+	if current == s { current = nil }
+	if build_of == s { build_of = nil }   // (destroyed in the middle of a build: there is none to end)
+	s^ = {}
+}
+
+frame_allocator :: proc() -> Allocator { return ui_arena_allocator(&gs().arena) }
+
+// The toolkit's clock (ms): the system's, or the one the current state was given (set_clock).
+now_ms :: proc() -> f64 { return current != nil ? clock_ms(current) : real_ms() }
+
+// The state's time goes by `clock` (ms, above 0), which its owner moves: every delay of the interface (caret blink, double
+// clicks, timers, toasts, tooltips, a scroll bar that hides) and every wake (wake_in_ms, wake_due) follows it. nil: the system's
+// clock. A test or a replay is then deterministic, and waits for no time. A view's window with no clock of its own keeps
+// its owner's (State.style_owner): one time for the program's windows.
+set_clock :: proc(s: ^State, clock: ^f64) { s.clock = clock }
+
+@(private) real_ms :: proc() -> f64 { return time.duration_milliseconds(time.monotonic_since(time.Monotonic_Instant(tick_origin.load(.Seq_Cst)))) }
+@(private) clock_ms :: proc(s: ^State) -> f64 {
+	c := s.clock
+	if c == nil && s.style_owner != nil { c = style_root(s).clock }
+	return c != nil ? c^ : real_ms()
+}
+
+Build_Params :: struct {
+	window_size:    Vec2,
+	events:         []platform.Event,
+	dt:             f32,       // seconds since the previous frame
+	animations:     bool,      // what the system asks (platform.os_animations_enabled); false = every transition jumps to
+	                           // its end value. set_animations can override it
+	dpi_scale:      f32,       // OS scale (dpi / 96); 0 is treated as 1
+	base:           Style,     // root style in LOGICAL pixels: font_size, text_pad, radius and pixel sizes are multiplied by dpi_scale * zoom
+	disable_zoom:   bool,      // true: ignore Ctrl+wheel and Ctrl +/-/0
+	// A paste reads `clipboard_get`, a program's own clipboard (in memory: a test's); nil: the window's, asked without
+	// waiting. Either answers in a later build. `clipboard_set` is what a copy writes (window_clipboard_set:
+	// the window's).
+	clipboard_get:  proc() -> string,
+	clipboard_set:  proc(text: string),
+	window:         ^platform.Window,   // optional: with an integrated title bar, gets its regions after each build;
+	                                    // the clipboard a paste asks when clipboard_get is nil
+	frame_ms:       f64,                // optional: the frame's time in ms (a display clock: when it will be shown);
+	                                    // scroll animations are sampled on it. 0: now_ms()
+	time_ms:        f64,                // optional: the build's clock in ms (caret blink, double clicks, timers, toasts,
+	                                    // hover delays). 0: the state's clock (set_clock, else the system's)
+	inactive:       bool,               // the window is not the one the user is in (an application with several windows):
+	                                    // the caret of a focused text field is not drawn and does not blink (inactive())
+}
+
+// Build_Params.clipboard_set of the system's clipboard, for the window of the build being made (Build_Params.window):
+// what a program would otherwise keep a global for, the procedure taking no argument.
+window_clipboard_set :: proc(text: string) {
+	if current != nil && current.window != nil { platform.set_clipboard(current.window, text) }
+}
+
+// The state whose build is open on this thread (between begin_build and the end of end_build), nil when none is.
+@(private, thread_local) build_of: ^State
+
+// True between begin_build and end_build. An app whose window procedure makes frames (platform: on_frame, inside a
+// loop of the system) asks this before building one: a build begun inside another empties its parent stack, frees its
+// frame arena and selects another state under it.
+building :: proc() -> bool { return build_of != nil }
+
+// The state whose build is open on this thread (nil outside a build): what a widget that works on other threads keeps,
+// to post to it (ui.post) when its work ends.
+current_state :: proc() -> ^State { return build_of }
+
+// The time of what a call does: the open build's clock (Build_Params.time_ms), else the state's. What a build compares with
+// its own time (an edit, a toast) takes this.
+@(private)
+build_now_ms :: proc() -> f64 { return build_of != nil && build_of == current ? current.time_ms : now_ms() }
+
+// The window being built is not the one the user is in (Build_Params.inactive): a widget that shows a caret or a focus
+// highlight that only the user's window shows reads this.
+inactive :: proc() -> bool { return current != nil && current.inactive }
+
+begin_build :: proc(s: ^State, p: Build_Params) {
+	base.trace_zone(s.tracer, "ui.begin_build", "ui")
+	base.interface_thread_mark()   // (from now on, a call of the toolkit that blocks on this thread is said: base.blocking)
+	// (a frame made from a message pumped during a build: a loop of the system such as TrackPopupMenu, a modal dialog)
+	if build_of != nil { ui_trap("ui: begin_build inside another build") }
+	build_of = s
+	use(s)
+	s.build_index += 1
+	s.build_start = real_ms()
+	collections.clear(&s.last_events)
+	collections.append_slice(&s.last_events, p.events)
+	s.metrics.lazy_built = 0
+	selection_snapshot(s)
+	// what the last build's boxes hold of its arena goes with it: a box looked up during this build has none
+	for _me0 in s.boxes.entries { if _me0.state != .Occupied do continue; b := _me0.value; b.text, b.name, b.a11y, b.custom_user, b.plate = "", "", nil, nil, nil }
+	mem.growing_arena_clear(&s.arena)
+	collections.clear(&s.parent_stack); collections.clear(&s.style_stack); collections.clear(&s.tag_stack); collections.clear(&s.tag_marks); collections.clear(&s.tag_keys)
+	collections.clear(&s.tag_bases); s.tag_base = 0
+	collections.clear(&s.tag_sets); collections.clear(&s.color_memo)
+	s.base_colors = {}
+	s.font_epoch = font.word_epoch(s.fonts)
+	collections.clear(&s.disabled_stack); s.disabled_depth = 0
+	collections.clear(&s.tab_stops_off); s.tab_skip = 0
+	s.tab_scope_depth = 0
+	collections.clear(&s.focus_order)
+	collections.clear(&s.acts_next)
+	s.modals_open, s.modals_built = s.modals_built, s.modals_open
+	collections.clear(&s.modals_built)
+	s.find.waiting = false
+	s.bar.entries, s.bar.entries_prev = s.bar.entries_prev, s.bar.entries
+	collections.clear(&s.bar.entries)
+	s.has_next = false
+	s.next_mod = {}
+	s.window_size = p.window_size
+	s.dt = p.dt
+	animate := p.animations
+	switch s.animations {
+	case .System:
+		// (a still theme removes motion as the system's "less motion" does; the person's On keeps it)
+		if s.theme != nil && s.theme.look.still { animate = false }
+	case .On:     animate = true
+	case .Off:    animate = false
+	}
+	s.anim_rate = animate ? 1 : 0
+	s.scroll_smooth = s.smooth_scroll == .On || (s.smooth_scroll == .Follow && animate)
+	s.anim_busy = false
+	s.wake_ms = 0
+	collections.clear(&s.strips)
+	collections.clear(&s.form_labels)
+	collections.clear(&s.native_children)
+	collections.clear(&s.native_rects)
+	collections.clear(&s.native_input_rects)
+	s.native_split = nil
+	s.native_has_overlay = false
+	s.radios, s.radios_last = s.radios_last, s.radios
+	collections.clear(&s.radios)
+	s.menu_close_pending = false
+	s.toast_area_set = false
+	s.boxes_built = 0
+	s.virtual_depth = 0
+	s.next_zoom_zone = nil   // (a mark the last build gave no box after)
+	s.time_ms = p.time_ms > 0 ? p.time_ms : clock_ms(s)
+	left := p.inactive && !s.inactive
+	s.inactive = p.inactive
+	s.frame_ms = p.frame_ms > 0 ? p.frame_ms : s.time_ms
+	if s.theme != nil && s.theme.serial != s.theme_serial {
+		// another palette (not the first one): every colour cross-fades to it for a moment
+		if s.theme_serial != 0 { s.fade_until_ms = s.time_ms + f64(s.feel.palette_fade_ms) }
+		s.theme_serial = s.theme.serial
+	}
+	s.clipboard_get = p.clipboard_get
+	s.clipboard_set = p.clipboard_set
+	s.cursor_request = .Arrow
+	s.window = p.window
+	s.caption_keys = {}
+	s.caption_built = false
+	s.palette = nil   // (a program that stops calling palette_keys leaves no palette to its views' windows)
+
+	// calls posted from other threads change the app's data before the frame reads it
+	post_begin_build(s, p.window)
+	paste_begin_build(s, p.events)
+	selection_begin(s)
+	// (a view's window looks like its owner, on open and at every change of the owner's: its settings now, before its
+	// keys zoom)
+	if s.style_owner != nil { style_follow(s, s.style_owner) }
+	s.zoom_keys_off = p.disable_zoom
+	zoom_off := style_root(s).zoom_keys_off   // (a view's window: as the program's window, whose zoom it is)
+	// (input that changes nothing in another window: the views' windows of this one need not build for it)
+	s.pointer_only = len(p.events) > 0 && !s.posts_ran
+	for e in p.events {
+		if e.kind != .Mouse_Move && e.kind != .Scroll { s.pointer_only = false; break }
+	}
+	zoom_was := s.zoom
+	// (while the exploded view is on, it takes the pointer and the keys: the page under it takes none)
+	process_events(s, exploded_events(s, p.events), !zoom_off, left)
+	// (its zoom keys are the program's: they zoom the window it follows, which every other window follows)
+	if o := style_root(s); o != s && s.zoom != zoom_was {
+		o.zoom = s.zoom
+		o.anim_busy = true
+	}
+	if s.zoom != zoom_was { s.pointer_only = false }   // (Ctrl+wheel: every window follows the zoom)
+	keymap_begin_build(s)   // (a sequence's second press, taken before any reader by keymap)
+	wireframe_keys(s)       // (the devtools' wireframe key)
+	exploded_keys(s)        // (the devtools' exploded key)
+	views_hold_input(s)   // (keys typed for a view that just opened, until its focused field is there in views)
+	a11y_begin_build(s, p.window)   // (after the input: a click asked by a screen reader is this build's click)
+	overlay_capture_keys(s, p.events)
+	s.scale = (p.dpi_scale > 0 ? p.dpi_scale : 1) * s.zoom
+
+	// root: fills the window (a view's window: its owner's base style, the program's font, size, row and paddings)
+	s.base_style = p.base
+	base := p.base
+	if o := style_root(s); o != s && o.base_style.font_size > 0 { base = o.base_style }
+	// (the family chosen for the interface once its face is loaded, else the program's own when it gave one
+	// (set_text_faces): s.base_style keeps what the build was given)
+	text_theme_follow(s)
+	if f := state_text_face(s, .Interface); f != 0 { base.font = f }
+	// (the theme's factor scales the program's size, the person's text size: they still set it. 0 or 1: the old path)
+	if k := s.theme != nil ? s.theme.look.font.size : 0; k > 0 && k != 1 { base.font_size *= k }
+	base.font_size = math.round(base.font_size * s.scale)
+	base.text_pad = math.round(base.text_pad * s.scale)
+	base.radius = math.round(base.radius * s.scale)
+	for &sz in base.pref { if sz.kind == .Pixels || sz.kind == .Text { sz.value = math.round(sz.value * s.scale) } }
+	collections.append(&s.style_stack, base)
+	key := key_from_string(0, "root")
+	root := touch_box(s, key)
+	root.flags = {}
+	root.ink, root.ink_weak, root.ink_ground, root.ink_hot = {}, {}, {}, {}   // (what is built at the root takes no ink: build_box)
+	root.pref = {.X = px(p.window_size.x), .Y = px(p.window_size.y)}
+	root.layout_axis = .Y
+	root.text = ""
+	root.rect = {{0, 0}, p.window_size}
+	root.size = p.window_size
+	s.root = root
+	collections.append(&s.parent_stack, root)
+	push_tags_key(s)
+}
+
+end_build :: proc() {
+	s := build_of
+	assert(s != nil, "ui: end_build with no build open")
+	base.trace_zone(s.tracer, "ui.end_build", "ui")
+	use(s)   // (whatever was selected since: this is the build that ends)
+	(collections.pop(&s.parent_stack) or_else {})
+	assert(s.parent_stack.count == 0, "ui: unbalanced parent push/pop")
+	assert(s.tag_marks.count == 0, "ui: unbalanced tags push/pop")
+	assert(s.popup_stack.count == 0, "ui: unbalanced popup scopes")
+	assert(s.style_stack.count == 1, "ui: unbalanced style push/pop")
+	assert(s.disabled_stack.count == 0, "ui: unbalanced disabled scopes")
+	assert(s.tab_stops_off.count == 0, "ui: unbalanced tab_stops scopes")
+	assert(s.modal_stack.count == 0, "ui: unbalanced modal scopes")
+	assert(s.views_space_stack.count == 0, "ui: unbalanced views_frame or views_dock")
+	assert(s.list_stack.count == 0, "ui: unbalanced list scopes")
+	assert(s.strip_stack.count == 0, "ui: unbalanced strip scopes")
+	assert(s.card_stack.count == 0, "ui: unbalanced card scopes")
+	assert(s.menu_build.count == 0, "ui: unbalanced menu scopes")
+
+	_ = base.trace_begin(s.tracer, "ui.end_build.overlays", "ui")
+	views_build(s)   // (the views shown as dialogs, the file browser among them: over the page, under the toasts and the menus)
+	assert(s.parent_stack.count == 0 && s.popup_stack.count == 0 && s.modal_stack.count == 0, "ui: a view's build left a scope open")
+	// (keys held for the file browser that no build of it took, a browser that closed or moved: the frame ends with them)
+	overlay_release_keys(s, .File_Dialog)
+	open_with_chooser_build(s)   // ("Choose an application…": over the views' dialogs, the file browser's among them)
+	assert(s.parent_stack.count == 0 && s.popup_stack.count == 0 && s.modal_stack.count == 0, "ui: the chooser left a scope open")
+	text_reveal_build(s)   // (over the page and its dialogs, under the toasts and the menus)
+	toasts_build()   // (over everything the program built, under its menus)
+	// (the debug window's key, after every reader of keys: a program's own shortcut on the same chord wins according to debug hook)
+	debug_keys(s)
+	keymap_end_build(s)   // (every reader of keys is past: the pending chord ends or shows its bubble)
+	menus_raise(s)
+	form_columns(s)   // (every form's rows built, its dialogs' too: before a tool's edits, which win)
+	if s.edits.count > 0 { box_edits_apply(s) }
+	_ = base.trace_end(s.tracer, "ui.end_build.overlays", "ui")
+	t_layout := real_ms()
+	s.metrics.build_ms = t_layout - s.build_start
+	_ = base.trace_begin(s.tracer, "ui.layout", "ui")
+	layout(s)
+	lazy_settle(s)   // (the view stays on what it showed: before anything reads the rects)
+	strips_place(s)  // (each strip's arrows by this layout: on their edges or hidden, before anything reads the rects)
+	native_children_end_build(s)
+	acts_end_build(s)   // (go to: the rects are final, the focus moves before the Tab and the tree read it)
+	_ = base.trace_end(s.tracer, "ui.layout", "ui")
+	s.metrics.layout_ms = real_ms() - t_layout
+	// the title bar's regions: for the window when its title bar is integrated, for chrome_regions in any case
+	if s.caption_built || s.caption_keys != {} {
+		chrome_collect(s)
+	} else if s.chrome.caption.count > 0 || s.chrome.buttons != {} {
+		chrome_collect(s)   // none any more (full screen bars hidden...): the window forgets the last ones
+	}
+	_ = base.trace_begin(s.tracer, "ui.end_build.trims", "ui")
+	wrap_cache_trim(s)
+	elide_cache_trim(s)
+	rich_cache_trim(s)
+	lazy_trim(s)
+	qr_trim(s)
+	morph_trim(s)
+	wheel_trim(s)
+	parts_trim(s)
+	licence_card_trim(s)
+	menu_prune(s)
+	boxes_gone(s)
+	press_data_sweep(s)   // (a press whose box went: what it kept with it)
+	paste_end_build(s)
+	selection_update(s)
+	modals_settle(s)
+	handle_tab_navigation(s)
+	find_collect(s)     // (the rects are final, with the scroll they were laid out at: update_animations moves it)
+	update_animations(s)
+	strips_settle(s)    // (the views' offsets of the next build are known: the arrows they need)
+	_ = base.trace_end(s.tracer, "ui.end_build.trims", "ui")
+	_ = base.trace_begin(s.tracer, "ui.end_build.a11y", "ui")
+	a11y_end_build(s)   // (after the focus moved and the rects are final)
+	_ = base.trace_end(s.tracer, "ui.end_build.a11y", "ui")
+
+	// Clear a lifted tab whose box was not built this frame (for example, tabs shrank or the strip unmounted).
+	_ = base.trace_begin(s.tracer, "ui.end_build.prune", "ui")
+	if s.tab_lifted != 0 {
+		if b := (collections.get(&s.boxes, s.tab_lifted) or_else {}); b == nil || b.last_build != s.build_index { s.tab_lifted = 0 }
+	}
+	// drop boxes and animations that were not touched this build
+	dead := collections.array_make(Key, 0, context.temp_allocator)
+	for _me0 in s.boxes.entries { if _me0.state != .Occupied do continue; k := _me0.key; b := _me0.value; if b.last_build != s.build_index { collections.append(&dead, k) } }
+	for k in collections.to_slice(&dead) {
+		collections.append(&s.free_boxes, (collections.get(&s.boxes, k) or_else {}))
+		collections.remove(&s.boxes, k)
+		if s.rich_hits.count > 0 { collections.remove(&s.rich_hits, k) }
+		text_cache_evict(s, k)
+	}
+	collections.clear(&dead)
+	for _me1 in s.anims.entries { if _me1.state != .Occupied do continue; k := _me1.key; a := _me1.value; if a.last_build + 1 < s.build_index { collections.append(&dead, k) } }
+	for k in collections.to_slice(&dead) { collections.remove(&s.anims, k) }
+	swap_trim(s)
+	// timers nobody asked about for a long while (their widget is gone), and scrollbars of scroll boxes that are gone
+	collections.clear(&dead)
+	for _me2 in s.timers.entries { if _me2.state != .Occupied do continue; k := _me2.key; t := _me2.value; if t.last_build + TIMER_KEEP_BUILDS < s.build_index { collections.append(&dead, k) } }
+	for k in collections.to_slice(&dead) { collections.remove(&s.timers, k) }
+	collections.clear(&dead)
+	for _me3 in s.sb_owner.entries { if _me3.state != .Occupied do continue; k := _me3.key; owner := _me3.value; if !collections.has(&s.boxes, owner) { collections.append(&dead, k) } }
+	for k in collections.to_slice(&dead) { collections.remove(&s.sb_owner, k) }
+	collections.clear(&dead)
+	for _me4 in s.reveal_owner.entries { if _me4.state != .Occupied do continue; k := _me4.key; owner := _me4.value; if !collections.has(&s.boxes, owner) { collections.append(&dead, k) } }
+	for k in collections.to_slice(&dead) { collections.remove(&s.reveal_owner, k) }
+	_ = base.trace_end(s.tracer, "ui.end_build.prune", "ui")
+
+	// per-frame input state is consumed
+	s.scroll_delta = {}
+	s.swipe_delta, s.swipe_end = {}, false
+	s.focus_field_next = false   // (asked in a build, for that build's fields only)
+	// (a claim lasts while its widget is built: the next build's commands, read before the widget, see this one)
+	s.keys_claim, s.keys_claim_next = s.keys_claim_next, {}
+	for b in platform.Mouse_Button {
+		s.pressed_key[b] = 0
+		s.pressed_any[b] = false
+		s.released_key[b] = 0
+		s.clicked_key[b] = 0
+	}
+	s.a11y.pressed = 0
+	s.double_key = 0
+	s.caption_clicked = false
+	s.metrics.total_ms = real_ms() - s.build_start
+	build_of = nil
+}
+
+// True while something is still animating, or posted calls wait beyond the last build's budget: the app loop should
+// keep rendering.
+needs_frame :: proc(s: ^State) -> bool { return s.anim_busy || s.posts_more || s.lazy_more || s.find.waiting }
+wake_ms :: proc(s: ^State) -> int { return s.wake_ms }
+
+// Whether the last build of `s` came only from the pointer moving or the wheel over it (no key, no press, no posted
+// call, no zoom): it changed nothing that another window shows. A backend skips the frame its views' windows would make
+// after it, unless one of them is due on its own (view_window_due).
+pointer_only_build :: proc(s: ^State) -> bool { return s.pointer_only }
+
+// Whether a view's window `s` has a frame to make of its own: its input, an animation, posted calls, a wake due.
+view_window_due :: proc(s: ^State) -> bool { return needs_frame(s) || posts_pending(s) || wake_due(s) }
+
+// wake_in_ms rounds up to whole milliseconds; wake_due counts a wake this close as due (a sleep rounds to whole ms).
+@(private) WAKE_ROUND_UP_MS :: 0.999
+@(private = "file") WAKE_DUE_SLACK_MS :: 0.5
+// Added to a delay when asking for a wake: one that came a little early would wait again.
+@(private) WAKE_MARGIN_MS :: 5
+
+// The timed wake the last build asked for, measured from now: ms left until it is due (at least 1), 0 when none was
+// asked. Use it as the loop's wait timeout: wake_ms counts from the build, and a loop woken early by a message (a
+// program resizing the window sends WM_SIZING at every step) would otherwise wait the whole delay again.
+wake_in_ms :: proc(s: ^State) -> int {
+	if s.wake_ms == 0 { return 0 }
+	return max(int(f64(s.wake_ms) - (clock_ms(s) - s.time_ms) + WAKE_ROUND_UP_MS), 1)
+}
+
+// Whether the timed wake the last build asked for is due now (a caret blink, a tooltip delay): a wake of the loop for
+// anything else before it (a message) has no frame to make for the interface.
+wake_due :: proc(s: ^State) -> bool { return s.wake_ms != 0 && clock_ms(s) - s.time_ms >= f64(s.wake_ms) - WAKE_DUE_SLACK_MS }
+
+// Asks for a wake within `ms` milliseconds (the soonest of all the requests of a build stands: a caret blink and a tooltip
+// delay both count).
+wake_within :: proc(s: ^State, ms: int) { s.wake_ms = s.wake_ms == 0 ? ms : min(s.wake_ms, ms) }
+cursor :: proc(s: ^State) -> platform.Cursor { return s.cursor_request }
+boxes_built :: proc(s: ^State) -> int { return s.boxes_built }
+
+// Density: row heights and vertical gaps are multiplied by it (text keeps its size). Built-in widgets and
+// vertical spacers follow it; use `dense` for your own row heights.
+DENSITY_COMPACT :: 0.78
+DENSITY_MIN :: 0.6
+DENSITY_MAX :: 1.2
+// (inside a dense scope, the density is the scope's: the person's is kept aside, and a change goes there)
+density :: proc(s: ^State) -> f32 { return s.dense_depth > 0 ? s.dense_saved : s.density }
+set_density :: proc(s: ^State, d: f32) {
+	if s.dense_depth > 0 { s.dense_saved = clamp(d, DENSITY_MIN, DENSITY_MAX); return }
+	s.density = clamp(d, DENSITY_MIN, DENSITY_MAX)
+}
+dense :: proc(v: f32) -> f32 { return math.round(v * gs().density) }
+
+// The interface's zoom stays within these; a step of it is Feel.zoom_step.
+ZOOM_MIN :: 0.5
+ZOOM_MAX :: 3.0
+
+zoom :: proc(s: ^State) -> f32 { return s.zoom }
+set_zoom :: proc(s: ^State, z: f32) { s.zoom = clamp(z, ZOOM_MIN, ZOOM_MAX) }
+// dpi scale * zoom: multiply your own pixel constants by this (ui.font_size() and the base style already include it)
+scale :: proc() -> f32 { return gs().scale }
+// Same, for a given state (an app with several windows, or one drawing outside a build: the autoscroll marker).
+scale_of :: proc(s: ^State) -> f32 { return s.scale }
+
+////////////////////////////////
+// Boxes
+
+@(private)
+touch_box :: proc(s: ^State, key: Key) -> ^Box {
+	b, found := collections.get(&s.boxes, key)
+	if !found {
+		// (the heap's, not the build's allocator: a caller that changes it around a build would leave destroy to free
+		// a box with another allocator than the one that made it)
+		if s.free_boxes.count > 0 { b = (collections.pop(&s.free_boxes) or_else {}); b^ = {} } else { b = (mem.new(Box, os.heap_allocator()) or_else nil) }
+		b.key = key
+		b.first_build = s.build_index
+		collections.set(&s.boxes, key, b)
+	}
+	b.first, b.last, b.next, b.prev, b.parent = nil, nil, nil, nil, nil
+	b.child_count = 0
+	b.last_build = s.build_index
+	b.virtual = s.virtual_depth > 0
+	return b
+}
+
+// A box of the last build that this one did not make. Not one never built: a focus may be given ahead of its box.
+@(private)
+box_gone :: proc(s: ^State, key: Key) -> bool {
+	b := (collections.get(&s.boxes, key) or_else {}) if key != 0 else nil
+	return b != nil && b.last_build != s.build_index
+}
+
+// What holds a box by its key lets go of it here, once the build said which boxes stand (end_build): a press, the focus,
+// a click that may become a double one, the link of a paragraph. A box of that key built later is another box.
+@(private)
+boxes_gone :: proc(s: ^State) {
+	for &key, button in s.active_key {
+		held := collections.get(&s.sb_owner, key) or_else key   // (a scroll bar is no box: its scroll box says)
+		if !box_gone(s, held) { continue }
+		if button == .Left { s.release_owed = key }
+		key = 0
+	}
+	if b := ((collections.get(&s.boxes, s.release_owed) or_else {}) if s.release_owed != 0 else nil); b != nil && b.last_build == s.build_index { s.release_owed = 0 }
+	// (a box of a virtual list or a lazy column has only left the built range: the focus waits for it there)
+	if box_gone(s, s.focus_key) && !(collections.get(&s.boxes, s.focus_key) or_else {}).virtual { s.focus_key = 0 }
+	if box_gone(s, s.last_click_key) { s.last_click_key = 0 }
+	if s.rich_link.count == 0 { return }
+	dead := collections.array_make(Key, 0, context.temp_allocator)
+	for _me0 in s.rich_link.entries { if _me0.state != .Occupied do continue; k := _me0.key; if !collections.has(&s.boxes, k) || box_gone(s, k) { collections.append(&dead, k) } }
+	for k in collections.to_slice(&dead) { collections.remove(&s.rich_link, k) }
+}
+
+box_from_key :: proc(key: Key) -> ^Box {
+	if b, ok := collections.get(&gs().boxes, key); ok { return b }
+	return nil
+}
+
+// The box of the last build at this path of ids from the root (each id as it was given to build_box, a scroll box or a
+// row: "###chat", "###col", ...), nil when there is none. For tests and tools: a box found from outside a build.
+box_at :: proc(ids: ..string) -> ^Box {
+	if current == nil || current.root == nil { return nil }
+	k := gs().root.key
+	for id in ids { k = key_from_string(k, id) }
+	return box_from_key(k)
+}
+
+parent_box :: proc() -> ^Box { return gs().parent_stack.data[gs().parent_stack.count - 1] }
+
+top_style :: proc() -> ^Style { return &gs().style_stack.data[gs().style_stack.count - 1] }
+
+font_size :: proc() -> f32 { return top_style().font_size }
+
+// Mixed into a key that another box of this build already holds.
+@(private = "file") KEY_SIBLING_SALT :: 0xdeadbeef
+// A disabled box keeps a fill or a border this transparent as it is (a ghost button stays see-through).
+@(private = "file") DISABLED_NEUTRAL_MIN_ALPHA :: 0.01
+// A colour this close to its target (each channel) jumps there and the fade ends.
+@(private = "file") COLOR_SETTLED_EPS :: 0.002
+
+// Builds a box under the current parent. `id` follows the id-string rules in key ("" = anonymous, keyed by position).
+build_box :: proc(flags: Box_Flags, id: string = "") -> ^Box {
+	s := gs()
+	parent := parent_box()
+	key: Key
+	if id != "" && s.key_rooted {
+		// (the same box wherever its parent is: what is under it keeps its keys, and the focus, from one place to another)
+		key = key_from_string(0, id)
+	} else if id != "" && s.key_under != 0 {
+		// (the same key whatever boxes lie between: a dock space's content keeps its state when the zones' nest changes)
+		key = key_from_string(s.key_under, id)
+	} else if id == "" { key = key_from_u64(parent.key, u64(parent.child_count) + HASH_GOLDEN_RATIO_64) } else { key = key_from_string(parent.key, id) }
+	s.key_rooted, s.key_under = false, 0
+	// two siblings with the same id would share state: keep going until the key is free for this build
+	b: ^Box
+	for {
+		if existing, ok := collections.get(&s.boxes, key); ok {
+			if existing.last_build == s.build_index {
+				key = key_from_u64(key, KEY_SIBLING_SALT)
+				continue
+			}
+			b = existing
+		}
+		break
+	}
+	if b == nil {
+		if s.free_boxes.count > 0 { b = (collections.pop(&s.free_boxes) or_else {}); b^ = {} } else { b = (mem.new(Box, os.heap_allocator()) or_else nil) }
+		b.key = key
+		b.first_build = s.build_index
+		collections.set(&s.boxes, key, b)
+	}
+	b.first, b.last, b.next, b.prev, b.parent = nil, nil, nil, nil, nil
+	b.child_count = 0
+	b.last_build = s.build_index
+	b.virtual = s.virtual_depth > 0
+	s.boxes_built += 1
+
+	st := top_style()^
+	mod := s.next_mod
+	has_mod := s.has_next
+	s.has_next = false
+	s.next_mod = {}
+	axis := Axis.Y
+	cross := Cross_Align.Start
+	fixed: [2]Maybe(f32)
+	if has_mod {
+		apply_mod(&st, mod)
+		if v, ok := mod.axis.?; ok { axis = v }
+		if v, ok := mod.cross.?; ok { cross = v }
+		fixed = {mod.fixed_x, mod.fixed_y}
+	}
+
+	b.flags = flags + st.extra_flags
+	b.zoom_zone = s.next_zoom_zone
+	s.next_zoom_zone = nil
+	if s.disabled_depth > 0 { b.flags += {.Disabled} }
+	if .Window_Caption in b.flags { s.caption_built = true }
+	if .Disabled in b.flags && s.focus_key == b.key { s.focus_key = 0 }
+	// (focus_next_field: the first field built since, whatever its widget calls its boxes)
+	if s.focus_field_next && .Text_Input in b.flags && .Focusable in b.flags && .Disabled not_in b.flags {
+		s.focus_field_next = false
+		s.focus_key = b.key
+	}
+	selection_note(s, b)
+	b.name = ""
+	if id != "" { b.name = (strings.clone(hash_part(id), frame_allocator()) or_else "") }
+	b.pref = st.pref
+	b.layout_axis = axis
+	b.cross = cross
+	b.gap = {}
+	if has_mod { if v, ok := mod.gap.?; ok { b.gap = v } }
+	b.wrap_items = .Center
+	b.edge_fade, b.edge_hold, b.strip_arrow = {}, {}, 0
+	if has_mod { if v, ok := mod.edge_fade.?; ok { b.edge_fade = v } }
+	b.font = st.font
+	b.font_size = st.font_size
+	b.text_pad = st.text_pad
+	b.dense = s.dense_depth > 0
+	b.text_align = st.text_align
+	b.radius = st.radius
+	// (an instrument's corners are square: dense_scope, a square view, debug-panel.md; a shape's radius, a dot's, stays)
+	if s.square_depth > 0 && .Fixed_Radius not_in b.flags { b.radius = 0 }
+	b.transparency = st.transparency
+	b.squish = st.squish
+	b.cursor = st.cursor
+	b.custom = nil
+	b.custom_user = nil
+	b.measure_y = nil
+	b.middle_at = nil
+	b.slant = {}
+	b.hit_outset = 0
+	b.clip_overhang = 0
+	b.ring_at = nil
+	b.focus_own = false
+	b.gap_step = 0
+	b.plate = nil
+	b.swap = nil
+	b.a11y = nil
+	if s.a11y.has_next {
+		b.a11y = (proc(_alloc: Allocator, _val: A11y_Info) -> ^A11y_Info { _p := (mem.new(A11y_Info, _alloc) or_else nil); if _p != nil do _p^ = _val; return _p })(frame_allocator(), s.a11y.next)
+		s.a11y.has_next = false
+	}
+	if v, ok := fixed[0].?; ok { b.flags += {.Floating_X}; b.fixed_pos.x = v }
+	if v, ok := fixed[1].?; ok { b.flags += {.Floating_Y}; b.fixed_pos.y = v }
+	if v, ok := mod.fixed_w.?; ok && has_mod { b.pref[.X] = px(v) }
+	if v, ok := mod.fixed_h.?; ok && has_mod { b.pref[.Y] = px(v) }
+	if .Clickable in b.flags && b.cursor == .Arrow && !has_mod { b.cursor = .Hand }
+	if has_mod { if v, ok := mod.cursor.?; ok { b.cursor = v } }
+
+	// text
+	b.text = ""
+	b.text_dim = {}
+	disp := display_part(id)
+	if disp != "" {
+		b.text = (strings.clone(disp, frame_allocator()) or_else "")
+		if tc, ok := collections.get(&s.text_cache, b.key); ok && tc.font == b.font && tc.font_size == b.font_size && tc.epoch == s.font_epoch && tc.text == disp {
+			b.text_dim = {tc.width, tc.line_height}
+		} else {
+			m := font.metrics(s.fonts, b.font, b.font_size)
+			b.text_dim = {font.text_width(s.fonts, b.font, b.font_size, b.text), m.line_height}
+		}
+	}
+
+	// colors: theme targets (or explicit overrides), animated toward the targets
+	b.tags_key = current_tags_key(s)
+	if s.base_colors.valid && s.base_colors.tags_key == b.tags_key {
+		b.target_bg = s.base_colors.bg
+		b.target_border = s.base_colors.border
+		b.target_text = s.base_colors.text
+	} else {
+		bg := color_from_tags(s, b.tags_key, "background")
+		bd := color_from_tags(s, b.tags_key, "border")
+		tx := color_from_tags(s, b.tags_key, "text")
+		s.base_colors = {tags_key = b.tags_key, valid = true, bg = bg, border = bd, text = tx}
+		b.target_bg, b.target_border, b.target_text = bg, bd, tx
+	}
+	// under the pointer: "hot text" (the theme's "<tags> hot text" when it has one, else the plain text colour)
+	if .Clickable in b.flags && s.hot_key == b.key && .Disabled not_in b.flags { b.target_text = color_from_tags(s, b.tags_key, "hot text") }
+	if has_mod {
+		if c, ok := mod.bg.?; ok { b.target_bg = c }
+		if c, ok := mod.border.?; ok { b.target_border = c }
+		if c, ok := mod.fg.?; ok { b.target_text = c }
+	}
+	// a selected row's ink (Theme_Selection.ink): the text of what is built in it, down to a box with a face of its own,
+	// after `next`'s colours (its background says whether it has one, its `fg` wins). (Not the row's "selected" tag kept
+	// over its children: the selected entries, its border and its sheen, would reach them too: theme-design.md, layer 2)
+	b.ink, b.ink_weak, b.ink_ground, b.ink_hot = {}, {}, {}, {}
+	if .Chosen in b.flags {
+		chosen_inks(s, b, parent, has_mod && mod.fg != nil)
+	} else if parent.ink.a > 0 && !(.Draw_Background in b.flags && b.target_bg.a >= 0.5) {
+		b.ink, b.ink_weak, b.ink_ground, b.ink_hot = parent.ink, parent.ink_weak, parent.ink_ground, parent.ink_hot
+		if !has_mod || mod.fg == nil { b.target_text = ink_for_state(s, parent, b.target_text) }
+	}
+	if .Disabled in b.flags {
+		// neutral look: an accent or danger fill would keep its colour while its text faded away
+		plain := []string{"button"}
+		if b.target_bg.a > DISABLED_NEUTRAL_MIN_ALPHA { b.target_bg = theme_lookup(s.theme, plain, "background") }
+		if b.target_border.a > DISABLED_NEUTRAL_MIN_ALPHA { b.target_border = theme_lookup(s.theme, plain, "border") }
+		b.target_text = theme_lookup(s.theme, nil, "weak text")
+	}
+	// colours jump to their targets (states show at once), except while a palette change cross-fades or when the theme
+	// asks for transitions
+	fading := s.time_ms < s.fade_until_ms || (s.theme != nil && s.theme.transition_ms > 0)
+	if b.first_build == s.build_index || s.anim_rate == 0 || !fading {
+		b.bg, b.border, b.text_color = b.target_bg, b.target_border, b.target_text
+	} else {
+		rate := state_rate(s)
+		busy := false
+		approach :: proc(cur: ^Color, target: Color, rate: f32, busy: ^bool) {
+			d: f32
+			for i in 0 ..< 4 { d = max(d, abs(target[i] - cur[i])) }
+			if d < COLOR_SETTLED_EPS { cur^ = target; return }
+			cur^ += (target - cur^) * rate
+			busy^ = true
+		}
+		approach(&b.bg, b.target_bg, rate, &busy)
+		approach(&b.border, b.target_border, rate, &busy)
+		approach(&b.text_color, b.target_text, rate, &busy)
+		if busy { s.anim_busy = true }
+	}
+
+	if .Focusable in b.flags && .Disabled not_in b.flags && s.tab_skip == 0 {
+		collections.append(&s.focus_order, Focus_Entry{key = b.key, modal = s.modal_stack.count > 0 ? s.modal_stack.data[s.modal_stack.count - 1].order : 0})
+	}
+
+	// link into the parent
+	b.parent = parent
+	if parent.last != nil { parent.last.next = b; b.prev = parent.last } else { parent.first = b }
+	parent.last = b
+	parent.child_count += 1
+	return b
+}
+
+@(private)
+apply_mod :: proc(st: ^Style, m: Style_Mod) {
+	if v, ok := m.width.?; ok { st.pref[.X] = v }
+	if v, ok := m.height.?; ok { st.pref[.Y] = v }
+	if v, ok := m.font.?; ok { st.font = v }
+	if v, ok := m.font_size.?; ok { st.font_size = v }
+	if v, ok := m.text_pad.?; ok { st.text_pad = v }
+	if v, ok := m.text_align.?; ok { st.text_align, st.text_aligned = v, true }
+	if v, ok := m.radius.?; ok { st.radius = v }
+	if v, ok := m.transparency.?; ok { st.transparency = v }
+	if v, ok := m.squish.?; ok { st.squish = v }
+	st.extra_flags += m.flags
+}
+
+////////////////////////////////
+// Style, parent and tag scopes
+
+// `if style({...}) { ... }`: override the style for the block.
+style :: proc(m: Style_Mod) -> bool #expand {
+	__deferred_r0 := __style_impl(m)
+	defer pop_style()
+	return __deferred_r0
+}
+
+@(private = "file")
+__style_impl :: proc(m: Style_Mod) -> bool {
+	st := top_style()^
+	apply_mod(&st, m)
+	if v, ok := m.cursor.?; ok { st.cursor = v }
+	collections.append(&gs().style_stack, st)
+	return true
+}
+
+pop_style :: proc() { (collections.pop(&gs().style_stack) or_else {}) }
+
+// Override the style for the next box only (also the only way to set `axis`, `fixed_*`, `bg`, `border`, `fg`).
+next :: proc(m: Style_Mod) {
+	gs().next_mod = m
+	gs().has_next = true
+}
+
+// A widget that builds nothing this frame (a closed dialog, a skipped item): what `next` and `a11y` said was for its box,
+// not for the one after it.
+@(private)
+next_drop :: proc(s: ^State) {
+	s.has_next = false
+	s.next_mod = {}
+	s.next_zoom_zone = nil
+	s.a11y.has_next = false
+}
+
+parent :: proc(b: ^Box) -> bool #expand {
+	__deferred_r0 := __parent_impl(b)
+	defer pop_parent()
+	return __deferred_r0
+}
+
+@(private = "file")
+__parent_impl :: proc(b: ^Box) -> bool {
+	collections.append(&gs().parent_stack, b)
+	return true
+}
+
+pop_parent :: proc() { (collections.pop(&gs().parent_stack) or_else {}) }
+
+// `if tags("card", "accent") { ... }`: push theme tags for the block.
+tags :: proc(names: ..string) -> bool #expand {
+	__deferred_r0 := __tags_impl(..names)
+	defer pop_tags()
+	return __deferred_r0
+}
+
+@(private = "file")
+__tags_impl :: proc(names: ..string) -> bool {
+	push_tags(..names)
+	return true
+}
+
+push_tags :: proc(names: ..string) {
+	s := gs()
+	collections.append(&s.tag_marks, s.tag_stack.count)
+	for n in names {
+		collections.append(&s.tag_stack, n)
+		collections.append(&s.tag_keys, key_from_string(s.tag_keys.count > s.tag_base ? s.tag_keys.data[s.tag_keys.count - 1] : 0, n))
+	}
+	push_tags_key(s)
+}
+
+// Tags that start afresh: what is built until pop_tags_isolated wears these alone, not the tags around it (a menu
+// opened from inside a field is a menu, not a field's).
+push_tags_isolated :: proc(names: ..string) {
+	s := gs()
+	collections.append(&s.tag_bases, s.tag_base)
+	s.tag_base = s.tag_stack.count
+	push_tags(..names)
+}
+
+pop_tags_isolated :: proc() {
+	s := gs()
+	pop_tags()
+	s.tag_base = (collections.pop(&s.tag_bases) or_else {})
+}
+
+pop_tags :: proc() {
+	s := gs()
+	mark := (collections.pop(&s.tag_marks) or_else {})
+	_ = collections.resize(&s.tag_stack, mark)
+	_ = collections.resize(&s.tag_keys, mark)
+}
+
+@(private)
+current_tags_key :: proc(s: ^State) -> Key {
+	if s.tag_keys.count <= s.tag_base { return 0 }
+	k := s.tag_keys.data[s.tag_keys.count - 1]
+	if _, ok := collections.get(&s.tag_sets, k); !ok {
+		cp := (mem.make_slice(string, s.tag_stack.count - s.tag_base, frame_allocator()) or_else nil)
+		copy(cp, collections.to_slice(&s.tag_stack)[s.tag_base:])
+		collections.set(&s.tag_sets, k, cp)
+	}
+	return k
+}
+
+@(private)
+push_tags_key :: proc(s: ^State) { _ = current_tags_key(s) }
+
+// `if disabled(!enabled) { ... }`: when `cond` is true, every box built in the block is disabled: no clicks,
+// no hover, no keyboard focus, and it fades to a muted look. Scopes nest; `disabled(false)` changes nothing.
+disabled :: proc(cond: bool = true) -> bool #expand {
+	__deferred_r0 := __disabled_impl(cond)
+	defer pop_disabled()
+	return __deferred_r0
+}
+
+@(private = "file")
+__disabled_impl :: proc(cond: bool = true) -> bool {
+	push_disabled(cond)
+	return true
+}
+
+@(private)
+push_disabled :: proc(cond: bool) {
+	collections.append(&gs().disabled_stack, cond)
+	if cond { gs().disabled_depth += 1 }
+}
+
+pop_disabled :: proc() {
+	if (collections.pop(&gs().disabled_stack) or_else {}) { gs().disabled_depth -= 1 }
+}
+
+// `if tab_stops(false) { ... }`: the widgets built in the block are no Tab stops (Tab and the arrow keys skip them);
+// they still take the focus when clicked or through set_focus. For rows of a list whose editors only the active row
+// should offer, and the like. Scopes nest; `tab_stops(true)` changes nothing.
+tab_stops :: proc(on: bool) -> bool #expand {
+	__deferred_r0 := __tab_stops_impl(on)
+	defer pop_tab_stops()
+	return __deferred_r0
+}
+
+@(private = "file")
+__tab_stops_impl :: proc(on: bool) -> bool {
+	collections.append(&gs().tab_stops_off, !on)
+	if !on { gs().tab_skip += 1 }
+	return true
+}
+
+pop_tab_stops :: proc() {
+	if (collections.pop(&gs().tab_stops_off) or_else {}) { gs().tab_skip -= 1 }
+}
+
+// `if muted() { ... }`: secondary content, drawn with the theme's weak text colour. Still interactive (see `disabled`).
+muted :: proc() -> bool #expand {
+	__deferred_r0 := __muted_impl()
+	defer pop_tags()
+	return __deferred_r0
+}
+
+@(private = "file")
+__muted_impl :: proc() -> bool {
+	push_tags("weak")
+	return true
+}
+
+////////////////////////////////
+// Animation helper
+
+ANIM_RATE_DEFAULT :: 40
+@(private = "file") ANIM_SETTLED_EPS :: 0.001
+
+// Eases a persistent value toward `target`. `rate` is "halvings per second of distance" (higher = faster).
+anim :: proc(key: Key, target: f32, rate: f32 = ANIM_RATE_DEFAULT, initial: Maybe(f32) = nil) -> f32 {
+	s := gs()
+	a, found := collections.get(&s.anims, key)
+	if !found { a.value = initial.? or_else target }
+	a.last_build = s.build_index
+	if s.anim_rate == 0 {
+		a.value = target
+	} else {
+		d := target - a.value
+		if abs(d) < ANIM_SETTLED_EPS { a.value = target } else {
+			a.value += d * f32(1 - math.pow(2, -f64(rate) * f64(s.dt)))
+			s.anim_busy = true
+		}
+	}
+	collections.set(&s.anims, key, a)
+	return a.value
+}
+
+// Puts the persistent value of anim `key` at `value`: the next anim(key, ...) eases from there. A place whose meaning
+// changed between two builds (a row of tabs reordered: each index now holds another tab) keeps what is drawn.
+@(private)
+anim_set :: proc(key: Key, value: f32) {
+	s := gs()
+	a := (collections.get(&s.anims, key) or_else {})
+	a.value, a.last_build = value, s.build_index
+	collections.set(&s.anims, key, a)
+}
+
+// The curve a tween follows from its start (0) to its end (1): src/md/features/transitions.md.
+Ease :: enum u8 {
+	Linear,
+	Out,      // cubic: quick at first, a soft landing (what appears or grows)
+	In_Out,   // cubic: gentle at both ends (a place that moves from one rest to another)
+	// sine: gentle at both ends, its middle half as steep as In_Out's (a morph the eye follows whole: In_Out put most of a
+	// colour's change in a third of the run, and the person saw it as a jump)
+	Sine,
+	// cubic-bezier(0.2, 0, 0, 1), Material 3's emphasized: a quick start, a long soft landing (a swap's morph: the
+	// symmetric curves read as "too linear")
+	Emphasized,
+}
+
+// Where curve `e` is at `p` (0..1, clamped).
+ease_at :: proc(e: Ease, t: f32) -> f32 {
+	p := clamp(t, 0, 1)
+	switch e {
+	case .Linear: return p
+	case .Out:    q := 1 - p; return 1 - q * q * q
+	case .In_Out:
+		if p < 0.5 { return 4 * p * p * p }
+		q := -2 * p + 2
+		return 1 - q * q * q / 2
+	case .Sine:   return 0.5 - 0.5 * turn.cos(p * 0.5)
+	case .Emphasized: return cubic_bezier_at({0.2, 0, 0, 1}, p)
+	}
+	return p
+}
+
+// An ease from (0, 0) to (1, 1) through the control points (x1, y1) and (x2, y2), as CSS's cubic-bezier(). x1 and x2
+// in 0..1 (a time has one value); y1 and y2 free (beyond 0..1: an overshoot). The debug window edits one (debug.easing).
+Cubic_Bezier :: struct { x1, y1, x2, y2: f32 }
+
+// The y of curve `c` where its x is `p` (clamped to 0..1).
+cubic_bezier_at :: proc(c: Cubic_Bezier, p: f32) -> f32 {
+	if p <= 0 { return 0 }
+	if p >= 1 { return 1 }
+	t := f64(bezier_param(c.x1, c.x2, p))
+	u := 1 - t
+	return f32(3 * u * u * t * f64(c.y1) + 3 * u * t * t * f64(c.y2) + t * t * t)
+}
+
+// The parameter t (0..1) where a cubic whose x runs 0, x1, x2, 1 reaches `x`: x(t) = x solved by Newton's steps, and by
+// bisection when a step leaves the bracket or the slope is flat (x1 or x2 at 0 flattens it at an end). x1 and x2 in 0..1.
+// A curve's segment solves its time with it (debug.curve_eval).
+bezier_param :: proc(x1, x2, x: f32) -> f32 {
+	if x <= 0 { return 0 }
+	if x >= 1 { return 1 }
+	at :: proc(a1, a2, t: f64) -> f64 { u := 1 - t; return 3 * u * u * t * a1 + 3 * u * t * t * a2 + t * t * t }
+	slope :: proc(a1, a2, t: f64) -> f64 { u := 1 - t; return 3 * u * u * a1 + 6 * u * t * (a2 - a1) + 3 * t * t * (1 - a2) }
+	X1, X2, X := f64(clamp(x1, 0, 1)), f64(clamp(x2, 0, 1)), f64(x)
+	lo, hi, t := 0.0, 1.0, X
+	for _ in 0 ..< 32 {
+		e := at(X1, X2, t) - X
+		if abs(e) < 1e-7 { break }
+		if e > 0 { hi = t } else { lo = t }
+		d := slope(X1, X2, t)
+		n := t - e / d
+		t = abs(d) > 1e-6 && n > lo && n < hi ? n : (lo + hi) / 2
+	}
+	return f32(t)
+}
+
+// Ease `e` as a cubic-bezier: the start of a program's own (debug.easing's presets). Linear and Emphasized are theirs
+// exactly; Out, In_Out and Sine as CSS approximates them (easeOutCubic, easeInOutCubic, easeInOutSine).
+ease_bezier :: proc(e: Ease) -> Cubic_Bezier {
+	switch e {
+	case .Linear:     return {0, 0, 1, 1}
+	case .Out:        return {0.33, 1, 0.68, 1}
+	case .In_Out:     return {0.65, 0, 0.35, 1}
+	case .Sine:       return {0.37, 0, 0.63, 1}
+	case .Emphasized: return {0.2, 0, 0, 1}
+	}
+	return {0, 0, 1, 1}
+}
+
+// Goes to `target` in `ms` along `ease`: for a change with a beginning and an end, where anim's long tail arrives after the eye
+// saw the move end. A new target sets off from where the value is, for the whole time. The first call shows `target` (or
+// `initial`). It asks for frames while it moves; 0 ms, or animations off: at once. The frame that starts a run from rest moves
+// nothing: the time since the last frame is not part of it. `step_max_ms` bounds what one frame adds to it: a short tween (a dialog's
+// fade) that a late frame would move by a third.
+tween :: proc(key: Key, target: f32, ms: f32, ease: Ease = .Out, initial: Maybe(f32) = nil, step_max_ms: f32 = 0) -> f32 {
+	return tween_run(key, target, ms, ease, nil, initial, step_max_ms)
+}
+
+// tween along a program's own curve (one tuned in the debug window's easing editor): the same runs, its curve the
+// cubic-bezier `curve`.
+tween_curve :: proc(key: Key, target: f32, ms: f32, curve: Cubic_Bezier, initial: Maybe(f32) = nil, step_max_ms: f32 = 0) -> f32 {
+	return tween_run(key, target, ms, .Linear, curve, initial, step_max_ms)
+}
+
+@(private)
+tween_run :: proc(key: Key, target: f32, ms: f32, ease: Ease, curve: Maybe(Cubic_Bezier), initial: Maybe(f32), step_max_ms: f32) -> f32 {
+	s := gs()
+	a, found := collections.get(&s.anims, key)
+	if !found {
+		a.value = initial.? or_else target
+		a.from, a.to = a.value, a.value
+	}
+	a.last_build = s.build_index
+	if s.anim_rate == 0 || ms <= 0 {
+		a.value, a.from, a.to = target, target, target
+	} else if target != a.to && a.value == a.to {
+		a.from, a.to, a.elapsed_s = a.value, target, 0   // (from rest, this frame is its start: the rest before it is not part of it)
+		s.anim_busy = true
+	} else if a.value != a.to || target != a.to {
+		// (turned during a run: a new run from where it is, and this frame moves it. A target that changes at every frame,
+		// a download's share, never moved when each frame was a start)
+		if target != a.to { a.from, a.to, a.elapsed_s = a.value, target, 0 }
+		// (`step_max_ms`: a late frame moves it by that much at most, not by its whole dt)
+		a.elapsed_s += step_max_ms > 0 ? min(s.dt, step_max_ms / 1000) : s.dt
+		p := min(a.elapsed_s * 1000 / ms, 1)
+		k := curve != nil ? cubic_bezier_at(curve.?, p) : ease_at(ease, p)
+		a.value = p >= 1 ? a.to : a.from + (a.to - a.from) * k
+		s.anim_busy = true
+	}
+	collections.set(&s.anims, key, a)
+	return a.value
+}
+
+// Whether the window animates: false when the desktop asks for less motion (Build_Params.animations) and the setting
+// follows it, or when the setting is Off (set_animations). A program's own motion (a row that flashes, a value that
+// pulses) asks it first.
+animations_on :: proc() -> bool { return gs().anim_rate != 0 }
+
+// Whether transitions animate: as the system asks (Build_Params.animations), or always, or never, whatever it asks.
+Animations :: enum u8 { System, On, Off }
+
+// The user's word on motion, over the system's (a preference: appearance.animations). From the next build on.
+set_animations :: proc(s: ^State, a: Animations) { s.animations = a }
+animations :: proc(s: ^State) -> Animations { return s.animations }
+
+// Asks for the next frame: a program's own animation, drawn from the clock (now_ms), is still moving.
+keep_animating :: proc() { gs().anim_busy = true }
+
+// The cross-fade's halvings per second; log2(20): the halvings that cover 95 % of the way.
+@(private = "file") PALETTE_FADE_HALVINGS_PER_S :: 60
+@(private = "file") TRANSITION_HALVINGS :: 4.32
+
+// Per-frame approach rate of colours and state values: the theme's transition (about 95 % of the way in
+// transition_ms), else the cross-fade of a palette change; 1 (at once) with animations off.
+@(private)
+state_rate :: proc(s: ^State) -> f32 {
+	if s.anim_rate == 0 { return 1 }
+	halvings: f64 = PALETTE_FADE_HALVINGS_PER_S
+	if s.theme != nil && s.theme.transition_ms > 0 { halvings = TRANSITION_HALVINGS * 1000 / f64(s.theme.transition_ms) }
+	return f32(1 - math.pow(2, -halvings * f64(s.dt)))
+}
+
+// A state value (hot_t, focus_t...) this close to its target jumps there.
+@(private = "file") STATE_SETTLED_EPS :: 0.003
+
+@(private)
+update_animations :: proc(s: ^State) {
+	// hover, press, focus and disabled: at once unless the theme asks for transitions
+	rate: f32 = 1
+	if s.theme != nil && s.theme.transition_ms > 0 { rate = state_rate(s) }
+	step :: proc(cur: ^f32, target: f32, rate: f32, busy: ^bool) {
+		d := target - cur^
+		if abs(d) < STATE_SETTLED_EPS || rate >= 1 { cur^ = target; return }
+		cur^ += d * rate
+		busy^ = true
+	}
+	autoscroll_apply(s)   // middle-click autoscroll sets its box's view_target before the ease below
+	drag_autoscroll_apply(s)   // a selecting drag near an edge does too
+	// the hot box and its ancestors (for .Hot_Within boxes)
+	chain: [HOT_ANCESTORS_MAX]Key
+	n := 0
+	if hb := ((collections.get(&s.boxes, s.hot_key) or_else {}) if s.hot_key != 0 else nil); hb != nil && hb.last_build == s.build_index {
+		for p := hb; p != nil && n < len(chain); p = p.parent { chain[n] = p.key; n += 1 }
+	}
+	// the focused box and its ancestors (for .Focus_Within boxes)
+	fchain: [HOT_ANCESTORS_MAX]Key
+	fn := 0
+	if fb := ((collections.get(&s.boxes, s.focus_key) or_else {}) if s.focus_key != 0 else nil); fb != nil && fb.last_build == s.build_index {
+		for p := fb; p != nil && fn < len(fchain); p = p.parent { fchain[fn] = p.key; fn += 1 }
+	}
+	for _me0 in s.boxes.entries { if _me0.state != .Occupied do continue; b := _me0.value;
+		if b.last_build != s.build_index { continue }
+		hot: f32 = s.hot_key == b.key ? 1 : 0
+		if .Hot_Within in b.flags && hot == 0 {
+			for k in chain[:n] { if k == b.key { hot = 1; break } }
+		}
+		active: f32 = s.active_key[.Left] == b.key ? 1 : 0
+		focus: f32 = s.focus_key == b.key ? 1 : 0
+		if .Focus_Within in b.flags && focus == 0 {
+			for k in fchain[:fn] { if k == b.key { focus = 1; break } }
+		}
+		disabled: f32 = .Disabled in b.flags ? 1 : 0
+		step(&b.hot_t, hot, rate, &s.anim_busy)
+		// (a press shows at once: one that fades in reads as lag; its release eases out)
+		if active > b.active_t { b.active_t = active } else { step(&b.active_t, active, rate, &s.anim_busy) }
+		step(&b.focus_t, focus, rate, &s.anim_busy)
+		step(&b.disabled_t, disabled, rate, &s.anim_busy)
+		if s.scrollbar_autohide && b.flags & {.View_Scroll_Y, .View_Scroll_X, .Scroll_Self} != {} { step(&b.bar_t, scrollbar_shown(s, b) ? 1 : 0, rate, &s.anim_busy) }
+		if k := scroll_marks_of(b); k != nil || b.bar_wide_t != 0 { step(&b.bar_wide_t, (k != nil && scroll_marks_wide(s, b, k)) ? 1 : 0, rate, &s.anim_busy) }
+
+		// scrolling: the offset follows the (clamped) target
+		for axis in Axis {
+			scroll_flag := axis == .X ? Box_Flag.View_Scroll_X : Box_Flag.View_Scroll_Y
+			if scroll_flag not_in b.flags { continue }
+			b.view_target[int(axis)] = clamp(b.view_target[int(axis)], 0, view_limit(b, axis))
+			if b.view_target[int(axis)] != 0 { b.view_top_held[int(axis)] = false }   // (moved off the start since view_top)
+			scroll_step(s, b, int(axis))
+		}
+	}
+}
+
+// Prints every box taller than `limit` px (id text, size, pref kinds): layout debugging aid.
+debug_dump_tall :: proc(s: ^State, limit: f32) {
+	use(s)
+	walk :: proc(b: ^Box, depth: int, limit: f32) {
+		if b.size.y > limit {
+			indent := (strings.repeat(" ", depth * 2, context.temp_allocator) or_else "")
+			_ = os.write_standard_output(fmt.to_string("{} text={:q} size={:.0f}x{:.0f} pref=({} {:.1f}, {} {:.1f}) children={} axis={}\n", indent, b.text, b.size.x, b.size.y, (proc "contextless" (_v: Size_Kind) -> string { #partial switch _v { case .None: return "None"; case .Pixels: return "Pixels"; case .Text: return "Text"; case .Percent: return "Percent"; case .Children_Sum: return "Children_Sum"; }; return "" })(b.pref[Axis.X].kind), b.pref[Axis.X].value, (proc "contextless" (_v: Size_Kind) -> string { #partial switch _v { case .None: return "None"; case .Pixels: return "Pixels"; case .Text: return "Text"; case .Percent: return "Percent"; case .Children_Sum: return "Children_Sum"; }; return "" })(b.pref[Axis.Y].kind), b.pref[Axis.Y].value, b.child_count, (proc "contextless" (_v: Axis) -> string { #partial switch _v { case .X: return "X"; case .Y: return "Y"; }; return "" })(b.layout_axis), allocator = context.allocator))
+		}
+		for c := b.first; c != nil; c = c.next { walk(c, depth + 1, limit) }
+	}
+	walk(s.root, 0, limit)
+}
+////////////////////////////////
+// Keyboard focus navigation
+
+// Tab / Shift+Tab move the focus through the Tab stops (boxes with .Focusable) in build order, wrapping around.
+// While a modal is open only its own Tab stops take part. Runs after layout, so the newly focused box can be
+// scrolled into view inside its scroll containers.
+//
+// Arrow keys move the focus spatially (to the nearest Tab stop in that direction) once a widget that does not use
+// arrows itself has the focus; sliders, text fields and open menus consume their arrows before this runs.
+@(private)
+handle_tab_navigation :: proc(s: ^State) {
+	s.tab_dir, s.tab_dir_next = s.tab_dir_next, 0
+	handle_arrow_navigation(s)
+	dir := 0
+	// (the focus moves among the stops of the dialog on top: its keys, read at the end of the build, outside its scope)
+	if key_press_any(.Tab) { dir = 1 } else if key_press_any(.Tab, {.Shift}) { dir = -1 }
+	if dir == 0 || s.focus_order.count == 0 { return }
+	stops := focus_stops(s)
+	if stops.count == 0 { return }
+	cur := -1
+	for k, i in collections.to_slice(&stops) { if k == s.focus_key { cur = i; break } }
+	next: int
+	if cur < 0 { next = dir > 0 ? 0 : stops.count - 1 } else { next = (cur + dir + stops.count) % stops.count }
+	s.focus_key = stops.data[next]
+	s.focus_visible = true
+	s.tab_dir = dir
+	scroll_focus_into_view(s)
+}
+
+// +1 / -1 when Tab / Shift+Tab moved the focus at the end of the last build (0 otherwise; valid during the next build):
+// an app that hands the focus over to content of its own when a box takes it (a document view) knows from which side
+// it came.
+tab_direction :: proc(s: ^State) -> int { return s.tab_dir }
+
+// Moves the focus as Tab (dir > 0) or Shift+Tab would, from `from` (0: from the start or the end). For an app whose
+// own content passes the focus back to the toolkit's Tab order.
+focus_step :: proc(s: ^State, from: Key, dir: int) {
+	stops := focus_stops(s)
+	n := stops.count
+	if n == 0 { return }
+	cur := -1
+	for k, i in collections.to_slice(&stops) { if k == from { cur = i; break } }
+	next: int
+	if cur < 0 { next = dir > 0 ? 0 : n - 1 } else { next = (cur + (dir > 0 ? 1 : -1) + n) % n }
+	s.focus_key = stops.data[next]
+	s.focus_visible = true
+	// (tab_direction speaks of the next build: one open now ends before it)
+	if build_of == s { s.tab_dir_next = dir > 0 ? 1 : -1 } else { s.tab_dir = dir > 0 ? 1 : -1 }
+}
+
+// The dialog that has the keyboard: the last one built that has a Tab stop (0: the page).
+@(private)
+focus_modal :: proc(s: ^State) -> int {
+	top := 0
+	for e in collections.to_slice(&s.focus_order) { top = max(top, e.modal) }
+	return top
+}
+
+// The Tab stops of the last build, in order: those of the dialog on top when there is one, else the others.
+@(private)
+focus_stops :: proc(s: ^State) -> collections.Array(Key) {
+	top := focus_modal(s)
+	stops := collections.array_make(Key, s.focus_order.count, context.temp_allocator)
+	for e in collections.to_slice(&s.focus_order) { if e.modal == top { collections.append(&stops, e.key) } }
+	return stops
+}
+
+// How much a pixel across the arrow's direction counts against a stop, next to a pixel along it.
+@(private = "file") ARROW_ACROSS_WEIGHT :: 4
+
+@(private)
+handle_arrow_navigation :: proc(s: ^State) -> bool {
+	if s.focus_key == 0 || s.menus.count > 0 || s.focus_order.count == 0 { return false }
+	cur := (collections.get(&s.boxes, s.focus_key) or_else {})
+	if cur == nil || cur.last_build != s.build_index || .Text_Input in cur.flags { return false }
+	dir: Vec2 = switch {
+	case key_press_any(.Left):  {-1, 0}
+	case key_press_any(.Right): {1, 0}
+	case key_press_any(.Up):    {0, -1}
+	case key_press_any(.Down):  {0, 1}
+	case: return false
+	}
+	top := focus_modal(s)
+	c0 := (cur.rect.min + cur.rect.max) * 0.5
+	best: Key
+	best_score := max(f32)
+	for e in collections.to_slice(&s.focus_order) {
+		if e.modal != top || e.key == cur.key { continue }
+		b := (collections.get(&s.boxes, e.key) or_else {})
+		if b == nil { continue }
+		c := (b.rect.min + b.rect.max) * 0.5
+		d := c - c0
+		along := d.x * dir.x + d.y * dir.y            // distance in the arrow direction
+		if along <= 1 { continue }
+		// distance across it; zero when the two boxes overlap on that axis (same row / same column)
+		across: f32
+		if dir.x != 0 {
+			gap := max(b.rect.min.y - cur.rect.max.y, cur.rect.min.y - b.rect.max.y)
+			across = max(gap, 0)
+		} else {
+			gap := max(b.rect.min.x - cur.rect.max.x, cur.rect.min.x - b.rect.max.x)
+			across = max(gap, 0)
+		}
+		score := along + across * ARROW_ACROSS_WEIGHT
+		if score < best_score { best_score = score; best = e.key }
+	}
+	if best == 0 { return true }   // nothing that way: the key is still ours (do not scroll the page)
+	s.focus_key = best
+	s.focus_visible = true
+	scroll_focus_into_view(s)
+	return true
+}
+
+@(private)
+scroll_focus_into_view :: proc(s: ^State) {
+	b := (collections.get(&s.boxes, s.focus_key) or_else {})
+	if b == nil { return }
+	for p := b.parent; p != nil; p = p.parent {
+		// (clear of the faded edges and of what lies over them, a strip's arrows)
+		if .View_Scroll_Y in p.flags {
+			view_reveal_box(p, b, margin = max(b.font_size, p.edge_hold[1] + p.edge_fade[1], p.edge_hold[3] + p.edge_fade[3]))
+		}
+		// (sideways: a box wider than the clear part, a table's row, leaves the view where the reader put it)
+		if .View_Scroll_X in p.flags {
+			margin := max(b.font_size, p.edge_hold[0] + p.edge_fade[0], p.edge_hold[2] + p.edge_fade[2])
+			if b.rect.max.x - b.rect.min.x <= p.size.x - 2 * margin { view_reveal_box(p, b, .X, margin) }
+		}
+	}
+}
+
+// Hash part of the id of the focused box ("" if none): handy for tests and debugging. A box that has not been built yet
+// in the build under way has none: its name lives in the arena of the build that made it, which is freed at the start of
+// the next one.
+focused_name :: proc() -> string {
+	s := gs()
+	if b, ok := collections.get(&s.boxes, s.focus_key); ok && b.last_build == s.build_index { return b.name }
+	return ""
+}

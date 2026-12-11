@@ -224,7 +224,7 @@ library_import_is_allowed :: proc "contextless" (imp: string, form: Library_Sour
 			return true
 		}
 	case .Public_Sdk:
-		if import_has_prefix(imp, "modus:") || imp == "std:binary/modus" do return true
+		if import_has_prefix(imp, "modus:") || import_has_prefix(imp, "trame:") || import_has_prefix(imp, "std:") || imp == "std:binary/modus" do return true
 		if form.is_test && import_has_prefix(imp, "internal:") do return true
 	case .Lex:
 		if lex_allows_modus_import(imp) || import_has_prefix(imp, "lex:") {
@@ -235,7 +235,7 @@ library_import_is_allowed :: proc "contextless" (imp: string, form: Library_Sour
 			return true
 		}
 	case .Application:
-		if import_has_prefix(imp, "modus:") || import_has_prefix(imp, "lex:") || import_has_prefix(imp, "internal:") || imp == "std:binary/modus" {
+		if import_has_prefix(imp, "modus:") || import_has_prefix(imp, "trame:") || import_has_prefix(imp, "std:") || import_has_prefix(imp, "lex:") || import_has_prefix(imp, "internal:") || imp == "std:binary/modus" {
 			return true
 		}
 	case .Public_Module:

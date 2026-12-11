@@ -1,0 +1,242 @@
+#+build linux
+#module platform
+
+// Drag and drop on Linux (the dragdrop module has the API and the pure helpers). The receiving and sending halves are the
+// same shape as the Windows OLE backend: a window becomes a drop target, a drag that comes over it queues Drop_* events
+// with the data in drop_data(window), and drag_start runs a drag of the system from the window. The transports differ:
+// Wayland uses wl_data_device, X11 uses the XDND protocol version 5.
+// This file holds the window's Dnd_State, the API entry points and the shared event delivery; each backend fills the
+// Drag_Data from its offer and runs the system's drag.
+
+#import "base:runtime"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+@(private) DND_SOURCE_WAIT_MS :: 60000   // a drag from the window gives up after this long without a sign of the user
+@(private) DND_FINISH_WAIT_MS :: 5000    // a target that took a drop has this long to say it is done
+@(private = "file") DRAG_THRESHOLD_PX :: 4
+
+// Where a drag from this app is, on either transport. Tracking: it follows the user. Dropped: released over a target
+// that took it, which reads the data. Finished and Abandoned are its ends: the target's answer stands, or there is none.
+@(private) Drag_Phase :: enum u8 { Idle, Tracking, Dropped, Finished, Abandoned }
+
+// Whether a drag still runs.
+@(private) drag_runs :: proc(p: Drag_Phase) -> bool { return p == .Tracking || p == .Dropped }
+
+// Whether a drag_start of this connection runs now (from any of its windows).
+@(private) own_drag_runs :: proc() -> bool { return x11c.dnd_source.phase != .Idle || wlc.drag.phase != .Idle }
+
+// The silence that ends a drag in this phase: the limit of a user who holds a button is not the one of a program that was asked.
+@(private)
+drag_limit_ms :: proc(p: Drag_Phase, w: ^Window) -> f64 { return p == .Dropped ? min(DND_FINISH_WAIT_MS, dnd_silence_ms(w)) : dnd_silence_ms(w) }
+@(private) DRAG_IMAGE_MAX_PX :: 512
+
+// What a window keeps for drag and drop (Native_Window.dnd, made on first use). Mirrors the Win32 Dnd_State fields the
+// shared logic uses; the backend-specific handles live in the per-backend conn state (wlc / x11 dnd fields).
+@(private)
+Dnd_State :: struct {
+	enabled:   bool,
+	data:      Drag_Data,          // the drag over the window, or the last one dropped (until the next enters)
+	effect:    Maybe(Drop_Effect), // the app's answer (drop_set_effect)
+	allowed:   Drop_Effects,       // the source's
+	over:      bool,               // between Drop_Enter and Drop_Leave / Drop
+	last_pos:  [2]f32,             // where the last Drop_* event said
+	sending:   bool,               // drag_start runs from this window
+	allocator: Allocator,  // the app's, when the state was made: `data` lives in it
+	sync:      Drop_Sync,          // drop_sync_set
+	sync_user: rawptr,
+	script:    collections.Array(Drag_Step), // drag_script
+	image_size, image_offset: [2]int,
+	image_held: bool,
+	silence_ms: int,               // drag_silence_limit (0: DND_SOURCE_WAIT_MS)
+}
+
+@(private)
+dnd_silence_ms :: proc(w: ^Window) -> f64 { return f64(w.dnd.silence_ms > 0 ? w.dnd.silence_ms : DND_SOURCE_WAIT_MS) }
+
+@(private)
+dnd_state :: proc(w: ^Window) -> ^Dnd_State {
+	if w.dnd == nil {
+		w.dnd, _ = memory.new(Dnd_State, context.allocator)
+		w.dnd.allocator = context.allocator
+	}
+	return w.dnd
+}
+
+// Makes the window a drop target (or no longer one). On Wayland the data-device offers come to the focused surface
+// anyway; on X11 we set the XdndAware property. False when there is no window (offscreen): synthetic drops still work.
+drop_target_enable :: proc(w: ^Window, on: bool) -> bool {
+	if w == nil || w.offscreen { return !on }
+	d := dnd_state(w)
+	if on == d.enabled { return true }
+	d.enabled = on
+	if !on { drop_left(w, d.last_pos) }
+	switch w.backend {
+	case .Wayland: // the compositor routes drags to the focused surface; nothing to register
+	case .X11:     x11_dnd_set_aware(w, on)
+	case .None:
+	}
+	return true
+}
+
+drop_target_enabled :: proc(w: ^Window) -> bool { return w.dnd != nil && w.dnd.enabled }
+
+// Prepares the calling thread for drag and drop. Nothing to do on Linux (no apartment model); always true.
+dragdrop_thread_init :: proc() -> bool { return true }
+
+// Whether drag_start can carry a window (Drag_Carry): a Wayland window whose compositor offers xdg-toplevel-drag-v1.
+drag_carry_supported :: proc(w: ^Window) -> bool { return w != nil && w.backend == .Wayland && wl_toplevel_drag_offered() }
+
+drag_threshold :: proc(w: ^Window) -> [2]f32 { return {DRAG_THRESHOLD_PX, DRAG_THRESHOLD_PX} }   // no system setting we read; the common default
+
+// Runs a drag of the system from the window. Wayland: wl_data_device.start_drag with a wl_data_source; X11: the XDND
+// source loop. Blocks until the drop or cancel; returns the chosen effect. ok = false when the backend could not start
+// it (no data, no serial). `carry` (Drag_Carry): on Wayland, a window the compositor moves with the pointer when
+// drag_carry_supported; on both, its `frame` is called on each turn of the drag's loop.
+drag_start :: proc(w: ^Window, data: Drag_Data, allowed: Drop_Effects, image: Maybe(Drag_Image) = nil, carry: Drag_Carry = Drag_Carry{}) -> (effect: Maybe(Drop_Effect), ok: bool) {
+	if w == nil { return nil, false }
+	d := dnd_state(w)
+	steps := d.script   // (this drag's, however it ends)
+	d.script = {}
+	defer collections.destroy(&steps)
+	if drag_data_empty(data) || allowed == {} { return nil, false }
+	if w.offscreen && steps.count == 0 { return nil, false }
+	d.image_held, d.image_size, d.image_offset = false, {}, {}
+	d.sending = true
+	defer d.sending = false
+	if steps.count > 0 { return drag_run_script(w, data, allowed, collections.to_slice(&steps)), true }
+	switch w.backend {
+	case .Wayland: return wl_drag_start(w, data, allowed, image, carry)
+	case .X11:     return x11_drag_start(w, data, allowed, image, carry)
+	case .None:
+	}
+	return nil, false
+}
+
+drop_self_test :: proc(w: ^Window, data: Drag_Data, pos: [2]f32, allowed: Drop_Effects) -> bool {
+	d := dnd_state(w)
+	_ctx_0 := context; _ctx_0.allocator = d.allocator; context = _ctx_0
+	drag_data_destroy(&d.data)
+	d.data = drag_data_clone(data)
+	d.allowed = allowed
+	d.over = true
+	deliver_drop(w, .Drop_Enter, pos)
+	deliver_drop(w, .Drop_Over, pos)
+	deliver_drop(w, .Drop, pos)
+	d.over = false
+	return true
+}
+
+// The picture of a drag at the size it is shown, as the servers take it: premultiplied BGRA (temporary allocator).
+@(private)
+drag_image_bgra :: proc(img: Drag_Image) -> (fit: Drag_Image, bgra: []u8) {
+	fit = drag_image_fit(img, {DRAG_IMAGE_MAX_PX, DRAG_IMAGE_MAX_PX}, context.temp_allocator)
+	bgra, _ = memory.make_slice(u8, int(fit.size.x * fit.size.y * 4), context.temp_allocator)
+	for i in 0 ..< fit.size.x * fit.size.y {
+		r, g, b, a := u32(fit.rgba[i * 4]), u32(fit.rgba[i * 4 + 1]), u32(fit.rgba[i * 4 + 2]), u32(fit.rgba[i * 4 + 3])
+		bgra[i * 4], bgra[i * 4 + 1], bgra[i * 4 + 2], bgra[i * 4 + 3] = u8(b * a / 255), u8(g * a / 255), u8(r * a / 255), u8(a)
+	}
+	return
+}
+
+////////////////////////////////
+// shared event delivery (the backends call this with the data already read into d.data)
+
+// Delivers a Drop_* event to the app: queued for the next poll, or (while a drag_start of this thread runs, from this
+// window or another, and the app asked with drop_sync_set) handed to the app at once: its frame cannot run before the
+// drag ends, and a tab dragged over another of its windows must show where it lands. Returns the effect to tell the system.
+@(private)
+deliver_drop :: proc(w: ^Window, kind: Event_Kind, pos: [2]f32, mods: Modifiers = {}) -> Maybe(Drop_Effect) {
+	d := w.dnd
+	if d == nil { return nil }
+	d.last_pos = pos
+	ev := Event{kind = kind, pos = pos, mods = mods, drop_allowed = d.allowed, stamp = time.monotonic_now()}
+	if (d.sending || own_drag_runs()) && d.sync != nil {
+		e := d.sync(d.sync_user, w, ev)
+		if kind == .Drop_Leave { return nil }
+		d.effect = e
+		return e
+	}
+	collections.append(&w.events, ev)
+	return kind == .Drop_Leave ? nil : d.effect
+}
+
+// A drag over the window is over: its Drop_Leave, when one was over it. What a backend does for a leave of the system's, a
+// source that died, a window that stops taking drops.
+@(private)
+drop_left :: proc(w: ^Window, pos: [2]f32) {
+	d := w.dnd
+	if d == nil || !d.over { return }
+	d.over = false
+	deliver_drop(w, .Drop_Leave, pos)
+}
+
+// The app's last answer, when the source allows it. A drag of this very process (over the window it started from or
+// another of its windows), with no drop_sync_set: the thread is in drag_start and cannot answer before the drop, the
+// convention does.
+@(private)
+dnd_answer :: proc(w: ^Window) -> Maybe(Drop_Effect) {
+	d := w.dnd
+	if d == nil { return nil }
+	if e, ok := d.effect.?; ok && e in d.allowed { return e }
+	if (d.sending && d.sync == nil) || (!d.sending && own_drag_runs()) { return drop_effect_for(d.allowed, {}) }
+	return nil
+}
+
+// A scripted drag (drag_script): feed the window's own drop target along the steps, as a drag that came back over it.
+@(private)
+drag_run_script :: proc(w: ^Window, data: Drag_Data, allowed: Drop_Effects, steps: []Drag_Step) -> Maybe(Drop_Effect) {
+	d := dnd_state(w)
+	_ctx_0 := context; _ctx_0.allocator = d.allocator; context = _ctx_0
+	drag_data_destroy(&d.data)
+	d.data = drag_data_clone(data)
+	d.allowed = allowed
+	d.effect = nil   // (a new drag: nothing accepted until the app says so, as DragEnter on Windows)
+	inside := false
+	result: Maybe(Drop_Effect)
+	for s, i in steps {
+		now := s.pos.x >= 0 && s.pos.y >= 0 && s.pos.x < f32(w.size.x) && s.pos.y < f32(w.size.y)
+		first, second := drag_script_calls(inside, now, i == len(steps) - 1)
+		for call in ([]Drag_Script_Call{first, second}) {
+			switch call {
+			case .None, .Cancel:
+			case .Enter: d.over = true; deliver_drop(w, .Drop_Enter, s.pos, s.mods)
+			case .Over:  deliver_drop(w, .Drop_Over, s.pos, s.mods)
+			case .Leave: d.over = false; deliver_drop(w, .Drop_Leave, s.pos, s.mods)
+			case .Drop:  d.over = false; result = deliver_drop(w, .Drop, s.pos, s.mods)
+			}
+		}
+		inside = now
+	}
+	return result
+}
+
+@(private)
+dnd_destroy :: proc(w: ^Window) {
+	d := w.dnd
+	if d == nil { return }
+	_ctx_0 := context; _ctx_0.allocator = d.allocator; context = _ctx_0
+	drag_data_destroy(&d.data)
+	collections.destroy(&d.script)
+	memory.free(d, context.allocator)
+	w.dnd = nil
+}
+
+// The MIME types the drag over the window offers, from its Drop_Enter on: what a target judges a drop by before it comes
+// (the data is read at the drop: the source serves each type over a pipe or a selection). Temporary allocator.
+drop_types :: proc(w: ^Window, allocator: Allocator = context.temp_allocator) -> []string {
+	out := collections.array_make(string, 0, allocator)
+	if w == nil || w.dnd == nil || !w.dnd.over { return collections.to_slice(&out) }
+	switch w.backend {
+	case .Wayland:
+		// (a drag of this very process: its own data's types)
+		if wlc.drag.phase != .Idle { for m in drag_data_mimes(wlc.drag.data) { collections.append(&out, m) }; return collections.to_slice(&out) }
+		if wlc.dnd_window == w { for m in collections.to_slice(&wlc.dnd_mimes) { collections.append(&out, m) } }
+	case .X11:
+		if x11c.dnd_target.window == w { for t in collections.to_slice(&x11c.dnd_target.types) { collections.append(&out, x11_atom_name(t)) } }
+	case .None:
+	}
+	return collections.to_slice(&out)
+}

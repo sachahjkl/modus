@@ -1,0 +1,19 @@
+#+build !windows
+#+build !linux
+#module desktop
+
+// Where the toolkit does not read the system's icons: none (the program draws its own).
+
+#import "base:runtime"
+#import "std:strings"
+
+@(private)
+icon_key_native :: proc(path: string, folder: bool, allocator: Allocator) -> string {
+	return (strings.clone(folder ? "folder" : "file", allocator) or_else "")
+}
+
+@(private)
+icon_of_path_native :: proc(path: string, folder: bool, size, choose: int, allocator: Allocator) -> (icon: File_Icon, ok: bool) { return }
+
+@(private)
+theme_icon_native :: proc(name: string, size: int, allocator: Allocator) -> (icon: File_Icon, ok: bool) { return }

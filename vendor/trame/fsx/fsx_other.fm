@@ -1,0 +1,129 @@
+#+build !windows
+#+build !linux
+#+build !darwin
+#+build !freebsd
+#+build !openbsd
+#+build !netbsd
+#module fsx
+
+#import "std:os"
+#import "std:strings"
+
+// Fallback filesystem operations for capability-based / freestanding targets
+// (Modus has no ambient POSIX filesystem; apps use modus:storage / Powerbox).
+
+@(private)
+writer_temp_open :: proc(path: string, private: bool) -> (os.File, bool) {
+	_ = path
+	_ = private
+	return {}, false
+}
+
+write_parts :: proc(path: string, parts: [][]byte, flush: bool, private: bool = false) -> bool {
+	_ = path
+	_ = parts
+	_ = flush
+	_ = private
+	return false
+}
+
+@(private)
+write_over :: proc(tmp, target: string, data: []byte, o: Write_Options, rep: ^Write_Report) -> bool {
+	_ = tmp
+	_ = target
+	_ = data
+	_ = o
+	_ = rep
+	return false
+}
+
+@(private)
+temp_form :: proc(named: string, allocator: Allocator, loc: Source_Place) -> string {
+	_ = loc
+	return system_form(named, allocator)
+}
+
+@(private)
+system_form :: proc(path: string, allocator: Allocator) -> string {
+	p := strings.trim_right(path, "/")
+	return (strings.clone(p == "" ? path[:min(len(path), 1)] : p, allocator) or_else "")
+}
+
+replace :: proc(from, to: string, durable: bool) -> bool {
+	_ = from
+	_ = to
+	_ = durable
+	return false
+}
+
+delete_file :: proc(path: string, loc := #caller_location) -> bool {
+	_ = path
+	_ = loc
+	return false
+}
+
+stat :: proc(path: string, loc := #caller_location) -> (size: i64, stamp: i64, ok: bool) {
+	_ = path
+	_ = loc
+	return 0, 0, false
+}
+
+@(private)
+read_open :: proc(path: string, max_size: i64, allocator: Allocator) -> (buf: []byte, got: Read_Got) {
+	_ = path
+	_ = max_size
+	_ = allocator
+	return nil, .No
+}
+
+read_at :: proc(path: string, offset: i64, buf: []byte, loc := #caller_location) -> (n: int, ok: bool) {
+	_ = path
+	_ = offset
+	_ = buf
+	_ = loc
+	return 0, false
+}
+
+make_dirs :: proc(dir: string, loc := #caller_location) -> bool {
+	_ = dir
+	_ = loc
+	return false
+}
+
+private_dir :: proc(dir: string, loc := #caller_location) -> bool {
+	_ = dir
+	_ = loc
+	return false
+}
+
+list_files :: proc(dir: string, allocator: Allocator = context.temp_allocator, loc := #caller_location) -> []Dir_File {
+	_ = dir
+	_ = allocator
+	_ = loc
+	return nil
+}
+
+read_folder :: proc(dir: string, allocator: Allocator = context.allocator, loc := #caller_location) -> ([]Folder_Entry, os.Error) {
+	_ = dir
+	_ = allocator
+	_ = loc
+	return nil, .Unsupported
+}
+
+path_kind :: proc(path: string, loc := #caller_location) -> Path_Kind {
+	_ = path
+	_ = loc
+	return .Absent
+}
+
+entry_identity :: proc(path: string, loc := #caller_location) -> (volume, index: u64, ok: bool) {
+	_ = path
+	_ = loc
+	return 0, 0, false
+}
+
+stat_follow :: proc(path: string, loc := #caller_location) -> (kind: Path_Kind, size: i64) {
+	_ = path
+	_ = loc
+	return .Absent, 0
+}

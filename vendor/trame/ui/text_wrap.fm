@@ -1,0 +1,208 @@
+#module ui
+
+#import "base:runtime"
+#import "std:math"
+#import "std:text/utf8"
+#import "../draw"
+#import "../font"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// Wrapped text: a box with .Text_Wrap breaks its text into lines at its width (greedy, at spaces; a word longer than
+// the line is broken between characters; "\n" always breaks). With a .Text height it is as tall as its lines: the
+// height is resolved in the Y pass, once the X pass gave the box its width.
+
+// Byte ranges [start, end) of the lines of `text` laid out in `width` pixels (trailing spaces of a line excluded).
+wrap_lines :: proc(f: font.Font_Id, size: f32, text: string, width: f32, allocator: Allocator = context.temp_allocator) -> [][2]int {
+	lines := collections.array_make([2]int, 4, allocator)
+	if text == "" { return collections.to_slice(&lines) }
+	w := max(width, 1)
+	para_start := 0
+	for para_start <= len(text) {
+		para_end := para_start
+		for para_end < len(text) && text[para_end] != '\n' { para_end += 1 }
+		// A paragraph measured whole (kerned, as a label measures it) that fits stays one line. The clusters' advances added
+		// one by one go past that width: a box as wide as its text (a tooltip) would break its last letter off.
+		if para_end > para_start && font.text_width(gs().fonts, f, size, text[para_start:para_end]) <= w {
+			collections.append(&lines, [2]int{para_start, trim_end(text, para_start, para_end)})
+			if para_end >= len(text) { break }
+			para_start = para_end + 1
+			continue
+		}
+		start := para_start
+		for {
+			for start < para_end && text[start] == ' ' && start > para_start { start += 1 }
+			if start >= para_end { if start == para_start { collections.append(&lines, [2]int{start, start}) }; break }
+			// longest prefix that fits, ending at a space if there is one
+			// (by grapheme cluster: an emoji sequence or a letter with its marks is measured whole and never cut)
+			x: f32
+			i := start
+			last_space := -1
+			it := utf8.decode_grapheme_iterator_make(text[start:para_end])
+			for {
+				cl, gr, more := utf8.decode_grapheme_iterate(&it)
+				if !more { break }
+				at := start + gr.byte_index
+				adv: f32
+				if len(cl) == 1 {
+					r, _ := utf8.decode_rune_in_string(cl)
+					adv = font.glyph(gs().fonts, f, size, r).advance
+				} else {
+					adv = font.text_width(gs().fonts, f, size, cl)
+				}
+				if x + adv > w && at > start { i = at; break }
+				if cl == " " { last_space = at }
+				x += adv
+				i = at + len(cl)
+			}
+			if i >= para_end { collections.append(&lines, [2]int{start, trim_end(text, start, para_end)}); break }
+			cut := last_space > start ? last_space : i
+			collections.append(&lines, [2]int{start, trim_end(text, start, cut)})
+			start = cut
+		}
+		if para_end >= len(text) { break }
+		para_start = para_end + 1
+	}
+	return collections.to_slice(&lines)
+}
+
+// Wrapped lines are kept between builds: a paragraph is wrapped once for a given text, font, size and width, then
+// only looked up (layout and drawing both ask, every frame). Entries not used for WRAP_CACHE_KEEP builds go.
+WRAP_CACHE_KEEP :: 120
+// How often the wrapped-text and the rich-text caches look for what to drop.
+@(private) CACHE_TRIM_INTERVAL_BUILDS :: 30
+
+Wrap_Key :: struct {
+	text_hash: u64,
+	text_len:  int,
+	font:      font.Font_Id,
+	size:      f32,
+	width:     f32,
+}
+
+Wrap_Entry :: struct {
+	lines:      [][2]int,   // heap
+	last_build: u64,
+	widest:     f32,        // an entry of width 0 (widest_word_cached): the widest word
+}
+
+// Lines of `text` at `width` from the cache (wrapped and remembered the first time).
+wrap_lines_cached :: proc(f: font.Font_Id, size: f32, text: string, width: f32) -> [][2]int {
+	s := gs()
+	if text == "" { return nil }
+	k := Wrap_Key{text_hash = hash_bytes(transmute([]u8)text), text_len = len(text), font = f, size = size, width = max(width, 1)}
+	if e := collections.get_ptr(&s.wrap_cache, k); e != nil {
+		e.last_build = s.build_index
+		return e.lines
+	}
+	lines := wrap_lines(f, size, text, width, os.heap_allocator())
+	collections.set(&s.wrap_cache, k, {lines = lines, last_build = s.build_index})
+	return lines
+}
+
+// The width of the widest word of `text` (words are between spaces and line ends), measured as wrap_lines measures a line
+// (cluster by cluster): at this width or more, wrap_lines breaks only between words. Kept in the wrap cache (width 0).
+widest_word_cached :: proc(f: font.Font_Id, size: f32, text: string) -> f32 {
+	s := gs()
+	if text == "" { return 0 }
+	k := Wrap_Key{text_hash = hash_bytes(transmute([]u8)text), text_len = len(text), font = f, size = size, width = 0}
+	if e := collections.get_ptr(&s.wrap_cache, k); e != nil {
+		e.last_build = s.build_index
+		return e.widest
+	}
+	widest := widest_word(f, size, text)
+	collections.set(&s.wrap_cache, k, {last_build = s.build_index, widest = widest})
+	return widest
+}
+
+@(private = "file")
+widest_word :: proc(f: font.Font_Id, size: f32, text: string) -> f32 {
+	widest, x: f32
+	it := utf8.decode_grapheme_iterator_make(text)
+	for {
+		cl, _, more := utf8.decode_grapheme_iterate(&it)
+		if !more { break }
+		if cl == " " || cl == "\n" || cl == "\r\n" { x = 0; continue }
+		if len(cl) == 1 {
+			r, _ := utf8.decode_rune_in_string(cl)
+			x += font.glyph(gs().fonts, f, size, r).advance
+		} else {
+			x += font.text_width(gs().fonts, f, size, cl)
+		}
+		widest = max(widest, x)
+	}
+	return widest
+}
+
+@(private)
+wrap_cache_trim :: proc(s: ^State) {
+	if s.build_index % CACHE_TRIM_INTERVAL_BUILDS != 0 { return }
+	dead := collections.array_make(Wrap_Key, 0, context.temp_allocator)
+	for _me0 in s.wrap_cache.entries { if _me0.state != .Occupied do continue; k := _me0.key; e := _me0.value; if e.last_build + WRAP_CACHE_KEEP < s.build_index { collections.append(&dead, k) } }
+	for k in collections.to_slice(&dead) {
+		e := (collections.get(&s.wrap_cache, k) or_else {})
+		memory.free(e.lines, os.heap_allocator())
+		collections.remove(&s.wrap_cache, k)
+	}
+}
+
+@(private)
+wrap_cache_destroy :: proc(s: ^State) {
+	for _me0 in s.wrap_cache.entries { if _me0.state != .Occupied do continue; e := _me0.value; memory.free(e.lines, os.heap_allocator()) }
+	collections.destroy(&s.wrap_cache)
+}
+
+// Number of wrapped paragraphs kept (tests, statistics).
+wrap_cache_len :: proc(s: ^State) -> int { return s.wrap_cache.count }
+
+@(private)
+trim_end :: proc(text: string, start, end: int) -> int {
+	e := end
+	for e > start && text[e - 1] == ' ' { e -= 1 }
+	return e
+}
+
+@(private)
+line_height_of :: proc(b: ^Box) -> f32 {
+	m := font.metrics(gs().fonts, b.font, b.font_size)
+	return math.ceiling(m.line_height)
+}
+
+@(private)
+draw_wrapped_text :: proc(s: ^State, dc: ^draw.Context, b: ^Box) {
+	m := font.metrics(s.fonts, b.font, b.font_size)
+	lh := math.ceiling(m.line_height)
+	inner := b.size.x - 2 * b.text_pad   // the width layout wrapped at (the rect is rounded to pixels)
+	lines := wrap_lines_cached(b.font, b.font_size, b.text, inner)
+	total := f32(len(lines)) * lh
+	y := (b.rect.min.y + b.rect.max.y) * 0.5 - total * 0.5   // the block of lines is centred like single-line text
+	for l in lines {
+		line := b.text[l[0]:l[1]]
+		lw := font.text_width(s.fonts, b.font, b.font_size, line)
+		x: f32
+		switch b.text_align {
+		case .Left:   x = b.rect.min.x + b.text_pad
+		case .Center: x = (b.rect.min.x + b.rect.max.x - lw) * 0.5
+		case .Right:  x = b.rect.max.x - b.text_pad - lw
+		}
+		baseline := y + (lh + m.ascent - m.descent) * 0.5
+		draw.text(dc, b.font, b.font_size, {math.round(x), math.round(baseline)}, b.text_color, line)
+		y += lh
+	}
+}
+
+// Text that wraps at the width it is given (full width unless `next` says otherwise) and is as tall as its lines.
+// Content, so selectable (src/md/features/text-selection.md); `selectable = false` for a control's part.
+paragraph :: proc(id: string, selectable: bool = true) -> Signal {
+	s := gs()
+	m := s.has_next ? s.next_mod : Style_Mod{}
+	if m.width == nil { m.width = fill() }
+	if m.height == nil { m.height = text_size() }
+	s.next_mod = m
+	s.has_next = true
+	flags := Box_Flags{.Draw_Text, .Text_Wrap, .No_Text_Trunc}
+	if selectable { flags += {.Selectable} }
+	b := build_box(flags, id)
+	return signal(b)
+}

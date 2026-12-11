@@ -1,0 +1,115 @@
+#module svg
+
+#import "std:math"
+draw :: #import "../draw"
+font :: #import "../font"
+#import "std:collections"
+#import "std:os"
+
+// How a drawing is drawn: in the program's fonts (a text says only bold or not), its colours through `recolor` (sRGB in,
+// sRGB out: a program's theme), nil: as they are.
+Draw_Options :: struct {
+	regular, bold: font.Font_Id,
+	recolor:       proc(c: Color, user: rawptr) -> Color,
+	user:          rawptr,
+}
+
+// Its size on screen at `scale` (its viewBox's width and height times it).
+size :: proc(doc: ^Document, scale: f32) -> Vec2 { return {doc.view[2], doc.view[3]} * scale }
+
+// Draws it with its top left corner at `at`, `scale` screen pixels per unit of its viewBox. The paths are built in screen
+// space: curves are as smooth and strokes as wide as the scale makes them.
+draw_doc :: proc(dc: ^draw.Context, doc: ^Document, at: Vec2, scale: f32, o: Draw_Options) {
+	to :: proc(doc: ^Document, at: Vec2, scale: f32, p: Vec2) -> Vec2 { return at + (p - Vec2{doc.view[0], doc.view[1]}) * scale }
+	for item in collections.to_slice(&doc.items) {
+		switch it in item {
+		case Shape:
+			p := draw.path_make(allocator = context.temp_allocator)
+			for s in it.segs {
+				switch s.kind {
+				case .Move:  draw.path_move_to(&p, to(doc, at, scale, s.p))
+				case .Line:  draw.path_line_to(&p, to(doc, at, scale, s.p))
+				case .Quad:  draw.path_quad_to(&p, to(doc, at, scale, s.c1), to(doc, at, scale, s.p))
+				case .Cubic: draw.path_cubic_to(&p, to(doc, at, scale, s.c1), to(doc, at, scale, s.c2), to(doc, at, scale, s.p))
+				case .Close: draw.path_close(&p)
+				}
+			}
+			if c, ok := it.fill.?; ok && c.a > 0 { draw.path_fill(dc, &p, linear(c, o), it.evenodd) }
+			if c, ok := it.stroke.?; ok && c.a > 0 && it.stroke_width > 0 {
+				w := max(it.stroke_width * scale, MIN_STROKE_PX)
+				if len(it.dash) > 0 { dashed(dc, &p, w, linear(c, o), it.dash, scale) } else { draw.path_stroke(dc, &p, w, linear(c, o)) }
+			}
+		case Text:
+			id := it.bold && o.bold != 0 ? o.bold : o.regular
+			sz := it.size * scale
+			if id == 0 || sz < MIN_TEXT_PX { continue }
+			w := font.text_width(dc.fonts, id, sz, it.text)
+			x := to(doc, at, scale, it.at)
+			switch it.anchor {
+			case .Start:
+			case .Middle: x.x -= w * 0.5
+			case .End:    x.x -= w
+			}
+			draw.text(dc, id, sz, x, linear(it.color, o), it.text)
+		}
+	}
+}
+
+// (finer than this, a line or a letter is not seen: a stroke stays a hairline, a text too small is left out)
+@(private) MIN_STROKE_PX :: 0.75
+@(private) MIN_TEXT_PX :: 3
+
+@(private)
+linear :: proc(c: Color, o: Draw_Options) -> draw.Color {
+	v := o.recolor != nil ? o.recolor(c, o.user) : c
+	return draw.srgb(v.r, v.g, v.b, v.a)
+}
+
+// A stroke in dashes: on and off along each contour of the flattened path, the pattern's lengths at `scale`.
+@(private)
+dashed :: proc(dc: ^draw.Context, p: ^draw.Path, width: f32, color: draw.Color, pattern: []f32, scale: f32) {
+	for k in collections.to_slice(&p.contours) {
+		for run in dash_runs(collections.to_slice(&p.points)[k.first:][:k.count], k.closed, pattern, scale) { draw.polyline(dc, run, width, color) }
+	}
+}
+
+// The dashes of one polyline (`closed`: back to its first point): the runs of points where the pattern is on, its
+// lengths at `scale` (in the temp allocator). A pattern of nothing is the whole line.
+@(private)
+dash_runs :: proc(pts: []Vec2, closed: bool, pattern: []f32, scale: f32) -> [][]Vec2 {
+	runs := collections.array_make([]Vec2, 0, context.temp_allocator)
+	if len(pts) < 2 { return collections.to_slice(&runs) }
+	total: f32
+	for d in pattern { total += d }
+	if total <= 0 {
+		all := collections.array_make(Vec2, 0, context.temp_allocator)
+		collections.append_slice(&all, pts)
+		if closed { collections.append(&all, pts[0]) }
+		collections.append(&runs, collections.to_slice(&all))
+		return collections.to_slice(&runs)
+	}
+	n := len(pts) + (closed ? 1 : 0)
+	i, left, on := 0, max(pattern[0] * scale, 0.5), true
+	run := collections.array_make(Vec2, 0, context.temp_allocator)
+	collections.append(&run, pts[0])
+	for j in 1 ..< n {
+		a, b := pts[j - 1], pts[j % len(pts)]
+		seg := math.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
+		t: f32 = 0
+		for seg - t > left {
+			t += left
+			q := a + (b - a) * (t / seg)
+			collections.append(&run, q)
+			if on { collections.append(&runs, collections.to_slice(&run)) }
+			run = collections.array_make(Vec2, 0, context.temp_allocator)
+			if !on { collections.append(&run, q) }
+			on = !on
+			i = (i + 1) % len(pattern)
+			left = max(pattern[i] * scale, 0.5)
+		}
+		left -= seg - t
+		if on { collections.append(&run, b) }
+	}
+	if on && run.count > 1 { collections.append(&runs, collections.to_slice(&run)) }
+	return collections.to_slice(&runs)
+}

@@ -1,0 +1,9 @@
+#+build windows
+#module site
+
+fmt :: #import "std:format"
+#import "std:os"
+
+// A process ended by its number (os.process_open does not ask for the right to end what it opens).
+@(private)
+site_kill :: proc(pid: int) { run_quiet({"taskkill", "/F", "/PID", fmt.temp("{}", pid)}) }

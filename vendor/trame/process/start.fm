@@ -1,0 +1,189 @@
+#module process
+
+// Children: one started (start), one run to its end with its output (run), a pipe for a child (pipe). Starting a
+// process is not safe from two threads at once. Linux's fork copies the memory while another thread can hold a lock the
+// child then needs. Windows' CreateProcess gives the child every inheritable handle of the process, a pipe end made for
+// another child too, and that child's reader then never sees its end. So every start holds one lock of the package, and
+// only around the spawn: a child that runs for minutes never holds up another start. The intent:
+// src/md/features/child-processes.md.
+
+#import "base:runtime"
+fmt :: #import "std:format"
+#import "std:io"
+#import "std:os"
+#import "std:sync"
+thread :: #import "std:threads"
+base :: #import "../base"
+#import "std:collections"
+#import "std:memory"
+#import "base:target"
+#import "std:temporal"
+
+@(private) start_lock: sync.Mutex
+
+// What run gives a child besides its command.
+Run_Options :: struct {
+	dir:   string,     // its working folder ("": this process's)
+	env:   []string,   // its whole environment, "NAME=value" (nil: this process's)
+	input: string,     // written to its standard input, which then closes ("": an empty input)
+}
+
+// What a child said and how it ended.
+Ran :: struct {
+	started: bool,    // it started (false: stderr says why)
+	ok:     bool,     // it started and exited with 0
+	code:   int,      // its exit code; -1 when it did not start or did not exit
+	stdout: string,   // what it wrote on its standard output
+	stderr: string,   // what it wrote on its standard error; when it did not start, why
+}
+
+// Starts a child, the lock held around the spawn only. The ends of desc.stdin, stdout and stderr are inherited by this
+// child alone (Windows: they are inheritable during the spawn, then as they were). A bare name is found in the absolute
+// folders of PATH (Windows: with PATHEXT), never in the current folder; Windows runs a .bat or .cmd script through
+// cmd.exe with quoting it cannot misread, and gives the child no console window (process-trees.md). A blocking call:
+// never on the interface's thread.
+// A process with more rights than its user's files (base.restricted: elevated, or a machine copy) starts only a program
+// by its full path in a folder that only an administrator writes: else io.Error.Permission_Denied, and nothing runs.
+start :: proc(desc: os.Process_Desc, loc := #caller_location) -> (p: os.Process, err: os.Error) {
+	base.blocking("process.start", loc)
+	// (the spawn's copies of the command and of the environment: freed here, as os.process_start did. A worker that
+	// starts children for hours never frees its temp memory itself)
+	/* temp_guard */
+	if len(desc.command) == 0 { return {}, .Invalid_Command }
+	if !base.may_start(desc.command[0]) {
+		_ = os.write_standard_error(fmt.temp("process.start: {} refused: {}\n", desc.command[0], base.restricted_reason()))
+		return {}, .Permission_Denied
+	}
+	resolved := resolve(desc.command[0], desc.env) or { return {}, .Not_Found }
+	ends := [3]os.File{desc.stdin, desc.stdout, desc.stderr}
+	sync.mutex_lock(&start_lock)
+	defer sync.mutex_unlock(&start_lock)
+	before := ends_inherit(ends)
+	p, err = spawn(desc, resolved)
+	ends_restore(ends, before)
+	return
+}
+
+// A pipe whose two ends no child inherits until start gives one of them to a child (os.pipe's are inheritable on
+// Windows: any child started meanwhile took them). Made under the start's lock, so no start sees it half made.
+pipe :: proc() -> (r, w: os.File, err: os.Error) {
+	sync.mutex_lock(&start_lock)
+	defer sync.mutex_unlock(&start_lock)
+	r, w, err = os.pipe()
+	if err != .None { return }
+	not_inherited(r)
+	not_inherited(w)
+	return
+}
+
+// Runs `command` and waits for its end: its output in `allocator`, its exit code. Its standard output and error are read
+// at once, each on its own (a child that fills one never waits for the other to be read), and `o.input` is written on a
+// thread of its own (a child may answer before it reads all of it). A blocking call: never on the interface's thread.
+run :: proc(command: []string, o: Run_Options = Run_Options{}, allocator: Allocator = context.allocator, loc := #caller_location) -> (r: Ran) {
+	base.blocking("process.run", loc)
+	r.code = -1
+	if len(command) == 0 {
+		r.stderr = fmt.to_string("{}", "no command", allocator = allocator)
+		return
+	}
+	out_r, out_w, e1 := pipe()
+	if e1 != .None {
+		r.stderr = fmt.to_string("{} cannot start: no pipe ({})", command[0], int(e1), allocator = allocator)
+		return
+	}
+	err_r, err_w, e2 := pipe()
+	if e2 != .None {
+		_ = os.close(out_r); _ = os.close(out_w)
+		r.stderr = fmt.to_string("{} cannot start: no pipe ({})", command[0], int(e2), allocator = allocator)
+		return
+	}
+	in_r, in_w: os.File
+	if o.input != "" {
+		e3: os.Error
+		in_r, in_w, e3 = pipe()
+		if e3 != .None {
+			_ = os.close(out_r); _ = os.close(out_w); _ = os.close(err_r); _ = os.close(err_w)
+			r.stderr = fmt.to_string("{} cannot start: no pipe ({})", command[0], int(e3), allocator = allocator)
+			return
+		}
+		// (a child that ends before it read its input: the write fails, the process goes on)
+		broken_pipe_ignore()
+	}
+	child, serr := start({command = command, working_dir = o.dir, env = o.env, stdin = in_r, stdout = out_w, stderr = err_w})
+	// (the child's ends are the child's: this process sees the end of its output when the child's ends go)
+	if os.file_is_valid(in_r) { _ = os.close(in_r) }
+	_ = os.close(out_w)
+	_ = os.close(err_w)
+	if serr != .None {
+		if os.file_is_valid(in_w) { _ = os.close(in_w) }
+		_ = os.close(out_r); _ = os.close(err_r)
+		r.stderr = fmt.to_string("{} cannot start: {}", command[0], int(serr), allocator = allocator)
+		return
+	}
+
+	r.started = true
+	Input :: struct { file: os.File, text: string }
+	writer: ^thread.Thread
+	if os.file_is_valid(in_w) {
+		writer = thread.create_and_start_with_poly_data(Input{in_w, o.input}, proc(i: Input) {
+			_, _ = os.write_string(i.file, i.text)
+			_ = os.close(i.file)
+		})
+		if writer == nil {
+			_, _ = os.write_string(in_w, o.input)   // (no thread to be had: a child that reads all of it first still works)
+			_ = os.close(in_w)
+		}
+	}
+	Errors :: struct { file: os.File, bytes: collections.Array(u8) }
+	errors, _ := memory.new(Errors, context.allocator)
+	errors^ = {file = err_r, bytes = collections.array_make(u8, 0, context.allocator)}
+	reader := thread.create_and_start_with_poly_data(errors, proc(e: ^Errors) { read_to_end(e.file, &e.bytes) })
+	out := collections.array_make(u8, 0, allocator)
+	read_to_end(out_r, &out)
+	if reader == nil {
+		read_to_end(err_r, &errors.bytes)
+	} else {
+		thread.join(reader)
+		thread.destroy(reader)
+	}
+	if writer != nil { thread.join(writer); thread.destroy(writer) }
+	_ = os.close(out_r)
+	_ = os.close(err_r)
+	r.stdout = string(collections.to_slice(&out))
+	r.stderr = string(clone_bytes(collections.to_slice(&errors.bytes), allocator))
+	collections.destroy(&errors.bytes)
+	memory.free(errors, context.allocator)
+
+	state, werr := os.process_wait(&child, -1)
+	#if target.OS == .Linux {
+		if werr == .None && state.exit_code > 128 && state.exit_code < 192 { state.exit_code -= 128 }
+	}
+	_ = os.process_close(&child)
+	if werr == .None && state.exited { r.code = state.exit_code }
+	r.ok = werr == .None && state.exited && state.exit_code == 0
+	return
+}
+
+// Frees what run gave.
+ran_destroy :: proc(r: ^Ran, allocator: Allocator = context.allocator) {
+	memory.free(r.stdout, allocator)
+	memory.free(r.stderr, allocator)
+	r^ = {}
+}
+
+@(private = "file")
+read_to_end :: proc(f: os.File, into: ^collections.Array(u8)) {
+	buf: [4096]u8
+	for {
+		n, err := os.read(f, buf[:])
+		if n > 0 { _ = collections.append_slice(into, buf[:n]) }
+		if err != .None || n <= 0 { return }
+	}
+}
+
+@(private = "file")
+clone_bytes :: proc(b: []u8, allocator: Allocator = context.allocator) -> []u8 {
+	out, _ := memory.make_slice(u8, len(b), allocator)
+	copy(out, b)
+	return out
+}

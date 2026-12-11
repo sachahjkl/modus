@@ -1,0 +1,170 @@
+#module http
+
+// Request bodies of HTML forms, built in memory: multipart/form-data (text fields and files) and
+// application/x-www-form-urlencoded, and a query string added to a URL. Pure: no system call.
+
+#import "std:bytes"
+rand :: #import "std:random"
+#import "std:strings"
+#import "std:os"
+
+// A field of a multipart form: a text, or a file when file_name is set.
+Form_Field :: struct {
+	name:         string,
+	value:        []u8,     // the text, or the file's bytes
+	file_name:    string,   // "": a text field
+	content_type: string,   // a file's ("": application/octet-stream); a text field has none
+}
+
+// A name and a value of a URL-encoded form or of a query string.
+Param :: struct {
+	name, value: string,
+}
+
+form_text :: proc(name, value: string) -> Form_Field {
+	return {name = name, value = transmute([]u8)value}
+}
+
+form_file :: proc(name, file_name, content_type: string, data: []u8) -> Form_Field {
+	return {name = name, value = data, file_name = file_name, content_type = content_type}
+}
+
+// The body of a multipart/form-data form and its Content-Type (with the boundary), both allocated with `allocator`. The
+// boundary is random and occurs in none of the fields.
+multipart :: proc(fields: []Form_Field, allocator: Allocator = context.allocator) -> (body: []u8, content_type: string) {
+	alphabet := "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	letters: [24]u8
+	boundary: string
+	for {
+		for &c in letters { c = alphabet[int(rand.next_bounded_u64(&form_boundary_rng, u64(len(alphabet))))] }
+		boundary = (strings.concatenate([]string{"tk_http-", string(letters[:])}, context.temp_allocator) or_else "")
+		if boundary_free(fields, boundary) { break }
+	}
+	return multipart_with(fields, boundary, allocator), (strings.concatenate([]string{"multipart/form-data; boundary=", boundary}, allocator) or_else "")
+}
+
+// The body with a boundary chosen by the caller (the tests: exact bytes).
+@(private)
+multipart_with :: proc(fields: []Form_Field, boundary: string, allocator: Allocator = context.allocator) -> []u8 {
+	size := 0
+	for f in fields { size += len(f.value) + len(f.name) + len(f.file_name) + len(f.content_type) + len(boundary) + 128 }
+	b := strings.builder_make(size + len(boundary) + 8, allocator)
+	for f in fields {
+		strings.builder_write_string(&b, "--")
+		strings.builder_write_string(&b, boundary)
+		strings.builder_write_string(&b, "\r\nContent-Disposition: form-data; name=\"")
+		write_quoted(&b, f.name)
+		strings.builder_write_byte(&b, '"')
+		if f.file_name != "" {
+			strings.builder_write_string(&b, "; filename=\"")
+			write_quoted(&b, f.file_name)
+			strings.builder_write_string(&b, "\"\r\nContent-Type: ")
+			strings.builder_write_string(&b, f.content_type != "" ? f.content_type : "application/octet-stream")
+		}
+		strings.builder_write_string(&b, "\r\n\r\n")
+		strings.builder_write_bytes(&b, f.value)
+		strings.builder_write_string(&b, "\r\n")
+	}
+	strings.builder_write_string(&b, "--")
+	strings.builder_write_string(&b, boundary)
+	strings.builder_write_string(&b, "--\r\n")
+	return transmute([]u8)strings.to_string(&b)
+}
+
+// The boundary is in no field: a field that held it would end the form there.
+@(private)
+boundary_free :: proc(fields: []Form_Field, boundary: string) -> bool {
+	for f in fields {
+		if strings.contains(transmute(string)(f.value), boundary) { return false }
+		if strings.contains(f.name, boundary) || strings.contains(f.file_name, boundary) { return false }
+	}
+	return true
+}
+
+// A name in quotes as browsers write it: a quote or a line break would end the header.
+@(private = "file")
+write_quoted :: proc(b: ^strings.Builder, s: string) {
+	for c in transmute([]u8)s {
+		switch c {
+		case '"':  strings.builder_write_string(b, "%22")
+		case '\r': strings.builder_write_string(b, "%0D")
+		case '\n': strings.builder_write_string(b, "%0A")
+		case:      strings.builder_write_byte(b, c)
+		}
+	}
+}
+
+// The body of an application/x-www-form-urlencoded form: "a=1&b=x+y", each name and value encoded (form_encode).
+form_urlencoded :: proc(params: []Param, allocator: Allocator = context.allocator) -> string {
+	b := strings.builder_make(0, allocator)
+	for p, i in params {
+		if i > 0 { strings.builder_write_byte(&b, '&') }
+		write_form_encoded(&b, p.name)
+		strings.builder_write_byte(&b, '=')
+		write_form_encoded(&b, p.value)
+	}
+	return strings.to_string(&b)
+}
+
+// `url` with `params` added to its query string (before a fragment), encoded as a form's.
+query_append :: proc(url: string, params: []Param, allocator: Allocator = context.allocator) -> string {
+	if len(params) == 0 { return (strings.clone(url, allocator) or_else "") }
+	head, fragment := url, ""
+	if i := strings.index_byte(url, '#'); i >= 0 { head, fragment = url[:i], url[i:] }
+	b := strings.builder_make(0, allocator)
+	strings.builder_write_string(&b, head)
+	switch {
+	case !strings.contains_rune(head, '?'):                             strings.builder_write_byte(&b, '?')
+	case !strings.has_suffix(head, "?") && !strings.has_suffix(head, "&"): strings.builder_write_byte(&b, '&')
+	}
+	for p, i in params {
+		if i > 0 { strings.builder_write_byte(&b, '&') }
+		write_form_encoded(&b, p.name)
+		strings.builder_write_byte(&b, '=')
+		write_form_encoded(&b, p.value)
+	}
+	strings.builder_write_string(&b, fragment)
+	return strings.to_string(&b)
+}
+
+// `s` encoded as one part of a URL (a path's segment, a query's value): RFC 3986's unreserved characters (letters,
+// digits, -._~) stay, any other byte is %XX, a space %20 and a slash %2F. A form's body is form_encode's (a space is +,
+// which a path refuses).
+component_encode :: proc(s: string, allocator: Allocator = context.allocator) -> string {
+	b := strings.builder_make(len(s), allocator)
+	hex := "0123456789ABCDEF"
+	for c in transmute([]u8)s {
+		switch c {
+		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '.', '_', '~': strings.builder_write_byte(&b, c)
+		case:
+			strings.builder_write_byte(&b, '%')
+			strings.builder_write_byte(&b, hex[c >> 4])
+			strings.builder_write_byte(&b, hex[c & 15])
+		}
+	}
+	return strings.to_string(&b)
+}
+
+// `s` encoded as a form's name or value: letters, digits and *-._ stay, a space is +, any other byte is %XX.
+form_encode :: proc(s: string, allocator: Allocator = context.allocator) -> string {
+	b := strings.builder_make(len(s), allocator)
+	write_form_encoded(&b, s)
+	return strings.to_string(&b)
+}
+
+@(private = "file")
+write_form_encoded :: proc(b: ^strings.Builder, s: string) {
+	hex := "0123456789ABCDEF"
+	for c in transmute([]u8)s {
+		switch c {
+		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '*', '-', '.', '_': strings.builder_write_byte(b, c)
+		case ' ': strings.builder_write_byte(b, '+')
+		case:
+			strings.builder_write_byte(b, '%')
+			strings.builder_write_byte(b, hex[c >> 4])
+			strings.builder_write_byte(b, hex[c & 15])
+		}
+	}
+}
+
+@(private = "file") form_boundary_rng: rand.Generator

@@ -1,0 +1,900 @@
+#+build linux
+#module gpu_frame
+
+// Vulkan, by dlopen. Its types are in vk/; its calls are this device's own table (a program's renderer has its own device).
+// It does not reuse the interface renderer's device: the render loop stays independent and a recording runs on a worker beside the interface.
+
+#import "base:intrinsics"
+crypto :: #import "std:crypto"
+#import "std:collections"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/linux"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+#import "vk"
+
+@(private) NVIDIA :: 0x10DE
+@(private) PHYSICAL_DEVICE_TYPE_CPU :: 4
+// How long one job of the card may take: past it the device is taken for lost.
+@(private) JOB_TIMEOUT :: u64(2 * time.Second)
+// The cards kept: one for each graphics card, and one more after each loss of one. Past it none is opened.
+@(private) CARDS_MAX :: 8
+@(private) MODIFIER_LINEAR :: 0
+@(private) GROUP :: [2]int{16 * 4, 8 * 2}   // the pixels of one work group
+@(private) SHADER :: #load("nv12.spv")
+
+// (of the process: see card_open)
+@(private) driver_lock: sync.Mutex
+@(private) process_instance: vk.Instance
+@(private) process_get: vk.ProcGetInstanceProcAddr
+@(private) process_cards: [CARDS_MAX]^Card
+
+@(private)
+EXTENSIONS := [?]cstring{
+	"VK_KHR_external_memory_fd", "VK_EXT_external_memory_dma_buf", "VK_EXT_image_drm_format_modifier", "VK_EXT_queue_family_foreign",
+	"VK_KHR_image_format_list",   // (the modifiers' own need below Vulkan 1.2)
+}
+
+Image :: struct {
+	pool:           ^Pool,
+	width, height:  i32,
+	fourcc:         u32,
+	modifier:       u64,
+	fd:             i32,   // the dmabuf, the pool's (a compositor is given a copy)
+	offset, stride: i32,
+	poison:         [4]u8,   // what image_prepare filled it with: red, green, blue, alpha
+	serial:         int,     // the how many-th image_prepare of its device that was
+	poisoned:       bool,
+	image:          vk.Image,
+	memory:         vk.DeviceMemory,
+	view:           vk.ImageView,
+}
+
+// The images of one stream, of one size.
+Pool :: struct {
+	device:         ^Device,
+	images:         [POOL_IMAGES]Image,
+	refused:        bool,   // (atomic: refuse)
+	again:          bool,   // (atomic: unfinished) the frame given was not finished: the stream asks it again
+	unfinished_run: int,    // (atomic) the frames in a row that were not
+	allocator:      Allocator,
+}
+
+// The NV12 an encoder reads: one buffer, the luma rows then the chroma's, at one pitch, exported to the encoder's driver.
+Target :: struct {
+	device:      ^Device,
+	width, height: int,   // the encoded frames' size (an odd side is padded in the buffer)
+	pitch, rows: int,
+	fd:          i32,   // an opaque descriptor of the memory: whoever imports it owns it and sets -1
+	bytes:       u64,   // of the memory
+	buffer:      vk.Buffer,
+	memory:      vk.DeviceMemory,
+	seen:        vk.Buffer,   // two words the shader sets: the picture was not finished; a drawn pixel kept the alpha
+	seen_memory: vk.DeviceMemory,
+	seen_words:  ^[2]u32,
+	alpha_kept:  bool,        // in the last conversion: the compositor writes no alpha (a measure, for the tests)
+	descriptors: vk.DescriptorPool,
+	set:         vk.DescriptorSet,
+	allocator:   Allocator,
+}
+
+// One recording's hold of a card: its own jobs, so that two recordings wait for themselves only.
+Device :: struct {
+	references:  int,   // (atomic) the one who opened it, each pool, each target: the last one ends it
+	card:        ^Card,
+	lock:        sync.Mutex,   // the command buffer, the fence and what follows: a stream's thread and an encoder's
+	commands:    vk.CommandPool,
+	command:     vk.CommandBuffer,
+	fence:       vk.Fence,
+	lost:        bool,   // no job is given to it
+	pending:     bool,   // the last job did not end in time: what it uses may not be destroyed
+	waited:      bool,   // its end was waited for once already
+	stuck:       bool,   // a test's: the pending job never ends
+	uuid:        [16]u8,
+	modifiers:   []u64,   // what the card samples and clears in B8G8R8A8, one plane, not LINEAR (the card's)
+	fault:       Fault,
+	prepared:    int,     // image_prepare's
+	conversions: int,
+	leaked:      int,     // (atomic) the pools and targets left to the driver because a job did not end
+	allocator:   Allocator,
+}
+
+// A graphics card opened: kept for the process's life from the first recording on, whatever else ends (the process's heap).
+@(private)
+Card :: struct {
+	uuid:       [16]u8,
+	modifiers:  []u64,
+	broken:     bool,   // it could not be opened whole: not tried again
+	instance:   vk.Instance,
+	physical:   vk.PhysicalDevice,
+	memory:     vk.PhysicalDeviceMemoryProperties,
+	device:     vk.Device,
+	family:     u32,
+	queue:      vk.Queue,
+	lock:       sync.Mutex,   // the queue, for a submission
+	lost:       bool,         // (atomic) the driver said so: the next recording opens the card anew
+	sampler:    vk.Sampler,
+	set_layout: vk.DescriptorSetLayout,
+	layout:     vk.PipelineLayout,
+	pipeline:   vk.Pipeline,
+	// (a Calls, its type untold: the type information would hold each call's, and each structure's of its parameters, half
+	// of what this path adds to a program)
+	calls:      rawptr,
+}
+
+@(private)
+calls :: #force_inline proc(c: ^Card) -> ^Calls { return (^Calls)(c.calls) }
+
+@(private)
+Calls :: struct {
+	EnumeratePhysicalDevices:               vk.ProcEnumeratePhysicalDevices,
+	EnumerateDeviceExtensionProperties:     vk.ProcEnumerateDeviceExtensionProperties,
+	GetPhysicalDeviceProperties2:           vk.ProcGetPhysicalDeviceProperties2,
+	GetPhysicalDeviceQueueFamilyProperties: vk.ProcGetPhysicalDeviceQueueFamilyProperties,
+	GetPhysicalDeviceMemoryProperties:      vk.ProcGetPhysicalDeviceMemoryProperties,
+	GetPhysicalDeviceFormatProperties2:     vk.ProcGetPhysicalDeviceFormatProperties2,
+	CreateDevice:                           vk.ProcCreateDevice,
+	GetDeviceProcAddr:                      vk.ProcGetDeviceProcAddr,
+
+	GetDeviceQueue:                         vk.ProcGetDeviceQueue,
+	CreateImage:                            vk.ProcCreateImage,
+	DestroyImage:                           vk.ProcDestroyImage,
+	GetImageMemoryRequirements:             vk.ProcGetImageMemoryRequirements,
+	GetImageSubresourceLayout:              vk.ProcGetImageSubresourceLayout,
+	BindImageMemory:                        vk.ProcBindImageMemory,
+	CreateImageView:                        vk.ProcCreateImageView,
+	DestroyImageView:                       vk.ProcDestroyImageView,
+	CreateBuffer:                           vk.ProcCreateBuffer,
+	DestroyBuffer:                          vk.ProcDestroyBuffer,
+	GetBufferMemoryRequirements:            vk.ProcGetBufferMemoryRequirements,
+	BindBufferMemory:                       vk.ProcBindBufferMemory,
+	AllocateMemory:                         vk.ProcAllocateMemory,
+	FreeMemory:                             vk.ProcFreeMemory,
+	MapMemory:                              vk.ProcMapMemory,
+	GetMemoryFdKHR:                         vk.ProcGetMemoryFdKHR,
+	GetImageDrmFormatModifierPropertiesEXT: vk.ProcGetImageDrmFormatModifierPropertiesEXT,
+	CreateSampler:                          vk.ProcCreateSampler,
+	CreateShaderModule:                     vk.ProcCreateShaderModule,
+	DestroyShaderModule:                    vk.ProcDestroyShaderModule,
+	CreateDescriptorSetLayout:              vk.ProcCreateDescriptorSetLayout,
+	CreatePipelineLayout:                   vk.ProcCreatePipelineLayout,
+	CreateComputePipelines:                 vk.ProcCreateComputePipelines,
+	CreateDescriptorPool:                   vk.ProcCreateDescriptorPool,
+	DestroyDescriptorPool:                  vk.ProcDestroyDescriptorPool,
+	AllocateDescriptorSets:                 vk.ProcAllocateDescriptorSets,
+	UpdateDescriptorSets:                   vk.ProcUpdateDescriptorSets,
+	CreateCommandPool:                      vk.ProcCreateCommandPool,
+	DestroyCommandPool:                     vk.ProcDestroyCommandPool,
+	AllocateCommandBuffers:                 vk.ProcAllocateCommandBuffers,
+	BeginCommandBuffer:                     vk.ProcBeginCommandBuffer,
+	EndCommandBuffer:                       vk.ProcEndCommandBuffer,
+	CmdPipelineBarrier:                     vk.ProcCmdPipelineBarrier,
+	CmdClearColorImage:                     vk.ProcCmdClearColorImage,
+	CmdBindPipeline:                        vk.ProcCmdBindPipeline,
+	CmdBindDescriptorSets:                  vk.ProcCmdBindDescriptorSets,
+	CmdPushConstants:                       vk.ProcCmdPushConstants,
+	CmdDispatch:                            vk.ProcCmdDispatch,
+	CmdCopyBufferToImage:                   vk.ProcCmdCopyBufferToImage,
+	CmdCopyBuffer:                          vk.ProcCmdCopyBuffer,
+	CreateFence:                            vk.ProcCreateFence,
+	DestroyFence:                           vk.ProcDestroyFence,
+	ResetFences:                            vk.ProcResetFences,
+	WaitForFences:                          vk.ProcWaitForFences,
+	QueueSubmit:                            vk.ProcQueueSubmit,
+}
+
+@(private)
+Push :: struct {
+	size, to_x, to_y: [4]i32,
+	poison:           [4]u32,
+}
+
+////////////////////////////////
+// the device
+
+// The graphics card `drm_device` (a dev_t, as a compositor says it; 0: the machine's only one) when it is one an encoder
+// of trame:h264 reads from: an NVIDIA one whose driver exports dmabufs. The caller's reference: device_release.
+//
+// The card itself is opened once and kept: vkDestroyDevice of NVIDIA's driver joins a thread of the driver that can wait
+// for a thread of the program that ends at the same moment (the toolkit's renderer has such threads), and the last
+// instance's end unloads a driver that cannot be loaded for ever. What a recording allocates is freed with it.
+device_open :: proc(drm_device: u64, fault: Fault = .None, allocator: Allocator = context.allocator) -> (d: ^Device, ok: bool) {
+	if fault == .No_Vulkan { return nil, false }
+	card := card_open(drm_device) or_return
+	d = (mem.new(Device, allocator) or_else nil)
+	if d == nil { return nil, false }
+	d.allocator = allocator
+	d.references = 1
+	d.card, d.uuid, d.modifiers = card, card.uuid, card.modifiers
+	d.fault = fault
+	if !jobs_make(d) {
+		device_release(d)
+		return nil, false
+	}
+	return d, true
+}
+
+@(private)
+jobs_make :: proc(d: ^Device) -> bool {
+	c, device := calls(d.card), d.card.device
+	commands := vk.CommandPoolCreateInfo{sType = .COMMAND_POOL_CREATE_INFO, flags = {.RESET_COMMAND_BUFFER}, queueFamilyIndex = d.card.family}
+	if c.CreateCommandPool(device, &commands, nil, &d.commands) != .SUCCESS { d.commands = 0; return false }
+	one := vk.CommandBufferAllocateInfo{sType = .COMMAND_BUFFER_ALLOCATE_INFO, commandPool = d.commands, level = .PRIMARY, commandBufferCount = 1}
+	if c.AllocateCommandBuffers(device, &one, &d.command) != .SUCCESS { return false }
+	fence := vk.FenceCreateInfo{sType = .FENCE_CREATE_INFO}
+	if c.CreateFence(device, &fence, nil, &d.fence) != .SUCCESS { d.fence = 0; return false }
+	return true
+}
+
+device_retain :: proc(d: ^Device) { intrinsics.atomic_add(&d.references, 1) }
+
+device_release :: proc(d: ^Device) {
+	if d == nil || intrinsics.atomic_sub(&d.references, 1) != 1 { return }
+	if device_settle(d) {
+		if d.fence != 0 { calls(d.card).DestroyFence(d.card.device, d.fence, nil) }
+		if d.commands != 0 { calls(d.card).DestroyCommandPool(d.card.device, d.commands, nil) }
+	}
+	mem.free(d, d.allocator)
+}
+
+// Whether a job of the card has not ended in its time. (For the tests.)
+device_busy :: proc(d: ^Device) -> bool {
+	sync.lock(&d.lock)
+	defer sync.unlock(&d.lock)
+	return d.pending
+}
+
+// Whether both are the same card, open: an image of one can be converted into a target of the other.
+same_card :: proc(a, b: ^Device) -> bool { return a != nil && b != nil && a.card == b.card }
+
+// The vendor a device number of the kernel is of, read from sysfs: no driver is asked, so a card that sleeps stays so.
+@(private)
+drm_is_nvidia :: proc(drm_device: u64) -> bool {
+	path := strings.clone_to_cstring(fmt.temp("/sys/dev/char/{}:{}/device/vendor", drm_major(drm_device), drm_minor(drm_device)), context.temp_allocator) or { return false }
+	fd := posix.open(path, {.CLOEXEC})
+	if fd < 0 { return false }
+	defer _ = posix.close(fd)
+	text: [16]u8
+	n := posix.read(fd, raw_data(text[:]), len(text))
+	return n >= 6 && string(text[:6]) == "0x10de"
+}
+
+@(private)
+drm_major :: proc(dev: u64) -> i64 { return i64(((dev >> 8) & 0xfff) | ((dev >> 32) & 0xffff_f000)) }
+@(private)
+drm_minor :: proc(dev: u64) -> i64 { return i64((dev & 0xff) | ((dev >> 12) & 0xffff_ff00)) }
+
+@(private)
+card_open :: proc(drm_device: u64) -> (card: ^Card, ok: bool) {
+	if drm_device != 0 && !drm_is_nvidia(drm_device) { return nil, false }
+	sync.lock(&driver_lock)
+	defer sync.unlock(&driver_lock)
+	get: vk.ProcGetInstanceProcAddr
+	found: Card
+	table: Calls
+	found.calls = &table
+	found.instance, get = instance_of_process() or_return
+	c := &table
+	for call in ([?]struct{ at: ^vk.ProcVoidFunction, name: cstring }{
+		{(^vk.ProcVoidFunction)(&c.EnumeratePhysicalDevices), "vkEnumeratePhysicalDevices"},
+		{(^vk.ProcVoidFunction)(&c.EnumerateDeviceExtensionProperties), "vkEnumerateDeviceExtensionProperties"},
+		{(^vk.ProcVoidFunction)(&c.GetPhysicalDeviceProperties2), "vkGetPhysicalDeviceProperties2"},
+		{(^vk.ProcVoidFunction)(&c.GetPhysicalDeviceQueueFamilyProperties), "vkGetPhysicalDeviceQueueFamilyProperties"},
+		{(^vk.ProcVoidFunction)(&c.GetPhysicalDeviceMemoryProperties), "vkGetPhysicalDeviceMemoryProperties"},
+		{(^vk.ProcVoidFunction)(&c.GetPhysicalDeviceFormatProperties2), "vkGetPhysicalDeviceFormatProperties2"},
+		{(^vk.ProcVoidFunction)(&c.CreateDevice), "vkCreateDevice"},
+		{(^vk.ProcVoidFunction)(&c.GetDeviceProcAddr), "vkGetDeviceProcAddr"},
+	}) {
+		call.at^ = get(found.instance, call.name)
+		if call.at^ == nil { return nil, false }
+	}
+	physical_find(&found, drm_device) or_return
+	slot := -1
+	for kept, i in process_cards {
+		if kept == nil { if slot < 0 { slot = i }; continue }
+		if kept.uuid != found.uuid { continue }
+		if kept.broken { return nil, false }
+		if !intrinsics.atomic_load(&kept.lost) { return kept, true }
+	}
+	if slot < 0 { return nil, false }
+	heap := os.heap_allocator()
+	card = (mem.new(Card, heap) or_else nil)
+	if card == nil { return nil, false }
+	card^ = found
+	card.calls = (mem.new(Calls, heap) or_else nil)
+	if card.calls == nil { mem.free(card, heap); return nil, false }
+	(^Calls)(card.calls)^ = table
+	process_cards[slot] = card
+	card.broken = !modifiers_read(card) || !logical_make(card) || !pipeline_make(card)
+	return card, !card.broken
+}
+
+// Vulkan's instance, made at the first card and kept: with the last instance the loader unloads the drivers, and each load
+// of NVIDIA's takes static thread-local memory that glibc does not give back (the 21st failed). The caller holds driver_lock.
+@(private)
+instance_of_process :: proc() -> (instance: vk.Instance, get: vk.ProcGetInstanceProcAddr, ok: bool) {
+	if process_instance == nil {
+		// (never closed, as its drivers are not)
+		library := posix.dlopen("libvulkan.so.1", (posix.RTLD_LOCAL | posix.RTLD_NOW))
+		if library == nil { return }
+		process_get = transmute(vk.ProcGetInstanceProcAddr)(posix.dlsym(library, "vkGetInstanceProcAddr"))
+		if process_get == nil { return }
+		create := transmute(vk.ProcCreateInstance)(process_get(nil, "vkCreateInstance"))
+		if create == nil { return }
+		application := vk.ApplicationInfo{sType = .APPLICATION_INFO, apiVersion = vk.API_VERSION_1_1}
+		info := vk.InstanceCreateInfo{sType = .INSTANCE_CREATE_INFO, pApplicationInfo = &application}
+		if create(&info, nil, &process_instance) != .SUCCESS { process_instance = nil; return }
+	}
+	return process_instance, process_get, true
+}
+
+@(private)
+physical_find :: proc(d: ^Card, drm_device: u64) -> bool {
+	c := calls(d)
+	devices: [16]vk.PhysicalDevice
+	count := u32(len(devices))
+	if r := c.EnumeratePhysicalDevices(d.instance, &count, &devices[0]); r != .SUCCESS && r != .INCOMPLETE { return false }
+	cards := 0
+	for p in devices[:count] {
+		drm := vk.PhysicalDeviceDrmPropertiesEXT{sType = .PHYSICAL_DEVICE_DRM_PROPERTIES_EXT}
+		id := vk.PhysicalDeviceIDProperties{sType = .PHYSICAL_DEVICE_ID_PROPERTIES, pNext = &drm}
+		properties := vk.PhysicalDeviceProperties2{sType = .PHYSICAL_DEVICE_PROPERTIES_2, pNext = &id}
+		c.GetPhysicalDeviceProperties2(p, &properties)
+		if properties.properties.deviceType == PHYSICAL_DEVICE_TYPE_CPU { continue }
+		cards += 1
+		if properties.properties.vendorID != NVIDIA || properties.properties.apiVersion < vk.API_VERSION_1_1 { continue }
+		if drm_device != 0 {
+			major, minor := drm_major(drm_device), drm_minor(drm_device)
+			primary := bool(drm.hasPrimary) && drm.primaryMajor == major && drm.primaryMinor == minor
+			render := bool(drm.hasRender) && drm.renderMajor == major && drm.renderMinor == minor
+			if !primary && !render { continue }
+		}
+		if d.physical != nil || !extensions_there(d, p) { continue }
+		d.physical = p
+		d.uuid = id.deviceUUID
+		c.GetPhysicalDeviceMemoryProperties(p, &d.memory)
+	}
+	// (the compositor's card is not said: it is the machine's only one, or none)
+	return d.physical != nil && (drm_device != 0 || cards == 1)
+}
+
+@(private)
+extensions_there :: proc(d: ^Card, p: vk.PhysicalDevice) -> bool {
+	count: u32
+	if calls(d).EnumerateDeviceExtensionProperties(p, nil, &count, nil) != .SUCCESS || count == 0 { return false }
+	list := (mem.make_slice(vk.ExtensionProperties, int(count), context.temp_allocator) or_else nil)
+	if list == nil { return false }
+	if calls(d).EnumerateDeviceExtensionProperties(p, nil, &count, raw_data(list)) != .SUCCESS { return false }
+	for wanted in EXTENSIONS {
+		found := false
+		for &e in list[:count] { if cstring(raw_data(e.extensionName[:])) == wanted { found = true } }
+		if !found { return false }
+	}
+	return true
+}
+
+@(private)
+modifiers_read :: proc(d: ^Card) -> bool {
+	list := vk.DrmFormatModifierPropertiesListEXT{sType = .DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT}
+	properties := vk.FormatProperties2{sType = .FORMAT_PROPERTIES_2, pNext = &list}
+	calls(d).GetPhysicalDeviceFormatProperties2(d.physical, .B8G8R8A8_UNORM, &properties)
+	if list.drmFormatModifierCount == 0 { return false }
+	entries := (mem.make_slice(vk.DrmFormatModifierPropertiesEXT, int(list.drmFormatModifierCount), context.temp_allocator) or_else nil)
+	if entries == nil { return false }
+	list.pDrmFormatModifierProperties = raw_data(entries)
+	calls(d).GetPhysicalDeviceFormatProperties2(d.physical, .B8G8R8A8_UNORM, &properties)
+	out := collections.array_make(u64, 0, os.heap_allocator())
+	for e in entries[:list.drmFormatModifierCount] {
+		// (one plane: a compressed layout has more, and none of them is read here; not LINEAR: NVIDIA's GL draws to none, and
+		// it is what another card's compositor shares with this one)
+		if e.drmFormatModifierPlaneCount != 1 || e.drmFormatModifier == MODIFIER_LINEAR { continue }
+		if !(.SAMPLED_IMAGE in e.drmFormatModifierTilingFeatures) || !(.TRANSFER_DST in e.drmFormatModifierTilingFeatures) { continue }
+		collections.append(&out, e.drmFormatModifier)
+	}
+	d.modifiers = collections.to_slice(&out)
+	return len(d.modifiers) > 0
+}
+
+@(private)
+logical_make :: proc(d: ^Card) -> bool {
+	c := calls(d)
+	families: [32]vk.QueueFamilyProperties
+	count := u32(len(families))
+	c.GetPhysicalDeviceQueueFamilyProperties(d.physical, &count, &families[0])
+	found := false
+	for f, i in families[:count] {
+		if !(.COMPUTE in f.queueFlags) || f.queueCount == 0 { continue }
+		// (a family without graphics runs beside the compositor's draws instead of in turn with them)
+		if !found || !(.GRAPHICS in f.queueFlags) { d.family, found = u32(i), true }
+		if !(.GRAPHICS in f.queueFlags) { break }
+	}
+	if !found { return false }
+	priority := f32(1)
+	queue := vk.DeviceQueueCreateInfo{sType = .DEVICE_QUEUE_CREATE_INFO, queueFamilyIndex = d.family, queueCount = 1, pQueuePriorities = &priority}
+	info := vk.DeviceCreateInfo{
+		sType = .DEVICE_CREATE_INFO, queueCreateInfoCount = 1, pQueueCreateInfos = &queue,
+		enabledExtensionCount = u32(len(EXTENSIONS)), ppEnabledExtensionNames = &EXTENSIONS[0],
+	}
+	if c.CreateDevice(d.physical, &info, nil, &d.device) != .SUCCESS { d.device = nil; return false }
+	all := true
+	for call in ([?]struct{ at: ^vk.ProcVoidFunction, name: cstring }{
+		{(^vk.ProcVoidFunction)(&c.GetDeviceQueue), "vkGetDeviceQueue"},
+		{(^vk.ProcVoidFunction)(&c.CreateImage), "vkCreateImage"},
+		{(^vk.ProcVoidFunction)(&c.DestroyImage), "vkDestroyImage"},
+		{(^vk.ProcVoidFunction)(&c.GetImageMemoryRequirements), "vkGetImageMemoryRequirements"},
+		{(^vk.ProcVoidFunction)(&c.GetImageSubresourceLayout), "vkGetImageSubresourceLayout"},
+		{(^vk.ProcVoidFunction)(&c.BindImageMemory), "vkBindImageMemory"},
+		{(^vk.ProcVoidFunction)(&c.CreateImageView), "vkCreateImageView"},
+		{(^vk.ProcVoidFunction)(&c.DestroyImageView), "vkDestroyImageView"},
+		{(^vk.ProcVoidFunction)(&c.CreateBuffer), "vkCreateBuffer"},
+		{(^vk.ProcVoidFunction)(&c.DestroyBuffer), "vkDestroyBuffer"},
+		{(^vk.ProcVoidFunction)(&c.GetBufferMemoryRequirements), "vkGetBufferMemoryRequirements"},
+		{(^vk.ProcVoidFunction)(&c.BindBufferMemory), "vkBindBufferMemory"},
+		{(^vk.ProcVoidFunction)(&c.AllocateMemory), "vkAllocateMemory"},
+		{(^vk.ProcVoidFunction)(&c.FreeMemory), "vkFreeMemory"},
+		{(^vk.ProcVoidFunction)(&c.MapMemory), "vkMapMemory"},
+		{(^vk.ProcVoidFunction)(&c.GetMemoryFdKHR), "vkGetMemoryFdKHR"},
+		{(^vk.ProcVoidFunction)(&c.GetImageDrmFormatModifierPropertiesEXT), "vkGetImageDrmFormatModifierPropertiesEXT"},
+		{(^vk.ProcVoidFunction)(&c.CreateSampler), "vkCreateSampler"},
+		{(^vk.ProcVoidFunction)(&c.CreateShaderModule), "vkCreateShaderModule"},
+		{(^vk.ProcVoidFunction)(&c.DestroyShaderModule), "vkDestroyShaderModule"},
+		{(^vk.ProcVoidFunction)(&c.CreateDescriptorSetLayout), "vkCreateDescriptorSetLayout"},
+		{(^vk.ProcVoidFunction)(&c.CreatePipelineLayout), "vkCreatePipelineLayout"},
+		{(^vk.ProcVoidFunction)(&c.CreateComputePipelines), "vkCreateComputePipelines"},
+		{(^vk.ProcVoidFunction)(&c.CreateDescriptorPool), "vkCreateDescriptorPool"},
+		{(^vk.ProcVoidFunction)(&c.DestroyDescriptorPool), "vkDestroyDescriptorPool"},
+		{(^vk.ProcVoidFunction)(&c.AllocateDescriptorSets), "vkAllocateDescriptorSets"},
+		{(^vk.ProcVoidFunction)(&c.UpdateDescriptorSets), "vkUpdateDescriptorSets"},
+		{(^vk.ProcVoidFunction)(&c.CreateCommandPool), "vkCreateCommandPool"},
+		{(^vk.ProcVoidFunction)(&c.DestroyCommandPool), "vkDestroyCommandPool"},
+		{(^vk.ProcVoidFunction)(&c.AllocateCommandBuffers), "vkAllocateCommandBuffers"},
+		{(^vk.ProcVoidFunction)(&c.BeginCommandBuffer), "vkBeginCommandBuffer"},
+		{(^vk.ProcVoidFunction)(&c.EndCommandBuffer), "vkEndCommandBuffer"},
+		{(^vk.ProcVoidFunction)(&c.CmdPipelineBarrier), "vkCmdPipelineBarrier"},
+		{(^vk.ProcVoidFunction)(&c.CmdClearColorImage), "vkCmdClearColorImage"},
+		{(^vk.ProcVoidFunction)(&c.CmdBindPipeline), "vkCmdBindPipeline"},
+		{(^vk.ProcVoidFunction)(&c.CmdBindDescriptorSets), "vkCmdBindDescriptorSets"},
+		{(^vk.ProcVoidFunction)(&c.CmdPushConstants), "vkCmdPushConstants"},
+		{(^vk.ProcVoidFunction)(&c.CmdDispatch), "vkCmdDispatch"},
+		{(^vk.ProcVoidFunction)(&c.CmdCopyBufferToImage), "vkCmdCopyBufferToImage"},
+		{(^vk.ProcVoidFunction)(&c.CmdCopyBuffer), "vkCmdCopyBuffer"},
+		{(^vk.ProcVoidFunction)(&c.CreateFence), "vkCreateFence"},
+		{(^vk.ProcVoidFunction)(&c.DestroyFence), "vkDestroyFence"},
+		{(^vk.ProcVoidFunction)(&c.ResetFences), "vkResetFences"},
+		{(^vk.ProcVoidFunction)(&c.WaitForFences), "vkWaitForFences"},
+		{(^vk.ProcVoidFunction)(&c.QueueSubmit), "vkQueueSubmit"},
+	}) {
+		call.at^ = c.GetDeviceProcAddr(d.device, call.name)
+		if call.at^ == nil { all = false }
+	}
+	if !all { return false }
+	c.GetDeviceQueue(d.device, d.family, 0, &d.queue)
+	return true
+}
+
+@(private)
+pipeline_make :: proc(d: ^Card) -> bool {
+	c := calls(d)
+	sampler := vk.SamplerCreateInfo{sType = .SAMPLER_CREATE_INFO, addressModeU = .CLAMP_TO_EDGE, addressModeV = .CLAMP_TO_EDGE}
+	if c.CreateSampler(d.device, &sampler, nil, &d.sampler) != .SUCCESS { return false }
+	bindings := [3]vk.DescriptorSetLayoutBinding{
+		{binding = 0, descriptorType = .COMBINED_IMAGE_SAMPLER, descriptorCount = 1, stageFlags = {.COMPUTE}},
+		{binding = 1, descriptorType = .STORAGE_BUFFER, descriptorCount = 1, stageFlags = {.COMPUTE}},
+		{binding = 2, descriptorType = .STORAGE_BUFFER, descriptorCount = 1, stageFlags = {.COMPUTE}},
+	}
+	set := vk.DescriptorSetLayoutCreateInfo{sType = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO, bindingCount = 3, pBindings = &bindings[0]}
+	if c.CreateDescriptorSetLayout(d.device, &set, nil, &d.set_layout) != .SUCCESS { return false }
+	range := vk.PushConstantRange{stageFlags = {.COMPUTE}, size = size_of(Push)}
+	layout := vk.PipelineLayoutCreateInfo{
+		sType = .PIPELINE_LAYOUT_CREATE_INFO, setLayoutCount = 1, pSetLayouts = &d.set_layout,
+		pushConstantRangeCount = 1, pPushConstantRanges = &range,
+	}
+	if c.CreatePipelineLayout(d.device, &layout, nil, &d.layout) != .SUCCESS { return false }
+	if len(SHADER) == 0 || (len(SHADER) % 4) != 0 { return false }
+	module: vk.ShaderModule
+	code := vk.ShaderModuleCreateInfo{sType = .SHADER_MODULE_CREATE_INFO, codeSize = len(SHADER), pCode = (^u32)(raw_data(SHADER))}
+	if c.CreateShaderModule(d.device, &code, nil, &module) != .SUCCESS { return false }
+	defer c.DestroyShaderModule(d.device, module, nil)
+	info := vk.ComputePipelineCreateInfo{
+		sType = .COMPUTE_PIPELINE_CREATE_INFO, layout = d.layout,
+		stage = {sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.COMPUTE}, module = module, pName = "main"},
+	}
+	return c.CreateComputePipelines(d.device, 0, 1, &info, nil, &d.pipeline) == .SUCCESS
+}
+
+// The command buffer begun; the caller holds the lock.
+@(private)
+job_begin :: proc(d: ^Device) -> bool {
+	if d.lost || intrinsics.atomic_load(&d.card.lost) { return false }
+	begin := vk.CommandBufferBeginInfo{sType = .COMMAND_BUFFER_BEGIN_INFO, flags = {.ONE_TIME_SUBMIT}}
+	return calls(d.card).BeginCommandBuffer(d.command, &begin) == .SUCCESS
+}
+
+// The job run to its end. False: the device is lost, or the job so late (`timeout`) that the recording leaves the card;
+// what a late job uses is destroyed by device_settle's leave only.
+@(private)
+job_end :: proc(d: ^Device, timeout: u64 = JOB_TIMEOUT) -> bool {
+	c, device := calls(d.card), d.card.device
+	if c.EndCommandBuffer(d.command) != .SUCCESS { d.lost = true; return false }
+	submit := vk.SubmitInfo{sType = .SUBMIT_INFO, commandBufferCount = 1, pCommandBuffers = &d.command}
+	sync.lock(&d.card.lock)
+	submitted := c.QueueSubmit(d.card.queue, 1, &submit, d.fence)
+	sync.unlock(&d.card.lock)
+	// (not submitted: nothing is pending; the fence stays as it was)
+	if submitted != .SUCCESS { device_lost(d, submitted); return false }
+	#partial switch r := c.WaitForFences(device, 1, &d.fence, true, timeout); r {
+	case .SUCCESS:
+		if c.ResetFences(device, 1, &d.fence) == .SUCCESS { return true }
+		d.lost = true
+	case .TIMEOUT:
+		d.lost, d.pending = true, true
+	case:
+		// (a lost device's jobs count as ended: what they use can go)
+		device_lost(d, r)
+	}
+	return false
+}
+
+@(private)
+device_lost :: proc(d: ^Device, r: vk.Result) {
+	d.lost = true
+	if r == .ERROR_DEVICE_LOST { intrinsics.atomic_store(&d.card.lost, true) }
+}
+
+// Whether no job of the recording runs any more, waited for at most JOB_TIMEOUT, once: what they used can be destroyed.
+// False, and counted: it must be left to the driver.
+@(private)
+device_settle :: proc(d: ^Device) -> bool {
+	sync.lock(&d.lock)
+	defer sync.unlock(&d.lock)
+	if !d.pending { return true }
+	if !d.stuck {
+		r := calls(d.card).WaitForFences(d.card.device, 1, &d.fence, true, d.waited ? 0 : JOB_TIMEOUT)
+		d.waited = true
+		if r != .TIMEOUT {
+			d.pending = false   // (ended, or lost)
+			return true
+		}
+	}
+	intrinsics.atomic_add(&d.leaked, 1)
+	return false
+}
+
+@(private)
+memory_type :: proc(d: ^Card, bits: u32, wanted: vk.MemoryPropertyFlags) -> (u32, bool) {
+	for i in 0 ..< d.memory.memoryTypeCount {
+		if bits & (1 << i) != 0 && wanted <= d.memory.memoryTypes[i].propertyFlags { return i, true }
+	}
+	return 0, false
+}
+
+////////////////////////////////
+// the images
+
+// The images of a stream, of `width` x `height`, in one of `modifiers` (the driver picks). Each is a dmabuf.
+pool_make :: proc(d: ^Device, width, height: i32, fourcc: u32, modifiers: []u64) -> (p: ^Pool, ok: bool) {
+	if d == nil || len(modifiers) == 0 || width <= 0 || height <= 0 || d.fault == .Pool { return nil, false }
+	p = (mem.new(Pool, d.allocator) or_else nil)
+	if p == nil { return nil, false }
+	p.allocator = d.allocator
+	p.device = d
+	device_retain(d)
+	for &image in p.images { image.fd = -1 }
+	for &image in p.images {
+		image.pool, image.width, image.height, image.fourcc = p, width, height, fourcc
+		if !image_make(d.card, &image, modifiers) {
+			pool_free(p)
+			return nil, false
+		}
+	}
+	return p, true
+}
+
+pool_free :: proc(p: ^Pool) {
+	if p == nil { return }
+	d := p.device
+	c, device := calls(d.card), d.card.device
+	ended := device_settle(d)
+	for &image in p.images {
+		if ended {
+			if image.view != 0 { c.DestroyImageView(device, image.view, nil) }
+			if image.image != 0 { c.DestroyImage(device, image.image, nil) }
+			if image.memory != 0 { c.FreeMemory(device, image.memory, nil) }
+		}
+		if image.fd >= 0 { _ = posix.close(posix.FD(image.fd)) }
+	}
+	mem.free(p, p.allocator)
+	device_release(d)
+}
+
+image_device :: proc(image: ^Image) -> ^Device { return image != nil && image.pool != nil ? image.pool.device : nil }
+
+@(private)
+image_make :: proc(d: ^Card, image: ^Image, modifiers: []u64) -> bool {
+	c := calls(d)
+	list := vk.ImageDrmFormatModifierListCreateInfoEXT{
+		sType = .IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT, drmFormatModifierCount = u32(len(modifiers)), pDrmFormatModifiers = raw_data(modifiers),
+	}
+	external := vk.ExternalMemoryImageCreateInfo{sType = .EXTERNAL_MEMORY_IMAGE_CREATE_INFO, pNext = &list, handleTypes = {.DMA_BUF_EXT}}
+	info := vk.ImageCreateInfo{
+		sType = .IMAGE_CREATE_INFO, pNext = &external, imageType = .D2, format = .B8G8R8A8_UNORM,
+		extent = {u32(image.width), u32(image.height), 1}, mipLevels = 1, arrayLayers = 1, samples = {._1},
+		tiling = .DRM_FORMAT_MODIFIER_EXT, usage = {.SAMPLED, .TRANSFER_DST},
+	}
+	if c.CreateImage(d.device, &info, nil, &image.image) != .SUCCESS { image.image = 0; return false }
+	needs: vk.MemoryRequirements
+	c.GetImageMemoryRequirements(d.device, image.image, &needs)
+	type := memory_type(d, needs.memoryTypeBits, {.DEVICE_LOCAL}) or_return
+	dedicated := vk.MemoryDedicatedAllocateInfo{sType = .MEMORY_DEDICATED_ALLOCATE_INFO, image = image.image}
+	export := vk.ExportMemoryAllocateInfo{sType = .EXPORT_MEMORY_ALLOCATE_INFO, pNext = &dedicated, handleTypes = {.DMA_BUF_EXT}}
+	allocate := vk.MemoryAllocateInfo{sType = .MEMORY_ALLOCATE_INFO, pNext = &export, allocationSize = needs.size, memoryTypeIndex = type}
+	if c.AllocateMemory(d.device, &allocate, nil, &image.memory) != .SUCCESS { image.memory = 0; return false }
+	if c.BindImageMemory(d.device, image.image, image.memory, 0) != .SUCCESS { return false }
+	get := vk.MemoryGetFdInfoKHR{sType = .MEMORY_GET_FD_INFO_KHR, memory = image.memory, handleType = {.DMA_BUF_EXT}}
+	if c.GetMemoryFdKHR(d.device, &get, &image.fd) != .SUCCESS { image.fd = -1; return false }
+	chosen := vk.ImageDrmFormatModifierPropertiesEXT{sType = .IMAGE_DRM_FORMAT_MODIFIER_PROPERTIES_EXT}
+	if c.GetImageDrmFormatModifierPropertiesEXT(d.device, image.image, &chosen) != .SUCCESS { return false }
+	plane := vk.ImageSubresource{aspectMask = {.MEMORY_PLANE_0_EXT}}
+	layout: vk.SubresourceLayout
+	c.GetImageSubresourceLayout(d.device, image.image, &plane, &layout)
+	image.modifier, image.offset, image.stride = chosen.drmFormatModifier, i32(layout.offset), i32(layout.rowPitch)
+	view := vk.ImageViewCreateInfo{
+		sType = .IMAGE_VIEW_CREATE_INFO, image = image.image, viewType = .D2, format = .B8G8R8A8_UNORM,
+		subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
+	}
+	return c.CreateImageView(d.device, &view, nil, &image.view) == .SUCCESS
+}
+
+@(private)
+image_barrier :: proc(d: ^Device, image: ^Image, from, to: u32, old, new: vk.ImageLayout, src, dst: vk.AccessFlags, before, after: vk.PipelineStageFlags) {
+	barrier := vk.ImageMemoryBarrier{
+		sType = .IMAGE_MEMORY_BARRIER, srcAccessMask = src, dstAccessMask = dst, oldLayout = old, newLayout = new,
+		srcQueueFamilyIndex = from, dstQueueFamilyIndex = to, image = image.image,
+		subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
+	}
+	calls(d.card).CmdPipelineBarrier(d.command, before, after, {}, 0, nil, 0, nil, 1, &barrier)
+}
+
+// Before the compositor is given the image: filled with one colour drawn at random, so that what it has not drawn yet is
+// known (Target's conversion says Unfinished).
+// The alpha is no opaque one: where the compositor writes a screen's alpha (255), a drawn pixel is never taken for this.
+image_prepare :: proc(image: ^Image) -> bool {
+	d := image.pool.device
+	sync.lock(&d.lock)
+	defer sync.unlock(&d.lock)
+	job_begin(d) or_return
+	bits: [4]u8
+	crypto.rand_bytes(bits[:])
+	image.poison = {bits[0], bits[1], bits[2], u8(1 + bits[3] % 254)}
+	d.prepared += 1
+	image.serial = d.prepared
+	image_barrier(d, image, vk.QUEUE_FAMILY_IGNORED, vk.QUEUE_FAMILY_IGNORED, .UNDEFINED, .GENERAL, {}, {.TRANSFER_WRITE}, {.TOP_OF_PIPE}, {.TRANSFER})
+	colour: vk.ClearColorValue
+	for v, i in image.poison { colour.float32[i] = f32(v) / 255 }
+	range := vk.ImageSubresourceRange{aspectMask = {.COLOR}, levelCount = 1, layerCount = 1}
+	calls(d.card).CmdClearColorImage(d.command, image.image, .GENERAL, &colour, 1, &range)
+	image_barrier(d, image, d.card.family, vk.QUEUE_FAMILY_FOREIGN, .GENERAL, .GENERAL, {.TRANSFER_WRITE}, {}, {.TRANSFER}, {.BOTTOM_OF_PIPE})
+	image.poisoned = true
+	return job_end(d)
+}
+
+@(private) DMA_BUF_IOCTL_EXPORT_SYNC_FILE :: u32(0xC0086202)
+@(private) DMA_BUF_SYNC_READ :: u32(1)
+@(private) Export_Sync_File :: struct { flags: u32, fd: i32 }
+
+// Waits for the writes the kernel knows of on the dmabuf (a compositor that says "ready" before its card is done leaves
+// its fence there). NVIDIA's driver leaves none: what it has not drawn is seen by the conversion. False: the kernel
+// cannot say (before 6.0), or not in time.
+image_wait :: proc(image: ^Image, timeout: time.Duration) -> bool {
+	request := Export_Sync_File{flags = DMA_BUF_SYNC_READ, fd = -1}
+	if i64(linux.ioctl(image.fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, uintptr(&request))) < 0 || request.fd < 0 { return false }
+	defer _ = posix.close(posix.FD(request.fd))
+	deadline := time.monotonic_advance(time.monotonic_now(), timeout)
+	for {
+		left := time.monotonic_diff(time.monotonic_now(), deadline)
+		p := posix.pollfd{fd = posix.FD(request.fd), events = posix.POLLIN}
+		n := posix.poll(&p, 1, i32(max(time.duration_milliseconds(left), 0)))
+		if n > 0 { return (p.revents & posix.POLLIN) != 0 && (p.revents & posix.POLLERR) == 0 }
+		if n == 0 || posix.errno() != .EINTR || left <= 0 { return false }
+	}
+}
+
+////////////////////////////////
+// the NV12
+
+// An NV12 buffer for frames of `width` x `height` (an odd side rounded up), its memory exported for the encoder's driver.
+target_make :: proc(d: ^Device, width, height: int) -> (t: ^Target, ok: bool) {
+	if d == nil || width < 1 || height < 1 { return nil, false }
+	t = (mem.new(Target, d.allocator) or_else nil)
+	if t == nil { return nil, false }
+	t.allocator = d.allocator
+	t.device = d
+	t.fd = -1
+	device_retain(d)
+	defer if !ok { target_free(t); t = nil }
+	card := d.card
+	c, device := calls(card), card.device
+	t.width, t.height = width, height
+	t.rows = (height + 1) &~ 1
+	t.pitch = ((width + 1) &~ 1 + 255) &~ 255
+	external := vk.ExternalMemoryBufferCreateInfo{sType = .EXTERNAL_MEMORY_BUFFER_CREATE_INFO, handleTypes = {.OPAQUE_FD}}
+	t.buffer = buffer_make(card, t.pitch * t.rows * 3 / 2, {.STORAGE_BUFFER, .TRANSFER_SRC}, &external) or_return
+	needs: vk.MemoryRequirements
+	c.GetBufferMemoryRequirements(device, t.buffer, &needs)
+	type := memory_type(card, needs.memoryTypeBits, {.DEVICE_LOCAL}) or_return
+	dedicated := vk.MemoryDedicatedAllocateInfo{sType = .MEMORY_DEDICATED_ALLOCATE_INFO, buffer = t.buffer}
+	export := vk.ExportMemoryAllocateInfo{sType = .EXPORT_MEMORY_ALLOCATE_INFO, pNext = &dedicated, handleTypes = {.OPAQUE_FD}}
+	allocate := vk.MemoryAllocateInfo{sType = .MEMORY_ALLOCATE_INFO, pNext = &export, allocationSize = needs.size, memoryTypeIndex = type}
+	if c.AllocateMemory(device, &allocate, nil, &t.memory) != .SUCCESS { t.memory = 0; return }
+	if c.BindBufferMemory(device, t.buffer, t.memory, 0) != .SUCCESS { return }
+	t.bytes = u64(needs.size)
+	get := vk.MemoryGetFdInfoKHR{sType = .MEMORY_GET_FD_INFO_KHR, memory = t.memory, handleType = {.OPAQUE_FD}}
+	if c.GetMemoryFdKHR(device, &get, &t.fd) != .SUCCESS { t.fd = -1; return }
+	mapped: rawptr
+	t.seen, t.seen_memory, mapped = host_buffer_make(card, 8, {.STORAGE_BUFFER}) or_return
+	t.seen_words = (^[2]u32)(mapped)
+
+	sizes := [2]vk.DescriptorPoolSize{{type = .COMBINED_IMAGE_SAMPLER, descriptorCount = 1}, {type = .STORAGE_BUFFER, descriptorCount = 2}}
+	pool := vk.DescriptorPoolCreateInfo{sType = .DESCRIPTOR_POOL_CREATE_INFO, maxSets = 1, poolSizeCount = 2, pPoolSizes = &sizes[0]}
+	if c.CreateDescriptorPool(device, &pool, nil, &t.descriptors) != .SUCCESS { t.descriptors = 0; return }
+	set := vk.DescriptorSetAllocateInfo{sType = .DESCRIPTOR_SET_ALLOCATE_INFO, descriptorPool = t.descriptors, descriptorSetCount = 1, pSetLayouts = &card.set_layout}
+	if c.AllocateDescriptorSets(device, &set, &t.set) != .SUCCESS { return }
+	return t, true
+}
+
+target_free :: proc(t: ^Target) {
+	if t == nil { return }
+	d := t.device
+	c, device := calls(d.card), d.card.device
+	if device_settle(d) {
+		if t.descriptors != 0 { c.DestroyDescriptorPool(device, t.descriptors, nil) }
+		if t.seen != 0 { c.DestroyBuffer(device, t.seen, nil) }
+		if t.seen_memory != 0 { c.FreeMemory(device, t.seen_memory, nil) }
+		if t.buffer != 0 { c.DestroyBuffer(device, t.buffer, nil) }
+		if t.memory != 0 { c.FreeMemory(device, t.memory, nil) }
+	}
+	if t.fd >= 0 { _ = posix.close(posix.FD(t.fd)) }
+	mem.free(t, t.allocator)
+	device_release(d)
+}
+
+// `v` converted into the target, the job done when this returns. A view of another size than the target's is cut, black
+// where it ends.
+target_convert :: proc(t: ^Target, v: View) -> Status {
+	d := t.device
+	if v.image == nil || v.image.pool == nil || v.image.pool.device != d { return .Failed }
+	c, card := calls(d.card), d.card
+	sync.lock(&d.lock)
+	defer sync.unlock(&d.lock)
+	d.conversions += 1
+	at_fault := d.conversions >= FAULT_AT
+	if d.fault == .Device_Lost && at_fault { return .Failed }
+	if !job_begin(d) { return .Failed }
+	picture := vk.DescriptorImageInfo{sampler = card.sampler, imageView = v.image.view, imageLayout = .GENERAL}
+	out := vk.DescriptorBufferInfo{buffer = t.buffer, range = vk.DeviceSize(vk.WHOLE_SIZE)}
+	seen := vk.DescriptorBufferInfo{buffer = t.seen, range = vk.DeviceSize(vk.WHOLE_SIZE)}
+	writes := [3]vk.WriteDescriptorSet{
+		{sType = .WRITE_DESCRIPTOR_SET, dstSet = t.set, dstBinding = 0, descriptorCount = 1, descriptorType = .COMBINED_IMAGE_SAMPLER, pImageInfo = &picture},
+		{sType = .WRITE_DESCRIPTOR_SET, dstSet = t.set, dstBinding = 1, descriptorCount = 1, descriptorType = .STORAGE_BUFFER, pBufferInfo = &out},
+		{sType = .WRITE_DESCRIPTOR_SET, dstSet = t.set, dstBinding = 2, descriptorCount = 1, descriptorType = .STORAGE_BUFFER, pBufferInfo = &seen},
+	}
+	c.UpdateDescriptorSets(card.device, 3, &writes[0], 0, nil)
+	t.seen_words^ = {}
+	image_barrier(d, v.image, vk.QUEUE_FAMILY_FOREIGN, card.family, .GENERAL, .GENERAL, {}, {.SHADER_READ}, {.TOP_OF_PIPE}, {.COMPUTE_SHADER})
+	to_x, to_y := view_map(v, v.image.width, v.image.height)
+	push := Push{
+		size = {i32(t.width), i32(t.height), v.width, v.height},
+		to_x = {to_x[0], to_x[1], to_x[2], i32(t.rows)},
+		to_y = {to_y[0], to_y[1], to_y[2], i32(t.pitch / 4)},
+		poison = {u32(v.image.poison[0]), u32(v.image.poison[1]), u32(v.image.poison[2]), u32(v.image.poison[3])},
+	}
+	if !v.image.poisoned { push.poison = {256, 256, 256, 256} }   // (no colour of 8 bits)
+	c.CmdBindPipeline(d.command, .COMPUTE, card.pipeline)
+	c.CmdBindDescriptorSets(d.command, .COMPUTE, card.layout, 0, 1, &t.set, 0, nil)
+	c.CmdPushConstants(d.command, card.layout, {.COMPUTE}, 0, size_of(Push), &push)
+	even := (t.width + 1) &~ 1
+	c.CmdDispatch(d.command, u32((even + GROUP.x - 1) / GROUP.x), u32((t.rows + GROUP.y - 1) / GROUP.y), 1)
+	// the NV12 to the encoder's driver, the word to this thread, the image back to the compositor
+	after := [2]vk.BufferMemoryBarrier{
+		{
+			sType = .BUFFER_MEMORY_BARRIER, srcAccessMask = {.SHADER_WRITE}, srcQueueFamilyIndex = card.family, dstQueueFamilyIndex = vk.QUEUE_FAMILY_EXTERNAL,
+			buffer = t.buffer, size = vk.DeviceSize(vk.WHOLE_SIZE),
+		},
+		{
+			sType = .BUFFER_MEMORY_BARRIER, srcAccessMask = {.SHADER_WRITE}, dstAccessMask = {.HOST_READ},
+			srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED, dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED, buffer = t.seen, size = vk.DeviceSize(vk.WHOLE_SIZE),
+		},
+	}
+	c.CmdPipelineBarrier(d.command, {.COMPUTE_SHADER}, {.BOTTOM_OF_PIPE, .HOST}, {}, 0, nil, 2, &after[0], 0, nil)
+	image_barrier(d, v.image, card.family, vk.QUEUE_FAMILY_FOREIGN, .GENERAL, .GENERAL, {.SHADER_READ}, {}, {.COMPUTE_SHADER}, {.BOTTOM_OF_PIPE})
+	// (a test's late job: it is given no time, and truly runs on)
+	late := at_fault && (d.fault == .Late || d.fault == .Stuck)
+	if late && d.fault == .Stuck { d.stuck = true }
+	if !job_end(d, late ? 0 : JOB_TIMEOUT) { return .Failed }
+	t.alpha_kept = intrinsics.volatile_load(&t.seen_words[1]) != 0
+	if intrinsics.volatile_load(&t.seen_words[0]) != 0 { return .Unfinished }
+	if d.fault == .Unfinished && v.image.serial >= FAULT_AT { return .Unfinished }
+	if d.fault == .Unfinished_Once && v.image.serial == 1 { return .Unfinished }
+	return .Done
+}
+
+@(private)
+buffer_make :: proc(d: ^Card, bytes: int, usage: vk.BufferUsageFlags, next: rawptr = nil) -> (b: vk.Buffer, ok: bool) {
+	info := vk.BufferCreateInfo{sType = .BUFFER_CREATE_INFO, pNext = next, size = vk.DeviceSize(bytes), usage = usage}
+	if calls(d).CreateBuffer(d.device, &info, nil, &b) != .SUCCESS { return 0, false }
+	return b, true
+}
+
+@(private)
+host_buffer_make :: proc(d: ^Card, bytes: int, usage: vk.BufferUsageFlags) -> (b: vk.Buffer, memory: vk.DeviceMemory, at: rawptr, ok: bool) {
+	c := calls(d)
+	b = buffer_make(d, bytes, usage) or_return
+	defer if !ok {
+		c.DestroyBuffer(d.device, b, nil)
+		if memory != 0 { c.FreeMemory(d.device, memory, nil) }
+		b, memory = 0, 0
+	}
+	needs: vk.MemoryRequirements
+	c.GetBufferMemoryRequirements(d.device, b, &needs)
+	type := memory_type(d, needs.memoryTypeBits, {.HOST_VISIBLE, .HOST_COHERENT}) or_return
+	allocate := vk.MemoryAllocateInfo{sType = .MEMORY_ALLOCATE_INFO, allocationSize = needs.size, memoryTypeIndex = type}
+	if c.AllocateMemory(d.device, &allocate, nil, &memory) != .SUCCESS { memory = 0; return }
+	if c.BindBufferMemory(d.device, b, memory, 0) != .SUCCESS { return }
+	if c.MapMemory(d.device, memory, 0, vk.DeviceSize(vk.WHOLE_SIZE), {}, &at) != .SUCCESS { return }
+	return b, memory, at, true
+}
+
+// (the lock is free: the deferred unlock of the caller runs before this)
+@(private)
+host_buffer_free :: proc(d: ^Device, b: vk.Buffer, memory: vk.DeviceMemory) {
+	if !device_settle(d) { return }
+	calls(d.card).DestroyBuffer(d.card.device, b, nil)
+	calls(d.card).FreeMemory(d.card.device, memory, nil)
+}
+
+////////////////////////////////
+// what the tests need: the compositor's part and the encoder's, without either
+
+// `pixels` (B, G, R, A, rows `stride` bytes apart) drawn in the image, as a compositor would.
+image_write :: proc(image: ^Image, pixels: []u8, stride: int) -> bool {
+	d := image.pool.device
+	row := int(image.width) * 4
+	b, memory, at := host_buffer_make(d.card, row * int(image.height), {.TRANSFER_SRC}) or_return
+	defer host_buffer_free(d, b, memory)
+	for y in 0 ..< int(image.height) { intrinsics.mem_copy(rawptr(uintptr(at) + uintptr(y * row)), raw_data(pixels[y * stride:]), row) }
+	sync.lock(&d.lock)
+	defer sync.unlock(&d.lock)
+	job_begin(d) or_return
+	image_barrier(d, image, vk.QUEUE_FAMILY_IGNORED, vk.QUEUE_FAMILY_IGNORED, .UNDEFINED, .GENERAL, {}, {.TRANSFER_WRITE}, {.TOP_OF_PIPE}, {.TRANSFER})
+	copy := vk.BufferImageCopy{imageSubresource = {aspectMask = {.COLOR}, layerCount = 1}, imageExtent = {u32(image.width), u32(image.height), 1}}
+	calls(d.card).CmdCopyBufferToImage(d.command, b, image.image, .GENERAL, 1, &copy)
+	image_barrier(d, image, d.card.family, vk.QUEUE_FAMILY_FOREIGN, .GENERAL, .GENERAL, {.TRANSFER_WRITE}, {}, {.TRANSFER}, {.BOTTOM_OF_PIPE})
+	return job_end(d)
+}
+
+// The target's bytes: `pitch` * `rows` * 3 / 2 of them.
+target_read :: proc(t: ^Target, out: []u8) -> bool {
+	d := t.device
+	c := calls(d.card)
+	bytes := t.pitch * t.rows * 3 / 2
+	if len(out) < bytes { return false }
+	b, memory, at := host_buffer_make(d.card, bytes, {.TRANSFER_DST}) or_return
+	defer host_buffer_free(d, b, memory)
+	sync.lock(&d.lock)
+	defer sync.unlock(&d.lock)
+	job_begin(d) or_return
+	barrier := vk.BufferMemoryBarrier{
+		sType = .BUFFER_MEMORY_BARRIER, dstAccessMask = {.TRANSFER_READ}, srcQueueFamilyIndex = vk.QUEUE_FAMILY_EXTERNAL, dstQueueFamilyIndex = d.card.family,
+		buffer = t.buffer, size = vk.DeviceSize(vk.WHOLE_SIZE),
+	}
+	c.CmdPipelineBarrier(d.command, {.TOP_OF_PIPE}, {.TRANSFER}, {}, 0, nil, 1, &barrier, 0, nil)
+	region := vk.BufferCopy{size = vk.DeviceSize(bytes)}
+	c.CmdCopyBuffer(d.command, t.buffer, b, 1, &region)
+	job_end(d) or_return
+	intrinsics.mem_copy(raw_data(out), at, bytes)
+	return true
+}

@@ -1,0 +1,749 @@
+#module render
+
+#import "base:intrinsics"
+#import "base:runtime"
+fmt :: #import "std:format"
+trace :: #import "../base"
+time :: #import "std:temporal"
+vk :: #import "vendor:vulkan"
+#import "../platform"
+#import "std:collections"
+#import "std:memory"
+
+// Vulkan backend: frames. See the Vulkan core module for the overview.
+
+// What one frame_submit binds and where its data lies in the ring.
+@(private)
+Vk_Submit :: struct {
+	r:          ^Renderer,
+	f:          ^Frame_Data,
+	cmd:        vk.CommandBuffer,
+	ring:       vk.Buffer,        // the open slot's ring: tables, instances, constants
+	set:        vk.DescriptorSet, // the frame's tables (set 0)
+	tables:     [VK_TABLES_BINDINGS]vk.DescriptorBufferInfo,   // what `set` holds (an app draw's set 0 holds them too)
+	rendering:  bool,             // a vkCmdBeginRendering is open
+	arena_base, arena_used, arena_size: int,   // the constants, in the ring
+	inst_base:  int,              // the frame's instances, in the ring
+	replay_off: collections.Array(u32),     // arena offset of each replay's constants (index 0: immediate instances); ~0 = not yet written
+	// what is bound while the frame is drawn (frame_walk)
+	dual:       bool,             // the target blends text per colour stripe (Frame_Data.subpixel)
+	cur_format: vk.Format,
+	g_off:      u32,              // Globals of the current target
+	bound_replay: int,
+	bound_pipe: vk.Pipeline,
+	bound_tex, bound_image, bound_backdrop: Texture,
+	vb_retained, vb_set: bool,
+	vb_page:    int,              // the page of the frame's instances bound; -1: none
+	replace:    bool,             // the batch's composite replaces what it read (FLAG_BLEND)
+	depth_mode: Depth_Mode,
+	slug_ok:    bool,
+	timed:      bool,             // the submit writes timestamps
+	app_params: vk.DescriptorBufferInfo,   // the parameters of the frame's app draws
+	app_set:    vk.DescriptorSet,          // set 0 for all app draws of this submit, reused with dynamic offsets
+	app_full:   bool,             // the slot's app sets ran out (said once)
+	target:     int,              // the target drawn into (0: the frame), for the step its rendering ends
+}
+
+@(private)
+vk_frame_begin :: proc(r: ^Renderer, clear: [4]f32) {
+	if r.lost && !recover(r) { return }
+	c := clear
+	if r.space == .Srgb && c.a > 0 {
+		for k in 0 ..< 3 { c[k] = linear_to_srgb(c[k] / c.a) * c.a }
+	}
+	v := &r.vk
+	v.clear.float32 = c
+	v.clear_pending = true
+	opaque := frame_opaque(clear)
+	turned := opaque != r.opaque_frames
+	r.opaque_frames = opaque
+	if v.surface == 0 { return }
+	defer vk_validation_flush()
+	// (the frames went opaque or translucent, or the present mode asked changed: the swap chain follows, before its image of
+	// this frame is taken. A see-through window's alpha mode alone follows the frames)
+	if vk_pick_present_mode(r) != v.present_mode || (turned && r.surface_handles.see_through) { v.stale = true }
+	if v.stale && !v.acquired { vk_swapchain_make(r) }
+	vk_acquire(r)
+}
+
+@(private)
+vk_wait_for_frame :: proc(r: ^Renderer, timeout_ms := FRAME_WAIT_TIMEOUT_MS) -> bool {
+	if r.vk.surface == 0 { return true }
+	defer vk_validation_flush()
+	return vk_acquire(r, u64(max(timeout_ms, 0)) * 1_000_000)
+}
+
+// The rectangles of the region cleared to the frame's clear colour, in the frame's format: to the byte what a clear of the whole
+// frame does there.
+@(private)
+vk_clear_region :: proc(r: ^Renderer) {
+	v := &r.vk
+	d := &r.damage
+	v.clear_pending = false
+	if d.count == 0 || v.frame.rtv == 0 { return }
+	// (the fault of the other backends' clear texture, refused: the region is drawn over what it had, and the frame image is not
+	// what the next frame of a region can start from)
+	if fault_hit(.Damage_Clear) { v.uncleared = true; return }
+	vk_barrier(r)
+	cmd := vk_cmd(r)
+	att := vk.RenderingAttachmentInfo{sType = .RENDERING_ATTACHMENT_INFO, imageView = v.frame.rtv, imageLayout = .GENERAL, loadOp = .LOAD, storeOp = .STORE}
+	info := vk.RenderingInfo{sType = .RENDERING_INFO, renderArea = {extent = {u32(r.size.x), u32(r.size.y)}}, layerCount = 1, colorAttachmentCount = 1, pColorAttachments = &att}
+	vk.CmdBeginRendering(cmd, &info)
+	clear := vk.ClearAttachment{aspectMask = {.COLOR}, colorAttachment = 0}
+	clear.clearValue.color = v.clear
+	for rc in d.rects[:d.count] {
+		x0, y0 := clamp(int(rc.x0), 0, r.size.x), clamp(int(rc.y0), 0, r.size.y)
+		x1, y1 := clamp(int(rc.x1), x0, r.size.x), clamp(int(rc.y1), y0, r.size.y)
+		if x1 <= x0 || y1 <= y0 { continue }
+		rect := vk.ClearRect{rect = {offset = {i32(x0), i32(y0)}, extent = {u32(x1 - x0), u32(y1 - y0)}}, baseArrayLayer = 0, layerCount = 1}
+		vk.CmdClearAttachments(cmd, 1, &clear, 1, &rect)
+	}
+	vk.CmdEndRendering(cmd)
+	v.dirty = true
+}
+
+// A frame that drew nothing: its clear alone.
+@(private)
+vk_clear_frame :: proc(r: ^Renderer) {
+	v := &r.vk
+	v.clear_pending = false
+	if v.frame.rtv == 0 { return }
+	vk_barrier(r)
+	att := vk.RenderingAttachmentInfo{sType = .RENDERING_ATTACHMENT_INFO, imageView = v.frame.rtv, imageLayout = .GENERAL, loadOp = .CLEAR, storeOp = .STORE}
+	att.clearValue.color = v.clear
+	info := vk.RenderingInfo{sType = .RENDERING_INFO, renderArea = {extent = {u32(r.size.x), u32(r.size.y)}}, layerCount = 1, colorAttachmentCount = 1, pColorAttachments = &att}
+	cmd := vk_cmd(r)
+	vk.CmdBeginRendering(cmd, &info)
+	vk.CmdEndRendering(cmd)
+	v.dirty = true
+}
+
+@(private)
+vk_frame_end :: proc(r: ^Renderer, vsync: bool = true) {
+	trace.trace_zone(r.tracer, "vk.frame_end", "render")
+	defer vk_validation_flush()
+	v := &r.vk
+	if v.device != nil { vk_cache_tick(v) }
+	if r.lost || v.frame.image == 0 {   // (no frame: a capture asked of it ends here)
+		if r.capture.requested { r.capture.requested, r.capture.failed = false, true }
+		return
+	}
+	if v.clear_pending { vk_clear_frame(r) }
+	if r.capture.requested { vk_capture_copy(r) }
+	defer if v.uncleared { v.frame_ready, v.uncleared = false, false }
+	if r.damage.skip_present {
+		// (a region of nothing: the window keeps what it shows, and an image acquired stays so for the next frame)
+		r.present.last_damage = {skipped = true}
+		vk_flush(r)
+		v.frame_ready = !r.lost
+		return
+	}
+	pc := present_call(r.present.mode, r.present.tearing_ok, max(r.present.interval, 1), vsync)
+	if v.surface == 0 || !vk_acquire(r) {
+		// (offscreen, or a window with no image now: the frame is in the frame image, nothing is presented. No present paces
+		// an offscreen frame: the next slot's fence does, VK_FRAMES frames in flight)
+		if v.surface == 0 {
+			r.present.last_damage = present_damage_for(r, pc.allow_tearing)
+			r.present.presented_full = true
+		} else {
+			// The frame image now contains changes that were not presented; the next present must send the full image.
+			r.present.presented_full = false
+		}
+		vk_flush(r)
+		v.frame_ready = !r.lost
+		return
+	}
+	r.present.last_damage = present_damage_for(r, pc.allow_tearing)
+	// Wait for the prior present of v.image to finish using v.present_sems[v.image] BEFORE vk_submit signals it.
+	if !vk_present_wait_before_submit(r) {
+		v.acquired = false
+		r.present.presented_full = false
+		vk_advance(r)
+		vk_garbage_collect(v)
+		v.frame_ready = false
+		return
+	}
+	vk_draw_to_swap(r)
+	k := v.acquire_sem
+	v.acquire_serial[k] = v.serial
+	v.swap_serial = v.serial
+	vk_submit(r, v.acquire_sems[k], v.present_sems[v.image])
+	// (asked before the present, which commits the surface: the answer is this picture's)
+	platform.vblank_ask(r.surface_handles)
+	t_pre := time.monotonic_now()
+	r.present.call = t_pre
+	res := r.lost ? vk.Result.ERROR_DEVICE_LOST : vk_present(r, r.present.last_damage)
+	v.acquired = false
+	#partial switch res {
+	case .SUCCESS:
+	case .SUBOPTIMAL_KHR, .ERROR_OUT_OF_DATE_KHR: v.stale = true
+	case .ERROR_DEVICE_LOST: if !r.lost { vk_lost(r, "vkQueuePresentKHR", res) }
+	case: v.stale = true
+	}
+	r.present.presented_full = true
+	now := time.monotonic_now()
+	vk_advance(r)
+	vk_garbage_collect(v)
+	v.frame_ready = !r.lost
+	if !r.lost { present_done_estimate(r, &v.latency, v.present_mode == .FIFO || v.present_mode == .FIFO_RELAXED, now, vsync) }
+}
+
+// The rectangles the last present of the current window named to the compositor (VK_KHR_incremental_present); 0: it presented
+// the whole image (or the backend is another).
+present_rects_sent :: proc(r: ^Renderer) -> int {
+	#if HAS_VULKAN { if is_vulkan(r) { return r.vk.presented_rects } }
+	return 0
+}
+
+// Whether a present of the current window can name its damaged rectangles to the compositor (Vulkan with
+// VK_KHR_incremental_present). Else a frame of a region is drawn alone and presented whole.
+present_regions_supported :: proc(r: ^Renderer) -> bool {
+	#if HAS_VULKAN { if is_vulkan(r) { return r.vk.can_incremental && r.vk.swapchain != 0 } }
+	return false
+}
+
+// A frame passed a limit no table can split: said once, and what is past it is not drawn.
+@(private)
+vk_over_limit :: proc(v: ^Vk_State, what: string, bytes, limit: int) {
+	if v.over_limit { return }
+	v.over_limit = true
+	fmt.eprint("render: vulkan: a frame's {} need {} bytes, the device binds {}: what is past them is not drawn\n", what, bytes, limit)
+}
+
+// The ring bytes a table of `n` elements takes (an empty one binds a few zero bytes).
+@(private)
+vk_table_bytes :: proc(v: ^Vk_State, n, stride: int) -> int {
+	return align_up(max(min(n, elements_within(v.max_storage, stride)) * stride, VK_EMPTY_TABLE_BYTES), VK_ALIGN)
+}
+
+// Writes a table into the reserved ring: what binds it.
+@(private)
+vk_table :: proc(r: ^Renderer, s: ^Vk_Submit, data: rawptr, n, stride: int) -> (info: vk.DescriptorBufferInfo, bytes: int) {
+	v := &r.vk
+	room := elements_within(v.max_storage, stride)
+	n := n
+	if n > room { vk_over_limit(v, "tables", n * stride, v.max_storage); n = room }
+	bytes = n * stride
+	size := max(bytes, VK_EMPTY_TABLE_BYTES)
+	off := vk_ring_take(r, size, VK_ALIGN)
+	mapped := v.slots[v.cur].ring.mapped
+	if bytes > 0 { intrinsics.mem_copy(mapped[off:], data, bytes) } else { intrinsics.mem_zero(mapped[off:], size) }
+	return {buffer = s.ring, offset = vk.DeviceSize(off), range = vk.DeviceSize(size)}, bytes
+}
+
+// Constants into the frame's arena: their offset from its start (the dynamic offset of a constant buffer).
+@(private)
+vk_arena_write :: proc(r: ^Renderer, s: ^Vk_Submit, data: rawptr, size: int) -> u32 {
+	off := s.arena_used
+	if off + size > s.arena_size { return 0 }   // (counted ahead: never; the first entry is read again rather than past the ring)
+	intrinsics.mem_copy(r.vk.slots[r.vk.cur].ring.mapped[s.arena_base + off:], data, size)
+	s.arena_used = off + align_up(size, VK_ALIGN)
+	return u32(off)
+}
+
+@(private)
+vk_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
+	trace.trace_zone(r.tracer, "vk.frame_submit", "render")
+	defer vk_validation_flush()
+	defer recycle_targets(r)
+	r.stats = {insts = len(f.insts), clip_points = len(f.points)}
+	v := &r.vk
+	region := damage_resolve(r, f)
+	// (nothing to draw in a frame of a region still changes the frame: its region is cleared)
+	if r.lost || v.frame.image == 0 || (!region && (len(f.batches) == 0 || (len(f.insts) == 0 && len(f.ops) == 0 && len(f.replays) == 0))) { return }
+	// A frame of a region draws into the frame in place, cut to the region: the offscreen image keeps the last frame (frame_ready),
+	// which a frame of a region must show outside it. Without it the frame is drawn whole.
+	partial := region && v.frame_ready && !damage_frame_reads_itself(f)
+	r.damage.have_region = partial
+	r.damage.skip_present = damage_skips_present(r, partial)
+	// (a window's depth pass: once its pipelines are made, by the device made early's thread or vk_prewarm; a frame never waits for them)
+	window_depth := v.surface != 0
+	if window_depth {
+		vk_prewarm_poll(r)
+		if !vk_depth_pipelines(r, v.view_format, false) { vk_prewarm_depth(r, v.view_format) }   // (a device made here, or after a loss)
+	}
+	depth := r.depth_asked || (window_depth && vk_depth_pipelines(r, v.view_format, false))
+	use_depth := depth && vk_ensure_depth(r, r.size)
+	_ = trace.trace_begin(r.tracer, "vk.depth_plan", "render")
+	frame := use_depth ? depth_plan_build(&r.depth, f) : f
+	_ = trace.trace_end(r.tracer, "vk.depth_plan", "render")
+	if !use_depth { r.depth.active = false }
+	r.stats.opaque_insts = r.depth.opaque_count
+	// heaps no picture used yet are bound as a small placeholder: the shader declares them
+	for k in Heap_Kind { if r.heaps[k].vbuf.buffer == 0 && !vk_heap_grow(r, k, 1) { return } }
+
+	passes := 0
+	for op in frame.ops { if op.kind == .Pass { passes += 1 } }
+	arena := (len(frame.batches) + len(frame.replays) + ARENA_SPARE_ENTRIES) * VK_ALIGN + passes * align_up(size_of(Pass_Constants), VK_ALIGN)
+	inst_bytes := len(frame.insts) * size_of(Rect_Inst)
+	need := arena + align_up(max(inst_bytes, VK_EMPTY_TABLE_BYTES), VK_ALIGN) + 5 * VK_ALIGN
+	need += vk_table_bytes(v, len(frame.xforms), size_of(Xform_Data)) + vk_table_bytes(v, len(frame.clips), size_of(Clip_Data))
+	need += vk_table_bytes(v, len(frame.points), size_of([2]f32)) + vk_table_bytes(v, len(frame.grads), size_of([4]f32))
+	if len(frame.apps) > 0 { need += vk_table_bytes(v, len(frame.app_params), size_of([4]f32)) }
+	// the ring and a set of the slot's pool, both of one slot: a slot full of either is submitted, and the next one asked
+	set: vk.DescriptorSet
+	for attempt in 0 ..< 2 {
+		if !vk_ring_reserve(r, need) { vk_over_limit(v, "uploads", need, 0); return }
+		slot := &v.slots[v.cur]
+		if slot.sets < VK_SETS_PER_SLOT {
+			alloc := vk.DescriptorSetAllocateInfo{sType = .DESCRIPTOR_SET_ALLOCATE_INFO, descriptorPool = slot.pool, descriptorSetCount = 1, pSetLayouts = &v.dsl_tables}
+			if vk.AllocateDescriptorSets(v.device, &alloc, &set) == .SUCCESS { slot.sets += 1; break }
+		}
+		set = 0
+		if attempt == 0 { vk_flush(r) }
+	}
+	if set == 0 { return }
+
+	_ = trace.trace_begin(r.tracer, "vk.upload_ring", "render")
+	s := Vk_Submit{r = r, f = &frame, ring = v.slots[v.cur].ring.buffer, set = set}
+	defer collections.destroy(&s.replay_off)
+	xf, b_xf := vk_table(r, &s, raw_data(frame.xforms), len(frame.xforms), size_of(Xform_Data))
+	cl, b_cl := vk_table(r, &s, raw_data(frame.clips), len(frame.clips), size_of(Clip_Data))
+	pt, b_pt := vk_table(r, &s, raw_data(frame.points), len(frame.points), size_of([2]f32))
+	gr, b_gr := vk_table(r, &s, raw_data(frame.grads), len(frame.grads), size_of([4]f32))
+	b_ap := 0
+	if len(frame.apps) > 0 { s.app_params, b_ap = vk_table(r, &s, raw_data(frame.app_params), len(frame.app_params), size_of([4]f32)) }
+	s.inst_base = vk_ring_take(r, max(inst_bytes, VK_EMPTY_TABLE_BYTES), VK_ALIGN)
+	if inst_bytes > 0 { intrinsics.mem_copy(v.slots[v.cur].ring.mapped[s.inst_base:], raw_data(frame.insts), inst_bytes) }
+	s.arena_base, s.arena_size = vk_ring_take(r, arena, VK_ALIGN), arena
+	r.stats.insts_uploaded = len(frame.insts)
+	r.stats.inst_bytes = inst_bytes
+	r.stats.table_bytes = b_xf + b_cl + b_pt + b_gr + b_ap
+
+	heap :: proc(r: ^Renderer, k: Heap_Kind) -> vk.DescriptorBufferInfo { return {buffer = r.heaps[k].vbuf.buffer, range = vk.DeviceSize(vk.WHOLE_SIZE)} }
+	globals := vk.DescriptorBufferInfo{buffer = s.ring, offset = vk.DeviceSize(s.arena_base), range = size_of(Globals)}
+	replay := vk.DescriptorBufferInfo{buffer = s.ring, offset = vk.DeviceSize(s.arena_base), range = size_of(Replay_Constants)}
+	buffers := [10]vk.DescriptorBufferInfo{globals, replay, xf, cl, pt, gr, heap(r, .Slots), heap(r, .Clips), heap(r, .Points), heap(r, .Grads)}
+	s.tables = buffers
+	writes: [VK_TABLES_BINDINGS]vk.WriteDescriptorSet
+	for i in 0 ..< VK_TABLES_BINDINGS {
+		writes[i] = {
+			sType = .WRITE_DESCRIPTOR_SET, dstSet = set, dstBinding = u32(i), descriptorCount = 1,
+			descriptorType = i < 2 ? .UNIFORM_BUFFER_DYNAMIC : .STORAGE_BUFFER, pBufferInfo = &buffers[i],
+		}
+	}
+	vk.UpdateDescriptorSets(v.device, len(writes), raw_data(writes[:]), 0, nil)
+	_ = trace.trace_end(r.tracer, "vk.upload_ring", "render")
+
+	s.cmd = vk_cmd(r)
+	if GPU_TIMING || r.gpu_timing || r.prof.on { vkprof_begin(r, s.cmd); s.timed = v.pf.slot >= 0 }
+	vk_generate_mips(r, &s)
+	if s.timed { vkprof_step(r, s.cmd, .Upload, 0, 0, 0, r.stats.upload_bytes) }
+	if partial { vk_clear_region(r) }
+	_ = collections.resize(&s.replay_off, len(frame.replays) + 1)
+	for &o in collections.to_slice(&s.replay_off) { o = ~u32(0) }
+	s.bound_replay, s.bound_tex, s.bound_image, s.bound_backdrop = -1, -1, -1, -1
+	s.slug_ok = int(frame.slug_curves) > 0 && int(frame.slug_bands) > 0 && !r.slug.failed
+	_ = trace.trace_begin(r.tracer, "vk.frame_walk", "render")
+	#if HAS_VULKAN { frame_walk(r, &s, frame, partial, frame_has_slug(frame)) }
+	vk_end_rendering(r, &s)
+	_ = trace.trace_end(r.tracer, "vk.frame_walk", "render")
+	if s.timed { vkprof_end(r, s.cmd) }
+	r.stats.const_bytes = s.arena_used
+	r.stats.upload_bytes = r.stats.inst_bytes + r.stats.table_bytes + r.stats.const_bytes
+}
+
+@(private)
+vk_end_rendering :: proc(r: ^Renderer, s: ^Vk_Submit) {
+	if !s.rendering { return }
+	vk.CmdEndRendering(s.cmd)
+	s.rendering = false
+	r.vk.dirty = true
+	if s.timed { vkprof_step(r, s.cmd, s.target == 0 ? .Draw_Frame : .Draw_Layer, 0, 0, 0, 0) }
+}
+
+// Opens the rendering of `target` (0 = the frame, k = layers[k - 1]): its viewport, the Globals of the target in the arena.
+@(private)
+vk_begin_target :: proc(r: ^Renderer, s: ^Vk_Submit, f: ^Frame_Data, target: int, want_depth: bool) -> (ok: bool, size: [2]int, origin: [2]f32, format: vk.Format, g_off: u32) {
+	v := &r.vk
+	view := v.frame.rtv
+	size = r.size
+	extent := r.size
+	space := r.space
+	format = v.view_format
+	if target > 0 {
+		if target > len(f.layers) { return }
+		ly := f.layers[target - 1]
+		if int(ly.tex) <= 0 || int(ly.tex) >= r.textures.count || r.textures.data[int(ly.tex)].vk.rtv == 0 { return }
+		td := &r.textures.data[int(ly.tex)]
+		view, size, origin, space, format = td.vk.rtv, ly.size, ly.origin, ly.space, td.vk.format
+		extent = {td.w, td.h}
+	}
+	gl := target_globals(r, size, origin, space)
+	g_off = vk_arena_write(r, s, &gl, size_of(gl))
+	vk_barrier(r)
+	att := vk.RenderingAttachmentInfo{sType = .RENDERING_ATTACHMENT_INFO, imageView = view, imageLayout = .GENERAL, loadOp = .LOAD, storeOp = .STORE}
+	if target == 0 && v.clear_pending {
+		att.loadOp, att.clearValue.color = .CLEAR, v.clear
+		v.clear_pending = false
+	}
+	dsa := vk.RenderingAttachmentInfo{sType = .RENDERING_ATTACHMENT_INFO, imageView = v.depth.rtv, imageLayout = .GENERAL, loadOp = .CLEAR, storeOp = .DONT_CARE}
+	dsa.clearValue.depthStencil = {depth = 1}
+	use_depth := want_depth && target == 0 && v.depth.rtv != 0 && v.depth_size.x >= r.size.x && v.depth_size.y >= r.size.y
+	info := vk.RenderingInfo{
+		sType = .RENDERING_INFO, renderArea = {extent = {u32(extent.x), u32(extent.y)}}, layerCount = 1,
+		colorAttachmentCount = 1, pColorAttachments = &att, pDepthAttachment = use_depth ? &dsa : nil,
+	}
+	vk.CmdBeginRendering(s.cmd, &info)
+	s.rendering = true
+	viewport := vk_viewport(size.x, size.y)
+	vk.CmdSetViewport(s.cmd, 0, 1, &viewport)
+	return true, size, origin, format, g_off
+}
+
+@(private)
+vk_tex_view :: proc(r: ^Renderer, t: Texture, dummy: vk.ImageView) -> vk.ImageView {
+	if int(t) > 0 && int(t) < r.textures.count && r.textures.data[int(t)].vk.view != 0 { return r.textures.data[int(t)].vk.view }
+	return dummy
+}
+
+@(private)
+vk_image_write :: proc(binding: u32, info: ^vk.DescriptorImageInfo) -> vk.WriteDescriptorSet {
+	return {sType = .WRITE_DESCRIPTOR_SET, dstBinding = binding, descriptorCount = 1, descriptorType = .SAMPLED_IMAGE, pImageInfo = info}
+}
+
+
+#if HAS_VULKAN {
+
+@(private)
+vk_walk_heap_ready :: proc(r: ^Renderer) -> bool { return r.heaps[.Insts].vbuf.buffer != 0 }
+
+@(private)
+vk_walk_op :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, op: ^Op) -> (rebound: bool) {
+	vk_end_rendering(r, s)
+	vk_run_op(r, s, op)
+	return true
+}
+
+@(private)
+vk_walk_target :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, target: int, want_depth: bool) -> (ok: bool, size: [2]int, origin: [2]f32) {
+	vk_end_rendering(r, s)
+	ok, size, origin, s.cur_format, s.g_off = vk_begin_target(r, s, s.f, target, want_depth)
+	s.target = target
+	s.dual = f.subpixel && target == 0
+	s.bound_pipe = 0
+	s.bound_replay, s.bound_tex, s.bound_image, s.bound_backdrop = -1, -1, -1, -1
+	s.vb_set = false
+	return
+}
+
+@(private)
+vk_walk_bind :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, b: Batch, mode: Depth_Mode, rc: [4]i32) {
+	v := &r.vk
+	s.depth_mode = mode
+	if (b.replay > 0) != s.vb_retained || !s.vb_set {
+		s.vb_retained, s.vb_set = b.replay > 0, true
+		s.vb_page = -1   // (the frame's own: vk_walk_draw binds the page each run is in)
+		if s.vb_retained {
+			buf := r.heaps[.Insts].vbuf.buffer
+			off: vk.DeviceSize
+			vk.CmdBindVertexBuffers(s.cmd, 0, 1, &buf, &off)
+		}
+	}
+	if b.replay != s.bound_replay {
+		s.bound_replay = b.replay
+		if s.replay_off.data[b.replay] == ~u32(0) {
+			c := replay_constants(b.replay > 0 ? &f.replays[b.replay - 1] : nil, b.replay > 0)
+			s.replay_off.data[b.replay] = vk_arena_write(r, s, &c, size_of(c))
+		}
+		offs := [2]u32{s.g_off, s.replay_off.data[b.replay]}
+		vk.CmdBindDescriptorSets(s.cmd, .GRAPHICS, v.pl_main, 0, 1, &s.set, 2, raw_data(offs[:]))
+		vk_bind_samplers(v, s.cmd, v.pl_main)
+	}
+	s.replace = b.backdrop != 0
+	if b.tex != s.bound_tex || b.image != s.bound_image || b.backdrop != s.bound_backdrop {
+		views := [VK_TEXTURE_BINDINGS]vk.ImageView{
+			vk_tex_view(r, b.tex, v.dummy_r8.view), vk_tex_view(r, b.image, v.dummy_rgba.view), vk_tex_view(r, b.backdrop, v.dummy_rgba.view),
+			vk_tex_view(r, f.slug_curves, v.dummy_curves.view), vk_tex_view(r, f.slug_bands, v.dummy_bands.view),
+		}
+		infos: [VK_TEXTURE_BINDINGS]vk.DescriptorImageInfo
+		writes: [VK_TEXTURE_BINDINGS]vk.WriteDescriptorSet
+		for i in 0 ..< VK_TEXTURE_BINDINGS {
+			infos[i] = {imageView = views[i], imageLayout = .GENERAL}
+			writes[i] = vk_image_write(u32(i), &infos[i])
+		}
+		vk.CmdPushDescriptorSetKHR(s.cmd, .GRAPHICS, v.pl_main, 1, VK_TEXTURE_BINDINGS, raw_data(writes[:]))
+		s.bound_tex, s.bound_image, s.bound_backdrop = b.tex, b.image, b.backdrop
+	}
+	scissor := vk.Rect2D{offset = {rc[0], rc[1]}, extent = {u32(rc[2] - rc[0]), u32(rc[3] - rc[1])}}
+	vk.CmdSetScissor(s.cmd, 0, 1, &scissor)
+}
+
+@(private)
+vk_walk_draw_app :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, b: Batch) { vk_draw_app(r, s, b) }
+
+// `slug`: with the Slug pipeline (its runs are skipped when there are no glyph textures or shaders).
+@(private)
+vk_walk_draw :: proc(r: ^Renderer, s: ^Vk_Submit, slug: bool, first, count: int) {
+	if count <= 0 || (slug && !s.slug_ok) { return }
+	pipe := vk_instance_pipeline(r, s.cur_format, s.replace, slug, slug ? s.dual : s.dual && s.bound_image == 0, s.depth_mode)
+	if pipe == 0 { return }
+	if pipe != s.bound_pipe { s.bound_pipe = pipe; vk.CmdBindPipeline(s.cmd, .GRAPHICS, pipe) }
+	if slug { r.stats.slug_insts += count }
+	vk_walk_draw_instances(r, s, first, count)
+}
+
+// Draws the instances [first, first + count) with the bound pipeline: of the retained heap, or of the frame's pages.
+@(private)
+vk_walk_draw_instances :: proc(r: ^Renderer, s: ^Vk_Submit, first, count: int) {
+	if s.vb_retained {
+		r.stats.draw_calls += 1
+		vk.CmdDraw(s.cmd, QUAD_VERTICES, u32(count), 0, u32(first))
+		return
+	}
+	// (the frame's instances in pages of inst_page: a draw reads one page, as the other backends' buffers hold one each)
+	page := r.vk.inst_page > 0 ? r.vk.inst_page : max(len(s.f.insts), 1)
+	first, count := first, count
+	for count > 0 {
+		p, at, n := page_run(first, count, page)
+		if p != s.vb_page {
+			s.vb_page = p
+			off := vk.DeviceSize(s.inst_base + p * page * size_of(Rect_Inst))
+			vk.CmdBindVertexBuffers(s.cmd, 0, 1, &s.ring, &off)
+		}
+		r.stats.draw_calls += 1
+		vk.CmdDraw(s.cmd, QUAD_VERTICES, u32(n), 0, u32(at))
+		first, count = first + n, count - n
+	}
+}
+
+@(private)
+vk_walk_drawn :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, b: Batch, bi: int, rc: [4]i32) {}
+
+}   // when HAS_VULKAN
+
+// The mip levels of the textures written since the frame before.
+@(private)
+vk_generate_mips :: proc(r: ^Renderer, s: ^Vk_Submit) {
+	for &td in collections.to_slice(&r.textures) {
+		if !td.mips_dirty || td.vk.image == 0 { continue }
+		td.mips_dirty = false
+		vk_fill_mips(r, s, &td)
+	}
+}
+
+// Draws level k of a texture from level k - 1, for every level.
+@(private)
+vk_fill_mips :: proc(r: ^Renderer, s: ^Vk_Submit, td: ^Texture_Data) {
+	v := &r.vk
+	pipe := vk_mip_pipeline(r, td.vk.format)
+	if pipe == 0 { return }
+	for lvl in 1 ..< td.vk.levels {
+		src := vk_view_make(v, td.vk.image, td.vk.format, lvl - 1, 1)
+		dst := vk_view_make(v, td.vk.image, td.vk.format, lvl, 1)
+		vk_garbage_view(r, src)
+		vk_garbage_view(r, dst)
+		if src == 0 || dst == 0 { return }
+		w, h := max(td.w >> uint(lvl), 1), max(td.h >> uint(lvl), 1)
+		vk_barrier(r)
+		att := vk.RenderingAttachmentInfo{sType = .RENDERING_ATTACHMENT_INFO, imageView = dst, imageLayout = .GENERAL, loadOp = .CLEAR, storeOp = .STORE}
+		info := vk.RenderingInfo{sType = .RENDERING_INFO, renderArea = {extent = {u32(w), u32(h)}}, layerCount = 1, colorAttachmentCount = 1, pColorAttachments = &att}
+		vk.CmdBeginRendering(s.cmd, &info)
+		vk.CmdBindPipeline(s.cmd, .GRAPHICS, pipe)
+		image := vk.DescriptorImageInfo{imageView = src, imageLayout = .GENERAL}
+		write := vk_image_write(0, &image)
+		vk.CmdPushDescriptorSetKHR(s.cmd, .GRAPHICS, v.pl_mip, 1, 1, &write)
+		vk_bind_samplers(v, s.cmd, v.pl_mip)
+		viewport := vk_viewport(int(w), int(h))
+		scissor := vk.Rect2D{extent = {u32(w), u32(h)}}
+		vk.CmdSetViewport(s.cmd, 0, 1, &viewport)
+		vk.CmdSetScissor(s.cmd, 0, 1, &scissor)
+		vk.CmdDraw(s.cmd, FULLSCREEN_VERTICES, 1, 0, 0)
+		vk.CmdEndRendering(s.cmd)
+		v.dirty = true
+	}
+}
+
+// A non-draw step: clear a layer, copy what a target holds, run a filter pass, fill mips, read a layer back. No rendering
+// is open when it is called.
+@(private)
+vk_run_op :: proc(r: ^Renderer, s: ^Vk_Submit, op: ^Op) {
+	v := &r.vk
+	f := s.f
+	valid :: proc(r: ^Renderer, t: Texture) -> bool { return int(t) > 0 && int(t) < r.textures.count && r.textures.data[int(t)].vk.image != 0 }
+	switch op.kind {
+	case .Clear:
+		if !valid(r, op.dst) || r.textures.data[int(op.dst)].vk.rtv == 0 { return }
+		td := &r.textures.data[int(op.dst)]
+		vk_barrier(r)
+		att := vk.RenderingAttachmentInfo{sType = .RENDERING_ATTACHMENT_INFO, imageView = td.vk.rtv, imageLayout = .GENERAL, loadOp = .CLEAR, storeOp = .STORE}
+		info := vk.RenderingInfo{sType = .RENDERING_INFO, renderArea = {extent = {u32(td.w), u32(td.h)}}, layerCount = 1, colorAttachmentCount = 1, pColorAttachments = &att}
+		vk.CmdBeginRendering(s.cmd, &info)
+		vk.CmdEndRendering(s.cmd)
+		v.dirty = true
+		if s.timed { vkprof_step(r, s.cmd, .Clear, td.w, td.h, td.w * td.h, td.w * td.h * texture_bpp(r, op.dst)) }
+	case .Copy:
+		if !valid(r, op.dst) { return }
+		src := v.frame.image
+		lim := r.size
+		if op.source > 0 {
+			if op.source > len(f.layers) || !valid(r, f.layers[op.source - 1].tex) { return }
+			src = r.textures.data[int(f.layers[op.source - 1].tex)].vk.image
+			lim = f.layers[op.source - 1].size
+		}
+		if src == 0 { return }
+		d := r.textures.data[int(op.dst)]
+		x0, y0 := clamp(op.box[0], 0, i32(lim.x)), clamp(op.box[1], 0, i32(lim.y))
+		x1, y1 := clamp(op.box[2], x0, i32(lim.x)), clamp(op.box[3], y0, i32(lim.y))
+		x1, y1 = min(x1, x0 + i32(d.w)), min(y1, y0 + i32(d.h))
+		if x1 <= x0 || y1 <= y0 { return }
+		vk_barrier(r)
+		layer := vk.ImageSubresourceLayers{aspectMask = {.COLOR}, mipLevel = 0, baseArrayLayer = 0, layerCount = 1}
+		region := vk.ImageCopy{srcSubresource = layer, srcOffset = {x0, y0, 0}, dstSubresource = layer, extent = {u32(x1 - x0), u32(y1 - y0), 1}}
+		vk.CmdCopyImage(s.cmd, src, .GENERAL, d.vk.image, .GENERAL, 1, &region)
+		v.dirty = true
+		if s.timed { px := int(x1 - x0) * int(y1 - y0); vkprof_step(r, s.cmd, .Copy, int(x1 - x0), int(y1 - y0), px, px * 2 * max(texture_bpp(r, op.dst), 4)) }
+	case .Pass:
+		vk_run_pass(r, s, &op.pass)
+	case .Mips:
+		if !valid(r, op.dst) || !r.textures.data[int(op.dst)].mips { return }
+		vk_fill_mips(r, s, &r.textures.data[int(op.dst)])
+	case .Read:
+		if op.source <= 0 || op.source > len(f.layers) || !valid(r, f.layers[op.source - 1].tex) {
+			vk_readback_copy(r, u32(op.readback), 0, .UNDEFINED, {}, .Linear)
+			return
+		}
+		ly := f.layers[op.source - 1]
+		td := r.textures.data[int(ly.tex)]
+		vk_readback_copy(r, u32(op.readback), td.vk.image, td.vk.format, op.box, ly.space)
+	}
+}
+
+// A filter pass writes its region and a ring of one transparent texel past its right and bottom edges, and reads its
+// sources no further than that ring: the destination is not cleared.
+@(private)
+vk_run_pass :: proc(r: ^Renderer, s: ^Vk_Submit, p: ^Pass) {
+	v := &r.vk
+	t := int(p.dst.tex)
+	if t <= 0 || t >= r.textures.count || r.textures.data[t].vk.rtv == 0 || p.dst.size.x <= 0 || p.dst.size.y <= 0 { return }
+	dtd := &r.textures.data[t]
+	w, h := min(p.dst.size.x + 1, dtd.w), min(p.dst.size.y + 1, dtd.h)
+	pipe := vk_fx_pipeline(r, dtd.vk.format)
+	if pipe == 0 { return }
+	pc := pass_constants(r, p)
+	off := s.arena_base + int(vk_arena_write(r, s, &pc, size_of(pc)))
+	constants := vk_constants_set(r, s.ring, size_of(Pass_Constants))
+	if constants == 0 { return }
+	vk_barrier(r)
+	att := vk.RenderingAttachmentInfo{sType = .RENDERING_ATTACHMENT_INFO, imageView = dtd.vk.rtv, imageLayout = .GENERAL, loadOp = .LOAD, storeOp = .STORE}
+	info := vk.RenderingInfo{sType = .RENDERING_INFO, renderArea = {extent = {u32(w), u32(h)}}, layerCount = 1, colorAttachmentCount = 1, pColorAttachments = &att}
+	vk.CmdBeginRendering(s.cmd, &info)
+	vk.CmdBindPipeline(s.cmd, .GRAPHICS, pipe)
+	dyn := u32(off)
+	vk.CmdBindDescriptorSets(s.cmd, .GRAPHICS, v.pl_fx, 0, 1, &constants, 1, &dyn)
+	images := [2]vk.DescriptorImageInfo{
+		{imageView = vk_tex_view(r, p.src.tex, v.dummy_rgba.view), imageLayout = .GENERAL},
+		{imageView = vk_tex_view(r, p.src2.tex, v.dummy_rgba.view), imageLayout = .GENERAL},
+	}
+	writes := [2]vk.WriteDescriptorSet{vk_image_write(0, &images[0]), vk_image_write(1, &images[1])}
+	vk.CmdPushDescriptorSetKHR(s.cmd, .GRAPHICS, v.pl_fx, 1, len(writes), raw_data(writes[:]))
+	vk_bind_samplers(v, s.cmd, v.pl_fx)
+	viewport := vk_viewport(int(w), int(h))
+	scissor := vk.Rect2D{extent = {u32(w), u32(h)}}
+	vk.CmdSetViewport(s.cmd, 0, 1, &viewport)
+	vk.CmdSetScissor(s.cmd, 0, 1, &scissor)
+	vk.CmdDraw(s.cmd, FULLSCREEN_VERTICES, 1, 0, 0)
+	vk.CmdEndRendering(s.cmd)
+	v.dirty = true
+	if s.timed {
+		kind: Gpu_Step
+		switch p.mode {
+		case .Color, .Lut: kind = .Color   // (both pointwise colour passes)
+		case .Blur, .Kawase_Down, .Kawase_Up: kind = .Blur
+		case .Downsample: kind = .Downsample
+		case .Shadow: kind = .Shadow
+		case .Mask: kind = .Mask
+		}
+		px := w * h
+		bytes := px * texture_bpp(r, p.dst.tex) + p.src.size.x * p.src.size.y * texture_bpp(r, p.src.tex)
+		if p.src2.tex != 0 { bytes += p.src2.size.x * p.src2.size.y * texture_bpp(r, p.src2.tex) }
+		vkprof_step(r, s.cmd, kind, w, h, px, bytes)
+	}
+}
+
+////////////////////////////////
+// Read-back and capture
+
+// Bytes a texel of a target's format takes (0: one no read-back takes).
+@(private)
+vk_texel_bytes :: proc(format: vk.Format) -> int {
+	#partial switch format {
+	case .R8G8B8A8_UNORM, .R8G8B8A8_SRGB, .B8G8R8A8_UNORM, .B8G8R8A8_SRGB: return 4
+	case .R16G16B16A16_SFLOAT: return TEXEL_BYTES_FP16
+	}
+	return 0
+}
+
+// Copies the box x0 y0 x1 y1 of level 0 of `image` into a new host buffer, rows packed: the buffer, filled once the open
+// slot's commands have run.
+@(private)
+vk_copy_to_host :: proc(r: ^Renderer, image: vk.Image, box: [4]i32, bpp: int) -> (b: Vk_Buffer, ok: bool) {
+	w, h := int(box[2] - box[0]), int(box[3] - box[1])
+	b = vk_buffer_make(r, w * h * bpp, {.TRANSFER_DST}, true) or_return
+	vk_barrier(r)
+	region := vk.BufferImageCopy{
+		imageSubresource = {aspectMask = {.COLOR}, mipLevel = 0, baseArrayLayer = 0, layerCount = 1},
+		imageOffset = {box[0], box[1], 0}, imageExtent = {u32(w), u32(h), 1},
+	}
+	vk.CmdCopyImageToBuffer(vk_cmd(r), image, .GENERAL, b.buffer, 1, &region)
+	r.vk.dirty = true
+	return b, true
+}
+
+// The Read step of a frame: the box of a layer's `image` into a host buffer, read by readback_poll after its frame ran.
+@(private)
+vk_readback_copy :: proc(r: ^Renderer, id: u32, image: vk.Image, format: vk.Format, box: [4]i32, space: Blend_Space) {
+	sl := readback_slot(id)
+	if sl == nil || sl.phase != .Asked { return }
+	w, h := int(box[2] - box[0]), int(box[3] - box[1])
+	bpp := vk_texel_bytes(format)
+	if image == 0 || w <= 0 || h <= 0 || bpp == 0 || r.lost { sl.phase = .Failed; return }
+	buf := vk_copy_to_host(r, image, box, bpp) or { sl.phase = .Failed; return }
+	sl.vbuf, sl.vserial, sl.vformat, sl.vrow = buf, r.vk.serial, format, w * bpp
+	sl.phase, sl.size, sl.space = .Copied, {w, h}, space
+}
+
+// The offscreen frame as it is stored, rows packed (frame_texel_bytes a texel). Waits for the GPU.
+@(private)
+vk_read_frame_raw :: proc(r: ^Renderer, allocator: Allocator = context.allocator) -> []u8 {
+	defer vk_validation_flush()
+	if r.vk.surface != 0 { return nil }   // (nil: not offscreen)
+	return vk_read_target_raw(r, allocator)
+}
+
+// What the frame image holds, a window's too (the kept damage target), rows packed. Waits for the GPU.
+@(private)
+vk_read_target_raw :: proc(r: ^Renderer, allocator: Allocator = context.allocator) -> []u8 {
+	v := &r.vk
+	if v.frame.image == 0 || r.lost { return nil }
+	bpp := frame_texel_bytes(r)
+	buf := vk_copy_to_host(r, v.frame.image, {0, 0, i32(r.size.x), i32(r.size.y)}, bpp) or { return nil }
+	vk_flush(r, wait = true)
+	// (a loss said while the copy may still run: the buffer goes with the device's garbage, after it)
+	if r.lost { vk_garbage_buffer(r, &buf); return nil }
+	defer vk_buffer_free(&buf)
+	n := r.size.x * r.size.y * bpp
+	out, _ := memory.make_slice(u8, int(n), allocator)
+	intrinsics.mem_copy(raw_data(out), buf.mapped, n)
+	return out
+}
+
+// The capture of frame_end: the rectangle asked of the frame into a host buffer, read by capture_poll once it ran.
+@(private)
+vk_capture_copy :: proc(r: ^Renderer) {
+	c := &r.capture
+	c.requested = false
+	fw, fh := r.size.x, r.size.y
+	x, y, w, h := c.rect[0], c.rect[1], c.rect[2], c.rect[3]
+	if w <= 0 || h <= 0 { x, y, w, h = 0, 0, fw, fh }
+	x0, y0 := clamp(x, 0, fw), clamp(y, 0, fh)
+	x1, y1 := clamp(x + w, 0, fw), clamp(y + h, 0, fh)
+	bpp := vk_texel_bytes(r.vk.view_format)
+	if r.lost || x1 <= x0 || y1 <= y0 || bpp == 0 { c.failed = true; return }
+	c.got = {x0, y0, x1 - x0, y1 - y0}
+	vk_garbage_buffer(r, &r.vk.capture_vbuf)
+	buf := vk_copy_to_host(r, r.vk.frame.image, {i32(x0), i32(y0), i32(x1), i32(y1)}, bpp) or { c.failed = true; return }
+	r.vk.capture_vbuf = buf
+	c.vserial, c.vformat, c.vrow = r.vk.serial, r.vk.view_format, c.got[2] * bpp
+	c.pending = true
+}

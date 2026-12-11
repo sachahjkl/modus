@@ -1,0 +1,31 @@
+// Mip chain generation: each level is the bilinear reduction of the one above, drawn by a full-screen triangle into a view
+// of that level. The same triangle copies a texture 1:1 where a copy is not allowed: a window's frame into its swap chain's
+// image (ps_copy, used on Vulkan window presentation).
+import std;
+
+struct Mip {
+	[[texture(0)]] src:  [texture; 2]f32,
+	[[sampler(0)]] samp: sampler,
+}
+
+struct Clip { [[position]] pos: f32x4 }
+struct Out { [[color(0)]] color: f32x4 }
+
+[[stage(.Vertex)]]
+fn vs_mip() -> Clip with (v: std::Vertex) {
+	let vid = v.index as u32;
+	let p = f32x2 { ((vid << 1) & 2) as f32, (vid & 2) as f32 };
+	return { f32x4 { p * f32x2 { 2.0, -2.0 } + f32x2 { -1.0, 1.0 }, 0.0, 1.0 } };
+}
+
+[[stage(.Fragment)]]
+fn ps_mip(fs: Mip) -> Out with (frag: std::Fragment) {
+	let dim = fs.src.dimensions() as f32x2;
+	// the destination texel covers 2 x 2 source texels: sample at their shared corner
+	return { [sampled; 2]f32 { fs.src, fs.samp }.sample(frag.coord.xy * 2.0 / dim, std::Level { 0.0 }) };
+}
+
+[[stage(.Fragment)]]
+fn ps_copy(fs: Mip) -> Out with (frag: std::Fragment) {
+	return { fs.src[...(frag.coord.xy as i32x2)] };
+}

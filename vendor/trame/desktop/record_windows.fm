@@ -1,0 +1,113 @@
+#+build windows
+#module desktop
+
+// Windows: the system's record of an installed copy, and the help it needs to delete a running program's files.
+//
+// The record is the key Settings > Apps lists programs from:
+//   Software\Microsoft\Windows\CurrentVersion\Uninstall\<key>   DisplayName, DisplayVersion, Publisher, InstallLocation,
+//   DisplayIcon, UninstallString (`"<exe>" <uninstall_arguments>`: the program's own command that uninstalls it),
+//   NoModify, NoRepair, and `Identity.registry_mark` (the AppUserModelID: the mark that makes the key ours).
+// It is also how the program finds where its installed copy is when it was installed somewhere other than the default
+// folder. The key sits under the injectable registry root like the rest, so a test never writes the real one.
+
+#import "base:runtime"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+win :: #import "std:sys/windows"
+base :: #import "../base"
+#import "std:memory"
+
+// (a system install's record is the machine's, HKLM's, whichever half reads it)
+@(private = "file")
+uninstall_key :: proc(o: ^Integration_Options) -> string {
+	root := o.scope == .System ? reg_join(machine_hive(o), "SOFTWARE") : registry_root_of(o)
+	return reg_join(root, "Microsoft", "Windows", "CurrentVersion", "Uninstall", o.identity.key)
+}
+
+@(private)
+windows_default_install_dir :: proc(o: ^Integration_Options, allocator: Allocator) -> string {
+	if o.scope == .System { return system_install_dir(o, allocator) }
+	// (%LOCALAPPDATA%\Programs\<vendor>\<name>: a person's own programs, its vendor's together, apart from the data in
+	// %LOCALAPPDATA%\<vendor>\<name> that an uninstall leaves; src/md/features/folders.md)
+	base := known_folder(win.FOLDERID_LocalAppData)
+	if base == "" { return "" }
+	if o.identity.vendor_key == "" { return (strings.concatenate([]string{base, "\\Programs\\", o.identity.name}, allocator) or_else "") }
+	return (strings.concatenate([]string{base, "\\Programs\\", o.identity.vendor_key, "\\", o.identity.name}, allocator) or_else "")
+}
+
+// The folder of the recorded installation, when the record is ours and the executable is there.
+@(private)
+windows_locate :: proc(o: ^Integration_Options, allocator: Allocator) -> string {
+	key := uninstall_key(o)
+	if mark, _ := reg_get(key, o.identity.registry_mark); mark != identity_aumid(o.identity) { return "" }
+	dir, ok := reg_get(key, "InstallLocation")
+	if !ok || dir == "" { return "" }
+	return (strings.clone(dir, allocator) or_else "")
+}
+
+@(private)
+windows_record :: proc(o: ^Integration_Options, dir, version: string) -> Result {
+	key := uninstall_key(o)
+	exe := (strings.concatenate([]string{strings.trim_right(dir, "\\/"), "\\", exe_name_of(o.identity)}, context.temp_allocator) or_else "")
+	failed :: proc(key: string) -> Result { return {.System, (strings.concatenate([]string{"cannot write ", key}, context.temp_allocator) or_else "")} }
+	ok := reg_set(key, "DisplayName", o.identity.name)
+	ok = ok && reg_set(key, "DisplayVersion", version)
+	ok = ok && reg_set(key, "Publisher", o.identity.vendor)
+	ok = ok && reg_set(key, "InstallLocation", dir)
+	ok = ok && reg_set(key, "DisplayIcon", (strings.concatenate([]string{exe, ",0"}, context.temp_allocator) or_else ""))
+	uninstall := (strings.concatenate([]string{"\"", exe, "\""}, context.temp_allocator) or_else "")
+	if o.identity.uninstall_arguments != "" { uninstall = (strings.concatenate([]string{uninstall, " ", o.identity.uninstall_arguments}, context.temp_allocator) or_else "") }
+	ok = ok && reg_set(key, "UninstallString", uninstall)
+	ok = ok && reg_set(key, o.identity.registry_mark, identity_aumid(o.identity))
+	ok = ok && reg_set_dword(key, "NoModify", 1) && reg_set_dword(key, "NoRepair", 1)
+	if !ok { return failed(key) }
+	return {}
+}
+
+@(private)
+windows_unrecord :: proc(o: ^Integration_Options) -> Result {
+	key := uninstall_key(o)
+	if mark, _ := reg_get(key, o.identity.registry_mark); mark != identity_aumid(o.identity) { return {} }   // not ours (or already gone)
+	if !reg_delete_tree(key) { return {.System, (strings.concatenate([]string{"cannot delete ", key}, context.temp_allocator) or_else "")} }
+	return {}
+}
+
+////////////////////////////////
+// Deleting files that a running program holds
+
+// After process `pid` ends, deletes `files` and then `folder` (when empty): a batch file in the temporary folder, run
+// by a hidden cmd.exe that checks for the process every second, then tries to delete (up to 30 times) and deletes
+// itself. The caller has already renamed the files out of the way where it could; this is for the ones a running program
+// holds. False when the helper could not be started.
+@(private)
+windows_cleanup_later :: proc(o: ^Integration_Options, files: []string, folder: string, pid: u32) -> bool {
+	if base.restricted() { return false }   // (a script in the user's TEMP, run by cmd: never with an administrator's rights)
+	tmp, err := os.temp_directory(context.temp_allocator)
+	if err != .None || tmp == "" { return false }
+	stem := o.identity.cleanup_name != "" ? o.identity.cleanup_name : o.identity.slug
+	script := (strings.concatenate([]string{strings.trim_right(tmp, "\\/"), fmt.temp("\\{}_{}.cmd", stem, win.GetCurrentProcessId())}, context.temp_allocator) or_else "")
+	text := cleanup_script(files, folder, pid)
+	os.write_entire_file(script, transmute([]u8)(text)) or { return false }
+
+	shell := system_file("cmd.exe", .System)   // (by its full path: a bare name is looked for in the working directory first)
+	if shell == "" { return false }
+	command := fmt.temp("\"{}\" /d /c \"\"{}\"\"", shell, script)
+	cmd := base.utf8_to_utf16(command, context.temp_allocator)
+	cmd = append_nul(cmd)
+	si := win.STARTUPINFOW{cb = size_of(win.STARTUPINFOW), dwFlags = win.STARTF_USESHOWWINDOW, wShowWindow = u16(win.SW_HIDE)}
+	pi: win.PROCESS_INFORMATION
+	flags := win.DWORD(win.CREATE_NO_WINDOW)   // (a hidden console of its own: the tools it runs inherit it and show nothing)
+	// Set CWD to the temp folder so cmd.exe never inherits or pins the install directory it is removing.
+	if !win.CreateProcessW(base.utf8_to_wstring(shell, context.temp_allocator), win.wstring(raw_data(cmd)), nil, nil, false, flags, nil, base.utf8_to_wstring(tmp, context.temp_allocator), &si, &pi) { return false }
+	win.CloseHandle(pi.hThread)
+	win.CloseHandle(pi.hProcess)
+	return true
+}
+
+@(private = "file")
+append_nul :: proc(s: []u16) -> []u16 {
+	out := (memory.make_slice(u16, len(s) + 1, context.temp_allocator) or_else nil)
+	copy(out, s)
+	return out
+}

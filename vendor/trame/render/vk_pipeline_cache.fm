@@ -1,0 +1,291 @@
+#module render
+
+#import "base:runtime"
+hash :: #import "std:crypto/sha256"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
+vk :: #import "vendor:vulkan"
+@(require) #import "../platform"   // (not in a test build: vk_cache_dir)
+#import "std:memory"
+
+// The pipeline cache of the Vulkan backend (gpu-backends.md, step 3): one VkPipelineCache per device, loaded from disk
+// only on a worker thread (synchronously on the preload worker, or asynchronously and merged via vkMergePipelineCaches
+// when created on the UI thread so the UI thread never blocks on disk I/O). The file is in the user's cache folder,
+// shared by every program of the toolkit (their pipelines are the same):
+//     <cache>/trame/vulkan/<pipelineCacheUUID>-<vendor>-<device>-<driver>-<shaders>.bin
+// <shaders> is a hash of the embedded SPIR-V's sources. The driver checks the blob's header again: a blob it refuses is ignored.
+// The file is written when new pipelines were made and VK_CACHE_QUIET_FRAMES frames went by without one: the blob is taken on the
+// renderer's thread (a copy in memory), the file written by a self-cleaning worker thread (a unique temporary name, then renamed).
+// Teardown never joins the worker on the UI thread (and skips saving on device loss). A test build keeps the cache in memory.
+
+@(private) VK_CACHE_QUIET_FRAMES :: 120
+
+// Unique suffix counter for temp cache files so concurrent renderers in one process never collide.
+@(private) vk_cache_tmp_seq: Atomic(u64)
+
+@(private)
+Vk_Cache_Read :: struct {
+	path: string,    // heap_allocator
+	data: []u8,      // heap_allocator
+	refs: Atomic(i32), // atomic: 2 while tracked by Vk_Cache, 1 when detached
+	done: sync.Futex,
+}
+
+@(private)
+Vk_Cache_Write :: struct {
+	path:   string,   // heap_allocator
+	blob:   []u8,     // heap_allocator
+	tmp_id: u64,
+	refs:   Atomic(i32), // atomic: 2 while tracked by Vk_Cache, 1 when detached
+	done:   sync.Futex,
+}
+
+@(private)
+Vk_Cache :: struct {
+	cache:  vk.PipelineCache,
+	path:   string,          // the file ("": none, in memory only); the heap's
+	made:   int,             // pipelines made with it
+	saved:  int,             // ... when it was last written
+	quiet:  int,             // frames since the last pipeline was made
+	reader: ^Vk_Cache_Read,
+	writer: ^Vk_Cache_Write,
+}
+
+// The folder of the cache files ("" in a test build).
+@(private)
+vk_cache_dir :: proc(allocator: Allocator = context.allocator) -> string {
+	#if #config(TEST, false) { return "" } else {
+		base := platform.user_dir(.Cache, "", context.temp_allocator)
+		if base == "" { return "" }
+		dir, _ := strings.join([]string{base, "trame", "vulkan"}, "/", allocator)
+		return dir
+	}
+}
+
+// The file of a device's cache in `dir`.
+@(private)
+vk_cache_path :: proc(dir: string, props: ^vk.PhysicalDeviceProperties, allocator: Allocator = context.allocator) -> string {
+	sources := strings.builder_make(allocator = context.temp_allocator)
+	_, _ = strings.builder_write_string(&sources, BENTO_BLOBS_HASH)
+	digest := hash.hash_string(strings.to_string(&sources))
+	shaders := render_hex_encode(digest[:8])
+	uuid := render_hex_encode(props.pipelineCacheUUID[:])
+	name := fmt.temp("{}-{:x}-{:x}-{:x}-{}.bin", uuid, props.vendorID, props.deviceID, props.driverVersion, shaders)
+	path, _ := strings.join([]string{dir, name}, "/", allocator)
+	return path
+}
+
+@(private = "file")
+vk_cache_read_release :: proc(job: ^Vk_Cache_Read) {
+	if job == nil { return }
+	if job.refs.sub(1, .Acq_Rel) == 1 {
+		memory.free(job.data, os.heap_allocator())
+		memory.free(job.path, os.heap_allocator())
+		memory.free(job, os.heap_allocator())
+	}
+}
+
+@(private = "file")
+vk_cache_write_release :: proc(job: ^Vk_Cache_Write) {
+	if job == nil { return }
+	if job.refs.sub(1, .Acq_Rel) == 1 {
+		memory.free(job.blob, os.heap_allocator())
+		memory.free(job.path, os.heap_allocator())
+		memory.free(job, os.heap_allocator())
+	}
+}
+
+// The device's cache, from the file of `dir` when there is one the driver takes ("": in memory only).
+// `on_worker`: true when called on a background thread (preload_device), which may read disk directly;
+// false on the UI thread, which creates an empty cache immediately and loads disk on a background worker.
+@(private)
+vk_cache_open :: proc(v: ^Vk_State, props: ^vk.PhysicalDeviceProperties, dir: string, on_worker: bool = false) {
+	c := &v.pcache
+	if dir != "" { c.path = vk_cache_path(dir, props, os.heap_allocator()) }
+	data: []u8
+	if on_worker && c.path != "" { data, _ = render_read_file(context.temp_allocator, c.path) }
+	info := vk.PipelineCacheCreateInfo{sType = .PIPELINE_CACHE_CREATE_INFO, initialDataSize = len(data), pInitialData = raw_data(data)}
+	if vk.CreatePipelineCache(v.device, &info, nil, &c.cache) != .SUCCESS {
+		// (a blob it refuses: an empty cache instead)
+		info.initialDataSize, info.pInitialData = 0, nil
+		if vk.CreatePipelineCache(v.device, &info, nil, &c.cache) != .SUCCESS { c.cache = 0 }
+	}
+	if render_trace() && c.path != "" && on_worker {
+		fmt.eprint("render: vulkan: pipeline cache {} ({} bytes read)\n", c.path, len(data))
+	}
+	if !on_worker && c.path != "" && c.cache != 0 {
+		job, _ := memory.new(Vk_Cache_Read, os.heap_allocator())
+		job.path, _ = strings.clone(c.path, os.heap_allocator())
+		job.refs.store(2, .Relaxed)
+		c.reader = job
+		t := thread.create_and_start_with_poly_data(job, proc(job: ^Vk_Cache_Read) {
+			defer {
+				job.done.store(1, .Release)
+				sync.futex_broadcast(&job.done)
+				vk_cache_read_release(job)
+			}
+			if data, ok := render_read_file(os.heap_allocator(), job.path); ok { job.data = data }
+		}, self_cleanup = true)
+		if t == nil {
+			memory.free(job.path, os.heap_allocator())
+			memory.free(job, os.heap_allocator())
+			c.reader = nil
+		}
+	}
+}
+
+// Merges an asynchronously loaded cache file into v.pcache.cache once its worker has finished. Never blocks.
+@(private)
+vk_cache_adopt_read :: proc(v: ^Vk_State) {
+	c := &v.pcache
+	job := c.reader
+	// Defer merging while prewarm is compiling against c.cache (vkMergePipelineCaches requires external sync on dstCache).
+	if job == nil || v.prewarm != nil || job.done.load(.Acquire) == 0 { return }
+	c.reader = nil
+	if len(job.data) > 0 && v.device != nil && c.cache != 0 {
+		info := vk.PipelineCacheCreateInfo{sType = .PIPELINE_CACHE_CREATE_INFO, initialDataSize = len(job.data), pInitialData = raw_data(job.data)}
+		tmp: vk.PipelineCache
+		if vk.CreatePipelineCache(v.device, &info, nil, &tmp) == .SUCCESS && tmp != 0 {
+			vk.MergePipelineCaches(v.device, c.cache, 1, &tmp)
+			vk.DestroyPipelineCache(v.device, tmp, nil)
+		}
+		if render_trace() { fmt.eprint("render: vulkan: pipeline cache {} ({} bytes merged)\n", job.path, len(job.data)) }
+	}
+	vk_cache_read_release(job)
+}
+
+// A pipeline was made with the cache.
+@(private)
+vk_cache_made :: proc(v: ^Vk_State, n: int = 1) {
+	v.pcache.made += n
+	v.pcache.quiet = 0
+}
+
+// Once a frame: adopt an async read if finished, and write the file when pipelines came and then none for a while.
+@(private)
+vk_cache_tick :: proc(v: ^Vk_State) {
+	vk_cache_adopt_read(v)
+	c := &v.pcache
+	c.quiet += 1
+	if c.made != c.saved && c.quiet >= VK_CACHE_QUIET_FRAMES { vk_cache_write(v) }
+}
+
+// Copies the cache blob now and writes the file on a self-cleaning worker thread without blocking the UI thread.
+@(private)
+vk_cache_write :: proc(v: ^Vk_State, detach: bool = false) {
+	c := &v.pcache
+	if c.cache == 0 || c.path == "" || v.device == nil { c.saved = c.made; return }
+	if !detach && c.writer != nil {
+		// Never block the UI thread joining a previous write; try again on a later frame.
+		if c.writer.done.load(.Acquire) == 0 { return }
+		vk_cache_write_release(c.writer)
+		c.writer = nil
+	}
+	n: int
+	res := vk.GetPipelineCacheData(v.device, c.cache, &n, nil)
+	if res != .SUCCESS || n == 0 {
+		if render_trace() { fmt.eprint("render: vulkan: the driver gives no pipeline cache ({}, {} bytes)\n", int(res), n) }
+		// Mark saved so we do not spin retrying every frame when a driver returns 0 bytes.
+		c.saved = c.made
+		c.quiet = 0
+		return
+	}
+	blob: []u8
+	for _ in 0 ..< 4 {
+		blob, _ = memory.make_slice(u8, n, os.heap_allocator())
+		got := n
+		res = vk.GetPipelineCacheData(v.device, c.cache, &got, raw_data(blob))
+		if res == .SUCCESS {
+			blob = blob[:got]
+			break
+		}
+		memory.free(blob, os.heap_allocator())
+		blob = nil
+		if res != .INCOMPLETE {
+			c.saved = c.made
+			c.quiet = 0
+			return
+		}
+		// Cache grew between size query and read; re-query or double and retry.
+		next_n: int
+		if vk.GetPipelineCacheData(v.device, c.cache, &next_n, nil) == .SUCCESS && next_n > n {
+			n = next_n
+		} else {
+			n = max(n * 2, got * 2)
+		}
+	}
+	if blob == nil {
+		c.saved = c.made
+		c.quiet = 0
+		return
+	}
+	c.saved = c.made
+	c.quiet = 0
+	job, _ := memory.new(Vk_Cache_Write, os.heap_allocator())
+	job.path, _ = strings.clone(c.path, os.heap_allocator())
+	job.blob = blob
+	job.tmp_id = vk_cache_tmp_seq.add(1, .Acq_Rel) + 1
+	job.refs.store(detach ? 1 : 2, .Relaxed)
+	t := thread.create_and_start_with_poly_data(job, proc(job: ^Vk_Cache_Write) {
+		defer {
+			job.done.store(1, .Release)
+			sync.futex_broadcast(&job.done)
+			vk_cache_write_release(job)
+		}
+		_ = os.make_directory_all(filepath.parent(job.path))
+		tmp := fmt.temp("{}.{}.{}.tmp", job.path, os.pid(), job.tmp_id)
+		os.write_entire_file(tmp, job.blob) or err {
+			if render_trace() { fmt.eprint("render: vulkan: pipeline cache {} not written: {}\n", tmp, err) }
+			return
+		}
+		if err := os.rename(tmp, job.path); err != .None {
+			if render_trace() { fmt.eprint("render: vulkan: pipeline cache {} not renamed: {}\n", job.path, int(err)) }
+			_ = os.remove(tmp)
+		}
+	}, self_cleanup = true)
+	if t == nil {
+		memory.free(job.blob, os.heap_allocator())
+		memory.free(job.path, os.heap_allocator())
+		memory.free(job, os.heap_allocator())
+		return
+	}
+	if !detach { c.writer = job }
+}
+
+// Waits for any in-flight cache reader or writer. For tests only; teardown detaches without blocking the UI thread.
+@(private)
+vk_cache_join :: proc(v: ^Vk_State) {
+	c := &v.pcache
+	if c.reader != nil {
+		for c.reader.done.load(.Acquire) == 0 { sync.futex_wait(&c.reader.done, 0) }
+		vk_cache_adopt_read(v)
+	}
+	if c.writer != nil {
+		for c.writer.done.load(.Acquire) == 0 { sync.futex_wait(&c.writer.done, 0) }
+		vk_cache_write_release(c.writer)
+		c.writer = nil
+	}
+}
+
+// The device goes: detach any background read/write without blocking the UI thread, kick off a detached final save
+// when the device is not lost and new pipelines were compiled, then destroy the cache handle.
+@(private)
+vk_cache_close :: proc(v: ^Vk_State, device_lost: bool = false) {
+	c := &v.pcache
+	if c.reader != nil {
+		vk_cache_read_release(c.reader)
+		c.reader = nil
+	}
+	if c.writer != nil {
+		vk_cache_write_release(c.writer)
+		c.writer = nil
+	}
+	if !device_lost && c.made != c.saved { vk_cache_write(v, detach = true) }
+	if c.cache != 0 && v.device != nil { vk.DestroyPipelineCache(v.device, c.cache, nil) }
+	if c.path != "" { memory.free(c.path, os.heap_allocator()) }
+	c^ = {}
+}

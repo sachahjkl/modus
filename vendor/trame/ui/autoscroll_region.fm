@@ -1,0 +1,247 @@
+#module ui
+
+// Wires the pure autoscroll state machine to the toolkit's scroll regions (boxes with
+// .View_Scroll_X / .View_Scroll_Y). A middle press on such a box starts a session anchored where it was pressed; every
+// frame while the session lives the pointer offset from the anchor is turned into a scroll velocity and integrated into
+// the box's `view_target` against the frame's dt, so the glide is the same at 60 Hz and at 180 Hz. The anchor marker is
+// drawn over the tree (draw_tree), and the cursor follows the direction.
+//
+// The session ends on a click of any button (the latched toggle mode), Escape, a wheel notch, the pointer leaving, the
+// window moving or losing the user (window_left), or the box going away. It does not disturb the smooth wheel/keyboard scrolling of scroll animation: autoscroll writes
+// `view_target` just as a wheel notch would, but every frame; the animation pass still eases `view_off` toward it,
+// which keeps the motion smooth even if a frame is late.
+
+#import "std:math"
+#import "../draw"
+#import "../platform"
+#import "std:collections"
+
+// Turns middle-click autoscroll on or off for every scroll region (on by default: a click of the wheel scrolls by the
+// pointer, as in the browsers). An app whose middle button does something else calls it with false once after `init`;
+// `set_autoscroll_settings` tunes the curve.
+set_autoscroll_enabled :: proc(s: ^State, on: bool) {
+	s.auto_off = !on
+	if !on { autoscroll_cancel(&s.auto) }
+}
+
+
+set_autoscroll_settings :: proc(s: ^State, cfg: Autoscroll_Settings) { s.auto_cfg = cfg; s.auto_cfg_set = true }
+autoscroll_settings :: proc(s: ^State) -> Autoscroll_Settings { return s.auto_cfg_set ? s.auto_cfg : DEFAULT_AUTOSCROLL }
+
+// The settings in the units of the session's pointer, frame pixels (their distances and their speed are logical pixels).
+@(private)
+autoscroll_frame_settings :: proc(s: ^State) -> Autoscroll_Settings {
+	cfg := autoscroll_settings(s)
+	cfg.dead_zone *= s.scale
+	cfg.max_speed *= s.scale
+	cfg.full_dist *= s.scale
+	cfg.doubling *= s.scale
+	cfg.tap_slop *= s.scale
+	return cfg
+}
+
+// Whether a session is live (an app may want to suppress its own middle-click behaviour while one runs).
+autoscroll_running :: proc(s: ^State) -> bool { return autoscroll_active(&s.auto) }
+
+// Called from process_events once the frame's input is resolved: starts, drives or ends the session. Runs after
+// hit/scroll keys are known so it can pick the scroll box under a middle press and swallow the click that ends a
+// latched session.
+@(private)
+autoscroll_handle_input :: proc(s: ^State) {
+	if s.auto_off {
+		autoscroll_cancel(&s.auto)
+		return
+	}
+	cfg := autoscroll_frame_settings(s)
+
+	// a wheel notch, Escape, the pointer leaving or the window moving ends a live session; so does a left/right press
+	// below (the click a latched one waits for never gets here: process_events swallowed it). What the frame's mouse
+	// events say next still counts: a middle press after the end begins the next session.
+	if autoscroll_active(&s.auto) {
+		escape := key_press(.Escape)
+		if escape || s.scroll_delta != {} || !s.mouse_valid || autoscroll_window_at(s) != s.auto.window_at { autoscroll_cancel(&s.auto) }
+	}
+
+	// resolve each mouse event in order: a press/release of the middle button engages or ends hold mode.
+	for e in collections.to_slice(&s.mouse_events) {
+		#partial switch e.kind {
+		case .Mouse_Press:
+			if e.button == .Middle && !autoscroll_active(&s.auto) {
+				box := autoscroll_box_at(s, e.pos)
+				if box != 0 && !middle_click_under(s.root, e.pos) {
+					b := (collections.get(&s.boxes, box) or_else {})
+					if b != nil {
+						axes := autoscroll_box_axes(b)
+						autoscroll_begin(&s.auto, e.pos, axes, held = true, now_ms = s.time_ms)
+						s.auto.box, s.auto.window_at = box, autoscroll_window_at(s)
+						autoscroll_swallow(s, .Middle)   // the press itself does not click anything
+					}
+				}
+			} else if autoscroll_active(&s.auto) && e.button != .Middle {
+				autoscroll_cancel(&s.auto)
+			}
+		case .Mouse_Release:
+			if e.button == .Middle && s.auto.phase == .Holding {
+				if e.lost { autoscroll_cancel(&s.auto); continue }   // (the system took the pointer: no tap)
+				autoscroll_point(&s.auto, e.pos)   // (a move read in this frame counts for the tap test)
+				_ = autoscroll_release(&s.auto, cfg, s.time_ms)
+			}
+		}
+	}
+
+	if autoscroll_active(&s.auto) {
+		autoscroll_point(&s.auto, s.mouse)
+		// the box may be gone this build; verify next build in autoscroll_apply
+		if !collections.has(&s.boxes, s.auto.box) { autoscroll_cancel(&s.auto) }
+	}
+}
+
+// Where the window is on the screen, for the end of a session ({} with no window).
+@(private = "file")
+autoscroll_window_at :: proc(s: ^State) -> [2]int { return s.window != nil ? platform.client_origin(s.window) : {} }
+
+// The scroll region under `p` a session drives, 0 for none: a box with a view offset. One that scrolls itself (.Scroll_Self,
+// a text_edit) has nothing to drive: the region around it moves.
+@(private)
+autoscroll_box_at :: proc(s: ^State, p: Vec2) -> Key {
+	k := scroll_hit_test(s, p, {0, 1})   // (the page a session drives: a box that scrolls only sideways inside it is passed over)
+	for b := ((collections.get(&s.boxes, k) or_else {}) if k != 0 else nil); b != nil; b = b.parent {
+		if .View_Scroll_X in b.flags || .View_Scroll_Y in b.flags { return b.key }
+	}
+	return 0
+}
+
+// The axes a scroll box offers, for the marker and the velocity.
+@(private)
+autoscroll_box_axes :: proc(b: ^Box) -> Autoscroll_Axes {
+	x := .View_Scroll_X in b.flags
+	y := .View_Scroll_Y in b.flags
+	if x && y { return .Both }
+	if x { return .X }
+	return .Y
+}
+
+// Clears the pressed / clicked / active record of a button for this frame so a swallowed press does nothing else.
+@(private)
+autoscroll_swallow :: proc(s: ^State, btn: platform.Mouse_Button) {
+	s.pressed_key[btn] = 0
+	s.pressed_any[btn] = false
+	s.clicked_key[btn] = 0
+	s.active_key[btn] = 0
+	s.released_key[btn] = 0
+}
+
+// Called by update_animations each frame: integrates the velocity into the active box's scroll target and keeps the
+// frame loop awake while the session lives.
+@(private)
+autoscroll_apply :: proc(s: ^State) {
+	if !autoscroll_active(&s.auto) { return }
+	b, ok := collections.get(&s.boxes, s.auto.box)
+	if !ok || b == nil || b.last_build != s.build_index {
+		autoscroll_cancel(&s.auto)
+		return
+	}
+	cfg := autoscroll_frame_settings(s)
+	s.cursor_request = autoscroll_cursor(&s.auto, cfg)
+	vel := autoscroll_velocity(&s.auto, cfg)   // scroll units per second
+	if vel == {} {
+		// in the dead zone: nothing to move, but stay awake so a later pointer move is picked up at once
+		s.anim_busy = true
+		return
+	}
+	dt := f64(s.dt)
+	step := Vec2{f32(f64(vel.x) * dt), f32(f64(vel.y) * dt)}
+	if .View_Scroll_X in b.flags { b.view_target.x = clamp(b.view_target.x + step.x, 0, view_limit(b, .X)) }
+	if .View_Scroll_Y in b.flags { b.view_target.y = clamp(b.view_target.y + step.y, 0, view_limit(b)) }
+	s.anim_busy = true
+}
+
+////////////////////////////////
+// Marker
+
+// The anchor marker over the whole tree (after draw_box) so nothing hides it, using the theme's colours.
+@(private)
+autoscroll_draw :: proc(s: ^State, dc: ^draw.Context) {
+	if !autoscroll_active(&s.auto) { return }
+	autoscroll_draw_marker(dc, s.auto.anchor, s.auto.axes, s.scale, color_from_tags(s, 0, "background"), color_from_tags(s, 0, "text"))
+}
+
+// The marker, in logical pixels.
+@(private = "file") AUTOSCROLL_MARKER_RADIUS_PX :: 13
+@(private = "file") AUTOSCROLL_MARKER_PLATE_ALPHA :: 0.9
+@(private = "file") AUTOSCROLL_MARKER_PLATE_SOFT_PX :: 1.5
+@(private = "file") AUTOSCROLL_MARKER_RING_ALPHA :: 0.5
+@(private = "file") AUTOSCROLL_MARKER_RING_PX :: 1.5
+@(private = "file") AUTOSCROLL_MARKER_DOT_ALPHA :: 0.55
+@(private = "file") AUTOSCROLL_MARKER_DOT_RADIUS_PX :: 2
+@(private = "file") AUTOSCROLL_MARKER_DOT_MIN_RADIUS_PX :: 1.5
+@(private = "file") AUTOSCROLL_MARKER_ARROW_ALPHA :: 0.75
+@(private = "file") AUTOSCROLL_MARKER_ARROW_GAP_PX :: 6
+@(private = "file") AUTOSCROLL_CHEVRON_LENGTH_PX :: 4
+@(private = "file") AUTOSCROLL_CHEVRON_STROKE_PX :: 1.5
+
+// Draws the autoscroll anchor marker at `center` (host pixels): a soft round plate with a thin ring, a centre dot and
+// chevrons for the directions `axes` scrolls. Public so an application that runs its own session (a document view not
+// in the box tree, e.g. a web page) draws the same marker. `plate` is the fill colour, `ring` the ink; `scale` scales
+// every measurement (dpi * zoom). Colours are passed opaque; this proc sets their alpha.
+autoscroll_draw_marker :: proc(dc: ^draw.Context, center: Vec2, axes: Autoscroll_Axes, scale: f32, plate, ring: Color) {
+	c := center
+	r := math.round(AUTOSCROLL_MARKER_RADIUS_PX * scale)
+	disc := plate; disc.a = AUTOSCROLL_MARKER_PLATE_ALPHA
+	draw.rect(dc, {{c.x - r, c.y - r}, {c.x + r, c.y + r}}, disc, r, 0, AUTOSCROLL_MARKER_PLATE_SOFT_PX * scale)
+	rc := ring; rc.a = AUTOSCROLL_MARKER_RING_ALPHA
+	draw.rect(dc, {{c.x - r, c.y - r}, {c.x + r, c.y + r}}, rc, r, max(1, math.round(AUTOSCROLL_MARKER_RING_PX * scale)))
+	dot := ring; dot.a = AUTOSCROLL_MARKER_DOT_ALPHA
+	dr := max(AUTOSCROLL_MARKER_DOT_MIN_RADIUS_PX, math.round(AUTOSCROLL_MARKER_DOT_RADIUS_PX * scale))
+	draw.rect(dc, {{c.x - dr, c.y - dr}, {c.x + dr, c.y + dr}}, dot, dr)
+	arrow := ring; arrow.a = AUTOSCROLL_MARKER_ARROW_ALPHA
+	gap := math.round(AUTOSCROLL_MARKER_ARROW_GAP_PX * scale)
+	if axes == .Y || axes == .Both {
+		autoscroll_chevron(dc, {c.x, c.y - gap}, .Up, scale, arrow)
+		autoscroll_chevron(dc, {c.x, c.y + gap}, .Down, scale, arrow)
+	}
+	if axes == .X || axes == .Both {
+		autoscroll_chevron(dc, {c.x - gap, c.y}, .Left, scale, arrow)
+		autoscroll_chevron(dc, {c.x + gap, c.y}, .Right, scale, arrow)
+	}
+}
+
+@(private) Chevron_Dir :: enum u8 { Up, Down, Left, Right }
+
+// A small two-stroke chevron (a ">" turned the right way) drawn from short rects: the toolkit has no triangle
+// primitive, so two thin bars meeting at the point make the arrowhead.
+@(private)
+autoscroll_chevron :: proc(dc: ^draw.Context, tip: Vec2, dir: Chevron_Dir, scale: f32, c: Color) {
+	l := math.round(AUTOSCROLL_CHEVRON_LENGTH_PX * scale)     // half-length of each stroke
+	t := max(1, math.round(AUTOSCROLL_CHEVRON_STROKE_PX * scale))   // stroke thickness
+	// two dots stepping back from the tip make a compact arrowhead that reads at any size
+	step :: proc(tip: Vec2, dir: Chevron_Dir, i: f32, l: f32) -> (a, b: Vec2) {
+		d := l * i
+		switch dir {
+		case .Up:    return {tip.x - d, tip.y + d}, {tip.x + d, tip.y + d}
+		case .Down:  return {tip.x - d, tip.y - d}, {tip.x + d, tip.y - d}
+		case .Left:  return {tip.x + d, tip.y - d}, {tip.x + d, tip.y + d}
+		case .Right: return {tip.x - d, tip.y - d}, {tip.x - d, tip.y + d}
+		}
+		return tip, tip
+	}
+	for i in ([]f32{0, 1}) {
+		a, b := step(tip, dir, i, l * 0.5)
+		for p in ([]Vec2{a, b}) {
+			draw.rect(dc, {{p.x - t, p.y - t}, {p.x + t, p.y + t}}, c, t)
+		}
+	}
+}
+
+// Whether the pointer is over a box that handles the middle button itself (`.Middle_Click`: a tab, which closes), or over
+// a part of a box that does (`middle_at`: a rich paragraph's link): the press goes to it, not to the autoscroll of the
+// region around it.
+@(private)
+middle_click_under :: proc(b: ^Box, p: Vec2) -> bool {
+	if b == nil || !draw.rect_contains(b.rect, p) { return false }
+	for c := b.last; c != nil; c = c.prev {
+		if middle_click_under(c, p) { return true }
+	}
+	if .Disabled in b.flags { return false }
+	return .Middle_Click in b.flags || (b.middle_at != nil && b.middle_at(b, p))
+}

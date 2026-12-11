@@ -1,0 +1,207 @@
+#+build windows
+#module instance
+
+// The paths of this system fold their case and take either slash (key, same_identity).
+@(private) PATHS_FOLD_CASE :: true
+
+// Windows: a named mutex (Local\<name>: this session's, not the machine's), a message-only window titled with the name,
+// WM_COPYDATA between them. See instance for the whole picture.
+
+#import "base:runtime"
+#import "std:strings"
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
+base :: #import "../base"
+#import "std:memory"
+#import "std:os"
+#import "std:threads"
+
+kernel32_inst :: #foreign "system:Kernel32.lib"
+user32_inst :: #foreign "system:User32.lib"
+
+@(default_calling_convention = "system", private)
+#foreign kernel32_inst {
+	CreateMutexW :: proc(attributes: rawptr, initial_owner: win.BOOL, name: win.LPCWSTR) -> win.HANDLE ---
+}
+
+@(default_calling_convention = "system", private)
+#foreign user32_inst {
+	AllowSetForegroundWindow    :: proc(pid: win.DWORD) -> win.BOOL ---
+	FlashWindowEx               :: proc(info: ^Flash_Info) -> win.BOOL ---
+	SendMessageTimeoutW         :: proc(hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, lparam: win.LPARAM, flags: win.UINT, timeout: win.UINT, result: ^win.DWORD_PTR) -> win.LRESULT ---
+}
+
+// FLASHWINFO (winuser.h): the taskbar button flashes when the foreground cannot be taken.
+@(private = "file")
+Flash_Info :: struct { size: win.UINT, hwnd: win.HWND, flags: win.DWORD, count: win.UINT, timeout: win.DWORD }
+@(private = "file") FLASHW_TRAY :: 0x2
+@(private = "file") FLASHW_TIMERNOFG :: 0xC
+@(private = "file") FLASH_COUNT :: 3
+
+@(private = "file") SMTO_ABORTIFHUNG :: 0x0002
+@(private = "file") SMTO_BLOCK       :: 0x0001
+@(private = "file") CLASS_NAME       :: "TkInstanceWindow"
+@(private = "file") MAGIC            :: 0x544B_494E   // "TKIN": the dwData of the WM_COPYDATA
+
+// What the owner holds.
+Owner :: struct {
+	name:     string,        // owned
+	state:    Owner_State,
+	mutex:    win.HANDLE,    // Claimed, Serving, Closing
+	hwnd:     win.HWND,      // Serving
+	identity: string,        // owned: the token a sender must match to hand over ("" trusts any sender)
+	handler:  Handler,
+	user:     rawptr,
+}
+
+@(private = "file")
+mutex_name :: proc(name: string) -> win.wstring {
+	return base.utf8_to_wstring((strings.concatenate([]string{"Local\\", name}, context.temp_allocator) or_else ""), context.temp_allocator)
+}
+
+// Creates or opens the mutex of `name`: existing = another process (or an earlier call) holds it.
+@(private = "file")
+claim :: proc(name: string) -> (mutex: win.HANDLE, existing: bool) {
+	mutex = CreateMutexW(nil, false, mutex_name(name))
+	existing = mutex != nil && win.GetLastError() == win.ERROR_ALREADY_EXISTS
+	return
+}
+
+@(private)
+Reply :: enum u8 { No_Window, Accepted, Other_Instance, Refused, Timeout }
+
+// One attempt to hand `message` (under `identity`) to the owner of `name`.
+@(private)
+forward_once :: proc(name, identity: string, message: []byte, timeout_ms: int) -> Reply {
+	hwnd := win.FindWindowExW(win.HWND_MESSAGE, nil, base.utf8_to_wstring(CLASS_NAME, context.temp_allocator), base.utf8_to_wstring(name, context.temp_allocator))
+	if hwnd == nil { return .No_Window }
+	pid: win.DWORD
+	win.GetWindowThreadProcessId(hwnd, &pid)
+	if pid != 0 { AllowSetForegroundWindow(pid) }   // (the owner may come to the front: this process was just started by the user's action)
+	data := encode(identity, message)
+	cds := win.COPYDATASTRUCT{dwData = MAGIC, cbData = win.DWORD(len(data)), lpData = raw_data(data)}
+	result: win.DWORD_PTR
+	r := SendMessageTimeoutW(hwnd, win.WM_COPYDATA, 0, win.LPARAM(uintptr(&cds)), SMTO_ABORTIFHUNG | SMTO_BLOCK, win.UINT(timeout_ms), &result)
+	if r == 0 {
+		if !win.IsWindow(hwnd) { return .No_Window }   // it closed while we asked
+		return .Timeout
+	}
+	switch result {
+	case 1: return .Accepted
+	case 2: return .Other_Instance
+	}
+	return .Refused
+}
+
+// Hands `message` to the owner of `o.name` without trying to become the owner: a pure "ping the running copy". Returns
+// Forwarded (taken), Other_Instance, or Unresponsive (no owner, a different identity refused, or no answer).
+send :: proc(o: Instance_Options, message: []byte) -> Outcome {
+	switch forward_once(o.name, o.identity, message, max(wait_of(o), FORWARD_MIN_MS)) {
+	case .Accepted:        return .Forwarded
+	case .Other_Instance:  return .Other_Instance
+	case .No_Window, .Refused, .Timeout: return .Unresponsive
+	}
+	return .Unresponsive
+}
+
+// Takes the name of `o.name` or hands `message` to the copy that has it. Tries for up to `o.wait_ms` while the owner is
+// starting or closing; a silent owner ends the wait at once (it is busy or hung: not worth waiting for).
+acquire :: proc(o: Instance_Options, message: []byte) -> (Outcome, Owner) {
+	deadline := time.monotonic_advance(time.monotonic_now(), time.Duration(wait_of(o)) * time.Millisecond)
+	for {
+		mutex, existing := claim(o.name)
+		if mutex == nil { return .Unresponsive, {} }   // (no kernel object: carry on as if it was not asked)
+		if !existing { return .First, Owner{name = (strings.clone(o.name, context.allocator) or_else ""), state = .Claimed, mutex = mutex, identity = (strings.clone(o.identity, context.allocator) or_else "")} }
+		win.CloseHandle(mutex)
+		left := int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), deadline)))
+		switch forward_once(o.name, o.identity, message, max(left, FORWARD_MIN_MS)) {
+		case .Accepted:        return .Forwarded, {}
+		case .Other_Instance:  return .Other_Instance, {}
+		case .Timeout:         return .Unresponsive, {}
+		case .No_Window, .Refused:
+		}
+		if left <= 0 { return .Unresponsive, {} }
+		threads.sleep(ACQUIRE_RETRY_MS * time.Millisecond)
+	}
+}
+
+// Makes the owner's window (on this thread, which must go on pumping messages) and the handler that takes the messages.
+// False, with nothing changed, when it failed or the Owner is not Claimed: an Owner starts once.
+owner_start :: proc(o: ^Owner, handler: Handler, user: rawptr) -> bool {
+	if o.state != .Claimed { return false }
+	inst := win.HINSTANCE(win.GetModuleHandleW(nil))
+	class := base.utf8_to_wstring(CLASS_NAME, context.temp_allocator)
+	wc := win.WNDCLASSEXW{cbSize = size_of(win.WNDCLASSEXW), lpfnWndProc = owner_proc, hInstance = inst, lpszClassName = class}
+	win.RegisterClassExW(&wc)   // (fails harmlessly when another owner of this process has registered it)
+	o.hwnd = win.CreateWindowExW(0, class, base.utf8_to_wstring(o.name, context.temp_allocator), 0, 0, 0, 0, 0, win.HWND_MESSAGE, nil, inst, nil)
+	if o.hwnd == nil { return false }
+	o.handler, o.user, o.state = handler, user, .Serving
+	win.SetWindowLongPtrW(o.hwnd, win.GWLP_USERDATA, win.LONG_PTR(uintptr(o)))
+	// The default message filter (UIPI) is kept: an elevated owner takes no message from a process of a lower integrity.
+	// Letting WM_COPYDATA through would let any program of the user drive a program with an administrator's rights
+	// (a message opens a section, a file, a URL); a start of lower integrity then runs on its own.
+	return true
+}
+
+// Does this process run with an elevated token (as administrator)? Fail closed: a token that cannot be read counts as
+// elevated (base.elevated).
+is_elevated :: proc() -> bool { return base.elevated() }
+
+@(private = "file")
+owner_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, lparam: win.LPARAM) -> win.LRESULT {
+	if msg != win.WM_COPYDATA { return win.DefWindowProcW(hwnd, msg, wparam, lparam) }
+	context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+	o := (^Owner)(uintptr(win.GetWindowLongPtrW(hwnd, win.GWLP_USERDATA)))
+	cds := (^win.COPYDATASTRUCT)(uintptr(lparam))
+	if o == nil || cds == nil || cds.dwData != MAGIC || o.handler == nil { return 0 }
+	if cds.cbData == 0 || cds.cbData > ENVELOPE_MAX || cds.lpData == nil { return 0 }
+	identity, message, ok := decode((cast([^]byte)cds.lpData)[:cds.cbData])
+	if !ok { return 0 }
+	if !same_identity(o.identity, identity) { return 2 }
+	o.handler(o.user, message)
+	return 1
+}
+
+// The owner is ending: later messages are refused and the window goes. The name is still its own (the mutex is held):
+// a start that comes now waits, and takes the name once owner_stop has released it.
+owner_closing :: proc(o: ^Owner) {
+	if o.state == .Serving {
+		// (first: a DestroyWindow from another thread fails, and the window must not go on pointing here)
+		win.SetWindowLongPtrW(o.hwnd, win.GWLP_USERDATA, 0)
+		win.DestroyWindow(o.hwnd)
+		o.hwnd = nil
+	}
+	if o.state != .None { o.state = .Closing }
+}
+
+// The owner is done with the name: the mutex is released (a start that was waiting becomes the owner).
+owner_stop :: proc(o: ^Owner) {
+	if o.state == .None { return }
+	owner_closing(o)
+	win.CloseHandle(o.mutex)
+	memory.free(o.name, context.allocator); memory.free(o.identity, context.allocator)
+	o^ = {}
+}
+
+// Brings a window to the front: restored when minimized, then raised and given the foreground (the owner was allowed to by
+// the sender's AllowSetForegroundWindow); without that permission the taskbar button flashes instead. `handle` is an
+// opaque window handle (a HWND on Windows): an application calls this from its handler to bring its own window forward.
+raise_window :: proc(handle: rawptr) {
+	hwnd := win.HWND(handle)
+	if hwnd == nil { return }
+	if win.IsIconic(hwnd) { win.ShowWindow(hwnd, win.SW_RESTORE) }
+	win.BringWindowToTop(hwnd)
+	if !win.SetForegroundWindow(hwnd) {
+		flash := Flash_Info{size = size_of(Flash_Info), hwnd = hwnd, flags = FLASHW_TRAY | FLASHW_TIMERNOFG, count = FLASH_COUNT}
+		FlashWindowEx(&flash)
+	}
+}
+
+// Pumps this thread's messages (the owner's window gets its WM_COPYDATA here); for tests that stand for the application's loop.
+pump_messages :: proc() {
+	msg: win.MSG
+	for win.PeekMessageW(&msg, nil, 0, 0, win.PM_REMOVE) {
+		win.TranslateMessage(&msg)
+		win.DispatchMessageW(&msg)
+	}
+}

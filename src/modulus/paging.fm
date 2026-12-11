@@ -292,7 +292,8 @@ test_code := [16]u8{0 = 0xC3} // The instruction "return", as data.
 // self_test does one thing that the page tables must refuse
 // (info.Self_Test). The machine stops with the report of the fault.
 self_test :: proc "contextless" (test: info.Self_Test, boot: ^info.Boot_Info) {
-	overflow :: proc "contextless" (depth: u64) -> u64 {
+	// Keep `overflow` out of `self_test`'s stack frame so `test == .None` does not overflow the kernel stack.
+	overflow :: #force_no_inline proc "contextless" (depth: u64) -> u64 {
 		block: [512]u8
 		intrinsics.volatile_store(&block[depth % 512], u8(depth))
 		return overflow(depth + 1) + u64(intrinsics.volatile_load(&block[0]))

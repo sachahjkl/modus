@@ -1,0 +1,514 @@
+#+build windows
+#module font
+
+#import "base:runtime"
+#import "std:math"
+#import "std:sync"
+#import "vendor:directx/d3d11"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// Color glyphs. A glyph a face draws in color (COLR v0 layers, COLR v1 paint trees with their gradients, transforms,
+// compositions and clips, sbix / CBDT / PNG bitmaps, SVG documents) is drawn by Direct2D on a private device into a
+// bitmap read back on the CPU, then packed into a Color page (straight-alpha sRGB, as the draw layer samples it):
+//   * Windows 11 22H2 and later: ID2D1DeviceContext7::DrawGlyphRunWithColorSupport draws every representation;
+//   * Windows 10 1607 and later: the runs of TranslateColorGlyphRun, each drawn by the call of its format (no paint
+//     trees: a COLR v1 glyph shows its v0 layers when the font has some, else its outline);
+//   * without Direct2D: COLR v0 layers rasterized and composited here.
+// Layers in the text color (palette entry 0xFFFF, COLR v1 foreground paints, SVG `currentColor`) take the color the
+// glyph is drawn with: such a glyph is found by drawing it in two colors, and is then kept once per text color.
+//
+// The device is made on first use, on the WARP software rasterizer (results do not depend on the GPU or its driver,
+// and nothing is lost when the display device is reset). Direct2D is used under Color_Raster.mu (one context); with
+// Settings.color_async the drawing runs on a thread of its own, else on the drawing thread under
+// the atlas lock.
+
+@(private)
+Color_Raster :: struct {
+	mu:      sync.Mutex,            // the Direct2D objects below
+	inited:  Atomic(u32),           // atomic: 1 once color_raster_init ran
+	ok:      bool,                  // set once: Direct2D draws color glyphs (ID2D1DeviceContext4 and IDWriteFactory4)
+	paint:   bool,                  // ... COLR v1 paint trees too (ID2D1DeviceContext7, IDWriteFactory8)
+	device:  ^d3d11.IDevice,
+	dxgi:    rawptr,
+	d2d:     ^ID2D1Device,
+	dc:      ^ID2D1DeviceContext,   // the context (ID2D1DeviceContext methods only)
+	dc4:     ^ID2D1DeviceContext,   // the same object as ID2D1DeviceContext4, nil before Windows 10 1607
+	dc7:     ^ID2D1DeviceContext,   // as ID2D1DeviceContext7 with COLR v1 paint support, nil before Windows 11 22H2
+	brush:   ^ID2D1SolidColorBrush,
+	target:  ^ID2D1Bitmap1,
+	staging: ^ID2D1Bitmap1,
+	cap:     [2]int,                // size of target and staging
+}
+
+// Largest side of the canvas a color glyph is drawn on. A canvas is bigger than its glyph (a pad of half an em on each side),
+// and a glyph that does not fit an atlas page is dropped when it is put there (atlas_alloc); the draw layer does not ask
+// for sizes that big (raster_size_limit).
+@(private) COLOR_CANVAS_MAX :: 4096
+// A canvas over this many pixels is given back once its glyph is drawn (the two bitmaps of 4096 x 4096 are 128 MB).
+@(private) COLOR_CANVAS_KEEP :: 1024 * 1024
+// Canvases come in multiples of this, not to be remade for every glyph a little bigger than the last.
+@(private) COLOR_CANVAS_GRAIN_PX :: 64
+// Around a glyph on its canvas: this part of the em, plus these pixels.
+@(private) COLOR_CANVAS_PAD_EM :: 0.5
+@(private) COLOR_CANVAS_PAD_EXTRA_PX :: 2
+// Layers of a COLR v0 glyph, first guess.
+@(private) COLOR_LAYERS_HINT :: 8
+// Dots per inch of the bitmaps: Direct2D's device independent pixels are then pixels.
+@(private) D2D_PIXELS_DPI :: 96
+// A channel of the second drawing of a glyph is far from fg's: full if fg's is below this, else zero.
+@(private) COLOR_PROBE_MID :: 128
+
+// Image formats that make a glyph a color glyph.
+@(private)
+COLOR_FORMATS :: DWRITE_GLYPH_IMAGE_FORMATS_COLR | DWRITE_GLYPH_IMAGE_FORMATS_COLR_PAINT_TREE | DWRITE_GLYPH_IMAGE_FORMATS_SVG |
+	DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_JPEG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF | DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8
+
+@(private)
+BITMAP_FORMATS :: DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_JPEG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF | DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8
+
+@(private)
+color_raster_init :: proc(cr: ^Color_Raster) -> bool {
+	cr.device, cr.dxgi = d3d_device_for_d2d(.WARP)
+	if cr.device == nil { return false }
+	props := D2D1_CREATION_PROPERTIES{threadingMode = 0}
+	if failing(.D2d_Device) || D2D1CreateDevice(cr.dxgi, &props, &cr.d2d) < 0 || cr.d2d == nil { color_raster_release(cr); return false }
+	if failing(.D2d_Context) || cr.d2d.CreateDeviceContext(cr.d2d, 0, &cr.dc) < 0 || cr.dc == nil { color_raster_release(cr); return false }
+	cr.dc4 = com_query(cr.dc, &IID_ID2D1DeviceContext4, ID2D1DeviceContext)
+	cr.dc7 = com_query(cr.dc, &IID_ID2D1DeviceContext7, ID2D1DeviceContext)
+	if cr.dc7 != nil && cr.dc7.GetPaintFeatureLevel(cr.dc7) < DWRITE_PAINT_FEATURE_LEVEL_COLR_V1 {
+		com_release(cr.dc7)
+		cr.dc7 = nil
+	}
+	black := D2D1_COLOR_F{0, 0, 0, 1}
+	if failing(.D2d_Brush) || cr.dc.CreateSolidColorBrush(cr.dc, &black, nil, &cr.brush) < 0 || cr.brush == nil { color_raster_release(cr); return false }
+	cr.dc.SetTextAntialiasMode(cr.dc, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE)
+	return true
+}
+
+// The Direct2D objects go, the locks stay (init fails under them).
+@(private)
+color_raster_release :: proc(cr: ^Color_Raster) {
+	if cr.dc != nil { cr.dc.SetTarget(cr.dc, nil) }
+	com_release(cr.staging); cr.staging = nil
+	com_release(cr.target); cr.target = nil
+	com_release(cr.brush); cr.brush = nil
+	com_release(cr.dc7); cr.dc7 = nil
+	com_release(cr.dc4); cr.dc4 = nil
+	com_release(cr.dc); cr.dc = nil
+	com_release(cr.d2d); cr.d2d = nil
+	if cr.dxgi != nil { com_release((^IUnknown)(cr.dxgi)); cr.dxgi = nil }
+	if cr.device != nil { cr.device.Release(cr.device); cr.device = nil }
+	cr.cap = {}
+}
+
+@(private)
+color_raster_destroy :: proc(cr: ^Color_Raster) {
+	color_raster_release(cr)
+	cr^ = {}
+}
+
+@(private)
+color_canvas_free :: proc(cr: ^Color_Raster) {
+	if cr.dc != nil { cr.dc.SetTarget(cr.dc, nil) }
+	com_release(cr.staging); cr.staging = nil
+	com_release(cr.target); cr.target = nil
+	cr.cap = {}
+}
+
+// Target and read-back bitmaps of at least w x h.
+@(private)
+color_canvas :: proc(cr: ^Color_Raster, w, h: int) -> bool {
+	if cr.target != nil && cr.cap.x >= w && cr.cap.y >= h { return true }
+	prior := cr.cap
+	color_canvas_free(cr)
+	cw := max(w, prior.x, COLOR_CANVAS_GRAIN_PX)
+	ch := max(h, prior.y, COLOR_CANVAS_GRAIN_PX)
+	cw, ch = (cw + COLOR_CANVAS_GRAIN_PX - 1) &~ (COLOR_CANVAS_GRAIN_PX - 1), (ch + COLOR_CANVAS_GRAIN_PX - 1) &~ (COLOR_CANVAS_GRAIN_PX - 1)
+	pf := D2D1_PIXEL_FORMAT{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}
+	tp := D2D1_BITMAP_PROPERTIES1{pixelFormat = pf, dpiX = D2D_PIXELS_DPI, dpiY = D2D_PIXELS_DPI, bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET}
+	sp := D2D1_BITMAP_PROPERTIES1{pixelFormat = pf, dpiX = D2D_PIXELS_DPI, dpiY = D2D_PIXELS_DPI, bitmapOptions = D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW}
+	size := D2D1_SIZE_U{u32(cw), u32(ch)}
+	if cr.dc.CreateBitmap(cr.dc, size, nil, 0, &tp, &cr.target) < 0 || cr.target == nil { cr.cap = {}; return false }
+	if cr.dc.CreateBitmap(cr.dc, size, nil, 0, &sp, &cr.staging) < 0 || cr.staging == nil {
+		com_release(cr.target); cr.target = nil
+		cr.cap = {}
+		return false
+	}
+	cr.cap = {cw, ch}
+	return true
+}
+
+// The color formats of the runs glyph `run` translates to (0: not a color glyph), and whether a COLR layer is in the
+// text color. Paint trees are asked for only where they can be drawn (`paint`).
+@(private)
+glyph_formats :: proc(s: ^State, run: ^DWRITE_GLYPH_RUN, paint: bool) -> (fmts: DWRITE_GLYPH_IMAGE_FORMATS, text_color: bool) {
+	all := COLOR_FORMATS | DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF
+	e: ^IDWriteColorGlyphRunEnumerator1
+	hr: HRESULT
+	switch {
+	case paint && s.factory8 != nil:
+		hr = s.factory8.TranslateColorGlyphRun8(s.factory8, {0, 0}, run, nil, all, DWRITE_PAINT_FEATURE_LEVEL_COLR_V1, .NATURAL, nil, 0, &e)
+	case s.factory4 != nil:
+		hr = s.factory4.TranslateColorGlyphRun4(s.factory4, {0, 0}, run, nil, all &~ DWRITE_GLYPH_IMAGE_FORMATS_COLR_PAINT_TREE, .NATURAL, nil, 0, &e)
+	case s.factory2 != nil:
+		e0: ^IDWriteColorGlyphRunEnumerator
+		if s.factory2.TranslateColorGlyphRun(s.factory2, 0, 0, run, nil, .NATURAL, nil, 0, &e0) < 0 || e0 == nil { return 0, false }
+		defer com_release(e0)
+		for {
+			has: BOOL
+			if e0.MoveNext(e0, &has) < 0 || !has { break }
+			c: ^DWRITE_COLOR_GLYPH_RUN
+			if e0.GetCurrentRun(e0, &c) < 0 || c == nil { break }
+			if c.paletteIndex == PALETTE_TEXT_COLOR { text_color = true }
+		}
+		return DWRITE_GLYPH_IMAGE_FORMATS_COLR, text_color
+	case:
+		return 0, false
+	}
+	if hr < 0 || e == nil { return 0, false }   // DWRITE_E_NOCOLOR
+	defer com_release(e)
+	for {
+		has: BOOL
+		if e.MoveNext(e, &has) < 0 || !has { break }
+		c: ^DWRITE_COLOR_GLYPH_RUN1
+		if e.GetCurrentRun1(e, &c) < 0 || c == nil { break }
+		fmts |= c.glyphImageFormat
+		if c.glyphImageFormat & DWRITE_GLYPH_IMAGE_FORMATS_COLR != 0 && c.paletteIndex == PALETTE_TEXT_COLOR { text_color = true }
+	}
+	return fmts & COLOR_FORMATS, text_color
+}
+
+// Whether the COLR v1 paint tree of glyph `gid` uses the text color (ok = false: no paint reader to tell).
+@(private)
+paint_uses_text_color :: proc(f: ^Font, gid: u16) -> (uses, ok: bool) {
+	if f.dw7 == nil { return }
+	r: ^IDWritePaintReader
+	if f.dw7.CreatePaintReader(f.dw7, DWRITE_GLYPH_IMAGE_FORMATS_COLR_PAINT_TREE, DWRITE_PAINT_FEATURE_LEVEL_COLR_V1, &r) < 0 || r == nil { return }
+	defer com_release(r)
+	el: DWRITE_PAINT_ELEMENT
+	clip: [4]f32
+	attrs: u32
+	if r.SetCurrentGlyph(r, u32(gid), &el, size_of(el), &clip, &attrs) < 0 { return }
+	return attrs & DWRITE_PAINT_ATTRIBUTES_USES_TEXT_COLOR != 0, true
+}
+// Can this package draw the color glyphs of face `id` in color? False for a face whose only color representation is
+// one the system cannot draw (COLR v1 paint trees before Windows 11 22H2 without v0 layers): a cascade should rather
+// take those characters from another face (the system emoji font) than show outlines. True for faces without color.
+color_renderable :: proc(s: ^State, id: Font_Id) -> bool {
+	f := face_ptr(s, id)
+	if f == nil || !f.color { return true }
+	if f.colr != nil && s.settings.color_engine == .Builtin { return true }
+	if f.dw4 == nil { return true }
+	fmts := f.dw4.GetGlyphImageFormats(f.dw4) & COLOR_FORMATS
+	d2d, paint := color_caps(s)
+	if paint { return true }
+	drawable := DWRITE_GLYPH_IMAGE_FORMATS_COLR
+	if d2d { drawable |= DWRITE_GLYPH_IMAGE_FORMATS_SVG | BITMAP_FORMATS }
+	return fmts & drawable != 0
+}
+
+// Makes what color glyphs are drawn with now (Direct2D on a WARP device: about 20 ms, which the first color glyph a
+// frame looked up paid on the drawing thread): for an application to call on a thread of its own while it starts.
+// Nothing more is made than the first color glyph would make. Any thread, any number of times.
+color_prepare :: proc(s: ^State) {
+	if s.factory != nil { _, _ = color_caps(s) }
+}
+
+// What Direct2D can draw here (the device is made on the first call): color glyphs at all, COLR v1 paint trees.
+@(private)
+color_caps :: proc(s: ^State) -> (d2d, paint: bool) {
+	cr := &s.color_raster
+	if cr.inited.load(.Acquire) == 0 {
+		sync.mutex_lock(&cr.mu)
+		defer sync.mutex_unlock(&cr.mu)
+		if cr.inited.load(.Acquire) == 0 {
+			if color_raster_init(cr) && cr.dc4 != nil && s.factory4 != nil {
+				cr.ok = true
+				cr.paint = cr.dc7 != nil && s.factory8 != nil
+			}
+			cr.inited.store(1, .Release)
+		}
+	}
+	return cr.ok, cr.paint
+}
+
+// A channel of a premultiplied pixel (alpha `a`, not 0) back to straight alpha.
+@(private)
+unpremultiply :: #force_inline proc "contextless" (v, a: u8) -> u8 {
+	return u8(min((u32(v) * 255 + u32(a) / 2) / u32(a), 255))
+}
+
+// sRGB, straight alpha.
+@(private)
+fg_color :: #force_inline proc(fg: [3]u8) -> D2D1_COLOR_F {
+	return {f32(fg[0]) / 255, f32(fg[1]) / 255, f32(fg[2]) / 255, 1}
+}
+
+// Draws the glyph of `run` (pen at subpixel x) on a canvas through Direct2D, `fg` the text color. Returns the canvas
+// (premultiplied BGRA rows of `w` pixels, temp allocator) and where the pen's whole pixel is on it.
+@(private)
+d2d_draw_glyph :: proc(s: ^State, f: ^Font, run: ^DWRITE_GLYPH_RUN, x: f32, fg: [3]u8) -> (px: []u8, w, h: int, origin: [2]int, ok: bool) {
+	cr := &s.color_raster
+	size := run.fontEmSize
+	k := size / f.upem
+	gm: DWRITE_GLYPH_METRICS
+	if f.dw.GetDesignGlyphMetrics(f.dw, run.glyphIndices, 1, &gm, false) < 0 { return }
+	pad := int(math.ceiling(size * COLOR_CANVAS_PAD_EM)) + COLOR_CANVAS_PAD_EXTRA_PX
+	asc := int(math.ceiling(f32(f.dm.ascent) * k))
+	desc := int(math.ceiling(f32(f.dm.descent) * k))
+	adv := int(math.ceiling(f32(gm.advanceWidth) * k))
+	// the ink box of the outline, if it reaches further than the line box (tall glyphs)
+	top := int(math.ceiling(f32(gm.verticalOriginY - gm.topSideBearing) * k))
+	bottom := int(math.ceiling(f32(i32(gm.advanceHeight) - gm.bottomSideBearing - gm.verticalOriginY) * k))
+	lsb := int(math.floor(f32(gm.leftSideBearing) * k))
+	left := min(lsb, 0) - pad
+	above := max(asc, top) + pad
+	below := max(desc, bottom) + pad
+	w = max(adv, adv - int(math.floor(f32(gm.rightSideBearing) * k))) - left + pad
+	h = above + below
+	if w <= 0 || h <= 0 || w > COLOR_CANVAS_MAX || h > COLOR_CANVAS_MAX { return }
+	if !color_canvas(cr, w, h) { return }
+	origin = {-left, above}
+	o := D2D1_POINT_2F{f32(origin.x) + x, f32(origin.y)}
+	dc := cr.dc
+	dc.SetTarget(dc, cr.target)
+	dc.BeginDraw(dc)
+	identity := D2D1_MATRIX_3X2_F{1, 0, 0, 1, 0, 0}
+	dc.SetTransform(dc, &identity)
+	clear_color := D2D1_COLOR_F{}
+	dc.Clear(dc, &clear_color)
+	fgc := fg_color(fg)
+	cr.brush.SetColor(cr.brush, &fgc)
+	if cr.dc7 != nil {
+		cr.dc7.DrawGlyphRunWithColorSupport(cr.dc7, o, run, nil, cr.brush, nil, 0, .NATURAL, 0)
+	} else {
+		d2d_draw_runs(s, o, run, fg)
+	}
+	hr := dc.EndDraw(dc, nil, nil)
+	dc.SetTarget(dc, nil)
+	if hr < 0 { return }
+	dst := D2D1_POINT_2U{}
+	rect := D2D1_RECT_U{0, 0, u32(w), u32(h)}
+	if cr.staging.CopyFromBitmap(cr.staging, &dst, cr.target, &rect) < 0 { return }
+	mapped: D2D1_MAPPED_RECT
+	if cr.staging.Map(cr.staging, D2D1_MAP_OPTIONS_READ, &mapped) < 0 { return }
+	defer cr.staging.Unmap(cr.staging)
+	px = (memory.make_slice(u8, w * h * 4, context.temp_allocator) or_else nil)
+	for row in 0 ..< h { copy(px[row * w * 4:][:w * 4], mapped.bits[int(mapped.pitch) * row:][:w * 4]) }
+	return px, w, h, origin, true
+}
+
+// Before ID2D1DeviceContext7: the color runs of the glyph, each drawn by the call of its format.
+@(private)
+d2d_draw_runs :: proc(s: ^State, o: D2D1_POINT_2F, run: ^DWRITE_GLYPH_RUN, fg: [3]u8) {
+	cr := &s.color_raster
+	fgc := fg_color(fg)
+	want := DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF | DWRITE_GLYPH_IMAGE_FORMATS_COLR |
+		DWRITE_GLYPH_IMAGE_FORMATS_SVG | BITMAP_FORMATS
+	e: ^IDWriteColorGlyphRunEnumerator1
+	if s.factory4.TranslateColorGlyphRun4(s.factory4, o, run, nil, want, .NATURAL, nil, 0, &e) < 0 || e == nil {
+		cr.dc.DrawGlyphRun(cr.dc, o, run, cr.brush, .NATURAL)
+		return
+	}
+	defer com_release(e)
+	for {
+		has: BOOL
+		if e.MoveNext(e, &has) < 0 || !has { break }
+		c: ^DWRITE_COLOR_GLYPH_RUN1
+		if e.GetCurrentRun1(e, &c) < 0 || c == nil { break }
+		at := D2D1_POINT_2F{c.baselineOriginX, c.baselineOriginY}
+		f := c.glyphImageFormat
+		switch {
+		case f & (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF) != 0:
+			cr.brush.SetColor(cr.brush, &fgc)
+			cr.dc.DrawGlyphRun(cr.dc, at, &c.glyphRun, cr.brush, c.measuringMode)
+		case f & DWRITE_GLYPH_IMAGE_FORMATS_COLR != 0:
+			col := c.paletteIndex == PALETTE_TEXT_COLOR ? fgc : D2D1_COLOR_F{c.runColor.r, c.runColor.g, c.runColor.b, c.runColor.a}
+			cr.brush.SetColor(cr.brush, &col)
+			cr.dc.DrawGlyphRun(cr.dc, at, &c.glyphRun, cr.brush, c.measuringMode)
+		case f & DWRITE_GLYPH_IMAGE_FORMATS_SVG != 0:
+			cr.brush.SetColor(cr.brush, &fgc)
+			cr.dc4.DrawSvgGlyphRun(cr.dc4, at, &c.glyphRun, cr.brush, nil, 0, c.measuringMode)
+		case f & BITMAP_FORMATS != 0:
+			cr.dc4.DrawColorBitmapGlyphRun(cr.dc4, f & BITMAP_FORMATS, at, &c.glyphRun, c.measuringMode, 0)
+		}
+	}
+}
+
+// Color glyph `run` (one glyph, pen at subpixel x) into a Color page. ok = false: not a color glyph, or none of its
+// representations can be drawn here (draw its outline). `uses_fg`: the result depends on `fg`.
+@(private)
+rasterize_color :: proc(s: ^State, f: ^Font, run: ^DWRITE_GLYPH_RUN, x: f32, fg: [3]u8, probe_fg: bool) -> (g: Glyph_Image, uses_fg: bool, ok: bool) {
+	_, paint := color_caps(s)
+	fmts, text_color := glyph_formats(s, run, paint)
+	if fmts == 0 { return {}, false, false }
+	px, w, h, origin, fg_dep, drawn := color_render(s, f, run, x, fg, probe_fg, fmts, text_color)
+	if drawn { return color_bitmap_put(s, px, w, h, origin), fg_dep, true }
+	if fmts & DWRITE_GLYPH_IMAGE_FORMATS_COLR == 0 { return {}, false, false }
+	return rasterize_colr_layers(s, run, x, fg)
+}
+
+// The color glyph of `run` (its formats and COLR text-color use from glyph_formats) drawn by Direct2D: the canvas
+// (premultiplied BGRA, temp allocator), where the pen is on it, and whether it depends on the text color. drawn =
+// false: Direct2D cannot draw it. Takes the Direct2D lock; needs no other.
+@(private)
+color_render :: proc(s: ^State, f: ^Font, run: ^DWRITE_GLYPH_RUN, x: f32, fg: [3]u8, probe_fg: bool, fmts: DWRITE_GLYPH_IMAGE_FORMATS,
+	text_color: bool) -> (px: []u8, w, h: int, origin: [2]int, uses_fg, drawn: bool) {
+	d2d, paint := color_caps(s)
+	if !d2d { return }
+	cr := &s.color_raster
+	sync.mutex_lock(&cr.mu)
+	defer sync.mutex_unlock(&cr.mu)
+	defer if cr.cap.x * cr.cap.y > COLOR_CANVAS_KEEP { color_canvas_free(cr) }
+	px, w, h, origin, drawn = d2d_draw_glyph(s, f, run, x, fg)
+	if !drawn { return }
+	// text-color layers: COLR v0 runs in palette entry 0xFFFF, COLR v1 trees by their paint attributes; an SVG
+	// document (currentColor, context-fill) can only be drawn again in a color far from fg on every channel: a
+	// difference anywhere means it uses it
+	uses_fg = text_color
+	probe := false
+	if fmts & DWRITE_GLYPH_IMAGE_FORMATS_COLR_PAINT_TREE != 0 && paint {
+		u, known := paint_uses_text_color(f, run.glyphIndices[0])
+		uses_fg = uses_fg || u
+		probe = !known
+	}
+	if fmts & DWRITE_GLYPH_IMAGE_FORMATS_SVG != 0 { probe = true }
+	if probe && probe_fg && !uses_fg {
+		other := [3]u8{fg[0] < COLOR_PROBE_MID ? 255 : 0, fg[1] < COLOR_PROBE_MID ? 255 : 0, fg[2] < COLOR_PROBE_MID ? 255 : 0}
+		if px2, w2, h2, _, again := d2d_draw_glyph(s, f, run, x, other); again && w2 == w && h2 == h {
+			for i in 0 ..< len(px) { if px[i] != px2[i] { uses_fg = true; break } }
+		}
+	}
+	return
+}
+
+// A canvas (premultiplied BGRA) cut to its ink and put in a Color page as straight-alpha RGBA.
+@(private)
+color_bitmap_put :: proc(s: ^State, px: []u8, w, h: int, origin: [2]int) -> Glyph_Image {
+	x0, y0, x1, y1 := w, h, 0, 0
+	for row in 0 ..< h {
+		line := px[row * w * 4:][:w * 4]
+		for col in 0 ..< w {
+			if line[col * 4 + 3] == 0 { continue }
+			x0, y0 = min(x0, col), min(y0, row)
+			x1, y1 = max(x1, col + 1), max(y1, row + 1)
+		}
+	}
+	if x1 <= x0 || y1 <= y0 { return Glyph_Image{page = -1, color = true} }
+	gw, gh := x1 - x0, y1 - y0
+	pi, ax, ay, ok := atlas_alloc(s, .Color, gw, gh)
+	if !ok { return Glyph_Image{page = -1, color = true} }
+	p := s.atlas.pages.data[pi]
+	for row in 0 ..< gh {
+		src := px[((y0 + row) * w + x0) * 4:][:gw * 4]
+		dst := p.pixels[((ay + row) * p.size + ax) * 4:][:gw * 4]
+		for col in 0 ..< gw {
+			b, gg, r, a := src[col * 4], src[col * 4 + 1], src[col * 4 + 2], src[col * 4 + 3]
+			if a == 0 { dst[col * 4], dst[col * 4 + 1], dst[col * 4 + 2], dst[col * 4 + 3] = 0, 0, 0, 0; continue }
+			dst[col * 4], dst[col * 4 + 1], dst[col * 4 + 2], dst[col * 4 + 3] = unpremultiply(r, a), unpremultiply(gg, a), unpremultiply(b, a), a
+		}
+	}
+	page_log(p, ax, ay, gw, gh)
+	p.glyphs += 1
+	return Glyph_Image{
+		page = i32(pi), color = true, uv = {f32(ax), f32(ay), f32(ax + gw), f32(ay + gh)},
+		offset = {f32(x0 - origin.x), f32(y0 - origin.y)}, size = {f32(gw), f32(gh)}, epoch = p.epoch,
+	}
+}
+
+@(private)
+Layer :: struct {
+	bounds: RECT,
+	pixels: []u8,
+	color:  [4]f32,   // sRGB, straight alpha
+}
+
+// Without Direct2D: the COLR / CPAL layers of the glyph rasterized and composited "over", layer after layer, on
+// straight-alpha sRGB values (as Direct2D draws color fonts into an 8-bit target).
+@(private)
+rasterize_colr_layers :: proc(s: ^State, run: ^DWRITE_GLYPH_RUN, x: f32, fg: [3]u8) -> (Glyph_Image, bool, bool) {
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	if failing(.Colr_Layers) || s.factory2 == nil { return {}, false, false }
+	layers := collections.array_make(Layer, int(COLOR_LAYERS_HINT), context.temp_allocator)
+	uses_fg := false
+	text := [4]f32{f32(fg[0]) / 255, f32(fg[1]) / 255, f32(fg[2]) / 255, 1}
+	collect :: proc(s: ^State, layers: ^collections.Array(Layer), cr: ^DWRITE_COLOR_GLYPH_RUN, text: [4]f32, uses_fg: ^bool) {
+		b, px, ok, _ := coverage(s, &cr.glyphRun, cr.baselineOriginX, cr.baselineOriginY)
+		if !ok || px == nil { return }
+		col := [4]f32{cr.runColor.r, cr.runColor.g, cr.runColor.b, cr.runColor.a}
+		if cr.paletteIndex == PALETTE_TEXT_COLOR { col = text; uses_fg^ = true }
+		collections.append(layers, Layer{b, px, col})
+	}
+	if s.factory4 != nil {
+		e: ^IDWriteColorGlyphRunEnumerator1
+		formats := DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF | DWRITE_GLYPH_IMAGE_FORMATS_COLR
+		hr := s.factory4.TranslateColorGlyphRun4(s.factory4, {x, 0}, run, nil, formats, .NATURAL, nil, 0, &e)
+		if hr < 0 || e == nil { return {}, false, false }
+		defer com_release(e)
+		for {
+			has: BOOL
+			if e.MoveNext(e, &has) < 0 || !has { break }
+			cr: ^DWRITE_COLOR_GLYPH_RUN1
+			if e.GetCurrentRun1(e, &cr) < 0 || cr == nil { break }
+			if cr.glyphImageFormat & formats == 0 { continue }
+			collect(s, &layers, &cr.base, text, &uses_fg)
+		}
+	} else {
+		e: ^IDWriteColorGlyphRunEnumerator
+		hr := s.factory2.TranslateColorGlyphRun(s.factory2, x, 0, run, nil, .NATURAL, nil, 0, &e)
+		if hr < 0 || e == nil { return {}, false, false }
+		defer com_release(e)
+		for {
+			has: BOOL
+			if e.MoveNext(e, &has) < 0 || !has { break }
+			cr: ^DWRITE_COLOR_GLYPH_RUN
+			if e.GetCurrentRun(e, &cr) < 0 || cr == nil { break }
+			collect(s, &layers, cr, text, &uses_fg)
+		}
+	}
+	if layers.count == 0 { return Glyph_Image{page = -1, color = true}, false, true }
+	u := layers.data[0].bounds
+	for l in collections.to_slice(&layers)[1:] {
+		u.left, u.top = min(u.left, l.bounds.left), min(u.top, l.bounds.top)
+		u.right, u.bottom = max(u.right, l.bounds.right), max(u.bottom, l.bounds.bottom)
+	}
+	w, h := int(u.right - u.left), int(u.bottom - u.top)
+	if w <= 0 || h <= 0 || w >= s.settings.page_size || h >= s.settings.page_size { return Glyph_Image{page = -1, color = true}, uses_fg, true }
+	acc := (memory.make_slice(f32, int(w * h * 4), context.temp_allocator) or_else nil)
+	for l in collections.to_slice(&layers) {
+		lw := int(l.bounds.right - l.bounds.left)
+		lh := int(l.bounds.bottom - l.bounds.top)
+		ox, oy := int(l.bounds.left - u.left), int(l.bounds.top - u.top)
+		for row in 0 ..< lh {
+			for col in 0 ..< lw {
+				cov := f32(l.pixels[row * lw + col]) / 255
+				if cov <= 0 { continue }
+				sa := cov * l.color[3]
+				d := acc[((oy + row) * w + ox + col) * 4:][:4]
+				da := d[3]
+				oa := sa + da * (1 - sa)
+				if oa <= 0 { continue }
+				for k in 0 ..< 3 { d[k] = (l.color[k] * sa + d[k] * da * (1 - sa)) / oa }
+				d[3] = oa
+			}
+		}
+	}
+	pi, ax, ay, ok := atlas_alloc(s, .Color, w, h)
+	if !ok { return Glyph_Image{page = -1, color = true}, uses_fg, true }
+	p := s.atlas.pages.data[pi]
+	for row in 0 ..< h {
+		dst := p.pixels[((ay + row) * p.size + ax) * 4:][:w * 4]
+		for col in 0 ..< w {
+			sv := acc[(row * w + col) * 4:][:4]
+			for k in 0 ..< 4 { dst[col * 4 + k] = u8(clamp(sv[k] * 255 + 0.5, 0, 255)) }
+		}
+	}
+	page_log(p, ax, ay, w, h)
+	p.glyphs += 1
+	return Glyph_Image{
+		page = i32(pi), color = true, uv = {f32(ax), f32(ay), f32(ax + w), f32(ay + h)},
+		offset = {f32(u.left), f32(u.top)}, size = {f32(w), f32(h)}, epoch = p.epoch,
+	}, uses_fg, true
+}

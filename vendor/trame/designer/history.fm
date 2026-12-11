@@ -1,0 +1,46 @@
+// Branching history tree panel for `trame:designer`, connecting `undo.Tree(Snapshot)` to `ui.history_tree`.
+#module designer
+
+#import "std:memory"
+#import "std:os"
+#import "../ui"
+undo :: #import "../undo"
+
+// Renders the interactive pan/zoom branching history tree for `sess` and applies click-to-jump and right-click prune.
+history_panel :: proc(sess: ^Session, view: ^ui.History_Tree_View) {
+	if sess == nil || view == nil do return
+	session_poll(sess)
+
+	placed, rows, cols := undo.tree_place(&sess.history, context.temp_allocator)
+	nodes := (memory.make_slice(ui.History_Tree_Node, len(placed), context.temp_allocator) or_else nil)
+	for p, i in placed {
+		nodes[i] = ui.History_Tree_Node{
+			id         = p.id,
+			parent_idx = p.parent_idx,
+			col        = p.col,
+			row        = p.row,
+			on_path    = p.on_path,
+			current    = p.current,
+			label      = p.label,
+			detail     = p.detail,
+			children   = p.children,
+		}
+	}
+
+	ui.next({width = ui.fill(), height = ui.fill()})
+	res := ui.history_tree(
+		"###designer_history_tree",
+		view,
+		nodes,
+		rows,
+		cols,
+		sess.history.serial,
+		{show_toolbar = true, show_minimap = true, allow_prune = true},
+	)
+	if res.clicked >= 0 {
+		_ = session_jump(sess, res.clicked)
+	}
+	if res.pruned >= 0 {
+		_ = session_prune(sess, res.pruned)
+	}
+}

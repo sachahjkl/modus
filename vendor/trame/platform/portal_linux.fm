@@ -1,0 +1,325 @@
+#+build linux
+#module platform
+
+// The XDG desktop portals over D-Bus (the linux dialogs choose the portal first, then zenity / kdialog):
+//   * org.freedesktop.portal.FileChooser — OpenFile / SaveFile / a folder, with filters, multiple selection, a
+//     suggested name; the chosen paths arrive on a Response signal at the request object the call returns.
+//   * org.freedesktop.portal.OpenURI — OpenURI / OpenFile, the portal's "open in the user's browser / handler".
+//   * org.freedesktop.portal.Settings — Read / ReadOne of org.freedesktop.appearance color-scheme, and the
+//     SettingChanged signal for a live light / dark switch (theme_linux subscribes through the shared bus).
+//
+// The FileChooser call is blocking (the dialogs API is), so it runs on a dedicated short-lived connection on the
+// calling worker thread (never the shared UI-thread bus), pumping it until the Response signal with the matching
+// request path arrives.
+
+#import "std:strings"
+#import "std:sync"
+#import "../dbus"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+@(private) PORTAL_SERVICE :: "org.freedesktop.portal.Desktop"
+@(private) PORTAL_PATH :: "/org/freedesktop/portal/desktop"
+@(private) FILECHOOSER_IFACE :: "org.freedesktop.portal.FileChooser"
+@(private) OPENURI_IFACE :: "org.freedesktop.portal.OpenURI"
+@(private) SETTINGS_IFACE :: "org.freedesktop.portal.Settings"
+@(private) REQUEST_IFACE :: "org.freedesktop.portal.Request"
+
+////////////////////////////////
+// FileChooser
+
+// The state a blocking portal file dialog threads through its own connection while it waits for the Response signal.
+@(private)
+Portal_Dialog :: struct {
+	done:   bool,
+	code:   u32,          // the Response response code (0 success, 1 cancelled, 2 ended)
+	paths:  collections.Array(string),
+	filter: string,       // the filter the user left selected, by its name ("": none said; temporary allocator)
+}
+
+// Runs a FileChooser portal dialog of `kind` (DIALOG_OPEN, DIALOG_SAVE, DIALOG_FOLDER). Returns the portal result, or status
+// Unsupported when the portal is absent so the caller falls back to zenity / kdialog.
+@(private)
+portal_file_dialog :: proc(kind: int, d: File_Dialog, allocator: Allocator = context.allocator) -> Dialog_Result {
+	conn := dbus.connect_bus(.Session)
+	if conn == nil { return {status = .Unsupported} }
+	defer dbus.conn_close(conn)
+	token := portal_token()
+	method := kind == DIALOG_SAVE ? "SaveFile" : "OpenFile"
+	w := dbus.body_writer()
+	dbus.w_string(&w, "")                               // parent_window (x11 "x11:<xid>" / wl handle; "" is fine)
+	dbus.w_string(&w, d.title != "" ? d.title : (kind == DIALOG_SAVE ? "Save File" : "Open File"))
+	// options a{sv}
+	ol, oc := dbus.arg_dict_begin(&w)
+	dbus.arg_dict_entry(&w, "handle_token"); dbus.arg_variant_string(&w, token)
+	if kind == DIALOG_OPEN && d.multiple { dbus.arg_dict_entry(&w, "multiple"); dbus.arg_variant_bool(&w, true) }
+	if kind == DIALOG_FOLDER { dbus.arg_dict_entry(&w, "directory"); dbus.arg_variant_bool(&w, true) }
+	if kind == DIALOG_SAVE && d.suggested_name != "" {
+		dbus.arg_dict_entry(&w, "current_name"); dbus.arg_variant_string(&w, d.suggested_name)
+	}
+	portal_write_filters(&w, d)
+	dbus.arg_dict_end(&w, ol, oc)
+	// the handle of the request is known from the token: the answer can come before the call's own reply is read
+	pd := Portal_Dialog{}
+	expected := portal_request_path(conn, token)
+	sub := dbus.subscribe(conn, PORTAL_SERVICE, expected, REQUEST_IFACE, "Response", portal_response_signal, &pd)
+	defer dbus.unsubscribe(conn, sub)
+	// (any refusal: no portal on this bus, or none that opens dialogs: the programs that are there do it)
+	msg := dbus.call(conn, PORTAL_SERVICE, PORTAL_PATH, FILECHOOSER_IFACE, method, "ssa{sv}", collections.to_slice(&w.buf), PORTAL_DIALOG_CALL_MS) or { return {status = .Unsupported} }
+	r := dbus.msg_reader(&msg)
+	request_path := dbus.r_string(&r)
+	// (an old portal chose the handle itself)
+	other: u32
+	if request_path != expected { other = dbus.subscribe(conn, PORTAL_SERVICE, request_path, REQUEST_IFACE, "Response", portal_response_signal, &pd) }
+	defer if other != 0 { dbus.unsubscribe(conn, other) }
+	// pump until it arrives (no timeout: the user takes their time)
+	for !pd.done {
+		dbus.dispatch(conn)
+		if !dbus.conn_alive(conn) { break }
+		portal_wait_fd(dbus.conn_fd(conn), PORTAL_DIALOG_POLL_MS)
+	}
+	defer {
+		for p in collections.to_slice(&pd.paths) { memory.free(p, context.allocator) }
+		collections.destroy(&pd.paths)
+	}
+	if !pd.done { return {status = .Failed} }   // (the bus went away: nobody cancelled anything)
+	if pd.code != 0 || pd.paths.count == 0 { return {status = .Cancelled} }
+	out, _ := memory.make_slice(string, pd.paths.count, allocator)
+	for p, i in collections.to_slice(&pd.paths) { out[i] = (strings.clone(p, allocator) or_else "") }
+	return {status = .Chosen, paths = out, filter = portal_filter_index(d, pd.filter)}
+}
+
+// /org/freedesktop/portal/desktop/request/SENDER/TOKEN: the sender is the connection's name without its colon, its dots
+// as underscores (temporary allocator).
+@(private)
+portal_request_path :: proc(conn: ^dbus.Conn, token: string) -> string {
+	sender, _ := strings.replace_all(strings.trim_prefix(dbus.conn_name(conn), ":"), ".", "_", context.temp_allocator)
+	return (strings.concatenate([]string{"/org/freedesktop/portal/desktop/request/", sender, "/", token}, context.temp_allocator) or_else "")
+}
+
+// The line of the dialog's filters the portal named; the one it opened on when it named none.
+@(private = "file")
+portal_filter_index :: proc(d: File_Dialog, name: string) -> int {
+	for f, i in d.filters { if f.name == name { return i } }
+	return d.filter_index
+}
+
+@(private = "file") PORTAL_DIALOG_CALL_MS :: 8000    // the request that opens the dialog, not the time the user takes
+@(private = "file") PORTAL_DIALOG_POLL_MS :: 200     // between two looks at the bus while the dialog is open
+@(private = "file") INT_TO_STR_MAX_DIGITS :: 20      // of a 64-bit integer
+
+// The portal filters option: a(sa(us)) — for each filter a name and a list of (type, pattern), type 0 = glob.
+@(private)
+portal_write_filters :: proc(w: ^dbus.Writer, d: File_Dialog) {
+	if len(d.filters) == 0 && !d.all_files { return }
+	dbus.arg_dict_entry(w, "filters")
+	dbus.w_signature(w, "a(sa(us))")
+	al, ac := dbus.w_array_begin(w, DBUS_ALIGN_STRUCT)
+	for f in d.filters {
+		dbus.w_struct(w)
+		dbus.w_string(w, f.name)
+		pl, pc := dbus.w_array_begin(w, DBUS_ALIGN_STRUCT)
+		pats := filter_patterns(f, context.temp_allocator)
+		rest := pats
+		for p in strings.split_iterator(&rest, ";") {
+			dbus.w_struct(w)
+			dbus.w_u32(w, 0)   // glob
+			dbus.w_string(w, p)
+		}
+		dbus.w_array_end(w, pl, pc)
+	}
+	if d.all_files {
+		dbus.w_struct(w)
+		dbus.w_string(w, "All files")
+		pl, pc := dbus.w_array_begin(w, DBUS_ALIGN_STRUCT)
+		dbus.w_struct(w); dbus.w_u32(w, 0); dbus.w_string(w, "*")
+		dbus.w_array_end(w, pl, pc)
+	}
+	dbus.w_array_end(w, al, ac)
+}
+
+// The Response signal (u response, a{sv} results): results["uris"] is an array of file:// URIs.
+@(private)
+portal_response_signal :: proc(user: rawptr, msg: ^dbus.Message) {
+	pd := (^Portal_Dialog)(user)
+	r := dbus.msg_reader(msg)
+	pd.code = dbus.r_u32(&r)
+	// results a{sv}
+	end := dbus.r_array_begin(&r, "{sv}")
+	for r.pos < end {
+		dbus.r_align_entry(&r)
+		key := dbus.r_string(&r)
+		if key == "uris" {
+			vs := dbus.r_variant_sig(&r)   // "as"
+			if vs == "as" {
+				aend := dbus.r_array_begin(&r, "s")
+				for r.pos < aend {
+					uri := dbus.r_string(&r)
+					for p in uri_list_to_paths(uri, context.allocator) { collections.append(&pd.paths, p) }
+				}
+			} else {
+				dbus.r_skip(&r, vs)
+			}
+		} else if key == "current_filter" {
+			vs := dbus.r_variant_sig(&r)   // "(sa(us))": a name and its patterns
+			if vs == "(sa(us))" {
+				dbus.r_align_entry(&r)
+				pd.filter, _ = strings.clone(dbus.r_string(&r), context.temp_allocator)
+				dbus.r_skip(&r, "a(us)")
+			} else {
+				dbus.r_skip(&r, vs)
+			}
+		} else {
+			dbus.read_variant_skip(&r)
+		}
+	}
+	pd.done = true
+}
+
+@(private)
+portal_token :: proc() -> string {
+	@(static) counter: Atomic(int) // (the process's: atomic)
+	return (strings.concatenate([]string{"trame", int_to_str(counter.add(1) + 1)}, context.temp_allocator) or_else "")
+}
+
+////////////////////////////////
+// OpenURI
+
+// Opens a URL through the portal (the user's browser / handler). Returns whether the call was accepted.
+@(private)
+portal_open_uri :: proc(uri: string) -> bool {
+	conn := session_bus()
+	if conn == nil { return false }
+	w := dbus.body_writer()
+	dbus.w_string(&w, "")        // parent_window
+	dbus.w_string(&w, uri)
+	ol, oc := dbus.arg_dict_begin(&w)
+	dbus.arg_dict_end(&w, ol, oc)
+	return dbus.call_noreply(conn, PORTAL_SERVICE, PORTAL_PATH, OPENURI_IFACE, "OpenURI", "ssa{sv}", collections.to_slice(&w.buf))
+}
+
+////////////////////////////////
+// Settings (appearance: live light / dark)
+
+// Reads org.freedesktop.appearance color-scheme (0 no preference, 1 dark, 2 light). Uses ReadOne and falls back to
+// Read on older portals that lack ReadOne. ok = false when the portal, key, or value is absent or malformed.
+@(private)
+portal_read_color_scheme :: proc(conn: ^dbus.Conn) -> (dark: bool, ok: bool) {
+	w := dbus.body_writer()
+	dbus.w_string(&w, "org.freedesktop.appearance")
+	dbus.w_string(&w, "color-scheme")
+	msg, got := dbus.call(conn, PORTAL_SERVICE, PORTAL_PATH, SETTINGS_IFACE, "ReadOne", "ss", collections.to_slice(&w.buf), DBUS_QUICK_CALL_MS)
+	if !got && msg.type == .Error && msg.error_name == "org.freedesktop.DBus.Error.UnknownMethod" {
+		msg, got = dbus.call(conn, PORTAL_SERVICE, PORTAL_PATH, SETTINGS_IFACE, "Read", "ss", collections.to_slice(&w.buf), DBUS_QUICK_CALL_MS)
+	}
+	if !got || msg.type != .Method_Return { return false, false }
+	return portal_parse_color_scheme_msg(&msg)
+}
+
+// Parses a ReadOne (v(u)) or Read (v(v(u))) reply body for org.freedesktop.appearance color-scheme.
+@(private)
+portal_parse_color_scheme_msg :: proc(msg: ^dbus.Message) -> (dark: bool, ok: bool) {
+	r := dbus.msg_reader(msg)
+	scheme := dbus.read_variant_u32_nested_ok(&r) or { return false, false }
+	return color_scheme_of(scheme)
+}
+
+// The portal's color-scheme (org.freedesktop.appearance): 0 no preference (light, matching GNOME, Chromium, Firefox,
+// GTK 4, and SettingChanged), 1 prefer dark, 2 prefer light. Any other value is unknown (ok = false) and leaves the
+// GTK settings fallback to decide.
+color_scheme_of :: proc(scheme: u32) -> (dark: bool, ok: bool) {
+	switch scheme {
+	case 0, 2: return false, true
+	case 1:    return true, true
+	}
+	return false, false
+}
+
+// The icon theme the desktop shows, as the Settings portal gives it (org.gnome.desktop.interface icon-theme: GNOME's,
+// and the setting of the sessions that choose theirs by dconf). ok = false when the portal or the key is absent.
+portal_icon_theme :: proc(allocator: Allocator = context.allocator) -> (name: string, ok: bool) {
+	conn := session_bus()
+	if conn == nil { return }
+	w := dbus.body_writer()
+	dbus.w_string(&w, "org.gnome.desktop.interface")
+	dbus.w_string(&w, "icon-theme")
+	msg, got := dbus.call(conn, PORTAL_SERVICE, PORTAL_PATH, SETTINGS_IFACE, "ReadOne", "ss", collections.to_slice(&w.buf), DBUS_QUICK_CALL_MS)
+	if !got || msg.type != .Method_Return { return }
+	r := dbus.msg_reader(&msg)
+	vs := dbus.r_variant_sig(&r)
+	for vs == "v" { vs = dbus.r_variant_sig(&r) }
+	if vs != "s" { return }
+	v := dbus.r_string(&r)
+	if v == "" { return }
+	return (strings.clone(v, allocator) or_else ""), true
+}
+
+// The live dark-mode read theme_linux uses when the portal answers; falls back to the GTK heuristics otherwise.
+@(private)
+portal_dark_mode :: proc() -> (dark: bool, ok: bool) {
+	conn := session_bus()
+	if conn == nil { return false, false }
+	return portal_read_color_scheme(conn)
+}
+
+// Subscribes this thread's session bus to the Settings portal's SettingChanged signal, once.
+@(private)
+portal_ensure_settings_watch :: proc() -> bool {
+	if session.theme_sub != 0 { return true }
+	conn := session_bus()
+	if conn == nil { return false }
+	session.theme_sub = dbus.subscribe(conn, PORTAL_SERVICE, PORTAL_PATH, SETTINGS_IFACE, "SettingChanged", portal_setting_changed, nil)
+	return session.theme_sub != 0
+}
+
+// Subscribes to SettingChanged so an app learns when the user flips light / dark at run time. `cb` runs from the bus
+// dispatch (the UI thread, as the window loop pumps the bus), after dark_mode_preferred and color_scheme_serial have
+// been updated. Passing nil clears the app callback without stopping the platform's own tracking.
+watch_color_scheme :: proc(cb: proc(dark: bool)) -> bool {
+	if cb == nil {
+		session.theme_changed = nil
+		return session.theme_sub != 0
+	}
+	if !portal_ensure_settings_watch() { return false }
+	session.theme_changed = cb
+	return true
+}
+
+@(private)
+portal_setting_changed :: proc(user: rawptr, msg: ^dbus.Message) {
+	// SettingChanged(namespace s, key s, value v)
+	r := dbus.msg_reader(msg)
+	ns := dbus.r_string(&r)
+	key := dbus.r_string(&r)
+	if ns == "org.gnome.desktop.interface" && key == "enable-animations" {
+		if v, ok := dbus.read_variant_u32_nested_ok(&r); ok {
+			animations_set(v != 0)   // (os_animations_enabled: no file read on this thread)
+		}
+		return
+	}
+	if ns == "org.freedesktop.appearance" && key == "color-scheme" {
+		if scheme, ok := dbus.read_variant_u32_nested_ok(&r); ok {
+			if dark, known := color_scheme_of(scheme); known {
+				color_scheme_apply(dark)
+				if session.theme_changed != nil { session.theme_changed(dark) }
+			}
+		}
+	}
+}
+
+@(private)
+portal_wait_fd :: proc(fd: i32, timeout_ms: int) {
+	if fd < 0 { return }
+	poll_fd_wait(fd, timeout_ms)
+}
+
+@(private)
+int_to_str :: proc(v: int) -> string {
+	if v == 0 { return "0" }
+	buf: [INT_TO_STR_MAX_DIGITS]u8
+	i := len(buf)
+	x := v
+	for x > 0 { i -= 1; buf[i] = '0' + u8(x % 10); x /= 10 }
+	return (strings.clone(string(buf[i:]), context.temp_allocator) or_else "")
+}

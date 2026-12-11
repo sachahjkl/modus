@@ -1,0 +1,128 @@
+// Video pictures to RGBA: the planes of a decoded picture (NV12 / P010 from a hardware decoder, or I420 planes in memory),
+// sampled with the bilinear filter (that is what upsamples the chroma), turned to RGB with the picture's matrix and range,
+// cropped to its visible area and rotated, into a render target that is then an ordinary RGBA texture (draw.image).
+// One full-screen triangle; the target is the size of the visible (rotated) picture, so every output pixel is one pixel of
+// the picture.
+import std;
+
+const FLAG_THREE_PLANES: u32 = 1;   // I420: U and V in separate textures (else one interleaved UV texture)
+const FLAG_OUT_LINEAR: u32 = 2;     // the target stores sRGB through a *_SRGB view: write linear light (else sRGB values)
+const FLAG_PQ: u32 = 4;             // SMPTE ST 2084 (HDR10)
+const FLAG_HLG: u32 = 8;            // ARIB STD-B67
+
+[[layout(.Std140)]]
+struct VideoParams {
+	crop:     f32x4,   // visible rectangle in luma texels: x0 y0 x1 y1
+	dim:      f32x2,   // size of the luma plane in texels
+	rotation: u32,     // clockwise degrees: 0, 90, 180, 270
+	flags:    u32,
+	offset:   f32x4,   // subtracted from (y, u, v) after scaling to 0..1
+	scale:    f32x4,   // then multiplied: range expansion, and the bit depth of 16-bit planes
+	m0:       f32x4,   // rgb = m * yuv: rows (the fourth component is unused)
+	m1:       f32x4,
+	m2:       f32x4,
+	hdr:      f32x4,   // x: SDR white in nits that tone mapping targets, y: peak of the content in nits
+}
+
+struct Picture {
+	[[constant(0)]] vp:    VideoParams,
+	[[texture(0)]]  tex_y: [texture; 2]f32,
+	[[texture(1)]]  tex_u: [texture; 2]f32,   // NV12 / P010: U in .r and V in .g; I420: U in .r
+	[[texture(2)]]  tex_v: [texture; 2]f32,   // I420: V in .r
+	[[sampler(0)]]  samp:  sampler,           // bilinear, clamp
+}
+
+struct Clip { [[position]] pos: f32x4 }
+struct Out { [[color(0)]] color: f32x4 }
+
+[[stage(.Vertex)]]
+fn vs_video() -> Clip with (v: std::Vertex) {
+	let vid = v.index as u32;
+	let p = f32x2 { ((vid << 1) & 2) as f32, (vid & 2) as f32 };
+	return { f32x4 { p * f32x2 { 2.0, -2.0 } + f32x2 { -1.0, 1.0 }, 0.0, 1.0 } };
+}
+
+fn splat3(x: f32) -> f32x3 { return f32x3 { x, x, x }; }
+
+fn decode_srgb(c0: f32x3) -> f32x3 {
+	let c = std::saturate(c0);
+	return std::select(c <= splat3(0.04045), c / 12.92, std::pow((c + 0.055) / 1.055, splat3(2.4)));
+}
+
+fn encode_srgb(c0: f32x3) -> f32x3 {
+	let c = std::saturate(c0);
+	return std::select(c <= splat3(0.0031308), c * 12.92, 1.055 * std::pow(c, splat3(1.0 / 2.4)) - 0.055);
+}
+
+// ST 2084 inverse EOTF: the signal 0..1 to light in units of 10000 nits.
+fn pq_to_linear(e: f32x3) -> f32x3 {
+	let m1 = 0.1593017578125;
+	let m2 = 78.84375;
+	let c1 = 0.8359375;
+	let c2 = 18.8515625;
+	let c3 = 18.6875;
+	let p = std::pow(std::max(e, splat3(0.0)), splat3(1.0 / m2));
+	return std::pow(std::max(p - c1, splat3(0.0)) / (c2 - c3 * p), splat3(1.0 / m1));
+}
+
+fn hlg_to_linear(e: f32x3) -> f32x3 {
+	let a = 0.17883277;
+	let b = 0.28466892;
+	let c = 0.55991073;
+	return std::select(e <= splat3(0.5), e * e / 3.0, (std::exp((e - c) / a) + b) / 12.0);
+}
+
+// BT.2020 to BT.709 primaries (linear light).
+fn bt2020_to_709(c: f32x3) -> f32x3 {
+	return f32x3 {
+		1.6605 * c.x - 0.5876 * c.y - 0.0728 * c.z,
+		-0.1246 * c.x + 1.1329 * c.y - 0.0083 * c.z,
+		-0.0182 * c.x - 0.1006 * c.y + 1.1187 * c.z };
+}
+
+[[stage(.Fragment)]]
+fn ps_video(fs: Picture) -> Out with (frag: std::Fragment) {
+	let vp = fs.vp;
+	let pos = frag.coord;
+	// the target pixel in 0..1 across the (rotated) picture
+	let size = vp.crop.zw - vp.crop.xy;
+	let rot = vp.rotation;
+	let out_dim = size;
+	if rot == 90 || rot == 270 { out_dim = size.yx; }
+	let u = pos.x / out_dim.x;
+	let v = pos.y / out_dim.y;
+	let s = f32x2 { u, v };
+	if rot == 90 { s = f32x2 { v, 1.0 - u }; }
+	else if rot == 180 { s = f32x2 { 1.0 - u, 1.0 - v }; }
+	else if rot == 270 { s = f32x2 { 1.0 - v, u }; }
+	let texel = vp.crop.xy + s * size;
+	let uv = texel / vp.dim;
+	let y = [sampled; 2]f32 { fs.tex_y, fs.samp }.sample(uv, std::Level { 0.0 }).r;
+	let cb: f32;
+	let cr: f32;
+	if (vp.flags & FLAG_THREE_PLANES) != 0 {
+		cb = [sampled; 2]f32 { fs.tex_u, fs.samp }.sample(uv, std::Level { 0.0 }).r;
+		cr = [sampled; 2]f32 { fs.tex_v, fs.samp }.sample(uv, std::Level { 0.0 }).r;
+	} else {
+		let c = [sampled; 2]f32 { fs.tex_u, fs.samp }.sample(uv, std::Level { 0.0 }).rg;
+		cb = c.x;
+		cr = c.y;
+	}
+	let yuv = (f32x3 { y, cb, cr } * vp.scale.w - vp.offset.xyz) * vp.scale.xyz;
+	let rgb = f32x3 { std::dot(vp.m0.xyz, yuv), std::dot(vp.m1.xyz, yuv), std::dot(vp.m2.xyz, yuv) };
+	if (vp.flags & (FLAG_PQ | FLAG_HLG)) != 0 {
+		// HDR to the SDR display: light, tone mapped (Reinhard on the luminance, white at the content's peak), in BT.709, sRGB encoded
+		let lin: f32x3;
+		if (vp.flags & FLAG_PQ) != 0 { lin = pq_to_linear(std::saturate(rgb)) * 10000.0 / vp.hdr.x; }
+		else { lin = hlg_to_linear(std::saturate(rgb)) / 0.265 * (203.0 / vp.hdr.x); }   // reference white at signal 0.75
+		lin = bt2020_to_709(lin);
+		let l = std::dot(lin, f32x3 { 0.2126, 0.7152, 0.0722 });
+		let peak = std::max(vp.hdr.y / vp.hdr.x, 1.0);
+		let mapped = l * (1.0 + l / (peak * peak)) / (1.0 + l);
+		let k = std::select(l > 1e-5, mapped / l, 0.0);
+		rgb = encode_srgb(lin * k);
+	}
+	rgb = std::saturate(rgb);
+	if (vp.flags & FLAG_OUT_LINEAR) != 0 { rgb = decode_srgb(rgb); }
+	return { f32x4 { rgb, 1.0 } };
+}

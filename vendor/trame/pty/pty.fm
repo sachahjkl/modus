@@ -1,0 +1,93 @@
+// Package pty: a child process on a pseudo-terminal. The child believes it writes to a terminal (colours, line editing,
+// isatty, a size), and runs in a process tree that ends with the program (trame:process, process-trees.md). Linux opens a
+// pseudo-terminal whose secondary end becomes the child's controlling terminal; Windows makes a pseudo console. The
+// design: src/md/features/local-terminal.md.
+//
+//	start    starts the child on a new pseudo-terminal of the size given
+//	read     what the child wrote (0: its end, or stop's)
+//	write    bytes for the child, as typed keys
+//	resize   the terminal's new size (the child gets SIGWINCH, or the console's event)
+//	stop     ends the child's tree and wakes a read that waits
+//	wait     the child's end, up to a time limit
+//	destroy  stops, then releases everything
+//
+// Every call blocks (base.blocking), even resize: the interface's thread never calls them. read runs on a thread of its
+// own; write may wait for the child to read, so it runs on a thread too (the reader's, or another). read, write and
+// resize may run beside each other and beside stop and wait; destroy runs alone, after the reader returned.
+#module pty
+
+#import "std:os"
+#import "std:sync"
+time :: #import "std:temporal"
+base :: #import "../base"
+process :: #import "../process"
+#import "std:memory"
+
+// What start gives the child.
+Start_Options :: struct {
+	command:    []string,   // the program and its arguments; a bare name is found in PATH as process.start finds it
+	dir:        string,     // its working folder ("": this process's)
+	env:        []string,   // its whole environment, "NAME=value" (nil: this process's). TERM is the caller's to set
+	cols, rows: int,        // the terminal's size in cells (at least 1)
+}
+
+Error :: os.Error
+
+Pty :: struct {
+	tree:      process.Tree,
+	sys:       Sys,           // the system's terminal: Linux the primary end, Windows the pseudo console and its pipes
+	// (stop's kill and wait's wait never share a field of the tree: one does not hold up the other)
+	kill_lock: sync.Mutex,    // guards stopped and the system's terminal against resize
+	wait_lock: sync.Mutex,    // guards the tree's end
+	stopped:   bool,
+}
+
+// The child's tree ended, or stop sent its end and waits this long for it.
+STOP_BOUND :: process.TREE_CLOSE_BOUND
+
+// Ends the child and everything it started, wakes a read that waits (it returns 0), and waits STOP_BOUND at most for
+// the end. Safe twice, and beside read, write and wait. A blocking call.
+stop :: proc(p: ^Pty, loc := #caller_location) {
+	base.blocking("pty.stop", loc)
+	if p == nil { return }
+	sync.mutex_lock(&p.kill_lock)
+	if !p.stopped {
+		p.stopped = true
+		process.tree_kill(&p.tree)
+		sys_stop(p)
+	}
+	sync.mutex_unlock(&p.kill_lock)
+	_, _ = wait_for(p, STOP_BOUND)
+}
+
+// Whether the child ended within `timeout_ms` (0: only asks; negative: no limit), and its code: its exit code, or 128
+// and the signal's number when a signal ended it (a shell's $?). A blocking call.
+wait :: proc(p: ^Pty, timeout_ms: int, loc := #caller_location) -> (exited: bool, code: int) {
+	base.blocking("pty.wait", loc)
+	return wait_for(p, timeout_ms < 0 ? -1 : time.Duration(timeout_ms) * time.Millisecond)
+}
+
+@(private)
+wait_for :: proc(p: ^Pty, timeout: time.Duration) -> (exited: bool, code: int) {
+	if p == nil { return }
+	sync.mutex_lock(&p.wait_lock)
+	defer sync.mutex_unlock(&p.wait_lock)
+	end := process.tree_wait(&p.tree, timeout) or { return }
+	return true, end.signaled ? 128 + end.code : end.code
+}
+
+// Stops the child, then releases the terminal and the tree and frees `p`. Call it once, after the reader returned: a
+// read still running would read a closed descriptor. A blocking call.
+destroy :: proc(p: ^Pty, loc := #caller_location) {
+	base.blocking("pty.destroy", loc)
+	if p == nil { return }
+	stop(p, loc)
+	process.tree_close(&p.tree)
+	sys_release(p)
+	memory.free(p, context.allocator)
+}
+
+@(private)
+clamp_size :: proc(cols, rows: int, most: int) -> (c, r: int) {
+	return clamp(cols, 1, most), clamp(rows, 1, most)
+}

@@ -1,0 +1,226 @@
+#+build windows
+#module desktop
+
+// Windows: one thread waits on the change notifications of every place an integration lives, and on the watcher's stop
+// event: the registry subtree HKCU\<registry_root> (the keys of the integration live under Software: Classes, Clients,
+// RegisteredApplications, the Uninstall entry), the user's environment key (the PATH entry), the Start menu's Programs
+// folder, the Desktop folder (the two shortcuts) and the install folder (a reinstall, a repair, a file removed, an
+// uninstall of the installed copy by another process). A change wakes the program, which reads the state again when it
+// shows it.
+//
+// A place that does not exist (a fresh profile has no install folder yet; a key is deleted) is followed through its
+// nearest existing ancestor: a folder's parent with only its names watched, a key's parent key with only its subkeys
+// watched. When that ancestor changes, the place is looked for again: one level nearer, or the place itself, which came
+// (a change). A place that goes is followed through its ancestor again. Nothing runs on a timer; changes elsewhere in an
+// ancestor wake nobody. The watcher never ends because one place did.
+
+#import "std:os"
+#import "std:strings"
+win :: #import "std:sys/windows"
+base :: #import "../base"
+thread :: #import "std:threads"
+#import "std:memory"
+
+kernel32_watch :: #foreign "system:Kernel32.lib"
+
+@(default_calling_convention = "system", private = "file")
+#foreign kernel32_watch {
+	// not in std:sys/windows
+	RegNotifyChangeKeyValue :: proc(hKey: win.HKEY, bWatchSubtree: win.BOOL, dwNotifyFilter: u32, hEvent: win.HANDLE, fAsynchronous: win.BOOL) -> win.LSTATUS ---
+}
+
+WATCH_KEYS :: 2   // the registry subtree, the environment key
+WATCH_DIRS :: 3   // the Programs folder, the Desktop folder, the install folder
+Watch_Key :: struct {
+	path:    string,      // under HKCU (owned)
+	subtree: bool,
+	key:     win.HKEY,    // nil: not open now
+	exact:   bool,        // `key` is the place itself (else its nearest existing ancestor, its subkeys watched)
+	event:   win.HANDLE,  // signalled by the registry
+}
+
+Watch_Dir :: struct {
+	path:   string,       // owned ("" = nothing to watch: the folder is unknown)
+	handle: win.HANDLE,   // nil: not open now
+	exact:  bool,         // `handle` watches the folder itself (else its nearest existing ancestor's names)
+}
+
+Watch_State :: struct {
+	keys:   [WATCH_KEYS]Watch_Key,
+	dirs:   [WATCH_DIRS]Watch_Dir,
+	stop:   win.HANDLE,
+	thread: ^thread.Thread,
+	wake:   Watch_Proc,
+	user:   rawptr,
+}
+
+REG_FILTER :: win.REG_NOTIFY_CHANGE_NAME | win.REG_NOTIFY_CHANGE_LAST_SET
+DIR_FILTER :: win.FILE_NOTIFY_CHANGE_FILE_NAME | win.FILE_NOTIFY_CHANGE_DIR_NAME | win.FILE_NOTIFY_CHANGE_LAST_WRITE
+
+watch_system_start :: proc(o: ^Integration_Options, wake: Watch_Proc, user: rawptr) -> ^Watcher {
+	st := (memory.new(Watch_State, context.allocator) or_else nil)
+	st.wake, st.user = wake, user
+	st.stop = win.CreateEventW(nil, true, false, nil)
+	if st.stop == nil {
+		watch_state_free(st)
+		return nil
+	}
+	st.keys[0] = {path = (strings.clone(registry_root_of(o), context.allocator) or_else ""), subtree = true}
+	st.keys[1] = {path = (strings.clone(env_key(o), context.allocator) or_else "")}
+	menu := o.menu_dir != "" ? o.menu_dir : programs_folder()
+	desktop := o.desktop_dir != "" ? o.desktop_dir : known_folder(win.FOLDERID_Desktop)
+	st.dirs[0].path = (strings.clone(menu, context.allocator) or_else "")
+	st.dirs[1].path = (strings.clone(desktop, context.allocator) or_else "")
+	// the install folder: where the copy is recorded, else the default. A fresh profile has none yet; the thread opens it
+	// when it comes (watch_dir_open retries), so a first install starts being followed too.
+	st.dirs[2].path = (strings.clone(install_target(o, context.temp_allocator), context.allocator) or_else "")
+
+	// a place that is missing is followed through its ancestor; only a registry where nothing at all can be opened ends it
+	for &k in st.keys { _ = watch_key_open(&k) }
+	for &d in st.dirs { _ = watch_dir_open(&d) }
+	if st.keys[0].key == nil {
+		watch_state_free(st)
+		return nil
+	}
+
+	st.thread = thread.create_and_start_with_data(rawptr(st), watch_thread, name = ((thread_name(o)).? or_else ""))
+	if st.thread == nil {
+		watch_state_free(st)
+		return nil
+	}
+	w := (memory.new(Watcher, context.allocator) or_else nil)
+	w.user, w.wake, w.impl = user, wake, st
+	return w
+}
+
+// Watches the key, else its nearest existing ancestor (its subkeys: the next one toward the key coming). True when the
+// key itself is watched.
+@(private = "file")
+watch_key_open :: proc(k: ^Watch_Key) -> bool {
+	watch_key_close(k)
+	if k.event == nil { k.event = win.CreateEventW(nil, true, false, nil) }
+	if k.event == nil { return false }
+	path := k.path
+	for {
+		h: win.HKEY
+		if win.RegOpenKeyExW(win.HKEY_CURRENT_USER, base.utf8_to_wstring(path, context.temp_allocator), 0, win.KEY_NOTIFY, &h) == 0 {
+			exact := path == k.path
+			win.ResetEvent(k.event)
+			if RegNotifyChangeKeyValue(h, win.BOOL(exact && k.subtree), exact ? REG_FILTER : win.REG_NOTIFY_CHANGE_NAME, k.event, true) != 0 {
+				win.RegCloseKey(h)
+				return false
+			}
+			k.key, k.exact = h, exact
+			return exact
+		}
+		i := strings.last_index_byte(path, '\\')
+		if i <= 0 { return false }   // (HKCU itself is not opened: the root of the registry key always exists)
+		path = path[:i]
+	}
+}
+
+// Lets go of the key (the event stays for the next open).
+@(private = "file")
+watch_key_close :: proc(k: ^Watch_Key) {
+	if k.key != nil { win.RegCloseKey(k.key) }
+	k.key = nil
+}
+
+// Watches the folder, else the names in its nearest existing ancestor. True when the folder itself is watched.
+@(private = "file")
+watch_dir_open :: proc(d: ^Watch_Dir) -> bool {
+	watch_dir_close(d)
+	if d.path == "" { return false }
+	for path := strings.trim_right(d.path, "\\/"); path != ""; {
+		exact := path == strings.trim_right(d.path, "\\/")
+		filter := u32(exact ? DIR_FILTER : win.FILE_NOTIFY_CHANGE_DIR_NAME)
+		h := win.FindFirstChangeNotificationW(base.utf8_to_wstring(path, context.temp_allocator), false, filter)
+		if h != win.INVALID_HANDLE_VALUE {
+			d.handle, d.exact = h, exact
+			return exact
+		}
+		i := max(strings.last_index_byte(path, '\\'), strings.last_index_byte(path, '/'))
+		if i < 0 { break }
+		up := path[:i]
+		if len(up) == 2 && up[1] == ':' { up = path[:i + 1] }   // (C:\ keeps its separator)
+		if up == path || up == "" { break }
+		path = up
+	}
+	return false
+}
+
+@(private = "file")
+watch_dir_close :: proc(d: ^Watch_Dir) {
+	if d.handle != nil { win.FindCloseChangeNotification(d.handle) }
+	d.handle = nil
+}
+
+@(private)
+watch_thread :: proc(data: rawptr) {
+	st := (^Watch_State)(data)
+	Kind :: enum { Stop, Key, Dir }
+	handles: [1 + WATCH_KEYS + WATCH_DIRS]win.HANDLE
+	kinds: [len(handles)]Kind
+	slots: [len(handles)]int
+
+	for {
+		memory.free_all(context.temp_allocator)   // (the thread runs as long as the watcher: a retry's paths must not pile up)
+		// what is open now (rebuilt: a place may have gone, or come back)
+		n := 1
+		handles[0] = st.stop
+		for k, i in st.keys {
+			if k.key != nil { handles[n], kinds[n], slots[n] = k.event, .Key, i; n += 1 }
+		}
+		for d, i in st.dirs {
+			if d.handle != nil { handles[n], kinds[n], slots[n] = d.handle, .Dir, i; n += 1 }
+		}
+
+		r := win.WaitForMultipleObjects(u32(n), &handles[0], false, win.INFINITE)
+		if r == win.WAIT_FAILED { return }
+		i := int(r - win.WAIT_OBJECT_0)
+		if i < 0 || i >= n { return }
+		changed := false
+		switch kinds[i] {
+		case .Stop: return
+		case .Key:
+			k := &st.keys[slots[i]]
+			if !k.exact {
+				changed = watch_key_open(k)   // (a subkey of the ancestor came or went: nearer, or the key itself)
+			} else {
+				changed = true
+				win.ResetEvent(k.event)
+				if RegNotifyChangeKeyValue(k.key, win.BOOL(k.subtree), REG_FILTER, k.event, true) != 0 { _ = watch_key_open(k) }   // (deleted: its ancestor)
+			}
+		case .Dir:
+			d := &st.dirs[slots[i]]
+			if !d.exact {
+				changed = watch_dir_open(d)   // (a folder of the ancestor came or went: nearer, or the folder itself)
+			} else {
+				changed = true
+				if !os.is_dir(d.path) || !win.FindNextChangeNotification(d.handle) { _ = watch_dir_open(d) }   // (deleted: its ancestor)
+			}
+		}
+		if changed { st.wake(st.user) }
+	}
+}
+
+watch_system_stop :: proc(w: ^Watcher) {
+	st := (^Watch_State)(w.impl)
+	if st == nil { return }
+	if st.stop != nil { win.SetEvent(st.stop) }
+	if st.thread != nil { thread.join(st.thread); thread.destroy(st.thread) }
+	watch_state_free(st)
+	w.impl = nil
+}
+
+@(private = "file")
+watch_state_free :: proc(st: ^Watch_State) {
+	for &d in st.dirs { watch_dir_close(&d); memory.free(d.path, context.allocator) }
+	for &k in st.keys {
+		watch_key_close(&k)
+		if k.event != nil { win.CloseHandle(k.event) }
+		memory.free(k.path, context.allocator)
+	}
+	if st.stop != nil { win.CloseHandle(st.stop) }
+	memory.free(st, context.allocator)
+}

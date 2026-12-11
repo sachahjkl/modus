@@ -1,0 +1,227 @@
+#module ui
+
+fmt :: #import "std:format"
+#import "std:math"
+i18n :: #import "../i18n"
+lucide :: #import "../lucide"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// The find bar (src/md/features/find-in-view.md, "The bar"): one find per window, over one view, at its top right inside
+// it, left of its scroll bar. The field, the count ("3/17", "No results", "12…" while counting), the scopes when the view
+// has rows and the options give two or more, match case (Alt+C) and whole word (Alt+W), previous and next (Shift+Enter
+// and Enter in the field, Shift+F3 and F3 anywhere while it is open), close (Escape).
+//
+//   if ui.command_pressed(find_cmd) { ui.find_open(s, view_key) }   // the program's Ctrl+F (or between builds)
+//   view := ui.prev_box("###doc")
+//   res := ui.find_bar(view, {scopes = scopes})                   // at each build of the view, before or after its content
+//
+// Tags used: "find_bar"; its field "input" under "bare".
+
+Find_Options :: struct {
+	placeholder: string,         // the field's hint ("": "Find")
+	scopes:      []Find_Scope,   // named subsets of the view's rows, the first the default (fewer than two: none shown)
+}
+
+@(private = "file") FIND_BAR_EM :: 24          // the bar's width with no scopes
+@(private = "file") FIND_BAR_HEIGHT_EM :: 2.2
+@(private = "file") FIND_BAR_SHADOW_PX :: 8
+@(private = "file") FIND_BAR_BUTTON_EM :: 1.7
+
+// Opens the find of window `s` over the scroll box `view` (its key), or gives its field the keyboard when it is open
+// there, its text selected. Open over another view, it moves there. `text`: the field's text instead (a character typed
+// on the marks). In a build or between two, on the interface thread: `s`'s next build applies it.
+find_open :: proc(s: ^State, view: Key, text: string = "") {
+	f := &s.find
+	if !f.open || !f.in_bar { f.back_focus = s.focus_key }
+	if f.view != view {
+		f.view = view
+		f.asked = false
+		find_rows_free(f)
+		find_query_changed(f)
+	}
+	f.open, f.focus_field = true, true
+	if text != "" { line_edit_set(&f.field, text) } else { line_edit_select_all(&f.field) }
+	find_ask_build(s)
+}
+
+// Called between builds, nothing else asks for the build that applies the change (in a build, that build does).
+@(private = "file")
+find_ask_build :: proc(s: ^State) {
+	if build_of != s { s.find.waiting = true }
+}
+
+// Closes the find of window `s`: no needle, no light, the cache freed; the field's text stays for the next opening. The
+// keyboard goes back to what had it when it opened, if the bar had it. In a build or between two, on the interface thread.
+find_close :: proc(s: ^State) {
+	f := &s.find
+	if !f.open { return }
+	f.open, f.asked = false, false
+	if f.in_bar {
+		b := collections.get(&s.boxes, f.back_focus) or_else nil
+		s.focus_key = b != nil ? f.back_focus : 0
+	}
+	f.in_bar = false
+	find_ask_build(s)
+}
+
+// Makes the `index`-th match (0-based, over every row) of window `s`'s open find current, clamped to the matches, and
+// brings it in as the arrows do. Applied once every row is counted; no needle or no match: nothing. In a build or between
+// two, on the interface thread.
+find_set_current :: proc(s: ^State, index: int) {
+	f := &s.find
+	if !f.open { return }
+	f.asked, f.asked_index = true, max(index, 0)
+	find_ask_build(s)
+}
+
+// What the bar's field holds (kept while it is closed).
+find_needle :: proc() -> string { return line_edit_string(&gs().find.field) }
+
+// The find of window `s` is open over `view` (0: over any). In a build or between two, on the interface thread: a program
+// that closes a panel closes the find over it without a flag of its own.
+find_is_open :: proc(s: ^State, view: Key = 0) -> bool {
+	f := &s.find
+	return f.open && (view == 0 || f.view == view)
+}
+
+// The bar over the scroll box `view` (the last build's, prev_box, or the one being built) while the find is open over it;
+// nothing else. The result says where the current match is (a view that paints its own rows brings it in).
+find_bar :: proc(view: ^Box, o: Find_Options = Find_Options{}) -> (res: Find_Result) {
+	s := gs()
+	f := &s.find
+	res.row = -1
+	if view == nil || !f.open || view.key != f.view { return }
+	f.bar_build = s.build_index
+	if f.has_cur { res.row = f.cur_row }
+	res.moved, res.scrolled, res.start, res.end = f.moved, f.scrolled, f.cur_range[0], f.cur_range[1]
+	f.moved, f.scrolled = false, false
+
+	// the scope: a part of the query
+	scoped := f.by_rows && len(o.scopes) >= 2
+	f.scope = len(o.scopes) > 0 ? clamp(f.scope, 0, len(o.scopes) - 1) : 0
+	set_keep :: proc(f: ^Find_State, o: Find_Options) {
+		keep := len(o.scopes) > 0 ? o.scopes[f.scope].keep : nil
+		if keep != f.keep { f.keep = keep; find_query_changed(f) }
+	}
+	set_keep(f, o)
+	toggle :: proc(f: ^Find_State, v: ^bool) { v^ = !v^; find_query_changed(f) }
+
+	// the keys of the bar, before its field takes what is typed (Alt+C would type a "c")
+	if f.in_bar {
+		alt_c, alt_w := key_press(.C, {.Alt}), key_press(.W, {.Alt})
+		if alt_c { toggle(f, &f.match_case) }
+		if alt_w { toggle(f, &f.whole_word) }
+		if (alt_c || alt_w) && .Alt in s.typed_mods { collections.clear(&s.typed) }
+	}
+	if key_press(.F3) { f.step = 1 }
+	if key_press(.F3, {.Shift}) { f.step = -1 }
+
+	em := font_size()
+	gap := math.round(em * SPACE_2)
+	labels := (memory.make_slice(string, len(o.scopes), context.temp_allocator) or_else nil)
+	for sc, i in o.scopes { labels[i] = sc.name }
+	seg_w := scoped ? segmented_width(labels) + gap : 0
+	edge := border_inset(view)
+	right := view.rect.max.x - edge - (.Scrollbar_Left in view.flags ? 0 : view.bar_room.x)
+	left := view.rect.min.x + edge + (.Scrollbar_Left in view.flags ? view.bar_room.x : 0)
+	// (never wider than the view: a narrow one shrinks the field, then shows the scopes as a dropdown)
+	w := max(min(math.round(em * FIND_BAR_EM) + seg_w, right - left - 2 * gap), 0)
+	x := right - gap - w
+	y := view.rect.min.y + edge + gap
+	radius := math.round(em * shape_of(.Control))
+	bh := math.round(em * FIND_BAR_BUTTON_EM)
+	focusables := collections.array_make(Key, 0, context.temp_allocator)
+	field_key, scope_key: Key
+
+	push_parent(s.root)
+	defer pop_parent()
+	push_tags("find_bar")
+	defer pop_tags()
+	next({fixed_x = x, fixed_y = y, width = px(w), height = children_sum(), axis = .X, cross = .Center, radius = radius})
+	// (a plate for its shadow, the well over all of it; .Clickable: a press on its edge is not the content's under it)
+	bar := build_box({.Plate, .Clickable}, fmt.temp("###find_bar_{:x}", u64(view.key)))
+	bar.plate = frame_new(Plate_Look)
+	face := color("card background")
+	bar.plate^ = {top = face, bottom = face, border = Color{}, rim = 0, shadow = FIND_BAR_SHADOW_PX}
+	f.bar_key = bar.key
+	if parent(bar) {
+		next({width = fill(), height = px(math.round(em * FIND_BAR_HEIGHT_EM)), cross = .Center, radius = radius})
+		if well("###well", .X, flags = {.Focus_Within, .Draw_Focus_Ring}) {
+			space(SPACE_2)
+			if tags("weak") {
+				next({width = px(em * 1.2), height = pct(1), font = lucide_icons(), font_size = em, text_align = .Center, text_pad = 0})
+				build_box({.Draw_Text, .No_Text_Trunc}, lucide.SEARCH + "###icon")
+			}
+			push_tags("bare")
+			next({width = fill(), height = pct(1), text_pad = em * 0.3})
+			field := line_edit("###field", &f.field, {placeholder = o.placeholder != "" ? o.placeholder : i18n.tr("Find")})
+			pop_tags()
+			collections.append(&focusables, field.box.key)
+			field_key = field.box.key
+			if f.focus_field { s.focus_key = field.box.key; f.focus_field = false }
+			// (the focus first: key_press consumes the key, and this bar is built before the views that hold the focus)
+			if s.focus_key == field.box.key && key_press(.Return, {.Shift}) { f.step = -1 } else if field.committed { f.step = 1 }
+			if field.cancelled { find_close(s) }
+
+			// the count: of the last build's needle
+			n := find_count()
+			count := ""
+			if line_edit_string(&f.field) != "" {
+				switch {
+				case find_pending():  count = fmt.temp("{}…", n)
+				case n == 0:          count = i18n.tr("No results")
+				case f.current >= 0:  count = fmt.temp("{}/{}", f.current + 1, n)
+				case:                 count = fmt.temp(i18n.tr(n, "{} result", "{} results"), n)
+				}
+			}
+			if tags("weak") {
+				next({width = text_size(), height = pct(1), font_size = math.round(em * 0.85), text_pad = em * 0.3})
+				label(fmt.temp("{}###count", count))
+			}
+			if scoped {
+				space(SPACE_1)
+				// (its own width: the field gives way first)
+				next({width = px(seg_w - gap), height = px(bh)})
+				if segmented("###scope", labels, &f.scope) { set_keep(f, o) }
+				if sb := parent_box().last; sb != nil { scope_key = sb.key }
+			}
+			space(SPACE_1)
+			glyph :: proc(id, icon, tip: string, on: bool, size: f32, focusables: ^collections.Array(Key)) -> bool {
+				next({width = px(size), height = px(size)})
+				sig := button(id, icon = icon, o = {face = on ? Button_Face.Toggled : Button_Face.Ghost, icon_font = lucide_icons(), tip = tip})
+				collections.append(focusables, sig.box.key)
+				return sig.clicked
+			}
+			if glyph("###case", lucide.CASE_SENSITIVE, i18n.tr("Match case (Alt+C)"), f.match_case, bh, &focusables) { toggle(f, &f.match_case) }
+			if glyph("###word", lucide.WHOLE_WORD, i18n.tr("Whole word (Alt+W)"), f.whole_word, bh, &focusables) { toggle(f, &f.whole_word) }
+			if glyph("###prev", lucide.CHEVRON_UP, i18n.tr("Previous match (Shift+Enter)"), false, bh, &focusables) { f.step = -1 }
+			if glyph("###next", lucide.CHEVRON_DOWN, i18n.tr("Next match (Enter)"), false, bh, &focusables) { f.step = 1 }
+			if glyph("###close", lucide.X, i18n.tr("Close (Escape)"), false, bh, &focusables) { find_close(s) }
+			space(SPACE_1)
+		}
+	}
+	find_bar_keep_field(s, bar, field_key, scope_key)
+	in_bar := false
+	for k in collections.to_slice(&focusables) { if s.focus_key == k { in_bar = true } }
+	if in_bar && f.open && s.focus_key != focusables.data[0] && key_press(.Escape) { find_close(s); in_bar = false }
+	if f.open { f.in_bar = in_bar }
+	return
+}
+
+// A pointer press in the bar, off its field, leaves the keyboard in the field, as a browser's find bar does: the press
+// gave it to what it hit (an unchosen scope is not focusable: to nothing), and the options, the scopes and the arrows act
+// on what the field holds. A pointer's only (pressed_any): Tab and Space keep the keyboard on a button. Not the scopes'
+// dropdown (`scope` when focusable): its menu takes the keyboard and gives it back to it.
+@(private = "file")
+find_bar_keep_field :: proc(s: ^State, bar: ^Box, field, scope: Key) {
+	if !s.find.open || field == 0 || !s.pressed_any[.Left] { return }
+	hit := collections.get(&s.boxes, s.pressed_key[.Left]) or_else nil
+	// (a box of an earlier build: its parents point into freed frame memory)
+	if hit == nil || hit.last_build != s.build_index || hit.key == field { return }
+	if hit.key == scope && .Focusable in hit.flags { return }
+	for p := hit; p != nil; p = p.parent {
+		if p == bar { s.focus_key = field; return }
+	}
+}

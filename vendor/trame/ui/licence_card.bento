@@ -1,0 +1,410 @@
+// The licence card's foil (ui.licence_card, src/ui/licence_card.fm; docs/shaders.md describes the frame this is written in:
+// the module app: shade returns linear light with straight alpha).
+//
+// One module, three modes (the parameter `mode`): 0 the card's front, 1 the certification seal stuck on it (seal_shade below),
+// 2 the card's back. All are lit by the same two lights and the same eye.
+//
+// The front is a banknote's foil under two lights. Its relief is a normal map (licence_card_relief.fm: a guilloche of two
+// rosettes, a lipped frame with a groove, micro-lettering, a grain) in texture 0: R G the normal's x y, B the height, A the
+// cavity. Texture 1 is the card's TEXT, raised (licence_card_engrave.fm: R G the normal of the bevel of the letters, B their
+// coverage, A the blurred height): the letters stand out of the card like the embossed lettering of a bank card, made of
+// brushed SILVER, lit by the same lights: a top that shines with a brushed, anisotropic highlight, flanks that catch the light on
+// the side of the key light (the top left) and fall into shade on the other, and a soft shadow the letters dropped on the card
+// towards the bottom right. The guilloche, the glitter and the film are calmed around the letters so that they read. The shader
+// is drawn in two passes over the card's dark background:
+//   pass 0, blend Normal   the engraving's shade: black where the relief hollows, the shadow of the letters, a dark floor under them;
+//   pass 1, blend Add      the light: for each of two point lights (one that sweeps across the card, one that follows the pointer)
+//                          an ANISOTROPIC highlight (brushed metal: Ward's model, long across the brushing, short along it), an
+//                          iridescent wash (a thin film: the hue goes round the spectrum with the angle the normal makes with the
+//                          eye), glitter (a grid of tiny flakes, each with a normal of its own, that flash where the light mirrors
+//                          into the eye) and a fresnel rim on the lip; on the letters, the same light on silver.
+// Parameters (vec4 slots, rect::param):
+//   0          the card's size in design units, the pixels per unit, 1 when the person asked for less motion (not read here)
+//   1.x        the pass
+//   2          sweep (0 .. 1 the sweeping light's way across the card: it enters at the bottom left, leaves at the top right;
+//              outside: off), pointer x, pointer y (0 .. 1 on the card, 0.5 at rest: the second light), live (1: the pointer is
+//              on the card: the pointer's light shines, the sweep dims)
+//   3          intensity (the overall strength of the light pass), engrave (1: texture 1 holds the text to raise; 0: none, the
+//              text is drawn plain over the foil), mode, rx
+//   4.x        ry: the card's turn in degrees (rotateX(rx) rotateY(ry)): the eye and both lights are placed in the frame of the
+//              face from it
+//   5 ..       the back only: the engraved code (seal_cell below; licence_card_back.fm, seal_params)
+
+module app;
+
+import std;
+import rect;
+
+const PI: f32 = 3.14159265;
+
+fn splat2(x: f32) -> f32x2 { return f32x2 { x, x }; }
+fn splat3(x: f32) -> f32x3 { return f32x3 { x, x, x }; }
+
+fn sample(t: [texture; 2]f32, s: sampler, uv: f32x2) -> f32x4 { return [sampled; 2]f32 { t, s }.sample(uv); }
+fn sample_level(t: [texture; 2]f32, s: sampler, uv: f32x2, level: f32) -> f32x4 { return [sampled; 2]f32 { t, s }.sample(uv, std::Level { level }); }
+
+fn foil_pcg(v: u32) -> u32 {
+	let s = v * 747796405 + 2891336453;
+	let w = ((s >> ((s >> 28) + 4)) ^ s) * 277803737;
+	return (w >> 22) ^ w;
+}
+
+// Two numbers in 0 .. 1 for a cell of the flake grid (the same on every GPU).
+fn foil_cell(c: i32x2) -> f32x2 {
+	let a = foil_pcg(c.x as u32 + foil_pcg(c.y as u32));
+	let b = foil_pcg(a + 0x9e3779b9);
+	return f32x2 { (a & 0xffff) as f32, (b & 0xffff) as f32 } / 65535.0;
+}
+
+// One turn of the spectrum for t going from 0 to 1: the colours of a thin film as its thickness or the viewing angle changes.
+fn foil_film(t: f32) -> f32x3 {
+	return 0.5 + 0.5 * std::cos(6.2831853 * (splat3(t) + f32x3 { 0.0, 0.33, 0.67 }));
+}
+
+// One point light's light on the foil at P: the iridescent wash and the anisotropic highlight. `base` is the highlight's colour,
+// `film_mix` how much of the thin film's hue it takes (0.5 for the steel, little for silver), `wash_k` the strength of the wash.
+fn foil_shine(P: f32x3, lp: f32x3, N: f32x3, V: f32x3, T: f32x3, B: f32x3, phase: f32, base: f32x3, film_mix: f32, wash_k: f32) -> f32x3 {
+	let d = lp - P;
+	let dist2 = std::dot(d, d);
+	let L = d * std::inverse_sqrt(std::max(dist2, 1e-4));
+	let att = 1.0 / (1.0 + dist2 * 5.0);
+	let NL = std::max(std::dot(N, L), 0.0);
+	let H = std::normalize(L + V);
+	let NH = std::max(std::dot(N, H), 0.0);
+	let ht = std::dot(H, T) / 0.16;    // along the brushing: a narrow highlight
+	let hb = std::dot(H, B) / 0.55;    // across it: a long one
+	let spec = std::exp(-2.0 * (ht * ht + hb * hb) / (1.0 + NH)) * NL;
+	let tint = std::mix(base, foil_film(phase + 0.6 * std::dot(H, T)), splat3(film_mix));
+	let wash = foil_film(phase + 0.25 * NL) * std::pow(NL, 5.0);
+	return att * (wash * wash_k + tint * spec * 0.85);
+}
+
+// The glitter one light draws: the flakes whose own normal mirrors the light into the eye.
+fn foil_glitter(g: f32x2, P: f32x3, lp: f32x3, V: f32x3, weight: f32) -> f32x3 {
+	let cell = std::floor(g);
+	let f = std::fract(g) - 0.5;
+	let h = foil_cell(cell as i32x2);
+	let present = std::step(0.55, h.x);                                // not every cell holds a flake
+	let fn_ = std::normalize(f32x3 { (foil_cell(cell as i32x2 + i32x2 { 31, 17 }) - 0.5) * 1.3, 1.0 });   // the flake's normal
+	let d = lp - f32x3 { P.xy, 0.0 };
+	let L = d * std::inverse_sqrt(std::max(std::dot(d, d), 1e-4));
+	let R = std::reflect(-L, fn_);
+	let s = std::pow(std::max(std::dot(R, V), 0.0), 140.0);
+	// SPIR-V SmoothStep is undefined when edge0 >= edge1, so invert an ascending smoothstep.
+	let disc = 1.0 - std::smoothstep(0.2, 0.46, std::length(f));
+	let att = 1.0 / (1.0 + std::dot(d, d) * 3.0);
+	return foil_film(h.y * 2.0 + 0.1) * (present * s * disc * att * weight * 5.0);
+}
+
+// The card's key light, fixed at its top left: what makes a bevel read as raised (bright on the side that faces it).
+const KEY_LIGHT = f32x3 { -0.4465, -0.5953, 0.6449 };
+
+// The seal, in the card's units (1 = the card's height, 277.4 units of the 440 wide design): the centre of the 88 unit medal 16
+// from the right edge and 14 from the bottom, and its diameter. The lights of the card are placed in the same units.
+const SEAL_CENTER = f32x2 { 1.3697, 0.7906 };
+const SEAL_SPAN: f32 = 0.3172;
+const CARD_ASPECT_: f32 = 1.586;
+
+// The sweeping light's strength: it fades in as it enters and out as it leaves; with the pointer on the card it gives way to the
+// pointer's light by half (the pass that starts as the pointer comes still reads).
+fn sweep_strength(sw: f32, live: f32) -> f32 {
+	return (1.0 - 0.5 * live) * std::smoothstep(-0.25, 0.05, sw) * (1.0 - std::smoothstep(0.95, 1.25, sw));
+}
+
+// The card's turn on the screen: rotateX(ax) rotateY(ay), as CSS composes them. The card's own frame is the screen's turned back by
+// it: `to_card` takes a vector of the screen into it (the transpose of Rx * Ry). The BACK of the card is a face laid on its other
+// side, turned half a turn about the vertical axis, which mirrors x and z: in the frame of the face the shader paints, the eye
+// and the lights lie where they do for a real object seen from behind.
+fn to_card(v: f32x3, ax: f32, ay: f32) -> f32x3 {
+	let u = f32x3 { v.x, std::cos(ax) * v.y + std::sin(ax) * v.z, -std::sin(ax) * v.y + std::cos(ax) * v.z };
+	return f32x3 { std::cos(ay) * u.x - std::sin(ay) * u.z, u.y, std::sin(ay) * u.x + std::cos(ay) * u.z };
+}
+
+fn to_face(v: f32x3, ax: f32, ay: f32, back: b32) -> f32x3 {
+	let w = to_card(v, ax, ay);
+	return back ? f32x3 { -w.x, w.y, -w.z } : w;
+}
+
+// A light of the screen (a point over the card's plane, in the card's units) in the frame of the face, whose centre is `c`.
+fn face_light(p: f32x3, c: f32x3, ax: f32, ay: f32, back: b32) -> f32x3 {
+	return c + to_face(p - c, ax, ay, back);
+}
+
+// ---- the seal ---------------------------------------------------------------------------------------------------------------------
+// A medal of 88 units stuck on the card: a reeded gold edge, a smooth gold lip, a domed green face with fine concentric rings and a
+// gold rib, and the word and a tick RAISED on the face, in cream gold. Its relief is a normal map (licence_card_seal.fm; texture
+// 0: R G the normal, B the openness (dark in the grooves), A how gold the point is, 0 = the green enamel), the letters and the
+// tick a second one (texture 1, like the card's text). The pass 0 is the opaque body (the key light, the shade, the shadow the
+// raised letters dropped on the face); the pass 1 adds the two lights: a diffuse part and a glossy highlight, tight on the
+// enamel, wide and tinted on the gold.
+fn seal_shade(a: rect::AppIn, params: &storage [array; _]f32x4, tex: rect::AppTextures) -> f32x4 {
+	let ctl = rect::param(params, a, 1);
+	let arg = rect::param(params, a, 2);
+	let arg2 = rect::param(params, a, 3);
+	let uv = std::clamp(a.uv, splat2(0.0), splat2(1.0));
+	let t = sample(tex.tex0, tex.samp_img, uv);
+	let tx = sample(tex.tex1, tex.samp_img, uv);
+	let cov = tx.b;
+	// the shadow of the raised letters, dropped towards the bottom right: the coverage taken from up-left of the point, softened
+	// by two mip levels
+	let off = f32x2 { 1.0, 1.4 } / a.size;
+	let shadow = 0.5 * (sample_level(tex.tex1, tex.samp_img, uv - off, 1.5).b + sample_level(tex.tex1, tex.samp_img, uv - 1.7 * off, 2.5).b) * (1.0 - cov);
+
+	let xy = std::mix(t.xy * 2.0 - 1.0, tx.xy * 2.0 - 1.0, splat2(cov));
+	let N = f32x3 { xy, 0.0 };
+	N.z = std::sqrt(std::max(1.0 - std::dot(N.xy, N.xy), 0.0));
+	N = std::normalize(N);
+
+	let green = f32x3 { 0.012, 0.30, 0.095 };
+	let gold = f32x3 { 0.60, 0.385, 0.05 };
+	let cream = f32x3 { 0.90, 0.78, 0.40 };
+	let metal = std::max(t.a, cov);
+	let alb = std::mix(std::mix(green, gold, splat3(t.a)), cream, splat3(cov));
+	let opn = std::mix(t.b, 1.0, cov);
+	let kd = std::clamp(std::dot(N, KEY_LIGHT) / KEY_LIGHT.z, 0.0, 1.6);
+	if ctl.x < 0.5 {
+		let body = alb * opn * (0.04 + 0.70 * kd * kd);
+		body *= 1.0 - 0.62 * shadow;
+		return f32x4 { body, 1.0 };
+	}
+
+	let rx = rect::param(params, a, 3).w * 0.0174533;
+	let ry = rect::param(params, a, 4).x * 0.0174533;
+	let V = to_face(f32x3 { 0.0, 0.0, 1.0 }, rx, ry, false);
+	let P = f32x3 { SEAL_CENTER + (uv - 0.5) * SEAL_SPAN, 0.0 };
+	let live = arg.w;
+	let sw = arg.x;
+	let cc = f32x3 { CARD_ASPECT_ * 0.5, 0.5, 0.0 };
+	let sweep_pos = face_light(f32x3 { std::mix(-0.5, 1.5, sw) * CARD_ASPECT_, std::mix(1.15, -0.15, sw), 0.30 }, cc, rx, ry, false);
+	let sweep_k = sweep_strength(sw, live);
+	let ptr_pos = face_light(f32x3 { arg.y * CARD_ASPECT_, arg.z, 0.32 }, cc, rx, ry, false);
+	let ptr_k = 0.30 + 0.95 * live;
+
+	let col = splat3(0.0);
+	for let i: i32 = 0; i < 2; i += 1 {
+		let lp = i == 0 ? sweep_pos : ptr_pos;
+		let lk = i == 0 ? sweep_k * 1.25 : ptr_k;
+		let d = lp - P;
+		let dist2 = std::dot(d, d);
+		let L = d * std::inverse_sqrt(std::max(dist2, 1e-4));
+		let att = 1.0 / (1.0 + dist2 * 5.0);
+		let NL = std::max(std::dot(N, L), 0.0);
+		let H = std::normalize(L + V);
+		let NH = std::max(std::dot(N, H), 0.0);
+		// enamel: a tight white gloss; metal: a wider one, tinted by the metal
+		let gloss = std::pow(NH, std::mix(90.0, 26.0, metal)) * NL;
+		let sheen = std::mix(f32x3 { 0.85, 1.0, 0.92 }, alb * 1.9 + 0.12, splat3(metal));
+		col += lk * att * (alb * NL * 0.55 + sheen * gloss * std::mix(0.7, 1.25, metal));
+	}
+	col *= opn;
+	col += f32x3 { 0.30, 0.34, 0.22 } * std::pow(1.0 - std::max(std::dot(N, V), 0.0), 2.5) * (0.10 + 0.5 * t.a) * opn;
+	return f32x4 { col * arg2.x, 1.0 };
+}
+
+// ---- the engraved code ------------------------------------------------------------------------------------------------------------
+// A QR code engraved in the back's foil: a plate of brushed silver (the quiet zone, its corners rounded like the card's), the
+// light modules polished silver, the dark ones rounded dots and the finders rounded rings, cut as pits into the dark foil (the
+// relief: licence_card_back.fm, seal_engrave, cuts the same shapes from the same numbers). Seen from most angles it is a faint
+// plate in the foil; as the eye nears the direction of one turn of the card, the silver and the pits take their tones, so that
+// a phone reads it. Neither tone is pure: a reader needs a gap of luminance, not black and white, and the code stays metal.
+// Parameters (seal_params):
+//   5          the code's top left, a module, its modules a side (design units)
+//   6          the eye of the turn that reveals it (the frame of the face), the cosine of the angle where it is whole
+//   7          the cosine where it is gone, the quiet zone (modules), an edge's half width (design units), the plate's radius
+//   8          a dot's half width and radius, a finder's outer and inner ring radius (modules)
+//   9.x        a finder's centre radius (modules)
+//   10 ..      the matrix: module (x, y) is bit i % 24 of float i / 24, i = y * size + x (an f32 holds 24 bits exactly)
+
+// The signed distance from `p` to a square of half width `h` with corners of radius `r` about the origin: negative inside.
+fn seal_box(p: f32x2, h: f32, r: f32) -> f32 {
+	let d = std::abs(p) - splat2(h - r);
+	return std::length(std::max(d, splat2(0.0))) + std::min(std::max(d.x, d.y), 0.0) - r;
+}
+
+// Whether module `c` (inside the code) is dark.
+fn seal_bit(params: &storage [array; _]f32x4, a: rect::AppIn, c: f32x2, n: f32) -> b32 {
+	let i = c.y as u32 * n as u32 + c.x as u32;
+	let word = i / 24;
+	let slot = rect::param(params, a, 10 + word / 4);
+	let bits = slot[word % 4] as u32;
+	return ((bits >> (i % 24)) & 1) == 1;
+}
+
+// The signed distance from `q` (modules from the code's top left, inside it) to the ink, in modules: negative on a dark dot or
+// on a finder's ring or centre. A finder is drawn from its place: its ring and centre keep 1:1:3:1:1 on the axes through its
+// centre, only their corners are rounded. (licence_card_back.fm: seal_ink)
+fn seal_ink(params: &storage [array; _]f32x4, a: rect::AppIn, q: f32x2, n: f32) -> f32 {
+	let s = rect::param(params, a, 8);
+	let o = splat2(-1.0);
+	if q.x < 7.0 && q.y < 7.0 {
+		o = splat2(0.0);
+	} else if q.x >= n - 7.0 && q.y < 7.0 {
+		o = f32x2 { n - 7.0, 0.0 };
+	} else if q.x < 7.0 && q.y >= n - 7.0 {
+		o = f32x2 { 0.0, n - 7.0 };
+	}
+	if o.x >= 0.0 {
+		let r = q - o - 3.5;
+		let ring = std::max(seal_box(r, 3.5, s.z), -seal_box(r, 2.5, s.w));
+		return std::min(ring, seal_box(r, 1.5, rect::param(params, a, 9).x));
+	}
+	let c = std::floor(q);
+	if !seal_bit(params, a, c, n) { return 1.0; }
+	return seal_box(q - c - 0.5, s.x, s.y);
+}
+
+// At a point `p` of the design, the eye `V` in the frame of the face: x how much of the code's look shows there (the plate's
+// coverage times the ramp), y the ink (1 in a pit), z the polish (1 on the code's own square, easing to the plate's brushed
+// silver over half a module), w the plate's coverage. The same ramp as licence_card_seal_reveal.
+fn seal_cell(params: &storage [array; _]f32x4, a: rect::AppIn, p: f32x2, V: f32x3) -> f32x4 {
+	let g = rect::param(params, a, 5);
+	let e = rect::param(params, a, 6);
+	let f = rect::param(params, a, 7);
+	let n = g.w;
+	let aa = f.z;
+	let half_side = (n * 0.5 + f.y) * g.z;
+	let dp = seal_box(p - (g.xy + n * 0.5 * g.z), half_side, f.w);
+	if dp > aa { return f32x4 { 0.0, 0.0, 0.0, 0.0 }; }
+	let plate = 1.0 - std::smoothstep(-aa, aa, dp);
+	let reveal = std::smoothstep(f.x, e.w, std::dot(V, e.xyz));
+	let q = (p - g.xy) / g.z;
+	let outside = std::max(std::max(-q.x, q.x - n), std::max(-q.y, q.y - n));
+	let polish = 1.0 - std::smoothstep(0.0, 0.5, outside);
+	let ink: f32 = 0.0;
+	if outside < 0.0 {
+		let soft = aa / g.z;
+		ink = 1.0 - std::smoothstep(-soft, soft, seal_ink(params, a, q, n));
+	}
+	return f32x4 { plate * reveal, ink, polish, plate };
+}
+
+// The luminance of a linear colour (Rec. 709).
+const SEAL_LUMA = f32x3 { 0.2126, 0.7152, 0.0722 };
+// The most a pit's tone may reach at the turn, linear (0.027: 0.18 once in sRGB): the foil's dark, never lifted by the light
+// into the silver's range.
+const SEAL_DARK_MOST: f32 = 0.027;
+
+export fn shade(a: rect::AppIn, params: &storage [array; _]f32x4, tex: rect::AppTextures) -> f32x4 {
+	let mode = rect::param(params, a, 3).z;
+	if mode > 0.5 && mode < 1.5 { return seal_shade(a, params, tex); }
+	let back = mode > 1.5;
+	let ctl = rect::param(params, a, 1);       // x: the pass
+	let arg = rect::param(params, a, 2);       // sweep, pointer x, pointer y, live
+	let arg2 = rect::param(params, a, 3);      // intensity, engrave
+	let aspect = a.size.x / std::max(a.size.y, 1.0);
+	let uv = std::clamp(a.uv, splat2(0.0), splat2(1.0));
+	let t = sample(tex.tex0, tex.samp_img, uv);
+	let tx = sample(tex.tex1, tex.samp_img, uv);
+	// how far the letters reach around themselves: the coarse level of their coverage (about 4 units)
+	let halo = sample_level(tex.tex1, tex.samp_img, uv, 4.0).b * arg2.y;
+	let cov = tx.b * arg2.y;
+	// the soft shadow the letters dropped on the card, towards the bottom right (1.7 units right, 2.1 down): their coverage taken
+	// from up-left of the point and softened by two mip levels
+	let off = f32x2 { 1.7, 2.1 } / a.size;
+	let dropped = 0.5 * (sample_level(tex.tex1, tex.samp_img, uv - off, 1.5).b + sample_level(tex.tex1, tex.samp_img, uv - 1.8 * off, 2.8).b) * arg2.y;
+
+	// the surface: the guilloche calmed around the letters, then the letters' bevel where they are (their top is flat)
+	let xy = (t.xy * 2.0 - 1.0) * (1.0 - 0.85 * halo);
+	xy = std::mix(xy, tx.xy * 2.0 - 1.0, splat2(cov));
+	let N = f32x3 { xy, 0.0 };
+	N.z = std::sqrt(std::max(1.0 - std::dot(N.xy, N.xy), 0.0));
+	N = std::normalize(N);
+	let height = t.b;
+	let cavity = t.a * (1.0 - 0.9 * halo);
+
+	// the eye: the card is turned by rotateX(rx) rotateY(ry) (the pointer's small tilt, or the whole turn of the free mode), the
+	// eye looks straight at the screen; in the frame of the face (to_face) the back is seen from behind
+	let rx = rect::param(params, a, 3).w * 0.0174533;
+	let ry = rect::param(params, a, 4).x * 0.0174533;
+	let V = to_face(f32x3 { 0.0, 0.0, 1.0 }, rx, ry, back);
+	// the engraved code of the back (none on the front: its parameters stop at slot 4); the point in design units
+	let seal = f32x4 { 0.0, 0.0, 0.0, 0.0 };
+	if back { seal = seal_cell(params, a, uv * rect::param(params, a, 0).xy, V); }
+
+	if ctl.x < 0.5 {
+		let k = std::clamp(cavity * 0.9 + (1.0 - N.z) * 0.35, 0.0, 0.6) * (1.0 - 0.5 * halo);
+		// the letters' shadow on the card, then a dark floor under the silver (the guilloche does not show through it)
+		k = 1.0 - (1.0 - k) * (1.0 - 0.7 * dropped * (1.0 - cov));
+		k = std::mix(k, 0.92, cov);
+		// the code at its turn: the ground put out under the plate, so that the light pass alone sets its tones (the silver and
+		// the pits' dark are exact there, whatever the ground's gradient)
+		k = std::mix(k, 1.0, seal.x);
+		return f32x4 { 0.0, 0.0, 0.0, k };
+	}
+	// how far the eye is off the face, as the pointer's tilt was (1 at the tilt's end): the thin film's hue follows it
+	let tilt = f32x2 { -V.x / 0.309, -V.y / 0.242 };
+	let cc = f32x3 { aspect * 0.5, 0.5, 0.0 };
+	let P = f32x3 { uv.x * aspect, uv.y, 0.0 };
+	let NV = std::max(std::dot(N, V), 0.0);
+
+	// the brushing runs a little below the horizontal and is bent by the relief
+	let T = std::normalize(f32x3 { 0.94, 0.34, 0.0 });
+	T = std::normalize(T - N * std::dot(T, N));
+	let B = std::cross(N, T);
+
+	// the phase of the thin film: the angle the eye makes with the normal, the height of the engraving, the tilt
+	let phase = 0.10 + 0.95 * (1.0 - NV) + 0.55 * height + 0.45 * tilt.x + 0.25 * tilt.y + 0.30 * uv.x - 0.22 * uv.y;
+
+	let live = arg.w;
+	let sw = arg.x;
+	let sweep_pos = face_light(f32x3 { std::mix(-0.5, 1.5, sw) * aspect, std::mix(1.15, -0.15, sw), 0.30 }, cc, rx, ry, back);
+	let sweep_k = sweep_strength(sw, live);
+	let ptr_pos = face_light(f32x3 { arg.y * aspect, arg.z, 0.32 }, cc, rx, ry, back);
+	let ptr_k = 0.30 + 0.95 * live;
+
+	let steel = f32x3 { 0.92, 0.95, 1.0 };
+	let col = splat3(0.0);
+	col += foil_shine(P, sweep_pos, N, V, T, B, phase, steel, 0.5, 0.07) * sweep_k * 1.25;
+	col += foil_shine(P, ptr_pos, N, V, T, B, phase, steel, 0.5, 0.07) * ptr_k;
+
+	// the engraving is tinted by the film even where no light falls: the pattern shows in colour at rest
+	col += foil_film(phase) * (0.008 + 0.07 * (1.0 - N.z)) * (0.5 + 0.5 * (1.0 - cavity));
+
+	// glitter: flakes of about 2 units on a grid of the card's own units, more on the slopes of the relief; none on the letters
+	let g = uv * f32x2 { aspect, 1.0 } * 135.0;
+	let gw = (0.30 + 0.70 * std::smoothstep(0.02, 0.28, 1.0 - N.z)) * (1.0 - 0.7 * cavity) * (1.0 - 0.85 * halo);
+	col += foil_glitter(g, P, sweep_pos, V, gw) * sweep_k;
+	col += foil_glitter(g, P, ptr_pos, V, gw) * ptr_k;
+
+	// the lip catches the light at grazing angles
+	let lip = std::smoothstep(0.62, 0.92, height);
+	col += f32x3 { 0.6, 0.75, 1.0 } * foil_film(phase * 1.3) * (std::pow(1.0 - NV, 3.0) * lip * 0.45);
+
+	// SILVER, raised: a brushed top (fine streaks along the brushing, a cool grey that drifts towards white-blue with the angle),
+	// the two lights as brushed highlights, and flanks shaded by the card's key light: bright where they face the top left, dark
+	// on the other side, so that the letters stand out of the card
+	let gt = 0.5 + 0.5 * std::sin(6.2831853 * (phase * 0.8 + 0.15));
+	let streak = foil_cell(f32x2 { uv.x * a.size.x * 0.35, uv.y * a.size.y * 1.6 } as i32x2).x;
+	let silver = std::mix(f32x3 { 0.58, 0.61, 0.67 }, f32x3 { 0.80, 0.83, 0.90 }, splat3(gt)) * (0.88 + 0.24 * streak);
+	let kd = std::clamp(std::dot(N, KEY_LIGHT) / KEY_LIGHT.z, 0.0, 1.6);
+	let lit = silver * (0.22 + 0.78 * kd) * 0.88;
+	lit += silver * foil_shine(P, sweep_pos, N, V, T, B, phase, silver, 0.10, 0.0) * sweep_k * 1.5;
+	lit += silver * foil_shine(P, ptr_pos, N, V, T, B, phase, silver, 0.10, 0.0) * ptr_k * 1.3;
+	// a thin bright line on the very edge facing the key light: the bevel reads at any resolution
+	lit += f32x3 { 0.85, 0.92, 1.0 } * std::pow(1.0 - NV, 2.0) * 0.06 * std::clamp(kd, 0.0, 1.0);
+
+	// the foil's light does not reach the card in the letters' shadow
+	col *= (1.0 - 0.5 * halo) * (1.0 - 0.85 * dropped * (1.0 - cov));
+	col = std::mix(col, lit, splat3(cov));
+	col = 1.0 - std::exp(-col * 1.35);
+	if back && seal.w > 0.0 {
+		// the code's metal (linear here; its luminance in sRGB at the turn: the polished modules 0.71 to 0.86, the brushed plate
+		// 0.60 to 0.76, the pits 0.13 to 0.18). Polished silver: the lettering's cool grey, a trace of the film's hue, the key
+		// light held to a narrow range (the guilloche's slopes under it must not dim a light module towards the pits' tone);
+		// its brightest channel stays under 0.77 (0.89 in sRGB, 226 of 255): never white.
+		let shine = std::clamp(0.9 + 0.1 * kd, 0.9, 1.06);
+		let film = std::mix(splat3(1.0), 0.88 + 0.24 * foil_film(phase), splat3(0.3));
+		let polished = std::mix(f32x3 { 0.54, 0.56, 0.61 }, f32x3 { 0.62, 0.64, 0.69 }, splat3(gt)) * film * (0.96 + 0.05 * streak) * shine;
+		// the plate: the same silver brushed, a little darker (still light for a reader: the quiet zone must be)
+		let brushed = polished * 0.74 * (0.93 + 0.10 * streak);
+		// a pit: the foil's ground with its own light (the guilloche shows faintly in it), held to the dark range
+		let pit = f32x3 { 0.011, 0.015, 0.032 } + col * 0.25;
+		let pit_dark = pit * std::min(1.0, SEAL_DARK_MOST / std::max(std::dot(pit, SEAL_LUMA), 1e-4));
+		let metal = std::mix(std::mix(brushed, polished, splat3(seal.z)), pit_dark, splat3(seal.y));
+		// away from the turn, a breath of the plate's silver over the foil: a hint that something is there, the same over the
+		// dots and between them (the relief alone draws them, too faint for a reader)
+		col += polished * 0.025 * seal.w * (1.0 - seal.x);
+		col = std::mix(col, metal, splat3(seal.x));
+	}
+	return f32x4 { col * arg2.x, 1.0 };
+}

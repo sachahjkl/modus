@@ -1,0 +1,21 @@
+#+build !windows
+#+build !linux
+#module instance
+
+#import "std:sync"
+
+// No messages come here: the thread waits for serve_stop alone.
+@(private)
+Wake :: struct { sema: sync.Sema }
+
+@(private)
+wake_make :: proc(w: ^Wake) -> bool { return true }
+
+@(private)
+wake_ring :: proc(w: ^Wake) { sync.sema_post(&w.sema) }
+
+@(private)
+wake_free :: proc(w: ^Wake) {}
+
+@(private)
+serve_wait :: proc(s: ^Server) { sync.sema_wait(&s.wake.sema) }

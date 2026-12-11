@@ -1,0 +1,177 @@
+// Native Trame GUI toolkit showcase running directly inside the Modus desktop.
+#module trame_demo
+
+#import "modus:system"
+#import "modus:trame_host"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+host :: #import "trame:host"
+#import "trame:platform"
+#import "trame:ui"
+
+WINDOW_LARGEST_WIDTH  :: 2560
+WINDOW_LARGEST_HEIGHT :: 1440
+
+MODULE_BUDGET :: system.Stated_Budget{
+	threads       = 2,
+	window_width  = WINDOW_LARGEST_WIDTH,
+	window_height = WINDOW_LARGEST_HEIGHT,
+	extra_pages   = 16384, // 64 MiB for Trame heap, font atlas, and BGRA CPU stage
+}
+
+Demo_App :: struct {
+	shared:      host.Shared,
+	main:        host.Host,
+	name_edit:   ui.Line_Edit,
+	clicks:      int,
+	active_tab:  int,
+	enable_aa:   bool,
+	enable_grid: bool,
+	slider_val:  f32,
+	frames:      u64,
+}
+
+build_ui :: proc(h: ^host.Host, size: host.Vec2) {
+	_ = size
+	app := (^Demo_App)(h.user)
+	app.frames += 1
+	em := ui.font_size()
+
+	ui.spacer(ui.px(em * 0.9))
+	ui.next({width = ui.fill()})
+	if ui.row() {
+		ui.spacer(ui.px(em))
+		ui.next({width = ui.fill()})
+		if ui.column() {
+			// Header row
+			ui.next({width = ui.fill()})
+			if ui.row() {
+				ui.label("Trame on Modus OS###hdr_title")
+				ui.spacer(ui.fill())
+				ui.label(fmt.temp("Native CPU Stage · Frame {} · {} boxes###hdr_stats", app.frames, h.state.boxes_built))
+			}
+
+			ui.spacer(ui.px(em * 0.6))
+
+			// Navigation tabs
+			ui.next({width = ui.fill()})
+			if ui.row() {
+				if ui.button("tab_0", "Interactive Controls", o = {intent = app.active_tab == 0 ? .Primary : .Neutral}).clicked { app.active_tab = 0 }
+				ui.spacer(ui.px(em * 0.4))
+				if ui.button("tab_1", "Layout & Progress", o = {intent = app.active_tab == 1 ? .Primary : .Neutral}).clicked { app.active_tab = 1 }
+				ui.spacer(ui.px(em * 0.4))
+				if ui.button("tab_2", "Architecture", o = {intent = app.active_tab == 2 ? .Primary : .Neutral}).clicked { app.active_tab = 2 }
+			}
+
+			ui.spacer(ui.px(em * 0.8))
+
+			switch app.active_tab {
+			case 0:
+				ui.label("Text input & live state###sec0")
+				ui.spacer(ui.px(em * 0.4))
+				ui.next({width = ui.px(em * 22)})
+				ui.line_edit("###demo_name", &app.name_edit, {placeholder = "Type your name..."})
+				ui.spacer(ui.px(em * 0.4))
+				typed := ui.line_edit_string(&app.name_edit)
+				ui.label(fmt.temp("Hello, {} — running 100% natively on Modus OS!###greeting", typed if typed != "" else "Modus"))
+				ui.spacer(ui.px(em * 0.6))
+
+				ui.next({width = ui.fill()})
+				if ui.row() {
+					if ui.button("inc_btn", fmt.temp("Clicked {} times", app.clicks), o = {intent = .Primary}).clicked {
+						app.clicks += 1
+					}
+					ui.spacer(ui.px(em * 0.5))
+					if ui.button("reset_btn", "Reset", o = {intent = .Neutral}).clicked {
+						app.clicks = 0
+					}
+				}
+
+				ui.spacer(ui.px(em * 0.7))
+				ui.checkbox("chk_aa", "Subpixel vector antialiasing", &app.enable_aa)
+				ui.spacer(ui.px(em * 0.3))
+				ui.checkbox("chk_grid", "Show layout metrics", &app.enable_grid)
+				ui.spacer(ui.px(em * 0.6))
+				ui.label(fmt.temp("Scale / Intensity: {}%###sl_lbl", int(app.slider_val * 100)))
+				ui.spacer(ui.px(em * 0.25))
+				ui.next({width = ui.px(em * 22)})
+				_ = ui.slider("demo_slider", &app.slider_val, 0, 1)
+
+			case 1:
+				ui.label("Live Trame widgets & progress bars###sec1")
+				ui.spacer(ui.px(em * 0.5))
+				ui.label("Formula Direct Kernel-Ring Stdlib: 100%###p1")
+				ui.next({width = ui.px(em * 26)})
+				ui.progress("prog_std", 1.0)
+				ui.spacer(ui.px(em * 0.5))
+				ui.label(fmt.temp("Interactive Slider Level: {}%###p2", int(app.slider_val * 100)))
+				ui.next({width = ui.px(em * 26)})
+				ui.progress("prog_slider", app.slider_val)
+				ui.spacer(ui.px(em * 0.5))
+				ui.label(fmt.temp("Click Progress ({} / 10)###p3", min(app.clicks, 10)))
+				ui.next({width = ui.px(em * 26)})
+				ui.progress("prog_clicks", f32(min(app.clicks, 10)) / 10.0)
+
+			case 2:
+				ui.label("Zero-C Native Stack: Formula -> Trame -> Modus###sec2")
+				ui.spacer(ui.px(em * 0.4))
+				ui.label("Allocator: std:os.heap_allocator() -> Modus Memory_Create + Memory_Map###a1")
+				ui.label("Sync: std:sync.Mutex -> Modus Word_Wait / Word_Wake futex###a2")
+				ui.label("Clock: std:temporal -> Modus read-only Time_Record + RDTSC###a3")
+				ui.label("Renderer: Trame Cpu_Stage BGRA -> modus:display.Window canvas###a4")
+				ui.label(fmt.temp("Live stats: {} UI boxes built, {} frames presented###a5", h.state.boxes_built, app.frames))
+			}
+		}
+		ui.spacer(ui.px(em))
+	}
+}
+
+modus_assert_fail :: proc "contextless" (message: string, place: Source_Place) {
+	system.log(.Error, "trame_demo assert: ", place.file, ":", u64(place.line), ": ", message)
+}
+
+run_trame_demo :: proc(ctx: ^system.Context) {
+	trame_host.install(ctx)
+
+	app, err := memory.new(Demo_App, context.allocator)
+	if err != .None || app == nil {
+		system.log(.Error, "trame_demo: alloc failed")
+		system.stop(.Failed)
+	}
+	app.enable_aa = true
+	app.slider_val = 0.65
+
+	if !host.host_open(&app.main, &app.shared, {title = "Trame on Modus", size = {840, 520}}, build_ui, app) {
+		system.log(.Error, "trame_demo: host_open failed")
+		system.stop(.Failed)
+	}
+	app.main.background = ui.theme_lookup(&app.shared.theme, {}, "background")
+	platform.show_window(app.main.win)
+
+	host.host_frame(&app.main)
+	for !platform.is_closed(app.main.win) {
+		host.hosts_wait({&app.main})
+		host.host_frame(&app.main)
+	}
+	host.host_close(&app.main)
+	system.stop(.Done)
+}
+
+@(export)
+entry :: proc "c" (ctx: ^system.Context) {
+	base_ctx := Context{
+		allocator        = os.heap_allocator(),
+		assertion_failed = modus_assert_fail,
+	}
+	push_context base_ctx {
+		full_ctx := Context{
+			allocator        = os.heap_allocator(),
+			temp_allocator   = os.temp_allocator(),
+			assertion_failed = modus_assert_fail,
+		}
+		push_context full_ctx {
+			run_trame_demo(ctx)
+		}
+	}
+}

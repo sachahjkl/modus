@@ -1,0 +1,9 @@
+#+build !windows
+#+build !linux
+#module toolbox
+
+#import "std:collections"
+
+// The options that this system adds: none yet.
+@(private)
+system_formula_flags :: proc(p: Project, verb, pkg: string, cmd: ^collections.Array(string)) {}

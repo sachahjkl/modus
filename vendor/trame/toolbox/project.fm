@@ -1,0 +1,406 @@
+#module toolbox
+
+// What a program's project is to its tool: its name, where it keeps its version, the toolkit's checkout it builds with. The
+// tool's commands build their compiler commands from it, and the standard commands (changelog.command, release.commands,
+// site.command, notices_command) read it.
+
+#import "base:runtime"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "../platform"
+#import "std:collections"
+fm_target :: #import "base:target"
+
+// What a program of the toolkit links on Linux: the native text backend and a program's own Rust library (Project.crates) both
+// carry Rust's standard library, whose few unmangled symbols are the same code; --gc-sections drops unreferenced sections from
+// the all-features prebuilt libtrame_native.a (matching MSVC /OPT:REF on Windows).
+LINUX_LINK      :: "-Wl,--allow-multiple-definition -Wl,--gc-sections"
+LINUX_LINK_FLAG :: "-extra-linker-flags:" + LINUX_LINK
+// Windows: statically linked DLL imports are resolved from System32 only, never the executable's folder (Windows 10
+// 1607+): closes DLL planting beside a downloaded executable before dll_search_restrict runs. Applied to "build" only,
+// not "test": test executables run in build/ beside WARP's d3d10warp.dll and do not ship or elevate from a download.
+WINDOWS_LOAD_SYSTEM32 :: "/DEPENDENTLOADFLAG:0x800"
+// Windows: the C runtime linked in statically (Link.static_vcruntime).
+WINDOWS_STATIC_VCRUNTIME :: "/NODEFAULTLIB:vcruntime.lib /DEFAULTLIB:libvcruntime.lib"
+// Windows: a symbol two static libraries both define is taken once (Link.force_multiple), as LINUX_LINK does on Linux.
+WINDOWS_FORCE_MULTIPLE :: "/FORCE:MULTIPLE"
+// The toolkit's checkout in a program's, and the variable that names another one (its root, not its src).
+TRAME_DEFAULT :: "ext/trame"
+TRAME_ENV     :: "TRAME"
+// What a project's tool looks for to find the project's root (tool_main's root_mark).
+ROOT_MARK_DEFAULT :: "flake.nix"
+
+Project :: struct {
+	name:          string,        // the program ("classeur"): its archive's, its commit's, the launcher's answer
+	repository:    string,        // https://github.com/<owner>/<repo>
+	changelog:     string,        // "CHANGELOG.md" ("": that), its fragments in changelog.d/ beside it
+	version_file:  string,        // the source that holds the version ("src/main.fm")
+	version_line:  string,        // the start of its line ("APP_VERSION :: "), the version in quotes after it
+	program:       string,        // the release build ("build/classeur", "build/classeur.exe")
+	src:           string,        // the program's package ("": "src")
+	toolkit:       string,        // the toolkit's checkout ("": $TRAME, else TRAME_DEFAULT)
+	collections:   [][2]string,   // more collections than trame: a name and its folder
+	defines:       []string,      // what every compiler command of the program gets, on every system ("-define:IMAGE_WEBP=true")
+	linux_defines: []string,      // what every compiler command of the program gets on Linux ("-define:FONT_BACKEND=native")
+	link:          Link,          // what the linker gets beyond the toolkit's own (linker_flag)
+	launcher:      Launcher,      // Windows: the rules of its console launcher, <name>.com beside the program
+	thumbnailer:   string,        // its thumbnail provider's package ("src/thumbnailer"; "": none): Windows builds it as
+	                              // thumbnailer_path(p), a DLL the program embeds (TRAME_THUMBNAIL_DLL, trame:shell_thumbnail)
+	licence:       string,        // the program's licence, for its notices ("": "MIT")
+	features:      Features,      // what it takes of the toolkit beyond the core: its defines, native builds and crates
+	crates:        []string,      // its own Rust libraries, for its notices: their Cargo.toml, relative to its root
+	                              // ("native/ocn_native/Cargo.toml")
+	works:         []Project_Work,// what else it links or embeds, for its notices (libghostty-vt)
+	// one of its own Rust libraries carries the toolkit's native crates: build_native builds none of the toolkit's
+	// (native_parts); the program's defines say which crates it carries (FONT_NATIVE_LINK=false...)
+	native_carried: bool,
+	systems:       Systems,       // the systems it is built for ({}: SYSTEMS_DEFAULT): the check of each other one
+
+	// What Windows shows of the program: its identity (pe.Program_Identity) and the group of its windows.
+	title:         string,        // the program as people read it ("Papier"; "": name): the file's description, which
+	                              // Task Manager shows, and the product's name
+	description:   string,        // one line, what it does (the file's comments; "": none)
+	publisher:     string,        // "Froment Software": the company's name ("": none)
+	copyright:     string,        // "Copyright (c) 2026 Froment Software" ("": none)
+	icon:          string,        // the .ico ("": "assets/<name>.ico"): the file's, the shortcuts' and every window's
+	// (the AppUserModelID is not written: project_aumid derives it from the publisher and the title, as trame:desktop's
+	// Identity does from its vendor and its name)
+}
+
+// What a program takes of the toolkit beyond its core, declared once in its Project: each gives the program's compiler
+// commands their defines (feature_defines), build_native its steps and the notices their crates (native_crates).
+Feature :: enum u8 {
+	Native_Text,        // the native text backend on Windows too (FONT_BACKEND=native); elsewhere it is the only one
+	Accessibility,      // Windows: screen readers through AccessKit (A11Y_ACCESSKIT=true, native/a11y)
+	Mermaid,            // Mermaid diagrams (trame:mermaid, native/mermaid)
+	Devtools,           // the CDP endpoint in a release build too (TRAME_DEVTOOLS=true); a -debug build has it anyway
+	Lucide_Subset,      // only the Lucide icons the sources name are compiled in (lucide_subset, LUCIDE_SUBSET)
+	No_Fallback_Fonts,  // no Roboto or Paper Mono compiled in (FONT_EMBED_FALLBACK=false): the system's fonts only
+	Webp,               // WebP read and written (IMAGE_WEBP=true, native/webp): libwebp built into the program, every system
+	Pdf,                // PDF files opened, rendered and written (TRAME_PDF=true, native/pdf): trame:pdf, hayro built into the program
+	Filesearch,         // fast file search over directory trees (TRAME_FILESEARCH=true, native/filesearch): trame:filesearch, fff-search built in
+	Jpeg,               // JPEG decoded fast, whole or at 1/2, 1/4, 1/8 (IMAGE_JPEG=true, native/jpeg): zune-jpeg and jpeg-decoder built in
+	Vt,                 // a terminal's emulation (TRAME_VT=true, trame:vt): libghostty-vt, the native part vt, a Zig library of its own
+}
+Features :: bit_set[Feature; u16]
+
+// The systems a program is built for (Project.systems).
+Systems :: bit_set[fm_target.Os]
+// What a program that names none is built for: what every program checked before Project.systems.
+SYSTEMS_DEFAULT :: Systems{.Windows, .Linux, .Darwin}
+
+// The systems the program is built for: Project.systems, else SYSTEMS_DEFAULT.
+project_systems :: proc(p: Project) -> Systems { return card(p.systems) > 0 ? p.systems : SYSTEMS_DEFAULT }
+
+// What the linker gets beyond the toolkit's own flags. Every field is off by default.
+Link :: struct {
+	static_vcruntime: bool,   // Windows: the C runtime linked in (WINDOWS_STATIC_VCRUNTIME): no vcruntime140.dll to ship
+	strip:            bool,   // Linux: a release build has no symbol table (-s): a panic says its place without it
+	// Windows: a symbol two static libraries both define is taken once (WINDOWS_FORCE_MULTIPLE). Off by default: two
+	// definitions are a mistake to see. Not for Feature.Vt's builtins, which are weak in COFF: vt_dedup links a copy without them.
+	force_multiple:   bool,
+	// Windows, with native_carried and Feature.Vt: the program's own Rust static libraries, from its root
+	// ("build/native/tower_native.lib"). vt_dedup links a copy of each without the builtins libghostty-vt defines: the
+	// program's foreign import reads its path from <STEM>_LIB (vt_dedup_define), the original's path by default.
+	rust_libs:        []string,
+}
+
+// The rules of a program's console launcher (the toolkit's tools/console_launcher). Every program with a window has one
+// on Windows: launcher_path(p), its mark launcher_mark(p).
+Launcher :: struct {
+	default_rule:  string,   // LAUNCHER_DEFAULT: "wait" or "detach" ("": "detach", a command line opens a window)
+	others:        string,   // LAUNCHER_OTHERS: the comma-separated commands that do the other ("": LAUNCHER_OTHERS_DEFAULT)
+	refuses_exit:  int,      // check_launcher: the exit code of an unknown command, given through (0: not tried, a program
+	                         // whose unknown word opens a window)
+}
+
+// What waits for a program whose command line opens a window: trame:cli's help and version, which print.
+LAUNCHER_OTHERS_DEFAULT :: "help,-h,--help,version,--version"
+
+// The AppUserModelID of the program's windows: its publisher and its title (else its name) in PascalCase ("Froment
+// Software", "opencode native": "FromentSoftware.OpencodeNative"; platform.app_user_model_id). trame:desktop's Identity
+// derives the same from its vendor and its name, so the taskbar groups the windows with the shortcuts with no string
+// written twice. "" without a publisher: an example or a tool, which the taskbar groups by its executable.
+project_aumid :: proc(p: Project) -> string {
+	if p.publisher == "" { return "" }
+	return platform.app_user_model_id(p.publisher, p.title != "" ? p.title : p.name)
+}
+
+// The console launcher of the program: <name>.com beside its build ("build/classeur.com").
+launcher_path :: proc(p: Project) -> string { return fmt.temp("{}/{}.com", dir_of(p.program), p.name) }
+
+// The program's thumbnail provider: <name>_thumbnails.dll beside its build ("build/feuille_thumbnails.dll"), the name
+// desktop.thumbnail_dll_file gives it beside the installed executable.
+thumbnailer_path :: proc(p: Project) -> string { return fmt.temp("{}/{}_thumbnails.dll", dir_of(p.program), p.name) }
+
+// What the launcher carries, by which desktop.install tells it from another file: "(<name> console launcher)". Installed
+// launchers carry it: a program keeps its name.
+launcher_mark :: proc(p: Project) -> string { return fmt.temp("({} console launcher)", p.name) }
+
+// The version of the sources: the value in quotes after `line` ("" when the line is not there).
+version_of :: proc(source, line: string) -> string {
+	rest := source
+	for l in strings.lines_iterator(&rest) {
+		if !strings.has_prefix(l, line) { continue }
+		v := strings.trim_space(l[len(line):])
+		if len(v) >= 2 && v[0] == '"' {
+			if end := strings.index_byte(v[1:], '"'); end >= 0 { return v[1:end + 1] }
+		}
+	}
+	return ""
+}
+
+// The sources with the version set to `version`; ok = false when the line is not there.
+version_set :: proc(source, line, version: string, allocator: Allocator = context.temp_allocator) -> (out: string, ok: bool) {
+	old := version_of(source, line)
+	if old == "" { return "", false }
+	from := fmt.temp("{}\"{}\"", line, old)
+	to := fmt.temp("{}\"{}\"", line, version)
+	out, _ = strings.replace(source, from, to, 1, allocator)
+	return out, out != source || old == version
+}
+
+// The version the project's sources say ("" when it cannot be read).
+project_version :: proc(p: Project) -> string {
+	source, err := os.read_entire_file(p.version_file, context.temp_allocator)
+	return err == .None ? version_of(string(source), p.version_line) : ""
+}
+
+// The toolkit's checkout: Project.toolkit, else $TRAME, else TRAME_DEFAULT.
+toolkit_dir :: proc(p: Project) -> string {
+	if p.toolkit != "" { return p.toolkit }
+	if v := os.get_env(TRAME_ENV, context.temp_allocator); v != "" { return v }
+	return TRAME_DEFAULT
+}
+
+// All collections of `p`: trame=<toolkit>/src, vendor=<toolkit>/vendor, plus Project.collections.
+project_collections :: proc(p: Project, allocator: Allocator = context.temp_allocator) -> [][2]string {
+	out := collections.array_make([2]string, 2 + len(p.collections), allocator)
+	gt := toolkit_dir(p)
+	collections.append(&out, [2]string{"trame", fmt.to_string("{}/src", gt, allocator = allocator)})
+	collections.append(&out, [2]string{"vendor", fmt.to_string("{}/vendor", gt, allocator = allocator)})
+	for c in p.collections { collections.append(&out, c) }
+	return collections.to_slice(&out)
+}
+
+// All defines of `p` for `target` (feature defines, project defines, Linux defines on Linux, Windows flags on Windows).
+project_defines :: proc(p: Project, target: fm_target.Os, linked: bool = false, lucide: string = "") -> []string {
+	defs := collections.array_make(string, 8, context.temp_allocator)
+	for d in feature_defines(p.features, target, lucide) { collections.append(&defs, strip_define_prefix(d)) }
+	for d in p.defines { collections.append(&defs, strip_define_prefix(d)) }
+	if target == .Linux {
+		for d in p.linux_defines { collections.append(&defs, strip_define_prefix(d)) }
+	} else if target == .Windows {
+		for f in windows_flags(p, linked) {
+			if strings.has_prefix(f, "-define:") { collections.append(&defs, strip_define_prefix(f)) }
+		}
+	}
+	return collections.to_slice(&defs)
+}
+
+// The flags every command of the project gets: the collections and -vet.
+@(private)
+collection_flags :: proc(p: Project, out: ^collections.Array(string)) {
+	collections.append(out, fmt.temp("-collection:trame={}/src", toolkit_dir(p)))
+	for c in p.collections { collections.append(out, fmt.temp("-collection:{}={}", c[0], c[1])) }
+	collections.append(out, "-vet")
+}
+
+// `formula <verb> <package> <collections>`, the defines of the project's features (feature_defines), the project's
+// defines, on Windows the program's own (windows_flags), on Linux the project's Linux defines, the linker flag
+// (linker_flag; `release`: of a release build), then `extra`. `pkg` "": the program's.
+formula_command :: proc(p: Project, verb: string, pkg: string = "", extra: []string = nil, release: bool = false) -> []string {
+	cmd := collections.array_make(string, 0, context.temp_allocator)
+	collections.append_slice(&cmd, []string{formula_bin(), verb, pkg != "" ? pkg : project_src(p)})
+	collection_flags(p, &cmd)
+	collections.append_slice(&cmd, feature_defines(p.features, fm_target.OS, verb != "check" ? lucide_subset_path() : ""))
+	collections.append_slice(&cmd, p.defines)
+	system_formula_flags(p, verb, pkg, &cmd)
+	if flag := linker_flag(p, fm_target.OS, verb, release); flag != "" { collections.append(&cmd, flag) }
+	// (the tests say a call that waits on the system in a frame: a session's test fails for it, testkit/session)
+	if verb == "test" { collections.append(&cmd, "-define:TOOLKIT_BLOCKING_CHECK=true") }
+	collections.append_slice(&cmd, extra)
+	return collections.to_slice(&cmd)
+}
+
+// The one -extra-linker-flags of a command of the program built for `target` ("": none). Only the
+// last such flag applies, so every source of a linker flag goes in this one: on Linux LINUX_LINK (the native text backend and
+// a program's own Rust library carry the same Rust standard library) and, in a release with Link.strip, -s; on Windows
+// WINDOWS_LOAD_SYSTEM32 on "build" (not "test": tests run in build/ beside WARP's d3d10warp.dll), the static C runtime
+// with Link.static_vcruntime, /FORCE:MULTIPLE with Link.force_multiple (not for Feature.Vt: vt_dedup). check links nothing: none.
+linker_flag :: proc(p: Project, target: fm_target.Os, verb: string, release: bool) -> string {
+	if verb == "check" { return "" }
+	parts := collections.array_make(string, 0, context.temp_allocator)
+	#partial switch target {
+	case .Linux:
+		collections.append(&parts, LINUX_LINK)
+		if release && p.link.strip { collections.append(&parts, "-s") }
+	case .Windows:
+		// (build only, not test: tests run in build/ beside WARP's d3d10warp.dll and do not ship or elevate)
+		if verb == "build" { collections.append(&parts, WINDOWS_LOAD_SYSTEM32) }
+		if p.link.static_vcruntime { collections.append(&parts, WINDOWS_STATIC_VCRUNTIME) }
+		if p.link.force_multiple { collections.append(&parts, WINDOWS_FORCE_MULTIPLE) }
+	}
+	if parts.count == 0 { return "" }
+	return fmt.temp("-extra-linker-flags:{}", (strings.join(collections.to_slice(&parts), " ", context.temp_allocator) or_else ""))
+}
+
+// What a command of the program gets on Windows from what build_windows made: the console launcher it embeds
+// (-define:TRAME_CONSOLE_LAUNCHER=<file>, TRAME_CONSOLE_LAUNCHER_MARK: desktop.install writes it beside the program with the
+// PATH entry), its thumbnail provider (-define:TRAME_THUMBNAIL_DLL=<file>, build_thumbnailer: desktop.install writes it with
+// the Thumbnails part), the AppUserModelID of its windows (TRAME_AUMID), and the copies of its Rust libraries vt_dedup made
+// (vt_dedup_flags). Windows resources come from `windows_identity` via `formula_build_plan`, not `-resource:`.
+// A file not made yet is not given: a check from Linux has none, and builds without them. Public for a tool that builds
+// the program with its own command: opencode native's ocntools, until it builds through the toolbox's commands.
+windows_flags :: proc(p: Project, linked: bool) -> []string {
+	_ = linked
+	out := collections.array_make(string, 0, context.temp_allocator)
+	if launcher := absolute_slashed(launcher_path(p)); launcher != "" {
+		collections.append_slice(&out, []string{fmt.temp("-define:TRAME_CONSOLE_LAUNCHER={}", launcher), fmt.temp("-define:TRAME_CONSOLE_LAUNCHER_MARK={}", launcher_mark(p))})
+	}
+	if p.thumbnailer != "" {
+		if dll := absolute_slashed(thumbnailer_path(p)); dll != "" { collections.append(&out, fmt.temp("-define:TRAME_THUMBNAIL_DLL={}", dll)) }
+	}
+	if aumid := project_aumid(p); aumid != "" { collections.append(&out, fmt.temp("-define:TRAME_AUMID={}", aumid)) }
+	collections.append_slice(&out, vt_dedup_flags(p, .Windows))
+	return collections.to_slice(&out)
+}
+
+// The defines `features` give a program built for `target`. lucide: the subset's absolute path ("": none given, the
+// whole font: a check reads no font, and builds before build_native made it).
+feature_defines :: proc(features: Features, target: fm_target.Os, lucide: string) -> []string {
+	out := collections.array_make(string, 0, context.temp_allocator)
+	if .Native_Text in features && target == .Windows { collections.append(&out, "-define:FONT_BACKEND=native") }
+	if .Accessibility in features && target == .Windows { collections.append(&out, "-define:A11Y_ACCESSKIT=true") }
+	if .Devtools in features { collections.append(&out, "-define:TRAME_DEVTOOLS=true") }
+	if .Lucide_Subset in features && lucide != "" { collections.append(&out, fmt.temp("-define:LUCIDE_SUBSET={}", lucide)) }
+	if .No_Fallback_Fonts in features { collections.append(&out, "-define:FONT_EMBED_FALLBACK=false") }
+	if .Webp in features { collections.append(&out, "-define:IMAGE_WEBP=true") }
+	if .Pdf in features { collections.append(&out, "-define:TRAME_PDF=true") }
+	if .Filesearch in features { collections.append(&out, "-define:TRAME_FILESEARCH=true") }
+	if .Jpeg in features { collections.append(&out, "-define:IMAGE_JPEG=true") }
+	if .Vt in features { collections.append(&out, "-define:TRAME_VT=true") }
+	return collections.to_slice(&out)
+}
+
+// The absolute path of LUCIDE_SUBSET_FILE, with forward slashes ("": it is not there yet).
+@(private)
+lucide_subset_path :: proc() -> string { return absolute_slashed(LUCIDE_SUBSET_FILE) }
+
+// The absolute path of a file, with forward slashes, for a #load in a define ("": it is not there yet).
+@(private)
+absolute_slashed :: proc(path: string) -> string {
+	if !os.exists(path) { return "" }
+	abs := os.absolute_path(path, context.temp_allocator) or { return "" }
+	slashed, _ := strings.replace_all(abs, "\\", "/", context.temp_allocator)
+	return slashed
+}
+
+// The toolkit's crates a program of `features` links, for its notices: the native text backend's always (it is the text
+// on Linux), and those of its features.
+native_crates :: proc(features: Features) -> []string {
+	out := collections.array_make(string, 0, context.temp_allocator)
+	collections.append(&out, "native/text")
+	if .Accessibility in features { collections.append(&out, "native/a11y") }
+	if .Mermaid in features { collections.append(&out, "native/mermaid") }
+	if .Webp in features { collections.append(&out, "native/webp") }
+	if .Pdf in features { collections.append(&out, "native/pdf") }
+	if .Filesearch in features { collections.append(&out, "native/filesearch") }
+	if .Jpeg in features { collections.append(&out, "native/jpeg") }
+	return collections.to_slice(&out)
+}
+
+@(private)
+project_src :: proc(p: Project) -> string { return p.src != "" ? p.src : "src" }
+
+// What the program needs built before a compiler command of it: on Windows its identity validation and console launcher
+// (build_windows); by the toolkit's own tool in the project's checkout of it: the toolkit's native library with native_parts
+// (nothing when it is up to date, or with no part), and on Windows the Direct3D 12 runtime the render package embeds (tk
+// fetch_d3d12 into the toolkit's build folder: nothing beside the program); the Lucide subset (lucide_subset); last, on
+// Windows, its thumbnail provider (build_thumbnailer: it links the native library), optimised for a `release`.
+build_native :: proc(p: Project, release: bool = false) -> bool {
+	if !build_windows(p) { return false }
+	gt := toolkit_dir(p)
+	parts := native_parts(p, fm_target.OS)
+	if len(parts) > 0 || fm_target.OS == .Windows {
+		_ = os.make_directory_all(fmt.temp("{}/build", gt))   // (a fresh checkout has none: the linker writes tk there)
+		root := os.absolute_path(gt, context.temp_allocator) or { _ = os.write_standard_error(fmt.temp("{}: no such folder\n", gt)); return false }
+		tk := fmt.temp("{}/build/trame{}", root, EXE_SUFFIX)
+		if !formula_build_exe({pkg = "tools/trame", out = tk, root = root, collections = toolkit_collections(root)}, {dir = gt, echo = true}) { return false }
+		if len(parts) > 0 {
+			features := fmt.temp("-features:{}", (strings.join(parts, ",", context.temp_allocator) or_else ""))
+			cmd := collections.array_make(string, 4, context.temp_allocator)
+			collections.append_slice(&cmd, []string{tk, "build_native", features})
+			if !release { collections.append(&cmd, "-fallback-profile:ci") }
+			if !run(collections.to_slice(&cmd), {dir = gt, echo = true}) { return false }
+		}
+		if fm_target.OS == .Windows && !run({tk, "fetch_d3d12"}, {dir = gt, echo = true}) { return false }
+	}
+	if .Lucide_Subset in p.features {
+		if _, why := lucide_subset(p); why != "" { _ = os.write_standard_error(fmt.temp("{}\n", why)); return false }
+	}
+	return build_thumbnailer(p, release)   // (nothing elsewhere: Linux runs the program itself)
+}
+
+// The compiler command that builds the program's thumbnail provider: its package as a DLL, with the collections and the
+// defines of the program's features (it renders as the program does), optimised for a `release`, else the fastest.
+// Not the program's own flags (windows_flags): the DLL embeds nothing and has no resource.
+thumbnailer_command :: proc(p: Project, release: bool) -> []string {
+	cmd := collections.array_make(string, 0, context.temp_allocator)
+	collections.append_slice(&cmd, []string{formula_bin(), "build", p.thumbnailer})
+	collection_flags(p, &cmd)
+	collections.append_slice(&cmd, feature_defines(p.features, .Windows, ""))
+	collections.append_slice(&cmd, p.defines)
+	collections.append_slice(&cmd, []string{"-build-mode:dll", fmt.temp("-out:{}", thumbnailer_path(p))})
+	if release { collections.append(&cmd, "-o:speed") } else { collections.append_slice(&cmd, []string{"-debug", "-o:none"}) }
+	return collections.to_slice(&cmd)
+}
+
+// The parts of the toolkit's native library (tk build_native -features:) a program built for `target` links: the text
+// backend (on Windows only with Native_Text: DirectWrite is the default there), AccessKit on Windows, Mermaid, WebP, PDF,
+// file search, JPEG, and vt (libghostty-vt). None of the Rust ones with Project.native_carried: the program's own Rust
+// library carries them. A procedure of the target, not of
+// target.OS: the test reads every system's from one.
+native_parts :: proc(p: Project, target: fm_target.Os) -> []string {
+	parts := collections.array_make(string, 0, context.temp_allocator)
+	// (libghostty-vt is Zig's, never in a program's Rust library: native_carried does not carry it)
+	if p.native_carried {
+		if .Vt in p.features { collections.append(&parts, "vt") }
+		return collections.to_slice(&parts)
+	}
+	if target != .Windows || .Native_Text in p.features { collections.append(&parts, "text") }
+	if target == .Windows && .Accessibility in p.features { collections.append(&parts, "a11y") }
+	if .Mermaid in p.features { collections.append(&parts, "mermaid") }
+	if .Webp in p.features { collections.append(&parts, "webp") }
+	if .Pdf in p.features { collections.append(&parts, "pdf") }
+	if .Filesearch in p.features { collections.append(&parts, "filesearch") }
+	if .Jpeg in p.features { collections.append(&parts, "jpeg") }
+	if .Vt in p.features { collections.append(&parts, "vt") }
+	return collections.to_slice(&parts)
+}
+
+// `formula check` of the program for Windows, from any system.
+check_windows :: proc(p: Project) -> bool { return check_other(p, "windows") }
+
+// `formula check` of the program for macOS (not a Formula target: no-op).
+check_darwin :: proc(p: Project) -> bool { _ = p; return true }
+
+@(private = "file")
+check_other :: proc(p: Project, target: string) -> bool {
+	cols := project_collections(p)
+	defs := collections.array_make(string, len(p.defines), context.temp_allocator)
+	for d in p.defines { collections.append(&defs, strip_define_prefix(d)) }
+	if !formula_check({pkg = project_src(p), target = target, collections = cols, defines = collections.to_slice(&defs)}, {echo = true}) { return false }
+	if p.thumbnailer != "" && strings.has_prefix(target, "windows") {
+		for d in feature_defines(p.features, .Windows, "") { collections.append(&defs, strip_define_prefix(d)) }
+		return formula_check({pkg = p.thumbnailer, target = target, collections = cols, defines = collections.to_slice(&defs)}, {echo = true})
+	}
+	return true
+}
+
+@(private)
+dir_of :: proc(path: string) -> string {
+	i := strings.last_index_any(path, "/\\")
+	return i > 0 ? path[:i] : "."
+}

@@ -1,0 +1,26 @@
+#+build linux
+#module platform
+
+#import "std:strings"
+#import "std:collections"
+
+// The session's windows, in `allocator` (their strings too); none on X11 or offscreen.
+toplevels :: proc(w: ^Window, allocator: Allocator = context.allocator) -> []Toplevel {
+	if w == nil || w.offscreen || w.backend != .Wayland { return nil }
+	out := collections.array_make(Toplevel, wlc.toplevels.count, allocator)
+	for t in collections.to_slice(&wlc.toplevels) {
+		if t.closed { continue }
+		collections.append(&out, Toplevel{
+			id = t.id, app_id = (strings.clone(t.app_id, allocator) or_else ""), title = (strings.clone(t.title, allocator) or_else ""),
+			active = t.active, minimized = t.minimized,
+		})
+	}
+	return collections.to_slice(&out)
+}
+
+// Brings the window `id` names to the front, with the focus (a minimized one comes back). False: it is gone, or the
+// system tells no windows.
+toplevel_activate :: proc(w: ^Window, id: u64) -> bool {
+	if w == nil || w.offscreen || w.backend != .Wayland { return false }
+	return wl_toplevel_activate(id)
+}

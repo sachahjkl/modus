@@ -1,0 +1,104 @@
+#module desktop
+
+// "Open with": the applications the system knows for a type of file, and a file opened with one of them. Linux reads
+// the XDG specifications (shared-mime-info for the type, the desktop entries' MimeType, mimeapps.list for the default
+// and the user's own associations); Windows asks the shell (SHAssocEnumHandlers). Opening with the default application
+// is platform.open_path.
+
+#import "base:runtime"
+base :: #import "../base"
+#import "std:memory"
+#import "base:target"
+
+// An application that opens a type of file.
+Handler :: struct {
+	id:      string,   // what open_with takes: Linux, the desktop file id ("org.gnome.TextEditor.desktop"); Windows, the handler's name
+	name:    string,   // what a menu shows
+	icon:    string,   // where its icon is (handler_icon): Linux, the desktop entry's Icon key (a theme's name or a file);
+	                   // Windows, the shell's location "file,index"; "": none
+	default: bool,     // the system opens the file with it
+}
+
+// The applications that open the file at `path` (it need not exist: its name says its type), the default first, then the
+// others by name. Owned by `allocator` (handlers_destroy). Empty when the system knows none.
+handlers_for_file :: proc(path: string, allocator: Allocator = context.allocator) -> []Handler {
+	return handlers_for_file_native(path, allocator)
+}
+
+handlers_destroy :: proc(hs: []Handler, allocator: Allocator = context.allocator) {
+	for h in hs {
+		memory.free(h.id, allocator)
+		memory.free(h.name, allocator)
+		memory.free(h.icon, allocator)
+	}
+	memory.free(hs, allocator)
+}
+
+// What the system calls the type of a file named `name` ("Plain text document", "PNG image"): on Linux the comment
+// shared-mime-info gives the type its name says, on Windows the shell's type name. "" when the system says nothing (a
+// name of no known type). Reads the system's files the first time a type is asked (Linux): call it on a worker, and keep
+// the answer by extension.
+type_name :: proc(name: string, allocator: Allocator = context.allocator) -> string {
+	return type_name_native(name, allocator)
+}
+
+// Opens the file at `path` with the handler `id` (one of handlers_for_file's). False when it cannot start.
+open_with :: proc(path: string, id: string, loc := #caller_location) -> bool {
+	base.blocking("desktop.open_with", loc)
+	if base.restricted() { return false }   // (the handler is the user's to change: never with an administrator's rights)
+	return open_with_native(path, id)
+}
+
+// Every application a person can choose to open a file with, whatever its type (the chooser of "Open with"): Linux, the
+// usable desktop entries a menu shows, by name. Empty on Windows, which chooses in a dialog of its own
+// (OPEN_WITH_DIALOG, open_with_dialog), and on another system. Reads files: call it on a worker.
+applications :: proc(allocator: Allocator = context.allocator, loc := #caller_location) -> []Handler {
+	base.blocking("desktop.applications", loc)
+	return applications_native(allocator)
+}
+
+// Makes the application `id` the one that opens the files of the type of `path` from now on: Linux, the person's
+// mimeapps.list (its default, and an added association: an application that does not list the type gets it). False
+// when the file has no specific type, when it cannot be written, under an administrator's rights, and on a system whose
+// dialog keeps the choice itself.
+set_default_handler :: proc(path, id: string, loc := #caller_location) -> bool {
+	base.blocking("desktop.set_default_handler", loc)
+	if base.restricted() { return false }   // (the person's associations: never written with an administrator's rights)
+	return set_default_handler_native(path, id)
+}
+
+// Whether set_default_handler can store a default for the type of `path` (on Linux, false when the file resolves only
+// to application/octet-stream). Reads MIME files: call it on a worker.
+can_set_default_handler :: proc(path: string, loc := #caller_location) -> bool {
+	base.blocking("desktop.can_set_default_handler", loc)
+	if base.restricted() { return false }
+	return can_set_default_handler_native(path)
+}
+
+// Whether this system chooses the application of a file in a dialog of its own (Windows' "Open with"):
+// open_with_dialog, in place of a list of applications().
+OPEN_WITH_DIALOG :: target.OS == .Windows
+
+// Shows the system's "Open with" dialog for `path`: Windows, SHOpenWithDialog, which opens the file with the application
+// chosen and keeps it for the type when the person ticks "Always". `owner` is the native parent window handle (HWND on
+// Windows) when available. Blocks until the dialog closes: call it on a dedicated STA thread.
+// False where there is no such dialog, or when it fails.
+open_with_dialog :: proc(path: string, owner: rawptr = nil, loc := #caller_location) -> bool {
+	base.blocking("desktop.open_with_dialog", loc)
+	if base.restricted() { return false }
+	return open_with_dialog_native(path, owner)
+}
+
+// The icon of the handler `h`, about `size` pixels square: Linux, its name in the person's icon theme (theme_icon);
+// Windows, the icon the shell gives for it. ok is false when it has none. It reads files: call it on a worker, once
+// per handler and size.
+handler_icon :: proc(h: Handler, size: int, allocator: Allocator = context.allocator, loc := #caller_location) -> (icon: File_Icon, ok: bool) {
+	base.blocking("desktop.handler_icon", loc)
+	if h.icon == "" { return }
+	return handler_icon_native(h.icon, size, allocator)
+}
+
+@(private)
+handler_clone :: proc(id, name, icon: string, default: bool, allocator: Allocator) -> Handler {
+	return {id = clone_or_empty(id, allocator), name = clone_or_empty(name, allocator), icon = clone_or_empty(icon, allocator), default = default}
+}

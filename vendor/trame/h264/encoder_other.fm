@@ -1,0 +1,15 @@
+#+build !linux
+#+build !windows
+#module h264
+
+time :: #import "std:temporal"
+#import "../gpu_frame"
+
+// (no encoder on this system: open says so)
+@(private) System_Encoder :: struct {}
+@(private) system_available :: proc() -> Backends { return {} }
+@(private) system_open :: proc(e: ^Encoder) -> Error { return .Unavailable }
+@(private) system_encode :: proc(e: ^Encoder, frame: Frame, timestamp: time.Duration, keyframe: bool) -> Error { return .Failed }
+@(private) system_encode_gpu :: proc(e: ^Encoder, view: gpu_frame.View, timestamp: time.Duration, keyframe: bool) -> gpu_frame.Status { return .Failed }
+@(private) system_flush :: proc(e: ^Encoder) -> Error { return .None }
+@(private) system_close :: proc(e: ^Encoder) {}

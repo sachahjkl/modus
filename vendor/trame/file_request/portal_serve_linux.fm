@@ -1,0 +1,237 @@
+#+build linux
+#module file_request
+
+// The XDG portal's FileChooser backend (src/md/features/file-picker.md): a D-Bus adapter. It owns PORTAL_BUS_NAME,
+// serves OpenFile, SaveFile and SaveFiles at PORTAL_OBJECT, and answers each call with a process of its own: `child`
+// (trame-file-picker --json) gets the request as JSON on its stdin and prints the answer as JSON. The bus is driven by one
+// thread (the one in portal_run); each call's process is fed and read by a thread of its own, which wakes the bus's
+// thread through a pipe when its answer is there. Close on a call's Request object ends its process.
+
+#import "base:runtime"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/linux"
+#import "std:sys/posix"
+thread :: #import "std:threads"
+#import "../dbus"
+#import "../platform"
+tk_process :: #import "../process"
+#import "std:collections"
+#import "std:memory"
+#import "base:target"
+#import "std:temporal"
+
+// RequestName's flag: fail when another process owns the name, rather than wait in its queue.
+@(private = "file") NAME_DO_NOT_QUEUE :: 4
+
+Portal_Server :: struct {
+	conn:    ^dbus.Conn,
+	child:   []string,              // the command that answers one request (heap)
+	wake:    [2]i32,           // a call's thread writes a byte: its answer is there
+	calls:   collections.Array(^Portal_Pending),
+	stopped: Atomic(bool),          // (atomic) portal_stop
+}
+
+// One call on its way.
+@(private)
+Portal_Pending :: struct {
+	server:  ^Portal_Server,
+	arena:   memory.Growing_Arena,         // the call, its request, its address (the bus thread's)
+	call:    Portal_Call,
+	sender:  string,
+	serial:  u32,
+	json:    string,                // the request, for the process's stdin
+	process: os.Process,
+	started: bool,
+	input:   os.File,               // the write end of its stdin
+	output:  os.File,               // the read end of its stdout
+	worker:  ^thread.Thread,
+	answer:  platform.Dialog_Result,   // (heap) set by the worker
+	done:    Atomic(bool),             // (atomic) the worker ended
+	lock:    sync.Mutex,               // the process, against Close
+	closed:  bool,
+}
+
+// Connects to the bus (`address`: "" the session's), owns the backend's name, serves its object. `why` says what
+// failed ("": it serves).
+portal_open :: proc(s: ^Portal_Server, child: []string, address: string = "") -> (why: string) {
+	a := os.heap_allocator()
+	// (the connection allocates in the context's allocator as it goes: the heap's in every procedure of the server)
+	_ctx_0 := context; _ctx_0.allocator = a; context = _ctx_0
+	s^ = {}
+	s.conn = address == "" ? dbus.connect_bus(.Session, a) : dbus.connect_bus_address(address, a)
+	if s.conn == nil { return "no session bus" }
+	if !dbus.request_name(s.conn, PORTAL_BUS_NAME, NAME_DO_NOT_QUEUE) {
+		dbus.conn_close(s.conn)
+		s.conn = nil
+		return "another process serves " + PORTAL_BUS_NAME
+	}
+	// (a request's process may end before it read its request (Close kills it): the write then fails, it does not end
+	// the server. A process-wide setting: a server's process serves, nothing else)
+	posix.signal(.SIGPIPE, cast(rawptr)(posix.SIG_IGN))
+	s.child = (memory.make_slice(string, len(child), a) or_else nil)
+	for c, i in child { s.child[i] = (strings.clone(c, a) or_else "") }
+	fds: [2]i32
+	if linux.pipe2(&fds, {.CLOEXEC, .NONBLOCK}) != .NONE {
+		portal_close(s)
+		return "no pipe"
+	}
+	s.wake = fds
+	s.calls = collections.array_make(^Portal_Pending, 0, a)
+	dbus.export_object(s.conn, PORTAL_OBJECT, portal_on_call, s)
+	return ""
+}
+
+// Serves until portal_stop or the bus goes. The thread that calls it drives the bus.
+portal_run :: proc(s: ^Portal_Server) {
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	for !s.stopped.load(.Acquire) && dbus.conn_alive(s.conn) {
+		fds := [2]linux.Poll_Fd{{fd = i32(dbus.conn_fd(s.conn)), events = {.IN}}, {fd = s.wake[0], events = {.IN}}}
+		_, _ = linux.poll(fds[:], -1)
+		dbus.dispatch(s.conn)
+		buf: [64]u8
+		for {
+			n, err := linux.read(s.wake[0], buf[:])
+			if err != .NONE || n <= 0 { break }
+		}
+		portal_reply_done(s)
+	}
+}
+
+// Ends portal_run, from any thread.
+portal_stop :: proc(s: ^Portal_Server) {
+	s.stopped.store(true, .Release)
+	_, _ = linux.write(s.wake[1], {1})
+}
+
+// After portal_run: the calls on their way are ended (their processes killed, their threads joined), the bus closed.
+portal_close :: proc(s: ^Portal_Server) {
+	a := os.heap_allocator()
+	_ctx_0 := context; _ctx_0.allocator = a; context = _ctx_0   // (conn_close frees in the context's allocator: the connection is the heap's)
+	for p in collections.to_slice(&s.calls) {
+		portal_pending_close(p)
+		thread.join(p.worker)
+		thread.destroy(p.worker)
+		portal_pending_free(p)
+	}
+	collections.destroy(&s.calls)
+	if s.conn != nil { dbus.conn_close(s.conn) }
+	for c in s.child { memory.free(c, a) }
+	memory.free(s.child, a)
+	if s.wake[0] != 0 { linux.close(s.wake[0]); linux.close(s.wake[1]) }
+	s^ = {}
+}
+
+// A call of the FileChooser interface: read, its process started, its Request object served; the reply comes when the
+// process answers (portal_reply_done).
+@(private = "file")
+portal_on_call :: proc(user: rawptr, c: ^dbus.Conn, msg: ^dbus.Message) -> bool {
+	s := (^Portal_Server)(user)
+	if msg.iface != PORTAL_INTERFACE { return false }
+	a := os.heap_allocator()
+	p := (memory.new(Portal_Pending, a) or_else nil)
+	p.server = s
+	p.arena = memory.growing_arena_make(os.page_allocator())
+	pa := memory.allocator(&p.arena)
+	r := dbus.msg_reader(msg)
+	call := portal_read_call(msg.member, &r, pa) or {
+		memory.destroy(&p.arena)
+		memory.free(p, a)
+		return false   // (the connection answers UnknownMethod)
+	}
+	p.call = call
+	p.sender = (strings.clone(msg.sender, pa) or_else "")
+	p.serial = msg.serial
+	p.json = request_json(call.request, pa)
+	in_r, in_w, err1 := tk_process.pipe()
+	out_r, out_w, err2 := tk_process.pipe()
+	if err1 == .None && err2 == .None {
+		proc_, err := tk_process.start({command = s.child, stdin = in_r, stdout = out_w, stderr = os.stderr})
+		if err == .None { p.process, p.started = proc_, true }
+	}
+	if os.file_is_valid(in_r) { _ = os.close(in_r) }
+	if os.file_is_valid(out_w) { _ = os.close(out_w) }
+	p.input, p.output = in_w, out_r
+	dbus.export_object(c, call.handle, portal_on_request, p)
+	collections.append(&s.calls, p)
+	p.worker = thread.create_and_start_with_data(rawptr(p), portal_pending_work, init_context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()})
+	return true
+}
+
+// Close on a call's Request object: its process ends; the call is answered as ended.
+@(private = "file")
+portal_on_request :: proc(user: rawptr, c: ^dbus.Conn, msg: ^dbus.Message) -> bool {
+	p := (^Portal_Pending)(user)
+	if msg.iface != PORTAL_REQUEST_INTERFACE || msg.member != "Close" { return false }
+	portal_pending_close(p)
+	dbus.reply_return(c, msg, "", nil)
+	return true
+}
+
+@(private = "file")
+portal_pending_close :: proc(p: ^Portal_Pending) {
+	sync.mutex_lock(&p.lock)
+	defer sync.mutex_unlock(&p.lock)
+	if p.closed { return }
+	p.closed = true
+	if p.started { _ = os.process_kill(&p.process) }
+}
+
+// A call's thread: the request to the process, its answer read to the end, the process waited for.
+@(private = "file")
+portal_pending_work :: proc(data: rawptr) {
+	p := (^Portal_Pending)(data)
+	a := os.heap_allocator()
+	if p.started {
+		_, _ = os.write(p.input, transmute([]u8)p.json)
+		_ = os.close(p.input)
+		p.input = {}
+		out_arr := collections.array_make(u8, 0, a)
+		chunk: [4096]u8
+		for {
+			n, rerr := os.read(p.output, chunk[:])
+			if rerr != .None || n == 0 { break }
+			_ = collections.append_slice(&out_arr, chunk[:n])
+		}
+		out := collections.to_slice(&out_arr)
+		_, _ = os.process_wait(&p.process, -1)
+		sync.mutex_lock(&p.lock)
+		closed := p.closed
+		sync.mutex_unlock(&p.lock)
+		p.answer = closed ? platform.Dialog_Result{status = .Cancelled} : parse_answer_json(string(out), a)
+		collections.destroy(&out_arr)
+	} else {
+		p.answer = {status = .Failed}
+	}
+	p.done.store(true, .Release)
+	_, _ = linux.write(p.server.wake[1], {1})
+}
+
+// The calls whose process answered: replied, their Request object gone.
+@(private = "file")
+portal_reply_done :: proc(s: ^Portal_Server) {
+	for i := 0; i < s.calls.count; {
+		p := s.calls.data[i]
+		if !p.done.load(.Acquire) { i += 1; continue }
+		thread.join(p.worker)
+		thread.destroy(p.worker)
+		w := dbus.body_writer()
+		portal_write_reply(&w, p.call, p.answer)
+		to := dbus.Message{sender = p.sender, serial = p.serial}
+		dbus.reply_return(s.conn, &to, "ua{sv}", collections.to_slice(&w.buf))
+		dbus.export_remove(s.conn, p.call.handle)
+		collections.ordered_remove(&s.calls, i)
+		portal_pending_free(p)
+	}
+}
+
+@(private = "file")
+portal_pending_free :: proc(p: ^Portal_Pending) {
+	a := os.heap_allocator()
+	if os.file_is_valid(p.input) { _ = os.close(p.input) }
+	if os.file_is_valid(p.output) { _ = os.close(p.output) }
+	platform.dialog_result_destroy(&p.answer, a)
+	memory.destroy(&p.arena)
+	memory.free(p, a)
+}

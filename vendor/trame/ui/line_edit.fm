@@ -1,0 +1,766 @@
+#module ui
+
+fmt :: #import "std:format"
+#import "std:math"
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:text/utf8"
+#import "../draw"
+#import "../font"
+i18n :: #import "../i18n"
+lucide :: #import "../lucide"
+#import "../platform"
+#import "std:collections"
+#import "std:os"
+
+// Single-line text field state. The caller owns it (like any other value); the widget edits it in place.
+Line_Edit :: struct {
+	buf:       collections.Array(u8),
+	cursor:    int,           // byte index of the caret
+	mark:      int,           // other end of the selection (== cursor when nothing is selected)
+	scroll_x:  f32,           // horizontal scroll in pixels, keeps the caret visible
+	edited_ms: f64,           // time of the last edit/move (caret stays solid right after)
+	history:    Edit_History, // edit history (Ctrl+Z / Ctrl+Y, line_edit_undo / line_edit_redo)
+	group:      Edit_Kind,    // what the last recorded edit was: consecutive typing is one undo step
+	group_ms:   f64,
+	word:       Word_Drag,    // the word a double click took, while its button is held
+	glide:      Caret_Glide,  // the caret's motion to its place
+	gliding:    bool,         // it moved at the last draw: the next build asks for a frame
+	glide_seen: int,          // the caret's index at the last build: a change starts a motion
+}
+
+// A double click takes a word; until the button goes up the selection goes on by words from it, and a frame made
+// meanwhile leaves it alone. `on` ends at the next press.
+@(private)
+Word_Drag :: struct {
+	on:     bool,
+	lo, hi: int,   // the word
+}
+
+@(private)
+word_drag_at :: proc(text: string, at: int) -> Word_Drag {
+	lo := word_left(text, min(at + 1, len(text)))
+	return {on = true, lo = lo, hi = word_right(text, lo)}
+}
+
+// The selection with the pointer on byte `at`: the word held, up to the word under the pointer.
+@(private)
+word_drag_to :: proc(w: Word_Drag, text: string, at: int) -> (mark, cursor: int) {
+	if at < w.lo { return w.hi, word_drag_at(text, at).lo }
+	if at > w.hi { return w.lo, word_drag_at(text, at).hi }
+	return w.lo, w.hi
+}
+
+// The caret of fields: solid this long after an edit, then on and off, a wake at each flip and none between. Its width is the
+// font size over CARET_WIDTH_DIVISOR.
+@(private) CARET_SOLID_MS :: 500
+@(private) CARET_BLINK_MS :: 530
+@(private) CARET_WIDTH_DIVISOR :: 12
+
+// Asks for the wake of the caret's next flip, `since` ms after its last edit (none in a window in the back). A wake at every half
+// phase drew each picture of the caret twice: 3.8 frames a second for 1.9 flips.
+@(private)
+caret_wake :: proc(s: ^State, since: f64) {
+	if s.inactive { return }
+	wake_within(s, CARET_BLINK_MS - int(since) % CARET_BLINK_MS + WAKE_MARGIN_MS)
+}
+
+// A field's text area is at least this wide (and tall), whatever its box.
+@(private) TEXT_VIEW_MIN_PX :: 8
+
+line_edit_destroy :: proc(f: ^Line_Edit) {
+	collections.destroy(&f.buf)
+	edit_history_destroy(&f.history)
+	f.group = .None
+}
+
+line_edit_string :: proc(f: ^Line_Edit) -> string { return string(collections.to_slice(&f.buf)) }
+
+// Replaces the text (caret at the end). The edit history starts over: the new text is not an edit of the old one.
+line_edit_set :: proc(f: ^Line_Edit, text: string) {
+	collections.clear(&f.buf)
+	collections.append_slice(&f.buf, transmute([]u8)(text))
+	f.cursor, f.mark, f.scroll_x = f.buf.count, f.buf.count, 0
+	line_edit_clear_history(f)
+}
+
+line_edit_clear :: proc(f: ^Line_Edit) { line_edit_set(f, "") }
+
+// Empties a field and leaves nothing of its text in memory: its bytes (all its capacity: what a shorter text left after
+// it too) and every step of its undo and redo history are zeroed before they go. For a secret (a password, a PIN) once it
+// is used or given up. What it held before its buffer last grew was in a block freed then, out of reach: reserve the
+// capacity of a secret's field before it is typed in (`reserve(&f.buf, n)`).
+line_edit_wipe :: proc(f: ^Line_Edit) {
+	if f.buf.capacity > 0 { mem.zero_explicit(f.buf.data, f.buf.capacity) }
+	collections.clear(&f.buf)
+	f.cursor, f.mark, f.scroll_x = 0, 0, 0
+	f.word = {}
+	line_edit_clear_history(f)   // (each step zeroed: snapshot_free)
+}
+
+// Forgets every step of the edit history (each step's text zeroed: it may be a secret's).
+line_edit_clear_history :: proc(f: ^Line_Edit) {
+	edit_history_forget(&f.history)
+	f.group = .None
+}
+
+// Records the state before an edit of kind `kind` (typing and deleting merge with the previous step of the same kind).
+@(private)
+line_edit_checkpoint :: proc(f: ^Line_Edit, kind: Edit_Kind) {
+	now := build_now_ms()
+	cfg := feel_now()
+	merge := kind != .Other && kind == f.group && now - f.group_ms < f64(cfg.undo_merge_ms) && f.history.undo.count > 0
+	f.group, f.group_ms = kind, now
+	edit_history_record(&f.history, collections.to_slice(&f.buf), f.cursor, f.mark, cfg.undo_steps, merge)
+}
+
+@(private)
+line_edit_restore :: proc(f: ^Line_Edit, back: bool) -> bool {
+	if !edit_history_step(&f.history, back, &f.buf, &f.cursor, &f.mark) { return false }
+	f.group = .None
+	return true
+}
+
+line_edit_can_undo :: proc(f: ^Line_Edit) -> bool { return f.history.undo.count > 0 }
+line_edit_can_redo :: proc(f: ^Line_Edit) -> bool { return f.history.redo.count > 0 }
+line_edit_undo :: proc(f: ^Line_Edit) -> bool { return line_edit_restore(f, true) }
+line_edit_redo :: proc(f: ^Line_Edit) -> bool { return line_edit_restore(f, false) }
+
+line_edit_has_selection :: proc(f: ^Line_Edit) -> bool { return f.cursor != f.mark }
+line_edit_selection :: proc(f: ^Line_Edit) -> string { lo, hi := sel_range(f); return string(collections.to_slice(&f.buf)[lo:hi]) }
+line_edit_select_all :: proc(f: ^Line_Edit) { f.mark, f.cursor = 0, f.buf.count }
+
+// Edit commands for menus (they go through the edit history; the clipboard is the one given to begin_build). A paste asks
+// the clipboard for the field `owner` (edit_paste): the text comes in a later build.
+line_edit_copy :: proc(f: ^Line_Edit) -> bool {
+	if !line_edit_has_selection(f) || current == nil || current.clipboard_set == nil { return false }
+	gs().clipboard_set(line_edit_selection(f))
+	return true
+}
+
+line_edit_cut :: proc(f: ^Line_Edit) -> bool {
+	if !line_edit_copy(f) { return false }
+	line_edit_checkpoint(f, .Other)
+	delete_selection(f)
+	return true
+}
+
+line_edit_delete :: proc(f: ^Line_Edit) -> bool {
+	if !line_edit_has_selection(f) { return false }
+	line_edit_checkpoint(f, .Other)
+	delete_selection(f)
+	return true
+}
+
+// Inserts text over the selection (line breaks become spaces: the field is one line).
+line_edit_insert :: proc(f: ^Line_Edit, text: string) {
+	clean, _ := strings.replace_all(text, "\r\n", " ", context.temp_allocator)
+	clean, _ = strings.replace_all(clean, "\n", " ", context.temp_allocator)
+	clean, _ = strings.replace_all(clean, "\r", " ", context.temp_allocator)
+	line_edit_checkpoint(f, .Other)
+	insert_text(f, clean)
+}
+
+// Asks the clipboard's text for the field whose widget is `owner` (line_edit's box: its result's box.key). line_edit
+// inserts it over its selection when it comes, if it still has the focus; a field the keyboard reaches another way
+// takes it with line_edit_paste_answer. `kinds` and `decode`: what a text_edit's paste asks for besides its text
+// (Text_Edit_Options.paste); the field takes the text, the program the files or the image (paste_answer). False: there
+// is no clipboard to ask.
+edit_paste :: proc(owner: Key, kinds: Paste_Kinds = Paste_Kinds{.Text}, decode: bool = false) -> bool { return paste_request(owner, kinds, decode) }
+
+// Inserts the text a edit_paste of `owner` asked for, in the build it came (one undo step). True: it was inserted.
+line_edit_paste_answer :: proc(f: ^Line_Edit, owner: Key) -> bool {
+	a := paste_answer(owner, {.Text}) or { return false }
+	line_edit_insert(f, a.text)
+	return true
+}
+
+Edit_Result :: struct {
+	using signal: Signal,
+	changed:   bool,   // text was modified this frame
+	committed: bool,   // Enter pressed while focused
+	cancelled: bool,   // Escape pressed while focused
+	caret:     Rect,   // text_edit: the caret, in the box's coordinates (from this build's layout)
+	hover_line: int,   // text_edit: the paragraph under the pointer (for a per-line tooltip), or -1
+}
+
+Line_Edit_Draw :: struct {
+	field:       ^Line_Edit,   // its caret's motion is written back
+	text:        string,
+	placeholder: string,
+	placeholder_focused: bool,   // the placeholder shows under the caret too (Line_Edit_Options)
+	cursor, mark: int,
+	scroll_x:    f32,
+	focused:     bool,
+	caret_on:    bool,
+	selection:   Color,
+	caret:       Color,
+	weak:        Color,
+	pad:         f32,
+	end:         f32,   // room kept at the right end (the reveal button): the text is cut before it
+}
+
+// The button at a field's end (line_edit's `reveal` and `clearable`), in font sizes: its width.
+REVEAL_EM :: 1.9
+
+// The caret position before / after the grapheme cluster at `i` (an emoji sequence, a flag, a letter with its marks
+// are one): arrows, Backspace and Delete move and remove whole clusters.
+@(private)
+prev_index :: proc(s: string, i: int) -> int { return font.grapheme_prev(s, i) }
+
+@(private)
+next_index :: proc(s: string, i: int) -> int { return font.grapheme_next(s, i) }
+
+// The same by code point (word movement does not need clusters).
+@(private)
+prev_rune_index :: proc(s: string, i: int) -> int {
+	i := i
+	if i <= 0 { return 0 }
+	i -= 1
+	for i > 0 && (s[i] & 0xC0) == 0x80 { i -= 1 }
+	return i
+}
+
+@(private)
+is_word_rune :: proc(r: rune) -> bool {
+	return r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r > 127
+}
+
+@(private)
+word_left :: proc(s: string, i: int) -> int {
+	i := i
+	for i > 0 {
+		j := prev_rune_index(s, i)
+		r, _ := utf8.decode_rune_in_string(s[j:])
+		if is_word_rune(r) { break }
+		i = j
+	}
+	for i > 0 {
+		j := prev_rune_index(s, i)
+		r, _ := utf8.decode_rune_in_string(s[j:])
+		if !is_word_rune(r) { break }
+		i = j
+	}
+	return i
+}
+
+@(private)
+word_right :: proc(s: string, i: int) -> int {
+	i := i
+	for i < len(s) {
+		r, n := utf8.decode_rune_in_string(s[i:])
+		if is_word_rune(r) { break }
+		i += n
+	}
+	for i < len(s) {
+		r, n := utf8.decode_rune_in_string(s[i:])
+		if !is_word_rune(r) { break }
+		i += n
+	}
+	return i
+}
+
+@(private)
+sel_range :: proc(f: ^Line_Edit) -> (lo, hi: int) { return min(f.cursor, f.mark), max(f.cursor, f.mark) }
+
+@(private)
+delete_selection :: proc(f: ^Line_Edit) -> bool {
+	lo, hi := sel_range(f)
+	if lo == hi { return false }
+	collections.remove_range(&f.buf, lo, hi)
+	f.cursor, f.mark = lo, lo
+	return true
+}
+
+@(private)
+insert_text :: proc(f: ^Line_Edit, text: string) {
+	delete_selection(f)
+	(proc(_arr: ^collections.Array(u8), _idx: int, _src: []u8) { for _item, _k in _src { collections.insert(_arr, _idx + _k, _item) } })(&f.buf, f.cursor, transmute([]u8)text)
+	f.cursor += len(text)
+	f.mark = f.cursor
+}
+
+@(private)
+line_edit_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Line_Edit_Draw)(user)
+	s := gs()
+	m := font.metrics(s.fonts, b.font, b.font_size)
+	cy := (b.rect.min.y + b.rect.max.y) * 0.5
+	baseline := math.round(cy + (m.ascent - m.descent) * 0.5)
+	x0 := b.rect.min.x + d.pad - d.scroll_x
+	if d.end > 0 { draw.push_clip(dc, {b.rect.min, {b.rect.max.x - d.end, b.rect.max.y}}) }
+	defer if d.end > 0 { draw.pop_clip(dc) }
+	if d.text == "" && (!d.focused || d.placeholder_focused) {
+		draw.text(dc, b.font, b.font_size, {math.round(b.rect.min.x + d.pad), baseline}, d.weak, d.placeholder)
+		if !d.focused { return }
+	}
+	lo, hi := min(d.cursor, d.mark), max(d.cursor, d.mark)
+	if lo != hi && d.focused {
+		for sp in font.x_spans_of_range(s.fonts, b.font, b.font_size, d.text, lo, hi) {   // (several in bidirectional text)
+			draw.rect(dc, {{x0 + sp[0], cy - m.line_height * 0.5}, {x0 + sp[1], cy + m.line_height * 0.5}}, d.selection)
+		}
+	}
+	draw.text(dc, b.font, b.font_size, {x0, baseline}, b.text_color, d.text)
+	if d.focused && (d.caret_on || (d.field != nil && d.field.gliding)) {
+		// (in the text's coordinates, from x0: a scroll of the field moves the text, the caret does not glide for it)
+		cx := math.round(font.x_from_index(s.fonts, b.font, b.font_size, d.text, d.cursor))
+		at := Rect{{cx, cy - m.line_height * 0.5 - b.rect.min.y}, {cx + max(1, math.round(b.font_size / CARET_WIDTH_DIVISOR)), cy + m.line_height * 0.5 - b.rect.min.y}}
+		shape := caret_shape_of(at)
+		if d.field != nil {
+			moving: bool
+			shape, moving = caret_glide(&d.field.glide, at, s.time_ms, caret_feel(s))
+			d.field.gliding = moving
+		}
+		caret_draw(dc, shape, {math.round(x0), b.rect.min.y}, d.caret)
+	}
+}
+
+// What a key does to a field, as every field of the toolkit does it: Left, Right, Home, End move the caret (Ctrl: by words;
+// Shift: the selection with it); Backspace and Delete take a letter (Ctrl: a word) or the selection; Ctrl+A selects all;
+// Ctrl+C, X, V copy, cut and paste (Ctrl+Insert, Shift+Delete, Shift+Insert too); Ctrl+Z undoes, Ctrl+Y and Ctrl+Shift+Z
+// redo. True when the key is one of those (applied to `f`, whether it changed it or not): the caller takes it. Return,
+// Escape and typed text are the caller's. `owner`: the key a paste is asked for (edit_paste; its text comes in a later
+// build, line_edit_paste_answer). `kind` .Secret: a secret as shown, neither copied nor cut; .Read_Only: the caret moves and
+// the text is selected and copied, nothing changes it. line_edit reads its keys with it; a field the keyboard reaches
+// another way (a menu's search) gives it its own.
+line_edit_key :: proc(f: ^Line_Edit, owner: Key, key: platform.Key, mods: platform.Modifiers, kind: Line_Edit_Kind = Line_Edit_Kind.Plain) -> bool {
+	ctrl, shift, cs := platform.Modifiers{.Ctrl}, platform.Modifiers{.Shift}, platform.Modifiers{.Ctrl, .Shift}
+	masked, read_only := kind == .Secret, kind == .Read_Only
+	if read_only {
+		#partial switch key {
+		case .Left, .Right, .Home, .End, .A, .C: // below
+		case .Insert: if mods != ctrl { return false }
+		case: return false
+		}
+	}
+	move :: proc(f: ^Line_Edit, to: int, extend: bool) {
+		f.cursor = to
+		if !extend { f.mark = to }
+	}
+	deleting :: proc(f: ^Line_Edit, back: bool) -> bool {
+		can := f.cursor != f.mark || (back ? f.cursor > 0 : f.cursor < f.buf.count)
+		if can { line_edit_checkpoint(f, .Delete) }
+		return can
+	}
+	text := line_edit_string(f)
+	lo, hi := sel_range(f)
+	#partial switch key {
+	case .Left, .Right, .Home, .End:
+		ext := mods == shift || mods == cs
+		if mods == {} || mods == shift {
+			#partial switch key {
+			case .Left:  move(f, (lo != hi && !ext) ? lo : prev_index(text, f.cursor), ext)
+			case .Right: move(f, (lo != hi && !ext) ? hi : next_index(text, f.cursor), ext)
+			case .Home:  move(f, 0, ext)
+			case .End:   move(f, f.buf.count, ext)
+			}
+		} else if (mods == ctrl || mods == cs) && (key == .Left || key == .Right) {
+			move(f, key == .Left ? word_left(text, f.cursor) : word_right(text, f.cursor), ext)
+		} else {
+			return false
+		}
+	case .Backspace:
+		switch  {
+		case mods == {}:   if deleting(f, true) && !delete_selection(f) { at := prev_index(text, f.cursor); collections.remove_range(&f.buf, at, f.cursor); f.cursor, f.mark = at, at }
+		case mods == ctrl: if deleting(f, true) && !delete_selection(f) { at := word_left(text, f.cursor); collections.remove_range(&f.buf, at, f.cursor); f.cursor, f.mark = at, at }
+		case: return false
+		}
+	case .Delete:
+		switch  {
+		case mods == {}:    if deleting(f, false) && !delete_selection(f) { collections.remove_range(&f.buf, f.cursor, next_index(text, f.cursor)) }
+		case mods == ctrl:  if deleting(f, false) && !delete_selection(f) { collections.remove_range(&f.buf, f.cursor, word_right(text, f.cursor)) }
+		case mods == shift: if masked { return false }; line_edit_cut(f)
+		case: return false
+		}
+	case .A:
+		if mods != ctrl { return false }
+		line_edit_select_all(f)
+	case .C, .X:
+		if mods != ctrl || masked { return false }
+		if key == .C { line_edit_copy(f) } else { line_edit_cut(f) }
+	case .Insert:
+		switch  {
+		case mods == ctrl:  if masked { return false }; line_edit_copy(f)
+		case mods == shift: edit_paste(owner)
+		case: return false
+		}
+	case .V:
+		if mods != ctrl { return false }
+		edit_paste(owner)
+	case .Z:
+		switch  {
+		case mods == ctrl: line_edit_undo(f)
+		case mods == cs:   line_edit_redo(f)
+		case: return false
+		}
+	case .Y:
+		if mods != ctrl { return false }
+		line_edit_redo(f)
+	case:
+		return false
+	}
+	f.cursor = clamp(f.cursor, 0, f.buf.count)
+	f.mark = clamp(f.mark, 0, f.buf.count)
+	return true
+}
+
+// What a line_edit's text is: typed in; a secret (a password: bullets are shown in place of its characters, and it is
+// neither copied nor cut); or read only (shown, selected and copied by keys, a drag and the menu's Copy, never changed: a
+// value made for the person to take, a generated password, a key).
+Line_Edit_Kind :: enum u8 { Plain, Secret, Read_Only }
+
+Line_Edit_Options :: struct {
+	placeholder: string,          // shown, weak, while the field is empty and has no keyboard
+	// The placeholder stays while the field has the keyboard (a search opened with the keyboard in it: what to type there).
+	placeholder_focused: bool,
+	kind:        Line_Edit_Kind,
+	// .Secret: a button at the field's end (an eye) shows the text and hides it again; `reveal^` says which, and is the
+	// caller's to keep. nil: no button.
+	reveal:      ^bool,
+	// While the field holds text, a cross at its end empties it (a search's field; Undo brings the text back). Not with
+	// .Read_Only, nor when the end holds the eye of `reveal`.
+	clearable:   bool,
+	// The program builds its own menu on a right press (edit_menu); false: a right press opens edit_menu (Undo, Cut, Copy,
+	// Paste...).
+	own_menu:    bool,
+	// A short text inside the field's end, weak, before its cross or eye: what a search found ("12 found"). The text
+	// never runs under it.
+	suffix:      string,
+}
+
+// Single-line editor. Tags used: "input" (+ whatever the caller pushed, e.g. "bad" for an invalid value).
+// Supports: typing, selection (shift, mouse drag, double-click word), Home/End, ctrl+arrows (words),
+// Backspace/Delete (ctrl = word), ctrl+A/C/X/V, Enter (committed), Escape (cancelled, drops focus).
+//
+//   ui.line_edit("###name", &app.name, {placeholder = "Your name"})
+//   ui.line_edit("###password", &app.password, {kind = .Secret, reveal = &app.shown})
+line_edit :: proc(id: string, f: ^Line_Edit, o: Line_Edit_Options = Line_Edit_Options{}) -> (res: Edit_Result) {
+	s := gs()
+	read_only := o.kind == .Read_Only
+	revealable := o.kind == .Secret && o.reveal != nil
+	clears := o.clearable && !read_only && !revealable && f.buf.count > 0
+	// (revealed, it is text: shown, copied, its words selected; the person chose to see it)
+	masked := o.kind == .Secret && !(revealable && o.reveal^)
+	shown_kind := masked ? Line_Edit_Kind.Secret : (read_only ? Line_Edit_Kind.Read_Only : Line_Edit_Kind.Plain)
+	if tags("input") {
+		next_default({radius = font_size() * shape_of(.Control)})   // (a button's corners)
+		b := build_box({.Clickable, .Focusable, .Text_Input, .Clip, .Draw_Background, .Draw_Border, .Draw_Hot_Effects, .Draw_Focus_Ring, .Sunken}, id)
+		b.cursor = .Text
+		b.text = ""
+		res.signal = signal(b)
+		now := s.time_ms
+		focused := res.focused
+		before := f.buf.count
+		before_hash := hash_bytes(collections.to_slice(&f.buf))
+		c0, m0 := f.cursor, f.mark
+		pad := b.text_pad
+		button: f32 = revealable || clears ? math.round(b.font_size * REVEAL_EM) : 0
+		// (the suffix's own width; with no button after it, the field's padding after it)
+		suffix_w: f32 = o.suffix != "" ? math.ceiling(font.text_width(s.fonts, b.font, b.font_size, o.suffix)) : 0
+		end := button + suffix_w + (suffix_w > 0 && button == 0 ? pad : 0)
+
+		// a screen reader sets the text, types over the selection, or moves the caret
+		if r, ok := a11y_request(b.key, .Set_Value); ok && r.data == .Value {
+			line_edit_checkpoint(f, .Other)
+			line_edit_select_all(f)
+			insert_text(f, r.value)
+		}
+		if r, ok := a11y_request(b.key, .Replace_Selected_Text); ok && r.data == .Value {
+			line_edit_checkpoint(f, .Other)
+			insert_text(f, r.value)
+		}
+		if r, ok := a11y_request(b.key, .Set_Text_Selection); ok && r.data == .Text_Selection {
+			f.mark = a11y_run_byte(line_edit_string(f), nil, b, r.sel[0], int(r.sel[1]))
+			f.cursor = a11y_run_byte(line_edit_string(f), nil, b, r.sel[2], int(r.sel[3]))
+			f.edited_ms = now
+		}
+		text := line_edit_string(f)
+
+		// mouse: click places the caret, drag selects, double-click selects the word
+		if res.pointer_pressed || res.dragging {
+			drawn := masked ? secret_mask(text) : text
+			mx := res.mouse.x
+			if !res.pointer_pressed && b.rect.max.x > b.rect.min.x {
+				// a selecting drag: near or past an end the text scrolls, and the moving end stays on what is shown
+				inner := max(TEXT_VIEW_MIN_PX * s.scale, (b.rect.max.x - b.rect.min.x) - 2 * pad - end)
+				limit := max(0, font.text_width(s.fonts, b.font, b.font_size, drawn) - inner + 2 * s.scale)
+				view := Rect{{b.rect.min.x + pad, b.rect.min.y}, {b.rect.min.x + pad + inner, b.rect.max.y}}
+				scroll := [2]f32{f.scroll_x, 0}
+				_ = drag_autoscroll_own(b.key, view, &scroll, {limit, 0}, .X)
+				f.scroll_x = scroll.x
+				mx = drag_point_in(b, view, s.mouse).x - b.rect.min.x
+			}
+			x := mx - pad + f.scroll_x
+			idx := font.index_from_x(s.fonts, b.font, b.font_size, drawn, x)
+			if masked { idx = secret_unmask_index(text, idx) }
+			if res.pointer_pressed { f.word.on = false }
+			if f.word.on {
+				f.mark, f.cursor = word_drag_to(f.word, text, idx)
+			} else {
+				f.cursor = idx
+				if res.pointer_pressed && .Shift not_in res.mods { f.mark = idx }
+			}
+			f.edited_ms = now
+		}
+		if res.double_clicked {
+			// (a secret's words are not shown: all of it)
+			f.word = masked ? Word_Drag{on = true, hi = len(text)} : word_drag_at(text, f.cursor)
+			f.mark, f.cursor = f.word.lo, f.word.hi
+		}
+
+		if focused {
+			// (a paste asked in an earlier build: before what was typed since)
+			if !read_only {
+				line_edit_paste_answer(f, b.key)
+				for r in collections.to_slice(&s.typed) {
+					line_edit_checkpoint(f, .Insert)
+					insert_text(f, utf8.runes_to_string({r}, context.temp_allocator))
+				}
+			}
+			// (the keys in the order they came; a dialog open over the field holds them)
+			if !keys_held_by_dialog(s) {
+				for e, i in collections.to_slice(&s.events.list) {
+					if !s.events.consumed.data[i] && line_edit_key(f, b.key, e.key, e.mods, shown_kind) { s.events.consumed.data[i] = true }
+				}
+			}
+			if key_press(.Return) { res.committed = true }
+			if key_press(.Escape) { res.cancelled = true; s.focus_key = 0 }
+			f.cursor = clamp(f.cursor, 0, f.buf.count)
+			f.mark = clamp(f.mark, 0, f.buf.count)
+		}
+		after_hash := hash_bytes(collections.to_slice(&f.buf))
+		res.changed = before != f.buf.count || before_hash != after_hash
+		moved := f.cursor != c0 || f.mark != m0
+		if res.changed || moved { f.edited_ms = now }
+		if moved && !res.changed { f.group = .None }   // (what is typed after a move of the caret is another step)
+		if focused { caret_wake(s, now - f.edited_ms) }
+		text = line_edit_string(f)
+		// what is shown, and where the caret and the selection's end are in it
+		shown, cursor, mark := text, f.cursor, f.mark
+		if masked { shown, cursor, mark = secret_mask(text), secret_index(text, f.cursor), secret_index(text, f.mark) }
+
+		// keep the caret visible; a field built for the first time has no width yet (its layout comes after this build):
+		// its scroll waits for it, or the text would show scrolled to its end for one frame
+		if b.rect.max.x > b.rect.min.x {
+			inner := max(TEXT_VIEW_MIN_PX * s.scale, (b.rect.max.x - b.rect.min.x) - 2 * pad - end)
+			cx := font.x_from_index(s.fonts, b.font, b.font_size, shown, cursor)
+			total := font.text_width(s.fonts, b.font, b.font_size, shown)
+			if cx - f.scroll_x > inner { f.scroll_x = cx - inner }
+			if cx - f.scroll_x < 0 { f.scroll_x = cx }
+			f.scroll_x = clamp(f.scroll_x, 0, max(0, total - inner + 2 * s.scale))
+		}
+
+		d := frame_new(Line_Edit_Draw)
+		d.text = (strings.clone(shown, frame_allocator()) or_else "")
+		// (the hint in the build's arena, as the text: the caller's string may be gone before an inspection between two
+		// frames reads it, as a plugin's display list is when its next one comes)
+		d.placeholder, d.placeholder_focused = (strings.clone(o.placeholder, frame_allocator()) or_else ""), o.placeholder_focused
+		d.cursor, d.mark, d.scroll_x = cursor, mark, f.scroll_x
+		d.focused = focused
+		d.field = f
+		// (a draw cannot ask for frames: the build that moves the caret, and each build while it glides, asks)
+		if f.gliding || cursor != f.glide_seen { keep_animating() }
+		f.glide_seen = cursor
+		since := now - f.edited_ms
+		d.caret_on = !s.inactive && (since < CARET_SOLID_MS || (int(since) / CARET_BLINK_MS) % 2 == 0)
+		d.selection = color("selection")
+		d.caret = color("cursor")
+		if tags("weak") { d.weak = color("text") }
+		d.pad, d.end = pad, end
+		b.custom = line_edit_draw
+		b.custom_user = d
+		if s.a11y.wanted {
+			lh := font.metrics(s.fonts, b.font, b.font_size).line_height
+			t := frame_new(A11y_Text)
+			t^ = {text = d.text, cursor = cursor, mark = mark, font = b.font, size = b.font_size, line_height = lh,
+				origin = {b.rect.min.x + pad, (b.rect.min.y + b.rect.max.y - lh) * 0.5}, scroll = {f.scroll_x, 0}, password = masked}
+			a11y_default(b, {role = .Text_Input, placeholder = o.placeholder, text = t})
+		} else {
+			a11y_default(b, {role = .Text_Input, placeholder = o.placeholder})
+		}
+		if end > 0 {
+			b.layout_axis = .X
+			push_parent(b)
+			spacer(fill())
+			if suffix_w > 0 {
+				next({width = px(suffix_w), height = pct(1), text_pad = 0})
+				if tags("weak") { build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###suffix", text_shown(o.suffix))) }
+				if button == 0 { spacer(px(pad)) }
+			}
+			pop_parent()
+		}
+		if revealable { reveal_button(b, o.reveal, button) }
+		if clears && clear_button(b, f, button) { res.changed = true }
+		if !o.own_menu { edit_context_menu(b, f, shown_kind) }
+	}
+	return
+}
+
+// What a field's menu edits: a line_edit's Line_Edit or a text_edit's Text_Edit. Each edit goes through its own edit
+// history, as its keys do.
+Edit_Target :: union { ^Line_Edit, ^Text_Edit }
+
+// The menu of a text field, `id` its menu (menu_open opens it): Undo, Redo, Cut, Copy, Paste, Delete and Select all,
+// each with its keys and its icon (Lucide's: lucide_icons), on a line_edit's field or a text_edit's area. `owner`: the
+// field's widget, which a paste's text comes to (edit_paste). `kind` .Secret: neither copied nor cut; .Read_Only: only
+// copied and selected. `paste` and `paste_decode`: what its Paste asks for (edit_paste; the text is the field's, the rest
+// the program's). line_edit and text_edit open it on a right press (unless their options' `own_menu`).
+edit_menu :: proc(id: string, target: Edit_Target, owner: Key, kind: Line_Edit_Kind = Line_Edit_Kind.Plain, paste: Paste_Kinds = Paste_Kinds{.Text}, paste_decode: bool = false) {
+	if menu(id) {
+		secret, read_only := kind == .Secret, kind == .Read_Only
+		ico := lucide_icons()
+		buf, cursor, mark := edit_target_text(target)
+		sel := cursor != mark
+		if !read_only {
+			if menu_item(i18n.tr("Undo"), "Ctrl+Z", icon = lucide.UNDO_2, icon_font = ico, disabled = !edit_target_can(target, true)).clicked { edit_target_step(target, true) }
+			if menu_item(i18n.tr("Redo"), "Ctrl+Y", icon = lucide.REDO_2, icon_font = ico, disabled = !edit_target_can(target, false)).clicked { edit_target_step(target, false) }
+			menu_separator()
+			if menu_item(i18n.tr("Cut"), "Ctrl+X", icon = lucide.SCISSORS, icon_font = ico, disabled = !sel || secret).clicked { edit_target_cut(target) }
+		}
+		if menu_item(i18n.tr("Copy"), "Ctrl+C", icon = lucide.COPY, icon_font = ico, disabled = !sel || secret).clicked { edit_target_copy(target) }
+		if !read_only {
+			if menu_item(i18n.tr("Paste"), "Ctrl+V", icon = lucide.CLIPBOARD_PASTE, icon_font = ico).clicked { edit_paste(owner, paste, paste_decode) }
+			if menu_item(i18n.tr("Delete"), i18n.tr("key", "Del"), icon = lucide.TRASH_2, icon_font = ico, disabled = !sel).clicked { edit_target_delete(target) }
+		}
+		menu_separator()
+		if menu_item(i18n.tr("Select all"), "Ctrl+A", icon = lucide.TEXT_CURSOR_INPUT, icon_font = ico, disabled = len(buf) == 0).clicked { edit_target_select_all(target) }
+	}
+}
+
+// A right press on the field's box `b` opens its menu there (the field takes the keyboard: its edits are the menu's), and the
+// menu is built while it is open.
+@(private)
+edit_context_menu :: proc(b: ^Box, target: Edit_Target, kind: Line_Edit_Kind, paste: Paste_Kinds = Paste_Kinds{.Text}, paste_decode: bool = false) {
+	s := gs()
+	id := fmt.temp("###edit_menu_{:x}", u64(b.key))
+	if s.pressed_any[.Right] && s.pressed_key[.Right] == b.key && !menu_any_open() {
+		s.focus_key = b.key
+		menu_open(id, s.mouse)
+	}
+	edit_menu(id, target, b.key, kind, paste, paste_decode)
+}
+
+@(private = "file")
+edit_target_text :: proc(t: Edit_Target) -> (buf: []u8, cursor, mark: int) {
+	switch v in t {
+	case ^Line_Edit: return collections.to_slice(&v.buf), v.cursor, v.mark
+	case ^Text_Edit:  return collections.to_slice(&v.buf), v.cursor, v.mark
+	}
+	return
+}
+
+@(private = "file")
+edit_target_can :: proc(t: Edit_Target, undo: bool) -> bool {
+	switch v in t {
+	case ^Line_Edit: return undo ? line_edit_can_undo(v) : line_edit_can_redo(v)
+	case ^Text_Edit:  return (undo ? v.history.undo.count : v.history.redo.count) > 0
+	}
+	return false
+}
+
+@(private = "file")
+edit_target_step :: proc(t: Edit_Target, undo: bool) {
+	switch v in t {
+	case ^Line_Edit: _ = undo ? line_edit_undo(v) : line_edit_redo(v)
+	case ^Text_Edit:  _ = undo ? text_edit_undo(v) : text_edit_redo(v)
+	}
+}
+
+@(private = "file")
+edit_target_copy :: proc(t: Edit_Target) {
+	switch v in t {
+	case ^Line_Edit: _ = line_edit_copy(v)
+	case ^Text_Edit:  _ = text_edit_copy(v)
+	}
+}
+
+@(private = "file")
+edit_target_cut :: proc(t: Edit_Target) {
+	switch v in t {
+	case ^Line_Edit: _ = line_edit_cut(v)
+	case ^Text_Edit:  _ = text_edit_cut(v)
+	}
+}
+
+@(private = "file")
+edit_target_delete :: proc(t: Edit_Target) {
+	switch v in t {
+	case ^Line_Edit: _ = line_edit_delete(v)
+	case ^Text_Edit:  _ = text_edit_delete(v)
+	}
+}
+
+@(private = "file")
+edit_target_select_all :: proc(t: Edit_Target) {
+	switch v in t {
+	case ^Line_Edit: line_edit_select_all(v)
+	case ^Text_Edit:  text_edit_select_all(v)
+	}
+}
+
+// The eye at the end of a secret field: the field's child, over its right end (the text stops before it).
+@(private)
+reveal_button :: proc(field: ^Box, reveal: ^bool, w: f32) {
+	push_parent(field)   // (after line_edit's spacer)
+	defer pop_parent()
+	shown := reveal^
+	if !shown { push_tags("weak") }
+	next({width = px(w), height = pct(1), font = lucide_icons(), text_align = .Center, text_pad = 0})
+	eye := build_box({.Clickable, .Draw_Text, .No_Text_Trunc}, fmt.temp("{}###reveal", shown ? lucide.EYE_OFF : lucide.EYE))
+	if !shown { pop_tags() }
+	eye.cursor = .Hand
+	a11y_default(eye, {role = .Button, name = shown ? i18n.tr("Hide the password") : i18n.tr("Show the password")})
+	// (the field keeps the keyboard: one looks at what was typed, then goes on typing)
+	if signal(eye).clicked { reveal^ = !shown; gs().focus_key = field.key }
+}
+
+// The cross at the end of a clearable field: its child, over its right end. True: it emptied the field.
+@(private)
+clear_button :: proc(field: ^Box, f: ^Line_Edit, w: f32) -> bool {
+	push_parent(field)   // (after line_edit's spacer)
+	defer pop_parent()
+	next({width = px(w), height = pct(1), font = lucide_icons(), text_align = .Center, text_pad = 0})
+	push_tags("weak")
+	x := build_box({.Clickable, .Draw_Text, .No_Text_Trunc, .Draw_Hot_Effects}, fmt.temp("{}###clear", lucide.X))
+	pop_tags()
+	x.cursor = .Hand
+	a11y_default(x, {role = .Button, name = i18n.tr("Clear")})
+	if !signal(x).clicked { return false }
+	// (through the edit history: Undo brings it back; the field keeps the keyboard, to type the next search)
+	line_edit_select_all(f)
+	line_edit_delete(f)
+	gs().focus_key = field.key
+	return true
+}
+
+SECRET_BULLET :: "•"
+
+// A secret field's text as shown: a bullet per character.
+@(private)
+secret_mask :: proc(text: string) -> string {
+	return (strings.repeat(SECRET_BULLET, utf8.rune_count_in_string(text), context.temp_allocator) or_else "")
+}
+
+// The byte index in the shown bullets of byte index `i` of the text, and back.
+@(private)
+secret_index :: proc(text: string, i: int) -> int {
+	return utf8.rune_count_in_string(text[:clamp(i, 0, len(text))]) * len(SECRET_BULLET)
+}
+
+@(private)
+secret_unmask_index :: proc(text: string, shown_i: int) -> int {
+	n := shown_i / len(SECRET_BULLET)
+	k := 0
+	for _, i in text {
+		if k == n { return i }
+		k += 1
+	}
+	return len(text)
+}
+
+@(private)
+hash_bytes :: proc(b: []u8) -> u64 {
+	h: u64 = FNV64_OFFSET_BASIS
+	fnv64_mix(&h, b)
+	return h
+}

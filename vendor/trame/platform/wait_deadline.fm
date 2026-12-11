@@ -1,0 +1,113 @@
+#module platform
+
+time :: #import "std:temporal"
+#import "std:os"
+
+// One deadline of the thread's waits (src/md/infrastructure/device-rest.md, "The thread's wait measures the time"): every
+// wait_event on this thread sleeps no longer than it, and the first wait that ends past it calls its procedure, once,
+// between two frames (the frame gate Idle). A program whose windows are all hidden waits on a window the toolkit does not
+// drive (a tray program's anchor): the host still gets its time this way, with no thread of its own.
+
+@(private = "file") WAIT_DEADLINES_MAX :: 32
+
+@(private)
+Wait_Deadline :: struct {
+	at:   time.Monotonic_Instant,
+	call: proc(user: rawptr),   // nil: none set
+	user: rawptr,
+}
+
+@(private = "file")
+Wait_Deadlines :: struct {
+	items: [WAIT_DEADLINES_MAX]Wait_Deadline,
+	count: int,
+}
+
+@(private = "file", thread_local) thread_deadline: Wait_Deadlines
+
+// `call(user)` once this thread's waits have gone on `after_ms` from now. Keyed by `user`: replaces any prior
+// deadline for the same `user`, while keeping deadlines of other callers on this thread intact.
+wait_deadline_set :: proc(after_ms: int, call: proc(user: rawptr), user: rawptr) {
+	if call == nil {
+		wait_deadline_clear(user)
+		return
+	}
+	at := time.monotonic_advance(time.monotonic_now(), time.Duration(max(after_ms, 0)) * time.Millisecond)
+	d := &thread_deadline
+	for i in 0 ..< d.count {
+		if d.items[i].user == user {
+			d.items[i] = {at = at, call = call, user = user}
+			return
+		}
+	}
+	if d.count < len(d.items) {
+		d.items[d.count] = {at = at, call = call, user = user}
+		d.count += 1
+	}
+}
+
+// The deadline set with `user` goes: its procedure will not be called. Deadlines of other users stay.
+wait_deadline_clear :: proc(user: rawptr) {
+	d := &thread_deadline
+	for i in 0 ..< d.count {
+		if d.items[i].user == user {
+			d.count -= 1
+			d.items[i] = d.items[d.count]
+			d.items[d.count] = {}
+			return
+		}
+	}
+}
+
+// Whether any deadline is set on this thread.
+wait_deadline_pending :: proc() -> bool { return thread_deadline.count > 0 }
+
+// A wait's time limit (0: none) bounded by the earliest deadline on this thread: at least 1 ms, so a deadline just
+// past is called by this wait. Returns `timeout_ms` unchanged while a frame is in progress (frame_gate != .Idle)
+// because wait_deadline_run cannot fire until .Idle, avoiding a 1 ms busy-spin.
+@(private)
+wait_deadline_bound :: proc(timeout_ms: int) -> int {
+	d := &thread_deadline
+	if d.count == 0 || frame_gate().stage != .Idle { return timeout_ms }
+	earliest := d.items[0].at
+	for i in 1 ..< d.count {
+		if time.monotonic_diff(d.items[i].at, earliest) > 0 { earliest = d.items[i].at }
+	}
+	left := int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), earliest)) + 0.999)
+	left = max(left, 1)
+	return timeout_ms > 0 ? min(timeout_ms, left) : left
+}
+
+// After a wait: invokes every deadline whose time is past, when no frame is under way.
+@(private)
+wait_deadline_run :: proc() {
+	d := &thread_deadline
+	if d.count == 0 || frame_gate().stage != .Idle { return }
+	now := time.monotonic_now()
+	due: [WAIT_DEADLINES_MAX]Wait_Deadline
+	due_n := 0
+	for i := 0; i < d.count; {
+		if time.monotonic_diff(d.items[i].at, now) >= 0 {
+			due[due_n] = d.items[i]
+			due_n += 1
+			d.count -= 1
+			d.items[i] = d.items[d.count]
+			d.items[d.count] = {}
+		} else {
+			i += 1
+		}
+	}
+	for j in 0 ..< due_n {
+		if frame_gate().stage != .Idle {
+			// Put remaining due entries back so they run once the frame ends.
+			for k in j ..< due_n {
+				if d.count < len(d.items) {
+					d.items[d.count] = due[k]
+					d.count += 1
+				}
+			}
+			break
+		}
+		due[j].call(due[j].user)
+	}
+}

@@ -1,0 +1,48 @@
+#module render
+
+// A program's own steps in the renderer's trace (TOOLKIT_RENDER_TRACE=1): from a trigger (a shortcut, a click), how long
+// each step took and the time since the trigger, on standard error beside the renderer's own timings (its first present,
+// its pipelines). One switch for both: a latency is read where it is spent, the program's steps and the renderer's in one
+// list. Nothing is printed without it, and nothing is kept.
+//
+//	render.trace_start("shortcut")   // the clock starts
+//	render.trace_mark("window open") // a step of the interface's thread
+//	render.trace_note("decoded")     // a step of another thread: the time since the trigger only
+
+fmt :: #import "std:format"
+time :: #import "std:temporal"
+
+// When the last trigger came (a Monotonic_Instant's nanoseconds; 0: none yet), and the last step of the interface's thread.
+// (Atomic: a worker's note reads it.)
+@(private = "file") trace_from: Atomic(i64)
+@(private = "file") trace_last: Atomic(i64)
+
+// Whether the trace is on (TOOLKIT_RENDER_TRACE in the environment, read once).
+trace_on :: proc() -> bool { return render_trace() }
+
+// A trigger: the clock starts.
+trace_start :: proc(what: string) {
+	if !render_trace() { return }
+	now := i64(time.monotonic_now())
+	trace_from.store(now, .Release)
+	trace_last.store(now, .Release)
+	fmt.eprint("trace: {}\n", what)
+}
+
+// A step of the interface's thread done: its own time, and the time since the trigger.
+trace_mark :: proc(what: string) {
+	if !render_trace() { return }
+	from := trace_from.load(.Acquire)
+	if from == 0 { return }
+	now := i64(time.monotonic_now())
+	last := trace_last.exchange(now, .Acq_Rel)
+	fmt.eprint("trace: {:<28} +{:>6.1f} ms  ({:>6.1f} ms)\n", what, f64(now - last) / 1e6, f64(now - from) / 1e6)
+}
+
+// A step of another thread (a worker's): the time since the trigger only (the steps' own clock is the interface's).
+trace_note :: proc(what: string) {
+	if !render_trace() { return }
+	from := trace_from.load(.Acquire)
+	if from == 0 { return }
+	fmt.eprint("trace:   (worker) {:<19}          ({:>6.1f} ms)\n", what, f64(i64(time.monotonic_now()) - from) / 1e6)
+}

@@ -1,0 +1,28 @@
+#+build !windows
+#+build !linux
+#module platform
+
+#import "std:os"
+
+// Drag and drop on the systems that have no implementation yet (the dragdrop module has the API): every call answers \"not
+// supported", so an app written for it builds and runs, without drops. Windows and Linux
+// have their own.
+
+drop_target_enable :: proc(w: ^Window, on: bool) -> bool { return !on }
+drop_target_enabled :: proc(w: ^Window) -> bool { return false }
+dragdrop_thread_init :: proc() -> bool { return true }
+drop_data :: proc(w: ^Window) -> ^Drag_Data { return nil }
+drop_active :: proc(w: ^Window) -> bool { return false }
+drop_types :: proc(w: ^Window, allocator: Allocator = context.temp_allocator) -> []string { return nil }
+drop_set_effect :: proc(w: ^Window, effect: Maybe(Drop_Effect)) {}
+drop_data_release :: proc(w: ^Window) {}
+drop_inject :: proc(w: ^Window, kind: Event_Kind, pos: [2]f32, data: ^Drag_Data = nil, allowed: Drop_Effects = {.Copy, .Move, .Link}, mods: Modifiers = {}) -> bool { return false }
+
+drop_sync_set :: proc(w: ^Window, handler: Drop_Sync, user: rawptr) {}
+drag_script :: proc(w: ^Window, steps: []Drag_Step) -> bool { return false }
+drag_image_held :: proc(w: ^Window) -> (size, offset: [2]int, ok: bool) { return }
+drag_start :: proc(w: ^Window, data: Drag_Data, allowed: Drop_Effects, image: Maybe(Drag_Image) = nil, carry: Drag_Carry = Drag_Carry{}) -> (effect: Maybe(Drop_Effect), ok: bool) { return nil, false }
+drag_carry_supported :: proc(w: ^Window) -> bool { return false }
+drag_threshold :: proc(w: ^Window) -> [2]f32 { return {4, 4} }
+drag_sending :: proc(w: ^Window) -> bool { return false }
+drop_self_test :: proc(w: ^Window, data: Drag_Data, pos: [2]f32, allowed: Drop_Effects) -> bool { return false }

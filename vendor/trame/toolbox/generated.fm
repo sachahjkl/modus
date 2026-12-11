@@ -1,0 +1,33 @@
+#module toolbox
+
+// Files a tool generates from a declaration: written when they changed, or, with `check`, compared only (a CI check
+// fails when a declaration changed without regenerating its files).
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:collections"
+
+// Writes each [path from `root`, text] of `files` whose text differs ("": done), or with `check` writes nothing and says
+// which differ. A file written is said on the standard output.
+generated_files :: proc(root: string, files: [][2]string, check: bool, command: string = "") -> string {
+	differ := collections.array_make(string, 0, context.temp_allocator)
+	for f in files {
+		path := fmt.temp("{}/{}", root, f[0])
+		have, err := os.read_entire_file(path, context.temp_allocator)
+		if err == .None && string(have) == f[1] { continue }
+		if check {
+			collections.append(&differ, f[0])
+			continue
+		}
+		if dir := dir_of(path); dir != "" { _ = os.make_directory_all(dir) }
+		if os.write_entire_file(path, transmute([]u8)f[1]) != .None { return fmt.temp("cannot write {}", path) }
+		_ = os.write_standard_output(fmt.temp("wrote {}\n", f[0]))
+	}
+	if differ.count > 0 {
+		how := command != "" ? fmt.temp(" ({})", command) : ""
+		joined, _ := strings.join(collections.to_slice(&differ), ", ", context.temp_allocator)
+		return fmt.temp("not what the declarations make{}: {}", how, joined)
+	}
+	return ""
+}

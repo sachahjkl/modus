@@ -1,0 +1,1269 @@
+/// The instanced-quad renderer's shading (the frame's main pass), shared by its entry points (frame.bento), Slug's text
+/// (slug.bento) and the application shaders (app.bento). Design notes: trame:render, src/md/infrastructure/shaders.md.
+///   * The resources are the entry points' (frame.bento): a function takes the storage tables it reads as references, the
+///     textures and samplers as a Textures value, and the frame's two constant buffers as the Uniforms context.
+///   * No border sampler address mode on every API: the one-texel transparent border of a reduced image is applied by hand
+///     (sample_border).
+module rect;
+
+import std;
+
+export const KIND_SHAPE: u32 = 0;
+export const KIND_GLYPH: u32 = 1;
+export const KIND_IMAGE: u32 = 2;
+export const KIND_GRADIENT: u32 = 3;
+export const KIND_SHADOW: u32 = 4;
+export const SHADOW_INSET: u32 = 1;
+export const SHADOW_HOLE: u32 = 2;
+export const GRAD_RADIAL: u32 = 1;
+export const GRAD_CONIC: u32 = 2;
+export const GRAD_REPEATING: u32 = 0x100;
+export const GRAD_DITHER: u32 = 0x200;
+export const GRAD_REPEAT_X: u32 = 0x400;
+export const GRAD_REPEAT_Y: u32 = 0x800;
+export const GRAD_HEADER: u32 = 4;
+export const MAX_GRADIENT_STOPS: u32 = 256;
+export const GSPACE_SRGB: u32 = 0;
+export const GSPACE_LINEAR: u32 = 1;
+export const GSPACE_OKLAB: u32 = 2;
+export const GSPACE_OKLCH: u32 = 3;
+export const GSPACE_LAB: u32 = 4;
+export const GSPACE_LCH: u32 = 5;
+export const GSPACE_HSL: u32 = 6;
+export const GSPACE_HWB: u32 = 7;
+export const FLAG_TILE: u32 = 1;
+export const FLAG_LAYER: u32 = 2;
+export const FLAG_CIRCLE: u32 = 4;
+export const FLAG_SCREEN: u32 = 8;
+export const FLAG_BLEND: u32 = 16;
+export const FLAG_TEX_SRGB: u32 = 32;
+export const FLAG_LERP_SRGB: u32 = 64;
+export const FLAG_LERP_LINEAR: u32 = 128;
+export const FLAG_SCALED: u32 = 0x10000;
+export const FLAG_MATRIX: u32 = 0x20000;
+export const FLAG_PROJECT: u32 = 0x40000;
+export const FLAG_LCD: u32 = 0x80000;
+export const FLAG_IMAGE_PIXELATED: u32 = 0x100000;
+export const FLAG_IMAGE_NEAREST: u32 = 0x200000;
+export const FLAG_PLAIN: u32 = 0x400000;
+export const FLAG_SUBRECT: u32 = 0x800000;
+export const BLEND_SHIFT: u32 = 8;
+export const SPACE_LINEAR: u32 = 0;
+export const SPACE_SRGB: u32 = 1;
+export const CLIP_ELLIPSE: u32 = 1;
+export const CLIP_POLYGON: u32 = 2;
+export const CLIP_CIRCLE: u32 = 1;
+export const CLIP_EVENODD: u32 = 2;
+export const CLIP_SCISSOR: u32 = 4;
+export const MAX_CLIP_DEPTH: i32 = 8;
+export const MAX_POLYGON_POINTS: u32 = 4096;
+export const POLYGON_BREAK: f32 = 1e29;
+
+export const BLEND_MULTIPLY: u32 = 1;
+export const BLEND_SCREEN: u32 = 2;
+export const BLEND_OVERLAY: u32 = 3;
+export const BLEND_DARKEN: u32 = 4;
+export const BLEND_LIGHTEN: u32 = 5;
+export const BLEND_COLOR_DODGE: u32 = 6;
+export const BLEND_COLOR_BURN: u32 = 7;
+export const BLEND_HARD_LIGHT: u32 = 8;
+export const BLEND_SOFT_LIGHT: u32 = 9;
+export const BLEND_DIFFERENCE: u32 = 10;
+export const BLEND_EXCLUSION: u32 = 11;
+export const BLEND_HUE: u32 = 12;
+export const BLEND_SATURATION: u32 = 13;
+export const BLEND_COLOR: u32 = 14;
+export const BLEND_LUMINOSITY: u32 = 15;
+export const BLEND_PLUS_DARKER: u32 = 16;
+export const BLEND_PLUS_LIGHTER: u32 = 17;
+
+[[layout(.Std140)]]
+export struct Globals {
+	viewport_size: f32x2,
+	corner_n:      f32,
+	corner_boost:  f32,
+	target_origin: f32x2,
+	target_space:  u32,
+	text_gamma:    f32,
+	text_contrast: f32,
+	text_exponent: f32,
+	_pad:          f32x2,
+}
+
+[[layout(.Std140)]]
+export struct Replay {
+	m0:   f32x4,
+	m1:   f32x4,
+	i0:   f32x4,
+	i1:   f32x4,
+	base: u32x4,
+	misc: u32x4,
+}
+
+[[layout(.Std430)]]
+export struct Xform {
+	abcd: f32x4,
+	ef:   f32x4,
+}
+
+[[layout(.Std430)]]
+export struct ClipShape {
+	inv:       f32x4,
+	t:         f32x2,
+	px:        f32,
+	parent:    u32,
+	center:    f32x2,
+	half_size: f32x2,
+	radii:     f32x4,
+	kind:      u32,
+	first:     u32,
+	count:     u32,
+	flags:     u32,
+	xform:     u32,
+	_p0:       u32,
+	_p1:       u32,
+	_p2:       u32,
+}
+
+[[layout(.Std430)]]
+export struct Slot {
+	abcd:     f32x4,
+	ef:       f32x4,
+	inv_abcd: f32x4,
+	inv_ef:   f32x4,
+}
+
+/// The frame's two constant buffers, read through every function as a context.
+export struct Uniforms {
+	g:  Globals,
+	rp: Replay,
+}
+
+/// The textures of a batch and the samplers: samp the atlas's (bilinear), samp_img images' (trilinear, clamp), samp_wrap
+/// tiled images' (trilinear, repeat).
+export struct Textures {
+	atlas:     [texture; 2]f32,
+	image:     [texture; 2]f32,
+	backdrop:  [texture; 2]f32,
+	samp:      sampler,
+	samp_img:  sampler,
+	samp_wrap: sampler,
+}
+
+/// An instance, as its vertex attributes give it, and the vertex of the strip (0 to 3).
+export struct VSIn {
+	dst:   f32x4,
+	src:   f32x4,
+	c0:    f32x4,
+	c1:    f32x4,
+	c2:    f32x4,
+	c3:    f32x4,
+	radii: f32x4,
+	style: f32x4,
+	extra: u32x4,
+	vid:   u32,
+}
+
+/// What the vertex stage hands the pixel stage (frame.bento gives each field its location; the flat ones are flat).
+export struct PSIn {
+	rect_pos:  f32x2,
+	half_size: f32x2,   // flat
+	uv:        f32x2,
+	color:     f32x4,
+	radii:     f32x4,   // flat
+	style:     f32x4,   // flat
+	src:       f32x4,   // flat
+	extra:     u32x4,   // flat
+	lpos:      f32x2,
+	p0:        f32x4,   // flat
+	p1:        f32x4,   // flat
+	p2:        f32x4,   // flat
+	ca:        f32x4,   // flat
+	cb:        f32x4,   // flat
+}
+
+export struct Mat {
+	abcd: f32x4,
+	ef:   f32x2,
+}
+
+export fn splat2(x: f32) -> f32x2 { return f32x2 { x, x }; }
+export fn splat3(x: f32) -> f32x3 { return f32x3 { x, x, x }; }
+export fn splat4(x: f32) -> f32x4 { return f32x4 { x, x, x, x }; }
+
+export fn mat_make(abcd: f32x4, ef: f32x2) -> Mat { return { abcd, ef }; }
+
+// m after n
+export fn mat_mul(m: Mat, n: Mat) -> Mat {
+	return {
+		f32x4 { m.abcd.x * n.abcd.x + m.abcd.z * n.abcd.y, m.abcd.y * n.abcd.x + m.abcd.w * n.abcd.y,
+		        m.abcd.x * n.abcd.z + m.abcd.z * n.abcd.w, m.abcd.y * n.abcd.z + m.abcd.w * n.abcd.w },
+		f32x2 { m.abcd.x * n.ef.x + m.abcd.z * n.ef.y + m.ef.x, m.abcd.y * n.ef.x + m.abcd.w * n.ef.y + m.ef.y },
+	};
+}
+
+export fn mat_apply(m: Mat, p: f32x2) -> f32x2 {
+	return f32x2 { m.abcd.x * p.x + m.abcd.z * p.y + m.ef.x, m.abcd.y * p.x + m.abcd.w * p.y + m.ef.y };
+}
+
+export fn mat_simple(m: Mat) -> b32 { return m.abcd.y == 0.0 && m.abcd.z == 0.0 && m.abcd.x == m.abcd.w && m.abcd.x > 0.0; }
+
+export fn mat_scale(m: Mat) -> f32 { return std::sqrt(std::abs(m.abcd.x * m.abcd.w - m.abcd.y * m.abcd.z)); }
+
+// Depth rank packed into the upper 16 bits of extra.y (0 = no depth test, 1..65535 = back..front).
+export fn depth_from_clip(extra_y: u32) -> f32 {
+	let d = extra_y >> 16;
+	if d == 0 { return 0.0; }
+	return (65536 - d) as f32 / 65536.0;
+}
+
+export fn replay_mat() -> Mat with (u: Uniforms) { return mat_make(u.rp.m0, u.rp.m1.xy); }
+export fn replay_inv() -> Mat with (u: Uniforms) { return mat_make(u.rp.i0, u.rp.i1.xy); }
+export fn is_retained() -> b32 with (u: Uniforms) { return u.rp.misc.x != 0; }
+
+export fn srgb_encode(c0: f32x3) -> f32x3 {
+	let c = std::saturate(c0);
+	return std::select(c <= splat3(0.0031308), c * 12.92, 1.055 * std::pow(c, splat3(1.0 / 2.4)) - 0.055);
+}
+
+export fn srgb_decode(c0: f32x3) -> f32x3 {
+	let c = std::saturate(c0);
+	return std::select(c <= splat3(0.04045), c / 12.92, std::pow((c + 0.055) / 1.055, splat3(2.4)));
+}
+
+export fn srgb_decode1(c: f32) -> f32 { return srgb_decode(f32x3 { c, c, c }).x; }
+
+export fn convert_space(c: f32x3, from_space: u32, to_space: u32) -> f32x3 {
+	if from_space == to_space { return c; }
+	if to_space == SPACE_SRGB { return srgb_encode(c); }
+	return srgb_decode(c);
+}
+
+export fn convert_premul(c: f32x4, from_space: u32, to_space: u32) -> f32x4 {
+	if from_space == to_space { return c; }
+	if c.a <= 0.0 { return splat4(0.0); }
+	return f32x4 { convert_space(c.rgb / c.a, from_space, to_space) * c.a, c.a };
+}
+
+export fn text_to_luma(x: f32) -> f32 with (u: Uniforms) {
+	return std::select(u.g.text_gamma < 0.0, srgb_decode1(x), std::pow(std::max(x, 0.0), u.g.text_gamma));
+}
+export fn text_to_luma3(x: f32x3) -> f32x3 with (u: Uniforms) {
+	if u.g.text_gamma < 0.0 { return srgb_decode(x); }
+	return std::pow(std::max(x, splat3(0.0)), splat3(u.g.text_gamma));
+}
+export fn text_from_luma(l: f32) -> f32 with (u: Uniforms) {
+	if u.g.text_gamma < 0.0 { return srgb_encode(f32x3 { l, l, l }).x; }
+	return std::pow(std::max(l, 0.0), 1.0 / u.g.text_gamma);
+}
+
+export fn lerp_space(flags: u32) -> u32 with (u: Uniforms) {
+	if (flags & FLAG_LERP_SRGB) != 0 { return SPACE_SRGB; }
+	if (flags & FLAG_LERP_LINEAR) != 0 { return SPACE_LINEAR; }
+	return u.g.target_space;
+}
+
+// A projected quad (FLAG_PROJECT, KIND_IMAGE): a layer drawn through a homography. The instance's `xform` is the first of two
+// entries of the transform table holding the 3x3 matrix H (rows r0 r1 r2, row-major: entry 0 = r0.xyz r1.xyz, entry 1 = r2.xyz) that
+// maps layer texels (x, y, 1) to homogeneous screen pixels (X, Y, W). The vertex position is written homogeneous
+// (X, Y, W scaled to clip space, with the same W), so the rasterizer clips against W > 0 and interpolates the varyings with
+// perspective correction: the layer's texel position (uv) and the local position the edge is antialiased from (rect_pos) are exact.
+// Instance fields of a projected quad (the geometry is `dst`, a rect of the layer's plane space, texel units):
+//   src        the texels of the layer's texture that dst covers (uv = mix(src.xy, src.zw, t))
+//   colors[0]  tint (alpha included)
+//   colors[1]  x: most taps of the anisotropic filter; y: number of cuts (at most MAX_CUTS); z: 1 when the texture has mips
+//   colors[2]  the frame rect (x0 y0 x1 y1, plane space): the antialiased edge is the frame's, not dst's, so a quad that is
+//              one piece of a larger plane (a tile of a plane too large for one texture) has no edge of its own on the sides
+//              it shares with its neighbours (z <= x: the frame is dst)
+//   colors[3]  the valid texels of the texture, reads stay inside (a tile has a gutter beyond src)
+// The transform table holds, after the two entries of H, ceil(cuts / 2) entries of cuts: half-planes a x + b y + c >= 0 of the
+// plane space (3 floats each, two to an entry) that keep a piece of a plane cut by other planes (BSP splitting). They are
+// tested per pixel on the interpolated plane position: no seam between the pieces.
+export const MAX_CUTS: u32 = 6;
+
+fn vs_project(xforms: &storage [array; _]Xform, i: VSIn) -> (f32x4, PSIn) with (u: Uniforms) {
+	let corner = f32x2 { (i.vid >> 1) as f32, (i.vid & 1) as f32 };
+	let e0 = xforms[i.extra.x];
+	let e1 = xforms[i.extra.x + 1];
+	let r0 = e0.abcd.xyz;
+	let r1 = f32x3 { e0.abcd.w, e0.ef.x, e0.ef.y };
+	let r2 = e1.abcd.xyz;
+	let size = i.dst.zw - i.dst.xy;
+	let frame = i.c2;
+	if frame.z <= frame.x || frame.w <= frame.y { frame = i.dst; }
+	// local margin that is 1 px on screen at this corner, from the Jacobian of the projection there
+	let p0 = f32x3 { i.dst.xy + corner * size, 1.0 };
+	let w0 = std::max(std::dot(r2, p0), 1e-3);
+	let s0 = f32x2 { std::dot(r0, p0), std::dot(r1, p0) } / w0;
+	let jx = f32x2 { r0.x - s0.x * r2.x, r1.x - s0.y * r2.x } / w0;
+	let jy = f32x2 { r0.y - s0.x * r2.y, r1.y - s0.y * r2.y } / w0;
+	let det = jx.x * jy.y - jx.y * jy.x;
+	let grow = splat2(0.0);
+	if std::abs(det) > 1e-12 { grow = std::min(f32x2 { std::length(jy), std::length(jx) } / std::abs(det), splat2(64.0)); }
+	// only the sides on the frame's edge grow (the antialiased ones)
+	let on_l = std::abs(i.dst.x - frame.x) < 0.01;
+	let on_r = std::abs(i.dst.z - frame.z) < 0.01;
+	let on_t = std::abs(i.dst.y - frame.y) < 0.01;
+	let on_b = std::abs(i.dst.w - frame.w) < 0.01;
+	let gx = std::select(corner.x < 0.5, std::select(on_l, grow.x, 0.0), std::select(on_r, grow.x, 0.0));
+	let gy = std::select(corner.y < 0.5, std::select(on_t, grow.y, 0.0), std::select(on_b, grow.y, 0.0));
+	let t = corner + (corner * 2.0 - 1.0) * f32x2 { gx, gy } / std::max(std::abs(size), splat2(1e-6));
+	let lp = i.dst.xy + t * size;
+	let p = f32x3 { lp, 1.0 };
+	let hx = std::dot(r0, p);
+	let hy = std::dot(r1, p);
+	let hw = std::dot(r2, p);
+	let o: PSIn;
+	let pz = std::select((i.extra.y >> 16) == 0, 0.5, depth_from_clip(i.extra.y));
+	let pos = f32x4 {
+		(hx - hw * u.g.target_origin.x) / u.g.viewport_size.x * 2.0 - hw,
+		hw - (hy - hw * u.g.target_origin.y) / u.g.viewport_size.y * 2.0,
+		pz * hw, hw };
+	o.rect_pos = lp - (frame.xy + frame.zw) * 0.5;
+	o.half_size = (frame.zw - frame.xy) * 0.5;
+	o.lpos = lp;
+	o.uv = std::mix(i.src.xy, i.src.zw, t);
+	o.src = i.c3;
+	let c = i.c0;
+	c.a = c.a * u.rp.m1.z;
+	if lerp_space(i.extra.z) == SPACE_SRGB { c = f32x4 { srgb_encode(c.rgb), c.a }; }
+	o.color = f32x4 { c.rgb * c.a, c.a };
+	o.style = f32x4 { 0.0, 1.0, i.style.z, 1.0 };
+	o.extra = u32x4 { 1, i.extra.y & 0xFFFF, i.extra.z, i.extra.w };
+	o.p0 = i.c1;
+	// the cuts, 3 floats each, packed one after the other in the flat varyings p1 p2 radii ca cb
+	let packed: [array; 5]f32x4 = { splat4(0.0), splat4(0.0), splat4(0.0), splat4(0.0), splat4(0.0) };
+	let n = std::min((i.c1.y + 0.5) as u32, MAX_CUTS);
+	for let k: u32 = 0; k < n; k += 1 {
+		let e = xforms[i.extra.x + 2 + k / 2];
+		let v = e.abcd.xyz;
+		if (k & 1) == 1 { v = f32x3 { e.abcd.w, e.ef.x, e.ef.y }; }
+		for let q: u32 = 0; q < 3; q += 1 {
+			let at = k * 3 + q;
+			packed[at >> 2][at & 3] = v[q];
+		}
+	}
+	o.p1 = packed[0];
+	o.p2 = packed[1];
+	o.radii = packed[2];
+	o.ca = packed[3];
+	o.cb = packed[4];
+	return pos, o;
+}
+
+// The cuts of a projected quad: is the pixel on the kept side of every one?
+export fn inside_cuts(i: PSIn) -> b32 {
+	let n = std::min((i.p0.y + 0.5) as u32, MAX_CUTS);
+	if n == 0 { return true; }
+	let packed = [array; 5]f32x4 { i.p1, i.p2, i.radii, i.ca, i.cb };
+	for let k: u32 = 0; k < n; k += 1 {
+		let at = k * 3;
+		let c = f32x3 { packed[at >> 2][at & 3], packed[(at + 1) >> 2][(at + 1) & 3], packed[(at + 2) >> 2][(at + 2) & 3] };
+		if c.x * i.lpos.x + c.y * i.lpos.y + c.z < 0.0 { return false; }
+	}
+	return true;
+}
+
+/// The vertex stage of an instance (rect.wgsl's vs_main): the clip position and what the pixel stage reads.
+export fn vertex(xforms: &storage [array; _]Xform, slots: &storage [array; _]Slot, i: VSIn) -> (f32x4, PSIn) with (u: Uniforms) {
+	if (i.extra.z & FLAG_PROJECT) != 0 { return vs_project(xforms, i); }
+	let corner = f32x2 { (i.vid >> 1) as f32, (i.vid & 1) as f32 };   // 0: (0,0) 1: (0,1) 2: (1,0) 3: (1,1) as a triangle strip
+	let kind = (i.style.z + 0.5) as u32;
+	let dst = i.dst;
+	let radii = i.radii;
+	let style = i.style;
+	let xf = false;
+	let m = mat_make(f32x4 { 1.0, 0.0, 0.0, 1.0 }, f32x2 { 0.0, 0.0 });
+	if is_retained() {
+		// picture space -> screen, through the instance's slot
+		m = replay_mat();
+		if i.extra.x != 0 {
+			let s = slots[u.rp.base.x + i.extra.x];
+			m = mat_mul(m, mat_make(s.abcd, s.ef.xy));
+		}
+		if mat_simple(m) {
+			// baked as draw bakes uniform scale + translation on the CPU (rect_corners, text, image_inst)
+			let k = m.abcd.x;
+			dst = f32x4 { dst.x * k + m.ef.x, dst.y * k + m.ef.y, dst.z * k + m.ef.x, dst.w * k + m.ef.y };
+			if kind != KIND_SHADOW { radii = radii * k; }
+			style.x = style.x * k;
+			if style.y > 1.0 { style.y = style.y * k; }
+		} else {
+			xf = true;
+		}
+	} else if i.extra.x != 0 {
+		let x = xforms[i.extra.x];
+		m = mat_make(x.abcd, x.ef.xy);
+		xf = true;
+	}
+	let size = dst.zw - dst.xy;
+	let t = corner;                               // position across the rect (0..1, beyond when grown)
+	let pix: f32x2;
+	if xf {
+		let det = m.abcd.x * m.abcd.w - m.abcd.y * m.abcd.z;
+		// local margin that is 1 px on screen, measured perpendicular to each pair of sides
+		let grow = splat2(0.0);
+		if std::abs(det) > 1e-12 { grow = f32x2 { std::length(m.abcd.zw), std::length(m.abcd.xy) } / std::abs(det); }
+		t = t + (corner * 2.0 - 1.0) * grow / std::max(std::abs(size), splat2(1e-6));
+		let lp = dst.xy + t * size;
+		pix = mat_apply(m, lp);
+	} else {
+		pix = std::mix(dst.xy, dst.zw, corner);
+	}
+	let o: PSIn;
+	let screen_pix = pix;
+	pix = pix - u.g.target_origin;
+	let pos = f32x4 { pix.x / u.g.viewport_size.x * 2.0 - 1.0, 1.0 - pix.y / u.g.viewport_size.y * 2.0, depth_from_clip(i.extra.y), 1.0 };
+	if (i.extra.z & FLAG_SUBRECT) != 0 {
+		o.half_size = (i.c1.zw - i.c1.xy) * 0.5;
+		o.rect_pos = screen_pix - (i.c1.xy + i.c1.zw) * 0.5;
+	} else {
+		o.rect_pos = (t - 0.5) * size;
+		o.half_size = size * 0.5;
+	}
+	o.lpos = i.dst.xy + t * (i.dst.zw - i.dst.xy);
+	let tex = std::max(style.w, 1.0);
+	o.uv = std::mix(i.src.xy, i.src.zw, t) / tex;
+	o.src = i.src / tex;
+	// gradients, shadows and split sub-strips have one color; their other "colors" are parameters
+	let c = i.c3;
+	if kind >= KIND_GRADIENT || (i.extra.z & FLAG_SUBRECT) != 0 || i.vid == 0 { c = i.c0; } else if i.vid == 1 { c = i.c1; } else if i.vid == 2 { c = i.c2; }
+	c.a = c.a * u.rp.m1.z;   // the replay's alpha (1 for immediate instances)
+	if lerp_space(i.extra.z) == SPACE_SRGB { c = f32x4 { srgb_encode(c.rgb), c.a }; }
+	o.color = f32x4 { c.rgb * c.a, c.a };   // premultiplied: a transparent corner does not drag the others' hue to black
+	o.radii = radii;
+	o.style = style;
+	o.extra = u32x4 { std::select![u32](xf, 1, 0), i.extra.y & 0xFFFF, i.extra.z, i.extra.w };
+	o.p0 = i.c1;
+	o.p1 = i.c2;
+	o.p2 = i.c3;
+	o.ca = splat4(0.0);
+	o.cb = splat4(0.0);
+	if kind == KIND_GLYPH {
+		// Skia's text correction (SkMaskGamma), per glyph: the text's luminance s (sRGB-encoded) and the background
+		// guessed as its opposite d = 1 - s, as luma through the text curve (Ls, Ld) and as the target blends them
+		// (bs, bd). The pixel shader boosts and re-blends the coverage with them.
+		o.style.y = 0.0;
+		if u.g.text_gamma != 0.0 {
+			let s = text_from_luma(std::dot(f32x3 { 0.2126, 0.7152, 0.0722 }, text_to_luma3(srgb_encode(i.c0.rgb))));
+			let d = 1.0 - s;
+			if std::abs(s - d) >= 1.0 / 256.0 {
+				let ls = text_to_luma(s);
+				let ld = text_to_luma(d);
+				let bs = std::select(u.g.target_space == SPACE_LINEAR, srgb_decode1(s), s);
+				let bd = std::select(u.g.target_space == SPACE_LINEAR, srgb_decode1(d), d);
+				o.radii = f32x4 { ls, ld, bd, 1.0 / (bs - bd) };
+				o.style.x = u.g.text_contrast * ld;   // the contrast fades out as the guessed background gets dark
+				o.style.y = 1.0;
+			}
+		}
+	}
+	return pos, o;
+}
+
+// The coverage of a ring's edge that blends, in a linear target, as `c` would in sRGB values over the backdrop `bd`
+// (opaque, linear; alpha 0: not known, `c` as it is): the pixels a curve cuts weigh as a browser's, not paler.
+export fn edge_like_srgb(c: f32, fg: f32x3, bd: f32x4) -> f32 with (u: Uniforms) {
+	if u.g.target_space != SPACE_LINEAR || bd.a <= 0.0 || c <= 0.0 || c >= 1.0 { return c; }
+	let lum = f32x3 { 0.2126, 0.7152, 0.0722 };
+	let yf = std::saturate(std::dot(fg, lum));
+	let yb = std::saturate(std::dot(bd.rgb, lum));
+	if std::abs(yf - yb) < 1e-4 { return c; }
+	let sf = srgb_encode(f32x3 { yf, yf, yf }).x;
+	let sb = srgb_encode(f32x3 { yb, yb, yb }).x;
+	let want = srgb_decode1(sb + c * (sf - sb));
+	return std::saturate((want - yb) / (yf - yb));
+}
+
+// Glyph coverage to alpha (render.Text_Rendering): exponent, then Skia's correction prepared by the vertex shader.
+export fn text_coverage(a0: f32, i: PSIn) -> f32 with (u: Uniforms) {
+	let a = a0;
+	if u.g.text_exponent != 1.0 { a = std::pow(std::max(a, 0.0), u.g.text_exponent); }
+	if i.style.y < 0.5 { return a; }
+	let boosted = a + (1.0 - a) * i.style.x * a;
+	let lin = i.radii.x * boosted + (1.0 - boosted) * i.radii.y;   // the blend wanted, through the text curve
+	let o = text_from_luma(lin);                                    // back to encoded values
+	if u.g.target_space == SPACE_LINEAR { o = srgb_decode1(o); }
+	return std::saturate((o - i.radii.z) * i.radii.w);              // the coverage the target's blend needs for it
+}
+
+/// The corner shape of the primitive being shaded: the renderer's, or circular (FLAG_CIRCLE / CLIP_CIRCLE).
+export struct Corner {
+	n:     f32,
+	boost: f32,
+}
+
+export fn corner_shape(circle: b32) -> Corner with (u: Uniforms) {
+	return { std::select(circle, 2.0, u.g.corner_n), std::select(circle, 1.0, u.g.corner_boost) };
+}
+
+// Rounded-rect distance (x) and the direction of its gradient (yz, local space). With corner_n > 2 the corner is a
+// superellipse: its curvature ramps up from the straight edge instead of jumping.
+export fn rect_sdf_dir(shape: Corner, p: f32x2, half_size: f32x2, r0: f32) -> f32x3 {
+	let r = std::min(r0 * shape.boost, std::min(half_size.x, half_size.y));
+	let d = std::abs(p) - half_size + r;
+	let q = std::max(d, splat2(0.0));
+	let outside = std::length(q);
+	if shape.n > 2.01 && q.x > 0.0 && q.y > 0.0 {
+		outside = std::pow(std::pow(q.x, shape.n) + std::pow(q.y, shape.n), 1.0 / shape.n);
+	}
+	let dir: f32x2;
+	if q.x > 0.0 && q.y > 0.0 { dir = std::normalize(q); } else if d.x > d.y { dir = f32x2 { 1.0, 0.0 }; } else { dir = f32x2 { 0.0, 1.0 }; }
+	dir = dir * f32x2 { std::select(p.x < 0.0, -1.0, 1.0), std::select(p.y < 0.0, -1.0, 1.0) };
+	return f32x3 { std::min(std::max(d.x, d.y), 0.0) + outside - r, dir };
+}
+
+export fn rect_sdf(shape: Corner, p: f32x2, half_size: f32x2, r: f32) -> f32 { return rect_sdf_dir(shape, p, half_size, r).x; }
+
+// A local-space distance in screen pixels: divided by how much it changes per pixel along its gradient.
+export fn to_px(s: f32, dir: f32x2, dpx: f32x2, dpy: f32x2) -> f32 {
+	return s / std::max(std::length(f32x2 { std::dot(dir, dpx), std::dot(dir, dpy) }), 1e-6);
+}
+
+export fn corner_radius(p: f32x2, radii: f32x4) -> f32 {
+	if p.x < 0.0 { return std::select(p.y < 0.0, radii.x, radii.y); }
+	return std::select(p.y < 0.0, radii.z, radii.w);
+}
+
+export fn ellipse_sdf(p: f32x2, r0: f32x2) -> f32 {
+	let r = std::max(r0, splat2(1e-4));
+	if std::abs(r.x - r.y) < 1e-4 { return std::length(p) - r.x; }
+	let k0 = std::length(p / r);
+	let k1 = std::length(p / (r * r));
+	if k1 > 1e-6 { return k0 * (k0 - 1.0) / k1; }
+	return -std::min(r.x, r.y);
+}
+
+/// The storage tables the clips read: the frame's and the replayed picture's.
+fn point_at(points: &storage [array; _]f32x2, rpoints: &storage [array; _]f32x2, ret: b32, k: u32) -> f32x2 with (u: Uniforms) {
+	if ret { return rpoints[u.rp.base.z + k]; }
+	return points[k];
+}
+
+fn winding_inside(winding: i32, evenodd: b32) -> b32 {
+	if evenodd { return (winding & 1) != 0; }
+	return winding != 0;
+}
+
+// Signed distance to a polygon (negative inside), with the nonzero or even-odd rule. A point past POLYGON_BREAK ends a contour: the
+// next one starts at the point after it, with no edge between them (a shape with holes).
+// The distance counts only the edges where the fill changes: an edge inside the filled region (a path over itself, two
+// contours that overlap) would otherwise give the pixels along it a partial coverage, a light seam through the fill. Hence two
+// passes: p's winding, then the distance to the edges whose other side is filled differently. Crossing an edge from the side
+// where `side` > 0 to the other takes one from the winding (and the reverse adds one), whatever the edge's direction: the
+// ray count below then no longer meets, or newly meets, that edge. Even-odd flips at every edge, so every edge counts there
+// (two coincident edges, which cancel, still draw their line: the case is left). Where an edge stops being a boundary half
+// way (it enters another contour) the distance near that crossing is to the rest of the boundary only: a concave corner of the
+// union, whose pixels are nearly full anyway.
+fn polygon_sdf(points: &storage [array; _]f32x2, rpoints: &storage [array; _]f32x2, p: f32x2, first: u32, count0: u32, evenodd: b32, ret: b32) -> f32 with (u: Uniforms) {
+	let count = std::min(count0, MAX_POLYGON_POINTS);
+	if count < 3 { return 1e9; }
+	let winding: i32 = 0;
+	let a = point_at(points, rpoints, ret, first + count - 1);
+	let starts = a.x > POLYGON_BREAK;
+	for let i: u32 = 0; i < count; i += 1 {
+		let b = point_at(points, rpoints, ret, first + i);
+		if b.x > POLYGON_BREAK { starts = true; continue; }
+		if starts { a = b; starts = false; continue; }
+		let e = b - a;
+		let w = p - a;
+		let side = e.x * w.y - e.y * w.x;
+		if a.y <= p.y {
+			if b.y > p.y && side > 0.0 { winding += 1; }
+		} else if b.y <= p.y && side < 0.0 {
+			winding -= 1;
+		}
+		a = b;
+	}
+	let inside = winding_inside(winding, evenodd);
+	let d: f32 = 1e30;
+	a = point_at(points, rpoints, ret, first + count - 1);
+	starts = a.x > POLYGON_BREAK;
+	for let i: u32 = 0; i < count; i += 1 {
+		let b = point_at(points, rpoints, ret, first + i);
+		if b.x > POLYGON_BREAK { starts = true; continue; }
+		if starts { a = b; starts = false; continue; }
+		let e = b - a;
+		let w = p - a;
+		// on the edge's line, the side the count above put p on: its ties (a.y <= p.y, side strictly signed) count p as moved
+		// right a little, and down much less
+		let side = e.x * w.y - e.y * w.x;
+		if side == 0.0 { side = -e.y; }
+		if side == 0.0 { side = e.x; }
+		if winding_inside(winding - std::select(side > 0.0, 1, -1), evenodd) != inside {
+			let q = w - e * std::saturate(std::dot(w, e) / std::max(std::dot(e, e), 1e-12));
+			d = std::min(d, std::dot(q, q));
+		}
+		a = b;
+	}
+	if inside { return -std::sqrt(d); }
+	return std::sqrt(d);
+}
+
+fn clip_sdf(points: &storage [array; _]f32x2, rpoints: &storage [array; _]f32x2, c: ClipShape, lp0: f32x2, ret: b32) -> f32 with (u: Uniforms) {
+	if c.kind == CLIP_ELLIPSE { return ellipse_sdf(lp0 - c.center, c.half_size); }
+	if c.kind == CLIP_POLYGON { return polygon_sdf(points, rpoints, lp0, c.first, c.count, (c.flags & CLIP_EVENODD) != 0, ret); }
+	let shape = corner_shape((c.flags & CLIP_CIRCLE) != 0);
+	let lp = lp0 - c.center;
+	return rect_sdf(shape, lp, c.half_size, corner_radius(lp, c.radii));
+}
+
+// Coverage of the (nested) clip shapes of the frame's table at a screen position.
+fn clip_coverage(clips: &storage [array; _]ClipShape, points: &storage [array; _]f32x2, rpoints: &storage [array; _]f32x2, screen: f32x2, idx0: u32) -> f32 with (u: Uniforms) {
+	let coverage: f32 = 1.0;
+	let idx = idx0;
+	for let k: i32 = 0; k < MAX_CLIP_DEPTH && idx != 0; k += 1 {
+		let c = clips[idx];
+		let lp = f32x2 { c.inv.x * screen.x + c.inv.z * screen.y + c.t.x, c.inv.y * screen.x + c.inv.w * screen.y + c.t.y };
+		coverage = coverage * std::saturate(0.5 - clip_sdf(points, rpoints, c, lp, false) * c.px);
+		idx = c.parent;
+	}
+	return coverage;
+}
+
+// Coverage of a picture's clips (each in the space of its slot, through the replay's matrix), then of the clips
+// around the replay.
+fn retained_clip_coverage(clips: &storage [array; _]ClipShape, points: &storage [array; _]f32x2, slots: &storage [array; _]Slot, rclips: &storage [array; _]ClipShape, rpoints: &storage [array; _]f32x2, screen: f32x2, idx0: u32) -> f32 with (u: Uniforms) {
+	let coverage: f32 = 1.0;
+	let idx = idx0;
+	let l = replay_mat();
+	let q = mat_apply(replay_inv(), screen);   // picture space
+	for let k: i32 = 0; k < MAX_CLIP_DEPTH && idx != 0; k += 1 {
+		let c = rclips[u.rp.base.y + idx];
+		let to_screen = l;
+		let lp = q;
+		if c.xform != 0 {
+			let s = slots[u.rp.base.x + c.xform];
+			to_screen = mat_mul(l, mat_make(s.abcd, s.ef.xy));
+			lp = mat_apply(mat_make(s.inv_abcd, s.inv_ef.xy), q);
+		}
+		// a plain rect under a uniform scale + translation: the scissor already cut it exactly (as push_clip does)
+		if !((c.flags & CLIP_SCISSOR) != 0 && mat_simple(to_screen)) {
+			coverage = coverage * std::saturate(0.5 - clip_sdf(points, rpoints, c, lp, true) * mat_scale(to_screen));
+		}
+		idx = c.parent;
+	}
+	return coverage * clip_coverage(clips, points, rpoints, screen, u.rp.misc.y);
+}
+
+export fn any_clip_coverage(clips: &storage [array; _]ClipShape, points: &storage [array; _]f32x2, slots: &storage [array; _]Slot, rclips: &storage [array; _]ClipShape, rpoints: &storage [array; _]f32x2, screen: f32x2, idx: u32) -> f32 with (u: Uniforms) {
+	if is_retained() { return retained_clip_coverage(clips, points, slots, rclips, rpoints, screen, idx); }
+	return clip_coverage(clips, points, rpoints, screen, idx);
+}
+
+////////////////////////////////
+// Gradients (CSS Images 4): see the gradient table layout in trame:render.
+
+fn grad_entry(grads: &storage [array; _]f32x4, rgrads: &storage [array; _]f32x4, k: u32) -> f32x4 with (u: Uniforms) {
+	if is_retained() { return rgrads[u.rp.base.w + k]; }
+	return grads[k];
+}
+
+export fn oklab_to_linear(c: f32x3) -> f32x3 {
+	let l_ = c.x + 0.3963377774 * c.y + 0.2158037573 * c.z;
+	let m_ = c.x - 0.1055613458 * c.y - 0.0638541728 * c.z;
+	let s_ = c.x - 0.0894841775 * c.y - 1.2914855480 * c.z;
+	let l = l_ * l_ * l_;
+	let m = m_ * m_ * m_;
+	let s = s_ * s_ * s_;
+	return f32x3 { 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+	              -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+	              -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s };
+}
+
+// CIE Lab (D50) to linear sRGB (D65, Bradford adaptation), as CSS Color 4.
+export fn lab_to_linear(c: f32x3) -> f32x3 {
+	let fy = (c.x + 16.0) / 116.0;
+	let fx = fy + c.y / 500.0;
+	let fz = fy - c.z / 200.0;
+	let e = 216.0 / 24389.0;
+	let k = 24389.0 / 27.0;
+	let x = std::select(fx * fx * fx > e, fx * fx * fx, (116.0 * fx - 16.0) / k);
+	let y = std::select(c.x > k * e, fy * fy * fy, c.x / k);
+	let z = std::select(fz * fz * fz > e, fz * fz * fz, (116.0 * fz - 16.0) / k);
+	let xyz = f32x3 { x * 0.3457 / 0.3585, y, z * (1.0 - 0.3457 - 0.3585) / 0.3585 };   // D50 white
+	let d65 = f32x3 { 0.9554734527042182 * xyz.x - 0.023098536874261423 * xyz.y + 0.0632593086610217 * xyz.z,
+	                 -0.028369706963208136 * xyz.x + 1.0099954580058226 * xyz.y + 0.021041398966943008 * xyz.z,
+	                  0.012314001688319899 * xyz.x - 0.020507696433477912 * xyz.y + 1.3303659366080753 * xyz.z };
+	return f32x3 { 3.2409699419045226 * d65.x - 1.537383177570094 * d65.y - 0.4986107602930034 * d65.z,
+	              -0.9692436362808796 * d65.x + 1.8759675015077202 * d65.y + 0.04155505740717559 * d65.z,
+	               0.05563007969699366 * d65.x - 0.20397695888897652 * d65.y + 1.0569715142428786 * d65.z };
+}
+
+// HSL (hue in degrees, s and l 0..1) to sRGB values.
+export fn hsl_to_srgb(c: f32x3) -> f32x3 {
+	let h = c.x - 360.0 * std::floor(c.x / 360.0);
+	let kv = (f32x3 { 0.0, 8.0, 4.0 } + h / 30.0) % splat3(12.0);
+	let a = c.y * std::min(c.z, 1.0 - c.z);
+	return splat3(c.z) - a * std::max(splat3(-1.0), std::min(std::min(kv - 3.0, 9.0 - kv), splat3(1.0)));
+}
+
+export fn hwb_to_srgb(c: f32x3) -> f32x3 {
+	let w = c.y;
+	let b = c.z;
+	if w + b >= 1.0 { let g2 = w / (w + b); return f32x3 { g2, g2, g2 }; }
+	return hsl_to_srgb(f32x3 { c.x, 1.0, 0.5 }) * (1.0 - w - b) + w;
+}
+
+export struct GradOut {
+	color:  f32x4,   // straight, in linear light or sRGB values (`srgb`)
+	srgb:   b32,
+	dither: b32,
+}
+
+export fn gradient_color(grads: &storage [array; _]f32x4, rgrads: &storage [array; _]f32x4, p: f32x2, h: u32) -> GradOut with (u: Uniforms) {
+	let hd = std::float_bits_to_uint(grad_entry(grads, rgrads, h));
+	let flags = hd.x;
+	let space = hd.y;
+	let n = std::min(hd.w, MAX_GRADIENT_STOPS);
+	let out: GradOut;
+	out.srgb = space == GSPACE_SRGB || space == GSPACE_HSL || space == GSPACE_HWB;
+	out.dither = (flags & GRAD_DITHER) != 0;
+	out.color = splat4(0.0);
+	let geom = grad_entry(grads, rgrads, h + 1);
+	let tile = grad_entry(grads, rgrads, h + 2);
+	let per = grad_entry(grads, rgrads, h + 3);
+	let q = p - tile.xy;
+	if tile.z > 0.0 {
+		let period = tile.z + per.x;
+		if (flags & GRAD_REPEAT_X) != 0 { q.x = q.x - std::floor(q.x / period) * period; }
+		if q.x < 0.0 || q.x > tile.z { return out; }
+	}
+	if tile.w > 0.0 {
+		let period = tile.w + per.y;
+		if (flags & GRAD_REPEAT_Y) != 0 { q.y = q.y - std::floor(q.y / period) * period; }
+		if q.y < 0.0 || q.y > tile.w { return out; }
+	}
+	let t: f32;
+	let kind = flags & 0xff;
+	if kind == GRAD_RADIAL {
+		t = std::length((q - geom.xy) / std::max(std::abs(geom.zw), splat2(1e-4)));
+	} else if kind == GRAD_CONIC {
+		let d = q - geom.xy;
+		let a = std::atan(d.x, -d.y);   // clockwise from up
+		t = std::fract((a - geom.z) / 6.283185307179586);
+	} else {
+		let d = geom.zw - geom.xy;
+		t = std::dot(q - geom.xy, d) / std::max(std::dot(d, d), 1e-12);
+	}
+	if (flags & GRAD_REPEATING) != 0 {
+		let span = per.w - per.z;
+		if span > 1e-6 { t = per.z + std::fract((t - per.z) / span) * span; }
+	}
+	let s0 = h + GRAD_HEADER;
+	let c: f32x4;
+	if n <= 1 || t <= grad_entry(grads, rgrads, s0 + 1).x {
+		c = grad_entry(grads, rgrads, s0);
+	} else if t >= grad_entry(grads, rgrads, s0 + 2 * (n - 1) + 1).x {
+		c = grad_entry(grads, rgrads, s0 + 2 * (n - 1));
+	} else {
+		let k: u32 = 1;
+		for k < n - 1 {
+			if t < grad_entry(grads, rgrads, s0 + 2 * k + 1).x { break; }
+			k += 1;
+		}
+		let pa = grad_entry(grads, rgrads, s0 + 2 * (k - 1) + 1);
+		let pb = grad_entry(grads, rgrads, s0 + 2 * k + 1).x;
+		let f: f32 = 1.0;
+		if pb > pa.x { f = (t - pa.x) / (pb - pa.x); }
+		if pa.y >= 0.0 {
+			// transition hint (CSS Images 4 3.5.3): the midpoint color sits at fraction pa.y of the interval
+			let hint = pa.y;
+			if hint <= 0.0 { f = 1.0; }
+			else if hint >= 1.0 { f = std::select(f >= 1.0, 1.0, 0.0); }
+			else { f = std::pow(std::saturate(f), std::log(0.5) / std::log(hint)); }
+		}
+		c = std::mix(grad_entry(grads, rgrads, s0 + 2 * (k - 1)), grad_entry(grads, rgrads, s0 + 2 * k), splat4(f));
+	}
+	if c.a <= 1e-7 { return out; }
+	let v = c.rgb;
+	// premultiplied: divide every component but a polar space's hue
+	if space == GSPACE_OKLCH || space == GSPACE_LCH { v = f32x3 { v.xy / c.a, v.z }; }
+	else if space == GSPACE_HSL || space == GSPACE_HWB { v = f32x3 { v.x, v.yz / c.a }; }
+	else { v = v / c.a; }
+	let rgb: f32x3;
+	if space == GSPACE_LINEAR { rgb = v; }
+	else if space == GSPACE_OKLAB { rgb = oklab_to_linear(v); }
+	else if space == GSPACE_OKLCH { let hr = std::radians(v.z); rgb = oklab_to_linear(f32x3 { v.x, v.y * std::cos(hr), v.y * std::sin(hr) }); }
+	else if space == GSPACE_LAB { rgb = lab_to_linear(v); }
+	else if space == GSPACE_LCH { let hr = std::radians(v.z); rgb = lab_to_linear(f32x3 { v.x, v.y * std::cos(hr), v.y * std::sin(hr) }); }
+	else if space == GSPACE_HSL { rgb = hsl_to_srgb(v); }
+	else if space == GSPACE_HWB { rgb = hwb_to_srgb(v); }
+	else { rgb = v; }
+	out.color = f32x4 { std::saturate(rgb), std::saturate(c.a) };
+	return out;
+}
+
+// Triangular noise of +-1 level of 8 bits at a screen pixel (dithering of gradients).
+export fn dither_noise(screen: f32x2) -> f32 {
+	let p = screen as u32x2;
+	let hsh = p.x * 1973 + p.y * 9277 + 26699;
+	hsh = (hsh ^ (hsh >> 13)) * 1274126177;
+	hsh = hsh ^ (hsh >> 16);
+	let a = (hsh & 0xffff) as f32 / 65535.0;
+	let b = (hsh >> 16) as f32 / 65535.0;
+	return (a + b - 1.0) / 255.0;
+}
+
+////////////////////////////////
+// Shadows: a gaussian of standard deviation `sigma` over a rounded rect. Along x the integral is exact (erf); along y
+// the rows of the straight middle part are exact too (the box is a product of two intervals there), the rows of the
+// corners are integrated with the midpoint rule over the part of the kernel that matters.
+
+fn erf_approx(x0: f32) -> f32 {
+	// Abramowitz & Stegun 7.1.26 (|error| < 1.5e-7)
+	let s = std::sign(x0);
+	let x = std::abs(x0);
+	let t = 1.0 / (1.0 + 0.3275911 * x);
+	let y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * std::exp(-x * x);
+	return s * y;
+}
+
+// The standard normal cumulative distribution.
+fn Phi(x: f32) -> f32 { return 0.5 + 0.5 * erf_approx(x * 0.7071067811865476); }
+
+const SHADOW_SAMPLES: i32 = 16;
+
+fn arc_part(p: f32x2, center: f32x2, r: f32, sx: f32, sy: f32, sigma: f32) -> f32 {
+	if r <= 0.0 { return 0.0; }
+	// sin a for the rows within 4 sigma of p
+	let s0 = sy * (p.y - 4.0 * sigma - center.y) / r;
+	let s1 = sy * (p.y + 4.0 * sigma - center.y) / r;
+	let lo = std::clamp(std::min(s0, s1), 0.0, 1.0);
+	let hi = std::clamp(std::max(s0, s1), 0.0, 1.0);
+	if hi <= lo { return 0.0; }
+	let inv = 1.0 / sigma;
+	// the edge of these rows lies within [center.x - r, center.x] or [center.x, center.x + r]: far from it, Phi is 0 or 1
+	let xa = std::select(sx < 0.0, center.x - r, center.x);
+	let xb = std::select(sx < 0.0, center.x, center.x + r);
+	if (p.x - xa) * inv < -5.0 { return 0.0; }
+	if (p.x - xb) * inv > 5.0 { return std::abs(Phi((p.y - (center.y + sy * r * lo)) * inv) - Phi((p.y - (center.y + sy * r * hi)) * inv)); }
+	let a0 = std::asin(lo);
+	let a1 = std::asin(hi);
+	let h = (a1 - a0) / SHADOW_SAMPLES as f32;
+	let acc: f32 = 0.0;
+	for let k: i32 = 0; k < SHADOW_SAMPLES; k += 1 {
+		let a = a0 + (k as f32 + 0.5) * h;
+		let sa = std::sin(a);
+		let ca = std::cos(a);
+		let dy = (p.y - (center.y + sy * r * sa)) * inv;
+		acc += std::exp(-0.5 * dy * dy) * Phi((p.x - (center.x + sx * r * ca)) * inv) * ca;
+	}
+	return acc * h * r * inv * 0.3989422804014327;
+}
+
+// The blurred coverage of a rounded rect (x0 y0 x1 y1, radii tl bl tr br) at p.
+export fn blurred_rrect(p0: f32x2, rect: f32x4, radii: f32x4, sigma: f32) -> f32 {
+	let c = (rect.xy + rect.zw) * 0.5;
+	let hs = std::max((rect.zw - rect.xy) * 0.5, splat2(0.0));
+	if hs.x <= 0.0 || hs.y <= 0.0 { return 0.0; }
+	let p = p0 - c;
+	let r = std::min(std::max(radii, splat4(0.0)), splat4(std::min(hs.x, hs.y)));
+	let inv = 1.0 / sigma;
+	// left edge: straight between the top-left and bottom-left arcs
+	let left = Phi((p.x + hs.x) * inv) * std::max(Phi((p.y + hs.y - r.x) * inv) - Phi((p.y - hs.y + r.y) * inv), 0.0)
+		+ arc_part(p, f32x2 { -hs.x + r.x, -hs.y + r.x }, r.x, -1.0, -1.0, sigma)
+		+ arc_part(p, f32x2 { -hs.x + r.y, hs.y - r.y }, r.y, -1.0, 1.0, sigma);
+	let right = Phi((p.x - hs.x) * inv) * std::max(Phi((p.y + hs.y - r.z) * inv) - Phi((p.y - hs.y + r.w) * inv), 0.0)
+		+ arc_part(p, f32x2 { hs.x - r.z, -hs.y + r.z }, r.z, 1.0, -1.0, sigma)
+		+ arc_part(p, f32x2 { hs.x - r.w, hs.y - r.w }, r.w, 1.0, 1.0, sigma);
+	return std::saturate(left - right);
+}
+
+// Antialiased coverage of a rounded rect (x0 y0 x1 y1, radii tl bl tr br, circular corners) at p, in units whose
+// screen rate of change is given by dpx / dpy.
+export fn rrect_coverage(p: f32x2, rect: f32x4, radii: f32x4, dpx: f32x2, dpy: f32x2) -> f32 {
+	let c = (rect.xy + rect.zw) * 0.5;
+	let hs = std::max((rect.zw - rect.xy) * 0.5, splat2(0.0));
+	let q = p - c;
+	let sd = rect_sdf_dir(Corner { 2.0, 1.0 }, q, hs, corner_radius(q, radii));
+	return std::saturate(0.5 - to_px(sd.x, sd.yz, dpx, dpy));
+}
+
+////////////////////////////////
+// Blend modes (CSS Compositing 1 section 10), on straight sRGB colors as browsers compute them.
+
+fn blend_channel(b: f32, s: f32, mode: u32) -> f32 {
+	if mode == BLEND_MULTIPLY { return b * s; }
+	if mode == BLEND_SCREEN { return b + s - b * s; }
+	if mode == BLEND_OVERLAY { return std::select(b <= 0.5, s * 2.0 * b, s + (2.0 * b - 1.0) - s * (2.0 * b - 1.0)); }
+	if mode == BLEND_DARKEN { return std::min(b, s); }
+	if mode == BLEND_LIGHTEN { return std::max(b, s); }
+	if mode == BLEND_COLOR_DODGE {
+		if b <= 0.0 { return 0.0; }
+		if s >= 1.0 { return 1.0; }
+		return std::min(1.0, b / (1.0 - s));
+	}
+	if mode == BLEND_COLOR_BURN {
+		if b >= 1.0 { return 1.0; }
+		if s <= 0.0 { return 0.0; }
+		return 1.0 - std::min(1.0, (1.0 - b) / s);
+	}
+	if mode == BLEND_HARD_LIGHT { return std::select(s <= 0.5, b * 2.0 * s, b + (2.0 * s - 1.0) - b * (2.0 * s - 1.0)); }
+	if mode == BLEND_SOFT_LIGHT {
+		if s <= 0.5 { return b - (1.0 - 2.0 * s) * b * (1.0 - b); }
+		let d = std::select(b <= 0.25, ((16.0 * b - 12.0) * b + 4.0) * b, std::sqrt(b));
+		return b + (2.0 * s - 1.0) * (d - b);
+	}
+	if mode == BLEND_DIFFERENCE { return std::abs(b - s); }
+	if mode == BLEND_EXCLUSION { return b + s - 2.0 * b * s; }
+	return s;
+}
+
+fn lum(c: f32x3) -> f32 { return std::dot(c, f32x3 { 0.3, 0.59, 0.11 }); }
+
+fn clip_color(c0: f32x3) -> f32x3 {
+	let c = c0;
+	let l = lum(c);
+	let n = std::min(c.r, std::min(c.g, c.b));
+	let x = std::max(c.r, std::max(c.g, c.b));
+	if n < 0.0 { c = l + (c - l) * l / std::max(l - n, 1e-6); }
+	if x > 1.0 { c = l + (c - l) * (1.0 - l) / std::max(x - l, 1e-6); }
+	return c;
+}
+
+fn set_lum(c: f32x3, l: f32) -> f32x3 { return clip_color(c + (l - lum(c))); }
+
+fn sat_of(c: f32x3) -> f32 { return std::max(c.r, std::max(c.g, c.b)) - std::min(c.r, std::min(c.g, c.b)); }
+
+fn set_sat(c: f32x3, s: f32) -> f32x3 {
+	let mx = std::max(c.r, std::max(c.g, c.b));
+	let mn = std::min(c.r, std::min(c.g, c.b));
+	if mx > mn { return (c - mn) * s / (mx - mn); }
+	return splat3(0.0);
+}
+
+fn blend_color(b: f32x3, s: f32x3, mode: u32) -> f32x3 {
+	if mode == BLEND_HUE { return set_lum(set_sat(s, sat_of(b)), lum(b)); }
+	if mode == BLEND_SATURATION { return set_lum(set_sat(b, sat_of(s)), lum(b)); }
+	if mode == BLEND_COLOR { return set_lum(s, lum(b)); }
+	if mode == BLEND_LUMINOSITY { return set_lum(b, lum(s)); }
+	return f32x3 { blend_channel(b.r, s.r, mode), blend_channel(b.g, s.g, mode), blend_channel(b.b, s.b, mode) };
+}
+
+// Source (the layer) over backdrop through `mode`; both and the result are premultiplied in the target's space (the
+// formulas run on straight sRGB values: converted in and out only for a linear target).
+export fn blend_composite(src: f32x4, dst: f32x4, mode: u32) -> f32x4 with (u: Uniforms) {
+	let as_ = std::saturate(src.a);
+	let ab = std::saturate(dst.a);
+	let cs = splat3(0.0);
+	if as_ > 0.0 { cs = convert_space(src.rgb / as_, u.g.target_space, SPACE_SRGB); }
+	let cb = splat3(0.0);
+	if ab > 0.0 { cb = convert_space(dst.rgb / ab, u.g.target_space, SPACE_SRGB); }
+	cs = std::saturate(cs);
+	cb = std::saturate(cb);
+	let ao: f32;
+	let co: f32x3;   // premultiplied sRGB
+	if mode == BLEND_PLUS_LIGHTER {
+		ao = std::min(1.0, as_ + ab);
+		co = std::min(splat3(1.0), cs * as_ + cb * ab);
+	} else if mode == BLEND_PLUS_DARKER {
+		ao = std::min(1.0, as_ + ab);
+		co = std::max(splat3(0.0), splat3(ao) - (as_ - cs * as_) - (ab - cb * ab));
+	} else {
+		let mixed = (1.0 - ab) * cs + ab * std::saturate(blend_color(cb, cs, mode));
+		ao = as_ + ab * (1.0 - as_);
+		co = as_ * mixed + (1.0 - as_) * ab * cb;
+	}
+	if ao <= 0.0 { return splat4(0.0); }
+	return f32x4 { convert_space(std::saturate(co / ao), SPACE_SRGB, u.g.target_space) * ao, ao };
+}
+
+// A bilinear sample of texel position `tc` (continuous, in texels) of `image` with a transparent one-texel border
+// around it: Direct3D's border address mode, which not every API has. Clamp-to-edge sampling scaled by the part of the
+// bilinear footprint that lies inside is the same thing.
+fn sample_border(tx: Textures, tc: f32x2, dim: f32x2) -> f32x4 {
+	let inside = std::clamp(tc + 0.5, splat2(0.0), splat2(1.0)) * std::clamp(dim + 0.5 - tc, splat2(0.0), splat2(1.0));
+	let s = [sampled; 2]f32 { tx.image, tx.samp_img };
+	return s.sample(std::clamp(tc, splat2(0.0), dim) / dim, std::Level { 0.0 }) * (inside.x * inside.y);
+}
+
+export struct Texel {
+	t:     f32x4,
+	space: u32,
+}
+
+// The texel of a layer composite (FLAG_LAYER: at uv, texels of the layer) or a backdrop (FLAG_SCREEN: at the screen
+// pixel) as a filter chain left it: fetched one for one, or sampled bilinearly from a reduced image (FLAG_SCALED), then
+// through its color matrices (FLAG_MATRIX: a Color pass done here instead of in a target of its own). `space` is the
+// texel's space, sRGB after the matrices.
+export fn layer_texel(grads: &storage [array; _]f32x4, tx: Textures, i: PSIn, screen: f32x2, space0: u32) -> Texel {
+	let flags = i.extra.z;
+	let dim = tx.image.dimensions() as f32x2;
+	let t: f32x4;
+	let space = space0;
+	if (flags & FLAG_SCREEN) != 0 {
+		if (flags & FLAG_SCALED) != 0 {
+			// edges repeat (a backdrop); tex_size (style.w) is the scale
+			let tc = std::clamp((screen - i.src.xy) * i.style.w, splat2(0.5), std::max(i.src.zw - 0.5, splat2(0.5)));
+			t = sample_border(tx, tc, dim);
+		} else {
+			let tc = std::clamp(std::floor(screen - i.src.xy) as i32x2, i32x2 { 0, 0 }, std::max(i.src.zw as i32x2 - 1, i32x2 { 0, 0 }));
+			t = tx.image[...tc];
+		}
+	} else if (flags & FLAG_SCALED) != 0 {
+		// transparent past the reduced image (its ring, the texture's border)
+		t = sample_border(tx, std::min(i.uv, i.src.zw + 0.5), dim);
+	} else {
+		t = tx.image[...(std::floor(i.uv) as i32x2)];
+	}
+	if (flags & FLAG_MATRIX) != 0 {
+		let base = i.extra.w;
+		let n = std::min((grads[base].x + 0.5) as u32, 8);
+		let v = f32x4 { 0.0, 0.0, 0.0, t.a };
+		if t.a > 0.0 { v = f32x4 { convert_space(t.rgb / t.a, space, SPACE_SRGB), t.a }; }
+		for let k: u32 = 0; k < n; k += 1 {
+			let e = base + 1 + k * 5;
+			v = std::saturate(f32x4 { std::dot(grads[e], v), std::dot(grads[e + 1], v), std::dot(grads[e + 2], v), std::dot(grads[e + 3], v) } + grads[e + 4]);
+		}
+		t = f32x4 { v.rgb * v.a, v.a };
+		space = SPACE_SRGB;
+	}
+	return { t, space };
+}
+
+// A texel of a layer drawn through a homography (FLAG_PROJECT): the pixel's footprint in the layer is an ellipse, the image of the
+// pixel's square through the Jacobian (duvx, duvy) of the layer position. Anisotropic filtering: taps along the ellipse's long axis
+// (at most p0.x of them), each one trilinear at the mip level of the rest of the footprint, so a plane seen at a slant is sharp
+// across and smooth along, and a plane that is far or small is not aliased. Without mips (p0.z = 0) the level is 0 and the taps
+// are one texel apart. Reads stay inside the valid texels (src, the varying holding colors[3]) by the margin the level needs, so
+// nothing leaks in from the pooled texture around the layer.
+fn proj_texel(tx: Textures, i: PSIn, duvx: f32x2, duvy: f32x2) -> f32x4 {
+	let dim = tx.image.dimensions(0) as f32x2;
+	let a = std::dot(duvx, duvx);
+	let b = std::dot(duvx, duvy);
+	let c = std::dot(duvy, duvy);
+	let half_tr = 0.5 * (a + c);
+	let disc = std::sqrt(std::max(half_tr * half_tr - (a * c - b * b), 0.0));
+	let lmaj = std::sqrt(half_tr + disc);
+	let lmin = std::sqrt(std::max(half_tr - disc, 0.0));
+	// the long axis in layer space: the eigenvector of the Jacobian's Gram matrix for the larger eigenvalue, as a combination of
+	// the two derivatives
+	let ev = f32x2 { 1.0, 0.0 };
+	if std::abs(b) > 1e-12 * (a + c) { ev = f32x2 { b, half_tr + disc - a }; } else if c > a { ev = f32x2 { 0.0, 1.0 }; }
+	ev = ev / std::max(std::length(ev), 1e-12);
+	let major = ev.x * duvx + ev.y * duvy;
+	let major_len = std::max(std::length(major), 1e-12);
+	major = major / major_len * lmaj;
+	let level: f32 = 0.0;
+	let n: f32 = 1.0;
+	if i.p0.z > 0.5 {
+		n = std::clamp(std::ceil(lmaj / std::max(lmin, 1e-3) - 0.05), 1.0, std::max(i.p0.x, 1.0));
+		level = std::clamp(std::log2(std::max(std::max(lmaj / n, lmin), 1.0)), 0.0, 15.0);
+	} else {
+		n = std::clamp(std::ceil(lmaj - 0.05), 1.0, std::max(i.p0.x, 1.0));
+	}
+	let m = 0.5 * std::exp2(std::ceil(level));
+	let lo = i.src.xy + m;
+	let hi = std::max(i.src.zw - m, lo);
+	let acc = splat4(0.0);
+	let cnt = n as u32;
+	let s = [sampled; 2]f32 { tx.image, tx.samp_img };
+	for let k: u32 = 0; k < cnt; k += 1 {
+		let o = (k as f32 + 0.5) / n - 0.5;
+		acc += s.sample(std::clamp(i.uv + major * o, lo, hi) / dim, std::Level { level });
+	}
+	return acc / n;
+}
+
+/// The pixel stage of an instance (rect.wgsl's ps_main), at the fragment's position `pos`: the color (premultiplied, in the
+/// target's blend space), and what its alpha is, per colour stripe, as a share of it (text with a coverage per stripe:
+/// ps_main_dual blends by it).
+export fn shade(clips: &storage [array; _]ClipShape, points: &storage [array; _]f32x2, grads: &storage [array; _]f32x4,
+                slots: &storage [array; _]Slot, rclips: &storage [array; _]ClipShape, rpoints: &storage [array; _]f32x2,
+                rgrads: &storage [array; _]f32x4, tx: Textures, i: PSIn, pos: f32x4) -> (f32x4, f32x3) with (u: Uniforms) {
+	let lcd_weight = f32x3 { 1.0, 1.0, 1.0 };
+	let p = i.rect_pos;
+	// derivatives first, outside any branch: local units per screen pixel (constant per primitive), texture LOD
+	let dpx = std::dpdx(p);
+	let dpy = std::dpdy(p);
+	let duvx = std::dpdx(i.uv);
+	let duvy = std::dpdy(i.uv);
+	let ldx = std::dpdx(i.lpos);   // instance units per screen pixel (gradients, shadows)
+	let ldy = std::dpdy(i.lpos);
+	let xf = i.extra.x != 0;
+	let kind = (i.style.z + 0.5) as u32;
+	let shape = corner_shape((i.extra.z & FLAG_CIRCLE) != 0);
+	// straight color in the target's space
+	let color = i.color;
+	if color.a > 0.0 { color = f32x4 { color.rgb / color.a, color.a }; } else { color = f32x4 { 0.0, 0.0, 0.0, color.a }; }
+	color = f32x4 { convert_space(color.rgb, lerp_space(i.extra.z), u.g.target_space), color.a };
+	let tex_space = SPACE_LINEAR;
+	if (i.extra.z & FLAG_TEX_SRGB) != 0 { tex_space = SPACE_SRGB; }
+	let screen = pos.xy + u.g.target_origin;
+	let clipped = i.extra.y != 0 || u.rp.misc.y != 0;
+	let project = (i.extra.z & FLAG_PROJECT) != 0;
+	// (return transparent, never kill/discard: a projected quad is always alpha-blended, never in the opaque pass or
+	// FLAG_BLEND, and any discard in ps_main disables Early-Z across every pipeline and triggers WARP 1.0.22 device removal)
+	if project && !inside_cuts(i) { return f32x4 { 0.0, 0.0, 0.0, 0.0 }, lcd_weight; }
+	if (i.extra.z & FLAG_BLEND) != 0 {
+		// the layer's texel and what lay under it; the batch writes the result (no hardware blending)
+		let lt = layer_texel(grads, tx, i, screen, tex_space);
+		let s = convert_premul(lt.t, lt.space, u.g.target_space) * color.a;
+		let d = tx.backdrop[...(std::floor(screen - i.radii.xy) as i32x2)];
+		let o = blend_composite(s, d, (i.extra.z >> BLEND_SHIFT) & 0xff);
+		let cov: f32 = 1.0;
+		if clipped { cov = any_clip_coverage(clips, points, slots, rclips, rpoints, screen, i.extra.y); }
+		// (every output in [0, 1]: an 8-bit target clamps it, a half-float one keeps it, and what is kept past it made holes;
+		// src/md/infrastructure/frame-formats.md)
+		return std::saturate(std::mix(d, o, splat4(cov))), lcd_weight;
+	}
+	let lp = i.lpos;
+	if kind == KIND_SHADOW {
+		let sigma = i.p2.x;
+		let sflags = (i.p2.y + 0.5) as u32;
+		// below a third of a screen pixel the blur is invisible: the shape's antialiased coverage
+		let px_per_unit = 1.0 / std::max(std::length(f32x2 { std::length(ldx), std::length(ldy) }) * 0.7071067811865476, 1e-6);
+		// the other rect first: where it hides everything (inside the box of an outer shadow, outside the padding box of
+		// an inset one), nothing to blur
+		let other: f32 = 0.0;
+		if (sflags & (SHADOW_INSET | SHADOW_HOLE)) != 0 { other = rrect_coverage(lp, i.p0, i.p1, ldx, ldy); }
+		let keep = 1.0 - other;
+		if (sflags & SHADOW_INSET) != 0 { keep = other; }
+		if keep <= 0.0 { return f32x4 { 0.0, 0.0, 0.0, 0.0 }, lcd_weight; }
+		let mask: f32;
+		if sigma * px_per_unit < 0.33 { mask = rrect_coverage(lp, i.src, i.radii, ldx, ldy); } else { mask = blurred_rrect(lp, i.src, i.radii, sigma); }
+		if (sflags & SHADOW_INSET) != 0 { mask = keep * (1.0 - mask); } else { mask = keep * mask; }
+		color.a = color.a * mask;
+		if clipped { color.a = color.a * any_clip_coverage(clips, points, slots, rclips, rpoints, screen, i.extra.y); }
+		return std::saturate(color), lcd_weight;
+	}
+	let dither = false;
+	if kind == KIND_GRADIENT {
+		let gr = gradient_color(grads, rgrads, lp, i.extra.w);
+		dither = gr.dither;
+		color = f32x4 { convert_space(gr.color.rgb, std::select(gr.srgb, SPACE_SRGB, SPACE_LINEAR), u.g.target_space), color.a * gr.color.a };
+	}
+	if kind == KIND_GLYPH {
+		if (i.extra.z & FLAG_LCD) != 0 && !xf {
+			// a pixel's three coverages, side by side in the atlas. Where the target has one alpha they are averaged: the same
+			// glyph is right in a layer (a transformed one reads the row as a finer bitmap, below)
+			let page = std::max(i.style.w, 1.0);
+			let t = i.uv * page;
+			let s0 = i.src.xy * page;
+			let s1 = i.src.zw * page;
+			let x0 = std::min(s0.x + std::floor((t.x - s0.x) / 3.0) * 3.0, s1.x - 3.0) as i32;
+			let y0 = std::clamp(std::floor(t.y), s0.y, s1.y - 1.0) as i32;
+			let c3 = f32x3 { text_coverage(tx.atlas[x0, y0].r, i),
+			                 text_coverage(tx.atlas[x0 + 1, y0].r, i),
+			                 text_coverage(tx.atlas[x0 + 2, y0].r, i) };
+			let mean = (c3.x + c3.y + c3.z) / 3.0;
+			lcd_weight = c3 / std::max(mean, 1.0 / 1024.0);
+			color.a = color.a * mean;
+		} else {
+			// coverage from the atlas, kept inside the glyph's cell (a transformed quad is grown past it)
+			let h = 0.5 / std::max(i.style.w, 1.0);
+			let s = [sampled; 2]f32 { tx.atlas, tx.samp };
+			let cov = s.sample(std::clamp(i.uv, i.src.xy + h, i.src.zw - h), std::Grad { duvx, duvy }).r;
+			color.a = color.a * text_coverage(cov, i);
+		}
+		if xf {
+			let sd = rect_sdf_dir(shape, p, i.half_size, 0.0);
+			color.a = color.a * std::saturate(0.5 - to_px(sd.x, sd.yz, dpx, dpy));
+		}
+	} else {
+		if kind == KIND_IMAGE {
+			let dim = tx.image.dimensions() as f32x2;
+			let uv = i.uv / dim;
+			let texel: f32x4;
+			// a layer is composited pixel for pixel: fetch, never filter (filter weights would leak the transparent
+			// texels around its edges)
+			if (i.extra.z & FLAG_PROJECT) != 0 {
+				texel = proj_texel(tx, i, duvx, duvy);
+			} else if (i.extra.z & (FLAG_LAYER | FLAG_SCREEN)) != 0 {
+				let lt = layer_texel(grads, tx, i, screen, tex_space);
+				texel = lt.t;
+				tex_space = lt.space;
+			} else if (i.extra.z & FLAG_IMAGE_NEAREST) != 0 || ((i.extra.z & FLAG_IMAGE_PIXELATED) != 0 && std::max(std::dot(duvx, duvx), std::dot(duvy, duvy)) <= 1.001) {
+				// nearest neighbour without extra samplers (works on GL without splitting batches); pixelated switches back to trilinear when minifying
+				let idim = dim as i32x2;
+				let max_tc = std::max(idim - 1, i32x2 { 0, 0 });
+				let tc: i32x2;
+				if (i.extra.z & FLAG_TILE) != 0 {
+					let wrapped = i.uv - std::floor(i.uv / dim) * dim;
+					tc = std::clamp(std::floor(wrapped) as i32x2, i32x2 { 0, 0 }, max_tc);
+				} else {
+					let lo = std::clamp(std::floor(std::min(i.src.xy, i.src.zw)) as i32x2, i32x2 { 0, 0 }, max_tc);
+					let hi = std::clamp(std::ceil(std::max(i.src.xy, i.src.zw)) as i32x2 - 1, lo, max_tc);
+					tc = std::clamp(std::floor(i.uv) as i32x2, lo, hi);
+				}
+				texel = tx.image[...tc];
+			} else if (i.extra.z & FLAG_TILE) != 0 {
+				let s = [sampled; 2]f32 { tx.image, tx.samp_wrap };
+				texel = s.sample(uv, std::Grad { duvx / dim, duvy / dim });
+			} else {
+				let h = 0.5 / dim;   // never filter in texels outside the source rect (sprite sheets)
+				let s = [sampled; 2]f32 { tx.image, tx.samp_img };
+				texel = s.sample(std::clamp(uv, i.src.xy / dim + h, i.src.zw / dim - h), std::Grad { duvx / dim, duvy / dim });
+			}
+			// stored premultiplied, blended straight
+			let straight = splat3(0.0);
+			if texel.a > 0.0 { straight = texel.rgb / texel.a; }
+			color = f32x4 { color.rgb * convert_space(straight, tex_space, u.g.target_space), color.a * texel.a };
+		}
+		if (i.extra.z & FLAG_PLAIN) == 0 {
+			let r: f32 = 0.0;
+			if !project { r = corner_radius(p, i.radii); }
+			let border = i.style.x;
+			let soft = i.style.y;
+			let coverage: f32;
+			if soft > 1.0 {
+				// soft shape (shadows, glows): the edge fades over 2*soft pixels inside the rect
+				let s = rect_sdf(shape, p, i.half_size - soft * 2.0, std::max(r - soft * 2.0, 0.0));
+				coverage = 1.0 - std::smoothstep(0.0, soft * 2.0, s);
+			} else {
+				let sd = rect_sdf_dir(shape, p, i.half_size, r);
+				let s = sd.x;
+				if xf { s = to_px(s, sd.yz, dpx, dpy); }
+				coverage = std::saturate(0.5 - s);
+				if border > 0.0 {
+					let id = rect_sdf_dir(shape, p, i.half_size - border, std::max(r - border, 0.0));
+					let inner = id.x;
+					if xf { inner = to_px(inner, id.yz, dpx, dpy); }
+					coverage = coverage * std::saturate(inner + 0.5);
+					coverage = edge_like_srgb(coverage, color.rgb, i.src * std::max(i.style.w, 1.0));
+				}
+			}
+			color.a = color.a * coverage;
+		}
+	}
+	if clipped { color.a = color.a * any_clip_coverage(clips, points, slots, rclips, rpoints, screen, i.extra.y); }
+	if dither && color.a > 0.0 {
+		// against banding: noise in the target's 8-bit encoding
+		let n = dither_noise(screen);
+		if u.g.target_space == SPACE_SRGB { color = f32x4 { std::saturate(color.rgb + n), color.a }; }
+		else { color = f32x4 { srgb_decode(srgb_encode(color.rgb) + n), color.a }; }
+	}
+	return std::saturate(color), lcd_weight;
+}
+
+////////////////////////////////
+// Application shaders (app.bento, docs/shaders.md): a program's module `app` exports
+//     fn shade(a: rect::AppIn, params: &storage [array; _]f32x4, t: rect::AppTextures) -> f32x4
+// the color of one pixel of the rectangle: LINEAR light, STRAIGHT alpha.
+
+/// A pixel of an application shader's rectangle.
+export struct AppIn {
+	uv:    f32x2,   // position in the rectangle: (0, 0) top-left, (1, 1) bottom-right (outside 0..1 on the antialiased rim)
+	pos:   f32x2,   // the same in local units (what the application drew the rectangle in), from the top-left corner
+	size:  f32x2,   // size of the rectangle, local units
+	px:    f32,     // screen pixels per local unit (the scale the transforms give the rectangle)
+	frag:  f32x2,   // the pixel in the render target (a layer is its own target)
+	space: u32,     // blend space of the target: 0 linear, 1 sRGB (the color returned is linear either way)
+	base:  u32,     // the draw's first parameter in `params` (param reads it)
+}
+
+/// The textures of the draw (a slot the draw did not fill is a 1 x 1 transparent texture) and the renderer's samplers:
+/// samp_img trilinear and clamped, samp_wrap trilinear and repeated, samp bilinear.
+export struct AppTextures {
+	tex0:      [texture; 2]f32,
+	tex1:      [texture; 2]f32,
+	tex2:      [texture; 2]f32,
+	tex3:      [texture; 2]f32,
+	samp:      sampler,
+	samp_img:  sampler,
+	samp_wrap: sampler,
+}
+
+/// The k-th vec4 of the draw's parameters.
+export fn param(params: &storage [array; _]f32x4, a: AppIn, k: u32) -> f32x4 { return params[a.base + k]; }

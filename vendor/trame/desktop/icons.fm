@@ -1,0 +1,45 @@
+#module desktop
+
+// The system's icon of a file or a folder, as its file manager shows it: on Linux the icon theme of the person's desktop
+// (the Icon Theme specification: the type of the file from shared-mime-info, the theme and the themes it inherits, the
+// size nearest to the one asked; PNG files decoded, SVG files rendered by librsvg); on Windows the shell's icon of the
+// path. See docs/desktop.md, "Icons".
+
+base :: #import "../base"
+#import "std:memory"
+
+
+// An icon: straight (not premultiplied) RGBA8, row by row from the top.
+File_Icon :: struct {
+	rgba: []u8,
+	size: [2]int,
+}
+
+file_icon_destroy :: proc(icon: ^File_Icon, allocator: Allocator = context.allocator) {
+	memory.free(icon.rgba, allocator)
+	icon^ = {}
+}
+
+// What decides the icon of `path`: two paths with the same key have the same icon (a program keeps one picture per key
+// and size). `folder`: the path is a folder (the caller knows; no call to the system is made for it).
+file_icon_key :: proc(path: string, folder: bool, allocator: Allocator = context.allocator) -> string {
+	return icon_key_native(path, folder, allocator)
+}
+
+// The icon of `path`, about `size` pixels square (the nearest the system has, or rendered at that size). `choose`, when
+// above 0: the size the theme's file is chosen by, the picture still made at `size` (a theme whose small icons are
+// monochrome, Papirus's, gives its coloured ones from 24). ok is false when the system has none to give. It reads files:
+// call it from a worker, not from the interface's thread.
+file_icon :: proc(path: string, folder: bool, size: int, choose: int = 0, allocator: Allocator = context.allocator) -> (icon: File_Icon, ok: bool) {
+	return icon_of_path_native(path, folder, size, choose > 0 ? choose : size, allocator)
+}
+
+
+// The icon named `name` in the person's icon theme (a desktop entry's Icon= key: "firefox"), about `size` pixels square:
+// the theme, the themes it inherits, hicolor, then the pixmaps folder of each data directory. An absolute path is the
+// file itself (a PNG or an SVG). ok is false when there is none, and on systems other than Linux. It reads files: call it
+// once per name and size, or from a worker.
+theme_icon :: proc(name: string, size: int, allocator: Allocator = context.allocator, loc := #caller_location) -> (icon: File_Icon, ok: bool) {
+	base.blocking("desktop.theme_icon", loc)
+	return theme_icon_native(name, size, allocator)
+}

@@ -1,0 +1,66 @@
+#module devtools
+
+// Demo states: screens that need an account (a vault unlocked, a PIN asked), entered by a tool for a picture
+// (src/md/features/demo-states.md). Toolkit.demoStates lists the names, Toolkit.demoState {name} enters one.
+
+#import "base:runtime"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:encoding/json"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// A state's procedure: it sets the program's state in memory, never the person's files.
+Demo_Enter :: proc(user: rawptr)
+
+@(private)
+Demo_State :: struct {
+	name:  string,   // (the heap's)
+	enter: Demo_Enter,
+	user:  rawptr,
+}
+
+// Registers a state a tool can enter by `name` (stable: a script holds it, "vault.unlocked"). Once, on the interface
+// thread, after start_from_env. A name registered again replaces the first. With a nil server (no TRAME_DEVTOOLS),
+// and in a build without the endpoint, it does nothing.
+demo_state :: proc(srv: ^Server, name: string, enter: Demo_Enter, user: rawptr = nil) {
+	#if TRAME_DEVTOOLS {
+		if srv == nil || name == "" || enter == nil { return }
+		for &d in collections.to_slice(&srv.demos) {
+			if d.name == name { d.enter, d.user = enter, user; return }
+		}
+		collections.append(&srv.demos, Demo_State{(strings.clone(name, os.heap_allocator()) or_else ""), enter, user})
+	}
+}
+
+@(private)
+demos_destroy :: proc(srv: ^Server) {
+	for d in collections.to_slice(&srv.demos) { memory.free(d.name, os.heap_allocator()) }
+	collections.destroy(&srv.demos)
+}
+
+// Toolkit.demoStates: the names, in the order of registration.
+@(private)
+demo_list :: proc(sb: ^strings.Builder, srv: ^Server) {
+	strings.builder_write_string(sb, `{"names":[`)
+	for d, i in collections.to_slice(&srv.demos) {
+		if i > 0 { strings.builder_write_byte(sb, ',') }
+		strings.builder_write_string(sb, (json.quote(d.name, context.temp_allocator) or_else `""`))
+	}
+	strings.builder_write_string(sb, "]}")
+}
+
+// Toolkit.demoState: runs the state's procedure here, on the interface thread before this frame's build, so that build
+// shows it. "": done; else why not (a typo lists what exists, so a script never takes a picture of the wrong screen).
+@(private)
+demo_enter :: proc(srv: ^Server, name: string) -> string {
+	if name == "" { return "demoState: a name" }
+	for d in collections.to_slice(&srv.demos) {
+		if d.name == name { d.enter(d.user); return "" }
+	}
+	if srv.demos.count == 0 { return fmt.temp("demoState: no state '{}': this program registers none", name) }
+	names := (memory.make_slice(string, srv.demos.count, context.temp_allocator) or_else nil)
+	for d, i in collections.to_slice(&srv.demos) { names[i] = d.name }
+	return fmt.temp("demoState: no state '{}' (known: {})", name, (strings.join(names, ", ", context.temp_allocator) or_else ""))
+}

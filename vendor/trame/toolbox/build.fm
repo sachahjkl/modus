@@ -1,0 +1,75 @@
+#module toolbox
+
+// What a build makes once: an output beside a stamp, the hash of what it is made from. A second build with the same sources
+// finds the stamp as expected and does nothing.
+
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "../fsx"
+#import "std:collections"
+
+// The stamp beside a library build_c_lib makes.
+C_LIB_STAMP :: "STAMP"
+
+// Writes `text` at `path`, its folder made, unless the file holds it already: a generated file that did not change keeps
+// its time, so what is built from it is not built again. The toolkit's one writer of a generated file (a stamp too).
+write_if_changed :: proc(path, text: string) -> bool {
+	if old, err := os.read_entire_file(path, context.temp_allocator); err == .None && string(old) == text { return true }
+	_ = os.make_directory_all(filepath.parent(path))
+	return os.write_entire_file(path, transmute([]u8)text) == .None
+}
+
+// Writes the stamp `text` at `path`: its format, this system's line end (STAMP_NEWLINE), over write_if_changed.
+write_stamp :: proc(path, text: string) -> bool {
+	return write_if_changed(path, fmt.temp("{}{}", text, STAMP_NEWLINE))
+}
+
+// The output is there and the stamp beside it says `expected` (its line end aside).
+stamp_holds :: proc(output, stamp, expected: string) -> bool {
+	if !os.exists(output) { return false }
+	text, err := os.read_entire_file(stamp, context.temp_allocator)
+	return err == .None && strings.trim_space(string(text)) == expected
+}
+
+// The stamp of a C library: the SHA-256 of the SHA-256 of each source (headers too), in their order, and of the flags.
+// ok = false: a source cannot be read.
+c_lib_stamp :: proc(sources, cflags: []string) -> (stamp: string, ok: bool) {
+	b := strings.builder_make(0, context.temp_allocator)
+	for s in sources {
+		sum := sha256_file(s) or_return
+		fmt.write(&b, "{} {}\n", sum, filepath.base_name(s))
+	}
+	joined, _ := strings.join(cflags, " ", context.temp_allocator)
+	fmt.write(&b, "{}\n", joined)
+	return sha256_hex(transmute([]u8)strings.to_string(&b)), true
+}
+
+// A static C library, <out>/lib<name>.a, from `sources` (the .c files compiled with cc and `cflags`, each other file, a
+// header, hashed only), unless the stamp beside it (<out>/C_LIB_STAMP) says it is made of these sources and flags.
+// cc and ar from the PATH (Linux, macOS).
+build_c_lib :: proc(name: string, sources: []string, out: string, cflags: []string) -> bool {
+	lib, stamp_file := fmt.temp("{}/lib{}.a", out, name), fmt.temp("{}/{}", out, C_LIB_STAMP)
+	stamp := c_lib_stamp(sources, cflags) or { _ = os.write_standard_error(fmt.temp("{}: a source cannot be read\n", name)); return false }
+	if stamp_holds(lib, stamp_file, stamp) { return true }
+	if !fsx.make_dirs(out) { _ = os.write_standard_error(fmt.temp("{} cannot be made\n", out)); return false }
+	objects := collections.array_make(string, 0, context.temp_allocator)
+	for s in sources {
+		if !strings.has_suffix(s, ".c") { continue }
+		object := fmt.temp("{}/{}.o", out, filepath.stem(s))
+		cmd := collections.array_make(string, 0, context.temp_allocator)
+		collections.append_slice(&cmd, []string{"cc", "-c", s, "-o", object})
+		collections.append_slice(&cmd, cflags)
+		if !run(collections.to_slice(&cmd), {echo = true}) { return false }
+		collections.append(&objects, object)
+	}
+	_ = os.remove(lib)   // (ar adds to what is there)
+	cmd := collections.array_make(string, 0, context.temp_allocator)
+	collections.append_slice(&cmd, []string{"ar", "rcs", lib})
+	collections.append_slice(&cmd, collections.to_slice(&objects))
+	if !run(collections.to_slice(&cmd), {echo = true}) { return false }
+	if !write_stamp(stamp_file, stamp) { _ = os.write_standard_error(fmt.temp("{} cannot be written\n", stamp_file)); return false }
+	_ = os.write_standard_output(fmt.temp("built {}\n", lib))
+	return true
+}

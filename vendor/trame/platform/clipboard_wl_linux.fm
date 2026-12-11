@@ -1,0 +1,496 @@
+#+build linux
+#module platform
+
+// The Wayland clipboard owner: a full wl_data_source that offers the toolkit's flavours (text,
+// HTML, PNG, text/uri-list, x-special/gnome-copied-files, application/x-kde-cutselection) to other clients, answers wl_data_source.send by writing the bytes to the fd the
+// compositor hands over, and gives the selection up on cancelled; and the read side, wl_data_offer.receive over a
+// pipe, read without blocking the UI loop. There is no primary (middle-click) selection on Wayland.
+//
+// The clip store holds what this process put on the clipboard; here we expose it to the
+// compositor. A get of a flavour another client owns reads it back over the selection transport.
+
+#import "base:runtime"
+#import "std:slice"
+#import "std:strings"
+thread :: #import "std:threads"
+#import "std:sys/posix"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// The MIME types the toolkit offers, in the order a paste target prefers them. Text has two aliases because clients
+// ask for either.
+@(private) WL_MIME_TEXT  :: "text/plain;charset=utf-8"
+@(private) WL_MIME_TEXT2 :: "text/plain"
+@(private) WL_MIME_HTML  :: "text/html"
+@(private) WL_MIME_PNG   :: "image/png"
+@(private) WL_MIME_URIS  :: "text/uri-list"
+// (file managers read their own list first: GNOME Files and its kin a copy or a cut there, Dolphin a cut in the KDE flag)
+@(private) WL_MIME_GNOME_FILES :: CLIPBOARD_GNOME_FILES_MIME
+@(private) WL_MIME_KDE_CUT     :: CLIPBOARD_KDE_CUT_MIME
+
+@(private = "file") WL_PIPE_CHUNK_BYTES :: 4096
+@(private = "file") WL_OFFER_READ_WAIT_MS :: 2000   // silence of the peer that gives up a read
+
+////////////////////////////////
+// wl_data_source: we own the selection and feed other clients
+
+@(private)
+Data_Source_Listener :: struct {
+	target:              proc "c" (data: rawptr, src: Wl_Proxy, mime: cstring),
+	send:                proc "c" (data: rawptr, src: Wl_Proxy, mime: cstring, fd: i32),
+	cancelled:           proc "c" (data: rawptr, src: Wl_Proxy),
+	dnd_drop_performed:  proc "c" (data: rawptr, src: Wl_Proxy),
+	dnd_finished:        proc "c" (data: rawptr, src: Wl_Proxy),
+	action:              proc "c" (data: rawptr, src: Wl_Proxy, action: u32),
+}
+@(private) data_source_listener := Data_Source_Listener{ds_target, ds_send, ds_cancelled, ds_dnd_drop, ds_dnd_finished, ds_action}
+
+// wl_proxy_destroy alone frees the client's side: the compositor would keep the source, and the drag it belongs to.
+@(private)
+wl_data_source_destroy :: proc "contextless" (src: Wl_Proxy) {
+	wl.proxy_marshal_flags(src, WL_DATA_SOURCE_DESTROY, nil, wl.proxy_get_version(src), WL_MARSHAL_FLAG_DESTROY)
+}
+
+@(private) ds_target :: proc "c" (data: rawptr, src: Wl_Proxy, mime: cstring) {}
+@(private)
+ds_send :: proc "c" (data: rawptr, src: Wl_Proxy, mime: cstring, fd: i32) {
+	context = wl_ctx_real()
+	// the drag source and the clipboard source share this callback: pick the right store
+	if src == wlc.dnd_source {
+		wl_write_drag_flavour(fd, string(mime))
+	} else {
+		wl_write_clip_flavour(fd, string(mime))
+	}
+}
+@(private)
+ds_cancelled :: proc "c" (data: rawptr, src: Wl_Proxy) {
+	context = wl_ctx_real()
+	if src == wlc.data_source {
+		wl_data_source_destroy(src)
+		wlc.data_source = nil
+		clip_note_changed()
+	} else if src == wlc.dnd_source {
+		// xdg-toplevel-drag-v1 requires destroying the toplevel drag once the drag ended, before destroying wl_data_source
+		wl_toplevel_drag_destroy()
+		wl_data_source_destroy(src)
+		wlc.dnd_source = nil
+		wlc.drag.phase = .Abandoned
+		wlc.dnd_source_action = 0   // (the target it hovered may have chosen an action: nothing was dropped)
+	}
+}
+@(private)
+ds_dnd_drop :: proc "c" (data: rawptr, src: Wl_Proxy) {
+	if src == wlc.dnd_source {
+		wl_toplevel_drag_destroy()
+		wlc.drag.phase = .Dropped
+	}
+}
+@(private)
+ds_dnd_finished :: proc "c" (data: rawptr, src: Wl_Proxy) {
+	context = wl_ctx_real()
+	if src == wlc.dnd_source {
+		wl_toplevel_drag_destroy()
+		wl_data_source_destroy(src)
+		wlc.dnd_source = nil
+		wlc.drag.phase = .Finished
+	}
+}
+@(private) ds_action :: proc "c" (data: rawptr, src: Wl_Proxy, action: u32) { wlc.dnd_source_action = action }
+
+// Sends one clipboard flavour to `fd` (the pipe the compositor gave), then closes it (wl_fd_send).
+@(private)
+wl_write_clip_flavour :: proc(fd: i32, mime: string) {
+	sync_lock_clip()
+	defer sync_unlock_clip()
+	data: []u8
+	switch mime {
+	case WL_MIME_TEXT, WL_MIME_TEXT2: data = transmute([]u8)clip_text_locked()
+	case WL_MIME_HTML:                data = transmute([]u8)clip_html_locked()
+	case WL_MIME_PNG:                 data = clip_png_locked()
+	case WL_MIME_URIS:                data = transmute([]u8)clip_uris_locked()
+	case WL_MIME_GNOME_FILES:         data = transmute([]u8)clip_gnome_files_locked()
+	case WL_MIME_KDE_CUT:             if clip_files_cut_locked() { data = transmute([]u8)string("1") }
+	}
+	wl_fd_send(fd, data)
+}
+
+// All of `data` to the pipe `fd` a reader gave, on a thread of its own, then the pipe closed. The pipe may be the reader's
+// non-blocking one (the toolkit's was, both ends): it is made blocking for this write, which stopped at the first EAGAIN and
+// gave a large picture cut at what the pipe held (64 KiB, a screenshot "unreadable"). On a thread: a reader slow to drain it,
+// or gone, holds no window.
+@(private)
+wl_fd_send :: proc(fd: i32, data: []u8) {
+	Send :: struct { fd: i32, data: []u8 }
+	s, _ := memory.new(Send, os.heap_allocator())
+	s^ = {fd, (slice.clone(data, os.heap_allocator()) or_else nil)}
+	thread.create_and_start_with_poly_data(s, proc(s: ^Send) {
+		defer {
+			posix.close(posix.FD(s.fd))
+			memory.free(s.data, os.heap_allocator())
+			memory.free(s, os.heap_allocator())
+		}
+		if flags := posix.fcntl(posix.FD(s.fd), posix.F_GETFL); flags >= 0 && flags & WL_O_NONBLOCK != 0 {
+			posix.fcntl(posix.FD(s.fd), posix.F_SETFL, int(flags &~ WL_O_NONBLOCK))
+		}
+		off := 0
+		for off < len(s.data) {
+			n := sys_write(s.fd, &s.data[off], uint(len(s.data)) - uint(off))
+			if n < 0 && posix.errno() == .EINTR { continue }
+			if n <= 0 { break }   // EPIPE (the reader gave up) or an error: the pipe closes
+			off += n
+		}
+	}, self_cleanup = true)
+}
+
+// Protocol tables for ext-data-control-v1 (0) and zwlr-data-control-unstable-v1 (1): identical opcodes & signatures,
+// stored inside Wl_Conn so no extra package globals are added.
+@(private)
+Wl_Data_Control_Tables :: struct {
+	manager, device, source, offer: Wl_Interface,
+	manager_m: [3]Wl_Message,
+	device_m:  [3]Wl_Message,
+	device_e:  [4]Wl_Message,
+	source_m:  [2]Wl_Message,
+	source_e:  [2]Wl_Message,
+	offer_m:   [2]Wl_Message,
+	offer_e:   [1]Wl_Message,
+	t_source:  [1]^Wl_Interface,
+	t_device:  [2]^Wl_Interface,
+	t_offer:   [1]^Wl_Interface,
+	t_none:    [2]^Wl_Interface,
+}
+
+@(private = "file") DC_MANAGER_CREATE_SOURCE :: 0
+@(private = "file") DC_MANAGER_GET_DEVICE    :: 1
+@(private = "file") DC_DEVICE_SET_SELECTION  :: 0
+@(private = "file") DC_DEVICE_DESTROY        :: 1
+@(private = "file") DC_SOURCE_OFFER          :: 0
+@(private = "file") DC_SOURCE_DESTROY        :: 1
+@(private = "file") DC_OFFER_DESTROY         :: 1
+
+@(private = "file")
+Dc_Device_Listener :: struct {
+	data_offer:        proc "c" (data: rawptr, dev: Wl_Proxy, offer: Wl_Proxy),
+	selection:         proc "c" (data: rawptr, dev: Wl_Proxy, offer: Wl_Proxy),
+	finished:          proc "c" (data: rawptr, dev: Wl_Proxy),
+	primary_selection: proc "c" (data: rawptr, dev: Wl_Proxy, offer: Wl_Proxy),
+}
+@(private = "file")
+Dc_Source_Listener :: struct {
+	send:      proc "c" (data: rawptr, src: Wl_Proxy, mime: cstring, fd: i32),
+	cancelled: proc "c" (data: rawptr, src: Wl_Proxy),
+}
+@(private = "file") dc_device_listener := Dc_Device_Listener{dc_dev_offer, dc_dev_selection, dc_dev_finished, dc_dev_primary}
+@(private = "file") dc_source_listener := Dc_Source_Listener{dc_src_send, dc_src_cancelled}
+
+@(private = "file")
+dc_dev_offer :: proc "c" (data: rawptr, dev: Wl_Proxy, offer: Wl_Proxy) {
+	// (we only use data-control to publish selections; destroy incoming offers immediately so none leak)
+	if offer != nil {
+		wl.proxy_marshal_flags(offer, DC_OFFER_DESTROY, nil, wl.proxy_get_version(offer), WL_MARSHAL_FLAG_DESTROY)
+	}
+}
+@(private = "file") dc_dev_selection :: proc "c" (data: rawptr, dev: Wl_Proxy, offer: Wl_Proxy) {}
+@(private = "file") dc_dev_primary   :: proc "c" (data: rawptr, dev: Wl_Proxy, offer: Wl_Proxy) {}
+@(private = "file")
+dc_dev_finished :: proc "c" (data: rawptr, dev: Wl_Proxy) {
+	if dev == wlc.dc_device {
+		wl.proxy_marshal_flags(dev, DC_DEVICE_DESTROY, nil, wl.proxy_get_version(dev), WL_MARSHAL_FLAG_DESTROY)
+		wlc.dc_device = nil
+	}
+}
+@(private = "file")
+dc_src_send :: proc "c" (data: rawptr, src: Wl_Proxy, mime: cstring, fd: i32) {
+	context = wl_ctx_real()
+	wl_write_clip_flavour(fd, string(mime))
+}
+@(private = "file")
+dc_src_cancelled :: proc "c" (data: rawptr, src: Wl_Proxy) {
+	context = wl_ctx_real()
+	if src == wlc.dc_source {
+		wl.proxy_marshal_flags(src, DC_SOURCE_DESTROY, nil, wl.proxy_get_version(src), WL_MARSHAL_FLAG_DESTROY)
+		wlc.dc_source = nil
+		clip_note_changed()
+	}
+}
+
+@(private = "file")
+dc_build_table :: proc(t: ^Wl_Data_Control_Tables, ext: bool) {
+	names := ext ? [4]cstring{"ext_data_control_manager_v1", "ext_data_control_device_v1", "ext_data_control_source_v1", "ext_data_control_offer_v1"} : [4]cstring{"zwlr_data_control_manager_v1", "zwlr_data_control_device_v1", "zwlr_data_control_source_v1", "zwlr_data_control_offer_v1"}
+	ver: i32 = ext ? 1 : 2
+	since := ext ? cstring("?o") : cstring("2?o")
+	t.t_source = {&t.source}
+	t.t_device = {&t.device, wl.seat_interface}
+	t.t_offer = {&t.offer}
+	t.manager_m = {{"create_data_source", "n", &t.t_source[0]}, {"get_data_device", "no", &t.t_device[0]}, {"destroy", "", nil}}
+	t.device_m = {{"set_selection", "?o", &t.t_source[0]}, {"destroy", "", nil}, {"set_primary_selection", since, &t.t_source[0]}}
+	t.device_e = {{"data_offer", "n", &t.t_offer[0]}, {"selection", "?o", &t.t_offer[0]}, {"finished", "", nil}, {"primary_selection", since, &t.t_offer[0]}}
+	t.source_m = {{"offer", "s", &t.t_none[0]}, {"destroy", "", nil}}
+	t.source_e = {{"send", "sh", &t.t_none[0]}, {"cancelled", "", nil}}
+	t.offer_m = {{"receive", "sh", &t.t_none[0]}, {"destroy", "", nil}}
+	t.offer_e = {{"offer", "s", &t.t_none[0]}}
+	t.manager = {names[0], ver, 3, &t.manager_m[0], 0, nil}
+	t.device = {names[1], ver, 3, &t.device_m[0], 4, &t.device_e[0]}
+	t.source = {names[2], ver, 2, &t.source_m[0], 2, &t.source_e[0]}
+	t.offer = {names[3], ver, 2, &t.offer_m[0], 1, &t.offer_e[0]}
+}
+
+// Binds ext_data_control_manager_v1 (preferred) or zwlr_data_control_manager_v1 and gets its seat device when offered.
+@(private)
+wl_data_control_init :: proc() {
+	if wlc.seat == nil { return }
+	dc_build_table(&wlc.dc_tables[0], true)
+	dc_build_table(&wlc.dc_tables[1], false)
+	idx := -1
+	if wlc.dc_globals[0].name != 0 { idx = 0 } else if wlc.dc_globals[1].name != 0 { idx = 1 }
+	if idx < 0 { return }
+	wlc.dc_proto = idx
+	t := &wlc.dc_tables[idx]
+	g := wlc.dc_globals[idx]
+	v := min(u32(t.manager.version), g.version)
+	wlc.dc_manager = wl.proxy_marshal_flags(wlc.registry, WL_REGISTRY_BIND, &t.manager, v, 0, g.name, t.manager.name, v, nil)
+	if wlc.dc_manager == nil { return }
+	wlc.dc_device = wl.proxy_marshal_flags(wlc.dc_manager, DC_MANAGER_GET_DEVICE, &t.device, wl.proxy_get_version(wlc.dc_manager), 0, nil, wlc.seat)
+	if wlc.dc_device != nil { wl.proxy_add_listener(wlc.dc_device, &dc_device_listener, nil) }
+}
+
+@(private)
+wl_owns_clipboard :: proc() -> bool { return wlc.data_source != nil || wlc.dc_source != nil }
+
+@(private = "file")
+wl_offer_store_flavours :: proc(src: Wl_Proxy, offer_opcode: u32) {
+	offer :: proc(src: Wl_Proxy, op: u32, mime: string) {
+		c := (strings.clone_to_cstring(mime, context.temp_allocator) or_else nil)
+		wl.proxy_marshal_flags(src, op, nil, wl.proxy_get_version(src), 0, c)
+	}
+	fmts := clip_store_formats()
+	if .Text in fmts {
+		offer(src, offer_opcode, WL_MIME_TEXT)
+		offer(src, offer_opcode, WL_MIME_TEXT2)
+	}
+	if .Html in fmts { offer(src, offer_opcode, WL_MIME_HTML) }
+	if .Image in fmts { offer(src, offer_opcode, WL_MIME_PNG) }
+	if .Files in fmts {
+		offer(src, offer_opcode, WL_MIME_URIS)
+		offer(src, offer_opcode, WL_MIME_GNOME_FILES)
+		if clip_store_files_cut() { offer(src, offer_opcode, WL_MIME_KDE_CUT) }
+	}
+}
+
+// Claims the CLIPBOARD selection for this process: uses ext/zwlr data-control when advertised (works even without
+// keyboard focus, e.g. tray apps, OCR after hiding an overlay, or Copy right before closing a window), else
+// wl_data_device.set_selection with the last input serial.
+@(private)
+wl_clipboard_publish :: proc() {
+	if wlc.data_source != nil { wl_data_source_destroy(wlc.data_source); wlc.data_source = nil }
+	if wlc.dc_source != nil {
+		wl.proxy_marshal_flags(wlc.dc_source, DC_SOURCE_DESTROY, nil, wl.proxy_get_version(wlc.dc_source), WL_MARSHAL_FLAG_DESTROY)
+		wlc.dc_source = nil
+	}
+	if wlc.dc_manager != nil && wlc.dc_device != nil {
+		t := &wlc.dc_tables[wlc.dc_proto]
+		src := wl.proxy_marshal_flags(wlc.dc_manager, DC_MANAGER_CREATE_SOURCE, &t.source, wl.proxy_get_version(wlc.dc_manager), 0, nil)
+		if src != nil {
+			wlc.dc_source = src
+			wl.proxy_add_listener(src, &dc_source_listener, nil)
+			wl_offer_store_flavours(src, DC_SOURCE_OFFER)
+			wl.proxy_marshal_flags(wlc.dc_device, DC_DEVICE_SET_SELECTION, nil, wl.proxy_get_version(wlc.dc_device), 0, src)
+			wl.display_flush(wlc.display)
+			return
+		}
+	}
+	if wlc.data_device == nil || wlc.data_device_manager == nil { return }
+	src := wl.proxy_marshal_flags(wlc.data_device_manager, WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE,
+		wl.data_source_interface, wl.proxy_get_version(wlc.data_device_manager), 0, nil)
+	if src == nil { return }
+	wlc.data_source = src
+	wl.proxy_add_listener(src, &data_source_listener, nil)
+	wl_offer_store_flavours(src, WL_DATA_SOURCE_OFFER)
+	serial := wlc.kbd_serial != 0 ? wlc.kbd_serial : wlc.button_serial
+	wl.proxy_marshal_flags(wlc.data_device, WL_DATA_DEVICE_SET_SELECTION, nil, wl.proxy_get_version(wlc.data_device), 0, src, serial)
+	wl.display_flush(wlc.display)
+}
+
+@(private)
+wl_source_offer :: proc(src: Wl_Proxy, mime: string) {
+	c := (strings.clone_to_cstring(mime, context.temp_allocator) or_else nil)
+	wl.proxy_marshal_flags(src, WL_DATA_SOURCE_OFFER, nil, wl.proxy_get_version(src), 0, c)
+}
+
+////////////////////////////////
+// wl_data_offer: another client owns the selection, we read it
+
+@(private)
+Data_Offer_Listener :: struct {
+	offer:         proc "c" (data: rawptr, o: Wl_Proxy, mime: cstring),
+	source_actions: proc "c" (data: rawptr, o: Wl_Proxy, actions: u32),
+	action:        proc "c" (data: rawptr, o: Wl_Proxy, action: u32),
+}
+@(private) data_offer_listener := Data_Offer_Listener{off_offer, off_source_actions, off_action}
+
+// A new offer object arrived (data_device.data_offer): start collecting the MIME types it advertises. Which selection
+// it is (clipboard / drag) is decided when the matching selection / enter event names it.
+@(private)
+wl_offer_new :: proc(offer: Wl_Proxy) {
+	if offer == nil { return }
+	wl.proxy_add_listener(offer, &data_offer_listener, nil)
+	// the MIME list for this offer is gathered into a scratch list until the offer is bound to a role
+	wl_free_mimes(&wlc.pending_offer_mimes)
+	wlc.pending_offer = offer
+	wlc.pending_offer_actions = 0   // (a stale value made set_actions prefer an action the new source does not offer)
+}
+
+@(private)
+off_offer :: proc "c" (data: rawptr, o: Wl_Proxy, mime: cstring) {
+	context = wl_ctx_real()
+	if o == wlc.pending_offer {
+		collections.append(&wlc.pending_offer_mimes, (strings.clone(string(mime), context.allocator) or_else ""))
+	}
+}
+// (right after the offer's types, before the enter that names the offer: only one drag at a time is ever described)
+@(private)
+off_source_actions :: proc "c" (data: rawptr, o: Wl_Proxy, actions: u32) {
+	if o == wlc.pending_offer { wlc.pending_offer_actions = actions }
+	if o == wlc.dnd_offer { wlc.offer_actions = actions }
+}
+// (finish is a protocol error until the compositor chose an action: wl_dnd_drop reads it)
+@(private) off_action :: proc "c" (data: rawptr, o: Wl_Proxy, action: u32) { if o == wlc.dnd_offer { wlc.dnd_action = action } }
+
+// The CLIPBOARD selection changed to `offer` (nil = cleared). The offer's MIME types are whatever we gathered for it
+// since its data_offer event; take ownership of that list.
+@(private)
+wl_selection_set :: proc(offer: Wl_Proxy) {
+	if wlc.offer != nil && wlc.offer != offer {
+		wl.proxy_marshal_flags(wlc.offer, WL_DATA_OFFER_DESTROY, nil, wl.proxy_get_version(wlc.offer), WL_MARSHAL_FLAG_DESTROY)
+		wl_free_mimes(&wlc.offer_mimes)
+	}
+	wlc.offer = offer
+	if !wl_owns_clipboard() { clip_note_changed() }
+	if offer != nil && offer == wlc.pending_offer {
+		wl_free_mimes(&wlc.offer_mimes)
+		wlc.offer_mimes = wlc.pending_offer_mimes
+		wlc.pending_offer_mimes = nil
+		wlc.pending_offer = nil
+	}
+}
+
+@(private)
+wl_free_mimes :: proc(list: ^collections.Array(string)) {
+	for s in collections.to_slice(list) { memory.free(s, context.allocator) }
+	collections.clear(list)
+}
+
+// Reads a flavour another client offers: a pipe, wl_data_offer.receive(mime, write_fd), flush, close the write end, read
+// the pipe to EOF. nil when the peer stays silent too long (this thread cannot serve its own offer, a client may hang):
+// no partial data.
+@(private)
+wl_offer_read :: proc(offer: Wl_Proxy, mime: string, allocator: Allocator = context.allocator) -> []u8 {
+	if offer == nil { return nil }
+	fds: [2]posix.FD
+	if posix.pipe(&fds) != 0 { return nil }
+	read_fd, write_fd := fds[0], fds[1]
+	c := (strings.clone_to_cstring(mime, context.temp_allocator) or_else nil)
+	wl.proxy_marshal_flags(offer, WL_DATA_OFFER_RECEIVE, nil, wl.proxy_get_version(offer), 0, c, i32(write_fd))
+	wl.display_flush(wlc.display)
+	posix.close(write_fd)   // the compositor keeps its own copy of the fd; our end must close so the read sees EOF
+	return wl_pipe_read_all(read_fd, allocator)
+}
+
+// Reads the pipe to EOF and closes it; nil when no byte comes for WL_OFFER_READ_WAIT_MS, or on an error.
+@(private)
+wl_pipe_read_all :: proc(fd: posix.FD, allocator: Allocator = context.allocator) -> []u8 {
+	defer posix.close(fd)
+	buf := collections.array_make(u8, 0, allocator)
+	chunk: [WL_PIPE_CHUNK_BYTES]u8
+	for {
+		if poll_fd_wait(i32(fd), WL_OFFER_READ_WAIT_MS) <= 0 { collections.destroy(&buf); return nil }
+		n := sys_read(i32(fd), &chunk[0], size_of(chunk))
+		if n < 0 { collections.destroy(&buf); return nil }
+		if n == 0 { return collections.to_slice(&buf) }
+		collections.append_slice(&buf, chunk[:n])
+	}
+}
+
+// A read for clipboard_request: wl_data_offer.receive into a pipe whose read end does not block;
+// the window's loop watches it (poll_sources) and wl_request_take reads what came. -1: nothing to ask (the offer went).
+@(private)
+wl_request_start :: proc(mime: string) -> posix.FD {
+	if wlc.offer == nil || wl_owns_clipboard() { return -1 }
+	read, write, ok := wl_read_pipe()
+	if !ok { return -1 }
+	fds := [2]i32{i32(read), i32(write)}
+	c := (strings.clone_to_cstring(mime, context.temp_allocator) or_else nil)
+	wl.proxy_marshal_flags(wlc.offer, WL_DATA_OFFER_RECEIVE, nil, wl.proxy_get_version(wlc.offer), 0, c, fds[1])
+	wl.display_flush(wlc.display)
+	posix.close(posix.FD(fds[1]))   // (the compositor has its copy: ours must close for the read to see the end)
+	return posix.FD(fds[0])
+}
+
+// A pipe for a read of the clipboard: ours (read) does not wait, the owner's (write) is a pipe as it is. An owner that writes a
+// large picture in one go and stops at EAGAIN, as many do, gave only what the pipe held when its end was non-blocking too.
+@(private)
+wl_read_pipe :: proc() -> (read, write: posix.FD, ok: bool) {
+	fds: [2]i32
+	if pipe2(&fds, WL_REQUEST_PIPE_FLAGS) != 0 { return }
+	flags := posix.fcntl(posix.FD(fds[0]), posix.F_GETFL)
+	if flags < 0 || posix.fcntl(posix.FD(fds[0]), posix.F_SETFL, int(flags | WL_O_NONBLOCK)) < 0 {
+		posix.close(posix.FD(fds[0]))
+		posix.close(posix.FD(fds[1]))
+		return
+	}
+	return posix.FD(fds[0]), posix.FD(fds[1]), true
+}
+
+// Appends what the pipe holds now to `buf`, without waiting. True at its end, or on an error (then `buf` is emptied).
+@(private)
+wl_request_take :: proc(fd: posix.FD, buf: ^collections.Array(u8)) -> (done: bool) {
+	chunk: [WL_PIPE_CHUNK_BYTES]u8
+	for {
+		n := sys_read(i32(fd), &chunk[0], size_of(chunk))
+		if n > 0 { collections.append_slice(buf, chunk[:n]); continue }
+		if n == 0 { return true }
+		#partial switch posix.errno() {
+		case .EINTR:  continue
+		case .EAGAIN: return false
+		}
+		collections.clear(buf)
+		return true
+	}
+}
+
+@(private = "file") WL_REQUEST_PIPE_FLAGS :: 0o2000000   // O_CLOEXEC
+@(private) WL_O_NONBLOCK :: 0o4000
+libc_clip :: #foreign "system:c"
+@(default_calling_convention = "c", private = "file")
+#foreign libc_clip {
+	pipe2 :: proc(fds: ^[2]i32, flags: i32) -> i32 ---
+}
+
+////////////////////////////////
+// the text clipboard entry points Linux platform calls
+
+@(private)
+wl_clipboard_get_text :: proc(w: ^Window, allocator: Allocator = context.allocator) -> string {
+	if wl_owns_clipboard() { return (strings.clone(wlc.clip_text, allocator) or_else "") }   // our own selection: the store's text
+	if wlc.offer == nil { return "" }   // (cleared: what we once offered is not on the clipboard)
+	// pick the first text MIME the offer advertises
+	mime := wl_offer_pick_text()
+	if mime == "" { return "" }
+	b := wl_offer_read(wlc.offer, mime, allocator)
+	return string(b)
+}
+
+@(private)
+wl_offer_pick_text :: proc() -> string {
+	for m in collections.to_slice(&wlc.offer_mimes) { if m == WL_MIME_TEXT { return m } }
+	for m in collections.to_slice(&wlc.offer_mimes) { if m == WL_MIME_TEXT2 { return m } }
+	for m in collections.to_slice(&wlc.offer_mimes) { if strings.has_prefix(m, "text/plain") { return m } }
+	return ""
+}
+
+@(private)
+wl_offer_has_mime :: proc(list: []string, mime: string) -> bool {
+	for m in list { if m == mime { return true } }
+	return false
+}

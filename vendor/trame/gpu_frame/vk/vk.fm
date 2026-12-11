@@ -1,0 +1,685 @@
+// The part of Vulkan that gpu_frame uses: its types and constants, no call (gpu_frame loads them). vendor:vulkan's own
+// hold 25,000 lines whose type information adds half a megabyte to each program that links one of them. Taken from it (its
+// names, its layouts); tests/gpu_frame holds the two equal: the sizes, the offsets and the values.
+#module vk
+
+API_VERSION_1_1 :: u32(1 << 22 | 1 << 12)
+UUID_SIZE :: 16
+LUID_SIZE :: 8
+MAX_EXTENSION_NAME_SIZE :: 256
+MAX_MEMORY_TYPES :: 32
+MAX_MEMORY_HEAPS :: 16
+WHOLE_SIZE :: ~u64(0)
+QUEUE_FAMILY_IGNORED :: ~u32(0)
+QUEUE_FAMILY_EXTERNAL :: ~u32(1)
+QUEUE_FAMILY_FOREIGN :: ~u32(2)   // (vendor:vulkan's constant is 2, not this value of the specification)
+
+DeviceSize :: distinct u64
+Instance :: distinct rawptr
+PhysicalDevice :: distinct rawptr
+Device :: distinct rawptr
+Queue :: distinct rawptr
+CommandBuffer :: distinct rawptr
+Buffer :: distinct u64
+BufferView :: distinct u64
+CommandPool :: distinct u64
+DescriptorPool :: distinct u64
+DescriptorSet :: distinct u64
+DescriptorSetLayout :: distinct u64
+DeviceMemory :: distinct u64
+Fence :: distinct u64
+Image :: distinct u64
+ImageView :: distinct u64
+Pipeline :: distinct u64
+PipelineCache :: distinct u64
+PipelineLayout :: distinct u64
+Sampler :: distinct u64
+Semaphore :: distinct u64
+ShaderModule :: distinct u64
+
+AccessFlags :: bit_set[AccessFlag; u32]
+BufferCreateFlags :: bit_set[BufferCreateFlag; u32]
+BufferUsageFlags :: bit_set[BufferUsageFlag; u32]
+CommandBufferUsageFlags :: bit_set[CommandBufferUsageFlag; u32]
+CommandPoolCreateFlags :: bit_set[CommandPoolCreateFlag; u32]
+DependencyFlags :: bit_set[DependencyFlag; u32]
+DescriptorPoolCreateFlags :: bit_set[DescriptorPoolCreateFlag; u32]
+DescriptorSetLayoutCreateFlags :: bit_set[DescriptorSetLayoutCreateFlag; u32]
+DeviceCreateFlags :: distinct u32
+DeviceQueueCreateFlags :: bit_set[DeviceQueueCreateFlag; u32]
+ExternalMemoryHandleTypeFlags :: bit_set[ExternalMemoryHandleTypeFlag; u32]
+FenceCreateFlags :: bit_set[FenceCreateFlag; u32]
+FormatFeatureFlags :: bit_set[FormatFeatureFlag; u32]
+ImageAspectFlags :: bit_set[ImageAspectFlag; u32]
+ImageCreateFlags :: bit_set[ImageCreateFlag; u32]
+ImageUsageFlags :: bit_set[ImageUsageFlag; u32]
+ImageViewCreateFlags :: bit_set[ImageViewCreateFlag; u32]
+InstanceCreateFlags :: bit_set[InstanceCreateFlag; u32]
+MemoryHeapFlags :: bit_set[MemoryHeapFlag; u32]
+MemoryMapFlags :: bit_set[MemoryMapFlag; u32]
+MemoryPropertyFlags :: bit_set[MemoryPropertyFlag; u32]
+PipelineCreateFlags :: bit_set[PipelineCreateFlag; u32]
+PipelineLayoutCreateFlags :: bit_set[PipelineLayoutCreateFlag; u32]
+PipelineShaderStageCreateFlags :: bit_set[PipelineShaderStageCreateFlag; u32]
+PipelineStageFlags :: bit_set[PipelineStageFlag; u32]
+QueueFlags :: bit_set[QueueFlag; u32]
+SampleCountFlags :: bit_set[SampleCountFlag; u32]
+SamplerCreateFlags :: bit_set[SamplerCreateFlag; u32]
+ShaderModuleCreateFlags :: distinct u32
+ShaderStageFlags :: bit_set[ShaderStageFlag; u32]
+AccessFlag :: enum u32 { NONE_USED = 0, SHADER_READ = 5, SHADER_WRITE = 6, TRANSFER_READ = 11, TRANSFER_WRITE = 12, HOST_READ = 13 }
+BorderColor :: enum i32 { FLOAT_TRANSPARENT_BLACK = 0 }
+BufferCreateFlag :: enum u32 { NONE_USED = 0 }
+BufferUsageFlag :: enum u32 { TRANSFER_SRC = 0, TRANSFER_DST = 1, STORAGE_BUFFER = 5 }
+CommandBufferLevel :: enum i32 { PRIMARY = 0 }
+CommandBufferUsageFlag :: enum u32 { ONE_TIME_SUBMIT = 0 }
+CommandPoolCreateFlag :: enum u32 { NONE_USED = 0, RESET_COMMAND_BUFFER = 1 }
+CompareOp :: enum i32 { NEVER = 0 }
+ComponentSwizzle :: enum i32 { IDENTITY = 0 }
+DependencyFlag :: enum u32 { NONE_USED = 0 }
+DescriptorPoolCreateFlag :: enum u32 { NONE_USED = 0 }
+DescriptorSetLayoutCreateFlag :: enum u32 { NONE_USED = 0 }
+DescriptorType :: enum i32 { COMBINED_IMAGE_SAMPLER = 1, SAMPLED_IMAGE = 2, STORAGE_BUFFER = 7 }
+DeviceQueueCreateFlag :: enum u32 { NONE_USED = 0 }
+ExternalMemoryHandleTypeFlag :: enum u32 { OPAQUE_FD = 0, DMA_BUF_EXT = 9 }
+FenceCreateFlag :: enum u32 { NONE_USED = 0 }
+Filter :: enum i32 { NEAREST = 0 }
+Format :: enum i32 { UNDEFINED = 0, B8G8R8A8_UNORM = 44 }
+FormatFeatureFlag :: enum u32 { SAMPLED_IMAGE = 0, TRANSFER_SRC = 14, TRANSFER_DST = 15 }
+ImageAspectFlag :: enum u32 { COLOR = 0, MEMORY_PLANE_0_EXT = 7 }
+ImageCreateFlag :: enum u32 { NONE_USED = 0 }
+ImageLayout :: enum i32 { UNDEFINED = 0, GENERAL = 1 }
+ImageTiling :: enum i32 { DRM_FORMAT_MODIFIER_EXT = 1000158000 }
+ImageType :: enum i32 { D2 = 1 }
+ImageUsageFlag :: enum u32 { TRANSFER_SRC = 0, TRANSFER_DST = 1, SAMPLED = 2 }
+ImageViewCreateFlag :: enum u32 { NONE_USED = 0 }
+ImageViewType :: enum i32 { D2 = 1 }
+InstanceCreateFlag :: enum u32 { NONE_USED = 0 }
+MemoryHeapFlag :: enum u32 { DEVICE_LOCAL = 0 }
+MemoryMapFlag :: enum u32 { NONE_USED = 0 }
+MemoryPropertyFlag :: enum u32 { DEVICE_LOCAL = 0, HOST_VISIBLE = 1, HOST_COHERENT = 2 }
+PhysicalDeviceType :: enum i32 { OTHER = 0 }
+PipelineBindPoint :: enum i32 { GRAPHICS = 0, COMPUTE = 1 }
+PipelineCreateFlag :: enum u32 { NONE_USED = 0 }
+PipelineLayoutCreateFlag :: enum u32 { NONE_USED = 0 }
+PipelineShaderStageCreateFlag :: enum u32 { NONE_USED = 0 }
+PipelineStageFlag :: enum u32 { TOP_OF_PIPE = 0, COMPUTE_SHADER = 11, TRANSFER = 12, BOTTOM_OF_PIPE = 13, HOST = 14 }
+QueueFlag :: enum u32 { GRAPHICS = 0, COMPUTE = 1, TRANSFER = 2 }
+Result :: enum i32 { SUCCESS = 0, TIMEOUT = 2, INCOMPLETE = 5, ERROR_DEVICE_LOST = -4 }
+SampleCountFlag :: enum u32 { _1 = 0 }
+SamplerAddressMode :: enum i32 { CLAMP_TO_EDGE = 2 }
+SamplerCreateFlag :: enum u32 { NONE_USED = 0 }
+SamplerMipmapMode :: enum i32 { NEAREST = 0 }
+ShaderStageFlag :: enum u32 { NONE_USED = 0, COMPUTE = 5 }
+SharingMode :: enum i32 { EXCLUSIVE = 0 }
+StructureType :: enum i32 { APPLICATION_INFO = 0, INSTANCE_CREATE_INFO = 1, DEVICE_QUEUE_CREATE_INFO = 2, DEVICE_CREATE_INFO = 3, SUBMIT_INFO = 4, MEMORY_ALLOCATE_INFO = 5, FENCE_CREATE_INFO = 8, BUFFER_CREATE_INFO = 12, IMAGE_CREATE_INFO = 14, IMAGE_VIEW_CREATE_INFO = 15, SHADER_MODULE_CREATE_INFO = 16, PIPELINE_SHADER_STAGE_CREATE_INFO = 18, COMPUTE_PIPELINE_CREATE_INFO = 29, PIPELINE_LAYOUT_CREATE_INFO = 30, SAMPLER_CREATE_INFO = 31, DESCRIPTOR_SET_LAYOUT_CREATE_INFO = 32, DESCRIPTOR_POOL_CREATE_INFO = 33, DESCRIPTOR_SET_ALLOCATE_INFO = 34, WRITE_DESCRIPTOR_SET = 35, COMMAND_POOL_CREATE_INFO = 39, COMMAND_BUFFER_ALLOCATE_INFO = 40, COMMAND_BUFFER_BEGIN_INFO = 42, BUFFER_MEMORY_BARRIER = 44, IMAGE_MEMORY_BARRIER = 45, MEMORY_DEDICATED_ALLOCATE_INFO = 1000127001, PHYSICAL_DEVICE_PROPERTIES_2 = 1000059001, FORMAT_PROPERTIES_2 = 1000059002, PHYSICAL_DEVICE_ID_PROPERTIES = 1000071004, EXTERNAL_MEMORY_BUFFER_CREATE_INFO = 1000072000, EXTERNAL_MEMORY_IMAGE_CREATE_INFO = 1000072001, EXPORT_MEMORY_ALLOCATE_INFO = 1000072002, MEMORY_GET_FD_INFO_KHR = 1000074002, DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT = 1000158000, IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT = 1000158003, IMAGE_DRM_FORMAT_MODIFIER_PROPERTIES_EXT = 1000158005, PHYSICAL_DEVICE_DRM_PROPERTIES_EXT = 1000353000 }
+
+ApplicationInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	pApplicationName: cstring,
+	applicationVersion: u32,
+	pEngineName: cstring,
+	engineVersion: u32,
+	apiVersion: u32,
+}
+BufferCopy :: struct {
+	srcOffset: DeviceSize,
+	dstOffset: DeviceSize,
+	size: DeviceSize,
+}
+BufferCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	flags: BufferCreateFlags,
+	size: DeviceSize,
+	usage: BufferUsageFlags,
+	sharingMode: SharingMode,
+	queueFamilyIndexCount: u32,
+	pQueueFamilyIndices: [^]u32,
+}
+BufferImageCopy :: struct {
+	bufferOffset: DeviceSize,
+	bufferRowLength: u32,
+	bufferImageHeight: u32,
+	imageSubresource: ImageSubresourceLayers,
+	imageOffset: Offset3D,
+	imageExtent: Extent3D,
+}
+BufferMemoryBarrier :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	srcAccessMask: AccessFlags,
+	dstAccessMask: AccessFlags,
+	srcQueueFamilyIndex: u32,
+	dstQueueFamilyIndex: u32,
+	buffer: Buffer,
+	offset: DeviceSize,
+	size: DeviceSize,
+}
+ClearColorValue :: struct #raw_union {
+	float32: [4]f32,
+	int32: [4]i32,
+	uint32: [4]u32,
+}
+CommandBufferAllocateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	commandPool: CommandPool,
+	level: CommandBufferLevel,
+	commandBufferCount: u32,
+}
+CommandBufferBeginInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	flags: CommandBufferUsageFlags,
+	pInheritanceInfo: rawptr,
+}
+CommandPoolCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	flags: CommandPoolCreateFlags,
+	queueFamilyIndex: u32,
+}
+ComponentMapping :: struct {
+	r: ComponentSwizzle,
+	g: ComponentSwizzle,
+	b: ComponentSwizzle,
+	a: ComponentSwizzle,
+}
+ComputePipelineCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	flags: PipelineCreateFlags,
+	stage: PipelineShaderStageCreateInfo,
+	layout: PipelineLayout,
+	basePipelineHandle: Pipeline,
+	basePipelineIndex: i32,
+}
+CopyDescriptorSet :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	srcSet: DescriptorSet,
+	srcBinding: u32,
+	srcArrayElement: u32,
+	dstSet: DescriptorSet,
+	dstBinding: u32,
+	dstArrayElement: u32,
+	descriptorCount: u32,
+}
+DescriptorBufferInfo :: struct {
+	buffer: Buffer,
+	offset: DeviceSize,
+	range: DeviceSize,
+}
+DescriptorImageInfo :: struct {
+	sampler: Sampler,
+	imageView: ImageView,
+	imageLayout: ImageLayout,
+}
+DescriptorPoolCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	flags: DescriptorPoolCreateFlags,
+	maxSets: u32,
+	poolSizeCount: u32,
+	pPoolSizes: [^]DescriptorPoolSize,
+}
+DescriptorPoolSize :: struct {
+	type: DescriptorType,
+	descriptorCount: u32,
+}
+DescriptorSetAllocateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	descriptorPool: DescriptorPool,
+	descriptorSetCount: u32,
+	pSetLayouts: [^]DescriptorSetLayout,
+}
+DescriptorSetLayoutBinding :: struct {
+	binding: u32,
+	descriptorType: DescriptorType,
+	descriptorCount: u32,
+	stageFlags: ShaderStageFlags,
+	pImmutableSamplers: [^]Sampler,
+}
+DescriptorSetLayoutCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	flags: DescriptorSetLayoutCreateFlags,
+	bindingCount: u32,
+	pBindings: [^]DescriptorSetLayoutBinding,
+}
+DeviceCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	flags: DeviceCreateFlags,
+	queueCreateInfoCount: u32,
+	pQueueCreateInfos: [^]DeviceQueueCreateInfo,
+	enabledLayerCount: u32,
+	ppEnabledLayerNames: [^]cstring,
+	enabledExtensionCount: u32,
+	ppEnabledExtensionNames: [^]cstring,
+	pEnabledFeatures: [^]PhysicalDeviceFeatures,
+}
+DeviceQueueCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	flags: DeviceQueueCreateFlags,
+	queueFamilyIndex: u32,
+	queueCount: u32,
+	pQueuePriorities: [^]f32,
+}
+DrmFormatModifierPropertiesEXT :: struct {
+	drmFormatModifier: u64,
+	drmFormatModifierPlaneCount: u32,
+	drmFormatModifierTilingFeatures: FormatFeatureFlags,
+}
+DrmFormatModifierPropertiesListEXT :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	drmFormatModifierCount: u32,
+	pDrmFormatModifierProperties: [^]DrmFormatModifierPropertiesEXT,
+}
+ExportMemoryAllocateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	handleTypes: ExternalMemoryHandleTypeFlags,
+}
+ExtensionProperties :: struct {
+	extensionName: [MAX_EXTENSION_NAME_SIZE]u8,
+	specVersion: u32,
+}
+Extent3D :: struct {
+	width: u32,
+	height: u32,
+	depth: u32,
+}
+ExternalMemoryBufferCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	handleTypes: ExternalMemoryHandleTypeFlags,
+}
+ExternalMemoryImageCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	handleTypes: ExternalMemoryHandleTypeFlags,
+}
+FenceCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	flags: FenceCreateFlags,
+}
+FormatProperties :: struct {
+	linearTilingFeatures: FormatFeatureFlags,
+	optimalTilingFeatures: FormatFeatureFlags,
+	bufferFeatures: FormatFeatureFlags,
+}
+FormatProperties2 :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	formatProperties: FormatProperties,
+}
+ImageCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	flags: ImageCreateFlags,
+	imageType: ImageType,
+	format: Format,
+	extent: Extent3D,
+	mipLevels: u32,
+	arrayLayers: u32,
+	samples: SampleCountFlags,
+	tiling: ImageTiling,
+	usage: ImageUsageFlags,
+	sharingMode: SharingMode,
+	queueFamilyIndexCount: u32,
+	pQueueFamilyIndices: [^]u32,
+	initialLayout: ImageLayout,
+}
+ImageDrmFormatModifierListCreateInfoEXT :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	drmFormatModifierCount: u32,
+	pDrmFormatModifiers: [^]u64,
+}
+ImageDrmFormatModifierPropertiesEXT :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	drmFormatModifier: u64,
+}
+ImageMemoryBarrier :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	srcAccessMask: AccessFlags,
+	dstAccessMask: AccessFlags,
+	oldLayout: ImageLayout,
+	newLayout: ImageLayout,
+	srcQueueFamilyIndex: u32,
+	dstQueueFamilyIndex: u32,
+	image: Image,
+	subresourceRange: ImageSubresourceRange,
+}
+ImageSubresource :: struct {
+	aspectMask: ImageAspectFlags,
+	mipLevel: u32,
+	arrayLayer: u32,
+}
+ImageSubresourceLayers :: struct {
+	aspectMask: ImageAspectFlags,
+	mipLevel: u32,
+	baseArrayLayer: u32,
+	layerCount: u32,
+}
+ImageSubresourceRange :: struct {
+	aspectMask: ImageAspectFlags,
+	baseMipLevel: u32,
+	levelCount: u32,
+	baseArrayLayer: u32,
+	layerCount: u32,
+}
+ImageViewCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	flags: ImageViewCreateFlags,
+	image: Image,
+	viewType: ImageViewType,
+	format: Format,
+	components: ComponentMapping,
+	subresourceRange: ImageSubresourceRange,
+}
+InstanceCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	flags: InstanceCreateFlags,
+	pApplicationInfo: ^ApplicationInfo,
+	enabledLayerCount: u32,
+	ppEnabledLayerNames: [^]cstring,
+	enabledExtensionCount: u32,
+	ppEnabledExtensionNames: [^]cstring,
+}
+MemoryAllocateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	allocationSize: DeviceSize,
+	memoryTypeIndex: u32,
+}
+MemoryBarrier :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	srcAccessMask: AccessFlags,
+	dstAccessMask: AccessFlags,
+}
+MemoryDedicatedAllocateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	image: Image,
+	buffer: Buffer,
+}
+MemoryGetFdInfoKHR :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	memory: DeviceMemory,
+	handleType: ExternalMemoryHandleTypeFlags,
+}
+MemoryHeap :: struct {
+	size: DeviceSize,
+	flags: MemoryHeapFlags,
+}
+MemoryRequirements :: struct {
+	size: DeviceSize,
+	alignment: DeviceSize,
+	memoryTypeBits: u32,
+}
+MemoryType :: struct {
+	propertyFlags: MemoryPropertyFlags,
+	heapIndex: u32,
+}
+Offset3D :: struct {
+	x: i32,
+	y: i32,
+	z: i32,
+}
+PhysicalDeviceDrmPropertiesEXT :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	hasPrimary: b32,
+	hasRender: b32,
+	primaryMajor: i64,
+	primaryMinor: i64,
+	renderMajor: i64,
+	renderMinor: i64,
+}
+PhysicalDeviceFeatures :: struct {
+	robustBufferAccess: b32,
+	fullDrawIndexUint32: b32,
+	imageCubeArray: b32,
+	independentBlend: b32,
+	geometryShader: b32,
+	tessellationShader: b32,
+	sampleRateShading: b32,
+	dualSrcBlend: b32,
+	logicOp: b32,
+	multiDrawIndirect: b32,
+	drawIndirectFirstInstance: b32,
+	depthClamp: b32,
+	depthBiasClamp: b32,
+	fillModeNonSolid: b32,
+	depthBounds: b32,
+	wideLines: b32,
+	largePoints: b32,
+	alphaToOne: b32,
+	multiViewport: b32,
+	samplerAnisotropy: b32,
+	textureCompressionETC2: b32,
+	textureCompressionASTC_LDR: b32,
+	textureCompressionBC: b32,
+	occlusionQueryPrecise: b32,
+	pipelineStatisticsQuery: b32,
+	vertexPipelineStoresAndAtomics: b32,
+	fragmentStoresAndAtomics: b32,
+	shaderTessellationAndGeometryPointSize: b32,
+	shaderImageGatherExtended: b32,
+	shaderStorageImageExtendedFormats: b32,
+	shaderStorageImageMultisample: b32,
+	shaderStorageImageReadWithoutFormat: b32,
+	shaderStorageImageWriteWithoutFormat: b32,
+	shaderUniformBufferArrayDynamicIndexing: b32,
+	shaderSampledImageArrayDynamicIndexing: b32,
+	shaderStorageBufferArrayDynamicIndexing: b32,
+	shaderStorageImageArrayDynamicIndexing: b32,
+	shaderClipDistance: b32,
+	shaderCullDistance: b32,
+	shaderFloat64: b32,
+	shaderInt64: b32,
+	shaderInt16: b32,
+	shaderResourceResidency: b32,
+	shaderResourceMinLod: b32,
+	sparseBinding: b32,
+	sparseResidencyBuffer: b32,
+	sparseResidencyImage2D: b32,
+	sparseResidencyImage3D: b32,
+	sparseResidency2Samples: b32,
+	sparseResidency4Samples: b32,
+	sparseResidency8Samples: b32,
+	sparseResidency16Samples: b32,
+	sparseResidencyAliased: b32,
+	variableMultisampleRate: b32,
+	inheritedQueries: b32,
+}
+PhysicalDeviceIDProperties :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	deviceUUID: [UUID_SIZE]u8,
+	driverUUID: [UUID_SIZE]u8,
+	deviceLUID: [LUID_SIZE]u8,
+	deviceNodeMask: u32,
+	deviceLUIDValid: b32,
+}
+PhysicalDeviceMemoryProperties :: struct {
+	memoryTypeCount: u32,
+	memoryTypes: [MAX_MEMORY_TYPES]MemoryType,
+	memoryHeapCount: u32,
+	memoryHeaps: [MAX_MEMORY_HEAPS]MemoryHeap,
+}
+PhysicalDeviceProperties :: struct {
+	apiVersion, driverVersion, vendorID, deviceID, deviceType: u32,
+	deviceName: [256]u8,
+	pipelineCacheUUID: [16]u8,
+	limits: [66]u64,
+}
+PhysicalDeviceProperties2 :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	properties: PhysicalDeviceProperties,
+}
+PipelineLayoutCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	flags: PipelineLayoutCreateFlags,
+	setLayoutCount: u32,
+	pSetLayouts: [^]DescriptorSetLayout,
+	pushConstantRangeCount: u32,
+	pPushConstantRanges: [^]PushConstantRange,
+}
+PipelineShaderStageCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	flags: PipelineShaderStageCreateFlags,
+	stage: ShaderStageFlags,
+	module: ShaderModule,
+	pName: cstring,
+	pSpecializationInfo: rawptr,
+}
+PushConstantRange :: struct {
+	stageFlags: ShaderStageFlags,
+	offset: u32,
+	size: u32,
+}
+QueueFamilyProperties :: struct {
+	queueFlags: QueueFlags,
+	queueCount: u32,
+	timestampValidBits: u32,
+	minImageTransferGranularity: Extent3D,
+}
+SamplerCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	flags: SamplerCreateFlags,
+	magFilter: Filter,
+	minFilter: Filter,
+	mipmapMode: SamplerMipmapMode,
+	addressModeU: SamplerAddressMode,
+	addressModeV: SamplerAddressMode,
+	addressModeW: SamplerAddressMode,
+	mipLodBias: f32,
+	anisotropyEnable: b32,
+	maxAnisotropy: f32,
+	compareEnable: b32,
+	compareOp: CompareOp,
+	minLod: f32,
+	maxLod: f32,
+	borderColor: BorderColor,
+	unnormalizedCoordinates: b32,
+}
+ShaderModuleCreateInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	flags: ShaderModuleCreateFlags,
+	codeSize: int,
+	pCode: ^u32,
+}
+SubmitInfo :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	waitSemaphoreCount: u32,
+	pWaitSemaphores: [^]Semaphore,
+	pWaitDstStageMask: [^]PipelineStageFlags,
+	commandBufferCount: u32,
+	pCommandBuffers: [^]CommandBuffer,
+	signalSemaphoreCount: u32,
+	pSignalSemaphores: [^]Semaphore,
+}
+SubresourceLayout :: struct {
+	offset: DeviceSize,
+	size: DeviceSize,
+	rowPitch: DeviceSize,
+	arrayPitch: DeviceSize,
+	depthPitch: DeviceSize,
+}
+WriteDescriptorSet :: struct {
+	sType: StructureType,
+	pNext: rawptr,
+	dstSet: DescriptorSet,
+	dstBinding: u32,
+	dstArrayElement: u32,
+	descriptorCount: u32,
+	descriptorType: DescriptorType,
+	pImageInfo: ^DescriptorImageInfo,
+	pBufferInfo: ^DescriptorBufferInfo,
+	pTexelBufferView: ^BufferView,
+}
+
+ProcAllocateCommandBuffers :: #type proc "system" (device: Device, pAllocateInfo: ^CommandBufferAllocateInfo, pCommandBuffers: [^]CommandBuffer) -> Result
+ProcAllocateDescriptorSets :: #type proc "system" (device: Device, pAllocateInfo: ^DescriptorSetAllocateInfo, pDescriptorSets: [^]DescriptorSet) -> Result
+ProcAllocateMemory :: #type proc "system" (device: Device, pAllocateInfo: ^MemoryAllocateInfo, pAllocator: rawptr, pMemory: ^DeviceMemory) -> Result
+ProcBeginCommandBuffer :: #type proc "system" (commandBuffer: CommandBuffer, pBeginInfo: ^CommandBufferBeginInfo) -> Result
+ProcBindBufferMemory :: #type proc "system" (device: Device, buffer: Buffer, memory: DeviceMemory, memoryOffset: DeviceSize) -> Result
+ProcBindImageMemory :: #type proc "system" (device: Device, image: Image, memory: DeviceMemory, memoryOffset: DeviceSize) -> Result
+ProcCmdBindDescriptorSets :: #type proc "system" (commandBuffer: CommandBuffer, pipelineBindPoint: PipelineBindPoint, layout: PipelineLayout, firstSet: u32, descriptorSetCount: u32, pDescriptorSets: [^]DescriptorSet, dynamicOffsetCount: u32, pDynamicOffsets: [^]u32)
+ProcCmdBindPipeline :: #type proc "system" (commandBuffer: CommandBuffer, pipelineBindPoint: PipelineBindPoint, pipeline: Pipeline)
+ProcCmdClearColorImage :: #type proc "system" (commandBuffer: CommandBuffer, image: Image, imageLayout: ImageLayout, pColor: ^ClearColorValue, rangeCount: u32, pRanges: [^]ImageSubresourceRange)
+ProcCmdCopyBuffer :: #type proc "system" (commandBuffer: CommandBuffer, srcBuffer: Buffer, dstBuffer: Buffer, regionCount: u32, pRegions: [^]BufferCopy)
+ProcCmdCopyBufferToImage :: #type proc "system" (commandBuffer: CommandBuffer, srcBuffer: Buffer, dstImage: Image, dstImageLayout: ImageLayout, regionCount: u32, pRegions: [^]BufferImageCopy)
+ProcCmdDispatch :: #type proc "system" (commandBuffer: CommandBuffer, groupCountX: u32, groupCountY: u32, groupCountZ: u32)
+ProcCmdPipelineBarrier :: #type proc "system" (commandBuffer: CommandBuffer, srcStageMask: PipelineStageFlags, dstStageMask: PipelineStageFlags, dependencyFlags: DependencyFlags, memoryBarrierCount: u32, pMemoryBarriers: [^]MemoryBarrier, bufferMemoryBarrierCount: u32, pBufferMemoryBarriers: [^]BufferMemoryBarrier, imageMemoryBarrierCount: u32, pImageMemoryBarriers: [^]ImageMemoryBarrier)
+ProcCmdPushConstants :: #type proc "system" (commandBuffer: CommandBuffer, layout: PipelineLayout, stageFlags: ShaderStageFlags, offset: u32, size: u32, pValues: rawptr)
+ProcCreateBuffer :: #type proc "system" (device: Device, pCreateInfo: ^BufferCreateInfo, pAllocator: rawptr, pBuffer: ^Buffer) -> Result
+ProcCreateCommandPool :: #type proc "system" (device: Device, pCreateInfo: ^CommandPoolCreateInfo, pAllocator: rawptr, pCommandPool: ^CommandPool) -> Result
+ProcCreateComputePipelines :: #type proc "system" (device: Device, pipelineCache: PipelineCache, createInfoCount: u32, pCreateInfos: [^]ComputePipelineCreateInfo, pAllocator: rawptr, pPipelines: [^]Pipeline) -> Result
+ProcCreateDescriptorPool :: #type proc "system" (device: Device, pCreateInfo: ^DescriptorPoolCreateInfo, pAllocator: rawptr, pDescriptorPool: ^DescriptorPool) -> Result
+ProcCreateDescriptorSetLayout :: #type proc "system" (device: Device, pCreateInfo: ^DescriptorSetLayoutCreateInfo, pAllocator: rawptr, pSetLayout: ^DescriptorSetLayout) -> Result
+ProcCreateDevice :: #type proc "system" (physicalDevice: PhysicalDevice, pCreateInfo: ^DeviceCreateInfo, pAllocator: rawptr, pDevice: ^Device) -> Result
+ProcCreateFence :: #type proc "system" (device: Device, pCreateInfo: ^FenceCreateInfo, pAllocator: rawptr, pFence: ^Fence) -> Result
+ProcCreateImage :: #type proc "system" (device: Device, pCreateInfo: ^ImageCreateInfo, pAllocator: rawptr, pImage: ^Image) -> Result
+ProcCreateImageView :: #type proc "system" (device: Device, pCreateInfo: ^ImageViewCreateInfo, pAllocator: rawptr, pView: ^ImageView) -> Result
+ProcCreateInstance :: #type proc "system" (pCreateInfo: ^InstanceCreateInfo, pAllocator: rawptr, pInstance: ^Instance) -> Result
+ProcCreatePipelineLayout :: #type proc "system" (device: Device, pCreateInfo: ^PipelineLayoutCreateInfo, pAllocator: rawptr, pPipelineLayout: ^PipelineLayout) -> Result
+ProcCreateSampler :: #type proc "system" (device: Device, pCreateInfo: ^SamplerCreateInfo, pAllocator: rawptr, pSampler: ^Sampler) -> Result
+ProcCreateShaderModule :: #type proc "system" (device: Device, pCreateInfo: ^ShaderModuleCreateInfo, pAllocator: rawptr, pShaderModule: ^ShaderModule) -> Result
+ProcDestroyBuffer :: #type proc "system" (device: Device, buffer: Buffer, pAllocator: rawptr)
+ProcDestroyCommandPool :: #type proc "system" (device: Device, commandPool: CommandPool, pAllocator: rawptr)
+ProcDestroyDescriptorPool :: #type proc "system" (device: Device, descriptorPool: DescriptorPool, pAllocator: rawptr)
+ProcDestroyDescriptorSetLayout :: #type proc "system" (device: Device, descriptorSetLayout: DescriptorSetLayout, pAllocator: rawptr)
+ProcDestroyDevice :: #type proc "system" (device: Device, pAllocator: rawptr)
+ProcDestroyFence :: #type proc "system" (device: Device, fence: Fence, pAllocator: rawptr)
+ProcDestroyImage :: #type proc "system" (device: Device, image: Image, pAllocator: rawptr)
+ProcDestroyImageView :: #type proc "system" (device: Device, imageView: ImageView, pAllocator: rawptr)
+ProcDestroyInstance :: #type proc "system" (instance: Instance, pAllocator: rawptr)
+ProcDestroyPipeline :: #type proc "system" (device: Device, pipeline: Pipeline, pAllocator: rawptr)
+ProcDestroyPipelineLayout :: #type proc "system" (device: Device, pipelineLayout: PipelineLayout, pAllocator: rawptr)
+ProcDestroySampler :: #type proc "system" (device: Device, sampler: Sampler, pAllocator: rawptr)
+ProcDestroyShaderModule :: #type proc "system" (device: Device, shaderModule: ShaderModule, pAllocator: rawptr)
+ProcDeviceWaitIdle :: #type proc "system" (device: Device) -> Result
+ProcEndCommandBuffer :: #type proc "system" (commandBuffer: CommandBuffer) -> Result
+ProcEnumerateDeviceExtensionProperties :: #type proc "system" (physicalDevice: PhysicalDevice, pLayerName: cstring, pPropertyCount: ^u32, pProperties: [^]ExtensionProperties) -> Result
+ProcEnumeratePhysicalDevices :: #type proc "system" (instance: Instance, pPhysicalDeviceCount: ^u32, pPhysicalDevices: [^]PhysicalDevice) -> Result
+ProcFreeMemory :: #type proc "system" (device: Device, memory: DeviceMemory, pAllocator: rawptr)
+ProcGetBufferMemoryRequirements :: #type proc "system" (device: Device, buffer: Buffer, pMemoryRequirements: [^]MemoryRequirements)
+ProcGetDeviceProcAddr :: #type proc "system" (device: Device, pName: cstring) -> ProcVoidFunction
+ProcGetDeviceQueue :: #type proc "system" (device: Device, queueFamilyIndex: u32, queueIndex: u32, pQueue: ^Queue)
+ProcGetImageDrmFormatModifierPropertiesEXT :: #type proc "system" (device: Device, image: Image, pProperties: [^]ImageDrmFormatModifierPropertiesEXT) -> Result
+ProcGetImageMemoryRequirements :: #type proc "system" (device: Device, image: Image, pMemoryRequirements: [^]MemoryRequirements)
+ProcGetImageSubresourceLayout :: #type proc "system" (device: Device, image: Image, pSubresource: ^ImageSubresource, pLayout: ^SubresourceLayout)
+ProcGetInstanceProcAddr :: #type proc "system" (instance: Instance, pName: cstring) -> ProcVoidFunction
+ProcGetMemoryFdKHR :: #type proc "system" (device: Device, pGetFdInfo: ^MemoryGetFdInfoKHR, pFd: ^i32) -> Result
+ProcGetPhysicalDeviceFormatProperties2 :: #type proc "system" (physicalDevice: PhysicalDevice, format: Format, pFormatProperties: [^]FormatProperties2)
+ProcGetPhysicalDeviceMemoryProperties :: #type proc "system" (physicalDevice: PhysicalDevice, pMemoryProperties: [^]PhysicalDeviceMemoryProperties)
+ProcGetPhysicalDeviceProperties2 :: #type proc "system" (physicalDevice: PhysicalDevice, pProperties: [^]PhysicalDeviceProperties2)
+ProcGetPhysicalDeviceQueueFamilyProperties :: #type proc "system" (physicalDevice: PhysicalDevice, pQueueFamilyPropertyCount: ^u32, pQueueFamilyProperties: [^]QueueFamilyProperties)
+ProcMapMemory :: #type proc "system" (device: Device, memory: DeviceMemory, offset: DeviceSize, size: DeviceSize, flags: MemoryMapFlags, ppData: ^rawptr) -> Result
+ProcQueueSubmit :: #type proc "system" (queue: Queue, submitCount: u32, pSubmits: [^]SubmitInfo, fence: Fence) -> Result
+ProcResetFences :: #type proc "system" (device: Device, fenceCount: u32, pFences: [^]Fence) -> Result
+ProcUpdateDescriptorSets :: #type proc "system" (device: Device, descriptorWriteCount: u32, pDescriptorWrites: [^]WriteDescriptorSet, descriptorCopyCount: u32, pDescriptorCopies: [^]CopyDescriptorSet)
+ProcVoidFunction :: #type proc "system" ()
+ProcWaitForFences :: #type proc "system" (device: Device, fenceCount: u32, pFences: [^]Fence, waitAll: b32, timeout: u64) -> Result

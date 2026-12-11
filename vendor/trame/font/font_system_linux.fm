@@ -1,0 +1,268 @@
+#+build linux
+#module font
+
+#import "base:runtime"
+#import "std:sys/c"
+bits :: #import "std:math"
+#import "std:strings"
+#import "std:sync"
+#import "std:text/ascii"
+#import "std:collections"
+fm_os :: #import "std:os"
+#import "base:intrinsics"
+
+// The system's fonts on Linux: fontconfig (libfontconfig.so.1, present wherever there is a desktop). A family / weight /
+// style is matched with FcFontMatch after the configuration's substitutions. A family that is not installed stands for
+// the installed one the configuration binds to its name (an alias: Liberation Mono for "Courier New"), and a generic
+// family (monospace) for the font fontconfig picks: fc_resolve_family. The fallback of a character is the best match
+// whose charset has it; the families are FcFontList's. Written against fontconfig's documented C API (2.11+:
+// FcWeightFromOpenType); tested on Linux by the system fonts Linux test.
+
+fontconfig :: #foreign "system:fontconfig"
+
+@(private) SYSTEM_FONT_SERVICE :: "fontconfig"
+
+@(private) Fc_Pattern :: struct {}
+@(private) Fc_Config :: struct {}
+@(private) Fc_Char_Set :: struct {}
+@(private) Fc_Object_Set :: struct {}
+@(private) Fc_Font_Set :: struct { nfont, sfont: c.int, fonts: [^]^Fc_Pattern }
+@(private) Fc_Result :: enum c.int { Match, No_Match, Type_Mismatch, No_Id, Out_Of_Memory }
+@(private) FC_MATCH_PATTERN :: c.int(0)
+@(private) FC_SLANT_ROMAN :: c.int(0)
+@(private) FC_SLANT_ITALIC :: c.int(100)
+@(private) FC_SLANT_OBLIQUE :: c.int(110)
+// fontconfig's `rgba`: the order of a pixel's colour stripes (vertical ones are not drawn: text runs across rows).
+@(private) FC_RGBA_RGB :: c.int(1)
+@(private) FC_RGBA_BGR :: c.int(2)
+// What FcWeightFromOpenType takes at most.
+@(private) FC_OPENTYPE_WEIGHT_MAX :: 1000
+// fontconfig's `spacing` from which a face is monospace: FC_DUAL (a CJK coding font: its wide letters two cells), FC_MONO,
+// FC_CHARCELL. Proportional faces have none, or FC_PROPORTIONAL (0).
+@(private) FC_DUAL :: c.int(90)
+
+@(default_calling_convention = "c", private)
+#foreign fontconfig {
+	FcInit                :: proc() -> c.int ---
+	FcPatternCreate       :: proc() -> ^Fc_Pattern ---
+	FcPatternDestroy      :: proc(p: ^Fc_Pattern) ---
+	FcPatternAddString    :: proc(p: ^Fc_Pattern, object: cstring, s: cstring) -> c.int ---
+	FcPatternAddInteger   :: proc(p: ^Fc_Pattern, object: cstring, i: c.int) -> c.int ---
+	FcPatternAddCharSet   :: proc(p: ^Fc_Pattern, object: cstring, cs: ^Fc_Char_Set) -> c.int ---
+	FcPatternAddBool      :: proc(p: ^Fc_Pattern, object: cstring, b: c.int) -> c.int ---
+	FcPatternGetString    :: proc(p: ^Fc_Pattern, object: cstring, n: c.int, s: ^cstring) -> Fc_Result ---
+	FcPatternGetInteger   :: proc(p: ^Fc_Pattern, object: cstring, n: c.int, i: ^c.int) -> Fc_Result ---
+	FcPatternGetCharSet   :: proc(p: ^Fc_Pattern, object: cstring, n: c.int, cs: ^^Fc_Char_Set) -> Fc_Result ---
+	FcPatternGetBool      :: proc(p: ^Fc_Pattern, object: cstring, n: c.int, b: ^c.int) -> Fc_Result ---
+	FcConfigSubstitute    :: proc(config: ^Fc_Config, p: ^Fc_Pattern, kind: c.int) -> c.int ---
+	FcDefaultSubstitute   :: proc(p: ^Fc_Pattern) ---
+	FcFontMatch           :: proc(config: ^Fc_Config, p: ^Fc_Pattern, result: ^Fc_Result) -> ^Fc_Pattern ---
+	FcFontList            :: proc(config: ^Fc_Config, p: ^Fc_Pattern, os: ^Fc_Object_Set) -> ^Fc_Font_Set ---
+	FcFontSetDestroy      :: proc(fs: ^Fc_Font_Set) ---
+	FcObjectSetCreate     :: proc() -> ^Fc_Object_Set ---
+	FcObjectSetAdd        :: proc(os: ^Fc_Object_Set, object: cstring) -> c.int ---
+	FcObjectSetDestroy    :: proc(os: ^Fc_Object_Set) ---
+	FcCharSetCreate       :: proc() -> ^Fc_Char_Set ---
+	FcCharSetAddChar      :: proc(cs: ^Fc_Char_Set, ucs4: u32) -> c.int ---
+	FcCharSetHasChar      :: proc(cs: ^Fc_Char_Set, ucs4: u32) -> c.int ---
+	FcCharSetDestroy      :: proc(cs: ^Fc_Char_Set) ---
+	FcWeightFromOpenType  :: proc(ot_weight: c.int) -> c.int ---
+}
+
+@(private) fc_once: sync.Once
+@(private) fc_ok: bool
+
+@(private)
+fc_init :: proc() -> bool {
+	sync.once_do(&fc_once, proc() { fc_ok = FcInit() != 0 })
+	return fc_ok
+}
+
+// What the configuration asks of text in general (an empty pattern, its substitutions and defaults applied): stripes in the
+// order of `rgba` when it is smoothed; grey when it is not smoothed, its stripes unknown, vertical or none.
+@(private)
+fc_subpixel_text :: proc() -> Subpixel_Text {
+	if !fc_init() { return .Off }
+	p := FcPatternCreate()
+	if p == nil { return .Off }
+	defer FcPatternDestroy(p)
+	FcConfigSubstitute(nil, p, FC_MATCH_PATTERN)
+	FcDefaultSubstitute(p)
+	smooth: c.int = 1
+	if FcPatternGetBool(p, "antialias", 0, &smooth) == .Match && smooth == 0 { return .Off }
+	order: c.int
+	if FcPatternGetInteger(p, "rgba", 0, &order) != .Match { return .Off }
+	switch order {
+	case FC_RGBA_RGB: return .Rgb
+	case FC_RGBA_BGR: return .Bgr
+	}
+	return .Off
+}
+
+// A pattern for a family (may be "") at weight / style, with the configuration's substitutions applied.
+@(private)
+fc_pattern :: proc(family: string, weight: int, style: Font_Style, stretch: int) -> ^Fc_Pattern {
+	p := FcPatternCreate()
+	if p == nil { return nil }
+	if family != "" { FcPatternAddString(p, "family", (strings.clone_to_cstring(family, context.temp_allocator) or_else nil)) }
+	FcPatternAddInteger(p, "weight", FcWeightFromOpenType(c.int(clamp(weight, 1, FC_OPENTYPE_WEIGHT_MAX))))
+	slant := FC_SLANT_ROMAN
+	switch style {
+	case .Normal:  slant = FC_SLANT_ROMAN
+	case .Italic:  slant = FC_SLANT_ITALIC
+	case .Oblique: slant = FC_SLANT_OBLIQUE
+	}
+	FcPatternAddInteger(p, "slant", slant)
+	// CSS stretch 1..9 to fontconfig's width (50 ultra-condensed .. 200 ultra-expanded)
+	widths := [FONT_STRETCH_MAX]c.int{50, 63, 75, 87, 100, 113, 125, 150, 200}
+	FcPatternAddInteger(p, "width", widths[clamp(stretch, 1, FONT_STRETCH_MAX) - 1])
+	return p
+}
+
+// The file and face index of a matched pattern (temp memory).
+@(private)
+fc_file :: proc(m: ^Fc_Pattern) -> (path: string, index: int, ok: bool) {
+	file: cstring
+	if FcPatternGetString(m, "file", 0, &file) != .Match || file == nil { return }
+	idx: c.int
+	if FcPatternGetInteger(m, "index", 0, &idx) != .Match { idx = 0 }
+	return (strings.clone(string(file), context.temp_allocator) or_else ""), int(idx & 0xFFFF), true   // high bits: a named instance
+}
+
+// fontconfig's generic families: the configuration picks their font, whatever its name (fc-match monospace).
+@(private) FC_GENERICS :: [8]string{"serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "emoji", "math"}
+
+// Put after the family asked for: what fontconfig's substitution puts before it binds to that name.
+@(private) FC_SENTINEL :: "trame-sentinel"
+
+@(private)
+fc_is_generic :: proc(family: string) -> bool {
+	for g in FC_GENERICS { if ascii.equal_fold(g, family) { return true } }
+	return false
+}
+
+// The installed family that stands for `family` (temp memory): the family itself when it is installed, else the first
+// installed family the configuration binds to that name, such as Liberation Mono for "Courier New" (30-metric-aliases.conf).
+// fontconfig always answers with some font, so not every answer counts: a sentinel family is added after `family`, and
+// the substitution puts the aliases of `family` before it and the defaults (the generic families, sans-serif) after it.
+// Firefox reads fontconfig's aliases the same way. A generic family stands for itself: fontconfig resolves it.
+@(private)
+fc_resolve_family :: proc(family: string) -> (resolved: string, ok: bool) {
+	if family == "" || !fc_init() { return }
+	if fc_is_generic(family) || fc_installed(family) { return family, true }
+	p := FcPatternCreate()
+	if p == nil { return }
+	defer FcPatternDestroy(p)
+	FcPatternAddString(p, "family", (strings.clone_to_cstring(family, context.temp_allocator) or_else nil))
+	FcPatternAddString(p, "family", cstring(raw_data(FC_SENTINEL)))
+	FcConfigSubstitute(nil, p, FC_MATCH_PATTERN)
+	for i := c.int(0); ; i += 1 {
+		name: cstring
+		if FcPatternGetString(p, "family", i, &name) != .Match || name == nil { break }
+		n := string(name)
+		if n == FC_SENTINEL { break }
+		if ascii.equal_fold(n, family) { continue }
+		if fc_installed(n) { return (strings.clone(n, context.temp_allocator) or_else ""), true }
+	}
+	return
+}
+
+@(private)
+fc_installed :: proc(family: string) -> bool {
+	for f in fc_list_families(family, context.temp_allocator) { if ascii.equal_fold(f.name, family) { return true } }
+	return false
+}
+
+@(private)
+sys_find :: proc(family: string, weight: int, style: Font_Style, stretch: int) -> (path: string, index: int, ok: bool) {
+	target := fc_resolve_family(family) or_return
+	p := fc_pattern(target, weight, style, stretch)
+	if p == nil { return }
+	defer FcPatternDestroy(p)
+	FcConfigSubstitute(nil, p, FC_MATCH_PATTERN)
+	FcDefaultSubstitute(p)
+	res: Fc_Result
+	m := FcFontMatch(nil, p, &res)
+	if m == nil { return }
+	defer FcPatternDestroy(m)
+	// fontconfig always answers (its default font): the family must be the one resolved, unless it is a generic one
+	got: cstring
+	if FcPatternGetString(m, "family", 0, &got) != .Match { return }
+	if !fc_is_generic(target) && !ascii.equal_fold(string(got), target) { return }
+	return fc_file(m)
+}
+
+@(private)
+sys_find_for_char :: proc(family: string, weight: int, style: Font_Style, r: rune, emoji: bool = false) -> (path: string, index: int, ok: bool) {
+	if !fc_init() { return }
+	// an emoji: a color font, before any other that has the character (DejaVu Sans has its own plain 😀)
+	p := fc_pattern(emoji ? "emoji" : family, weight, style, FONT_STRETCH_NORMAL)
+	if p == nil { return }
+	defer FcPatternDestroy(p)
+	if emoji { FcPatternAddBool(p, "color", 1) }
+	cs := FcCharSetCreate()
+	if cs == nil { return }
+	FcCharSetAddChar(cs, u32(r))
+	FcPatternAddCharSet(p, "charset", cs)
+	FcCharSetDestroy(cs)
+	FcConfigSubstitute(nil, p, FC_MATCH_PATTERN)
+	FcDefaultSubstitute(p)
+	res: Fc_Result
+	m := FcFontMatch(nil, p, &res)
+	if m == nil { return }
+	defer FcPatternDestroy(m)
+	has: ^Fc_Char_Set
+	if FcPatternGetCharSet(m, "charset", 0, &has) != .Match || has == nil || FcCharSetHasChar(has, u32(r)) == 0 { return }
+	return fc_file(m)
+}
+
+// The installed families (`family`: that one alone), sorted, once each: a family is monospace when one of its faces is
+// (FcFontList gives one pattern per family and spacing; a family's faces agree, but a font set may mix them).
+@(private)
+fc_list_families :: proc(family: string, allocator: Allocator) -> []Family {
+	if !fc_init() { return nil }
+	p := FcPatternCreate()
+	if p == nil { return nil }
+	defer FcPatternDestroy(p)
+	if family != "" { FcPatternAddString(p, "family", (strings.clone_to_cstring(family, context.temp_allocator) or_else nil)) }
+	os := FcObjectSetCreate()
+	if os == nil { return nil }
+	defer FcObjectSetDestroy(os)
+	FcObjectSetAdd(os, "family")
+	FcObjectSetAdd(os, "spacing")
+	FcObjectSetAdd(os, "weight")
+	fs := FcFontList(nil, p, os)
+	if fs == nil { return nil }
+	defer FcFontSetDestroy(fs)
+	// (one pattern per family, spacing and weight: the weights of a family are counted as a set of fontconfig's 0..255)
+	Seen :: struct { mono: bool, weights: [4]u64 }
+	seen := collections.map_make(string, Seen, int(fs.nfont), context.temp_allocator)
+	for i in 0 ..< int(fs.nfont) {
+		name: cstring
+		if FcPatternGetString(fs.fonts[i], "family", 0, &name) != .Match || name == nil { continue }
+		spacing, weight: c.int
+		mono := FcPatternGetInteger(fs.fonts[i], "spacing", 0, &spacing) == .Match && spacing >= FC_DUAL
+		e := collections.get(&seen, string(name)) or_else Seen{}
+		e.mono ||= mono
+		if FcPatternGetInteger(fs.fonts[i], "weight", 0, &weight) == .Match && weight >= 0 && weight < 256 {
+			e.weights[weight / 64] |= 1 << u64(weight % 64)
+		}
+		collections.set(&seen, (strings.clone(string(name), context.temp_allocator) or_else ""), e)
+	}
+	out := collections.array_make(Family, seen.count, allocator)
+	for _me0 in seen.entries { if _me0.state != .Occupied do continue; name := _me0.key; e := _me0.value;
+		n := 0
+		for w in e.weights { n += int(intrinsics.count_ones(w)) }
+		collections.append(&out, Family{name = (strings.clone(name, allocator) or_else ""), monospace = e.mono, weights = n})
+	}
+	return families_sorted(&out, allocator)
+}
+
+@(private)
+sys_has_family :: proc(family: string) -> bool {
+	_, ok := fc_resolve_family(family)
+	return ok
+}
+
+@(private)
+sys_families :: proc(allocator: Allocator) -> []Family { return fc_list_families("", allocator) }

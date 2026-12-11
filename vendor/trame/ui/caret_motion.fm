@@ -1,0 +1,139 @@
+#module ui
+
+// The caret's motion (src/md/features/caret-motion.md): where a caret moves, it glides there instead of jumping, in the
+// style and time the person chose (Feel.caret_motion, Feel.caret_ms; the standard preferences appearance.caret.*).
+// A caret is a rectangle in its content's coordinates, never the window's: a scroll moves the content, not the caret.
+//
+//	g: ui.Caret_Glide                                           // the program's, one per caret, kept between frames
+//	shape, moving := ui.caret_glide(&g, target, s.time_ms, ui.caret_feel(s))
+//	if moving { ui.keep_animating() }                          // (in a build; a draw asks it in the next one)
+//	ui.caret_draw(dc, shape, origin, color)
+
+#import "../draw"
+
+Caret_Motion :: enum u8 {
+	Jump,     // no motion: the caret is where it is
+	Glide,    // it slides there, quick then soft (ease out)
+	Spring,   // it slides and overshoots a little, then settles
+	Trail,    // its front reaches the place first, its back follows: it stretches along the way, then shrinks to a bar
+}
+
+// The longest a caret's motion is (Feel.caret_ms beyond it: this): a caret slower than this lags the typing.
+CARET_MS_MAX :: 400
+// Trail: the front's share of the time; the back takes all of it.
+@(private = "file") CARET_TRAIL_FRONT :: 0.45
+// Spring: the overshoot (easeOutBack's constant; 1.70158 is CSS's, too much for a bar a pixel or two wide).
+@(private = "file") CARET_SPRING_BACK :: 1.1
+
+// One caret's motion, kept by the program between frames.
+Caret_Glide :: struct {
+	from:    Rect,   // where it set off from (what was drawn then)
+	to:      Rect,   // where it goes
+	start:   f64,    // when it set off, ms (now_ms)
+	ms:      f32,    // the time of this run
+	set:     bool,   // it has a place: the first target is shown at once
+}
+
+// What a caret draws: four corners, in order around it, in its content's coordinates (a trail is a quadrilateral,
+// not a rectangle, when the caret moves both ways).
+Caret_Shape :: [4]Vec2
+
+caret_shape_of :: proc(r: Rect) -> Caret_Shape { return {r.min, {r.max.x, r.min.y}, r.max, {r.min.x, r.max.y}} }
+
+// The window's feel for its carets: its own, with no motion when the window does not animate (the setting, or the
+// desktop that asks for less motion).
+caret_feel :: proc(s: ^State) -> Feel {
+	f := s.feel
+	if s.anim_rate == 0 { f.caret_motion = .Jump }
+	return f
+}
+
+// The caret's shape now, on its way to `target`, and whether it still moves (the caller asks for frames while it does).
+// A new target sets off from where the caret is drawn now. Pure: `now` and `f` are given.
+caret_glide :: proc(g: ^Caret_Glide, target: Rect, now: f64, f: Feel) -> (shape: Caret_Shape, moving: bool) {
+	ms := f32(min(max(f.caret_ms, 0), CARET_MS_MAX))
+	if !g.set || f.caret_motion == .Jump || ms <= 0 {
+		g^ = {from = target, to = target, start = now, ms = 0, set = true}
+		return caret_shape_of(target), false
+	}
+	if target != g.to {
+		// (from what is drawn now: a target that changes mid-run turns from there, it does not jump back)
+		shown, _ := caret_at(g^, now, f.caret_motion)
+		g.from = caret_bounds(shown)
+		g.to, g.start, g.ms = target, now, ms
+	}
+	return caret_at(g^, now, f.caret_motion)
+}
+
+// Where a run is at `now`.
+@(private = "file")
+caret_at :: proc(g: Caret_Glide, now: f64, m: Caret_Motion) -> (shape: Caret_Shape, moving: bool) {
+	if g.ms <= 0 { return caret_shape_of(g.to), false }
+	p := f32(clamp((now - g.start) / f64(g.ms), 0, 1))
+	if p >= 1 { return caret_shape_of(g.to), false }
+	switch m {
+	case .Jump:
+		return caret_shape_of(g.to), false
+	case .Glide:
+		return caret_shape_of(rect_mix(g.from, g.to, ease_out_cubic(p))), true
+	case .Spring:
+		return caret_shape_of(rect_mix(g.from, g.to, ease_out_back(p))), true
+	case .Trail:
+		front := ease_out_cubic(min(p / CARET_TRAIL_FRONT, 1))
+		back := ease_out_cubic(p)
+		a := rect_mix(g.from, g.to, back)
+		b := rect_mix(g.from, g.to, front)
+		return trail_shape(a, b), true
+	}
+	return caret_shape_of(g.to), false
+}
+
+// The hull of two bars that move along one way: the bar at the back and the bar at the front, joined.
+@(private = "file")
+trail_shape :: proc(back, front: Rect) -> Caret_Shape {
+	d := (front.min + front.max) * 0.5 - (back.min + back.max) * 0.5
+	if abs(d.x) >= abs(d.y) {
+		// (mostly sideways: the left bar's left edge to the right bar's right edge)
+		l, r := d.x >= 0 ? back : front, d.x >= 0 ? front : back
+		return {l.min, {r.max.x, r.min.y}, r.max, {l.min.x, l.max.y}}
+	}
+	t, u := d.y >= 0 ? back : front, d.y >= 0 ? front : back
+	return {t.min, {t.max.x, t.min.y}, u.max, {u.min.x, u.max.y}}
+}
+
+@(private = "file")
+caret_bounds :: proc(s: Caret_Shape) -> Rect {
+	lo, hi := s[0], s[0]
+	for i in 1 ..< len(s) {
+		p := s[i]
+		lo = {min(lo.x, p.x), min(lo.y, p.y)}
+		hi = {max(hi.x, p.x), max(hi.y, p.y)}
+	}
+	// (a trail turned mid-run sets off from a bar the target's size, at the trail's front)
+	return {lo, hi}
+}
+
+@(private = "file")
+rect_mix :: proc(a, b: Rect, k: f32) -> Rect { return {a.min + (b.min - a.min) * k, a.max + (b.max - a.max) * k} }
+
+@(private = "file")
+ease_out_cubic :: proc(p: f32) -> f32 { u := 1 - p; return 1 - u * u * u }
+
+@(private = "file")
+ease_out_back :: proc(p: f32) -> f32 {
+	c := f32(CARET_SPRING_BACK)
+	u := p - 1
+	return 1 + (c + 1) * u * u * u + c * u * u
+}
+
+// Draws a caret's shape at `origin` (its content's place in the window).
+caret_draw :: proc(dc: ^draw.Context, shape: Caret_Shape, origin: Vec2, color: Color) {
+	s := shape
+	for &p in s { p += origin }
+	if s[0].y == s[1].y && s[1].x == s[2].x && s[2].y == s[3].y && s[3].x == s[0].x {
+		draw.rect(dc, {s[0], s[2]}, color)
+		return
+	}
+	draw.triangle(dc, s[0], s[1], s[2], color)
+	draw.triangle(dc, s[0], s[2], s[3], color)
+}

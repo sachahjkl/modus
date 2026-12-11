@@ -1,0 +1,295 @@
+#module markdown
+
+// Mermaid diagrams in Markdown (src/md/features/markdown-diagrams.md): a closed ```mermaid block drawn as its diagram,
+// laid out on a chore by the procedure the program gives (mermaid.layout), kept by its text and its theme
+// (ui.diagram_theme: the program's lightness, or one chosen, drawn on its own background).
+//
+//	app.diagrams = markdown.Diagrams{layout = mermaid.layout}     // the program keeps it: it does not move once used
+//	markdown.view(&doc, "note", text, {diagrams = &app.diagrams})
+//	markdown.diagrams_destroy(&app.diagrams)                      // layouts still running are dropped when they answer
+//
+// The package does not import trame:mermaid: a program that shows Markdown links the native library only when it gives a
+// layout.
+
+#import "base:runtime"
+#import "std:hash"
+#import "std:math"
+#import "std:strings"
+#import "std:sync"
+#import "std:text/ascii"
+#import "../draw"
+#import "../font"
+#import "../i18n"
+svg :: #import "../svg"
+#import "../ui"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// The diagrams kept when Diagrams.kept is 0: the one drawn least recently goes first.
+DIAGRAMS_KEPT :: 32
+// Mermaid draws its text at 16 px: at the text's size divided by this, a diagram's text is as large as the text around it.
+DIAGRAM_FONT_PX :: 16
+
+// A diagram's text to a drawing in Mermaid's theme `theme` ("default", "dark", "neutral", "forest"), on a chore (never
+// the interface's thread). why: "" for a diagram, else why it is none (the caller copies it: it may be in the chore's
+// temporary memory).
+Diagram_Layout :: proc(text: string, theme: string) -> (doc: svg.Document, why: string)
+
+// Mermaid's name of each theme (.Program is resolved first: diagram_theme_resolve).
+@(rodata) DIAGRAM_THEME_MERMAID := [ui.Diagram_Theme]string{.Program = "default", .Light = "default", .Dark = "dark", .Neutral = "neutral", .Forest = "forest"}
+// The background of a chosen theme, Mermaid's own: white, and #333 for the dark one.
+@(rodata) DIAGRAM_BACKGROUND := [ui.Diagram_Theme]draw.Color{.Program = {1, 1, 1, 1}, .Light = {1, 1, 1, 1}, .Dark = {0.2, 0.2, 0.2, 1}, .Neutral = {1, 1, 1, 1}, .Forest = {1, 1, 1, 1}}
+// The margin of a chosen theme's background around its diagram, in em.
+DIAGRAM_PAD_EM :: 0.75
+// The words of each theme (diagram_theme_dropdown, the standard preference's choices).
+@(rodata) DIAGRAM_THEME_WORDS := [ui.Diagram_Theme]string{.Program = "As the program", .Light = "Light", .Dark = "Dark", .Neutral = "Neutral", .Forest = "Forest"}
+
+// The theme a diagram is drawn in: `t`, or for .Program the program's lightness.
+diagram_theme_resolve :: proc(t: ui.Diagram_Theme, program_dark: bool) -> ui.Diagram_Theme {
+	if t != .Program { return t }
+	return program_dark ? .Dark : .Light
+}
+
+// A diagram laid out, or being laid out.
+Diagram :: struct {
+	doc:     svg.Document,
+	theme:   ui.Diagram_Theme,   // the one it is drawn in (never .Program)
+	backed:  bool,               // a theme chosen: drawn on its background (DIAGRAM_BACKGROUND)
+	why:     string,   // not a diagram: why (owned; "": it is one)
+	pending: bool,     // its layout runs: no drawing yet
+	used:    u64,      // the build that last asked for it
+}
+
+Diagrams :: struct {
+	layout:  Diagram_Layout,   // nil: no diagram is drawn, every block shows its text
+	kept:    int,              // the most kept (0: DIAGRAMS_KEPT)
+	// (each on the heap: a box draws its drawing after the build, and the map moves its values when it grows)
+	entries: collections.Map(u64, ^Diagram),
+	link:    ^Diagrams_Link,   // what the layouts running answer to
+}
+
+// What a layout's answer finds: the cache, or nil once it is destroyed. The tasks and the cache each hold a reference;
+// the last one frees it.
+@(private)
+Diagrams_Link :: struct {
+	owner: ^Diagrams,   // (the interface's thread)
+	refs:  int,         // (atomic)
+}
+
+@(private = "file")
+Diagram_Job :: struct {
+	link:   ^Diagrams_Link,
+	key:    u64,
+	text:   string,   // (owned)
+	theme:  ui.Diagram_Theme,
+	layout: Diagram_Layout,
+	doc:    svg.Document,
+	why:    string,   // (owned)
+}
+
+// Frees the diagrams. A layout that answers later frees its drawing and does nothing else.
+diagrams_destroy :: proc(ds: ^Diagrams) {
+	for _me0 in ds.entries.entries { if _me0.state != .Occupied do continue; d := _me0.value; diagram_free(d) }
+	collections.destroy(&ds.entries)
+	if ds.link != nil {
+		ds.link.owner = nil
+		link_release(ds.link)
+	}
+	ds^ = {layout = ds.layout, kept = ds.kept}
+}
+
+// "mermaid" after a fence, in any case, with or without words after it.
+is_mermaid :: proc(lang: string) -> bool {
+	word := lang
+	if i := strings.index_any(word, " \t{"); i >= 0 { word = word[:i] }
+	return ascii.equal_fold(word, "mermaid")
+}
+
+// The diagram of `text` in `theme` (nil: the State's, ui.diagram_theme; .Program: the lightness of the theme being
+// built): laid out (its doc, or its `why`), or pending, its layout asked of the chores. nil: no layout, or outside a
+// build. On the interface's thread, during a build.
+diagram_of :: proc(ds: ^Diagrams, text: string, theme: Maybe(ui.Diagram_Theme) = nil) -> ^Diagram {
+	s := ui.current_state()
+	if ds.layout == nil || s == nil { return nil }
+	chosen := theme.? or_else ui.diagram_theme(s)
+	t := diagram_theme_resolve(chosen, s.theme == nil || s.theme.dark)
+	backed := chosen != .Program
+	key := hash.fnv64a(transmute([]u8)text) ~ (u64(t) * HASH_MIX_A) ~ (backed ? HASH_MIX_A >> 1 : 0)
+	if d, ok := collections.get(&ds.entries, key); ok {
+		d.used = s.build_index
+		return d
+	}
+	kept := ds.kept > 0 ? ds.kept : DIAGRAMS_KEPT
+	for ds.entries.count >= kept && diagrams_trim(ds, s.build_index) {}
+	if ds.link == nil {
+		ds.link = (memory.new(Diagrams_Link, os.heap_allocator()) or_else nil)
+		ds.link^ = {owner = ds, refs = 1}
+	}
+	heap := os.heap_allocator()
+	if (ds.entries.entries == nil) { ds.entries = collections.map_make(u64, ^Diagram, 0, heap) }
+	d := (memory.new(Diagram, heap) or_else nil)
+	d^ = {pending = true, used = s.build_index, theme = t, backed = backed}
+	collections.set(&ds.entries, key, d)
+	_ = (^Atomic(int))(rawptr(&ds.link.refs)).add(1, .Acq_Rel)
+	job := (memory.new(Diagram_Job, heap) or_else nil)
+	job^ = {link = ds.link, key = key, text = (strings.clone(text, heap) or_else ""), theme = t, layout = ds.layout}
+	ui.task(s, job_work, job_done, job, job_lost)
+	return d
+}
+
+// A fenced block of language mermaid: its diagram once laid out, else its text (code_block). For a program's own
+// View_Options.code; view calls it when View_Options.diagrams is set and View_Options.code is nil.
+diagram_block :: proc(id: string, c: Code, o: View_Options) {
+	d: ^Diagram
+	if o.diagrams != nil && c.closed { d = diagram_of(o.diagrams, c.text) }
+	if d == nil || d.pending || d.why != "" {
+		code_block(id, c, o)
+		return
+	}
+	em := ui.font_size()
+	// (the column's width as laid out last frame: the box keeps its key; at the first frame, as wide as it needs)
+	col := ui.parent_box()
+	avail := col.rect.max.x - col.rect.min.x - 2 * col.text_pad
+	// At the text's size, never shrunk to the column: a diagram squeezed below it has words too small to read. A wider
+	// one scrolls sideways, as a wide table does.
+	scale := em / DIAGRAM_FONT_PX
+	pad: f32 = d.backed ? math.round(em * DIAGRAM_PAD_EM) : 0
+	sz := svg.size(&d.doc, scale) + 2 * pad
+	overflow := avail > 0 && math.ceiling(sz.x) > avail
+	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
+	hs := ui.build_box(overflow ? {.View_Scroll_X, .Clip} : {}, (strings.concatenate([]string{id, "_row"}, context.temp_allocator) or_else ""))
+	if overflow {
+		ui.scroll_fades(hs, .X, math.round(em * TABLE_FADE_EM))
+		_ = ui.signal(hs)   // (the wheel sideways, or Shift+wheel, scrolls it in its signal)
+	} else {
+		hs.view_off, hs.view_target = {}, {}
+	}
+	ui.push_parent(hs)
+	defer ui.pop_parent()
+	if !overflow { ui.spacer(ui.fill()) }
+	dd := ui.frame_new(Diagram_Draw)
+	face := o.prose != 0 ? o.prose : ui.text_face(.Prose)
+	if face == 0 { face = ui.top_style().font }
+	dd^ = {doc = &d.doc, scale = scale, regular = face, bold = ui.styled_face(face, true, false), pad = pad, backed = d.backed, background = DIAGRAM_BACKGROUND[d.theme], radius = math.round(TABLE_RADIUS_PX * ui.scale())}
+	ui.a11y({role = .Image, name = "diagram"})
+	ui.next({width = ui.px(math.ceiling(sz.x)), height = ui.px(math.ceiling(sz.y))})
+	ui.custom((strings.concatenate([]string{id, "_diagram"}, context.temp_allocator) or_else ""), diagram_draw, dd)
+	if !overflow { ui.spacer(ui.fill()) }
+}
+
+// A diagram in a preview: fitted to the box, then zoomed and moved (ui.preview). `face` 0: the prose face. The diagram's
+// unit at the zoom 100 % is its size beside the text (DIAGRAM_FONT_PX).
+diagram_view :: proc(id: string, p: ^ui.Preview, d: ^Diagram, face: font.Font_Id = 0, o: ui.Preview_Options = ui.Preview_Options{}) -> ui.Preview_Result {
+	f := face != 0 ? face : ui.text_face(.Prose)
+	if f == 0 { f = ui.top_style().font }
+	dd := ui.frame_new(Diagram_Draw)
+	dd^ = {doc = &d.doc, regular = f, bold = ui.styled_face(f, true, false), backed = d.backed, background = DIAGRAM_BACKGROUND[d.theme]}
+	content := [2]f32{d.doc.view[2], d.doc.view[3]} * (ui.font_size() / DIAGRAM_FONT_PX)
+	return ui.preview(id, p, content, proc(dc: ^draw.Context, dst: ui.Rect, user: rawptr) {
+		dd := (^Diagram_Draw)(user)
+		k := (dst.max.x - dst.min.x) / max(dd.doc.view[2], 1)
+		// (the margin scales with the drawing: at every zoom the diagram keeps its frame of its own colour)
+		if dd.backed {
+			m := DIAGRAM_PAD_EM * DIAGRAM_FONT_PX * k
+			draw.rect(dc, {dst.min - m, dst.max + m}, dd.background, m * 0.5)
+		}
+		svg.draw_doc(dc, dd.doc, dst.min, k, {regular = dd.regular, bold = dd.bold})
+	}, dd, o)
+}
+
+// A dropdown of the diagrams' themes, for a viewer: the person picks the look of the diagram shown. `theme` is the
+// program's to keep; give it to diagram_of. true: changed.
+diagram_theme_dropdown :: proc(id: string, theme: ^ui.Diagram_Theme) -> bool {
+	words: [len(ui.Diagram_Theme)]string
+	for t in ui.Diagram_Theme { words[int(t)] = i18n.tr(DIAGRAM_THEME_WORDS[t]) }
+	i := int(theme^)
+	if !ui.dropdown(id, words[:], &i) { return false }
+	theme^ = ui.Diagram_Theme(i)
+	return true
+}
+
+@(private = "file")
+Diagram_Draw :: struct {
+	doc:           ^svg.Document,
+	scale:         f32,
+	regular, bold: font.Font_Id,
+	pad:           f32,          // the margin of its background
+	backed:        bool,
+	background:    draw.Color,
+	radius:        f32,
+}
+
+@(private = "file")
+diagram_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	dd := (^Diagram_Draw)(user)
+	if dd.backed { draw.rect(dc, b.rect, dd.background, dd.radius) }
+	svg.draw_doc(dc, dd.doc, b.rect.min + dd.pad, dd.scale, {regular = dd.regular, bold = dd.bold})
+}
+
+@(private = "file")
+diagram_free :: proc(d: ^Diagram) {
+	svg.destroy(&d.doc)
+	memory.free(d.why, os.heap_allocator())
+	memory.free(d, os.heap_allocator())
+}
+
+// The entry drawn least recently goes. A pending one stays (its task writes it), and so does one this build asked for
+// (its box draws it after the build): more than the bound are then kept for a while. false: none can go.
+@(private = "file")
+diagrams_trim :: proc(ds: ^Diagrams, build: u64) -> bool {
+	oldest: ^Diagram
+	oldest_key: u64
+	for _me0 in ds.entries.entries { if _me0.state != .Occupied do continue; k := _me0.key; d := _me0.value;
+		if d.pending || d.used == build { continue }
+		if oldest == nil || d.used < oldest.used { oldest, oldest_key = d, k }
+	}
+	if oldest == nil { return false }
+	diagram_free(oldest)
+	collections.remove(&ds.entries, oldest_key)
+	return true
+}
+
+@(private = "file")
+link_release :: proc(l: ^Diagrams_Link) {
+	if (^Atomic(int))(rawptr(&l.refs)).sub(1, .Acq_Rel) == 1 { memory.free(l, os.heap_allocator()) }
+}
+
+// (a chore)
+@(private = "file")
+job_work :: proc(data: rawptr) {
+	job := (^Diagram_Job)(data)
+	doc, why := job.layout(job.text, DIAGRAM_THEME_MERMAID[job.theme])
+	job.doc, job.why = doc, (strings.clone(why, os.heap_allocator()) or_else "")
+}
+
+// (the interface's thread, at a build)
+@(private = "file")
+job_done :: proc(data: rawptr, _: u64) {
+	job := (^Diagram_Job)(data)
+	heap := os.heap_allocator()
+	ds := job.link.owner
+	d: ^Diagram
+	if ds != nil { d = collections.get(&ds.entries, job.key) or_else nil }
+	if d != nil && d.pending {
+		d.doc, d.why, d.pending = job.doc, job.why, false
+	} else {
+		svg.destroy(&job.doc)
+		memory.free(job.why, heap)
+	}
+	link_release(job.link)
+	memory.free(job.text, heap)
+	memory.free(job, heap)
+}
+
+// (whichever thread found that the answer will never run)
+@(private = "file")
+job_lost :: proc(data: rawptr) {
+	job := (^Diagram_Job)(data)
+	heap := os.heap_allocator()
+	svg.destroy(&job.doc)
+	memory.free(job.why, heap)
+	link_release(job.link)
+	memory.free(job.text, heap)
+	memory.free(job, heap)
+}

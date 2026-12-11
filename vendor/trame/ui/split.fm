@@ -1,0 +1,266 @@
+#module ui
+
+// Panes the user resizes and sections the user folds:
+//   * splitter: a handle between two panes; dragging it changes the size of one of them (the app keeps the size and
+//     persists it), within limits on both sides; a double click puts the default back; with the keyboard focus the
+//     arrow keys move it. Resize cursor; nothing is drawn or animated at rest.
+//   * accordion: a header with a chevron that folds and unfolds the content under it; the content's height is animated
+//     (no frame at rest); Enter / Space on the focused header toggle it. The open state is the app's.
+
+#import "std:math"
+turn :: #import "../turn"
+#import "../draw"
+#import "../platform"
+
+@(private) SPLITTER_THICKNESS_PX :: 5
+@(private) SPLITTER_KEY_STEP_PX :: 10
+@(private) SPLITTER_CTRL_STEP_DIVISOR :: 5
+
+Splitter_Options :: struct {
+	default_size: f32,    // a double click (or Enter) puts it back (0: no reset)
+	after:        bool,   // the pane sized is after the handle (right of it, below it): dragging towards it shrinks it
+	total:        f32,    // the room of both panes, in the units of `size` (0: unknown): the other pane keeps min_other
+	min_other:    f32,
+	thickness:    f32,    // the grab area across the handle in frame pixels (0: 5 logical pixels)
+	unit:         f32,    // frame pixels per unit of `size` (0: the scale: `size` in logical pixels; a pane's room in
+	                      // pixels: `size` is a fraction of it)
+	step:         f32,    // an arrow key's move in units of `size` (0: 10 logical pixels; Ctrl: a fifth of it)
+	no_keyboard:  bool,   // not a Tab stop (a handle the mouse alone moves)
+	fill:         Color,  // the handle's own background (clear: the window shows through it)
+	line_at:      Splitter_Line,   // where its rule is: one line with a pane's own edge, not two lines side by side
+	// the handle is its rule alone: the panes meet at it, with no strip of the handle beside it; it is grabbed as wide
+	// as `thickness` all the same (its hit area reaches over the panes' edges, where nothing of theirs is clickable)
+	flush:        bool,
+}
+
+// Where a splitter's rule is drawn across its handle.
+Splitter_Line :: enum u8 { Middle, Start, End }
+
+// What a splitter's press keeps (press_data): the size the drag started from.
+@(private = "file")
+Split_Press :: struct { from: f32, taken: bool }
+
+Splitter_Result :: struct {
+	using sig: Signal, // (dragging: the handle is held)
+	changed:   bool,   // `size` changed this frame
+	finished:  bool,   // a drag, a reset or a key ended this frame: the moment to persist the size
+}
+
+// The limits of a pane's size: its own, and what the other side needs. The smaller limit wins when they cross.
+splitter_limits :: proc(min_size, max_size: f32, o: Splitter_Options) -> (lo, hi: f32) {
+	lo, hi = min_size, max_size
+	if o.total > 0 { hi = min(hi, o.total - o.min_other) }
+	if hi < lo { hi = lo }
+	return
+}
+
+// A handle along `axis` (.X: a vertical bar between side-by-side panes, .Y: a horizontal bar between stacked panes)
+// that resizes the pane whose size is `size` (in logical pixels unless `o.unit` says otherwise). Its length fills the
+// parent unless `next` sets it.
+splitter :: proc(id: string, axis: Axis, size: ^f32, min_size, max_size: f32, o: Splitter_Options = Splitter_Options{}) -> (res: Splitter_Result) {
+	s := gs()
+	unit := o.unit > 0 ? o.unit : s.scale
+	grab := o.thickness > 0 ? o.thickness : math.round(SPLITTER_THICKNESS_PX * s.scale)
+	line := splitter_line_width(s.scale)
+	across := o.flush ? line : grab
+	m := s.has_next ? s.next_mod : Style_Mod{}
+	if axis == .X {
+		m.width = px(across)
+		if m.height == nil { m.height = fill() }
+	} else {
+		m.height = px(across)
+		if m.width == nil { m.width = fill() }
+	}
+	cur := axis == .X ? platform.Cursor.Resize_H : platform.Cursor.Resize_V
+	m.cursor = cur
+	next(m)
+	flags := Box_Flags{.Clickable}
+	if !o.no_keyboard { flags += {.Focusable} }
+	b := build_box(flags, id)
+	if o.flush { b.hit_outset = math.ceiling((grab - line) * 0.5) }
+	enter := !o.no_keyboard && s.focus_key == b.key && key_pressed_peek(.Return)   // (signal takes Enter as a click)
+	res.sig = signal(b)
+	lo, hi := splitter_limits(min_size, max_size, o)
+	before := size^
+	if v, ok := a11y_numeric_request(b.key, size^, o.step > 0 ? o.step : SPLITTER_KEY_STEP_PX * s.scale / unit); ok {
+		size^ = clamp(v, lo, hi)
+		res.finished = true
+	}
+
+	press := press_data(Split_Press, b.key)
+	if press != nil && !press.taken { press^ = {from = size^, taken = true} }
+	if res.sig.dragging && press != nil {
+		s.cursor_request = cur   // (also when the pointer runs ahead of the handle)
+		d := (axis == .X ? res.sig.drag_delta.x : res.sig.drag_delta.y) / unit
+		if o.after { d = -d }
+		size^ = clamp(press.from + d, lo, hi)
+	}
+	if res.sig.released { res.finished = true }
+	if res.sig.double_clicked && o.default_size > 0 {
+		size^ = clamp(o.default_size, lo, hi)
+		if press != nil { press.from = size^ }   // (the button is still down: a move from here starts at the default)
+		res.finished = true
+	}
+	if res.sig.focused && !o.no_keyboard {
+		step := o.step > 0 ? o.step : SPLITTER_KEY_STEP_PX * s.scale / unit
+		dir: f32
+		back, fwd: platform.Key = axis == .X ? .Left : .Up, axis == .X ? .Right : .Down
+		for mods in ([]platform.Modifiers{{}, {.Ctrl}}) {
+			k := .Ctrl in mods ? step / SPLITTER_CTRL_STEP_DIVISOR : step
+			if key_press(back, mods) { dir -= k }
+			if key_press(fwd, mods) { dir += k }
+		}
+		if o.after { dir = -dir }
+		if dir != 0 { size^ = clamp(size^ + dir, lo, hi); res.finished = true }
+		if key_press(.Home) { size^ = lo; res.finished = true }
+		if key_press(.End) { size^ = hi; res.finished = true }
+		if enter && o.default_size > 0 { size^ = clamp(o.default_size, lo, hi); res.finished = true }
+	}
+	// (a size outside the limits at rest is left alone: the window shrank, the app draws the pane clamped and the user's
+	// size comes back when there is room again)
+	res.changed = size^ != before
+
+	d := frame_new(Splitter_Draw)
+	d.hot = res.sig.hovering || res.dragging || (res.sig.focused && s.focus_visible)
+	d.color = d.hot ? color("accent") : color("border")
+	d.line = splitter_line_width(s.scale)
+	d.fill, d.at = o.fill, o.line_at
+	b.custom, b.custom_user = splitter_draw, d
+	// (a bar between side-by-side panes is vertical: its orientation is across `axis`)
+	a11y_default(b, {role = .Splitter, numeric = f64(size^), min = f64(lo), max = f64(hi), orientation = axis == .X ? Axis.Y : Axis.X,
+		actions = o.no_keyboard ? {} : {.Increment, .Decrement, .Set_Value}})
+	return
+}
+
+@(private)
+Splitter_Draw :: struct { hot: bool, color: Color, line: f32, fill: Color, at: Splitter_Line }
+
+// The handle's fill, then a rule along it (its middle, its start or its end), twice as thick and in the accent colour
+// while hot, held or focused.
+@(private)
+splitter_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Splitter_Draw)(user)
+	r := b.rect
+	th := d.hot ? d.line * 2 : d.line
+	if d.fill.a > 0 { draw.rect(dc, r, d.fill) }
+	draw.rect(dc, splitter_line(r, d.at, th), d.color)
+}
+
+// Where a handle of rect `r` draws its rule `th` thick: along its long side, at its middle, its start or its end. One
+// place for the drawing and for what lines up with it (view_dock_line).
+splitter_line :: proc(r: Rect, at: Splitter_Line, th: f32) -> Rect {
+	if r.max.x - r.min.x < r.max.y - r.min.y {
+		x0: f32
+		switch at {
+		// (its start on a whole pixel: a rule of one pixel from a rounded middle less half of it sat across two)
+		case .Middle: x0 = math.round((r.min.x + r.max.x - th) * 0.5)
+		case .Start:  x0 = r.min.x
+		case .End:    x0 = r.max.x - th
+		}
+		return {{x0, r.min.y}, {x0 + th, r.max.y}}
+	}
+	y0: f32
+	switch at {
+	case .Middle: y0 = math.round((r.min.y + r.max.y - th) * 0.5)
+	case .Start:  y0 = r.min.y
+	case .End:    y0 = r.max.y - th
+	}
+	return {{r.min.x, y0}, {r.max.x, y0 + th}}
+}
+
+// The thickness of a handle's rule at rest, in frame pixels: one logical pixel, at least one.
+splitter_line_width :: proc(scale: f32) -> f32 { return max(math.round(scale), 1) }
+
+////////////////////////////////
+// Accordion
+
+// How fast a section unfolds (halvings per second of the distance left: about 0.2 s).
+ACCORDION_RATE :: 28
+
+// `if ui.accordion("###net", "Network", &app.net_open) { ...content... }`: a header that folds the content built in the
+// block. The block runs while the section is open or still folding (the content is clipped to the animated height).
+accordion :: proc(id: string, title: string, open: ^bool) -> bool #expand {
+	__deferred_r0 := __accordion_impl(id, title, open)
+	defer accordion_end(__deferred_r0)
+	return __deferred_r0
+}
+
+@(private = "file")
+__accordion_impl :: proc(id: string, title: string, open: ^bool) -> bool {
+	s := gs()
+	em := font_size()
+	m := s.has_next ? s.next_mod : Style_Mod{}
+	if m.width == nil { m.width = fill() }
+	m.height = children_sum()
+	m.axis = .Y
+	next(m)
+	outer := build_box({}, id)
+	push_parent(outer)
+
+	next({width = fill(), height = px(dense(em * 2.2)), axis = .X, cross = .Center})
+	header := build_box({.Clickable, .Focusable, .Draw_Hot_Effects, .Draw_Focus_Ring}, "###accordion_header")
+	sig := signal(header)
+	if sig.clicked { open^ = !open^ }
+	a11y_default(header, {role = .Button, expanded = open^})
+	t := anim(key_from_string(outer.key, "t"), open^ ? 1 : 0, ACCORDION_RATE, open^ ? 1 : 0)
+	if parent(header) {
+		spacer(px(em * 0.5))
+		next({width = px(em), height = px(em)})
+		cd := frame_new(Chevron_Draw)
+		cd.t = t
+		cd.color = color("text")
+		custom("###chevron", chevron_draw, cd)
+		spacer(px(em * 0.5))
+		next({width = fill(), height = pct(1)})
+		build_box({.Draw_Text}, title)
+	}
+	if t <= 0 && !open^ { return false }
+
+	// the body: as tall as its content when open and at rest, else that height times the animation
+	inner_key := key_from_string(key_from_string(outer.key, "###accordion_body"), "###accordion_inner")
+	body_h: Size = children_sum()
+	if t < 1 {
+		natural: f32 = 0
+		if inner := box_from_key(inner_key); inner != nil { natural = inner.size.y }
+		body_h = px(math.round(natural * t))
+	}
+	next({width = fill(), height = body_h, axis = .Y})
+	body := build_box({.Clip, .Allow_Overflow_Y}, "###accordion_body")
+	push_parent(body)
+	next({width = fill(), height = children_sum(), axis = .Y})
+	inner := build_box({}, "###accordion_inner")
+	push_parent(inner)
+	return true
+}
+
+accordion_end :: proc(built: bool) {
+	if built { pop_parent(); pop_parent() }
+	pop_parent()
+}
+
+@(private)
+Chevron_Draw :: struct { t: f32, color: Color }
+
+@(private = "file") ACCORDION_CHEVRON_ARM_FRACTION :: 0.22   // of the box's width
+@(private = "file") ACCORDION_CHEVRON_STROKE_PX :: 1.5
+
+// ">" turning to "v" as the section opens (t: 0..1).
+@(private)
+chevron_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Chevron_Draw)(user)
+	c := draw.rect_center(b.rect)
+	a := (b.rect.max.x - b.rect.min.x) * ACCORDION_CHEVRON_ARM_FRACTION
+	th := max(math.round(gs().scale * ACCORDION_CHEVRON_STROKE_PX), 1)
+	draw.push_transform(dc, draw.affine_around(draw.affine_rotate(d.t * 0.25), c))
+	bar :: proc(dc: ^draw.Context, p0, p1: Vec2, th: f32, col: Color) {
+		mid := (p0 + p1) * 0.5
+		v := p1 - p0
+		l := math.sqrt(v.x * v.x + v.y * v.y) + th
+		draw.push_transform(dc, draw.affine_around(draw.affine_rotate(turn.atan2(v.y, v.x)), mid))
+		draw.rect(dc, {{mid.x - l * 0.5, mid.y - th * 0.5}, {mid.x + l * 0.5, mid.y + th * 0.5}}, col, th * 0.5)
+		draw.pop_transform(dc)
+	}
+	bar(dc, {c.x - a * 0.5, c.y - a}, {c.x + a * 0.5, c.y}, th, d.color)
+	bar(dc, {c.x + a * 0.5, c.y}, {c.x - a * 0.5, c.y + a}, th, d.color)
+	draw.pop_transform(dc)
+}

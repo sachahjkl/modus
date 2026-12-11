@@ -1,0 +1,393 @@
+#+build windows
+#module font
+
+// The system draws letters itself (DirectWrite: bitmaps hinted per size, its own colour glyphs): the dwrite backend, the
+// atlas renderer and the system's colour engine are there.
+SYSTEM_RASTERIZER :: true
+
+#import "base:runtime"
+#import "std:math"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:text/ascii"
+fm_memory :: #import "std:memory"
+
+// The platform part of the package on Windows: DirectWrite opens every face (system collection, files, memory) and
+// Direct2D draws color glyphs. The text backend then works on the faces it opened.
+
+// The most DirectWrite accepts as a weight.
+@(private) DWRITE_WEIGHT_MAX :: 999
+// The most files of one face, and axes of one font, read from DirectWrite (with_simulations, axes, native_source).
+@(private) FACE_FILES_MAX :: 8
+@(private) VARIATION_AXES_MAX :: 64
+// An axis value in the key of a variable instance: thousandths.
+@(private) VARIATION_KEY_SCALE :: 1000
+
+@(private)
+Platform_Face :: struct {
+	dw:       ^IDWriteFontFace,
+	dw2:      ^IDWriteFontFace2,     // nil before Windows 8.1
+	dw4:      ^IDWriteFontFace4,     // nil before Windows 10 1607
+	dw5:      ^IDWriteFontFace5,     // nil before Windows 10 1803
+	dw7:      ^IDWriteFontFace7,     // nil before Windows 11 22H2 (COLR v1 paint reader)
+	file:     ^IDWriteFontFile,      // files this package made (memory, path)
+	memory:   ^Memory_Font,
+	dm:       DWRITE_FONT_METRICS,
+	weight:   DWRITE_FONT_WEIGHT,
+	stretch:  DWRITE_FONT_STRETCH,
+	style:    DWRITE_FONT_STYLE,
+}
+
+@(private)
+Platform_State :: struct {
+	factory:      ^IDWriteFactory,
+	factory2:     ^IDWriteFactory2,    // system fallback, color glyphs, grayscale analysis
+	factory4:     ^IDWriteFactory4,    // color glyph image formats
+	factory8:     ^IDWriteFactory8,    // COLR v1 paint trees (Windows 11 22H2)
+	system:       ^IDWriteFontCollection,
+	fallback:     ^IDWriteFontFallback,
+	analyzer:     ^IDWriteTextAnalyzer,
+	color_raster: Color_Raster,        // Direct2D drawing of color glyphs
+	color_queue:  Color_Queue,         // the color glyph thread
+}
+
+// The memory font loader is registered with the shared factory once per process and never unregistered: the factory
+// caches, for the process, the font files it has seen by (loader, key), and a loader unregistered and registered again
+// while that cache holds its files made CreateFontFace crash or hang.
+@(private)
+loader_mu: sync.Mutex
+@(private)
+loader_registered: bool
+
+// DirectWrite's factory, collection, analyzer and fallback. false: no DirectWrite (every face then fails to load).
+@(private)
+platform_init :: proc(s: ^State) -> bool {
+	f: rawptr
+	if DWriteCreateFactory(.SHARED, &IID_IDWriteFactory, &f) < 0 || f == nil { return false }
+	s.factory = (^IDWriteFactory)(f)
+	s.factory2 = com_query(s.factory, &IID_IDWriteFactory2, IDWriteFactory2)
+	s.factory4 = com_query(s.factory, &IID_IDWriteFactory4, IDWriteFactory4)
+	s.factory8 = com_query(s.factory, &IID_IDWriteFactory8, IDWriteFactory8)
+	if s.factory.GetSystemFontCollection(s.factory, &s.system, false) < 0 { s.system = nil }
+	if s.factory.CreateTextAnalyzer(s.factory, &s.analyzer) < 0 { s.analyzer = nil }
+	if s.factory2 != nil {
+		if s.factory2.GetSystemFontFallback(s.factory2, &s.fallback) < 0 { s.fallback = nil }
+	}
+	sync.mutex_lock(&loader_mu)
+	if !loader_registered { loader_registered = s.factory.RegisterFontFileLoader(s.factory, &memory_loader.iface) >= 0 }
+	sync.mutex_unlock(&loader_mu)
+	s.system_fonts = &dwrite_system
+	return true
+}
+
+// What must stop before the faces are released: the color glyph thread, Direct2D.
+@(private)
+platform_stop :: proc(s: ^State) {
+	color_queue_destroy(s)
+	colr_thread_done()
+	color_raster_destroy(&s.color_raster)
+}
+
+@(private)
+platform_destroy :: proc(s: ^State) {
+	// (the memory font loader stays registered: see loader_registered)
+	com_release(s.fallback)
+	com_release(s.analyzer)
+	com_release(s.system)
+	com_release(s.factory8)
+	com_release(s.factory4)
+	com_release(s.factory2)
+	com_release(s.factory)
+}
+
+@(private)
+platform_release_face :: proc(f: ^Font) {
+	com_release(f.dw7); com_release(f.dw5); com_release(f.dw4); com_release(f.dw2); com_release(f.dw)
+	com_release(f.file)
+	if f.memory != nil { memory_font_release(f.memory) }
+}
+
+// Whether a face is one of the system's (not a file or bytes this package was given).
+@(private)
+platform_system_face :: proc(f: ^Font) -> bool { return f.file == nil && f.memory == nil }
+
+@(private)
+platform_memory_face :: proc(f: ^Font) -> bool { return f.memory != nil }
+
+// What unload forgets of a face besides the atlas: its color glyphs.
+@(private)
+platform_forget_face :: proc(s: ^State, id: Font_Id) { color_forget_face(s, id) }
+
+// Adds a face built from `dw` (takes its reference, and those of `file` and `memory`). Shares an existing font made
+// from the same `key`.
+@(private)
+add_face :: proc(s: ^State, key: string, dw: ^IDWriteFontFace, file: ^IDWriteFontFile, memory: ^Memory_Font, family: string,
+	weight: DWRITE_FONT_WEIGHT, stretch: DWRITE_FONT_STRETCH, style: DWRITE_FONT_STYLE) -> Font_Id {
+	f := Font{kind = .Face}
+	f.dw, f.file, f.memory, f.weight, f.stretch, f.style = dw, file, memory, weight, stretch, style
+	f.dw2 = com_query(dw, &IID_IDWriteFontFace2, IDWriteFontFace2)
+	f.dw4 = com_query(dw, &IID_IDWriteFontFace4, IDWriteFontFace4)
+	f.dw5 = com_query(dw, &IID_IDWriteFontFace5, IDWriteFontFace5)
+	f.dw7 = com_query(dw, &IID_IDWriteFontFace7, IDWriteFontFace7)
+	dw.GetMetrics(dw, &f.dm)
+	f.upem = f32(max(f.dm.designUnitsPerEm, 1))
+	ds := dw.GetSimulations(dw)
+	if ds & DWRITE_FONT_SIMULATIONS_BOLD != 0 { f.sims += {.Bold} }
+	if ds & DWRITE_FONT_SIMULATIONS_OBLIQUE != 0 { f.sims += {.Oblique} }
+	if f.dw4 != nil {
+		formats := f.dw4.GetGlyphImageFormats(f.dw4)
+		f.color = formats & COLOR_FORMATS != 0
+	} else if f.dw2 != nil {
+		f.color = bool(f.dw2.IsColorFont(f.dw2))
+	}
+	refused: bool
+	f.colr, refused = face_colr_open(&f)
+	if f.colr != nil { f.color = true }
+	if refused { f.color = false }   // a COLR table that cannot be read is not given to Direct2D (colr_nests_glyph): outlines
+	return publish_face(s, key, f, family)
+}
+
+////////////////////////////////
+// Loading faces
+
+// A face of a font file (TrueType, OpenType, collections: `index` picks the face).
+load_from_file :: proc(s: ^State, path: string, index: int = 0) -> (id: Font_Id, ok: bool) {
+	if s.factory == nil { return 0, false }
+	key := (strings.concatenate([]string{"file:", path, "#", itoa(index)}, context.temp_allocator) or_else "")
+	if id, ok = find_key(s, key); ok { return id, id != 0 }
+	if !os.exists(path) { return 0, false }
+	wpath := to_wide(path, context.temp_allocator)
+	file: ^IDWriteFontFile
+	if s.factory.CreateFontFileReference(s.factory, raw_data(wpath), nil, &file) < 0 || file == nil { return 0, false }
+	return face_from_file(s, key, file, nil, index, 0, "", FONT_WEIGHT_NORMAL, FONT_STRETCH_NORMAL, .NORMAL)
+}
+
+// A face from memory with what CSS knows of it: its family name and nominal weight / style (the base of the system
+// fallback for characters the face lacks), and simulated bold / slant (CSS font-synthesis). Takes ownership of `data`
+// when `owned`.
+load_memory :: proc(s: ^State, data: []byte, owned: bool, index: int = 0, simulations: Simulations = {}, family: string = "",
+	weight := FONT_WEIGHT_NORMAL, style: Font_Style = Font_Style.Normal) -> (id: Font_Id, ok: bool) {
+	if s.factory == nil || len(data) == 0 {
+		if owned { fm_memory.free(data, context.allocator) }
+		return 0, false
+	}
+	// DirectWrite may release its last stream on one of its own threads: the bytes it reads are freed from there, so
+	// they must come from the (thread-safe) heap, not from the caller's allocator
+	bytes := data
+	if owned {
+		bytes = (fm_memory.make_slice(byte, len(data), os.heap_allocator()) or_else nil)
+		copy(bytes, data)
+		fm_memory.free(data, context.allocator)
+	}
+	m := memory_font_new(bytes, owned)
+	key := m.key
+	file: ^IDWriteFontFile
+	if s.factory.CreateCustomFontFileReference(s.factory, &key, size_of(u64), &memory_loader.iface, &file) < 0 || file == nil {
+		memory_font_release(m)
+		return 0, false
+	}
+	return face_from_file(s, "", file, m, index, dw_simulations(simulations), family, DWRITE_FONT_WEIGHT(clamp(weight, 1, DWRITE_WEIGHT_MAX)), FONT_STRETCH_NORMAL, dw_style(style))
+}
+
+@(private)
+dw_simulations :: proc(sims: Simulations) -> DWRITE_FONT_SIMULATIONS {
+	out: DWRITE_FONT_SIMULATIONS
+	if .Bold in sims { out |= DWRITE_FONT_SIMULATIONS_BOLD }
+	if .Oblique in sims { out |= DWRITE_FONT_SIMULATIONS_OBLIQUE }
+	return out
+}
+
+// Takes the references of `file` and `memory` (released on failure).
+@(private)
+face_from_file :: proc(s: ^State, key: string, file: ^IDWriteFontFile, memory: ^Memory_Font, index: int, sims: DWRITE_FONT_SIMULATIONS,
+	family: string, weight: DWRITE_FONT_WEIGHT, stretch: DWRITE_FONT_STRETCH, style: DWRITE_FONT_STYLE) -> (Font_Id, bool) {
+	supported: BOOL
+	file_type: DWRITE_FONT_FILE_TYPE
+	face_type: DWRITE_FONT_FACE_TYPE
+	faces: u32
+	fail :: proc(file: ^IDWriteFontFile, memory: ^Memory_Font) -> (Font_Id, bool) {
+		com_release(file)
+		if memory != nil { memory_font_release(memory) }
+		return 0, false
+	}
+	if file.Analyze(file, &supported, &file_type, &face_type, &faces) < 0 || !supported || index < 0 || u32(index) >= faces {
+		return fail(file, memory)
+	}
+	dw: ^IDWriteFontFace
+	files := [1]^IDWriteFontFile{file}
+	if s.factory.CreateFontFace(s.factory, face_type, 1, &files[0], u32(index), sims, &dw) < 0 || dw == nil { return fail(file, memory) }
+	id := add_face(s, key, dw, file, memory, family, weight, stretch, style)
+	return id, id != 0
+}
+
+// A system font (DirectWrite's system collection, family names as in the Windows "font family" model: "Segoe UI",
+// "Segoe UI Semibold", "Arial Black"...) nearest to weight / style / stretch (1..9, 5 = normal). When the family has no
+// bold or no italic face, DirectWrite simulates them.
+load_system :: proc(s: ^State, family: string, weight := FONT_WEIGHT_NORMAL, style: Font_Style = Font_Style.Normal, stretch := FONT_STRETCH_NORMAL) -> (id: Font_Id, ok: bool) {
+	if s.system == nil || family == "" { return 0, false }
+	req := (strings.concatenate([]string{"sysreq:", (ascii.lower(family, context.temp_allocator) or_else ""), "|", itoa(weight), "|", itoa(int(style)), "|", itoa(stretch)}, context.temp_allocator) or_else "")
+	if id, ok = find_key(s, req); ok { return id, id != 0 }
+	wname := to_wide(family, context.temp_allocator)
+	index: u32
+	exists: BOOL
+	if s.system.FindFamilyName(s.system, raw_data(wname), &index, &exists) < 0 || !exists {
+		remember_key(s, req, 0)
+		return 0, false
+	}
+	fam: ^IDWriteFontFamily
+	if s.system.GetFontFamily(s.system, index, &fam) < 0 || fam == nil { return 0, false }
+	defer com_release(fam)
+	dwf: ^IDWriteFont
+	if fam.GetFirstMatchingFont(fam, DWRITE_FONT_WEIGHT(clamp(weight, 1, DWRITE_WEIGHT_MAX)), DWRITE_FONT_STRETCH(clamp(stretch, 1, FONT_STRETCH_MAX)), dw_style(style), &dwf) < 0 || dwf == nil {
+		return 0, false
+	}
+	defer com_release(dwf)
+	id = face_from_dwrite_font(s, dwf, family)
+	remember_key(s, req, id)
+	return id, id != 0
+}
+
+// Whether the system collection has a family of this name.
+has_system_family :: proc(s: ^State, family: string) -> bool {
+	if s.system == nil || family == "" { return false }
+	wname := to_wide(family, context.temp_allocator)
+	index: u32
+	exists: BOOL
+	return s.system.FindFamilyName(s.system, raw_data(wname), &index, &exists) >= 0 && bool(exists)
+}
+
+// A face for a font of the system collection (or of the fallback), shared by every request that resolves to it.
+@(private)
+face_from_dwrite_font :: proc(s: ^State, dwf: ^IDWriteFont, family_hint: string = "") -> Font_Id {
+	family := family_hint
+	fam: ^IDWriteFontFamily
+	if dwf.GetFontFamily(dwf, &fam) >= 0 && fam != nil {
+		names: ^IDWriteLocalizedStrings
+		if fam.GetFamilyNames(fam, &names) >= 0 && names != nil {
+			family = localized_string(names, context.temp_allocator)
+			com_release(names)
+		}
+		com_release(fam)
+	}
+	weight, stretch, style := dwf.GetWeight(dwf), dwf.GetStretch(dwf), dwf.GetStyle(dwf)
+	sims := dwf.GetSimulations(dwf)
+	key := (strings.concatenate([]string{"sys:", (ascii.lower(family, context.temp_allocator) or_else ""), "|", itoa(int(weight)), "|", itoa(int(stretch)),
+		"|", itoa(int(style)), "|", itoa(int(sims))}, context.temp_allocator) or_else "")
+	if id, ok := find_key(s, key); ok { return id }
+	dw: ^IDWriteFontFace
+	if dwf.CreateFontFace(dwf, &dw) < 0 || dw == nil { return 0 }
+	return add_face(s, key, dw, nil, nil, family, weight, stretch, style)
+}
+
+// The same face with simulated bold and / or slant added (CSS font-synthesis, for a web font family that lacks the
+// bold or italic face). Returns `id` itself when nothing is to add.
+with_simulations :: proc(s: ^State, id: Font_Id, bold, oblique: bool) -> Font_Id {
+	f := face_ptr(s, id)
+	if f == nil { return id }
+	sims := f.dw.GetSimulations(f.dw)
+	want := sims
+	if bold { want |= DWRITE_FONT_SIMULATIONS_BOLD }
+	if oblique { want |= DWRITE_FONT_SIMULATIONS_OBLIQUE }
+	if want == sims { return id }
+	key := (strings.concatenate([]string{"sim:", itoa(int(id)), "|", itoa(int(want))}, context.temp_allocator) or_else "")
+	if nid, ok := find_key(s, key); ok { return nid }
+	n: u32
+	if f.dw.GetFiles(f.dw, &n, nil) < 0 || n == 0 || n > FACE_FILES_MAX { return id }
+	files: [FACE_FILES_MAX]^IDWriteFontFile
+	if f.dw.GetFiles(f.dw, &n, &files[0]) < 0 { return id }
+	defer for i in 0 ..< n { com_release(files[i]) }
+	dw: ^IDWriteFontFace
+	if s.factory.CreateFontFace(s.factory, f.dw.GetType(f.dw), n, &files[0], f.dw.GetIndex(f.dw), want, &dw) < 0 || dw == nil { return id }
+	if f.memory != nil { memory_font_retain(f.memory) }
+	family := from_wide(f.family, context.temp_allocator)
+	nid := add_face(s, key, dw, nil, f.memory, family, f.weight, f.stretch, f.style)
+	return nid != 0 ? nid : id
+}
+
+axes :: proc(s: ^State, id: Font_Id, allocator: Allocator = context.allocator) -> []Axis {
+	f := face_ptr(s, id)
+	if f == nil || f.dw5 == nil { return nil }
+	res: ^IDWriteFontResource
+	if f.dw5.GetFontResource(f.dw5, &res) < 0 || res == nil { return nil }
+	defer com_release(res)
+	n := res.GetFontAxisCount(res)
+	if n == 0 || n > VARIATION_AXES_MAX { return nil }
+	ranges: [VARIATION_AXES_MAX]DWRITE_FONT_AXIS_RANGE
+	defs: [VARIATION_AXES_MAX]DWRITE_FONT_AXIS_VALUE
+	if res.GetFontAxisRanges(res, &ranges[0], n) < 0 || res.GetDefaultFontAxisValues(res, &defs[0], n) < 0 { return nil }
+	out := (fm_memory.make_slice(Axis, int(n), allocator) or_else nil)
+	for i in 0 ..< int(n) {
+		out[i] = {tag = transmute([4]u8)ranges[i].axisTag, min = ranges[i].minValue, max = ranges[i].maxValue, default = defs[i].value}
+	}
+	return out
+}
+
+// An instance of a variable face at the given axis values (CSS font-variation-settings, and font-weight / font-stretch /
+// font-style on variable fonts). Axes the face lacks are ignored; values are clamped by DirectWrite. Returns `id` for a
+// static face or when DirectWrite is too old (before Windows 10 1803).
+with_variations :: proc(s: ^State, id: Font_Id, values: []Axis_Value) -> Font_Id {
+	f := face_ptr(s, id)
+	if f == nil || f.dw5 == nil || len(values) == 0 || !face_has_axes(f) { return id }
+	sb := strings.builder_make(0, context.temp_allocator)
+	strings.builder_write_string(&sb, "var:")
+	strings.builder_write_i64(&sb, i64(i64(int(id))))
+	for v in values {
+		tag := v.tag
+		strings.builder_write_byte(&sb, '|')
+		strings.builder_write_string(&sb, string(tag[:]))
+		strings.builder_write_byte(&sb, '=')
+		strings.builder_write_i64(&sb, i64(i64(int(math.round(v.value * VARIATION_KEY_SCALE)))))
+	}
+	key := strings.to_string(&sb)
+	if nid, ok := find_key(s, key); ok { return nid }
+	res: ^IDWriteFontResource
+	if f.dw5.GetFontResource(f.dw5, &res) < 0 || res == nil { return id }
+	defer com_release(res)
+	dv := (fm_memory.make_slice(DWRITE_FONT_AXIS_VALUE, len(values), context.temp_allocator) or_else nil)
+	for v, i in values { dv[i] = {axisTag = transmute(u32)v.tag, value = v.value} }
+	dw5: ^IDWriteFontFace5
+	if res.CreateFontFace(res, f.dw.GetSimulations(f.dw), raw_data(dv), u32(len(dv)), &dw5) < 0 || dw5 == nil { return id }
+	dw := com_query(dw5, &IID_IDWriteFontFace, IDWriteFontFace)
+	com_release(dw5)
+	if dw == nil { return id }
+	if f.memory != nil { memory_font_retain(f.memory) }
+	family := from_wide(f.family, context.temp_allocator)
+	nid := add_face(s, key, dw, nil, f.memory, family, f.weight, f.stretch, f.style)
+	return nid != 0 ? nid : id
+}
+
+@(private)
+face_has_axes :: proc(f: ^Font) -> bool {
+	res: ^IDWriteFontResource
+	if f.dw5.GetFontResource(f.dw5, &res) < 0 || res == nil { return false }
+	defer com_release(res)
+	return res.GetFontAxisCount(res) > 0
+}
+
+@(private)
+IID_IDWriteFontFace := IID{0x5f49804d, 0x7024, 0x4d43, {0xbf, 0xa9, 0xd2, 0x59, 0x84, 0xf5, 0x38, 0x49}}
+
+@(private)
+localized_string :: proc(names: ^IDWriteLocalizedStrings, allocator: Allocator = context.allocator) -> string {
+	if names.GetCount(names) == 0 { return "" }
+	index: u32
+	exists: BOOL
+	en := [6]u16{'e', 'n', '-', 'u', 's', 0}
+	if names.FindLocaleName(names, &en[0], &index, &exists) < 0 || !exists { index = 0 }
+	n: u32
+	if names.GetStringLength(names, index, &n) < 0 { return "" }
+	buf := (fm_memory.make_slice(u16, int(n + 1), context.temp_allocator) or_else nil)
+	if names.GetString(names, index, raw_data(buf), n + 1) < 0 { return "" }
+	return from_wide(buf, allocator)
+}
+
+@(private)
+dw_style :: proc(st: Font_Style) -> DWRITE_FONT_STYLE {
+	switch st {
+	case .Normal: return .NORMAL
+	case .Italic: return .ITALIC
+	case .Oblique: return .OBLIQUE
+	}
+	return .NORMAL
+}

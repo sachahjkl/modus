@@ -1,0 +1,162 @@
+#module toolbox
+
+cli :: #import "../cli"
+
+// The signed manifests of a program's releases (the toolkit's update package): what a project's tool runs as its `update`
+// command, for its product.
+//   update keygen <file>                                  the key pair; <file> is outside any git work tree
+//   update pubkey                                         the public key of $UPDATE_SIGNING_KEY
+//   update manifest <program> <version> <channel> <out>   a manifest and its .sig, by $UPDATE_SIGNING_KEY ("-": no channel)
+//   update verify <manifest> <channel>                    a manifest and its .sig, checked with the product's key
+// update_earlier is the release step of a product that changed its name: its program and manifest in the earlier feed.
+
+#import "std:crypto"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+time :: #import "std:temporal"
+signing :: #import "../signing"
+update :: #import "../update"
+#import "std:collections"
+
+// The environment variable of the private key (base64url of its 32 bytes): a secret of the release workflow.
+UPDATE_KEY_ENV :: "UPDATE_SIGNING_KEY"
+
+// Runs `update <args>` for `product`: how the command ends (.Usage: the words were not understood).
+update_command :: proc(product: update.Product, args: []string) -> cli.Exit {
+	what := len(args) > 0 ? args[0] : ""
+	switch {
+	case what == "keygen" && len(args) == 2:
+		return update_done(update_keygen(args[1]))
+	case what == "pubkey" && len(args) == 1:
+		seed := update_seed() or { return .Failed }
+		pub, _ := signing.public_key_of(seed[:], context.temp_allocator)
+		_ = os.write_standard_output(fmt.temp("{}\n", pub))
+		return .Done
+	case what == "manifest" && len(args) == 5:
+		return update_done(update_manifest(product, args[1], args[2], args[3] == "-" ? "" : args[3], args[4]))
+	case what == "verify" && len(args) == 3:
+		return update_done(update_verify(product, args[1], args[2] == "-" ? "" : args[2]))
+	}
+	_ = os.write_standard_error("update: keygen <file> | pubkey | manifest <program> <version> <channel|-> <out.json> | verify <manifest.json> <channel|->\n")
+	return .Usage
+}
+
+// How the update command ends, its failure said as "update: why" (a program's tool may run it outside dispatch, where
+// done has no command to name).
+@(private = "file")
+update_done :: proc(why: string) -> cli.Exit {
+	if why == "" { return .Done }
+	_ = os.write_standard_error(fmt.temp("update: {}\n", why))
+	return .Failed
+}
+
+// Writes the manifest of `program` (named as a release's program: expected_file_name) at `out`, and its signature at
+// `out`.sig, by $UPDATE_SIGNING_KEY. why: "" when both are written.
+update_manifest :: proc(product: update.Product, program, version, channel, out: string) -> (why: string) {
+	seed := update_seed() or { return fmt.temp("no update key in {}", UPDATE_KEY_ENV) }
+	platform := ""
+	for p in update.PLATFORMS {
+		if filepath.base_name(program) == update.expected_file_name(product, version, p, context.temp_allocator) { platform = p }
+	}
+	if platform == "" { return fmt.temp("{} is not named as the program of a release of {}", program, version) }
+	data := os.read_entire_file(program, context.temp_allocator) or { return fmt.temp("cannot read {}", program) }
+	y, m, d := time.date(time.instant_now())
+	manifest := update.manifest_of(product, data, {version = version, platform = platform, channel = channel, published = fmt.temp("{:04d}-{:02d}-{:02d}", y, int(m), d)}, context.temp_allocator)
+	bytes := update.manifest_bytes(product, manifest, context.temp_allocator)
+	sig := update.sign(product, seed[:], bytes, context.temp_allocator) or { return "cannot sign" }
+	if os.write_entire_file(out, bytes) != .None { return fmt.temp("cannot write {}", out) }
+	if os.write_entire_file(fmt.temp("{}.sig", out), transmute([]u8)sig) != .None { return "cannot write the signature" }
+	_ = os.write_standard_output(fmt.temp("{}: {} {}, {} bytes\n", out, platform, version, len(data)))
+	return ""
+}
+
+// The earlier feed of a product that changed its name (src/md/features/identity-change.md): `program` (a release's
+// program of `product`, named as such) copied into `out_dir` under the file name of the `earlier` product, and the earlier
+// product's manifest of it with its .sig, by $UPDATE_SIGNING_KEY and the earlier product's context. An install made
+// under the earlier name checks that manifest as it always did, and places the new program. `last_earlier`: the last
+// version released under the earlier name; `version` must be above it, or no earlier install would ever take it (an
+// updater takes only a newer version). A parameter, not the manifest found in `out_dir`: a release often writes into an
+// empty folder, where nothing would be checked. why: "" when all is written.
+update_earlier :: proc(product, earlier: update.Product, program, version, last_earlier, channel, out_dir: string) -> (why: string) {
+	if product.name == earlier.name { return fmt.temp("the earlier product has the same name, {}", earlier.name) }
+	if order, ok := update.version_compare(version, last_earlier); !ok || order <= 0 {
+		return fmt.temp("{} is not above {}, the last version of {}: no install of it would take it", version, last_earlier, earlier.name)
+	}
+	platform := ""
+	for p in update.PLATFORMS {
+		if filepath.base_name(program) == update.expected_file_name(product, version, p, context.temp_allocator) { platform = p }
+	}
+	if platform == "" { return fmt.temp("{} is not named as the program of a release of {}", program, version) }
+	copy_path := fmt.temp("{}/{}", out_dir, update.expected_file_name(earlier, version, platform, context.temp_allocator))
+	_ = os.make_directory_all(out_dir)
+	os.copy_file(program, copy_path) or { return fmt.temp("cannot write {}", copy_path) }
+	return update_manifest(earlier, copy_path, version, channel, fmt.temp("{}/{}", out_dir, update.manifest_name(platform, channel, context.temp_allocator)))
+}
+
+@(private = "file")
+update_seed :: proc() -> (seed: [32]byte, ok: bool) {
+	text := strings.trim_space(os.get_env(UPDATE_KEY_ENV, context.temp_allocator))
+	if text == "" { _ = os.write_standard_error(fmt.temp("update: no update key: set {}\n", UPDATE_KEY_ENV)); return }
+	seed, ok = signing.key_decode(text)
+	if !ok { _ = os.write_standard_error(fmt.temp("update: {} is not an update private key (32 bytes of base64url)\n", UPDATE_KEY_ENV)) }
+	return
+}
+
+@(private = "file")
+is_path_root :: proc(p: string) -> bool {
+	if len(p) == 0 { return true }
+	if len(p) == 1 { return p[0] == '/' || p[0] == '\\' }
+	if len(p) == 2 && p[1] == ':' { return true }
+	if len(p) == 3 && p[1] == ':' && (p[2] == '/' || p[2] == '\\') { return true }
+	return false
+}
+
+// Whether `path` is in a git work tree: a signing key there could be committed.
+@(private)
+in_git_tree :: proc(path: string) -> bool {
+	// (from the nearest folder that exists: the key's file, and maybe its folder, do not exist yet, and abs reads the file system)
+	start := filepath.parent(path)
+	for !os.exists(start) {
+		if is_path_root(start) { break }
+		parent := filepath.parent(start)
+		if parent == start || parent == "." { break }
+		start = parent
+	}
+	dir := os.absolute_path(start, context.temp_allocator) or { return true }
+	for {
+		if os.exists(fmt.temp("{}/.git", dir)) { return true }
+		if is_path_root(dir) { return false }
+		parent := filepath.parent(dir)
+		if parent == dir || parent == "." { return false }
+		dir = parent
+	}
+}
+
+@(private = "file")
+update_keygen :: proc(path: string) -> (why: string) {
+	if in_git_tree(path) { return fmt.temp("refusing to write a signing key inside a git work tree: {}", path) }
+	if os.exists(path) { return fmt.temp("{} exists already: a second key would orphan the releases signed with the first", path) }
+	seed: [32]byte
+	crypto.rand_bytes(seed[:])
+	text := signing.key_encode(seed[:], context.temp_allocator)
+	pub, _ := signing.public_key_of(seed[:], context.temp_allocator)
+	if dir := filepath.parent(path); dir != "" { _ = os.make_directory_all(dir) }
+	if os.write_entire_file(path, transmute([]u8)text) != .None { return fmt.temp("cannot write {}", path) }
+	_ = os.write_standard_output(fmt.temp("{}\n", pub))   // (the public half only: the private one stays in the file)
+	return ""
+}
+
+@(private = "file")
+update_verify :: proc(product: update.Product, file, channel: string) -> (why: string) {
+	data, e1 := os.read_entire_file(file, context.temp_allocator)
+	sig, e2 := os.read_entire_file(fmt.temp("{}.sig", file), context.temp_allocator)
+	if e1 != .None || e2 != .None { return "cannot read the manifest or its signature" }
+	platform := ""
+	for p in update.PLATFORMS { if filepath.base_name(file) == update.manifest_name(p, channel, context.temp_allocator) { platform = p } }
+	if platform == "" { return fmt.temp("{} is not named as a manifest of that channel", file) }
+	m := update.verify(product, data, strings.trim_space(string(sig)), {platform = platform, channel = channel}, context.temp_allocator) or err { return update.error_text(err) }
+	_ = os.write_standard_output(fmt.temp("good: {} {}\n", m.version, m.file))
+	return ""
+}

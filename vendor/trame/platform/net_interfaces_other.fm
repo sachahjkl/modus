@@ -1,0 +1,5 @@
+#+build !linux
+#module platform
+
+// No list of the interfaces here yet: nil.
+interface_addresses :: proc(allocator: Allocator = context.allocator) -> []Interface_Address { return nil }

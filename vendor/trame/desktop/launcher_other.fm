@@ -1,0 +1,7 @@
+#+build !windows
+#module desktop
+
+#import "std:os"
+
+// No console launcher off Windows: a program run from a shell is in its terminal already.
+launcher_file :: proc(exe: string, allocator: Allocator = context.temp_allocator) -> string { return "" }

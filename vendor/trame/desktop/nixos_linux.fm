@@ -1,0 +1,106 @@
+#+build linux
+#module desktop
+
+// NixOS: a release is linked for a usual Linux (the loader at /lib64/ld-linux-x86-64.so.2, its libraries in the
+// system's folders). NixOS has neither, so the downloaded program only starts in an FHS sandbox (steam-run). The installed
+// copy is made to run by itself:
+//
+//   <install>/nix-runtime    a link to a Nix profile of the loader and the libraries the program links and loads
+//                            (`nix-build --out-link`: the link is a root of the garbage collector, so they stay)
+//   <install>/<exe>          the copy, patched (patchelf) to use that loader and look in that profile first
+//
+// The menu entry and the link in ~/.local/bin then run the copy directly. The link is in the manifest: uninstalling
+// removes it, and the next garbage collection frees the profile. A copy from the Nix store (a flake's package) already
+// runs: it is never adapted (in_nix_store).
+//
+// What the program needs from the system is `Identity.nixos_libraries`, by nixpkgs attribute: what it links (glibc,
+// libgcc_s as stdenv.cc.cc...) and what it opens with dlopen (Wayland, X11, Vulkan, EGL). patchelf comes with them.
+
+#import "std:os"
+#import "std:strings"
+#import "../fsx"
+#import "../process"
+#import "std:collections"
+
+NIX_RUNTIME_NAME :: "nix-runtime"
+
+// The Nix expression of the runtime profile. nixpkgs comes from NIX_PATH when it names one (the system's channel, or the
+// flake that a flake-based system puts there), else from the flake registry.
+nixos_runtime_expression :: proc(id: Identity, allocator: Allocator = context.temp_allocator) -> string {
+	sb := strings.builder_make(0, allocator)
+	strings.builder_write_string(&sb, "let\n")
+	strings.builder_write_string(&sb, "  nixpkgs = if builtins.any (e: e.prefix == \"nixpkgs\") builtins.nixPath then <nixpkgs> else (builtins.getFlake \"nixpkgs\").outPath;\n")
+	strings.builder_write_string(&sb, "  pkgs = import nixpkgs { };\n")
+	strings.builder_write_string(&sb, "in\npkgs.buildEnv {\n  name = \"")
+	strings.builder_write_string(&sb, id.nix_runtime_name)
+	strings.builder_write_string(&sb, "\";\n")
+	strings.builder_write_string(&sb, "  paths = map pkgs.lib.getLib (with pkgs; [")
+	for name in id.nixos_libraries { strings.builder_write_byte(&sb, ' '); strings.builder_write_string(&sb, name) }
+	strings.builder_write_string(&sb, " ]) ++ [ pkgs.patchelf ];\n")
+	strings.builder_write_string(&sb, "  pathsToLink = [ \"/lib\" \"/bin\" ];\n}\n")
+	return strings.to_string(&sb)
+}
+
+// Makes the copy `dir`/`exe_name` run by itself on NixOS: builds the runtime profile (its link is added to `files`, the
+// manifest's list) and patches the executable to it. Nothing on another system, for a copy of the Nix store, or for an
+// identity without libraries.
+nixos_adapt :: proc(id: Identity, dir, exe_name: string, files: ^collections.Array(string)) -> Result {
+	exe := fsx.path_join(dir, exe_name)
+	if !is_nixos() || in_nix_store(exe) || len(id.nixos_libraries) == 0 { return {} }
+	if !all_attributes({id.nix_runtime_name}) || !all_attributes(id.nixos_libraries) { return {.Bad_Options, "identity.nix_runtime_name or a library is not a Nix name"} }
+	nix_build := find_on_path("nix-build") or { return {.System, "NixOS: nix-build is not on the PATH"} }
+	runtime := fsx.path_join(dir, NIX_RUNTIME_NAME)
+	if r := run_checked({nix_build, "--extra-experimental-features", "nix-command flakes", "--out-link", runtime, "-E", nixos_runtime_expression(id)}); r.error != .None { return r }
+	collections.append(files, NIX_RUNTIME_NAME)
+
+	// patched on a copy that then takes the place of the executable: the running program's file cannot be written
+	patched := (strings.concatenate([]string{exe, ".patch"}, context.temp_allocator) or_else "")
+	_ = os.remove(patched)
+	os.copy_file(exe, patched) or { return {.Io, (strings.concatenate([]string{"cannot copy ", exe}, context.temp_allocator) or_else "")} }
+	_ = os.chmod(patched, os.perm_number(0o755))   // (a copy of a program from the Nix store is read-only)
+	lib := fsx.path_join(runtime, "lib")
+	patchelf := fsx.path_join(runtime, "bin/patchelf")
+	// the runtime's folder first: its libc must be the one of its loader. Then the program's own search path (the release's
+	// is $ORIGIN), unless an earlier install put the runtime there already.
+	said := process.run({patchelf, "--print-rpath", patched}, {}, context.temp_allocator)
+	rpath := lib
+	if said.ok {
+		if old := strings.trim_space(said.stdout); old != "" {
+			rpath = strings.has_prefix(old, lib) ? old : (strings.concatenate([]string{lib, ":", old}, context.temp_allocator) or_else "")
+		}
+	}
+	r := run_checked({patchelf, "--set-interpreter", fsx.path_join(lib, "ld-linux-x86-64.so.2"), "--set-rpath", rpath, patched})
+	if r.error == .None && os.rename(patched, exe) != .None { r = {.Io, (strings.concatenate([]string{"cannot replace ", exe}, context.temp_allocator) or_else "")} }
+	if r.error != .None { _ = os.remove(patched) }
+	return r
+}
+
+// Runs `command` and waits; a failure carries the end of what it wrote on stderr.
+@(private = "file")
+run_checked :: proc(command: []string) -> Result {
+	ran := process.run(command, {}, context.temp_allocator)
+	if ran.ok { return {} }
+	said := strings.trim_space(ran.stderr)
+	if len(said) > 400 { said = said[len(said) - 400:] }
+	return {.System, (strings.concatenate([]string{"NixOS: ", command[0], " failed: ", said}, context.temp_allocator) or_else "")}
+}
+
+// The names go into a Nix expression: attribute paths only (letters, digits, '-', '_', '.'), nothing that could end it.
+@(private = "file")
+all_attributes :: proc(names: []string) -> bool {
+	for n in names {
+		if n == "" { return false }
+		for i in 0 ..< len(n) {
+			c := n[i]
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') { return false }
+		}
+	}
+	return true
+}
+
+// The system is NixOS: ID=nixos in /etc/os-release (also seen inside an FHS sandbox, which hides /etc/NIXOS). The
+// installed copy needs its runtime there.
+is_nixos :: proc() -> bool {
+	data, err := os.read_entire_file("/etc/os-release", context.temp_allocator)
+	return err == .None && os_release_is_nixos(string(data))
+}

@@ -1,0 +1,259 @@
+#module toolbox
+
+// Checks of a program's sources that the compiler does not make.
+
+fmt :: #import "std:format"
+#import "std:lang/lexer"
+#import "std:memory"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:strings"
+#import "std:collections"
+
+// The toolkit's packages, where their scopes are read when checked from the toolkit's root.
+TOOLKIT_SRC_DEFAULT :: "src"
+
+// A procedure with a deferred end (`@(deferred_out = section_end) section :: proc ...`): its call opens a scope that ends
+// where the scope of the call ends. `dir`: the folder of its package.
+Scope :: struct {
+	name: string,
+	dir:  string,
+}
+
+// The words of a comment that pass a misuse on its line: a test that builds the misuse to see what it does.
+SCOPE_ON_PURPOSE :: "check_scopes: on purpose"
+
+// A scope opened under a negation: the file's line and the call as written ("debug.section", "row").
+Scope_Misuse :: struct {
+	line:  int,
+	scope: string,
+}
+
+// The names of the procedures with a deferred end (either legacy `@(deferred_*)` attributes or Formula `#expand`
+// procedures whose body attaches a `defer` to the caller's scope) in the texts of one package's sources, in their order.
+scope_names :: proc(sources: []string, allocator: Allocator = context.temp_allocator) -> []string {
+	out := collections.array_make(string, 0, allocator)
+	for source in sources {
+		text := source
+		deferred := false
+		in_expand := false
+		expand_name := ""
+		expand_has_defer := false
+		expand_depth := 0
+		for line in strings.lines_iterator(&text) {
+			l := strings.trim_space(line)
+			if in_expand {
+				if strings.has_prefix(l, "defer ") || strings.contains(l, " defer ") || strings.contains(l, "\tdefer ") || strings.contains(l, "{ defer ") {
+					expand_has_defer = true
+				}
+				for bi in 0 ..< len(l) {
+					if l[bi] == '{' { expand_depth += 1 }
+					else if l[bi] == '}' { expand_depth -= 1 }
+				}
+				if expand_depth <= 0 {
+					if expand_has_defer && expand_name != "" { collections.append(&out, expand_name) }
+					in_expand = false
+					expand_name = ""
+					expand_has_defer = false
+					expand_depth = 0
+				}
+				continue
+			}
+			if strings.has_prefix(l, "@(") {
+				if strings.contains(l, "deferred_") { deferred = true }
+				continue
+			}
+			if l == "" || strings.has_prefix(l, "//") { continue }
+			if deferred {
+				deferred = false
+				if i := strings.index_string(l, " :: proc"); i > 0 { collections.append(&out, l[:i]) }
+				continue
+			}
+			if i := strings.index_string(l, " :: proc"); i > 0 && strings.contains(l, "#expand") {
+				name := l[:i]
+				has_defer := strings.contains(l, "defer ")
+				depth := 0
+				for bi in 0 ..< len(l) {
+					if l[bi] == '{' { depth += 1 }
+					else if l[bi] == '}' { depth -= 1 }
+				}
+				if depth <= 0 {
+					if has_defer { collections.append(&out, name) }
+				} else {
+					in_expand = true
+					expand_name = name
+					expand_has_defer = has_defer
+					expand_depth = depth
+				}
+			}
+		}
+	}
+	return collections.to_slice(&out)
+}
+
+// The lines of `text` where an `if` opens a scope under a negation: `if !debug.section("x") { continue }` and
+// `if ui.menu("m") == false { return }` close the scope at the end of the `if`, and what follows is built outside it.
+// The compiler accepts both. `local`: the scopes of the file's own package (called without a package's name);
+// `qualified`: every scope's name (called as `pkg.name`). A call assigned first (`open := ui.menu("m")`) is right:
+// its scope is the block's. A line whose comment holds SCOPE_ON_PURPOSE is passed (a test of the misuse itself).
+scope_misuses :: proc(text: string, local, qualified: []string, allocator: Allocator = context.temp_allocator) -> []Scope_Misuse {
+	toks := lex_source(text) or { return nil }
+	line_starts := build_line_starts(context.temp_allocator, text)
+	passed := collections.array_make(int, 0, context.temp_allocator)
+	// `std:lang/lexer` skips comments; scan inter-token gaps so string literals cannot match `SCOPE_ON_PURPOSE`.
+	prev_end := 0
+	for tok in toks {
+		gap_end := int(tok.start)
+		if gap_end > prev_end {
+			rest := text[prev_end:gap_end]
+			base := prev_end
+			for {
+				idx := strings.index_string(rest, SCOPE_ON_PURPOSE)
+				if idx < 0 { break }
+				collections.append(&passed, line_of_offset(line_starts, base + idx))
+				advance := idx + len(SCOPE_ON_PURPOSE)
+				base += advance
+				rest = rest[advance:]
+			}
+		}
+		prev_end = int(tok.start) + int(tok.length)
+	}
+	// the scope called at toks[k] ("" none), and the index of its "("
+	call_at :: proc(text: string, toks: []lexer.Token, k: int, local, qualified: []string) -> (call: string, paren: int) {
+		n := len(toks)
+		if k + 3 < n && toks[k].kind == .Identifier && toks[k + 1].kind == .Dot && toks[k + 2].kind == .Identifier && toks[k + 3].kind == .Left_Paren {
+			name := lexer.token_text(text, toks[k + 2])
+			if slice.contains(qualified, name) { return fmt.temp("{}.{}", lexer.token_text(text, toks[k]), name), k + 3 }
+			return "", -1
+		}
+		if k + 1 < n && toks[k].kind == .Identifier && toks[k + 1].kind == .Left_Paren && (k == 0 || toks[k - 1].kind != .Dot) {
+			name := lexer.token_text(text, toks[k])
+			if slice.contains(local, name) { return name, k + 1 }
+		}
+		return "", -1
+	}
+	out := collections.array_make(Scope_Misuse, 0, allocator)
+	for i in 0 ..< len(toks) {
+		if toks[i].kind != .Keyword_If || slice.contains(collections.to_slice(&passed), line_of_offset(line_starts, int(toks[i].start))) { continue }
+		depth := 0
+		for k := i + 1; k < len(toks); k += 1 {
+			kind := toks[k].kind
+			if depth == 0 && (kind == .Left_Brace || kind == .Keyword_Do) { break }   // (the block: the header ends)
+			#partial switch kind {
+			case .Left_Paren, .Left_Bracket, .Left_Brace: depth += 1
+			case .Right_Paren, .Right_Bracket, .Right_Brace: depth -= 1
+			}
+			if depth < 0 { break }
+			// `!scope(...)`
+			if kind == .Bang {
+				if call, _ := call_at(text, toks, k + 1, local, qualified); call != "" { collections.append(&out, Scope_Misuse{line_of_offset(line_starts, int(toks[k].start)), call}) }
+				continue
+			}
+			// `scope(...) == false`, `scope(...) != true`
+			call, paren := call_at(text, toks, k, local, qualified)
+			if call == "" || (k > 0 && toks[k - 1].kind == .Bang) { continue }
+			inner, end := 0, -1
+			for j in paren ..< len(toks) {
+				if toks[j].kind == .Left_Paren { inner += 1 }
+				if toks[j].kind == .Right_Paren { inner -= 1; if inner == 0 { end = j; break } }
+			}
+			if end < 0 || end + 2 >= len(toks) { continue }
+			op, v := toks[end + 1], toks[end + 2]
+			if (op.kind == .Equal_Equal && v.kind == .Keyword_False) || (op.kind == .Bang_Equal && v.kind == .Keyword_True) {
+				collections.append(&out, Scope_Misuse{line_of_offset(line_starts, int(toks[k].start)), call})
+			}
+		}
+	}
+	return collections.to_slice(&out)
+}
+
+// The scopes of every package under `dirs` (each folder a package), each found once.
+scopes_in :: proc(dirs: []string, allocator: Allocator = context.temp_allocator) -> []Scope {
+	files := collections.array_make(string, 0, context.temp_allocator)
+	for d in dirs { collections.append_slice(&files, fm_files(d)) }
+	slice.sort(collections.to_slice(&files))
+	out := collections.array_make(Scope, 0, allocator)
+	for f in collections.to_slice(&files) {
+		data := os.read_entire_file(f, context.temp_allocator) or { continue }
+		dir, _ := strings.clone(filepath.parent(f), allocator)
+		for name in scope_names({string(data)}) {
+			name_copy, _ := strings.clone(name, allocator)
+			s := Scope{name_copy, dir}
+			if !slice.contains(collections.to_slice(&out), s) { collections.append(&out, s) }
+		}
+	}
+	return collections.to_slice(&out)
+}
+
+// Every .fm file under `src_dir` checked for a scope opened under a negation: the scopes of the toolkit's packages (read
+// in `toolkit_dir`: ui.menu, debug.section, ...) and of the program's own (read in `src_dir`). Each misuse is said with its
+// file and line and the right form. True when there is none.
+check_scopes :: proc(src_dir: string, toolkit_dir := TOOLKIT_SRC_DEFAULT) -> bool {
+	tk_dir := toolkit_dir
+	if tk_dir == TOOLKIT_SRC_DEFAULT && !os.exists("src/ui") && os.exists(TRAME_DEFAULT + "/src") {
+		tk_dir = TRAME_DEFAULT + "/src"
+	}
+	scopes := scopes_in({tk_dir, src_dir})
+	if len(scopes) == 0 { _ = os.write_standard_error(fmt.temp("check_scopes: no scope found in {}\n", tk_dir)); return false }
+	qualified := collections.array_make(string, 0, context.temp_allocator)
+	for s in scopes { if !slice.contains(collections.to_slice(&qualified), s.name) { collections.append(&qualified, s.name) } }
+	ok := true
+	for f in fm_files(src_dir) {
+		data := os.read_entire_file(f, context.temp_allocator) or { _ = os.write_standard_error(fmt.temp("{} cannot be read\n", f)); ok = false; continue }
+		dir := filepath.parent(f)
+		local := collections.array_make(string, 0, context.temp_allocator)
+		for s in scopes { if s.dir == dir { collections.append(&local, s.name) } }
+		for m in scope_misuses(string(data), collections.to_slice(&local), collections.to_slice(&qualified)) {
+			_ = os.write_standard_error(fmt.temp("{}:{}: `if !{}(...)` ends its scope at the end of the `if`: what follows is outside it. Build " +
+				"inside `if {}(...) {{ ... }}`, or assign it first: `open := {}(...)`, then `if !open {{ ... }}`\n", f, m.line, m.scope, m.scope, m.scope))
+			ok = false
+		}
+	}
+	return ok
+}
+
+// The .fm files under `dir`, its folders' too, in the order of their paths (a file written from them is the same at
+// each run).
+@(private)
+fm_files :: proc(dir: string) -> []string {
+	out := collections.array_make(string, 0, context.temp_allocator)
+	w := os.walker_make(dir)
+	defer os.walker_destroy(&w)
+	for fi in os.walker_walk(&w) {
+		if fi.type != .Directory && strings.has_suffix(fi.name, ".fm") {
+			fp, _ := strings.clone(fi.fullpath, context.temp_allocator)
+			collections.append(&out, fp)
+		}
+	}
+	slice.sort(collections.to_slice(&out))
+	return collections.to_slice(&out)
+}
+
+
+// Tokenizes `src` into `context.temp_allocator`.
+@(private)
+lex_source :: proc(src: string) -> (toks: []lexer.Token, ok: bool) {
+	list := lexer.tokenize(src, context.temp_allocator) or { return nil, false }
+	return list.tokens[:list.count], true
+}
+
+@(private)
+build_line_starts :: proc(allocator: Allocator, text: string) -> []int {
+	starts := collections.array_make(int, 64, allocator)
+	collections.append(&starts, 0)
+	for i in 0 ..< len(text) {
+		if text[i] == '\n' { collections.append(&starts, i + 1) }
+	}
+	return collections.to_slice(&starts)
+}
+
+@(private)
+line_of_offset :: proc(starts: []int, offset: int) -> int {
+	lo, hi := 0, len(starts)
+	for lo + 1 < hi {
+		mid := lo + (hi - lo) / 2
+		if starts[mid] <= offset { lo = mid } else { hi = mid }
+	}
+	return lo + 1
+}

@@ -1,0 +1,6 @@
+#+build !linux
+#module platform
+
+// No system here tells the session's windows yet: none.
+toplevels :: proc(w: ^Window, allocator: Allocator = context.allocator) -> []Toplevel { return nil }
+toplevel_activate :: proc(w: ^Window, id: u64) -> bool { return false }

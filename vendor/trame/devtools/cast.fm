@@ -1,0 +1,128 @@
+#module devtools
+
+#import "base:runtime"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:sync"
+#import "../render"
+#import "../ui"
+#import "std:os"
+
+// Page.startScreencast: the window's frames as events, as Chrome sends a page's. One frame at a time (the next waits for
+// Page.screencastFrameAck) and no faster than `minIntervalMs` (200: each is read back, compared on the UI thread and
+// encoded on its own, which takes a core while the program is measured). A window at rest sends nothing, even one
+// that shows a counter of its own frames: an ack wakes the window only if something changed since the frame it answers
+// (Server.cast_dirty, read by the connection's thread), or each frame sent would make the next.
+//
+// One client casts at a time: another's start is refused, its stop and its acks change nothing. A job on the encoder's thread
+// carries the number of the cast it belongs to (Server.cast_session): one that outlives its cast is dropped.
+
+@(private)
+CAST_MIN_INTERVAL_MS :: 200
+
+// Where the cast is: a frame goes through these one at a time.
+@(private)
+Cast_Phase :: enum u8 {
+	Off,
+	Ready,       // the next frame goes when something changed and `min_ms` has passed
+	Capturing,   // a capture of ours is on its way
+	Sent,        // a frame is with the encoder or the client: the next waits for its ack (or the encoder's "the same")
+}
+
+@(private)
+Cast :: struct {
+	phase:      Cast_Phase,
+	to:         Reply_To,   // (held)
+	min_ms:     f64,
+	last_ms:    f64,
+	last_build: u64,        // the build that is at rest, as the next build's index; 0: none is
+	owed:       bool,       // something changed, too soon to send: the ticker wakes the window for it
+	touched:    bool,       // input was sent since the last capture came back
+	settling:   bool,       // this capture is the one more that follows a change (cast_frame)
+	id:         int,
+}
+
+// Another client's, which is still there: this one may not start or stop it.
+@(private)
+cast_taken :: proc(srv: ^Server, to: Reply_To) -> bool {
+	c := &srv.screencast
+	return c.phase != .Off && c.to.conn != to.conn && !conn_gone(c.to.conn)
+}
+
+@(private)
+cast_start :: proc(srv: ^Server, r: ^render.Renderer, to: Reply_To, p: json.Object) {
+	cast_stop(srv, r)
+	srv.screencast = Cast{phase = .Ready, to = hold(to), min_ms = num((json.object_get(&p, "minIntervalMs") or_else nil), CAST_MIN_INTERVAL_MS)}
+	srv.screencast.owed = true   // (the first frame, at once)
+	srv.casts += 1
+	srv.cast_session.store(srv.casts, .Release)
+}
+
+// A capture of ours on its way is cancelled: nothing would read it, and until it is read no other can start. (r nil: the
+// server is ending.)
+@(private)
+cast_stop :: proc(srv: ^Server, r: ^render.Renderer = nil) {
+	c := &srv.screencast
+	if c.phase == .Off { return }
+	if c.phase == .Capturing && r != nil { render.capture_cancel(r) }
+	release(c.to)
+	c^ = {}
+	srv.cast_session.store(0, .Release)
+}
+
+// Each frame, after the screenshots' poll.
+@(private)
+cast_poll :: proc(srv: ^Server, s: ^ui.State, r: ^render.Renderer) {
+	c := &srv.screencast
+	same := srv.cast_same.exchange(0, .Acq_Rel)
+	if c.phase == .Off { return }
+	if conn_gone(c.to.conn) { cast_stop(srv, r); return }
+	if c.phase == .Sent && same != 0 && same == srv.casts { c.phase = .Ready }
+	c.owed = false
+	if r == nil || c.phase != .Ready || srv.captures.count > 0 || s.build_index == c.last_build { return }
+	now := ui.now_ms()
+	if now - c.last_ms < c.min_ms { c.owed = true; return }
+	if !render.capture_request(r, {}) { c.owed = true; return }
+	c.phase = .Capturing
+	c.last_ms = now
+}
+
+// The capture came back.
+@(private)
+cast_frame :: proc(srv: ^Server, s: ^ui.State, raw: render.Capture_Raw) {
+	c := &srv.screencast
+	// The frame that reads the capture back, about to be built, is no change of the program's. Unless it is: input sent
+	// before this came back shows in it, as does the next step of what moves, and that would be the last frame lost. So may
+	// what the program does in answer to the frame just shown, which nothing here can see: after a change one more capture is
+	// taken, and only that one's reading frame is ignored. (One more, not more: a window that shows a counter of its own frames
+	// must come to rest.)
+	switch {
+	case c.touched || ui.needs_frame(s):
+		c.last_build, c.settling = 0, false
+	case !c.settling:
+		c.last_build, c.settling = 0, true
+	case:
+		c.last_build, c.settling = s.build_index + 1, false
+	}
+	c.touched = false
+	c.id += 1
+	c.phase = .Sent
+	d := dpi(srv)
+	meta := fmt.to_string(`"sessionId":{},"metadata":{{"offsetTop":0,"pageScaleFactor":1,"deviceWidth":{:.0f},"deviceHeight":{:.0f},"scrollOffsetX":0,"scrollOffsetY":0,"timestamp":{:.3f}}}`, c.id, f64(raw.size.x) / d, f64(raw.size.y) / d, ui.now_ms() / 1000, allocator = os.heap_allocator())
+	// (compared on the encoder's thread: a window's whole picture takes too long here)
+	encode_start(Encode_Job{srv = srv, raw = raw, frame = true, first = c.id == 1, session = srv.casts, to = hold(c.to), meta = meta})
+}
+
+// The client took the last frame: what changed in the meantime goes now. An ack from another client, or for another
+// frame, is nothing.
+@(private)
+cast_ack :: proc(srv: ^Server, s: ^ui.State, to: Reply_To, p: json.Object) {
+	c := &srv.screencast
+	if c.phase != .Sent || to.conn != c.to.conn || int(num((json.object_get(&p, "sessionId") or_else nil))) != c.id { return }
+	c.phase = .Ready
+	c.owed = s != nil && s.build_index + 1 != c.last_build
+}
+
+// Input sent now shows after the frame that may be reading the last capture back: that frame is a change after all.
+@(private)
+cast_touch :: proc(srv: ^Server) { srv.screencast.last_build = 0; srv.screencast.touched = true }

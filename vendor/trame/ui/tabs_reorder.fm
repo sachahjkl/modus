@@ -1,0 +1,180 @@
+#module ui
+
+// A row of tabs_ex reordered by dragging (Tabs_Options.reorder; src/md/features/tab-reorder.md). The tabs keep their
+// places in the layout (in flow, as wide as their words) and are drawn a distance from them (strip_nudge); the order
+// changes once, at the release (Tabs_Result.moved), because a tab's box is known by its index. The press, the
+// threshold, the slot among tabs of different widths and the edge scroll belong to reorder.
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "../platform"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// A row of tabs' reorder in one build.
+@(private)
+Tabs_Reorder :: struct {
+	on:      bool,    // the last layout placed every tab: the geometry below is known
+	view:    ^Box,    // the strip's view (its content: the tabs)
+	keys:    []Key,   // each index's box
+	xs, ws:  []f32,   // each tab's leading edge in the content (before the scroll) and its width, by the last layout
+	gap:     f32,
+	pointer: f32,     // the pointer along the content
+	held:    int,     // the tab dragged, or whose drag ended in this build; -1: none
+	pos:     f32,     // the held tab's leading edge in the content
+	slot:    int,     // the index it takes if let go there
+	live:    bool,    // it is held (or let go in this build) where the pointer put it: the others make room
+	ended:   bool,    // its press ended in this build: dropped (`dropped`) or cancelled
+	dropped: bool,
+	shift:   []f32,   // each tab's distance from its place in this build
+}
+
+// The key of the offset of the tab whose box is `k`.
+@(private = "file")
+tabs_shift_key :: proc(k: Key) -> Key { return key_from_string(k, "###tab_shift") }
+
+// Before the tabs are built (in the tabs container inside `view`): their places by the last layout, the tab held, its
+// slot, Escape, the edge scroll, and each tab's offset.
+@(private)
+tabs_reorder_start :: proc(id: string, n: int, view: ^Box) -> (r: Tabs_Reorder) {
+	s := gs()
+	a := frame_allocator()
+	items_box := parent_box()
+	r.view, r.held = view, -1
+	r.keys = (memory.make_slice(Key, n, a) or_else nil)
+	r.xs, r.ws, r.shift = (memory.make_slice(f32, n, a) or_else nil), (memory.make_slice(f32, n, a) or_else nil), (memory.make_slice(f32, n, a) or_else nil)
+	// (the key tab_box gives index i's box, before it is built: tabs_ex's id for it, under the tabs container)
+	for i in 0 ..< n { r.keys[i] = key_from_string(items_box.key, fmt.temp("{}_{}", id, i)) }
+	r.on = n > 0
+	for k, i in r.keys {
+		b := (collections.get(&s.boxes, k) or_else {})
+		if b == nil || b.last_build + 1 != s.build_index { r.on = false; break }
+		r.xs[i], r.ws[i] = items_box.rel_pos.x + b.rel_pos.x, b.size.x
+	}
+	if !r.on { return }
+	if n > 1 { r.gap = max(0, r.xs[1] - r.xs[0] - r.ws[0]) }
+	r.pointer = mouse_pos().x - r.view.rect.min.x + r.view.view_off.x
+
+	// the tab held: its press dragged, or ended in this build
+	active := active_key()
+	if active != 0 || s.released_key[.Left] != 0 {
+		for k, i in r.keys {
+			if active == k && reorder_dragged(k) { r.held = i; break }
+			if pos, dropped, ended := reorder_released(k); ended {
+				r.held, r.ended, r.dropped, r.pos, r.live = i, true, dropped, pos, dropped
+				break
+			}
+		}
+	}
+	if r.held >= 0 && !r.ended {
+		h := r.held
+		if key_press(.Escape) { reorder_cancel(r.keys[h]) }
+		pos, dragging := reorder_item_pos(r.keys[h], r.xs[h], r.pointer, r.xs[0], r.xs[n - 1] + r.ws[n - 1] - r.ws[h])
+		r.pos, r.live = pos, dragging
+		if dragging {
+			// (held at an edge, the strip scrolls; the arrow and its gap are the edge: no tab sits hidden under an arrow)
+			v := r.view
+			if limit := view_limit(v, .X); limit > 0 {
+				band := v.strip_arrow + math.round(font_size() * STRIP_GAP_EM)
+				v.view_target.x = reorder_edge_scroll(pos - band, r.ws[h] + 2 * band, v.view_off.x, v.size.x, limit, v.view_target.x)
+			}
+		}
+	}
+
+	// each tab's offset: the held one under the pointer, those between its index and its slot by its width, the rest
+	// at their place; eased, but the held one's
+	r.slot = r.held
+	if r.live { r.slot = reorder_slot_sized(r.pos, r.xs[0], r.gap, r.ws, r.held) }
+	step := r.held >= 0 ? r.ws[r.held] + r.gap : 0
+	for k, i in r.keys {
+		target: f32
+		switch {
+		case !r.live:                        target = 0
+		case i == r.held:                    target = r.pos - r.xs[i]
+		case r.held < i && i <= r.slot:      target = -step
+		case r.slot <= i && i < r.held:      target = step
+		}
+		sk := tabs_shift_key(k)
+		if r.live && i == r.held {
+			anim_set(sk, target)
+			r.shift[i] = target
+		} else if r.held >= 0 || collections.has(&s.anims, sk) {
+			// (at rest no offset is asked: a strip that reorders costs nothing more)
+			r.shift[i] = anim(sk, target, REORDER_ANIM_RATE)
+		}
+	}
+	if r.ended { s.anim_busy = true }   // (the held tab glides from where it was let go)
+	// the tab lifted over the others: the one held, then until it rests in its slot (after a move: its new index)
+	if r.held >= 0 {
+		s.tab_lifted = r.keys[r.held]
+	} else {
+		for k, i in r.keys { if k == s.tab_lifted && abs(r.shift[i]) < 0.5 { s.tab_lifted = 0 } }
+	}
+	return
+}
+
+// Tab `i`, built: drawn at its offset.
+@(private)
+tabs_reorder_place :: proc(r: ^Tabs_Reorder, i: int, b: ^Box) {
+	if !r.on || i >= len(r.shift) { return }
+	strip_nudge(b, {math.round(r.shift[i]), 0}, over = r.keys[i] == gs().tab_lifted)
+}
+
+// Tab `i`'s signal: a press that moves along the strip past the system's threshold starts its drag. Whether its
+// click is a click: a release that ends a drag is not one, even when `!r.on` (mid-drag tab add/remove).
+@(private)
+tabs_reorder_signal :: proc(r: ^Tabs_Reorder, i: int, b: ^Box, sig: Signal) -> (click: bool) {
+	if r.held == i { return false }
+	if reorder_dragged(b.key) {
+		// Keep reorder_last alive while !r.on so a release on a later frame still suppresses the click.
+		if !r.on {
+			s := gs()
+			s.reorder_last = {item = b.key, build = s.build_index, cancelled = true}
+		}
+		return false
+	}
+	if _, _, ended := reorder_released(b.key); ended { return false }
+	if r.on && r.held < 0 && sig.dragging {
+		th := platform.drag_threshold(gs().window).x
+		reorder_begin(r.keys[i], reorder_moved(sig.drag_delta, .X, false), th, r.pointer - sig.drag_delta.x, r.xs[i])
+	}
+	return sig.clicked
+}
+
+// The tab at `from` takes index `to`: the result, the chosen tab's index after the move (`selected`), the focus on its
+// tab, and each tab's offset from its new place, so nothing jumps when the program moves its list in this build.
+// `items`: the boxes built, by index.
+@(private)
+tabs_reorder_move :: proc(r: ^Tabs_Reorder, from, to: int, selected: ^int, items: []^Box, res: ^Tabs_Result) {
+	n := len(r.keys)
+	if from == to || from < 0 || to < 0 || from >= n || to >= n { return }
+	res.moved = {from, to}
+	// (the tab that moves glides into its new index over the others, by the pointer or by a key)
+	gs().tab_lifted = r.keys[to]
+	was := selected^
+	selected^ = reorder_index_after(from, to, selected^)
+	if f := focus_key(); f != 0 {
+		for k, i in r.keys { if k == f { set_focus(r.keys[reorder_index_after(from, to, i)]); break } }
+	}
+	// (the chosen tab's box is another index's now: the strip must not take it for a new choice and jump to it)
+	if selected^ != was && selected^ >= 0 && selected^ < len(items) { strip_reveal(items[selected^]) }
+	if !r.on { return }
+	order := (memory.make_slice(int, int(n), frame_allocator()) or_else nil)
+	for i in 0 ..< n { order[reorder_index_after(from, to, i)] = i }
+	x := r.xs[0]
+	for j in 0 ..< n {
+		o := order[j]
+		anim_set(tabs_shift_key(r.keys[j]), math.round(r.xs[o] + r.shift[o] - x))
+		x += r.ws[o] + r.gap
+	}
+	gs().anim_busy = true
+}
+
+// After the tabs: a tab let go in another slot moves there.
+@(private)
+tabs_reorder_end :: proc(r: ^Tabs_Reorder, selected: ^int, items: []^Box, res: ^Tabs_Result) {
+	if r.on && r.ended && r.dropped && r.slot != r.held && res.moved.from < 0 {
+		tabs_reorder_move(r, r.held, r.slot, selected, items, res)
+	}
+}

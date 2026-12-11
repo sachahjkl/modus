@@ -1,0 +1,969 @@
+#module font
+
+#import "base:runtime"
+#import "std:slice"
+#import "std:sync"
+#import "std:text/unicode"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+// Shaping: UTF-8 text to positioned glyphs.
+//
+// A line is first split into directional runs (UAX #9, the backend's bidi analysis, unless the caller says the text is
+// one run), then each run into words at U+0020; each word is shaped on its own (as Blink's word cache does) and cached:
+// a page measures the same words over and over, on several threads. A word is split by script (the backend's script
+// analysis) and by face: each character comes from the first entry of the cascade that has it (combining marks,
+// variation selectors, joiners and emoji modifiers stay with their base), then from the platform's system fallback
+// (System_Fonts.fallback), then from the first face (its .notdef). Each piece is shaped by the backend
+// (Text_Backend.shape) with the cascade's OpenType features.
+//
+// Limits: no kerning or ligature across a space (words are shaped apart), no vertical text.
+
+// Code points with a part in shaping: the joiners, the variation selectors (U+FE0E asks for text, U+FE0F for emoji),
+// the supplementary selectors, the tag characters, the keycap mark, the regional indicators.
+@(private) CP_ZWNJ :: 0x200C
+@(private) CP_ZWJ :: 0x200D
+@(private) CP_KEYCAP :: 0x20E3
+@(private) CP_VS_FIRST :: 0xFE00
+@(private) CP_VS_TEXT :: 0xFE0E
+@(private) CP_VS_EMOJI :: 0xFE0F
+@(private) CP_VS_LAST :: 0xFE0F
+@(private) CP_VS_SUPP_FIRST :: 0xE0100
+@(private) CP_VS_SUPP_LAST :: 0xE01EF
+@(private) CP_TAG_FIRST :: 0xE0020
+@(private) CP_TAG_LAST :: 0xE007F
+@(private) CP_REGIONAL_FIRST :: 0x1F1E6
+@(private) CP_REGIONAL_LAST :: 0x1F1FF
+// The high surrogate of U+E0000 .. U+E0FFF: of the tag characters.
+@(private) TAG_HIGH_SURROGATE :: 0xDB40
+// The lowest lead byte of a right-to-left character (U+0590) in UTF-8.
+@(private) UTF8_RTL_LEAD_MIN :: 0xD6
+// U+00A0 in UTF-8.
+@(private) NBSP_LEAD :: 0xC2
+@(private) NBSP_TRAIL :: 0xA0
+// First guesses: selection spans of a range, words of a run, script runs of a word (DirectWrite's analysis too), pieces of
+// one script and face, glyphs of a word beyond one per byte.
+@(private) SPANS_HINT :: 2
+@(private) RUN_WORDS_HINT :: 16
+TAB_SPACES :: 4   // a tab is as wide as this many spaces of its face (fonts have no glyph for it: it was drawn as a missing one)
+@(private) SCRIPT_RUNS_HINT :: 4
+@(private) WORD_PIECES_HINT :: 4
+@(private) WORD_GLYPHS_SLACK :: 4
+// Selection spans at most this far apart (pixels) are joined.
+@(private) SPAN_JOIN_GAP_PX :: 0.5
+
+Glyph_Pos :: struct {
+	face:    Font_Id,   // the face the glyph is from (after fallback)
+	id:      u16,       // glyph index in that face
+	rtl:     bool,      // part of a right-to-left run
+	x, y:    f32,       // origin of the glyph from the origin of the text (pen on the baseline), y down
+	advance: f32,       // its share of the line (letter / word spacing included)
+	cluster: i32,       // byte index of the first character of its cluster in the text
+}
+
+// A cluster: the characters [start, end) shaped together (one or more glyphs, a ligature or a single character),
+// the unit of caret positions and selection. Its extent includes its letter / word spacing.
+Cluster :: struct {
+	start, end: i32,    // bytes, logical order
+	x0, x1:     f32,    // visual extent from the origin of the text
+	rtl:        bool,
+}
+
+// Text shaped for one line. Glyphs are in visual order (left to right), clusters in logical order.
+Shaped :: struct {
+	glyphs:   []Glyph_Pos,
+	clusters: []Cluster,
+	width:    f32,
+}
+
+Direction :: enum u8 { Auto, Ltr, Rtl }
+
+Shape_Options :: struct {
+	direction:      Direction,  // paragraph direction for UAX #9 (Auto: the first strong character, else left to right)
+	one_run:        bool,       // the text is a single directional run already (bidi resolved by the caller): it is
+	                            // not reordered; `direction` is its direction (Auto: from its first strong character)
+	letter_spacing: f32,        // added after each character (CSS letter-spacing; disables optional ligatures)
+	word_spacing:   f32,        // added after each space (U+0020, U+00A0): CSS word-spacing
+	justify:        f32,        // added after each U+0020: the share of a justified line's free space
+}
+
+shaped_destroy :: proc(sh: ^Shaped, allocator: Allocator = context.allocator) {
+	memory.free(sh.glyphs, allocator)
+	memory.free(sh.clusters, allocator)
+	sh^ = {}
+}
+
+// Shapes one line of text.
+shape :: proc(s: ^State, id: Font_Id, size: f32, text: string, o: Shape_Options = {}, allocator: Allocator = context.allocator) -> Shaped {
+	if len(text) == 0 || size <= 0 { return {} }
+	glyphs := collections.array_make(Glyph_Pos, len(text), allocator)
+	clusters := collections.array_make(Cluster, len(text), allocator)
+	pen: f32
+	if o.one_run || (o.direction != .Rtl && !maybe_rtl(text)) {
+		rtl := o.direction == .Rtl || (o.direction == .Auto && o.one_run && first_strong_rtl(text))
+		pen = shape_run(s, id, size, text, 0, len(text), rtl, o, &glyphs, &clusters, pen)
+		// a right-to-left run places its words from the last one: clusters back to logical order
+		if rtl { sort_clusters(collections.to_slice(&clusters)) }
+	} else {
+		runs := bidi_runs(s, text, o.direction, context.temp_allocator)
+		order := visual_order(runs, context.temp_allocator)
+		for k in order {
+			r := runs[k]
+			pen = shape_run(s, id, size, text, r.start, r.end, r.level & 1 == 1, o, &glyphs, &clusters, pen)
+		}
+		// clusters back to logical order (runs were visited in visual order)
+		sort_clusters(collections.to_slice(&clusters))
+	}
+	return Shaped{glyphs = collections.to_slice(&glyphs), clusters = collections.to_slice(&clusters), width = pen}
+}
+
+// Advance width of one line of text (as `shape(...).width`, without making the glyph list): what layout measures.
+measure :: proc(s: ^State, id: Font_Id, size: f32, text: string, o: Shape_Options = {}) -> f32 {
+	if len(text) == 0 || size <= 0 { return 0 }
+	no_liga := o.letter_spacing != 0
+	if !no_liga && o.word_spacing == 0 && o.justify == 0 {
+		// one word (what layout asks for): one pass over the bytes
+		hi: u8
+		single := true
+		for i in 0 ..< len(text) {
+			b := text[i]
+			if (b == ' ' || b == '\t') && len(text) > 1 { single = false; break }
+			hi = max(hi, b)
+		}
+		if single {
+			rtl := o.one_run && o.direction != .Auto ? o.direction == .Rtl : (hi >= UTF8_RTL_LEAD_MIN && first_strong_rtl(text))
+			return word_width(s, id, size, text, rtl, false)
+		}
+	}
+	w: f32
+	i := 0
+	for i < len(text) {
+		j := i
+		if text[i] == ' ' || text[i] == '\t' { j = i + 1 } else { for j < len(text) && text[j] != ' ' && text[j] != '\t' { j += 1 } }
+		piece := text[i:j]
+		rtl := o.one_run && o.direction != .Auto ? o.direction == .Rtl : piece_rtl(piece)
+		w += word_width(s, id, size, piece, rtl, no_liga)
+		i = j
+	}
+	if o.letter_spacing != 0 || o.word_spacing != 0 || o.justify != 0 {
+		for k := 0; k < len(text); k += 1 {
+			b := text[k]
+			if b & 0xC0 != 0x80 { w += o.letter_spacing }
+			if b == ' ' { w += o.word_spacing + o.justify }
+			if b == NBSP_LEAD && k + 1 < len(text) && text[k + 1] == NBSP_TRAIL { w += o.word_spacing }
+		}
+	}
+	return w
+}
+
+// Width of a single line of text in pixels.
+text_width :: proc(s: ^State, id: Font_Id, size: f32, text: string) -> f32 {
+	return measure(s, id, size, text)
+}
+
+// Byte index of the caret position closest to `x` (pixels from the start of `text`).
+index_from_x :: proc(s: ^State, id: Font_Id, size: f32, text: string, x: f32) -> int {
+	sh := shape(s, id, size, text, {}, context.temp_allocator)
+	return hit_index(sh, text, x)
+}
+
+// Pixels from the start of `text` to the caret before byte `index`.
+x_from_index :: proc(s: ^State, id: Font_Id, size: f32, text: string, index: int) -> f32 {
+	sh := shape(s, id, size, text, {}, context.temp_allocator)
+	return caret_x(sh, text, index)
+}
+
+// Caret x before byte `index` of the shaped `text` (`len(text)`: after the last character, logical end). Inside a
+// cluster of several characters (a ligature) the cluster is shared out evenly between its graphemes (a ZWJ emoji
+// sequence is one grapheme: its caret positions are its two edges).
+caret_x :: proc(sh: Shaped, text: string, index: int) -> f32 {
+	if len(sh.clusters) == 0 { return 0 }
+	i := i32(clamp(index, 0, len(text)))
+	if i >= i32(len(text)) {
+		// logical end: after the last cluster in logical order
+		c := sh.clusters[len(sh.clusters) - 1]
+		return c.rtl ? c.x0 : c.x1
+	}
+	for c in sh.clusters {
+		if i < c.start || i >= c.end { continue }
+		if i == c.start { return c.rtl ? c.x1 : c.x0 }
+		n, k := 0, 0
+		piece := text[c.start:min(int(c.end), len(text))]
+		marks := grapheme_marks(piece)
+		for j in 0 ..< len(piece) {
+			if !marks[j] { continue }
+			if int(c.start) + j < int(i) { k += 1 }
+			n += 1
+		}
+		t := n > 0 ? f32(k) / f32(n) : 0
+		return c.rtl ? c.x1 - (c.x1 - c.x0) * t : c.x0 + (c.x1 - c.x0) * t
+	}
+	return 0
+}
+
+// Byte index of the caret position nearest to `x`: a grapheme boundary, which is a cluster boundary or the boundary
+// between the graphemes of a ligature ("fi"); never inside an emoji sequence, a flag or a letter with its marks.
+hit_index :: proc(sh: Shaped, text: string, x: f32) -> int {
+	if len(sh.clusters) == 0 { return 0 }
+	best, best_d := 0, max(f32)
+	marks := grapheme_marks(text)
+	try :: proc(best: ^int, best_d: ^f32, marks: []bool, idx: int, cx, x: f32) {
+		if idx < 0 || idx >= len(marks) || !marks[idx] { return }
+		if d := abs(cx - x); d < best_d^ { best^, best_d^ = idx, d }
+	}
+	for c in sh.clusters {
+		if x >= c.x0 && x < c.x1 {
+			// inside: the nearer side, or a grapheme boundary in a multi-grapheme cluster
+			for j := int(c.start); j <= int(c.end); j += 1 {
+				try(&best, &best_d, marks, j, caret_x(sh, text, j) if j < len(text) else (c.rtl ? c.x0 : c.x1), x)
+			}
+			if best_d < max(f32) { return best }
+			// no boundary in the cluster (it starts and ends inside a grapheme): the nearer boundary outside
+			break
+		}
+	}
+	for c in sh.clusters {
+		try(&best, &best_d, marks, int(c.start), c.rtl ? c.x1 : c.x0, x)
+		try(&best, &best_d, marks, int(c.end), c.rtl ? c.x0 : c.x1, x)
+	}
+	return best
+}
+
+// The stretches of the line, in pixels from the start of `text`, that the characters [lo, hi) occupy on screen, left to
+// right, touching ones joined. One for text in one direction; several when the range crosses a change of direction (the
+// part of a line of Hebrew that is selected is not the stretch between the carets of its two ends).
+selection_spans :: proc(sh: Shaped, text: string, lo, hi: int, allocator: Allocator = context.temp_allocator) -> [][2]f32 {
+	spans := collections.array_make([2]f32, int(SPANS_HINT), allocator)
+	for c in sh.clusters {
+		a, b := max(lo, int(c.start)), min(hi, int(c.end))
+		if a >= b { continue }
+		x0, x1 := c.x0, c.x1
+		if a > int(c.start) || b < int(c.end) {   // part of a cluster (a ligature): its share
+			pa := a > int(c.start) ? caret_x(sh, text, a) : (c.rtl ? c.x1 : c.x0)
+			pb := b < int(c.end) ? caret_x(sh, text, b) : (c.rtl ? c.x0 : c.x1)
+			x0, x1 = min(pa, pb), max(pa, pb)
+		}
+		collections.append(&spans, [2]f32{x0, x1})
+	}
+	for i in 1 ..< spans.count {   // by position (few of them)
+		v := spans.data[i]
+		j := i - 1
+		for j >= 0 && spans.data[j][0] > v[0] { spans.data[j + 1] = spans.data[j]; j -= 1 }
+		spans.data[j + 1] = v
+	}
+	n := 0
+	for i in 0 ..< spans.count {
+		if n > 0 && spans.data[i][0] <= spans.data[n - 1][1] + SPAN_JOIN_GAP_PX {
+			spans.data[n - 1][1] = max(spans.data[n - 1][1], spans.data[i][1])
+		} else {
+			spans.data[n] = spans.data[i]
+			n += 1
+		}
+	}
+	_ = collections.resize(&spans, n)
+	return collections.to_slice(&spans)
+}
+
+// `selection_spans` of `text` shaped with font `id` at `size`.
+x_spans_of_range :: proc(s: ^State, id: Font_Id, size: f32, text: string, lo, hi: int, allocator: Allocator = context.temp_allocator) -> [][2]f32 {
+	sh := shape(s, id, size, text, {}, context.temp_allocator)
+	return selection_spans(sh, text, lo, hi, allocator)
+}
+
+////////////////////////////////
+// Runs and words
+
+// One directional run [start, end) of `text`: words shaped (cached) and laid out from `pen`, right to left when `rtl`.
+@(private)
+shape_run :: proc(s: ^State, id: Font_Id, size: f32, text: string, start, end: int, rtl: bool, o: Shape_Options,
+	glyphs: ^collections.Array(Glyph_Pos), clusters: ^collections.Array(Cluster), pen: f32) -> f32 {
+	no_liga := o.letter_spacing != 0
+	// words in logical order
+	Piece :: struct { a, b: int }
+	pieces := collections.array_make(Piece, int(RUN_WORDS_HINT), context.temp_allocator)
+	i := start
+	for i < end {
+		j := i
+		if text[i] == ' ' || text[i] == '\t' { j = i + 1 } else { for j < end && text[j] != ' ' && text[j] != '\t' { j += 1 } }
+		collections.append(&pieces, Piece{i, j})
+		i = j
+	}
+	x := pen
+	for k in 0 ..< pieces.count {
+		p := pieces.data[rtl ? pieces.count - 1 - k : k]
+		x = place_word(s, id, size, text, p.a, p.b, rtl, no_liga, o, glyphs, clusters, x)
+	}
+	return x
+}
+
+// Copies the shaped word text[a:b] at `x`, adding letter / word spacing per cluster. Returns the pen after it.
+@(private)
+place_word :: proc(s: ^State, id: Font_Id, size: f32, text: string, a, b: int, rtl, no_liga: bool, o: Shape_Options,
+	glyphs: ^collections.Array(Glyph_Pos), clusters: ^collections.Array(Cluster), x: f32) -> f32 {
+	piece := text[a:b]
+	g0, c0 := glyphs.count, clusters.count
+	w := word_copy(s, id, size, piece, rtl, no_liga, glyphs, clusters)
+	ng, nc := glyphs.count - g0, clusters.count - c0
+	spacing := o.letter_spacing != 0 || o.word_spacing != 0 || o.justify != 0
+	if !spacing {
+		for gi in g0 ..< g0 + ng { glyphs.data[gi].x += x; glyphs.data[gi].cluster += i32(a) }
+		for ci in c0 ..< c0 + nc { clusters.data[ci].x0 += x; clusters.data[ci].x1 += x; clusters.data[ci].start += i32(a); clusters.data[ci].end += i32(a) }
+		return x + w
+	}
+	// spacing of each cluster (logical order), and the offset of each cluster: what is visually left of it
+	sp := (memory.make_slice(f32, int(nc), context.temp_allocator) or_else nil)
+	total: f32
+	for ci in 0 ..< nc {
+		c := clusters.data[c0 + ci]
+		for j in c.start ..< c.end {
+			ch := piece[j]
+			if ch & 0xC0 != 0x80 { sp[ci] += o.letter_spacing }
+			if ch == ' ' { sp[ci] += o.word_spacing + o.justify }
+			if ch == NBSP_LEAD && int(j) + 1 < len(piece) && piece[j + 1] == NBSP_TRAIL { sp[ci] += o.word_spacing }
+		}
+		total += sp[ci]
+	}
+	off := (memory.make_slice(f32, int(nc), context.temp_allocator) or_else nil)
+	acc: f32
+	if rtl {
+		for ci := nc - 1; ci >= 0; ci -= 1 { acc += sp[ci]; off[ci] = acc }   // spacing goes to the left of each cluster
+	} else {
+		for ci in 0 ..< nc { off[ci] = acc; acc += sp[ci] }
+	}
+	for gi in g0 ..< g0 + ng {
+		g := &glyphs.data[gi]
+		ci := cluster_of(collections.to_slice(clusters)[c0:c0 + nc], g.cluster)
+		g.x += x + (ci >= 0 ? off[ci] : 0)
+		g.cluster += i32(a)
+	}
+	// each cluster's spacing goes to its last glyph in logical order (visually: right in LTR, left in RTL)
+	for ci in 0 ..< nc {
+		c := &clusters.data[c0 + ci]
+		if rtl {
+			c.x0 += x + off[ci] - sp[ci]
+			c.x1 += x + off[ci]
+		} else {
+			c.x0 += x + off[ci]
+			c.x1 += x + off[ci] + sp[ci]
+		}
+		if sp[ci] != 0 {
+			// the advance of the cluster's visually last glyph carries the spacing
+			for gi := g0 + ng - 1; gi >= g0; gi -= 1 {
+				gc := glyphs.data[gi].cluster - i32(a)
+				if gc == c.start { glyphs.data[gi].advance += sp[ci]; break }
+			}
+		}
+		c.start += i32(a); c.end += i32(a)
+	}
+	return x + w + total
+}
+
+@(private)
+cluster_of :: proc(cs: []Cluster, start: i32) -> int {
+	for c, i in cs { if c.start == start { return i } }
+	return -1
+}
+
+@(private)
+sort_clusters :: proc(cs: []Cluster) {
+	// starts are distinct: no stability needed (a right-to-left line comes in reversed blocks, not nearly sorted)
+	slice.sort_by(cs, proc(a, b: Cluster) -> bool { return a.start < b.start })
+}
+
+////////////////////////////////
+// Word cache
+
+@(private) SHARDS :: 64
+// Words per shard generation, however small the total asked for.
+@(private) WORD_SHARD_CAP_MIN :: 16
+@(private) WORD_SHARD_PAD_BYTES :: 32
+// word_hash: FNV-1a of the text, the font mixed in by the golden ratio.
+@(private) FNV64_OFFSET :: 0xcbf29ce484222325
+@(private) FNV64_PRIME :: 0x100000001b3
+@(private) WORD_HASH_FONT_MIX :: 0x9E3779B97F4A7C15
+
+@(private)
+Word :: struct {
+	next:     ^Word,
+	hash:     u64,
+	font:     Font_Id,
+	size:     f32,
+	rtl:      bool,
+	no_liga:  bool,
+	text:     string,
+	width:    f32,
+	glyphs:   []Glyph_Pos,   // x from the word's origin, cluster from the word's start
+	clusters: []Cluster,
+}
+
+// A shard's lock is shared by the threads that find a word in its current generation (they only read: a page's
+// threads shaping the same words run side by side); a word found in the old generation, a word added and a clear
+// take it alone.
+@(private)
+Word_Shard :: struct {
+	mu:       sync.RW_Mutex,
+	cur, old: collections.Map(u64, ^Word),
+	cur_n:    int,
+	_:        [WORD_SHARD_PAD_BYTES]u8,   // keeps shards on separate cache lines
+}
+
+@(private)
+Word_Cache :: struct {
+	shards: [SHARDS]Word_Shard,
+	cap:    int,             // words per shard generation (0: no cache)
+	epoch:  u32,             // bumps as the cache is cleared, and again once it is (the threads' own caches then miss)
+}
+
+@(private)
+words_init :: proc(c: ^Word_Cache, total: int) {
+	c.cap = total > 0 ? max(total / SHARDS, WORD_SHARD_CAP_MIN) : 0
+	c.epoch = words_epochs.add(1, .Acq_Rel) + 1
+}
+
+@(private)
+words_resize :: proc(c: ^Word_Cache, total: int) {
+	words_clear(c)
+	c.cap = total > 0 ? max(total / SHARDS, WORD_SHARD_CAP_MIN) : 0
+}
+
+@(private)
+free_words :: proc(m: ^collections.Map(u64, ^Word)) {
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	for _me0 in m.entries { if _me0.state != .Occupied do continue; w := _me0.value;
+		n := w
+		for n != nil { nx := n.next; memory.free(n, context.allocator); n = nx }
+	}
+	collections.clear(m)
+}
+
+// Epochs are unique in the process (a state made where a destroyed one was gets new ones).
+@(private) words_epochs: Atomic(u32)
+
+@(private)
+words_clear :: proc(c: ^Word_Cache) {
+	// first for the words being shaped (word_get), then for the widths read from what was being freed (word_width)
+	(^Atomic(u32))(rawptr(&c.epoch)).store(words_epochs.add(1, .Acq_Rel) + 1, .Release)
+	for &sh in c.shards {
+		sync.rw_mutex_lock(&sh.mu)
+		free_words(&sh.cur); free_words(&sh.old)
+		sh.cur_n = 0
+		sync.rw_mutex_unlock(&sh.mu)
+	}
+	(^Atomic(u32))(rawptr(&c.epoch)).store(words_epochs.add(1, .Acq_Rel) + 1, .Release)
+}
+
+@(private)
+words_destroy :: proc(c: ^Word_Cache) {
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	for &sh in c.shards {
+		free_words(&sh.cur); free_words(&sh.old)
+		collections.destroy(&sh.cur); collections.destroy(&sh.old)
+	}
+}
+
+// Drops every shaped word (memory pressure, settings changes).
+clear_word_cache :: proc(s: ^State) { words_clear(&s.words) }
+
+// Generation counter that increments whenever any font, fallback, emoji, or shaping setting changes.
+word_epoch :: proc(s: ^State) -> u32 {
+	if s == nil { return 0 }
+	return (^Atomic(u32))(rawptr(&s.words.epoch)).load(.Acquire)
+}
+
+@(private)
+word_hash :: proc(id: Font_Id, size: f32, rtl, no_liga: bool, text: string) -> u64 {
+	h: u64 = FNV64_OFFSET
+	for i in 0 ..< len(text) { h = (h ~ u64(text[i])) * FNV64_PRIME }
+	h ~= u64(id) * WORD_HASH_FONT_MIX
+	h ~= u64(transmute(u32)size) << 17
+	h ~= (u64(rtl) | u64(no_liga) << 1) << 61
+	h ~= h >> 31
+	return h
+}
+
+// The word in generation `m` (read only: the shared lock is enough).
+@(private)
+word_match :: proc(m: ^collections.Map(u64, ^Word), h: u64, id: Font_Id, size: f32, rtl, no_liga: bool, text: string) -> ^Word {
+	for n := collections.get(m, h) or_else nil; n != nil; n = n.next {
+		if n.hash == h && n.font == id && n.size == size && n.rtl == rtl && n.no_liga == no_liga && n.text == text { return n }
+	}
+	return nil
+}
+
+// The word in either generation (one found in the old one goes back to the current one). The lock held alone.
+@(private)
+word_find :: proc(sh: ^Word_Shard, h: u64, id: Font_Id, size: f32, rtl, no_liga: bool, text: string) -> ^Word {
+	if m := word_match(&sh.cur, h, id, size, rtl, no_liga, text); m != nil { return m }
+	m := word_match(&sh.old, h, id, size, rtl, no_liga, text)
+	if m != nil {
+		// still in use: back to the current generation
+		unlink(&sh.old, h, m)
+		link(sh, h, m)
+	}
+	return m
+}
+
+// The word, from the cache or shaped and added: the shard's lock is held, shared when `shared`, else alone; nil (the lock
+// held alone): no memory for it.
+@(private)
+word_get :: proc(s: ^State, sh: ^Word_Shard, h: u64, id: Font_Id, size: f32, text: string, rtl, no_liga: bool) -> (w: ^Word, shared: bool) {
+	sync.rw_mutex_shared_lock(&sh.mu)
+	if w = word_match(&sh.cur, h, id, size, rtl, no_liga, text); w != nil { return w, true }
+	sync.rw_mutex_shared_unlock(&sh.mu)
+	sync.rw_mutex_lock(&sh.mu)
+	if w = word_find(sh, h, id, size, rtl, no_liga, text); w != nil { return w, false }
+	sync.rw_mutex_unlock(&sh.mu)
+	for {
+		epoch := (^Atomic(u32))(rawptr(&s.words.epoch)).load(.Acquire)
+		nw := shape_word(s, id, size, text, rtl, no_liga, os.heap_allocator())
+		sync.rw_mutex_lock(&sh.mu)
+		if nw == nil { return nil, false }
+		// another thread may have added it meanwhile
+		if w = word_find(sh, h, id, size, rtl, no_liga, text); w != nil { memory.free(nw, os.heap_allocator()); return w, false }
+		if epoch == (^Atomic(u32))(rawptr(&s.words.epoch)).load(.Acquire) {
+			word_insert(&s.words, sh, h, nw)
+			return nw, false
+		}
+		// cleared meanwhile: it was shaped under what the clear is for
+		sync.rw_mutex_unlock(&sh.mu)
+		memory.free(nw, os.heap_allocator())
+	}
+}
+
+@(private)
+word_release :: proc(sh: ^Word_Shard, shared: bool) {
+	if shared { sync.rw_mutex_shared_unlock(&sh.mu) } else { sync.rw_mutex_unlock(&sh.mu) }
+}
+
+@(private)
+unlink :: proc(m: ^collections.Map(u64, ^Word), h: u64, w: ^Word) {
+	head := (collections.get(m, h) or_else {})
+	if head == w {
+		if w.next == nil { collections.remove(m, h) } else { collections.set(m, h, w.next) }
+	} else {
+		for n := head; n != nil; n = n.next {
+			if n.next == w { n.next = w.next; break }
+		}
+	}
+	w.next = nil
+}
+
+@(private)
+link :: proc(sh: ^Word_Shard, h: u64, w: ^Word) {
+	if head, ok := collections.get(&sh.cur, h); ok { w.next = head } else { w.next = nil }
+	collections.set(&sh.cur, h, w)
+	sh.cur_n += 1
+}
+
+@(private)
+word_insert :: proc(c: ^Word_Cache, sh: ^Word_Shard, h: u64, w: ^Word) {
+	if sh.cur_n >= c.cap {
+		free_words(&sh.old)
+		sh.old, sh.cur = sh.cur, sh.old
+		sh.cur_n = 0
+	}
+	link(sh, h, w)
+}
+
+// Widths of short words a thread measured last: layout threads hit the same few hundred words all the time, and this
+// answers them without touching the shared cache (no lock, no shared cache line). Entries hold their own copy of the
+// text; the shared cache's epoch tells them apart from what was measured before a clear.
+@(private) L1_SIZE :: 1024
+@(private) L1_TEXT :: 30
+
+@(private)
+L1_Entry :: struct {
+	state:   uintptr,   // the State's address: a key, never followed
+	hash:    u64,
+	font:    Font_Id,
+	size:    f32,
+	width:   f32,
+	epoch:   u32,
+	flags:   u8,
+	n:       u8,
+	text:    [L1_TEXT]u8,
+}
+
+@(private, thread_local)
+l1_words: [L1_SIZE]L1_Entry
+
+// Width of one word (text without U+0020 nor a tab, or a single one of them).
+@(private)
+word_width :: proc(s: ^State, id: Font_Id, size: f32, text: string, rtl, no_liga: bool) -> f32 {
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	if s.words.cap == 0 {
+		w := shape_word(s, id, size, text, rtl, no_liga, context.temp_allocator)
+		return w != nil ? w.width : 0
+	}
+	h := word_hash(id, size, rtl, no_liga, text)
+	flags := u8(rtl) | u8(no_liga) << 1
+	epoch := (^Atomic(u32))(rawptr(&s.words.epoch)).load(.Relaxed)
+	e: ^L1_Entry
+	if len(text) <= L1_TEXT {
+		e = &l1_words[h & (L1_SIZE - 1)]
+		if e.hash == h && e.state == uintptr(s) && e.epoch == epoch && e.font == id && e.size == size && e.flags == flags &&
+		   int(e.n) == len(text) && string(e.text[:e.n]) == text {
+			return e.width
+		}
+	}
+	sh := &s.words.shards[h % SHARDS]
+	w, shared := word_get(s, sh, h, id, size, text, rtl, no_liga)
+	if w == nil { word_release(sh, shared); return 0 }
+	width := w.width
+	word_release(sh, shared)
+	if e != nil {
+		e^ = L1_Entry{state = uintptr(s), hash = h, font = id, size = size, width = width, epoch = epoch, flags = flags, n = u8(len(text))}
+		copy(e.text[:], text)
+	}
+	return width
+}
+
+// Appends the shaped word (glyph x from the word origin, clusters from the word start). Returns its width.
+@(private)
+word_copy :: proc(s: ^State, id: Font_Id, size: f32, text: string, rtl, no_liga: bool, glyphs: ^collections.Array(Glyph_Pos), clusters: ^collections.Array(Cluster)) -> f32 {
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	if s.words.cap == 0 {
+		w := shape_word(s, id, size, text, rtl, no_liga, context.temp_allocator)
+		if w == nil { return 0 }
+		collections.append_slice(glyphs, w.glyphs)
+		collections.append_slice(clusters, w.clusters)
+		return w.width
+	}
+	h := word_hash(id, size, rtl, no_liga, text)
+	sh := &s.words.shards[h % SHARDS]
+	w, shared := word_get(s, sh, h, id, size, text, rtl, no_liga)
+	defer word_release(sh, shared)
+	if w == nil { return 0 }
+	collections.append_slice(glyphs, w.glyphs)
+	collections.append_slice(clusters, w.clusters)
+	return w.width
+}
+
+////////////////////////////////
+// Shaping one word
+
+// Shapes `text` as one directional run into a Word allocated in one block (free(w) frees everything). nil: no memory for it.
+@(private)
+shape_word :: proc(s: ^State, id: Font_Id, size: f32, text: string, rtl, no_liga: bool, allocator: Allocator) -> ^Word {
+	glyphs := collections.array_make(Glyph_Pos, int(len(text) + WORD_GLYPHS_SLACK), context.temp_allocator)
+	clusters := collections.array_make(Cluster, int(len(text) + WORD_GLYPHS_SLACK), context.temp_allocator)
+	tab := text == "\t"
+	width := shape_text(s, id, size, tab ? " " : text, rtl, no_liga, &glyphs, &clusters)
+	if tab {   // a tab: a space TAB_SPACES wide (one width wherever it is: what is measured is what is shown)
+		width *= TAB_SPACES
+		for &g in collections.to_slice(&glyphs) { g.advance = width }
+		for &c in collections.to_slice(&clusters) { c.x1 = c.x0 + width }
+	}
+	ng, nc := glyphs.count, clusters.count
+	if failing(.Word_Alloc) { return nil }
+	block := memory.allocate_bytes(size_of(Word) + ng * size_of(Glyph_Pos) + nc * size_of(Cluster) + len(text), align_of(Word), allocator) or { return nil }
+	base := uintptr(raw_data(block))
+	w := (^Word)(base)
+	gp := ([^]Glyph_Pos)(rawptr(base + size_of(Word)))
+	cp := ([^]Cluster)(rawptr(base + size_of(Word) + uintptr(ng * size_of(Glyph_Pos))))
+	tp := ([^]u8)(rawptr(base + size_of(Word) + uintptr(ng * size_of(Glyph_Pos)) + uintptr(nc * size_of(Cluster))))
+	copy(gp[:ng], collections.to_slice(&glyphs))
+	copy(cp[:nc], collections.to_slice(&clusters))
+	copy(tp[:len(text)], text)
+	w^ = Word{font = id, size = size, rtl = rtl, no_liga = no_liga, text = string(tp[:len(text)]), width = width, glyphs = gp[:ng], clusters = cp[:nc]}
+	w.hash = word_hash(id, size, rtl, no_liga, text)
+	return w
+}
+
+// Characters that belong to the cluster of the character before them, whatever the faces have.
+@(private)
+sticks :: proc(r: rune, prev: rune) -> bool {
+	if prev == CP_ZWJ { return true }   // after a zero width joiner (emoji ZWJ sequences)
+	return r == CP_ZWJ || r == CP_ZWNJ || (r >= CP_VS_FIRST && r <= CP_VS_LAST) || (r >= CP_VS_SUPP_FIRST && r <= CP_VS_SUPP_LAST) ||
+		(r >= CP_TAG_FIRST && r <= CP_TAG_LAST) || unicode.is_emoji_modifier(r) || unicode.is_grapheme_extend(r) || r == CP_KEYCAP
+}
+
+// Whether a face has a glyph for `r` (BMP answers cached in the face).
+@(private)
+face_has :: proc(s: ^State, f: ^Font, r: rune) -> bool {
+	if r < CMAP_BMP_CHARS && len(f.cmap) > 0 {
+		word := &f.cmap[int(r) * CMAP_BITS_PER_CHAR / CMAP_WORD_BITS]
+		bit := u32(int(r) * CMAP_BITS_PER_CHAR % CMAP_WORD_BITS)
+		aw := (^Atomic(u64))(rawptr(word))
+		v := aw.load(.Relaxed)
+		if v & (1 << bit) != 0 { return v & (2 << bit) != 0 }
+		has := s.tb.has_glyph(s, f, r)
+		aw^ |= (1 << bit) | (has ? 2 << bit : 0)
+		return has
+	}
+	return s.tb.has_glyph(s, f, r)
+}
+
+@(private)
+in_ranges :: proc(ranges: []Range, r: rune) -> bool {
+	if len(ranges) == 0 { return true }
+	for rg in ranges { if r >= rg[0] && r <= rg[1] { return true } }
+	return false
+}
+
+// UTF-16 copy of `text` and, per UTF-16 unit (+ 1), the byte index it starts at.
+@(private)
+utf16_of :: proc(text: string, allocator: Allocator = context.temp_allocator) -> (w: []u16, bytes: []i32) {
+	n := 0
+	for r in text { n += r >= UTF16_SUPPLEMENTARY_FIRST ? 2 : 1 }
+	w = (memory.make_slice(u16, int(n), allocator) or_else nil)
+	bytes = (memory.make_slice(i32, int(n + 1), allocator) or_else nil)
+	k := 0
+	for r, i in text {
+		bytes[k] = i32(i)
+		if r >= UTF16_SUPPLEMENTARY_FIRST {
+			v := u32(r) - UTF16_SUPPLEMENTARY_FIRST
+			w[k], w[k + 1] = u16(UTF16_HIGH_SURROGATE_FIRST + (v >> 10)), u16(UTF16_LOW_SURROGATE_FIRST + (v & 0x3FF))
+			bytes[k + 1] = i32(i)
+			k += 2
+		} else {
+			w[k] = u16(r)
+			k += 1
+		}
+	}
+	bytes[n] = i32(len(text))
+	return
+}
+
+@(private)
+decode16 :: #force_inline proc(w: []u16, i: int) -> (r: rune, n: int) {
+	c := rune(w[i])
+	if c >= UTF16_HIGH_SURROGATE_FIRST && c < UTF16_LOW_SURROGATE_FIRST && i + 1 < len(w) && w[i + 1] >= UTF16_LOW_SURROGATE_FIRST && w[i + 1] < UTF16_SURROGATES_END {
+		return UTF16_SUPPLEMENTARY_FIRST + (c - UTF16_HIGH_SURROGATE_FIRST) << 10 + (rune(w[i + 1]) - UTF16_LOW_SURROGATE_FIRST), 2
+	}
+	return c, 1
+}
+
+// Whether `r`, which sticks to `prev_r` before it, stays in that character's face: a mark the face lacks may still come
+// from elsewhere; joiners and selectors always stay.
+@(private)
+stays_in_face :: proc(s: ^State, face: Font_Id, r, prev_r: rune) -> bool {
+	f := face_ptr(s, face)
+	if f == nil { return false }
+	return face_has(s, f, r) || r == CP_ZWJ || r == CP_ZWNJ || (r >= CP_VS_FIRST && r <= CP_VS_LAST) || prev_r == CP_ZWJ ||
+		(r >= CP_VS_SUPP_FIRST && r <= CP_VS_SUPP_LAST) || (r >= CP_TAG_FIRST && r <= CP_TAG_LAST)
+}
+
+// Chooses the face of each UTF-16 unit of `w`: cascade entries in order, then the system fallback, then the first face.
+@(private)
+itemize_faces :: proc(s: ^State, id: Font_Id, w: []u16) -> []Font_Id {
+	faces := (memory.make_slice(Font_Id, len(w), context.temp_allocator) or_else nil)
+	top := font_ptr(s, id)
+	if top == nil { return faces }
+	entries := top.entries
+	first := primary_face(s, id)
+	prev_r: rune
+	i := 0
+	for i < len(w) {
+		r, n := decode16(w, i)
+		chosen: Font_Id
+		search := true
+		if i > 0 && sticks(r, prev_r) {
+			if faces[i - 1] == 0 {
+				// the base goes to the system fallback: so does the rest of its cluster (emoji ZWJ sequences, modifiers)
+				search = false
+			} else if stays_in_face(s, faces[i - 1], r, prev_r) {
+				chosen = faces[i - 1]
+			}
+		}
+		// the built-in emoji font: first when U+FE0F asks for the emoji presentation, else after the cascade's
+		// faces of the page (web fonts, files); it also replaces the system's own emoji font a font-family list names
+		want, explicit := false, false
+		if chosen == 0 && search && emoji_may(r) {
+			next: rune
+			if i + n < len(w) { next, _ = decode16(w, i + n) }
+			want = emoji_wanted(r, next)
+			explicit = want && (next == CP_VS_EMOJI || next == CP_KEYCAP)
+			if explicit { chosen = emoji_pick(s, r) }
+		}
+		if chosen == 0 && search {
+			for e in entries {
+				if !in_ranges(e.ranges, r) { continue }
+				f := face_ptr(s, e.font)
+				if f != nil && face_has(s, f, r) {
+					chosen = e.font
+					if want && f.color && platform_system_face(f) {
+						if p := emoji_pick(s, r); p != 0 { chosen = p }   // "Segoe UI Emoji" in a font stack: the built-in emoji font instead
+					}
+					break
+				}
+			}
+		}
+		if chosen == 0 && want && !explicit { chosen = emoji_pick(s, r) }
+		for k in 0 ..< n { faces[i + k] = chosen }
+		prev_r = r
+		i += n
+	}
+	itemize_fallback(s, top, first, w, faces)
+	return faces
+}
+
+// What itemize_faces left at 0: the system fallback, span by span, then the emoji font or the first face.
+@(private)
+itemize_fallback :: proc(s: ^State, top: ^Font, first: Font_Id, w: []u16, faces: []Font_Id) {
+	use_system := s.system_fonts != nil && s.system_fonts.fallback != nil && s.settings.system_fallback && !top.no_system_fallback
+	i := 0
+	for i < len(w) {
+		if faces[i] != 0 { i += 1; continue }
+		j := i
+		for j < len(w) && faces[j] == 0 { j += 1 }
+		if use_system { s.system_fonts.fallback(s, first, w, i, j, faces) }
+		for k := i; k < j; {
+			if faces[k] != 0 { k += 1; continue }
+			// nothing has it: the emoji font if it does (a text-presentation emoji no other face draws), else the first face
+			r, n := decode16(w, k)
+			pick := first
+			if emoji_possible(r) { if p := emoji_pick(s, r); p != 0 { pick = p } }
+			for m in 0 ..< n { faces[k + m] = pick }
+			k += n
+		}
+		// a fallback that goes character by character (fontconfig) cuts sequences: what sticks goes with its base
+		prev_r: rune
+		for k := i; k < j; {
+			r, n := decode16(w, k)
+			if k > i && sticks(r, prev_r) && stays_in_face(s, faces[k - 1], r, prev_r) {
+				for m in 0 ..< n { faces[k + m] = faces[k - 1] }
+			}
+			prev_r = r
+			k += n
+		}
+		i = j
+	}
+}
+
+// Shapes `text` (one directional run) into glyphs in visual order, laid out from x = 0. Returns the width.
+@(private)
+shape_text :: proc(s: ^State, id: Font_Id, size: f32, text: string, rtl, no_liga: bool, glyphs: ^collections.Array(Glyph_Pos), clusters: ^collections.Array(Cluster)) -> f32 {
+	if !s.ok { return 0 }
+	top := font_ptr(s, id)
+	if top == nil { return 0 }
+	w, bytes := utf16_of(text)
+	if len(w) == 0 { return 0 }
+	faces := itemize_faces(s, id, w)
+	scripts := collections.array_make(Script_Item, int(SCRIPT_RUNS_HINT), context.temp_allocator)
+	ascii := s.latin_ok
+	if ascii { for u in w { if u >= 0x80 { ascii = false; break } } }
+	if ascii {
+		it := s.latin
+		it.start, it.end = 0, u32(len(w))
+		collections.append(&scripts, it)
+	} else if !s.tb.scripts(s, text, w, bytes, rtl, &scripts) || scripts.count == 0 {
+		collections.clear(&scripts)
+		collections.append(&scripts, Script_Item{start = 0, end = u32(len(w)), tag = {'Z', 'y', 'y', 'y'}})
+	}
+	// pieces: same script and same face, in logical order
+	Piece :: struct { a, b: int, face: Font_Id, script: Script_Item }
+	pieces := collections.array_make(Piece, int(WORD_PIECES_HINT), context.temp_allocator)
+	for sr in collections.to_slice(&scripts) {
+		i := int(sr.start)
+		for i < int(sr.end) {
+			j := i + 1
+			for j < int(sr.end) && faces[j] == faces[i] { j += 1 }
+			collections.append(&pieces, Piece{i, j, faces[i], sr})
+			i = j
+		}
+	}
+	// the tag characters of a tag sequence (subdivision flags) belong to the piece of their flag, whatever the script analysis says
+	for i := pieces.count - 1; i > 0; i -= 1 {
+		if pieces.data[i].face == pieces.data[i - 1].face && w[pieces.data[i].a] == TAG_HIGH_SURROGATE {
+			pieces.data[i - 1].b = pieces.data[i].b
+			collections.ordered_remove(&pieces, i)
+		}
+	}
+	// features: the cascade's, minus optional ligatures under letter-spacing
+	feats := collections.array_make(Feature, len(top.features) + 4, context.temp_allocator)
+	collections.append_slice(&feats, top.features)
+	if no_liga {
+		for t in ([]string{"liga", "clig", "dlig", "hlig"}) { collections.append(&feats, Feature{tag = {t[0], t[1], t[2], t[3]}, value = 0}) }
+	}
+
+	pen: f32
+	outs := collections.array_make(Piece_Out, pieces.count, context.temp_allocator)
+	for p in collections.to_slice(&pieces) {
+		g0, c0 := glyphs.count, clusters.count
+		start := pen
+		req := Shape_Request{
+			face_id = p.face, face = face_ptr(s, p.face), size = size, text = text[bytes[p.a]:bytes[p.b]],
+			w = w[p.a:p.b], bytes = bytes[p.a:p.b + 1], rtl = rtl, script = p.script, features = collections.to_slice(&feats), lang = top.lang,
+		}
+		pen = s.tb.shape(s, &req, glyphs, clusters, pen)
+		collections.append(&outs, Piece_Out{g0, glyphs.count, c0, clusters.count, start, pen - start})
+	}
+	if rtl && outs.count > 1 { mirror_pieces(glyphs, collections.to_slice(clusters), collections.to_slice(&outs), pen) }
+	return pen
+}
+
+@(private)
+Piece_Out :: struct { g0, g1, c0, c1: int, start, width: f32 }
+
+// Pieces were laid out left to right in logical order (each from the end of the one before); a right-to-left run
+// wants its first piece rightmost: each piece moves to its mirrored place and the glyph list to visual order.
+@(private)
+mirror_pieces :: proc(glyphs: ^collections.Array(Glyph_Pos), clusters: []Cluster, outs: []Piece_Out, total: f32) {
+	g_base := outs[0].g0
+	tmp := (memory.make_slice(Glyph_Pos, glyphs.count - g_base, context.temp_allocator) or_else nil)
+	k := 0
+	for oi := len(outs) - 1; oi >= 0; oi -= 1 {
+		o := outs[oi]
+		d := (total - o.start - o.width) - o.start
+		for gi in o.g0 ..< o.g1 {
+			g := glyphs.data[gi]
+			g.x += d
+			tmp[k] = g
+			k += 1
+		}
+		for ci in o.c0 ..< o.c1 { clusters[ci].x0 += d; clusters[ci].x1 += d }
+	}
+	copy(collections.to_slice(glyphs)[g_base:], tmp)
+}
+
+////////////////////////////////
+// Directions
+
+// Whether `text` may need the bidi algorithm: right-to-left letters or bidi controls (U+0590..U+08FF, U+FB1D..U+FDFF,
+// U+FE70..U+FEFF, U+10800..U+10FFF, U+1E800..U+1EFFF, RLM, RLE, RLO, RLI, ALM).
+maybe_rtl :: proc(text: string) -> bool {
+	for i := 0; i < len(text); i += 1 {
+		b := text[i]
+		if b < UTF8_RTL_LEAD_MIN { continue }
+		if b & 0xC0 == 0x80 { continue }
+		r := decode_at(text, i)
+		if is_rtl_char(r) || r == 0x200F || r == 0x202B || r == 0x202E || r == 0x2067 || r == 0x061C { return true }
+	}
+	return false
+}
+
+@(private)
+decode_at :: proc(text: string, i: int) -> rune {
+	b := text[i]
+	switch {
+	case b < 0x80: return rune(b)
+	case b < 0xE0 && i + 1 < len(text): return rune(b & 0x1F) << 6 | rune(text[i + 1] & 0x3F)
+	case b < 0xF0 && i + 2 < len(text): return rune(b & 0x0F) << 12 | rune(text[i + 1] & 0x3F) << 6 | rune(text[i + 2] & 0x3F)
+	case i + 3 < len(text): return rune(b & 0x07) << 18 | rune(text[i + 1] & 0x3F) << 12 | rune(text[i + 2] & 0x3F) << 6 | rune(text[i + 3] & 0x3F)
+	}
+	return 0xFFFD
+}
+
+@(private)
+is_rtl_char :: proc(r: rune) -> bool {
+	return (r >= 0x0590 && r <= 0x08FF) || (r >= 0xFB1D && r <= 0xFDFF) || (r >= 0xFE70 && r <= 0xFEFF) ||
+		(r >= 0x10800 && r <= 0x10FFF) || (r >= 0x1E800 && r <= 0x1EFFF)
+}
+
+// first_strong_rtl, answering ASCII text without decoding it.
+@(private)
+piece_rtl :: #force_inline proc(text: string) -> bool {
+	for i in 0 ..< len(text) { if text[i] >= UTF8_RTL_LEAD_MIN { return first_strong_rtl(text) } }
+	return false
+}
+
+// Whether the first strong character of `text` is right-to-left (UAX #9 P2, without isolates).
+first_strong_rtl :: proc(text: string) -> bool {
+	for r in text {
+		if is_rtl_char(r) { return true }
+		if unicode.is_letter(r) { return false }
+	}
+	return false
+}

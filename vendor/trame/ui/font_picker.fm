@@ -1,0 +1,699 @@
+#module ui
+
+// The font picker (docs/font-picker.md; its reasons: src/md/features/font-picker.md): a button that shows the family in
+// use, drawn in itself, and opens a list of the system's families under a search field. "Default" heads the list: the
+// family the program draws in when none is chosen, named ("Roboto (default)").
+//
+// Its machines:
+//   picker:   closed -> (a click on the button, Down, Enter or Space on it) -> open -> (a choice, Escape, a press
+//             outside it, the keyboard leaving it) -> closed
+//   families: None -> Reading (the first opening) -> Ready; not read again
+//   a face:   not asked -> Asked (its row built) -> Loaded | Missing
+// The rows are made again only when the query or the families change.
+
+#import "base:runtime"
+fmt :: #import "std:format"
+#import "std:math"
+mem :: #import "std:memory"
+#import "std:slice"
+#import "std:strings"
+#import "std:text/ascii"
+#import "../font"
+i18n :: #import "../i18n"
+lucide :: #import "../lucide"
+#import "../platform"
+#import "std:collections"
+#import "std:os"
+
+// The faces loaded at most by one chore: a fast scroll loads the rows it stops on, not every row it passed.
+FONT_PICKER_LOAD_BATCH :: 8
+// The list at most, the popover at least, a heading's height, in ems.
+@(private = "file") FONT_PICKER_LIST_EM :: 20
+@(private = "file") FONT_PICKER_WIDTH_EM :: 22
+@(private = "file") FONT_PICKER_LIST_WIDTH_EM :: 28
+// The card beside the list: its width and the room between them, in ems.
+@(private = "file") FONT_PICKER_CARD_EM :: 22
+@(private = "file") FONT_PICKER_CARD_GAP_EM :: 0.45
+@(private = "file") FONT_PICKER_HEADING_EM :: 1.7
+// The rows' identities (Virtual_List ids): a family's is its index after these.
+@(private = "file") FONT_ROW_ID_DEFAULT :: 1
+@(private = "file") FONT_ROW_ID_HEADING :: 2
+@(private = "file") FONT_ROW_ID_FAMILY :: 16
+
+// Where the picker reads its families and their faces. Both calls run on the chores (they may read the system); a
+// test's source answers from its own lists.
+Font_Source :: struct {
+	user:     rawptr,
+	// The families, sorted by name, once each, in `allocator`.
+	families: proc(user: rawptr, allocator: Allocator) -> []font.Family,
+	// A face of `family` to draw its name in (0: none: the name shows in the interface's font).
+	face:     proc(user: rawptr, family: string) -> font.Font_Id,
+}
+
+// The system's families (font.system_families) and their regular faces (font.load_system), in `fonts`.
+font_system_source :: proc(fonts: ^font.State) -> Font_Source {
+	return {
+		user = fonts,
+		families = proc(user: rawptr, allocator: Allocator) -> []font.Family {
+			if user == nil { return nil }
+			return font.system_families((^font.State)(user), allocator)
+		},
+		face = proc(user: rawptr, family: string) -> font.Font_Id {
+			if user == nil { return 0 }
+			id, _ := font.load_system((^font.State)(user), family)
+			return id
+		},
+	}
+}
+
+Font_Families_Reading :: enum u8 { None, Reading, Ready }
+Font_Face_State :: enum u8 { Asked, Loaded, Missing }
+
+Font_Face :: struct {
+	state: Font_Face_State,
+	id:    font.Font_Id,
+}
+
+// The families and their faces, read once and shared by the pickers of a page: the caller's, set up with its `source`
+// (font_system_source) and kept as long as the State it is used in (the answers of its chores come in that State's
+// builds). font_families_destroy frees it.
+Font_Families :: struct {
+	source:  Font_Source,
+	reading: Font_Families_Reading,
+	list:    []font.Family,          // (heap)
+	version: u64,                    // counts the changes of `list` (0: none yet)
+	faces:   collections.Map(string, Font_Face),   // by family (keys in the heap)
+	wanted:  collections.Array(string),        // this build's families with no face asked (borrowed: list, or the values shown)
+	loading: bool,                   // a batch of faces is on a chore
+	reads:   int,                    // the times the list was read, and the faces asked (a test: lazily, once)
+	asked:   int,
+	facts:   collections.Map(font.Font_Id, Font_Face_Facts),   // by face (font_families_facts; features in the heap)
+}
+
+font_families_destroy :: proc(fam: ^Font_Families) {
+	a := os.heap_allocator()
+	for f in fam.list { mem.free(f.name, a) }
+	mem.free(fam.list, a)
+	for _me0 in fam.faces.entries { if _me0.state != .Occupied do continue; k := _me0.key; mem.free(k, a) }
+	collections.destroy(&fam.faces)
+	collections.destroy(&fam.wanted)
+	for _me1 in fam.facts.entries { if _me1.state != .Occupied do continue; f := _me1.value; font.face_features_free(f.features, a) }
+	collections.destroy(&fam.facts)
+	fam^ = {}
+}
+
+// The face of `family` when it is loaded; else 0, and it is asked for (its row is shown: font_families_ask).
+font_families_face :: proc(fam: ^Font_Families, family: string) -> font.Font_Id {
+	if family == "" { return 0 }
+	if f, ok := collections.get(&fam.faces, family); ok { return f.state == .Loaded ? f.id : 0 }
+	if fam.wanted.allocator.procedure == nil { fam.wanted.allocator = os.heap_allocator() }
+	if fam.wanted.count < FONT_PICKER_LOAD_BATCH * 4 && !slice.contains(collections.to_slice(&fam.wanted), family) { collections.append(&fam.wanted, family) }
+	return 0
+}
+
+// The faces wanted in this build (font_families_face of the rows built), a batch on a chore when none is there (the
+// next batch at a build after its answer). Once per build, after the rows: a list of families of one's own (the
+// palette's run mode) calls it as the picker does.
+font_families_ask :: proc(fam: ^Font_Families) {
+	defer collections.clear(&fam.wanted)
+	if fam.loading || fam.wanted.count == 0 || fam.source.face == nil { return }
+	a := os.heap_allocator()
+	if (fam.faces.entries == nil) { fam.faces = collections.map_make(string, Font_Face, 0, a) }
+	n := min(fam.wanted.count, FONT_PICKER_LOAD_BATCH)
+	job := (mem.new(Font_Face_Job, a) or_else nil)
+	job^ = {families = fam, source = fam.source, names = (mem.make_slice(string, int(n), a) or_else nil), ids = (mem.make_slice(font.Font_Id, int(n), a) or_else nil)}
+	for name, i in collections.to_slice(&fam.wanted)[:n] {
+		job.names[i] = (strings.clone(name, a) or_else "")
+		collections.set(&fam.faces, (strings.clone(name, a) or_else ""), {state = .Asked})
+	}
+	fam.loading = true
+	fam.asked += n
+	task(gs(), font_face_work, font_face_done, job, font_face_lost)
+}
+
+@(private = "file")
+Font_Face_Job :: struct {
+	families: ^Font_Families,
+	source:   Font_Source,
+	names:    []string,   // (the job's: the families may be freed while it runs)
+	ids:      []font.Font_Id,
+}
+
+@(private = "file")
+font_face_work :: proc(d: rawptr) {
+	job := (^Font_Face_Job)(d)
+	for name, i in job.names { job.ids[i] = job.source.face(job.source.user, name) }
+}
+
+@(private = "file")
+font_face_done :: proc(d: rawptr, _: u64) {
+	job := (^Font_Face_Job)(d)
+	fam := job.families
+	for name, i in job.names {
+		if f := collections.get_ptr(&fam.faces, name); f != nil { f^ = {state = job.ids[i] != 0 ? Font_Face_State.Loaded : Font_Face_State.Missing, id = job.ids[i]} }
+	}
+	fam.loading = false
+	font_face_lost(d)
+}
+
+@(private = "file")
+font_face_lost :: proc(d: rawptr) {
+	a := os.heap_allocator()
+	job := (^Font_Face_Job)(d)
+	for n in job.names { mem.free(n, a) }
+	mem.free(job.names, a)
+	mem.free(job.ids, a)
+	mem.free(job, a)
+}
+
+// The list read on a chore, at the first opening of a picker (or of a list of one's own); not read again.
+font_families_read :: proc(fam: ^Font_Families) {
+	if fam.reading != .None { return }
+	if fam.source.families == nil { fam.reading = .Ready; return }
+	fam.reading = .Reading
+	fam.reads += 1
+	job := (mem.new(Font_List_Job, os.heap_allocator()) or_else nil)
+	job^ = {families = fam, source = fam.source}
+	task(gs(), font_list_work, font_list_done, job, font_list_lost)
+}
+
+@(private = "file")
+Font_List_Job :: struct {
+	families: ^Font_Families,
+	source:   Font_Source,
+	list:     []font.Family,
+}
+
+@(private = "file")
+font_list_work :: proc(d: rawptr) {
+	job := (^Font_List_Job)(d)
+	job.list = job.source.families(job.source.user, os.heap_allocator())
+}
+
+@(private = "file")
+font_list_done :: proc(d: rawptr, _: u64) {
+	job := (^Font_List_Job)(d)
+	fam := job.families
+	fam.list, job.list = job.list, nil
+	fam.reading = .Ready
+	fam.version += 1
+	font_list_lost(d)
+}
+
+@(private = "file")
+font_list_lost :: proc(d: rawptr) {
+	a := os.heap_allocator()
+	job := (^Font_List_Job)(d)
+	for f in job.list { mem.free(f.name, a) }
+	mem.free(job.list, a)
+	mem.free(job, a)
+}
+
+////////////////////////////////
+// The picker
+
+Font_Picker_Options :: struct {
+	// the face drawn when no family is chosen: its family is named, "Roboto (default)" (0: not known: "Default", in the
+	// interface's font). The program's own, not the face in use: program_text_face for a text face
+	default_face: font.Font_Id,
+	// the monospace families first, the others after them under "Other families" (a code font's setting)
+	monospace:    bool,
+	name:         string,   // what a screen reader calls it ("": "Font")
+}
+
+// What a row of the list is. For tests: Font_Picker.rows.
+Font_Picker_Row_Kind :: enum u8 { Default, Family, Heading }
+
+Font_Picker_Row :: struct {
+	kind:   Font_Picker_Row_Kind,
+	index:  int,              // Family: of Font_Families.list
+	ranges: []Fuzzy_Range,    // what the query lit in its words (in rows_arena)
+}
+
+// A picker's state: the caller's, kept from one build to the next (zero: closed). font_picker_destroy frees it.
+Font_Picker :: struct {
+	open:         bool,
+	field:        Line_Edit,
+	field_key:    Key,      // the search field's box (0: it takes the keyboard when it is built)
+	button_key:   Key,
+	vl:           Virtual_List,
+	rows:         collections.Array(Font_Picker_Row),
+	ids:          collections.Array(u64),
+	selectable:   collections.Array(bool),
+	rows_arena:   mem.Growing_Arena,
+	rows_query:   string,   // (heap)
+	rows_version: u64,      // Font_Families.version the rows were made for
+	rows_made:    bool,
+	rows_height:  f32,      // the rows' content, in pixels at the em they were made at
+	rows_em:      f32,
+	rows_count:   int,      // the families the query found (the heading and Default aside)
+	ids_version:  u64,
+	select_value: bool,     // opening: the current family selected once the rows are made
+	ranked:       int,      // the times the rows were made (a test: a quiet build makes none)
+	cache:        Fuzzy_Cache,
+}
+
+font_picker_destroy :: proc(st: ^Font_Picker) {
+	line_edit_destroy(&st.field)
+	vlist_destroy(&st.vl)
+	collections.destroy(&st.rows)
+	collections.destroy(&st.ids)
+	collections.destroy(&st.selectable)
+	mem.growing_arena_destroy(&st.rows_arena)
+	mem.free(st.rows_query, os.heap_allocator())
+	fuzzy_cache_destroy(&st.cache)
+	st^ = {}
+}
+
+// How the default reads: its family, marked ("Roboto (default)"); "Default" when the family is not known.
+font_default_label :: proc(family: string) -> string {
+	if family == "" { return i18n.tr("Default") }
+	return fmt.temp(i18n.tr("{} (default)"), family)
+}
+
+// The picker: `value`, the family chosen ("": the default), shown on a button in its own face. `chosen`: a family the
+// person picked in this build ("" for Default; temporary memory): the caller sets it. Its size is `next`'s (else
+// FONT_PICKER_WIDTH_EM wide and a button's line high).
+font_picker :: proc(id: string, st: ^Font_Picker, fam: ^Font_Families, value: string, o: Font_Picker_Options = Font_Picker_Options{}) -> (chosen: Maybe(string)) {
+	s := gs()
+	em := font_size()
+	default_face := o.default_face
+	default_label := font_default_label(font.family_of(s.fonts, default_face))
+	drop_id := fmt.temp("###font_picker_drop_{:x}", u64(key_from_string(parent_box().key, id)))
+	drop_key := key_from_string(s.root.key, drop_id)
+	if st.open { font_picker_follow_focus(st, drop_key) }
+
+	// the button
+	shown := value != "" ? value : default_label
+	face := value != "" ? font_families_face(fam, value) : default_face
+	next_default({width = px(math.round(em * FONT_PICKER_WIDTH_EM)), height = px(math.round(dense(em * CONTROL_HEIGHT_EM))), radius = em * shape_of(.Control)})
+	btn: ^Box
+	sig: Signal
+	if tags("button") {
+		set_next_axis(.X, .Center)
+		btn = build_box({.Clickable, .Focusable, .Draw_Background, .Draw_Border, .Draw_Hot_Effects}, id)
+		sig = signal(btn)
+		a11y_default(btn, {role = .Combo_Box, name = o.name != "" ? o.name : i18n.tr("Font"), value = shown, expanded = st.open, popup = .Listbox, read_only = true})
+		if parent(btn) {
+			spacer(px(em * 0.8))
+			next({width = fill(), height = pct(1)})
+			if face != 0 { next_merge({font = face}) }
+			build_box({.Draw_Text}, fmt.temp("{}###cur", text_shown(shown)))
+			if tags("weak") { icon(st.open ? ICON_UP : ICON_DOWN, em * 1.8, nil, widget_icons()) }
+		}
+	}
+	if btn == nil { return }
+	st.button_key = btn.key
+	kb := sig.focused && !st.open && (key_press(.Down, {.Alt}) || key_press(.Down) || key_press(.F4))
+	if sig.clicked || kb {
+		if st.open { font_picker_close(st) } else { font_picker_open(st, fam) }
+	}
+	// (the wheel over a closed picker steps through Default and the loaded families: in a scrolling view, only once focused)
+	if !st.open {
+		if n := wheel_steps(btn, sig.focused); n != 0 {
+			font_families_read(fam)
+			if len(fam.list) > 0 {
+				cur := 0
+				if value != "" {
+					for f, i in fam.list { if f.name == value { cur = i + 1; break } }
+				}
+				to := clamp(cur - int(n), 0, len(fam.list))
+				if to != cur { chosen = to == 0 ? "" : fam.list[to - 1].name }
+			}
+		}
+	}
+	if st.open {
+		chosen = font_picker_drop(st, fam, drop_id, btn, value, default_label, default_face, o)
+	}
+	font_families_ask(fam)
+	return
+}
+
+// Opens the picker's list as a click on its button does (a program that opens it from elsewhere: the palette, a
+// picture of it); the families are read on a chore if they are not yet.
+font_picker_open :: proc(st: ^Font_Picker, fam: ^Font_Families) {
+	st.open, st.field_key, st.rows_made, st.select_value = true, 0, false, true
+	line_edit_clear(&st.field)
+	st.vl.no_typeahead = true   // (letters typed go to the field: type_to_field)
+	vlist_scroll_to(&st.vl, 0)
+	font_families_read(fam)
+}
+
+@(private = "file")
+font_picker_close :: proc(st: ^Font_Picker) {
+	st.open, st.field_key = false, 0
+	if gs().focus_key != st.button_key && st.button_key != 0 { set_focus(st.button_key) }
+}
+
+// The keyboard left the picker: closed. A press on its popover is not that (the focus goes back to the field, the row's
+// click comes with the release), nor one on its button (whose click closes it).
+@(private = "file")
+font_picker_follow_focus :: proc(st: ^Font_Picker, drop: Key) {
+	s := gs()
+	if st.field_key == 0 { return }
+	focus := s.focus_key
+	if focus == st.field_key || focus == st.vl.key || focus == st.button_key { return }
+	if s.pressed_any[.Left] {
+		hit := s.pressed_key[.Left]
+		if owner, ok := collections.get(&s.sb_owner, hit); ok { hit = owner }   // (its list's scroll bar)
+		hb := (collections.get(&s.boxes, hit) or_else {}) if hit != 0 else nil
+		db := collections.get(&s.boxes, drop) or_else nil
+		if hb != nil && db != nil && is_descendant(hb, db) {
+			s.focus_key = st.field_key
+			return
+		}
+	}
+	st.open, st.field_key = false, 0
+}
+
+// Under the button: a popover with the search field and the list (a Virtual_List: only the rows in view are built).
+@(private = "file")
+font_picker_drop :: proc(st: ^Font_Picker, fam: ^Font_Families, drop_id: string, btn: ^Box, value, default_label: string, default_face: font.Font_Id, o: Font_Picker_Options) -> (chosen: Maybe(string)) {
+	s := gs()
+	em := font_size()
+	row_h := dense(em * CHOICE_ROW_ONE_EM)
+	heading_h := dense(em * FONT_PICKER_HEADING_EM)
+	query := line_edit_string(&st.field)
+	if !st.rows_made || st.rows_version != fam.version || st.rows_query != query || st.rows_em != em {
+		font_picker_rank(st, fam, query, default_label, o.monospace, row_h, heading_h)
+		st.rows_em = em
+		if st.select_value {
+			// (a family's row comes with the list: until it is read only Default can be the current one)
+			at := font_picker_row_of(st, fam, value)
+			if at >= 0 { list_select(&st.vl.list, at) }
+			if at >= 0 || fam.reading == .Ready { st.select_value = false }
+		} else if query != "" {
+			list_select(&st.vl.list, st.rows.count > 0 ? 0 : -1)   // (the best one: Enter takes it)
+		}
+	}
+	pick := -1
+	cancelled := false
+	// the field's keys: Up, Down, Page Up, Page Down move in the list, Enter takes its row, Escape closes
+	if st.field_key != 0 && s.focus_key == st.field_key {
+		if key_press(.Escape) { font_picker_close(st); return }
+		if key_press(.Return) && st.vl.sel >= 0 && st.vl.sel < st.rows.count { pick = st.vl.sel }
+		moves := [4]platform.Key{.Down, .Up, .Page_Down, .Page_Up}
+		for k in moves {
+			if key_press(k) {
+				_ = item_selection_key(&st.vl.selection, list_rows(&st.vl.list), k, {}, max(st.vl.page_rows - 1, 1))
+				st.vl.reveal = LIST_REVEAL_FRAMES
+			}
+		}
+	}
+	w := max(btn.rect.max.x - btn.rect.min.x, math.round(em * FONT_PICKER_LIST_WIDTH_EM))
+	list_rect: Rect
+	status := ""
+	switch {
+	case fam.reading == .Reading:                    status = i18n.tr("Reading the fonts…")
+	case st.rows.count == 0:                          status = i18n.tr("Nothing matches")
+	}
+	if popover(drop_id, btn.rect, w, .Below, align_right = false) {
+		panel := parent_box()
+		list_rect = panel.rect
+		inner := max(w - 2 * border_inset(panel), 0)
+		pad := math.round(em * 0.35)
+		spacer(px(pad))
+		next({width = px(inner), height = children_sum(), axis = .X})
+		if row(.Center, {}, "###fp_search") {
+			spacer(px(pad))
+			// (a letter typed while the list has the keyboard goes to the field)
+			if st.field_key != 0 && s.focus_key == st.vl.key { type_to_field(st.field_key) }
+			next({width = fill(), height = px(math.round(dense(em * CONTROL_HEIGHT_EM)))})
+			a11y({role = .Editable_Combo_Box, name = o.name != "" ? o.name : i18n.tr("Font"), expanded = true, popup = .Listbox})
+			res := line_edit("###fp_field", &st.field, {placeholder = i18n.tr("Search fonts"), placeholder_focused = true, clearable = true})
+			if st.field_key == 0 { s.focus_key = res.box.key }
+			st.field_key = res.box.key
+			spacer(px(pad))
+		}
+		spacer(px(pad))
+		if status != "" {
+			next({width = px(inner), height = px(row_h), axis = .X, cross = .Center})
+			if row(.Center, {}, "###fp_status") {
+				spacer(px(em * 0.9))
+				if fam.reading == .Reading {
+					spinner("###fp_reading", em * 1.1)
+					spacer(px(em * 0.5))
+					a11y_default(parent_box(), {role = .Status, name = status, busy = true, live = .Polite})
+				}
+				if tags("weak") {
+					next({width = fill(), height = pct(1), text_pad = 0})
+					label(fmt.temp("{}###fp_status_text", status))
+				}
+			}
+		}
+		if st.rows.count > 0 {
+			view_h := min(st.rows_height, math.round(em * FONT_PICKER_LIST_EM))
+			next({width = px(inner), height = px(view_h)})
+			if rows, ok := vlist("###fp_list", &st.vl, collections.to_slice(&st.ids), nil, collections.to_slice(&st.selectable), st.ids_version); ok {
+				for i in rows.first ..< rows.last {
+					if font_picker_row(st, fam, i, value, default_label, default_face, row_h, heading_h) { pick = i }
+				}
+			}
+			if st.vl.activated && st.vl.sel >= 0 { pick = st.vl.sel }
+			cancelled = st.vl.cancelled
+		}
+		spacer(px(pad))
+	}
+	if cancelled { font_picker_close(st); return }
+	if st.vl.sel >= 0 && st.vl.sel < st.rows.count && list_rect.max.x > list_rect.min.x {
+		font_picker_card(st, fam, drop_id, list_rect, st.rows.data[st.vl.sel], default_label, default_face)
+	}
+	if pick >= 0 && pick < st.rows.count {
+		r := st.rows.data[pick]
+		#partial switch r.kind {
+		case .Default: chosen = ""
+		case .Family:  chosen = (strings.clone(fam.list[r.index].name, context.temp_allocator) or_else "")
+		}
+		if chosen != nil { font_picker_close(st) }
+	}
+	return
+}
+
+// One row, built under its list's row name (the list measures it). True: clicked.
+@(private = "file")
+font_picker_row :: proc(st: ^Font_Picker, fam: ^Font_Families, i: int, value, default_label: string, default_face: font.Font_Id, row_h, heading_h: f32) -> bool {
+	s := gs()
+	em := font_size()
+	r := st.rows.data[i]
+	if r.kind == .Heading {
+		next({width = fill(), height = px(heading_h), axis = .X, cross = .Center})
+		if parent(build_box({}, vlist_row_name(i))) {
+			if tags("weak") {
+				next({width = fill(), height = pct(1), font_size = math.round(em * 0.85), text_pad = em * 0.9})
+				label(fmt.temp("{}###h", i18n.tr("Other families")))
+			}
+		}
+		return false
+	}
+	title := default_label
+	face := default_face
+	mono, current := false, value == ""
+	if r.kind == .Family {
+		f := fam.list[r.index]
+		title, mono = f.name, f.monospace
+		face = font_families_face(fam, f.name)
+		current = ascii.equal_fold(f.name, value)
+	}
+	selected := st.vl.sel == i
+	push_tags("menu_item", "nav")
+	defer pop_tags()
+	if selected { push_tags("selected") }
+	defer if selected { pop_tags() }
+	// (as tall as a row, taller when its name wraps: a family's name is never cut)
+	next({width = fill(), height = children_sum(), axis = .X, cross = .Center, radius = font_size() * shape_of(.Row)})
+	flags := Box_Flags{.Clickable, .Draw_Hot_Effects, .Row}
+	if selected { flags += {.Draw_Background, .Chosen} }
+	rb := build_box(flags, vlist_row_name(i))
+	a11y_default(rb, {role = .List_Box_Option, name = title, selected = selected, position = i + 1})
+	sig := signal(rb)
+	if sig.hovering && s.mouse_moved && st.vl.sel != i { st.vl.sel = i }
+	if parent(rb) {
+		next({width = px(0), height = px(row_h)})
+		build_box({}, "###strut")
+		spacer(px(em * 0.9))
+		if face != 0 {
+			push_style_copy()
+			top_style().font = face
+		}
+		runs := collections.array_make(Rich_Run, 0, context.temp_allocator)
+		match_runs(title, r.ranges, {}, &runs)
+		next({width = fill(), text_pad = 0})
+		_ = rich_paragraph("###t", collections.to_slice(&runs), selectable = false)
+		if face != 0 { pop_style() }
+		if mono {
+			spacer(px(em * 0.6))
+			if tags("weak") {
+				next({width = text_size(), height = text_size(), text_pad = 0, font_size = math.round(em * 0.85)})
+				build_box({.Draw_Text}, fmt.temp("{}###m", i18n.tr("monospace")))
+			}
+		}
+		if current {
+			spacer(px(em * 0.5))
+			next({width = px(em * 1.2), height = px(row_h), font = lucide_icons(), font_size = em, text_align = .Center, text_pad = 0})
+			build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###c", lucide.CHECK))
+		}
+		spacer(px(em * 0.9))
+	}
+	return sig.clicked
+}
+
+// The card beside the list for its selected row (under the pointer, or reached by the keys): the family's whole name,
+// where it comes from and its weights, two lines drawn in it, and how many OpenType features it has. On the list's
+// right, else its left; none when neither side has room.
+@(private = "file")
+font_picker_card :: proc(st: ^Font_Picker, fam: ^Font_Families, drop_id: string, list: Rect, r: Font_Picker_Row, default_label: string, default_face: font.Font_Id) {
+	s := gs()
+	em := font_size()
+	if r.kind == .Heading { return }
+	title, face, weights, embedded := default_label, default_face, 0, false
+	if r.kind == .Family {
+		f := fam.list[r.index]
+		title, weights = f.name, f.weights
+		face = font_families_face(fam, f.name)
+	} else if s.fonts != nil && default_face != 0 {
+		embedded = font.face_embedded(s.fonts, default_face)
+	}
+	facts := font_families_facts(fam, face)
+	preview_face := face
+	if face != 0 && s.fonts != nil {
+		if defs := font.default_features(s.fonts, face); defs != nil {
+			preview_face = font.with_features(s.fonts, face, defs)
+		}
+	}
+	w := math.round(em * FONT_PICKER_CARD_EM)
+	gap := math.round(em * FONT_PICKER_CARD_GAP_EM)
+	x := list.max.x + gap
+	if x + w > s.window_size.x {
+		x = list.min.x - gap - w
+		if x < 0 { return }
+	}
+	anchor := Rect{min = {x, list.min.y}, max = {x, list.min.y}}
+	if popover(fmt.temp("{}_card", drop_id), anchor, w, .Below, align_right = false) {
+		pad := math.round(em * 0.75)
+		spacer(px(pad))
+		next({width = fill(), height = children_sum(), axis = .X})
+		if row(id = "###fpc_in") {
+			spacer(px(pad))
+			next({width = fill(), height = children_sum(), axis = .Y, gap = {0, math.round(em * 0.4)}})
+			if column(id = "###fpc_col") {
+				next({width = fill(), font_size = math.round(em * 1.05), text_pad = 0})
+				paragraph(fmt.temp("{}###fpc_title", text_shown(title)), selectable = false)
+				if tags("weak") {
+					next({width = fill(), font_size = math.round(em * 0.85), text_pad = 0})
+					paragraph(fmt.temp("{}###fpc_meta", font_card_origin(embedded, weights, facts)), selectable = false)
+				}
+				next({width = fill(), height = children_sum(), axis = .Y})
+				if well("###fpc_well") {
+					spacer(px(math.round(em * 0.4)))
+					specimens := [2]string{"Aa Bb 0O 1Il -> !=", "The quick brown fox 0123"}
+					for line, i in specimens {
+						next({width = fill(), height = children_sum(), axis = .X})
+						if row(id = fmt.temp("###fpc_s{}", i)) {
+							spacer(px(math.round(em * 0.7)))
+							next({width = fill(), text_pad = 0})
+							if preview_face != 0 { next_merge({font = preview_face}) }
+							label(fmt.temp("{}###t", line))
+						}
+					}
+					spacer(px(math.round(em * 0.4)))
+				}
+				if facts != nil {
+					n := 0
+					for f in facts.features { if font_feature_shown(f) { n += 1 } }
+					if tags("weak") {
+						next({width = fill(), font_size = math.round(em * 0.85), text_pad = 0})
+						words := n > 0 ? fmt.temp(i18n.tr("{} OpenType features available"), n) : i18n.tr("No OpenType features")
+						paragraph(fmt.temp("{}###fpc_features", words), selectable = false)
+					}
+				}
+			}
+			spacer(px(pad))
+		}
+		spacer(px(pad))
+	}
+}
+
+// Where a face comes from and its weights: "System · 8 weights", "Embedded · weights 100–800".
+@(private = "file")
+font_card_origin :: proc(embedded: bool, weights: int, facts: ^Font_Face_Facts) -> string {
+	origin := embedded ? i18n.tr("Embedded") : i18n.tr("System")
+	if facts != nil && facts.weight_max > facts.weight_min {
+		return fmt.temp(i18n.tr("{} · weights {}–{}"), origin, int(facts.weight_min), int(facts.weight_max))
+	}
+	switch weights {
+	case 0: return origin
+	case 1: return fmt.temp(i18n.tr("{} · 1 weight"), origin)
+	}
+	return fmt.temp(i18n.tr("{} · {} weights"), origin, weights)
+}
+
+@(private = "file")
+font_picker_entry :: proc(f: ^font.Family, _: rawptr) -> Rank_Entry { return {label = f.name} }
+
+// The rows for `query`: Default while the query finds its words, then the families it finds, best first (none typed:
+// all, in their order); `mono`: the monospace ones first, the others under a heading.
+@(private = "file")
+font_picker_rank :: proc(st: ^Font_Picker, fam: ^Font_Families, query, default_label: string, mono: bool, row_h, heading_h: f32) {
+	a := os.heap_allocator()
+	if st.rows.allocator.procedure == nil { st.rows.allocator = a }
+	if st.ids.allocator.procedure == nil { st.ids.allocator = a }
+	if st.selectable.allocator.procedure == nil { st.selectable.allocator = a }
+	mem.free(st.rows_query, a)
+	st.rows_query = (strings.clone(query, a) or_else "")
+	st.rows_version, st.rows_made = fam.version, true
+	st.ranked += 1
+	st.ids_version += 1
+	mem.growing_arena_clear(&st.rows_arena)
+	ra := ui_arena_allocator(&st.rows_arena)
+	collections.clear(&st.rows)
+	collections.clear(&st.ids)
+	collections.clear(&st.selectable)
+	st.rows_height, st.rows_count = 0, 0
+	keep :: proc(st: ^Font_Picker, kind: Font_Picker_Row_Kind, index: int, ranges: []Fuzzy_Range, h: f32, a: Allocator) {
+		r := Font_Picker_Row{kind = kind, index = index}
+		if len(ranges) > 0 { r.ranges = (slice.clone(ranges, a) or_else nil) }
+		collections.append(&st.rows, r)
+		id: u64
+		switch kind {
+		case .Default: id = FONT_ROW_ID_DEFAULT
+		case .Heading: id = FONT_ROW_ID_HEADING
+		case .Family:  id = FONT_ROW_ID_FAMILY + u64(index)
+		}
+		collections.append(&st.ids, id)
+		collections.append(&st.selectable, kind != .Heading)
+		st.rows_height += h
+	}
+	if query == "" {
+		keep(st, .Default, 0, nil, row_h, ra)
+	} else if _, ranges, ok := fuzzy_score(query, default_label); ok {
+		keep(st, .Default, 0, ranges, row_h, ra)
+	}
+	if len(fam.list) == 0 { return }
+	hits := rank(query, fam.list, font_picker_entry, match = rank_fuzzy, cache = &st.cache, version = fam.version)
+	st.rows_count = len(hits)
+	marked := false
+	if mono { for h in hits { if fam.list[h.index].monospace { marked = true; break } } }
+	if !marked {
+		for h in hits { keep(st, .Family, h.index, h.ranges, row_h, ra) }
+		return
+	}
+	for h in hits { if fam.list[h.index].monospace { keep(st, .Family, h.index, h.ranges, row_h, ra) } }
+	heading := false
+	for h in hits {
+		if fam.list[h.index].monospace { continue }
+		if !heading { keep(st, .Heading, 0, nil, heading_h, ra); heading = true }
+		keep(st, .Family, h.index, h.ranges, row_h, ra)
+	}
+}
+
+// The row of the family `value` ("": Default), -1 when no row shows it.
+@(private = "file")
+font_picker_row_of :: proc(st: ^Font_Picker, fam: ^Font_Families, value: string) -> int {
+	for r, i in collections.to_slice(&st.rows) {
+		#partial switch r.kind {
+		case .Default: if value == "" { return i }
+		case .Family:  if value != "" && ascii.equal_fold(fam.list[r.index].name, value) { return i }
+		}
+	}
+	return -1
+}

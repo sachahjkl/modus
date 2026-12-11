@@ -1,0 +1,322 @@
+// Package fsx: whole-file and positional file operations with the guarantees stores rely on, on every system
+// (fsx_<os>.fm), plus directory helpers an application needs to manage its own files: a temporary directory, a
+// recursive delete, and what a path names (file, directory or a link to one, links never followed).
+//
+// The design is platform-neutral: the public procedures take and return our own types (string paths, []byte, the
+// opaque Path_Kind enum and an opaque modification stamp that is only ever compared to another stamp). No Windows or
+// POSIX type leaks out, so another platform plugs in under fsx_<os>.fm without touching the callers.
+//
+//	write_parts    creates or truncates `path` and writes `parts` one after the other; `flush`: through to the disk
+//	replace        renames `from` over `to` atomically (a reader sees the old file or the new one); `durable`: the
+//	               new name is on the disk when it returns (MOVEFILE_WRITE_THROUGH; the directory synced on POSIX),
+//	               and false says it may not be, even though the rename was done
+//	delete_file    removes a file (true when it is gone)
+//	stat           size and the system's modification stamp (opaque: only compared with another stamp)
+//	read_at        up to len(buf) bytes from `offset` (short at the end of the file). A file being replaced or
+//	               deleted meanwhile is read as it was: readers never block a writer's rename or a deletion
+//	make_dirs      the directory and every missing parent
+//	private_dir    the directory and its missing parents, the directory its user's alone: true when it is a folder
+//	               (not a link) of this user that the others cannot enter (POSIX: mode 0700; one of this user's
+//	               open to others is closed; one of another user's is refused). In a shared folder (/tmp) another
+//	               user can make the name first: this says so, where make_dirs would take their folder
+//	list_files     the plain files of a directory (no subdirectory, no link to one), names and sizes
+//	read_folder    every entry of a directory ("." and ".." left out): name, size, last write, kind, and the
+//	               system's hidden mark, all from the directory's own reading (Windows: FindFirstFileW's attributes,
+//	               no call per entry)
+//	path_kind      what a path names, links never followed: a junction / symlink to a directory is a Link
+//	stat_follow    what a path reaches, links followed (.File with its size, .Directory, or .Absent; no heap allocation)
+//	remove_tree    a file, or a directory with everything in it, one entry at a time
+//	temp_dir       the directory for temporary files
+//	path_join      a name in a folder, by this system's separator or a given one (text only: no system call)
+//	safe_file_name a name with the characters a system refuses in a file name replaced (text only)
+//	create_unique  creates a new file with the next free numbered name in one step (O_EXCL / CREATE_NEW)
+//	write_unique   writes `data` to a new file with the next free numbered name (never overwrites)
+//	Writer a file written in parts beside its target, renamed over it at the end or removed
+#module fsx
+
+#import "base:runtime"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:sync"
+#import "std:text/ascii"
+base :: #import "../base"
+#import "std:memory"
+
+// The most one system call is asked to read or write: a larger request is split.
+@(private)
+IO_CHUNK_MAX_BYTES :: 1 << 30
+@(private)
+READ_ALL_MAX_BYTES :: 1 << 40
+// A file that changes under every read of it is given up after this many.
+@(private)
+READ_ALL_TRIES :: 4
+
+// A plain file of a directory (list_files): its name (no path) and size.
+Dir_File :: struct {
+	name: string,
+	size: i64,
+}
+
+// An entry of a folder (read_folder): its name (no path), its size (a file's), its last write in Unix milliseconds (0:
+// unknown), what it is (File, Directory or Link: a symbolic link or a junction, not followed) and whether the system
+// marks it hidden: Windows' hidden attribute, elsewhere a name that starts with ".".
+Folder_Entry :: struct {
+	name:     string,
+	size:     i64,
+	modified: i64,
+	kind:     Path_Kind,
+	hidden:   bool,
+}
+
+// Frees what read_folder gave.
+folder_entries_delete :: proc(entries: []Folder_Entry, allocator: Allocator = context.allocator) {
+	for e in entries { memory.free(e.name, allocator) }
+	memory.free(entries, allocator)
+}
+
+// What a path names, links never followed: a junction or a symbolic link to a directory is a Link (fsx_<os>.fm).
+Path_Kind :: enum u8 {
+	Absent,
+	File,
+	Directory,
+	Link,
+}
+
+// The whole file as it was at some moment, at most `max_size` bytes (false when it is larger, missing, unreadable, or
+// changed in place each time it was read). It is read through one open file: its size and its bytes are of that one
+// file, whatever takes its name meanwhile (write_atomic's renames). Two stats of the name could not say so: a file
+// replaced and replaced again within one tick of the clock had the size and the time of the first (Windows), and the
+// start of the larger one between came back.
+read_all :: proc(path: string, allocator: Allocator = context.allocator, max_size: i64 = READ_ALL_MAX_BYTES, loc := #caller_location) -> ([]byte, bool) {
+	base.blocking("fsx.read_all", loc)
+	for _ in 0 ..< READ_ALL_TRIES {
+		buf, got := read_open(path, max_size, allocator)
+		switch got {
+		case .Whole:   return buf, true
+		case .Changed: continue   // (written in place while it was read: again)
+		case .No:      return nil, false
+		}
+	}
+	return nil, false
+}
+
+// What a read through one open file gave (read_open).
+@(private) Read_Got :: enum u8 { No, Whole, Changed }
+
+// How write_atomic writes. The zero value is for a program's own file (its settings, its state).
+Write_Options :: struct {
+	flush:   bool,   // the file, then its folder, on the disk before it returns
+	private: bool,   // readable by its user only (POSIX: mode 0600, from its creation and after; Windows: the folder's access list)
+	keep:    bool,   // a file written over keeps what it had: POSIX its mode, owner and group (the owner where the system
+	                 // lets this user give it); Windows its access list, attributes and creation time (ReplaceFileW)
+	follow:  bool,   // a symbolic link is written through: the file at the end of its chain is replaced, the link stays
+}
+
+// A person's document: on the disk when it returns, what the file had kept, its link followed (an editor's save).
+DOCUMENT :: Write_Options{flush = true, keep = true, follow = true}
+
+// What write_atomic did, beyond its answer.
+Write_Report :: struct {
+	target:     string,   // the file replaced: `path`, or the end of its chain of links (temp memory)
+	existed:    bool,     // a file was there and was written over
+	kept:       bool,     // keep: everything the file had was given to the new one (false: a part the system refused,
+	                      // an owner this user may not give; the file is then this user's, its mode no wider than before)
+	hard_links: int,      // the other names of the file written over: they keep its old content (a rename makes a new file)
+	flushed:    bool,     // flush asked and done: the file and its name on the disk. Windows with `keep`: false when the
+	                      // file replaced could not be opened for writing (a file this user may replace, not write): its
+	                      // data was on the disk before the replace, the replace is done and write_atomic is true
+}
+
+// The most links write_atomic follows (`follow`): a longer chain, or a loop, is refused, as the system refuses to open it
+// (ELOOP). Writing over the last name reached would make a file of a link the person did not name.
+@(private) LINK_CHAIN_MAX :: 40
+
+// Writes `data` to `path` through a temporary file next to it, renamed over it: a reader sees the old file or the new
+// one, and two writers each their own whole file (the last rename stays). The name is this thread's, so no other live
+// writer has it: a crash leaves it behind, `<path>.<pid>.<thread>.tmp`. With `keep` (or `private`) the temporary file is
+// its user's alone until it is complete and given its mode. `flush`: on the disk when it returns; false then may also
+// mean the file was replaced but its folder could not be synced (replace). `report`, when given, says what was written
+// over (Write_Report). A person's document: `o = fsx.DOCUMENT`.
+write_atomic :: proc(path: string, data: []byte, o: Write_Options = {}, report: ^Write_Report = nil, loc := #caller_location) -> bool {
+	base.blocking("fsx.write_atomic", loc)
+	rep: Write_Report
+	defer if report != nil { report^ = rep }
+	rep.target = path
+	if o.follow {
+		ok: bool
+		if rep.target, ok = link_end(path); !ok { return false }
+	}
+	tmp := fmt.temp("{}.{}.{}.tmp", rep.target, os.pid(), sync.current_thread_id())
+	if !write_over(tmp, rep.target, data, o, &rep) { delete_file(tmp); return false }
+	return true
+}
+
+// The end of the chain of symbolic links that starts at `path` (temp memory): the first name that is not a link, or
+// the name a broken link points to (writing there makes the file it names). False: a chain longer than LINK_CHAIN_MAX
+// (a loop), or a link that cannot be read.
+@(private)
+link_end :: proc(path: string) -> (end: string, ok: bool) {
+	at := path
+	for _ in 0 ..< LINK_CHAIN_MAX {
+		if path_kind(at) != .Link { return at, true }
+		to, err := os.read_link(at, context.temp_allocator)
+		if err != .None || to == "" { return at, false }
+		at = filepath.is_absolute(to) ? to : path_join(filepath.parent(at), to)
+	}
+	return at, path_kind(at) != .Link
+}
+
+// The directory for temporary files: TEMP when it is set (what a test harness points at a throwaway folder, on every
+// system), otherwise the system's (TMPDIR or /tmp on Unix, GetTempPathW on Windows). "" if there is none. In the
+// system's form, as a program finds a path from the system: no separator at its end, and on Windows backslashes and
+// long names (TEMP is often `C:\Users\RUNNER~1\...`, and a path compared with a file dialog's then differs). It waits on
+// nothing: Windows' long form is read on the disk once, before main, and again only when TEMP changes (temp_form).
+temp_dir :: proc(allocator: Allocator = context.allocator, loc := #caller_location) -> string {
+	t := temp_named()
+	return t == "" ? "" : temp_form(t, allocator, loc)
+}
+
+// The temporary folder as the environment or the system names it (temp memory; "" when there is none).
+@(private)
+temp_named :: proc() -> string {
+	if t := os.get_env("TEMP", context.temp_allocator); t != "" { return t }
+	d, err := os.temp_directory(context.temp_allocator)
+	return err == .None ? d : ""
+}
+
+// `name` in the folder `dir`, joined by `sep` (this system's by default; a remote source's own, or "/" for the relative
+// paths of a site). With `\` the `/` of `name` become `\`: a manifest's relative names are written with `/` on every
+// system. The separators that end `dir` are one (a root such as "/" or "C:\" keeps its own, a UNC "\\" its two); an
+// empty `dir` gives `name` (its separators as said). Only the text changes: nothing is read, so the interface's thread
+// may call it.
+path_join :: proc(dir, name: string, sep: u8 = os.Path_Separator, allocator: Allocator = context.temp_allocator) -> string {
+	n := name
+	if sep == '\\' { n, _ = strings.replace_all(name, "/", "\\", context.temp_allocator) }
+	if dir == "" { return (strings.clone(n, allocator) or_else "") }
+	s := [1]u8{sep}
+	d := strings.trim_right(dir, sep == '\\' ? "\\/" : string(s[:]))
+	// (a folder of separators alone is a root, "/" or a UNC "\\": kept whole, the name right after it)
+	if d == "" { return (strings.concatenate([]string{dir, n}, allocator) or_else "") }
+	return (strings.concatenate([]string{d, string(s[:]), n}, allocator) or_else "")
+}
+
+// `name` as a file's: the characters that a system refuses in a file name (`/ \ : * ? " < > |` and the control
+// characters) become "_", and the spaces and dots that end or start it go (Windows drops the last ones silently).
+// Text past ASCII stays: a person's name for a thing stays readable in a folder. `fallback` when nothing is left.
+safe_file_name :: proc(name, fallback: string, allocator: Allocator = context.temp_allocator) -> string {
+	b := strings.builder_make(len(name), context.temp_allocator)
+	for c in transmute([]u8)name {
+		switch c {
+		case '/', '\\', ':', '*', '?', '"', '<', '>', '|', 0 ..< 0x20, 0x7f: strings.builder_write_byte(&b, '_')
+		case:                                                               strings.builder_write_byte(&b, c)
+		}
+	}
+	out := strings.trim(strings.to_string(&b), " .")
+	if out == "" { return (strings.clone(fallback, allocator) or_else "") }
+	// (Windows refuses the names of its devices, whatever their extension and case: "CON", "nul.txt", "COM1"; ASCII names,
+	// folded by ASCII)
+	stem := out[:strings.index_byte(out, '.') if strings.contains_rune(out, '.') else len(out)]
+	reserved := [22]string{
+		"CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+	}
+	for r in reserved {
+		if ascii.equal_fold(stem, r) { return (strings.concatenate([]string{"_", out}, allocator) or_else "") }
+	}
+	return (strings.clone(out, allocator) or_else "")
+}
+
+// Numbered candidate names tried by create_unique before giving up.
+CREATE_UNIQUE_TRIES :: 10_000
+
+@(private = "file")
+split_stem_ext :: proc(name: string) -> (stem, ext: string) {
+	// Keep leading-dot names (e.g. ".bashrc") whole so numbering appends " (2)" after the name.
+	for i := len(name) - 1; i > 0; i -= 1 {
+		if name[i] == '.' { return name[:i], name[i:] }
+	}
+	return name, ""
+}
+
+// Creates a new file in `dir` named `name`, or `stem (2)ext`, `stem (3)ext`, … in one atomic step (`O_EXCL` on
+// POSIX, `CREATE_NEW` on Windows) so a concurrent writer can never take the same path and an existing file is never
+// overwritten. Stops at once on any error other than an existing file (missing folder, denied permission).
+// Caller owns `path` (under `allocator`) and must close `file`.
+create_unique :: proc(dir, name: string, private: bool = false, allocator: Allocator = context.allocator, loc := #caller_location) -> (file: os.File, path: string, ok: bool) {
+	base.blocking("fsx.create_unique", loc)
+	if name == "" { return {}, "", false }
+	perm := private ? os.Permissions{.Read_User, .Write_User} : os.Permissions_Default_File
+	stem, ext := split_stem_ext(name)
+	for n in 1 ..= CREATE_UNIQUE_TRIES {
+		cand_name := name if n == 1 else fmt.temp("{} ({}){}", stem, n, ext)
+		cand := path_join(dir, cand_name)
+		f, err := os.open(cand, {.Write, .Create, .Excl}, perm)
+		if err == .None {
+			owned := (strings.clone(cand, allocator) or_else "")
+			return f, owned, true
+		}
+		if err != .Already_Exists { return {}, "", false }
+	}
+	return {}, "", false
+}
+
+// Creates a new file in `dir` with the next free numbered name (see `create_unique`) and writes all of `data` to it.
+// Removes the created file if writing, syncing or closing fails. Caller owns `path` (under `allocator`).
+write_unique :: proc(dir, name: string, data: []byte, flush: bool = false, private: bool = false, allocator: Allocator = context.allocator, loc := #caller_location) -> (path: string, ok: bool) {
+	f, out, made := create_unique(dir, name, private, allocator, loc)
+	if !made { return "", false }
+	wrote := true
+	at := 0
+	for at < len(data) {
+		n, err := os.write(f, data[at:min(len(data), at + IO_CHUNK_MAX_BYTES)])
+		if err != .None || n <= 0 { wrote = false; break }
+		at += n
+	}
+	if wrote && flush { wrote = os.sync(f) == .None }
+	if os.close(f) != .None { wrote = false }
+	if !wrote {
+		delete_file(out, loc)
+		memory.free(out, allocator)
+		return "", false
+	}
+	return out, true
+}
+
+// Whether `a` and `b` are the same entry (a case change of a name on a disk that ignores case, a hard link). False
+// when either is not there.
+same_entry :: proc(a, b: string, loc := #caller_location) -> bool {
+	va, ia, oka := entry_identity(a, loc)
+	vb, ib, okb := entry_identity(b, loc)
+	return oka && okb && va == vb && ia == ib
+}
+
+// Whether `a` and `b` are on one volume: a rename moves between them, else a move is a copy then a removal.
+same_volume :: proc(a, b: string, loc := #caller_location) -> bool {
+	va, _, oka := entry_identity(a, loc)
+	vb, _, okb := entry_identity(b, loc)
+	return oka && okb && va == vb
+}
+
+// Removes a file, or a directory with everything in it, one entry at a time (what a program does when it cleans up
+// after itself, the test directories of the unit tests). os.remove_all asks the Windows shell (SHFileOperationW) to do
+// it for a directory that is not empty, and the shell does not survive being called from a process under
+// AddressSanitizer once other threads have run. A junction or symbolic link to a directory is removed, never followed
+// (path_kind tells it apart, so its target is left alone). Absent: nothing to do. True when nothing is left.
+remove_tree :: proc(path: string, loc := #caller_location) -> bool {
+	base.blocking("fsx.remove_tree", loc)
+	if path == "" { return true }
+	/* temp_guard */
+	if path_kind(path) == .Directory {
+		entries, err := os.read_directory(path, context.temp_allocator)
+		if err == .None {
+			for e in entries {
+				if e.type == .Directory { remove_tree(e.fullpath) } else { os.remove(e.fullpath) }
+			}
+		}
+	}
+	err := os.remove(path)
+	return err == .None || err == .Not_Found
+}

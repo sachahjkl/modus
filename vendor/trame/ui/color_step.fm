@@ -1,0 +1,221 @@
+#module ui
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:text/ascii"
+#import "std:memory"
+#import "std:os"
+
+// A colour's text stepped from the keyboard (src/md/features/color-picker.md, "Stepping in the text"): Up / Down on a
+// component of "rgb(232 116 59)", "#e8743b", "hsl(20 79% 57%)" or "oklch(0.68 0.16 45)" step that component by its unit,
+// with num_step_delta's keys and modifiers; it stays in its range (a hue wraps), the text around it is kept.
+//
+//   color_step_text(text, caret, delta)   the text with the component at the caret moved by delta units, and where its
+//                                         number is now (ok false: the text is no colour, or has no component there)
+//   line_edit_color_step(f, box)          the steps of this build in field `f` (its line_edit `box`) while it has the
+//                                         keyboard: its keys, and the wheel over it; the number stays selected
+
+// A component of a colour's text: where its number is, its value, and what a step does to it.
+@(private = "file")
+Color_Part :: struct {
+	lo, hi:   int,   // the number's digits (its sign included)
+	end:      int,   // the end of its unit
+	value:    f64,
+	unit:     f64,   // what one step adds
+	least:    f64,
+	most:     f64,
+	wrap:     bool,  // a hue: past one end it comes in at the other (most is a whole turn)
+	decimals: int,   // 0: an integer, which steps by at least 1
+}
+
+@(private = "file") PART_BYTE :: Color_Part{unit = 1, most = 255}
+@(private = "file") PART_PERCENT :: Color_Part{unit = 1, most = 100, decimals = 1}
+@(private = "file") PART_ALPHA :: Color_Part{unit = 0.01, most = 1, decimals = 3}
+@(private = "file") PART_LIGHTNESS :: Color_Part{unit = 0.01, most = 1, decimals = 3}
+// (oklch(): 100 % of chroma is 0.4, CSS Color 4)
+@(private = "file") PART_CHROMA :: Color_Part{unit = 0.01, most = 0.4, decimals = 3}
+@(private = "file") GRADS :: 400
+
+// `text` with the component at the caret moved by `delta` of its units (temporary allocator), and the span of its number.
+color_step_text :: proc(text: string, caret: int, delta: f64) -> (out: string, lo, hi: int, ok: bool) {
+	if _, _, good := color_parse(text); !good { return }
+	if hash := strings.index_byte(text, '#'); hash >= 0 { return hex_step(text, hash + 1, caret, delta) }
+	parts, n := function_parts(text) or_return
+	// the number under the caret (or at its end), else the next one after it, else the last one before
+	at, before, after := -1, -1, -1
+	for p, i in parts[:n] {
+		if p.hi == p.lo { continue }   // ("none")
+		switch {
+		case caret >= p.lo && caret <= p.end: at = i
+		case p.end < caret:                   before = i
+		case after < 0:                       after = i
+		}
+		if at >= 0 { break }
+	}
+	if at < 0 { at = after >= 0 ? after : before }
+	if at < 0 { return }
+	p := parts[at]
+	n_text := part_text(p, part_step(p, delta))
+	b := strings.builder_make(0, context.temp_allocator)
+	strings.builder_write_string(&b, text[:p.lo])
+	strings.builder_write_string(&b, n_text)
+	strings.builder_write_string(&b, text[p.hi:])
+	return strings.to_string(&b), p.lo, p.lo + len(n_text), true
+}
+
+// The value of `p` moved by `delta` units: an integer by at least 1, held in its range or wrapped round a hue's turn.
+@(private = "file")
+part_step :: proc(p: Color_Part, delta: f64) -> f64 {
+	if delta == 0 { return p.value }
+	d := delta * p.unit
+	if p.decimals == 0 {
+		d = math.round(d)
+		if d == 0 { d = delta < 0 ? -1 : 1 }
+	}
+	k := math.pow(10, f64(p.decimals))
+	v := math.round((p.value + d) * k) / k
+	if p.wrap {
+		v = math.mod(v, p.most)
+		if v < 0 { v += p.most }
+		// (a value a hair under a whole turn rounds to it: it is the turn's start)
+		if math.round(v * k) / k >= p.most { v = 0 }
+		return v
+	}
+	return clamp(v, p.least, p.most)
+}
+
+@(private = "file")
+part_text :: proc(p: Color_Part, v: f64) -> string {
+	if p.decimals == 0 { return fmt.temp("{}", int(math.round(v))) }
+	return num_text(v, p.decimals)
+}
+
+// A hue's step and turn in `unit` (CSS: a bare number is degrees).
+@(private = "file")
+hue_part :: proc(unit: string) -> (p: Color_Part, ok: bool) {
+	switch unit {
+	case "", "deg": return {unit = 1, most = 360, wrap = true, decimals = 1}, true
+	case "grad":    return {unit = 1, most = GRADS, wrap = true, decimals = 1}, true
+	case "turn":    return {unit = 0.01, most = 1, wrap = true, decimals = 3}, true
+	case "rad":     return {unit = 0.01, most = 6.28318530717958647692, wrap = true, decimals = 3}, true
+	}
+	return
+}
+
+// The components of a function's colour (rgb(), hsl(), oklch(), their legacy forms), each with its place in `text`.
+@(private = "file")
+function_parts :: proc(text: string) -> (parts: [4]Color_Part, n: int, ok: bool) {
+	open := strings.index_byte(text, '(')
+	close := strings.last_index_byte(text, ')')
+	if open <= 0 || close < open { return }
+	name := (ascii.lower(strings.trim_space(text[:open]), context.temp_allocator) or_else "")
+	i := open + 1
+	slash := false
+	for i < close {
+		c := text[i]
+		if c == ' ' || c == ',' || c == '\t' || c == '/' {
+			if c == '/' { slash = true }
+			i += 1
+			continue
+		}
+		a := i
+		for i < close && text[i] != ' ' && text[i] != ',' && text[i] != '\t' && text[i] != '/' { i += 1 }
+		if n == len(parts) { return }
+		index := slash ? 3 : n
+		if index != n { return }
+		p := part_kind(name, index, text[a:i]) or_return
+		p.lo, p.hi, p.end = a, a + color_number_end(text[a:i]), i
+		if p.hi > p.lo { p.value, _ = strconv.parse_f64(text[p.lo:p.hi]) }
+		parts[n] = p
+		n += 1
+	}
+	return parts, n, n >= 3
+}
+
+// The length of the number at the start of `s` (its sign, digits, point and optional signed exponent).
+@(private)
+color_number_end :: proc(s: string) -> int {
+	digit :: proc(c: u8) -> bool { return c >= '0' && c <= '9' }
+	e := 0
+	has_exp := false
+	for e < len(s) {
+		c := s[e]
+		if digit(c) || c == '.' || ((c == '-' || c == '+') && e == 0) { e += 1; continue }
+		if !has_exp && (c == 'e' || c == 'E') && e > 0 {
+			next := e + 1
+			if next < len(s) && (s[next] == '+' || s[next] == '-') { next += 1 }
+			if next < len(s) && digit(s[next]) {
+				has_exp = true
+				e = next + 1
+				continue
+			}
+		}
+		break
+	}
+	return e
+}
+
+// What a step does to the component `index` of the function `name`, written `token` (a number and its unit).
+@(private = "file")
+part_kind :: proc(name: string, index: int, token: string) -> (p: Color_Part, ok: bool) {
+	// CSS Color 4 "none" component: valid token with an empty numeric span so stepping skips it.
+	if (ascii.lower(token, context.temp_allocator) or_else "") == "none" { return Color_Part{}, true }
+	unit := (ascii.lower(token[color_number_end(token):], context.temp_allocator) or_else "")
+	percent := unit == "%"
+	if index == 3 { return percent ? PART_PERCENT : PART_ALPHA, true }
+	switch name {
+	case "rgb", "rgba":
+		return percent ? PART_PERCENT : PART_BYTE, true
+	case "hsl", "hsla":
+		if index == 0 { return hue_part(unit) }
+		return PART_PERCENT, true
+	case "oklch":
+		switch index {
+		case 0: return percent ? PART_PERCENT : PART_LIGHTNESS, true
+		case 1: return percent ? PART_PERCENT : PART_CHROMA, true
+		}
+		return hue_part(unit)
+	}
+	return
+}
+
+// A hex colour whose digits start at `start`: the pair under the caret stepped as a byte. A short form is written long
+// first, each digit its pair, so the byte can take any value.
+@(private = "file")
+hex_step :: proc(text: string, start, caret: int, delta: f64) -> (out: string, lo, hi: int, ok: bool) {
+	hex :: proc(c: u8) -> bool { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
+	n := 0
+	for start + n < len(text) && hex(text[start + n]) { n += 1 }
+	digits := text[start:start + n]
+	short := n == 3 || n == 4
+	upper := false
+	for c in transmute([]u8)digits { if c >= 'A' && c <= 'F' { upper = true } }
+	long := (memory.make_slice(u8, int(short ? 2 * n : n), context.temp_allocator) or_else nil)
+	for c, i in transmute([]u8)digits {
+		if short { long[2 * i], long[2 * i + 1] = c, c } else { long[i] = c }
+	}
+	// (the caret at a pair's end is on that pair: the one just typed)
+	at := clamp(caret - start, 0, n)
+	pair := at == 0 ? 0 : (short ? at - 1 : (at - 1) / 2)
+	pair = min(pair, len(long) / 2 - 1)
+	v, _ := strconv.parse_int(string(long[2 * pair:2 * pair + 2]), 16)
+	p := PART_BYTE
+	p.value = f64(v)
+	b := int(part_step(p, delta))
+	written := upper ? fmt.temp("{:02X}", b) : fmt.temp("{:02x}", b)
+	copy(long[2 * pair:], written)
+	sb := strings.builder_make(0, context.temp_allocator)
+	strings.builder_write_string(&sb, text[:start])
+	strings.builder_write_bytes(&sb, long)
+	strings.builder_write_string(&sb, text[start + n:])
+	return strings.to_string(&sb), start + 2 * pair, start + 2 * pair + 2, true
+}
+
+// The keys and the wheel of this build that step the colour component at the caret of `f`, the field of `box` (a
+// line_edit's), while it has the keyboard. True when the text changed (an edit of the field's history; the number it
+// moved is selected).
+line_edit_color_step :: proc(f: ^Line_Edit, box: ^Box) -> (changed: bool) {
+	return line_edit_steps(f, box, color_step_text)
+}

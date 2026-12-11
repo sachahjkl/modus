@@ -1,0 +1,342 @@
+// Package file_request: a file picker's request and answer as text (src/md/features/file-picker.md). The request is a
+// platform.File_Request, the answer a platform.Dialog_Result: plain values. This package reads and writes their texts:
+// a command line as zenity's ("open --multiple --filter Images:*.png;*.jpg"), JSON, and the XDG desktop portal's
+// FileChooser calls. Every procedure is pure: no file, no process, no bus. A host reads a request with
+// it, serves it with the toolkit's picker (ui.file_picker_init) and writes the answer with it.
+#module file_request
+
+#import "std:encoding/json"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:text/ascii"
+#import "../platform"
+#import "std:collections"
+#import "std:os"
+
+// The exit codes of a picker's command line: what a caller acts on.
+EXIT_CHOSEN :: 0
+EXIT_CANCELLED :: 1
+EXIT_ERROR :: 2
+
+// What a command line asks.
+Mode :: enum u8 {
+	Pick,     // a request served once (its kind as a word, or --json with the request on stdin)
+	Portal,   // the XDG portal's FileChooser backend (Linux)
+	Help,
+}
+
+Command :: struct {
+	mode:    Mode,
+	request: platform.File_Request,   // Pick: what the words gave (stdin: none yet)
+	stdin:   bool,                    // Pick: the request is JSON on stdin (--json with no kind)
+	json:    bool,                    // Pick: the answer as JSON
+	theme:   string,                  // --theme: "NAME" or "NAME:light|dark|system" ("": the program's default)
+}
+
+// The usage, as --help prints it.
+USAGE :: `trame-file-picker: asks the person for files, and prints what they chose.
+
+  trame-file-picker open [--multiple] [options]     files to open
+  trame-file-picker save [--name NAME] [options]    a file to save
+  trame-file-picker folder [options]                a folder
+  trame-file-picker --json < request.json           the request as JSON, the answer as JSON
+  trame-file-picker --portal                        the XDG portal's FileChooser backend (Linux)
+
+Options:
+  --title TEXT            the window's title
+  --folder PATH           the folder shown first
+  --filter NAME:PATTERNS  a line of the type list ("Images:*.png;*.jpg"); one per --filter
+  --all-files             a last line "All files"
+  --accept WORD           the act button's word
+  --remember ID           where it starts next time: the folder left with this ID
+  --theme NAME[:MODE]     the look: a theme of the toolkit (Ember by default) and light, dark or system
+                          (system by default: it follows the desktop's light or dark setting)
+  --json                  the answer as JSON
+
+The chosen paths go to stdout, one per line. Exit code: 0 chosen, 1 cancelled, 2 an error.
+`
+
+// Reads a command line (the arguments after the program's name). `why` says what does not read ("": it reads). The
+// request's strings are in `allocator` (an arena: platform.file_dialog_free frees the request's options too).
+parse_args :: proc(args: []string, allocator: Allocator = context.allocator) -> (c: Command, why: string) {
+	_ctx_0 := context; _ctx_0.allocator = allocator; context = _ctx_0
+	filters := collections.array_make(platform.File_Filter, 0, context.allocator)
+	kind_set := false
+	i := 0
+	// (an option's value: "--title=T" or "--title T")
+	value :: proc(args: []string, i: ^int, inline: Maybe(string)) -> (string, bool) {
+		if v, ok := inline.?; ok { return v, true }
+		if i^ + 1 >= len(args) { return "", false }
+		i^ += 1
+		return args[i^], true
+	}
+	for ; i < len(args); i += 1 {
+		a := args[i]
+		name := a
+		inline: Maybe(string)
+		if strings.has_prefix(a, "--") {
+			if eq := strings.index_byte(a, '='); eq >= 0 { name, inline = a[:eq], a[eq + 1:] }
+		}
+		switch name {
+		case "open", "save", "folder":
+			if kind_set { return c, "one kind only: open, save or folder" }
+			kind_set = true
+			c.request.kind = name == "open" ? .Open : (name == "save" ? .Save : .Folder)
+		case "--multiple":  c.request.dialog.multiple = true
+		case "--all-files": c.request.dialog.all_files = true
+		case "--json":      c.json = true
+		case "--portal":    c.mode = .Portal
+		case "--help", "-h": c.mode = .Help
+		case "--theme":
+			v := value(args, &i, inline) or { return c, "--theme needs a value" }
+			if _, _, tok := parse_theme(v); !tok { return c, (strings.concatenate([]string{"a theme is NAME or NAME:light, NAME:dark, NAME:system (", v, ")"}, context.allocator) or_else "") }
+			c.theme = (strings.clone(v, context.allocator) or_else "")
+		case "--title", "--folder", "--filter", "--name", "--accept", "--remember":
+			v := value(args, &i, inline) or { return c, (strings.concatenate([]string{name, " needs a value"}, context.allocator) or_else "") }
+			switch name {
+			case "--title":    c.request.dialog.title = (strings.clone(v, context.allocator) or_else "")
+			case "--folder":   c.request.dialog.start_dir = (strings.clone(v, context.allocator) or_else "")
+			case "--name":     c.request.dialog.suggested_name = (strings.clone(v, context.allocator) or_else "")
+			case "--accept":   c.request.dialog.act = (strings.clone(v, context.allocator) or_else "")
+			case "--remember": c.request.dialog.remember_id = (strings.clone(v, context.allocator) or_else "")
+			case "--filter":
+				f := parse_filter(v) or { return c, (strings.concatenate([]string{"a filter is NAME:PATTERNS or PATTERNS (", v, ")"}, context.allocator) or_else "") }
+				collections.append(&filters, f)
+			}
+		case:
+			return c, (strings.concatenate([]string{"unknown argument: ", a}, context.allocator) or_else "")
+		}
+	}
+	c.request.dialog.filters = collections.to_slice(&filters)
+	switch c.mode {
+	case .Help, .Portal: return c, ""
+	case .Pick:
+	}
+	if !kind_set {
+		if !c.json { return c, "say open, save or folder (or --json with the request on stdin)" }
+		c.stdin = true
+	}
+	if c.request.dialog.multiple && c.request.kind != .Open { return c, "--multiple is for open" }
+	c.request.dialog.overwrite_prompt = c.request.kind == .Save
+	return c, ""
+}
+
+// A theme as --theme writes it: "Ember", "Ember:dark". mode is "" (the default), "light", "dark" or "system" (ASCII case
+// ignored). Whether NAME is a theme is the program's to check: this package knows no themes.
+parse_theme :: proc(text: string) -> (name, mode: string, ok: bool) {
+	name = text
+	if colon := strings.index_byte(text, ':'); colon >= 0 { name, mode = text[:colon], text[colon + 1:] }
+	if name == "" { return "", "", false }
+	switch (ascii.lower(mode, context.temp_allocator) or_else "") {   // (a word of the command line: ASCII)
+	case "", "light", "dark", "system": return name, mode, true
+	}
+	return "", "", false
+}
+
+// A filter as a command line writes it: "Images:*.png;*.jpg", or the patterns alone (then they are its name). In the
+// context's allocator.
+parse_filter :: proc(text: string) -> (f: platform.File_Filter, ok: bool) {
+	name, list := "", text
+	if colon := strings.index_byte(text, ':'); colon >= 0 { name, list = text[:colon], text[colon + 1:] }
+	patterns := collections.array_make(string, 0, context.allocator)
+	rest := list
+	for p in strings.split_iterator(&rest, ";") {
+		q := strings.trim_space(p)
+		if q != "" { collections.append(&patterns, (strings.clone(q, context.allocator) or_else "")) }
+	}
+	if patterns.count == 0 { return {}, false }
+	return {name = (strings.clone(strings.trim_space(name), context.allocator) or_else ""), patterns = collections.to_slice(&patterns)}, true
+}
+
+// The words of a kind in a request's JSON and on a command line.
+kind_word :: proc(k: platform.File_Dialog_Kind) -> string {
+	switch k {
+	case .Open:   return "open"
+	case .Save:   return "save"
+	case .Folder: return "folder"
+	}
+	return "open"
+}
+
+// Reads a request's JSON:
+//
+//	{"kind": "open", "title": "...", "folder": "/start", "filters": [{"name": "Images", "patterns": ["*.png"]}],
+//	 "filter": 0, "all_files": true, "multiple": true, "name": "a.txt", "accept": "Open", "remember": "id",
+//	 "choices": [{"id": "enc", "label": "Encoding", "options": [{"id": "utf8", "label": "UTF-8"}], "initial": "utf8"}]}
+//
+// Every field but "kind" may be absent. In `allocator`.
+parse_request_json :: proc(text: string, allocator: Allocator = context.allocator) -> (r: platform.File_Request, why: string) {
+	_ctx_0 := context; _ctx_0.allocator = allocator; context = _ctx_0
+	v, err := json.parse(transmute([]u8)(text), {}, context.temp_allocator)
+	if err.kind != .None { return r, "the request is no JSON" }
+	switch json.text(v, "kind") {
+	case "open":   r.kind = .Open
+	case "save":   r.kind = .Save
+	case "folder": r.kind = .Folder
+	case:          return r, "the request's kind is open, save or folder"
+	}
+	d := &r.dialog
+	d.title = (strings.clone(json.text(v, "title"), context.allocator) or_else "")
+	d.start_dir = (strings.clone(json.text(v, "folder"), context.allocator) or_else "")
+	d.suggested_name = (strings.clone(json.text(v, "name"), context.allocator) or_else "")
+	d.act = (strings.clone(json.text(v, "accept"), context.allocator) or_else "")
+	d.remember_id = (strings.clone(json.text(v, "remember"), context.allocator) or_else "")
+	d.multiple = json.boolean(v, "multiple") && r.kind == .Open
+	d.all_files = json.boolean(v, "all_files")
+	d.filter_index = int(json.integer(v, "filter"))
+	d.overwrite_prompt = r.kind == .Save && json.boolean(v, "overwrite_prompt", default = true)
+	filters := collections.array_make(platform.File_Filter, 0, context.allocator)
+	_ra_0 := json.array(v, "filters"); for f in json.array_slice(&_ra_0) {
+		patterns := collections.array_make(string, 0, context.allocator)
+		_ra_1 := json.array(f, "patterns"); for p in json.array_slice(&_ra_1) { if s := json.text(p); s != "" { collections.append(&patterns, (strings.clone(s, context.allocator) or_else "")) } }
+		if patterns.count > 0 { collections.append(&filters, platform.File_Filter{name = (strings.clone(json.text(f, "name"), context.allocator) or_else ""), patterns = collections.to_slice(&patterns)}) }
+	}
+	d.filters = collections.to_slice(&filters)
+	choices := collections.array_make(platform.File_Choice, 0, context.allocator)
+	_ra_2 := json.array(v, "choices"); for ch in json.array_slice(&_ra_2) {
+		options := collections.array_make(platform.File_Choice_Option, 0, context.allocator)
+		_ra_3 := json.array(ch, "options"); for o in json.array_slice(&_ra_3) { collections.append(&options, platform.File_Choice_Option{id = (strings.clone(json.text(o, "id"), context.allocator) or_else ""), label = (strings.clone(json.text(o, "label"), context.allocator) or_else "")}) }
+		collections.append(&choices, platform.File_Choice{id = (strings.clone(json.text(ch, "id"), context.allocator) or_else ""), label = (strings.clone(json.text(ch, "label"), context.allocator) or_else ""), options = collections.to_slice(&options), initial = (strings.clone(json.text(ch, "initial"), context.allocator) or_else "")})
+	}
+	d.choices = collections.to_slice(&choices)
+	return r, ""
+}
+
+// A request as JSON (parse_request_json reads it back), in `allocator`.
+request_json :: proc(r: platform.File_Request, allocator: Allocator = context.allocator) -> string {
+	b := strings.builder_make(0, allocator)
+	w := json.writer_make(&b)
+	d := r.dialog
+	json.write_object_begin(&w)
+	json.write_key(&w, "kind"); json.write_string(&w, kind_word(r.kind))
+	if d.title != "" { json.write_key(&w, "title"); json.write_string(&w, d.title) }
+	if d.start_dir != "" { json.write_key(&w, "folder"); json.write_string(&w, d.start_dir) }
+	if d.suggested_name != "" { json.write_key(&w, "name"); json.write_string(&w, d.suggested_name) }
+	if d.act != "" { json.write_key(&w, "accept"); json.write_string(&w, d.act) }
+	if d.remember_id != "" { json.write_key(&w, "remember"); json.write_string(&w, d.remember_id) }
+	if d.multiple { json.write_key(&w, "multiple"); json.write_bool(&w, true) }
+	if d.all_files { json.write_key(&w, "all_files"); json.write_bool(&w, true) }
+	if r.kind == .Save && !d.overwrite_prompt { json.write_key(&w, "overwrite_prompt"); json.write_bool(&w, false) }
+	if d.filter_index != 0 { json.write_key(&w, "filter"); json.write_int(&w, i64(d.filter_index)) }
+	if len(d.filters) > 0 {
+		json.write_key(&w, "filters")
+		json.write_array_begin(&w)
+		for f in d.filters {
+			json.write_object_begin(&w)
+			json.write_key(&w, "name"); json.write_string(&w, f.name)
+			json.write_key(&w, "patterns")
+			json.write_array_begin(&w)
+			for p in f.patterns { json.write_string(&w, p) }
+			json.write_array_end(&w)
+			json.write_object_end(&w)
+		}
+		json.write_array_end(&w)
+	}
+	if len(d.choices) > 0 {
+		json.write_key(&w, "choices")
+		json.write_array_begin(&w)
+		for ch in d.choices {
+			json.write_object_begin(&w)
+			json.write_key(&w, "id"); json.write_string(&w, ch.id)
+			json.write_key(&w, "label"); json.write_string(&w, ch.label)
+			json.write_key(&w, "initial"); json.write_string(&w, ch.initial)
+			json.write_key(&w, "options")
+			json.write_array_begin(&w)
+			for o in ch.options {
+				json.write_object_begin(&w)
+				json.write_key(&w, "id"); json.write_string(&w, o.id)
+				json.write_key(&w, "label"); json.write_string(&w, o.label)
+				json.write_object_end(&w)
+			}
+			json.write_array_end(&w)
+			json.write_object_end(&w)
+		}
+		json.write_array_end(&w)
+	}
+	json.write_object_end(&w)
+	return strings.to_string(&b)
+}
+
+// The exit code of an answer: EXIT_CHOSEN, EXIT_CANCELLED, else EXIT_ERROR.
+exit_code :: proc(r: platform.Dialog_Result) -> int {
+	#partial switch r.status {
+	case .Chosen:    return EXIT_CHOSEN
+	case .Cancelled: return EXIT_CANCELLED
+	}
+	return EXIT_ERROR
+}
+
+// An answer as the command line prints it: the paths chosen, one per line (nothing when cancelled), in `allocator`.
+answer_text :: proc(r: platform.Dialog_Result, allocator: Allocator = context.allocator) -> string {
+	if r.status != .Chosen { return "" }
+	b := strings.builder_make(0, allocator)
+	for p in r.paths {
+		strings.builder_write_string(&b, p)
+		strings.builder_write_byte(&b, '\n')
+	}
+	return strings.to_string(&b)
+}
+
+// The word of a status in an answer's JSON.
+status_word :: proc(s: platform.Dialog_Status) -> string {
+	switch s {
+	case .Chosen:      return "chosen"
+	case .Cancelled:   return "cancelled"
+	case .Unsupported: return "unsupported"
+	case .Failed:      return "failed"
+	}
+	return "failed"
+}
+
+// An answer as JSON, in `allocator`: {"status": "chosen", "paths": [...], "filter": 0, "choices": [{"id", "value"}]},
+// and "error" with `why` when it is not "".
+answer_json :: proc(r: platform.Dialog_Result, why: string = "", allocator: Allocator = context.allocator) -> string {
+	b := strings.builder_make(0, allocator)
+	w := json.writer_make(&b)
+	json.write_object_begin(&w)
+	json.write_key(&w, "status"); json.write_string(&w, status_word(r.status))
+	json.write_key(&w, "paths")
+	json.write_array_begin(&w)
+	for p in r.paths { json.write_string(&w, p) }
+	json.write_array_end(&w)
+	json.write_key(&w, "filter"); json.write_int(&w, i64(r.filter))
+	if len(r.choices) > 0 {
+		json.write_key(&w, "choices")
+		json.write_array_begin(&w)
+		for c in r.choices {
+			json.write_object_begin(&w)
+			json.write_key(&w, "id"); json.write_string(&w, c.id)
+			json.write_key(&w, "value"); json.write_string(&w, c.value)
+			json.write_object_end(&w)
+		}
+		json.write_array_end(&w)
+	}
+	if why != "" { json.write_key(&w, "error"); json.write_string(&w, why) }
+	json.write_object_end(&w)
+	strings.builder_write_byte(&b, '\n')
+	return strings.to_string(&b)
+}
+
+// Reads an answer's JSON (answer_json's), in `allocator` (platform.dialog_result_destroy frees it). A text that does
+// not read is a Failed answer.
+parse_answer_json :: proc(text: string, allocator: Allocator = context.allocator) -> (r: platform.Dialog_Result) {
+	_ctx_0 := context; _ctx_0.allocator = allocator; context = _ctx_0
+	v, err := json.parse(transmute([]u8)(text), {}, context.temp_allocator)
+	if err.kind != .None { return {status = .Failed} }
+	switch json.text(v, "status") {
+	case "chosen":      r.status = .Chosen
+	case "cancelled":   r.status = .Cancelled
+	case "unsupported": r.status = .Unsupported
+	case:               r.status = .Failed
+	}
+	paths := collections.array_make(string, 0, context.allocator)
+	_ra_0 := json.array(v, "paths"); for p in json.array_slice(&_ra_0) { collections.append(&paths, (strings.clone(json.text(p), context.allocator) or_else "")) }
+	r.paths = collections.to_slice(&paths)
+	r.filter = int(json.integer(v, "filter"))
+	choices := collections.array_make(platform.File_Choice_Answer, 0, context.allocator)
+	_ra_1 := json.array(v, "choices"); for c in json.array_slice(&_ra_1) { collections.append(&choices, platform.File_Choice_Answer{id = (strings.clone(json.text(c, "id"), context.allocator) or_else ""), value = (strings.clone(json.text(c, "value"), context.allocator) or_else "")}) }
+	r.choices = collections.to_slice(&choices)
+	return
+}
+
+_ :: strconv

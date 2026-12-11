@@ -1,0 +1,565 @@
+#module ui
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
+#import "../draw"
+i18n :: #import "../i18n"
+turn :: #import "../turn"
+#import "std:memory"
+#import "std:os"
+
+// The colour picker, in the look the program chooses (src/md/features/color-picker.md):
+//   .Square  a saturation / value square; the colour it was opened with and the new one (a click on the old one takes it
+//            back) beside a hue bar and an opacity bar; a switch of the text's format; the colour as text.
+//   .Wheel   a disc of hue and saturation; the old and new colours beside a brightness bar and an opacity bar; the switch
+//            and the text.
+//   .Pro     the square, the hue bar and the old colour over the new one beside it; a switch of the model (RGB, HSL,
+//            HSV, OKLCH); the text; a track and a number for each of the model's components and for the opacity.
+// Every part is a Tab stop. The text steps the component at its caret with Up / Down (line_edit_color_step). The recent
+// colours, when the program keeps some, are a row of swatches under it. The caller owns the state:
+//
+//   cp: ui.Color_Pick
+//   ui.color_pick_set(&cp, rgba, style)            // where it starts, and the "old" colour
+//   if ui.color_picker("###pick", &cp, look = .Pro) { write(ui.color_pick_text(&cp)) }   // every change
+//   ui.color_pick_keep(&cp)                        // the colour was used: first of the recent ones
+//   ui.color_pick_destroy(&cp)
+//
+// No eyedropper: the platform layer reads no pixel of the screen.
+
+Color_Picker_Look :: enum u8 { Square, Wheel, Pro }
+
+// The components the pro look's sliders edit (and the text's format it writes: CSS has no hsv(), HSV writes hex).
+Color_Model :: enum u8 { Rgb, Hsl, Hsv, Oklch }
+COLOR_MODEL_NAMES := [Color_Model]string{.Rgb = "RGB", .Hsl = "HSL", .Hsv = "HSV", .Oklch = "OKLCH"}
+
+// Where the colour's last change came from.
+Color_Edit :: enum u8 {
+	Picked,   // the area, a bar, the old colour, a recent one, color_pick_set
+	Typed,    // the field, which has the keyboard: its text is the colour as the person wrote it
+	Slid,     // a component's track or number: `parts` holds the components as they were set
+}
+
+// The recent colours a picker keeps at the most.
+COLOR_RECENT_MOST :: 12
+
+Color_Pick :: struct {
+	hue, sat, val, alpha: f32,   // the colour in the picker's coordinates (sRGB HSV, the hue in turns: a grey keeps its hue)
+	style:  Color_Style,         // how the text writes it
+	old:    Srgba,               // the colour it was opened with
+	field:  Line_Edit,
+	edit:   Color_Edit,
+	model:  Color_Model,         // the pro look's sliders
+	parts:  [3]f32,              // the model's components in their own numbers (0..255, a hue's 0..360 as its text writes it, percents, oklch's L and C)
+	recent: [COLOR_RECENT_MOST]Srgba,   // the newest first (color_pick_keep)
+	recent_count: int,
+}
+
+@(private = "file") COLOR_PICKER_EM :: 17          // its width at the least (the format switch's words may ask for more)
+@(private = "file") COLOR_PICKER_PRO_EM :: 21      // the pro look's: a letter, a track and a number on each row; oklch() with an alpha
+@(private = "file") SQUARE_SHARE :: 0.62           // the square's height, of the width
+@(private = "file") WHEEL_SHARE :: 0.75            // the disc's diameter, of the width
+@(private = "file") PRO_SQUARE_SHARE :: 0.5        // the pro look's square, of the width
+@(private = "file") BAR_EM :: 0.9                  // the bars' height
+@(private = "file") SWATCH_EM :: 2.3               // the old and new colours, each a square this large
+@(private = "file") ROW_EM :: 1.9                  // the format switch and the field
+@(private = "file") SWATCH_RADIUS_EM :: 0.25
+@(private = "file") LETTER_EM :: 1.1               // a component's letter
+@(private = "file") NUMBER_EM :: 4.2               // a component's number
+@(private = "file") KEY_STEP :: 0.01               // a bar's arrow key, of its length
+@(private = "file") ALPHA_STEP :: 0.01             // the opacity's number: 0 to 1, as the text writes it
+@(private = "file") HUE_T_MOST :: 0.9999           // hue 1 is hue 0: the track's end stays the track's end
+@(private = "file") BYTE :: 255
+@(private = "file") PERCENT :: 100
+@(private = "file") DEGREES :: 360
+@(private = "file") OKLCH_CHROMA_MOST :: 0.4       // CSS's 100 % of chroma
+@(private = "file") OKLCH_TRACK_STOPS :: 24        // OKLCH is not linear in sRGB: its tracks are sampled
+
+// A component of a model: its letter, the top of its range (from 0), the step of its number and of its track's keys.
+@(private = "file")
+Component :: struct { letter: string, most, step: f32, hue: bool }
+
+@(private = "file", rodata)
+COMPONENTS := [Color_Model][3]Component{
+	.Rgb   = {{"R", BYTE, 1, false}, {"G", BYTE, 1, false}, {"B", BYTE, 1, false}},
+	.Hsl   = {{"H", DEGREES, 1, true}, {"S", PERCENT, 1, false}, {"L", PERCENT, 1, false}},
+	.Hsv   = {{"H", DEGREES, 1, true}, {"S", PERCENT, 1, false}, {"V", PERCENT, 1, false}},
+	.Oklch = {{"L", 1, 0.01, false}, {"C", OKLCH_CHROMA_MOST, 0.001, false}, {"H", DEGREES, 1, true}},
+}
+
+// The width of a picker of `look`: its own, or what its switch needs to show every word whole.
+color_picker_width :: proc(look: Color_Picker_Look = Color_Picker_Look.Square) -> f32 {
+	em := font_size()
+	if look == .Pro { return max(math.round(em * COLOR_PICKER_PRO_EM), math.ceiling(segmented_width((COLOR_MODEL_NAMES)[:]))) }
+	return max(math.round(em * COLOR_PICKER_EM), math.ceiling(segmented_width((COLOR_FORMAT_NAMES)[:])))
+}
+
+color_pick_destroy :: proc(cp: ^Color_Pick) { line_edit_destroy(&cp.field) }
+
+// Starts the picker on `c` written in `style` (its old colour too). The model and the recent colours stay.
+color_pick_set :: proc(cp: ^Color_Pick, c: Srgba, style: Color_Style) {
+	cp.hue, cp.sat, cp.val = srgb_to_hsv(([3]f32{c[0], c[1], c[2]}))
+	cp.alpha, cp.style, cp.old, cp.edit = c.a, style, c, .Picked
+}
+
+color_pick_rgba :: proc(cp: ^Color_Pick) -> Srgba {
+	rgb := hsv_to_srgb(cp.hue, cp.sat, cp.val)
+	return {rgb[0], rgb[1], rgb[2], cp.alpha}
+}
+
+// The colour as text: as typed when it was typed, else written in the picker's style (temporary allocator).
+color_pick_text :: proc(cp: ^Color_Pick) -> string {
+	if cp.edit == .Typed { return line_edit_string(&cp.field) }
+	return color_text(color_pick_rgba(cp), cp.style)
+}
+
+// The colour was used (applied, its popover closed): it goes first in the recent colours, once.
+color_pick_keep :: proc(cp: ^Color_Pick) {
+	c := color_pick_rgba(cp)
+	n := 0
+	kept: [COLOR_RECENT_MOST]Srgba
+	kept[0], n = c, 1
+	for r in cp.recent[:cp.recent_count] {
+		if n == COLOR_RECENT_MOST { break }
+		if !same_color(r, c) { kept[n] = r; n += 1 }
+	}
+	cp.recent, cp.recent_count = kept, n
+}
+
+// The recent colours, the newest first: what a program saves.
+color_pick_recent :: proc(cp: ^Color_Pick) -> []Srgba { return cp.recent[:cp.recent_count] }
+
+// The recent colours a program saved (the first COLOR_RECENT_MOST).
+color_pick_recent_set :: proc(cp: ^Color_Pick, colours: []Srgba) {
+	cp.recent_count = min(len(colours), COLOR_RECENT_MOST)
+	copy(cp.recent[:], colours[:cp.recent_count])
+}
+
+// The same colour in 8 bits a channel (what the text says).
+@(private = "file")
+same_color :: proc(a, b: Srgba) -> bool {
+	for k in 0 ..< 4 { if math.round(clamp(a[k], 0, 1) * BYTE) != math.round(clamp(b[k], 0, 1) * BYTE) { return false } }
+	return true
+}
+
+@(private = "file")
+color_pick_from :: proc(cp: ^Color_Pick, c: Srgba) {
+	h, s, v := srgb_to_hsv(([3]f32{c[0], c[1], c[2]}))
+	if s > 0 && v > 0 { cp.hue = h }   // (a grey or black keeps the hue it had)
+	if v > 0 { cp.sat = s }
+	cp.val, cp.alpha = v, c.a
+}
+
+// The components of the colour in `model`, in their numbers (COMPONENTS).
+@(private = "file")
+model_parts :: proc(cp: ^Color_Pick, model: Color_Model) -> [3]f32 {
+	switch model {
+	case .Hsv:
+		return {cp.hue * DEGREES, cp.sat * PERCENT, cp.val * PERCENT}
+	case .Hsl:
+		// (from HSV, not from the sRGB: the hue of a grey is the one it kept)
+		l := cp.val * (1 - cp.sat * 0.5)
+		s: f32 = l <= 0 || l >= 1 ? 0 : (cp.val - l) / min(l, 1 - l)
+		return {cp.hue * DEGREES, s * PERCENT, l * PERCENT}
+	case .Rgb:
+		c := hsv_to_srgb(cp.hue, cp.sat, cp.val)
+		return c * BYTE
+	case .Oklch:
+		lch := srgb_to_oklch(hsv_to_srgb(cp.hue, cp.sat, cp.val))
+		return {f32(lch[0]), f32(lch[1]), f32(turn.to_degrees(lch[2]))}
+	}
+	return {}
+}
+
+// The sRGB colour of `parts` in `model` (an OKLCH outside sRGB clipped to it).
+@(private = "file")
+model_rgb :: proc(model: Color_Model, parts: [3]f32) -> [3]f32 {
+	switch model {
+	case .Rgb:   return {clamp(parts[0] / BYTE, 0, 1), clamp(parts[1] / BYTE, 0, 1), clamp(parts[2] / BYTE, 0, 1)}
+	case .Hsl:   return hsl_to_srgb(f64(parts[0] / DEGREES), f64(clamp(parts[1] / PERCENT, 0, 1)), f64(clamp(parts[2] / PERCENT, 0, 1)))
+	case .Hsv:   return hsv_to_srgb(parts[0] / DEGREES, clamp(parts[1] / PERCENT, 0, 1), clamp(parts[2] / PERCENT, 0, 1))
+	case .Oklch: return oklch_to_srgb(f64(clamp(parts[0], 0, 1)), f64(max(parts[1], 0)), turn.from_degrees(f64(parts[2])))
+	}
+	return {}
+}
+
+// The colour set by a component: `parts` kept as set (an HSL lightness of 100 % keeps its saturation), the colour theirs.
+@(private = "file")
+color_pick_set_parts :: proc(cp: ^Color_Pick, parts: [3]f32) {
+	cp.parts, cp.edit = parts, .Slid
+	switch cp.model {
+	case .Hsv:
+		cp.hue, cp.sat, cp.val = turn.wrap(parts[0] / DEGREES), clamp(parts[1] / PERCENT, 0, 1), clamp(parts[2] / PERCENT, 0, 1)
+	case .Hsl:
+		_, s, v := srgb_to_hsv(model_rgb(.Hsl, parts))
+		cp.hue = turn.wrap(parts[0] / DEGREES)   // (an HSL hue is the HSV hue: a grey keeps it)
+		if v > 0 { cp.sat = s }
+		cp.val = v
+	case .Rgb, .Oklch:
+		rgb := model_rgb(cp.model, parts)
+		color_pick_from(cp, {rgb[0], rgb[1], rgb[2], cp.alpha})
+	}
+}
+
+// The text's format a model writes.
+@(private = "file")
+model_style :: proc(m: Color_Model) -> Color_Style {
+	switch m {
+	case .Rgb:   return {format = .Rgb}
+	case .Hsl:   return {format = .Hsl}
+	case .Oklch: return {format = .Oklch}
+	case .Hsv:   return {format = .Hex}
+	}
+	return {}
+}
+
+// The stops of component `k`'s track: the colour across its range, the other components fixed. As many as make it exact
+// in sRGB (two where it is linear, a hue's seven sixths, an HSL lightness's three); OKLCH sampled.
+@(private = "file")
+track_stops :: proc(model: Color_Model, parts: [3]f32, k: int) -> []Srgba {
+	n := 2
+	switch {
+	case model == .Oklch:                            n = OKLCH_TRACK_STOPS
+	case COMPONENTS[model][k].hue:                   n = 7
+	case model == .Hsl && k == 2:                    n = 3
+	}
+	out := (memory.make_slice(Srgba, int(n), frame_allocator()) or_else nil)
+	for i in 0 ..< n {
+		p := parts
+		p[k] = COMPONENTS[model][k].most * f32(i) / f32(n - 1)
+		rgb := model_rgb(model, p)
+		out[i] = {rgb[0], rgb[1], rgb[2], 1}
+	}
+	return out
+}
+
+// A component's name for a screen reader.
+@(private = "file")
+component_name :: proc(model: Color_Model, k: int) -> string {
+	switch model {
+	case .Rgb:
+		switch k { case 0: return i18n.tr("Red"); case 1: return i18n.tr("Green") }
+		return i18n.tr("Blue")
+	case .Hsl, .Hsv:
+		switch k { case 0: return i18n.tr("Hue"); case 1: return i18n.tr("Saturation") }
+		return model == .Hsl ? i18n.tr("Lightness") : i18n.tr("Brightness")
+	case .Oklch:
+		switch k { case 0: return i18n.tr("Lightness"); case 1: return i18n.tr("Chroma") }
+		return i18n.tr("Hue")
+	}
+	return ""
+}
+
+@(private = "file")
+Swatch_Draw :: struct { c: Srgba }
+
+@(private = "file")
+swatch_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Swatch_Draw)(user)
+	rr := box_drawn_radius(gs(), b)
+	if d.c.a < 1 {
+		// Translucent colour over checkerboard composites in sRGB so it matches CSS and the bars.
+		// (cut to the swatch's round corners: the checker under it, square, showed white at them)
+		layer, interp := srgb_layer(dc, b.rect)
+		if layer {
+			draw.push_clip_rounded(dc, b.rect, {rr, rr, rr, rr})
+			checker_draw(dc, b.rect, b.font_size)
+			draw.rect(dc, b.rect, draw.srgb(d.c.r, d.c.g, d.c.b, d.c.a), rr)
+			draw.pop_clip(dc)
+		}
+		srgb_layer_end(dc, interp)
+	} else {
+		// Opaque swatch performs no alpha compositing over the checkerboard: draw directly without an offscreen layer.
+		interp := draw.set_interpolation(dc, .Srgb)
+		draw.rect(dc, b.rect, draw.srgb(d.c.r, d.c.g, d.c.b, d.c.a), rr)
+		draw.set_interpolation(dc, interp)
+	}
+}
+
+// `text` false: no format switch and no text field (a caller whose own field holds the colour's text). `look`: the
+// square, the wheel or the pro look (color_picker_width(look) wide).
+color_picker :: proc(id: string, cp: ^Color_Pick, text: bool = true, look: Color_Picker_Look = Color_Picker_Look.Square) -> (changed: bool) {
+	em := font_size()
+	w := color_picker_width(look)
+	next({width = px(w), height = children_sum(), axis = .Y})
+	root := build_box({}, id)
+	a11y_default(root, {role = .Group, name = i18n.tr("Colour picker")})
+	push_parent(root)
+	defer pop_parent()
+
+	switch look {
+	case .Square:
+		next({width = px(w), height = px(math.round(w * SQUARE_SHARE)), radius = em * SWATCH_RADIUS_EM})
+		if sat_val_picker("###square", cp.hue, &cp.sat, &cp.val) { changed = true; cp.edit = .Picked }
+		space(LINE_GAP)
+		if bars_row(cp, w, false) { changed = true }
+	case .Wheel:
+		// (the box is the picker's width, the disc the largest circle at its centre)
+		next({width = px(w), height = px(math.round(w * WHEEL_SHARE))})
+		if hue_sat_picker("###wheel", &cp.hue, &cp.sat, cp.val) { changed = true; cp.edit = .Picked }
+		space(LINE_GAP)
+		if bars_row(cp, w, true) { changed = true }
+	case .Pro:
+		if pro_build(cp, w, text) { changed = true }
+	}
+	if look != .Pro && text {
+		space(LINE_GAP)
+		format := int(cp.style.format)
+		next({width = px(w), height = px(math.round(em * ROW_EM))})
+		if segmented("###format", (COLOR_FORMAT_NAMES)[:], &format) {
+			cp.style = {Color_Format(format), cp.style.legacy && Color_Format(format) != .Hex}
+			cp.edit = .Picked
+			changed = true
+		}
+		space(LINE_GAP)
+		if text_field(cp, px(w)) { changed = true }
+	}
+	if recent_row(cp, w) { changed = true }
+	return
+}
+
+// The old colour (a click takes it back) and the new one, each a square `side` large, in the row being built.
+@(private = "file")
+old_new :: proc(cp: ^Color_Pick, side: f32) -> (changed: bool) {
+	em := font_size()
+	for k in 0 ..< 2 {
+		next({width = px(side), height = px(side), radius = em * SWATCH_RADIUS_EM})
+		b := build_box(k == 0 ? {.Clickable, .Focusable, .Draw_Border} : {.Draw_Border}, k == 0 ? "###old" : "###new")
+		d := frame_new(Swatch_Draw)
+		d.c = k == 0 ? cp.old : color_pick_rgba(cp)
+		b.custom, b.custom_user = swatch_draw, d
+		if k == 0 {
+			b.cursor = .Hand
+			if signal(b).clicked { color_pick_from(cp, cp.old); changed = true; cp.edit = .Picked }
+			a11y_default(b, {role = .Button, name = i18n.tr("Take back the colour it had")})
+		} else {
+			a11y_default(b, {role = .Image, name = i18n.tr("New colour")})
+		}
+	}
+	return
+}
+
+// The old and new colours beside two bars: the hue (or, under the wheel, the brightness) and the opacity.
+@(private = "file")
+bars_row :: proc(cp: ^Color_Pick, w: f32, brightness: bool) -> (changed: bool) {
+	em := font_size()
+	bar := math.round(em * BAR_EM)
+	next({width = px(w), height = children_sum(), axis = .X, cross = .Center})
+	if row(.Center) {
+		if old_new(cp, math.round(em * SWATCH_EM)) { changed = true }
+		space(CONTROL_GAP)
+		next({width = fill(), height = children_sum(), axis = .Y})
+		if column() {
+			next({width = pct(1), height = px(bar), radius = bar * 0.5})
+			if brightness {
+				dark, light := hsv_to_srgb(cp.hue, cp.sat, 0), hsv_to_srgb(cp.hue, cp.sat, 1)
+				stops := (memory.make_slice(Srgba, 2, frame_allocator()) or_else nil)
+				stops[0], stops[1] = {dark[0], dark[1], dark[2], 1}, {light[0], light[1], light[2], 1}
+				if color_bar("###value", &cp.val, stops, KEY_STEP, i18n.tr("Brightness"), 0, PERCENT) { changed = true; cp.edit = .Picked }
+			} else {
+				if hue_picker("###hue", &cp.hue, .X) { changed = true; cp.edit = .Picked }
+			}
+			space(LINE_GAP)
+			next({width = pct(1), height = px(bar), radius = bar * 0.5})
+			if alpha_picker("###alpha", cp.hue, cp.sat, cp.val, &cp.alpha, .X) { changed = true; cp.edit = .Picked }
+		}
+	}
+	return
+}
+
+// The pro look: the square and the hue bar, the old and new colours and the text, the model, a row per component.
+@(private = "file")
+pro_build :: proc(cp: ^Color_Pick, w: f32, text: bool) -> (changed: bool) {
+	em := font_size()
+	bar := math.round(em * BAR_EM)
+	next({width = px(w), height = px(math.round(w * PRO_SQUARE_SHARE)), axis = .X})
+	if row(id = "###area") {
+		next({width = fill(), height = pct(1), radius = em * SWATCH_RADIUS_EM})
+		if sat_val_picker("###square", cp.hue, &cp.sat, &cp.val) { changed = true; cp.edit = .Picked }
+		space(CONTROL_GAP)
+		next({width = px(bar), height = pct(1), radius = bar * 0.5})
+		if hue_picker("###hue", &cp.hue, .Y) { changed = true; cp.edit = .Picked }
+		// (the old colour over the new one, beside the area: the rows under it keep the whole width)
+		space(CONTROL_GAP)
+		next({width = children_sum(), height = children_sum(), axis = .Y})
+		if column(id = "###shown") {
+			if old_new(cp, math.round(em * SWATCH_EM)) { changed = true }
+		}
+	}
+	space(LINE_GAP)
+	model := int(cp.model)
+	next({width = px(w), height = px(math.round(em * ROW_EM))})
+	if segmented("###model", (COLOR_MODEL_NAMES)[:], &model) {
+		cp.model, cp.style, cp.edit = Color_Model(model), model_style(Color_Model(model)), .Picked
+		changed = true
+	}
+	// (the whole width: oklch() with an alpha is the longest text)
+	if text {
+		space(LINE_GAP)
+		if text_field(cp, px(w)) { changed = true }
+	}
+	// (read after the area and the text: what they changed in this build shows in this build)
+	if cp.edit != .Slid { cp.parts = model_parts(cp, cp.model) }
+	for k in 0 ..< 3 {
+		space(SPACE_1)
+		comp := COMPONENTS[cp.model][k]
+		t := cp.parts[k] / comp.most
+		v := cp.parts[k]
+		if set_t, set_v := component_row(fmt.temp("###part{}", k), comp.letter, component_name(cp.model, k), &t, &v, track_stops(cp.model, cp.parts, k), comp.step, comp.most, w); set_t || set_v {
+			parts := cp.parts
+			switch {
+			case set_t && comp.hue: parts[k] = min(t, HUE_T_MOST) * comp.most
+			case set_t:             parts[k] = t * comp.most
+			case comp.hue:          parts[k] = f32(turn.to_degrees(turn.wrap(turn.from_degrees(f64(v)))))
+			case:                   parts[k] = clamp(v, 0, comp.most)
+			}
+			color_pick_set_parts(cp, parts)
+			changed = true
+		}
+	}
+	space(SPACE_1)
+	rgb := hsv_to_srgb(cp.hue, cp.sat, cp.val)
+	stops := (memory.make_slice(Srgba, 2, frame_allocator()) or_else nil)
+	stops[0], stops[1] = {rgb[0], rgb[1], rgb[2], 0}, {rgb[0], rgb[1], rgb[2], 1}
+	// (0 to 1, as the text writes it: "/ 0.85", one unit for one value)
+	t, v := cp.alpha, cp.alpha
+	if set_t, set_v := component_row("###opacity", "A", i18n.tr("Opacity"), &t, &v, stops, ALPHA_STEP, 1, w); set_t || set_v {
+		cp.alpha = set_t ? t : clamp(v, 0, 1)
+		if cp.edit == .Typed { cp.edit = .Picked }
+		changed = true
+	}
+	return
+}
+
+// A component's row: its letter, its track (`t` 0..1 along it) and its number (`v`, by `step`, from 0 to `most`).
+@(private = "file")
+component_row :: proc(id, letter, name: string, t, v: ^f32, stops: []Srgba, step, most, w: f32) -> (set_t, set_v: bool) {
+	em := font_size()
+	bar := math.round(em * BAR_EM)
+	next({width = px(w), height = children_sum(), axis = .X, cross = .Center})
+	if row(.Center, id = id) {
+		next({width = px(math.round(em * LETTER_EM)), text_pad = 0})
+		label(fmt.temp("{}###letter", letter))
+		next({width = fill(), height = px(bar), radius = bar * 0.5})
+		set_t = color_bar("###track", t, stops, step / most, name, 0, most)
+		space(CONTROL_GAP)
+		next({width = px(math.round(em * NUMBER_EM)), height = px(control_height())})
+		set_v = drag_number("###number", v, step = step)
+	}
+	return
+}
+
+// The colour as text: made again when the colour or the format changed elsewhere (not while it is being typed in);
+// Up / Down step the component at the caret.
+@(private = "file")
+text_field :: proc(cp: ^Color_Pick, width: Size) -> (changed: bool) {
+	em := font_size()
+	key := key_from_string(parent_box().key, "###text")
+	want := color_text(color_pick_rgba(cp), cp.style)
+	if focus_key() != key && cp.edit != .Typed && line_edit_string(&cp.field) != want { line_edit_set(&cp.field, want) }
+	next({width = width, height = px(math.round(em * ROW_EM)), font = mono_font(), radius = em * SWATCH_RADIUS_EM})
+	res := line_edit("###text", &cp.field)
+	a11y_default(res.box, {role = .Text_Input, name = i18n.tr("Colour")})
+	stepped := line_edit_color_step(&cp.field, res.box)
+	if res.changed || stepped {
+		if c, style, ok := color_parse(line_edit_string(&cp.field)); ok {
+			color_pick_from(cp, c)
+			cp.style, cp.edit, changed = style, .Typed, true
+			// (the model is the text's format: typed in one, the sliders follow; hex keeps them)
+			#partial switch style.format {
+			case .Rgb:   cp.model = .Rgb
+			case .Hsl:   cp.model = .Hsl
+			case .Oklch: cp.model = .Oklch
+			}
+		}
+		if stepped { gs().anim_busy = true }
+	}
+	// (left: written as the picker writes it, by the next build)
+	if !res.focused && cp.edit == .Typed && focus_key() != key {
+		cp.edit = .Picked
+		gs().anim_busy = true
+	}
+	return
+}
+
+// The recent colours, as many as the width holds: a click takes one.
+@(private = "file")
+recent_row :: proc(cp: ^Color_Pick, w: f32) -> (changed: bool) {
+	if cp.recent_count == 0 { return }
+	space(LINE_GAP)
+	side := math.round(font_size() * SWATCH_BUTTON_EM)
+	fits := max(1, int(w / (side + 2 * swatch_ring_room())))
+	now := color_pick_rgba(cp)
+	next({width = px(w), height = children_sum(), axis = .X})
+	if row(.Center, id = "###recent") {
+		for c, i in cp.recent[:min(cp.recent_count, fits)] {
+			if swatch_button(fmt.temp("###recent{}", i), draw.srgb(c.r, c.g, c.b, c.a), same_color(c, now)) {
+				color_pick_from(cp, c)
+				cp.edit = .Picked
+				changed = true
+			}
+		}
+	}
+	return
+}
+
+// A colour to choose, one of a row (a tool's colours): a swatch of `c`, `side` wide (0: SWATCH_BUTTON_EM), corners of
+// `radius` (< 0: a disc). Its box holds a ring's room round the swatch, so the row does not move when the choice does.
+// `chosen`: a ring of the text's colour round it, a gap of the ground between them. True when it is clicked.
+swatch_button :: proc(id: string, c: Color, chosen: bool, side: f32 = 0, radius: f32 = -1) -> (clicked: bool) {
+	side := side > 0 ? side : math.round(font_size() * SWATCH_BUTTON_EM)
+	room := 2 * swatch_ring_room()
+	b := build_box({.Clickable, .Focusable}, id)
+	// (its size is its own: what `next` gave, a place, stays)
+	b.pref[.X], b.pref[.Y] = px(side + room), px(side + room)
+	b.cursor = .Hand
+	d := frame_new(Swatch_Button_Draw)
+	d^ = {fill = c, border = color("border"), ring = color("text"), chosen = chosen, radius = radius < 0 ? side * 0.5 : radius}
+	b.custom, b.custom_user = swatch_button_draw, d
+	sig := signal(b)
+	d.hot = b.hot_t
+	a11y_default(b, {role = .Radio_Button, toggled = chosen ? .True : .False, name = i18n.tr("Colour")})
+	return sig.clicked
+}
+
+// A swatch_button's side when the caller gives none, in ems.
+SWATCH_BUTTON_EM :: 1.3
+// Between the swatch and its ring, and the ring's width (logical pixels).
+@(private = "file") SWATCH_GAP_PX :: 2
+@(private = "file") SWATCH_RING_PX :: 2
+// The ring's share under the pointer, on a swatch not chosen: it says the click chooses it.
+@(private = "file") SWATCH_HOT_RING :: 0.35
+
+// The room a swatch_button keeps at each side for its ring, on whole pixels.
+@(private = "file")
+swatch_ring_room :: proc() -> f32 {
+	sc := scale()
+	return math.round(SWATCH_GAP_PX * sc) + math.round(SWATCH_RING_PX * sc)
+}
+
+@(private = "file")
+Swatch_Button_Draw :: struct {
+	fill, border, ring: Color,
+	chosen:             bool,
+	hot, radius:        f32,
+}
+
+@(private = "file")
+swatch_button_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Swatch_Button_Draw)(user)
+	sc := scale()
+	gap, ring := math.round(SWATCH_GAP_PX * sc), math.round(SWATCH_RING_PX * sc)
+	edge := max(1, math.round(sc))
+	room := gap + ring
+	sw := Rect{b.rect.min + room, b.rect.max - room}
+	prev := draw.set_circular_corners(dc, true)
+	defer draw.set_circular_corners(dc, prev)
+	// (the ring is a stroke round the swatch, its corners concentric with the swatch's: the gap inside it is the ground)
+	ring_c := d.ring
+	ring_c.a *= d.chosen ? 1 : SWATCH_HOT_RING * d.hot
+	if ring_c.a > 0 { draw.rect(dc, b.rect, ring_c, d.radius + room, ring) }
+	// (the edge is the whole shape, the colour inset in it by the edge's width: a colour of the full size under an
+	// edge drawn over it showed its own soft rim outside the edge's)
+	draw.rect(dc, sw, d.border, d.radius)
+	draw.rect(dc, {sw.min + edge, sw.max - edge}, d.fill, concentric_radius(d.radius, edge))
+}
