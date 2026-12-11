@@ -946,6 +946,8 @@ sample_collect :: proc "contextless" () {
 		row_entry.name_len = copy(row_entry.name[:], name)
 		process_table_add(&process_table, row_entry)
 	}
+	grants_poll_step()
+	grants_apply_to_rows()
 	process_table_sort(&process_table)
 	process_table_rebuild_view(&process_table)
 	last_process_count = process_count
@@ -1006,7 +1008,8 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 	case .Processes:
 		processes_tab_draw(table, window.width, window.height, tokens)
 		context_menu_draw(table, window.width, window.height, tokens)
-		stop_confirm_draw(table, window.width, window.height, tokens)
+		details_modal_draw(table, window.width, window.height, tokens)
+		frame_left_clicked, frame_right_clicked, frame_wheel_delta = false, false, 0
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
 		draw_elapsed_ms := system.time() - min(draw_start, system.time())
 		last_frame_time_us = draw_elapsed_ms * 1000
@@ -1014,6 +1017,8 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 		return
 	case .Resources:
 		resources_tab_draw(table, window.width, window.height, tokens)
+		details_modal_draw(table, window.width, window.height, tokens)
+		frame_left_clicked, frame_right_clicked, frame_wheel_delta = false, false, 0
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
 		draw_elapsed_ms := system.time() - min(draw_start, system.time())
 		last_frame_time_us = draw_elapsed_ms * 1000
@@ -1022,7 +1027,18 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 	case .Services:
 		services_tab_draw(table, window.width, window.height, tokens)
 		context_menu_draw(table, window.width, window.height, tokens)
-		stop_confirm_draw(table, window.width, window.height, tokens)
+		details_modal_draw(table, window.width, window.height, tokens)
+		frame_left_clicked, frame_right_clicked, frame_wheel_delta = false, false, 0
+		interface.window_frame_end(&window_memory.drawing, &frame, window)
+		draw_elapsed_ms := system.time() - min(draw_start, system.time())
+		last_frame_time_us = draw_elapsed_ms * 1000
+		pictures += 1
+		return
+	case .Grants:
+		grants_tab_draw(table, window.width, window.height, tokens)
+		context_menu_draw(table, window.width, window.height, tokens)
+		details_modal_draw(table, window.width, window.height, tokens)
+		frame_left_clicked, frame_right_clicked, frame_wheel_delta = false, false, 0
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
 		draw_elapsed_ms := system.time() - min(draw_start, system.time())
 		last_frame_time_us = draw_elapsed_ms * 1000
@@ -1172,16 +1188,17 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 		}
 	}
 	context_menu_draw(table, window.width, window.height, tokens)
-	stop_confirm_draw(table, window.width, window.height, tokens)
+	details_modal_draw(table, window.width, window.height, tokens)
+	frame_left_clicked, frame_right_clicked, frame_wheel_delta = false, false, 0
 	interface.window_frame_end(&window_memory.drawing, &frame, window)
 	draw_elapsed_ms := system.time() - min(draw_start, system.time())
 	last_frame_time_us = draw_elapsed_ms * 1000
 	pictures += 1
 }
 
-// monitor_handle_event handles tabs, flat/tree toggle, row selection, inspector
-// drawer, right-click process context menu, stop confirmation modal, search box,
-// column-header clicks, and hotkeys.
+// monitor_handle_event handles tabs, flat/tree toggle, Tree_Table inputs,
+// Inspector Drawer, Process Properties/Details modal, right-click context menu,
+// search box, and hotkeys.
 monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 	if event.kind == .Pointer {
 		pointer_x = event.x
@@ -1193,69 +1210,69 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 		pointer_left_down = left_now
 		pointer_right_down = right_now
 
-		// Wheel scrolling on Processes and Services tabs.
-		if event.wheel != 0 && !ctx_menu.open && !stop_confirm.open {
-			step := event.wheel > 0 ? -3 : 3
-			if active_tab == .Processes {
-				process_table.scroll_offset = max(process_table.scroll_offset + step, 0)
-				return true
-			}
-			if active_tab == .Services {
-				services_scroll = max(services_scroll + step, 0)
-				return true
-			}
+		if event.wheel != 0 && !ctx_menu.open && !details_modal.open {
+			frame_wheel_delta = event.wheel
+			return true
 		}
 
-		// Stop confirmation modal captures clicks first.
-		if stop_confirm.open {
+		// Details / Properties modal captures clicks first.
+		if details_modal.open {
 			if left_pressed {
-				if event.x >= stop_confirm.confirm_btn.x && event.x < stop_confirm.confirm_btn.x + stop_confirm.confirm_btn.width &&
-				   event.y >= stop_confirm.confirm_btn.y && event.y < stop_confirm.confirm_btn.y + stop_confirm.confirm_btn.height {
-					name := string(stop_confirm.name[:stop_confirm.name_len])
-					if monitor_send_stop(name) {
-						toast_show("Stop requested")
-					} else {
-						toast_show("Stop refused")
+				if event.x >= details_modal.close_btn.x && event.x < details_modal.close_btn.x + details_modal.close_btn.width &&
+				   event.y >= details_modal.close_btn.y && event.y < details_modal.close_btn.y + details_modal.close_btn.height {
+					details_modal.open = false
+					return true
+				}
+				for s in 0 ..< 3 {
+					r := details_modal.tab_btns[s]
+					if event.x >= r.x && event.x < r.x + r.width && event.y >= r.y && event.y < r.y + r.height {
+						details_modal.tab = Details_Tab(s)
+						return true
 					}
-					stop_confirm.open = false
+				}
+				if details_modal.parent_link.width > 0 && event.x >= details_modal.parent_link.x && event.x < details_modal.parent_link.x + details_modal.parent_link.width &&
+				   event.y >= details_modal.parent_link.y && event.y < details_modal.parent_link.y + details_modal.parent_link.height {
+					details_modal.slot = details_modal.parent_slot
+					details_modal.serial = details_modal.parent_ser
+					process_table.selected_slot = details_modal.parent_slot
+					process_table.selected_serial = details_modal.parent_ser
 					return true
 				}
-				if event.x >= stop_confirm.cancel_btn.x && event.x < stop_confirm.cancel_btn.x + stop_confirm.cancel_btn.width &&
-				   event.y >= stop_confirm.cancel_btn.y && event.y < stop_confirm.cancel_btn.y + stop_confirm.cancel_btn.height {
-					stop_confirm.open = false
+				// Click outside modal dismisses it.
+				if !(event.x >= details_modal.card_rect.x && event.x < details_modal.card_rect.x + details_modal.card_rect.width &&
+				     event.y >= details_modal.card_rect.y && event.y < details_modal.card_rect.y + details_modal.card_rect.height) {
+					details_modal.open = false
 					return true
 				}
-				stop_confirm.open = false
 				return true
 			}
 			return false
 		}
 
-		// Right-click opens process context menu over any process row.
 		if right_pressed {
-			for i in 0 ..< proc_hits.row_count {
-				r := proc_hits.rows[i].rect
-				if event.x >= r.x && event.x < r.x + r.width && event.y >= r.y && event.y < r.y + r.height {
-					row := &process_table.rows[proc_hits.rows[i].row_index]
-					process_table.selected_slot = row.slot
-					process_table.selected_serial = row.process_serial
-					ctx_menu.open = true
-					ctx_menu.x = event.x
-					ctx_menu.y = event.y
-					ctx_menu.slot = row.slot
-					ctx_menu.serial = row.process_serial
+			if active_tab == .Overview {
+				for i in 0 ..< proc_hits.row_count {
+					r := proc_hits.rows[i].rect
+					if event.x >= r.x && event.x < r.x + r.width && event.y >= r.y && event.y < r.y + r.height {
+						row := &process_table.rows[proc_hits.rows[i].row_index]
+						process_table.selected_slot = row.slot
+						process_table.selected_serial = row.process_serial
+						ctx_menu = {open = true, x = event.x, y = event.y, slot = row.slot, serial = row.process_serial}
+						return true
+					}
+				}
+				if ctx_menu.open {
+					ctx_menu.open = false
 					return true
 				}
+				return false
 			}
-			if ctx_menu.open {
-				ctx_menu.open = false
-				return true
-			}
-			return false
+			ctx_menu.open = false
+			frame_right_clicked = true
+			return true
 		}
 
 		if left_pressed {
-			// Context menu click handling.
 			if ctx_menu.open {
 				for i in 0 ..< ctx_menu.item_count {
 					it := ctx_menu.items[i]
@@ -1265,7 +1282,9 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 						if idx >= 0 {
 							row := &process_table.rows[idx]
 							switch it.action {
-							case .None:
+							case .None, .Stop_Process:
+							case .Details_Modal:
+								details_modal = {open = true, slot = row.slot, serial = row.process_serial, tab = .General}
 							case .Inspect:
 								active_tab = .Processes
 								process_table.selected_slot = row.slot
@@ -1285,14 +1304,6 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 							case .Toggle_Expand:
 								process_table_toggle_collapse(&process_table, row.slot, row.process_serial)
 								process_table_rebuild_view(&process_table)
-							case .Stop_Process:
-								name := process_row_name(row)
-								if !process_is_protected(name) {
-									stop_confirm.open = true
-									stop_confirm.slot = row.slot
-									stop_confirm.serial = row.process_serial
-									stop_confirm.name_len = copy(stop_confirm.name[:], name)
-								}
 							}
 						}
 						return true
@@ -1302,8 +1313,8 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 				return true
 			}
 
-			// Top tab bar clicks.
-			for idx in 0 ..< 4 {
+			// 5-tab bar clicks.
+			for idx in 0 ..< 5 {
 				r := tab_bar_hits.tabs[idx]
 				if event.x >= r.x && event.x < r.x + r.width && event.y >= r.y && event.y < r.y + r.height {
 					active_tab = Monitor_Tab(idx)
@@ -1346,60 +1357,30 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 					process_table.inspector_open = false
 					return true
 				}
+				if proc_hits.inspector_props.width > 0 && event.x >= proc_hits.inspector_props.x && event.x < proc_hits.inspector_props.x + proc_hits.inspector_props.width && event.y >= proc_hits.inspector_props.y && event.y < proc_hits.inspector_props.y + proc_hits.inspector_props.height {
+					details_modal = {open = true, slot = process_table.selected_slot, serial = process_table.selected_serial, tab = .General}
+					return true
+				}
 				if proc_hits.parent_link.width > 0 && event.x >= proc_hits.parent_link.x && event.x < proc_hits.parent_link.x + proc_hits.parent_link.width && event.y >= proc_hits.parent_link.y && event.y < proc_hits.parent_link.y + proc_hits.parent_link.height {
 					process_table.selected_slot = proc_hits.parent_slot
 					process_table.selected_serial = proc_hits.parent_serial
 					return true
 				}
-				// Sort headers in Processes tab.
-				if event.y >= proc_hits.header_rect.y && event.y < proc_hits.header_rect.y + proc_hits.header_rect.height {
-					if event.x >= proc_hits.header_pid.x && event.x < proc_hits.header_pid.x + proc_hits.header_pid.width {
-						process_table_toggle_sort(&process_table, .Pid)
-						process_table_sort(&process_table)
-						process_table_rebuild_view(&process_table)
-						return true
-					}
-					if event.x >= proc_hits.header_name.x && event.x < proc_hits.header_name.x + proc_hits.header_name.width {
-						process_table_toggle_sort(&process_table, .Name)
-						process_table_sort(&process_table)
-						process_table_rebuild_view(&process_table)
-						return true
-					}
-					if event.x >= proc_hits.header_mem.x && event.x < proc_hits.header_mem.x + proc_hits.header_mem.width {
-						process_table_toggle_sort(&process_table, .Memory)
-						process_table_sort(&process_table)
-						process_table_rebuild_view(&process_table)
-						return true
-					}
-					if event.x >= proc_hits.header_cpu.x && event.x < proc_hits.header_cpu.x + proc_hits.header_cpu.width {
-						process_table_toggle_sort(&process_table, .Cpu)
-						process_table_sort(&process_table)
-						process_table_rebuild_view(&process_table)
-						return true
-					}
-				}
-			}
-
-			// Row clicks (Overview, Processes, Services).
-			for i in 0 ..< proc_hits.row_count {
-				hit := proc_hits.rows[i]
-				if event.x >= hit.rect.x && event.x < hit.rect.x + hit.rect.width && event.y >= hit.rect.y && event.y < hit.rect.y + hit.rect.height {
-					row := &process_table.rows[hit.row_index]
-					if hit.has_children && hit.chevron_rect.width > 0 && event.x >= hit.chevron_rect.x && event.x < hit.chevron_rect.x + hit.chevron_rect.width {
-						process_table_toggle_collapse(&process_table, row.slot, row.process_serial)
-						process_table_rebuild_view(&process_table)
-						return true
-					}
-					process_table.selected_slot = row.slot
-					process_table.selected_serial = row.process_serial
-					process_table.inspector_open = true
-					active_tab = .Processes
-					process_table.search_focused = false
-					return true
-				}
 			}
 
 			if active_tab == .Overview {
+				for i in 0 ..< proc_hits.row_count {
+					hit := proc_hits.rows[i]
+					if event.x >= hit.rect.x && event.x < hit.rect.x + hit.rect.width && event.y >= hit.rect.y && event.y < hit.rect.y + hit.rect.height {
+						row := &process_table.rows[hit.row_index]
+						process_table.selected_slot = row.slot
+						process_table.selected_serial = row.process_serial
+						process_table.inspector_open = true
+						active_tab = .Processes
+						process_table.search_focused = false
+						return true
+					}
+				}
 				if search_box_hit(&places, event.x, event.y) {
 					process_table.search_focused = true
 					return true
@@ -1412,37 +1393,34 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 				}
 			}
 
+			frame_left_clicked = true
 			if process_table.search_focused {
 				process_table.search_focused = false
-				return true
 			}
-			return false
+			return true
 		}
 		return false
 	}
 	if event.kind == .Key && event.pressed {
-		if stop_confirm.open {
+		if details_modal.open {
 			if event.code == display.KEY_ESCAPE || event.character == 0x1B {
-				stop_confirm.open = false
+				details_modal.open = false
 				return true
 			}
-			if event.code == display.KEY_ENTER || event.character == '\r' || event.character == '\n' {
-				name := string(stop_confirm.name[:stop_confirm.name_len])
-				if monitor_send_stop(name) {
-					toast_show("Stop requested")
-				} else {
-					toast_show("Stop refused")
-				}
-				stop_confirm.open = false
+			switch event.character {
+			case '1':
+				details_modal.tab = .General
+				return true
+			case '2':
+				details_modal.tab = .Memory
+				return true
+			case '3':
+				details_modal.tab = .Grants
 				return true
 			}
 			return true
 		}
 		if ctx_menu.open {
-			if event.code == display.KEY_ESCAPE || event.character == 0x1B {
-				ctx_menu.open = false
-				return true
-			}
 			ctx_menu.open = false
 			return true
 		}
@@ -1491,12 +1469,12 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 			return false
 		}
 		if event.code == display.KEY_TAB && (event.modifiers & display.MODIFIER_CONTROL) != 0 {
-			active_tab = Monitor_Tab((int(active_tab) + 1) % 4)
+			active_tab = Monitor_Tab((int(active_tab) + 1) % 5)
 			return true
 		}
 		if event.code == display.KEY_ENTER || event.character == '\r' || event.character == '\n' {
-			if active_tab == .Processes && process_table.selected_slot != 0 {
-				process_table.inspector_open = !process_table.inspector_open
+			if process_table.selected_slot != 0 {
+				details_modal = {open = true, slot = process_table.selected_slot, serial = process_table.selected_serial, tab = .General}
 				return true
 			}
 		}
@@ -1512,6 +1490,9 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 			return true
 		case '4':
 			active_tab = .Services
+			return true
+		case '5':
+			active_tab = .Grants
 			return true
 		case 't', 'T':
 			active_tab = .Processes

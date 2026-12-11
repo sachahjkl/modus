@@ -357,6 +357,7 @@ Client :: struct {
 	tiling_refit_due:        bool,
 	tiling_decline_retries:  int,
 	clipboard_mode:          display.Clipboard_Key_Mode,
+	window_hints:            display.Window_Hints,
 	last_pointer_input_ms:   u64,
 	resize_pending_place:    bool,
 	resize_pending_x:        int,
@@ -1385,6 +1386,29 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					clipboard_request_take(index, record)
 				case .Layer_Configure, .Layer_Set_Input_Region, .Layer_Set_Mapped:
 					_ = layer_command(index, command, record)
+				case .Window_Hints:
+					if hints, hints_ok := display.window_hints_from_values(record.values); hints_ok {
+						client.window_hints = hints
+						if display.window_hints_is_floating(hints) {
+							tiling_client_apply_floating(&client)
+							if hints.preferred_width > 0 && hints.preferred_height > 0 {
+								client.tiling_rect.width = int(hints.preferred_width)
+								client.tiling_rect.height = int(hints.preferred_height)
+							}
+							tiling_floating_clamp_client(&client, .Center_On_Parent in hints.flags)
+							if .Modal in hints.flags || .Keep_Above in hints.flags {
+								for pos in 0 ..< order_count {
+									if order[pos] == index {
+										_ = raise(pos)
+										break
+									}
+								}
+							}
+							damage_add(0, 0, desktop_width, desktop_height)
+						}
+					} else {
+						client.commands_refused += 1
+					}
 				}
 			}
 			// The process can wait until this loop took its last picture

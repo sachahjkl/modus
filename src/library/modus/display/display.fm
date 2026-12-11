@@ -227,6 +227,105 @@ Command :: enum u32 {
 	// Maps (values[0] == 1) or unmaps (values[0] == 0) a configured layer surface.
 	// values[1..6] must be 0.
 	Layer_Set_Mapped       = 29,
+	// Window role and placement hints (xdg_toplevel / _NET_WM_WINDOW_TYPE style):
+	// lets any window declare itself as a Dialog, Utility, Popup, Splash, or
+	// Floating/Modal/Centered window so the compositor places it without forcing
+	// it into a tiled split.
+	// values[0]: role (low 8) | flags (bits 8..39);
+	// values[1]: parent_surface (low 32) | preferred_width (32..47) | preferred_height (48..63);
+	// values[2..6]: 0.
+	Window_Hints           = 30,
+}
+
+// Semantic role of a desktop window, used by the compositor for placement and
+// stacking policy (floating dialogs, utility palettes, popups, splash screens).
+Window_Role :: enum u8 {
+	Normal       = 0,
+	Dialog       = 1,
+	Utility      = 2,
+	Popup        = 3,
+	Splash       = 4,
+	Notification = 5,
+}
+
+// Placement and stacking hints requested by a window.
+Window_Hint_Flag :: enum u8 {
+	Floating         = 0,
+	Modal            = 1,
+	Center_On_Parent = 2,
+	Keep_Above       = 3,
+	Skip_Taskbar     = 4,
+}
+
+Window_Hint_Flags :: bit_set[Window_Hint_Flag; u32]
+
+Window_Hints :: struct {
+	role:             Window_Role,
+	flags:            Window_Hint_Flags,
+	parent_surface:   u32,
+	preferred_width:  u16,
+	preferred_height: u16,
+}
+
+// window_hints_to_values packs Window_Hints into display ring command words.
+window_hints_to_values :: proc "contextless" (hints: Window_Hints) -> (values: [7]u64) {
+	values[0] = u64(hints.role) | (u64(transmute(u32)hints.flags) << 8)
+	values[1] = u64(hints.parent_surface) | (u64(hints.preferred_width) << 32) | (u64(hints.preferred_height) << 48)
+	return values
+}
+
+// window_hints_from_values validates and unpacks Window_Hints from command words.
+window_hints_from_values :: proc "contextless" (values: [7]u64) -> (hints: Window_Hints, ok: bool) {
+	for i in 2 ..< len(values) {
+		if values[i] != 0 {
+			return {}, false
+		}
+	}
+	role_raw := values[0] & 0xFF
+	if role_raw > u64(max(Window_Role)) {
+		return {}, false
+	}
+	flags_raw := u32((values[0] >> 8) & 0xFFFF_FFFF)
+	if (values[0] >> 40) != 0 {
+		return {}, false
+	}
+	allowed_mask := transmute(u32)(Window_Hint_Flags{.Floating, .Modal, .Center_On_Parent, .Keep_Above, .Skip_Taskbar})
+	if (flags_raw & ~allowed_mask) != 0 {
+		return {}, false
+	}
+	return Window_Hints {
+		role             = Window_Role(role_raw),
+		flags            = transmute(Window_Hint_Flags)flags_raw,
+		parent_surface   = u32(values[1] & 0xFFFF_FFFF),
+		preferred_width  = u16((values[1] >> 32) & 0xFFFF),
+		preferred_height = u16((values[1] >> 48) & 0xFFFF),
+	}, true
+}
+
+// window_hints_is_floating reports whether hints request floating placement.
+window_hints_is_floating :: proc "contextless" (hints: Window_Hints) -> bool {
+	if .Floating in hints.flags {
+		return true
+	}
+	switch hints.role {
+	case .Dialog, .Utility, .Popup, .Splash, .Notification:
+		return true
+	case .Normal:
+		return false
+	}
+	return false
+}
+
+// window_hints_set sends semantic role and placement hints to the compositor.
+window_hints_set :: proc "contextless" (window: ^Window, hints: Window_Hints) -> bool {
+	if window == nil || window.ring.head == nil {
+		return false
+	}
+	if !system.send(&window.ring.commands, ring.Record{kind = u32(Command.Window_Hints), values = window_hints_to_values(hints)}) {
+		return false
+	}
+	system.wake_reader(&window.ring.commands)
+	return true
 }
 
 // The longest time from a press of the close button to the stop of the

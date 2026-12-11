@@ -1,0 +1,34 @@
+#+build !freestanding
+#+build !modus
+#module interface
+
+#import "std:testing"
+
+@(test)
+tree_table_column_solver_never_overflows :: proc(t: ^testing.T) {
+	cols := [5]Tree_Table_Column {
+		{id = 0, title = "PID", width = 48, align = .Left, sortable = true},
+		{id = 1, title = "Process", min_width = 120, weight = 3, align = .Left, sortable = true, is_tree = true},
+		{id = 2, title = "State", width = 64, align = .Center},
+		{id = 3, title = "Resident", width = 84, align = .Right, sortable = true},
+		{id = 4, title = "CPU", width = 64, align = .Right, sortable = true},
+	}
+	for total_w in ([?]int{320, 480, 960, 1920}) {
+		rects: [TREE_TABLE_MAX_COLS]Tree_Table_Column_Rect
+		n := tree_table_solve_columns(10, total_w, cols[:], rects[:])
+		testing.expect_value(t, n, 5)
+		prev_end := 10
+		for i in 0 ..< n {
+			testing.expect(t, rects[i].x >= prev_end)
+			testing.expect(t, rects[i].x + rects[i].width <= 10 + total_w)
+			prev_end = rects[i].x + rects[i].width
+		}
+		testing.expect_value(t, prev_end, 10 + total_w)
+	}
+}
+
+run_tree_table_tests :: proc() -> int {
+	t: testing.T
+	tree_table_column_solver_never_overflows(&t)
+	return t.failed
+}

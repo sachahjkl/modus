@@ -1,0 +1,3 @@
+type: Added
+
+**Reusable `interface.Tree_Table`, `display.Window_Hints` protocol, and Monitor Grants + Properties modal.** Added `display.Command.Window_Hints` (`Window_Role`, `Window_Hint_Flags`, `window_hints_set`) so dialogs, utilities, and floating/modal windows declare placement hints to the compositor; added the reusable `interface.Tree_Table` component (declarative fixed/weighted columns, sortable headers, grouped section rows, tree connectors, inline pills/gauges, submatch highlighting, scrollbars); restored vector fonts to `monitor` via `Grants_Manage`; auto-measured toolbar buttons; rebuilt Processes, Services, and a new Grants tab on `Tree_Table`; and added a tabbed Process Properties modal showing General, Memory & Handles, and live Grants capability pills.

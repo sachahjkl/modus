@@ -6,6 +6,7 @@
 
 #import "modus:contract/draw_record"
 process_page :: #import "modus:contract/disk_process_page"
+#import "modus:system"
 op :: #import "modus:contract/operation"
 bus :: #import "modus:contract/session_bus"
 #import "internal:monitor/sample_history"
@@ -302,6 +303,11 @@ Process_Row :: struct {
 	start_time_us:      u64,
 	cpu_share:          u64, // 0..100
 	threads:            u64,
+	granted_mask:       u64,
+	revoked_mask:       u64,
+	principal_name:     [32]u8,
+	principal_len:      int,
+	grants_loaded:      bool,
 	from_disk:          bool,
 	disk_hash_prefix:   [process_page.HASH_PREFIX_DIGITS]u8,
 }
@@ -311,6 +317,13 @@ Monitor_Tab :: enum u8 {
 	Processes = 1,
 	Resources = 2,
 	Services  = 3,
+	Grants    = 4,
+}
+
+Details_Tab :: enum u8 {
+	General = 0,
+	Memory  = 1,
+	Grants  = 2,
 }
 
 Process_View_Mode :: enum u8 {
@@ -359,10 +372,11 @@ Process_History_Table :: struct {
 Context_Menu_Action :: enum u8 {
 	None           = 0,
 	Inspect        = 1,
-	Copy_Pid_Name  = 2,
-	Filter_Subtree = 3,
-	Toggle_Expand  = 4,
-	Stop_Process   = 5,
+	Details_Modal  = 2,
+	Copy_Pid_Name  = 3,
+	Filter_Subtree = 4,
+	Toggle_Expand  = 5,
+	Stop_Process   = 6,
 }
 
 // Bounded live process table with active sort, search, tree, and selection state.
@@ -886,4 +900,40 @@ process_history_find :: proc "contextless" (hist: ^Process_History_Table, slot, 
 		}
 	}
 	return nil
+}
+
+// grant_mask_summary formats a bitmask of system.Root_Grant bits into a
+// comma-separated string (e.g. "log, machine, store").
+grant_mask_summary :: proc "contextless" (buf: []u8, mask: u64) -> string {
+	grants := transmute(system.Root_Grants)mask
+	if grants == {} {
+		return "none"
+	}
+	pos := 0
+	for g in system.Root_Grant {
+		if g not_in grants {
+			continue
+		}
+		name := system.root_grant_names[g]
+		if len(name) == 0 {
+			continue
+		}
+		if pos > 0 && pos + 2 < len(buf) {
+			buf[pos] = ','
+			buf[pos + 1] = ' '
+			pos += 2
+		}
+		n := min(len(name), len(buf) - pos)
+		if n > 0 {
+			copy(buf[pos:pos + n], name[:n])
+			pos += n
+		}
+		if pos >= len(buf) - 1 {
+			break
+		}
+	}
+	if pos == 0 {
+		return "none"
+	}
+	return string(buf[:pos])
 }

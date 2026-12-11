@@ -285,7 +285,7 @@ layer_command :: proc "contextless" (client_index: int, command: display.Command
 		.Surface_Resize, .Surface_Rescale, .Surface_Release, .Surface_Declined, .Resize_Declined,
 		.Copy, .Copy_Declined, .Paste_Taken, .Capture_Size_Ask, .Capture_Open, .Capture_Taken,
 		.Capture_Close, .Capture_Viewers, .Remote_Key, .Remote_Pointer, .Screen_Size_Set,
-		.Pointer_Lock, .Close_Ready, .Clipboard_Mode, .Clipboard_Request:
+		.Pointer_Lock, .Close_Ready, .Clipboard_Mode, .Clipboard_Request, .Window_Hints:
 		return false
 	}
 	return false

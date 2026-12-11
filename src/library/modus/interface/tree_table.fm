@@ -1,0 +1,409 @@
+#module interface
+
+#import "modus:contract/draw_record"
+#import "modus:graphics"
+
+// Generic, reusable, zero-allocation Tree_Table widget supporting:
+// - Declarative fixed + weighted column schemas with deterministic width solving
+// - Sortable column headers with click hit-testing and sort direction indicators
+// - Grouped section header rows aligned cleanly with data rows
+// - Hierarchical tree columns (indentation, box connectors, clickable chevrons)
+// - Inline cell renderers: Text (with case-insensitive submatch highlight), Pill, Gauge
+// - Zebra striping, hover/selection highlights, scrolling, scrollbar, and right-click hits
+
+TREE_TABLE_MAX_COLS :: 10
+TREE_TABLE_HEADER_HEIGHT :: 24
+TREE_TABLE_ROW_HEIGHT :: 22
+TREE_TABLE_CELL_PAD :: 8
+TREE_TABLE_INDENT :: 16
+TREE_TABLE_SCROLLBAR_W :: 5
+
+Tree_Table_Align :: enum u8 {
+	Left   = 0,
+	Right  = 1,
+	Center = 2,
+}
+
+Tree_Table_Column :: struct {
+	id:        u8,
+	title:     string,
+	width:     int, // Fixed width in px when weight == 0.
+	min_width: int, // Minimum width when weight > 0.
+	weight:    int, // Proportional flex weight (>0 takes remaining width).
+	align:     Tree_Table_Align,
+	sortable:  bool,
+	is_tree:   bool, // True for the column that renders tree indentation/connectors.
+}
+
+Tree_Table_Column_Rect :: struct {
+	x:     int,
+	width: int,
+}
+
+Tree_Table_Cell_Kind :: enum u8 {
+	Text  = 0,
+	Pill  = 1,
+	Gauge = 2,
+}
+
+Tree_Table_Cell :: struct {
+	kind:      Tree_Table_Cell_Kind,
+	text:      string,
+	color:     graphics.Color, // 0 => default theme text color
+	bg:        graphics.Color, // Pill/gauge fill
+	gauge_val: u64,
+	gauge_max: u64,
+	font:      Font, // Zero => FONT_INTERFACE
+	dimmed:    bool,
+}
+
+Tree_Table_Row_Kind :: enum u8 {
+	Item    = 0,
+	Section = 1,
+}
+
+Tree_Table_Row :: struct {
+	kind:               Tree_Table_Row_Kind,
+	id:                 u64,
+	section_title:      string,
+	section_badge:      string,
+	tree_depth:         int,
+	tree_has_children:  bool,
+	tree_collapsed:     bool,
+	tree_last_sibling:  bool,
+	tree_ancestor_mask: u32,
+	cells:              [TREE_TABLE_MAX_COLS]Tree_Table_Cell,
+	selected:           bool,
+}
+
+Tree_Table_State :: struct {
+	scroll_row:  int,
+	sort_col_id: u8,
+	sort_desc:   bool,
+	hovered_row: int,
+}
+
+Tree_Table_Input :: struct {
+	pointer_x:     int,
+	pointer_y:     int,
+	left_clicked:  bool,
+	right_clicked: bool,
+	wheel_delta:   int,
+	interactive:   bool, // False when a modal/context menu is covering the table.
+}
+
+Tree_Table_Style :: struct {
+	header_bg:       graphics.Color,
+	row_alt_bg:      graphics.Color,
+	hover_bg:        graphics.Color,
+	selected_bg:     graphics.Color,
+	border:          graphics.Color,
+	accent:          graphics.Color,
+	text:            graphics.Color,
+	text_dim:        graphics.Color,
+	highlight_query: string,
+	row_height:      int,
+	header_height:   int,
+}
+
+Tree_Table_Result :: struct {
+	clicked_row:         int, // -1 if none
+	right_clicked_row:   int, // -1 if none
+	toggled_chevron_row: int, // -1 if none
+	clicked_sort_col:    int, // column id, or -1 if none
+	col_rects:           [TREE_TABLE_MAX_COLS]Tree_Table_Column_Rect,
+}
+
+// tree_table_solve_columns computes pixel x and width for each column inside
+// [area_x, area_x + area_w), guaranteeing zero overflow.
+tree_table_solve_columns :: proc "contextless" (area_x, area_w: int, cols: []Tree_Table_Column, out: []Tree_Table_Column_Rect) -> int {
+	n := min(len(cols), min(len(out), TREE_TABLE_MAX_COLS))
+	if n == 0 || area_w <= 0 {
+		return 0
+	}
+	fixed_sum := 0
+	weight_sum := 0
+	for i in 0 ..< n {
+		if cols[i].weight > 0 {
+			weight_sum += cols[i].weight
+		} else {
+			fixed_sum += max(cols[i].width, 20)
+		}
+	}
+	avail_flex := max(area_w - fixed_sum, 0)
+	cursor := area_x
+	right_limit := area_x + area_w
+	for i in 0 ..< n {
+		w := 0
+		if cols[i].weight > 0 && weight_sum > 0 {
+			w = max(avail_flex * cols[i].weight / weight_sum, max(cols[i].min_width, 24))
+		} else {
+			w = max(cols[i].width, 20)
+		}
+		if i == n - 1 {
+			w = max(right_limit - cursor, 0)
+		} else if cursor + w > right_limit {
+			w = max(right_limit - cursor, 0)
+		}
+		out[i] = {x = cursor, width = w}
+		cursor += w
+	}
+	return n
+}
+
+@(private = "file")
+tt_in_rect :: proc "contextless" (x, y, rx, ry, rw, rh: int) -> bool {
+	return rw > 0 && rh > 0 && x >= rx && x < rx + rw && y >= ry && y < ry + rh
+}
+
+@(private = "file")
+tt_draw_text_clipped :: proc "contextless" (table: ^Draw_Table, x, y, max_w: int, text: string, color: graphics.Color, font: Font, align: Tree_Table_Align, highlight_query: string, accent: graphics.Color) {
+	if max_w <= 0 || len(text) == 0 {
+		return
+	}
+	n := len(text)
+	for n > 0 && text_measured_width(table, font, text[:n]) > max_w {
+		n -= 1
+	}
+	if n == 0 {
+		return
+	}
+	shown := text[:n]
+	tw := text_measured_width(table, font, shown)
+	dx := x
+	switch align {
+	case .Left:
+	case .Right:
+		dx = x + max_w - tw
+	case .Center:
+		dx = x + (max_w - tw) / 2
+	}
+	if len(highlight_query) > 0 {
+		if m_start, m_len, found := tt_find_ci(shown, highlight_query); found {
+			pre_w := m_start > 0 ? text_measured_width(table, font, shown[:m_start]) : 0
+			match_w := text_measured_width(table, font, shown[m_start:m_start + m_len])
+			draw_rectangle(table, dx + pre_w - 1, y - 1, match_w + 2, graphics.LINE_HEIGHT + 2, accent)
+		}
+	}
+	draw_text(table, dx, y, shown, color, font)
+}
+
+@(private = "file")
+tt_lower :: proc "contextless" (b: u8) -> u8 {
+	return (b >= 'A' && b <= 'Z') ? b + ('a' - 'A') : b
+}
+
+@(private = "file")
+tt_find_ci :: proc "contextless" (haystack, needle: string) -> (start, length: int, found: bool) {
+	if len(needle) == 0 || len(needle) > len(haystack) {
+		return 0, 0, false
+	}
+	limit := len(haystack) - len(needle)
+	for s in 0 ..= limit {
+		ok := true
+		for i in 0 ..< len(needle) {
+			if tt_lower(haystack[s + i]) != tt_lower(needle[i]) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return s, len(needle), true
+		}
+	}
+	return 0, 0, false
+}
+
+// tree_table_draw renders the full Tree_Table and returns hit-test events.
+tree_table_draw :: proc "contextless" (
+	table: ^Draw_Table,
+	area: Area,
+	cols: []Tree_Table_Column,
+	rows: []Tree_Table_Row,
+	state: ^Tree_Table_State,
+	input: Tree_Table_Input,
+	style: Tree_Table_Style,
+) -> Tree_Table_Result {
+	res := Tree_Table_Result {
+		clicked_row         = -1,
+		right_clicked_row   = -1,
+		toggled_chevron_row = -1,
+		clicked_sort_col    = -1,
+	}
+	if area.width <= 0 || area.height <= 0 || len(cols) == 0 {
+		return res
+	}
+	hdr_h := style.header_height > 0 ? style.header_height : TREE_TABLE_HEADER_HEIGHT
+	row_h := style.row_height > 0 ? style.row_height : TREE_TABLE_ROW_HEIGHT
+	body_y := area.y + hdr_h
+	body_h := max(area.height - hdr_h, 0)
+	visible_cap := max(body_h / row_h, 1)
+	needs_scroll := len(rows) > visible_cap
+	content_w := needs_scroll ? max(area.width - TREE_TABLE_SCROLLBAR_W - 2, 40) : area.width
+
+	col_count := tree_table_solve_columns(area.x, content_w, cols, res.col_rects[:])
+
+	if input.interactive && input.wheel_delta != 0 && tt_in_rect(input.pointer_x, input.pointer_y, area.x, body_y, area.width, body_h) {
+		step := input.wheel_delta > 0 ? -3 : 3
+		state.scroll_row += step
+	}
+	max_scroll := max(len(rows) - visible_cap, 0)
+	state.scroll_row = clamp(state.scroll_row, 0, max_scroll)
+	state.hovered_row = -1
+
+	// Draw header row.
+	draw_rectangle(table, area.x, area.y, area.width, hdr_h, style.header_bg)
+	draw_rectangle(table, area.x, area.y + hdr_h - 1, area.width, 1, style.border)
+	hdr_font := Font{kind = .Interface, size = graphics.TEXT_CAPTION * TEXT_SIZE_UNITS, weight = .Bold}
+	hy := area.y + (hdr_h - graphics.LINE_HEIGHT) / 2
+	for c in 0 ..< col_count {
+		cr := res.col_rects[c]
+		col := cols[c]
+		if input.interactive && col.sortable && input.left_clicked && tt_in_rect(input.pointer_x, input.pointer_y, cr.x, area.y, cr.width, hdr_h) {
+			res.clicked_sort_col = int(col.id)
+		}
+		tb: Text_Builder
+		text_put(&tb, col.title)
+		is_sorted := col.sortable && state.sort_col_id == col.id
+		if is_sorted {
+			text_put(&tb, state.sort_desc ? " v" : " ^")
+		}
+		fg := is_sorted ? style.text : style.text_dim
+		tt_draw_text_clipped(table, cr.x + TREE_TABLE_CELL_PAD, hy, max(cr.width - 2 * TREE_TABLE_CELL_PAD, 0), text_of(&tb), fg, hdr_font, col.align, "", style.accent)
+	}
+
+	// Draw visible rows.
+	y := body_y
+	item_zebra := 0
+	for ri := state.scroll_row; ri < len(rows); ri += 1 {
+		if y + row_h > area.y + area.height {
+			break
+		}
+		row := &rows[ri]
+		if row.kind == .Section {
+			draw_rectangle(table, area.x, y, content_w, row_h, style.header_bg)
+			draw_rectangle(table, area.x, y + row_h - 1, content_w, 1, style.border)
+			sy := y + (row_h - graphics.LINE_HEIGHT) / 2
+			tt_draw_text_clipped(table, area.x + TREE_TABLE_CELL_PAD, sy, max(content_w - 80, 20), row.section_title, style.accent, hdr_font, .Left, "", style.accent)
+			if len(row.section_badge) > 0 {
+				tt_draw_text_clipped(table, area.x + content_w - 72, sy, 64, row.section_badge, style.text_dim, hdr_font, .Right, "", style.accent)
+			}
+			y += row_h
+			item_zebra = 0
+			continue
+		}
+
+		hovered := input.interactive && tt_in_rect(input.pointer_x, input.pointer_y, area.x, y, content_w, row_h)
+		if hovered {
+			state.hovered_row = ri
+		}
+		if row.selected {
+			draw_rectangle(table, area.x, y, content_w, row_h, style.selected_bg)
+			draw_rectangle(table, area.x, y, 2, row_h, style.accent)
+		} else if hovered {
+			draw_rectangle(table, area.x, y, content_w, row_h, style.hover_bg)
+		} else if item_zebra % 2 == 1 {
+			draw_rectangle_with_alpha(table, area.x, y, content_w, row_h, draw_record.with_alpha(style.row_alt_bg, 140))
+		}
+		item_zebra += 1
+
+		chev_hit := false
+		ty := y + (row_h - graphics.LINE_HEIGHT) / 2
+		for c in 0 ..< col_count {
+			cr := res.col_rects[c]
+			col := cols[c]
+			cell := row.cells[c]
+			cx := cr.x + TREE_TABLE_CELL_PAD
+			cw := max(cr.width - 2 * TREE_TABLE_CELL_PAD, 0)
+			if cw <= 0 {
+				continue
+			}
+
+			if col.is_tree {
+				for d in 0 ..< row.tree_depth {
+					gx := cx + d * TREE_TABLE_INDENT + 5
+					if d < row.tree_depth - 1 {
+						if (row.tree_ancestor_mask & (u32(1) << u32(d))) != 0 {
+							draw_rectangle(table, gx, y, 1, row_h, style.border)
+						}
+					} else {
+						mid_y := y + row_h / 2
+						draw_rectangle(table, gx, y, 1, row.tree_last_sibling ? (row_h / 2 + 1) : row_h, style.border)
+						draw_rectangle(table, gx, mid_y, 8, 1, style.border)
+					}
+				}
+				indent_px := row.tree_depth * TREE_TABLE_INDENT
+				cx += indent_px
+				cw = max(cw - indent_px, 0)
+				if row.tree_has_children && cw >= 14 {
+					if input.interactive && input.left_clicked && tt_in_rect(input.pointer_x, input.pointer_y, cx - 2, y, 16, row_h) {
+						res.toggled_chevron_row = ri
+						chev_hit = true
+					}
+					chev_font := Font{kind = .Interface, size = graphics.TEXT_CAPTION * TEXT_SIZE_UNITS, weight = .Bold}
+					draw_text(table, cx + 1, ty, row.tree_collapsed ? ">" : "v", style.accent, chev_font)
+					cx += 14
+					cw = max(cw - 14, 0)
+				} else if row.tree_depth > 0 {
+					cx += 4
+					cw = max(cw - 4, 0)
+				}
+			}
+
+			font := cell.font
+			if font == {} {
+				font = FONT_INTERFACE
+			}
+			fg := cell.color != 0 ? cell.color : (cell.dimmed ? style.text_dim : style.text)
+			switch cell.kind {
+			case .Text:
+				tt_draw_text_clipped(table, cx, ty, cw, cell.text, fg, font, col.align, style.highlight_query, style.accent)
+			case .Pill:
+				pill_font := Font{kind = .Interface, size = graphics.TEXT_CAPTION * TEXT_SIZE_UNITS}
+				pw := min(text_measured_width(table, pill_font, cell.text) + 12, cw)
+				ph := min(row_h - 6, 16)
+				px := cx
+				if col.align == .Right {
+					px = cx + cw - pw
+				} else if col.align == .Center {
+					px = cx + (cw - pw) / 2
+				}
+				py := y + (row_h - ph) / 2
+				if cell.bg != 0 {
+					draw_rectangle(table, px, py, pw, ph, cell.bg)
+				}
+				draw_outline(table, px, py, pw, ph, 1, cell.bg != 0 ? cell.bg : style.border)
+				tt_draw_text_clipped(table, px + 4, py + (ph - graphics.LINE_HEIGHT) / 2, max(pw - 8, 0), cell.text, fg, pill_font, .Center, "", style.accent)
+			case .Gauge:
+				gh := 6
+				gy := y + (row_h - gh) / 2
+				draw_rectangle(table, cx, gy, cw, gh, style.header_bg)
+				if cell.gauge_max > 0 && cell.gauge_val > 0 {
+					fill_w := int(min(cell.gauge_val, cell.gauge_max) * u64(cw) / cell.gauge_max)
+					if fill_w > 0 {
+						draw_rectangle(table, cx, gy, fill_w, gh, cell.bg != 0 ? cell.bg : style.accent)
+					}
+				}
+			}
+		}
+
+		if hovered && !chev_hit {
+			if input.left_clicked {
+				res.clicked_row = ri
+			}
+			if input.right_clicked {
+				res.right_clicked_row = ri
+			}
+		}
+		y += row_h
+	}
+
+	if needs_scroll && body_h > 12 {
+		sb_x := area.x + area.width - TREE_TABLE_SCROLLBAR_W
+		draw_rectangle(table, sb_x, body_y, TREE_TABLE_SCROLLBAR_W, body_h, style.header_bg)
+		thumb_h := max(body_h * visible_cap / len(rows), 18)
+		thumb_y := body_y + (body_h - thumb_h) * state.scroll_row / max(max_scroll, 1)
+		draw_rectangle(table, sb_x, thumb_y, TREE_TABLE_SCROLLBAR_W, thumb_h, style.border)
+	}
+	return res
+}
