@@ -178,7 +178,8 @@ events_drain :: proc "contextless" (s: ^Doom_State) {
 				mouse_input_set_buttons(&s.mouse, ev.buttons)
 			}
 		case .Pointer_Delta:
-			mouse_input_add(&s.mouse, ev.dx, ev.dy, ev.buttons)
+			// Modern horizontal mouselook (disable legacy vertical mouse-walk) with responsive turn gain.
+			mouse_input_add(&s.mouse, ev.dx * 3, 0, ev.buttons)
 		case .Pointer_Lock_Changed:
 			if !ev.pointer_locked {
 				mouse_input_clear(&s.mouse)

@@ -234,6 +234,9 @@ kb_test_length: int
 kb_list_state: interface.List_View_State
 font_picker_state: interface.Font_Picker_State
 font_picker_selected_id: u32
+cursor_list_state: interface.List_View_State
+cursor_filter_buffer: [32]u8
+cursor_filter_length: int
 window_gap_text: [8]u8
 window_gap_text_len: int
 window_gap_synced: u32 = max(u32)
@@ -2656,7 +2659,42 @@ font_picker_font_of_id :: proc "contextless" (id: u32) -> settings.Font {
 	return .Vector
 }
 
-CURSOR_PICKER_HEIGHT :: 116
+CURSOR_PICKER_HEIGHT :: 180
+
+Cursor_Theme_Entry :: struct {
+	theme:    settings.Pointer_Theme,
+	name:     string,
+	subtitle: string,
+	badge:    string,
+	fill:     graphics.Color,
+	outline:  graphics.Color,
+}
+
+@(rodata)
+system_cursor_entries := [?]Cursor_Theme_Entry{
+	{.Of_The_Owner, "Posy", "High-contrast ergonomic cursors", "Owner · Vector", graphics.Color(0xFFFFFFFF), graphics.Color(0xFF111318)},
+	{.Of_The_System, "System", "Classic crisp dark-fill pointers", "System · Built-in", graphics.Color(0xFF181B22), graphics.Color(0xFFFFFFFF)},
+}
+
+Cursor_Picker_View :: struct {
+	active:       settings.Pointer_Theme,
+	indices:      [len(system_cursor_entries)]int,
+	match_count:  int,
+}
+
+cursor_picker_row_at :: proc "contextless" (user: rawptr, index: int) -> (row: interface.List_View_Row) {
+	view := (^Cursor_Picker_View)(user)
+	if view == nil || index < 0 || index >= view.match_count {
+		return {}
+	}
+	entry := system_cursor_entries[view.indices[index]]
+	return {
+		label    = entry.name,
+		subtitle = entry.subtitle,
+		badge    = entry.theme == view.active ? "Active" : entry.badge,
+		active   = entry.theme == view.active,
+	}
+}
 
 // Draws a geometric cursor arrow preview scaled by pointer_size_px (16..36).
 cursor_preview_arrow_draw :: proc "contextless" (table: ^interface.Draw_Table, x, y, size_px: int, fill, outline: graphics.Color) {
@@ -2687,7 +2725,7 @@ cursor_preview_ibeam_draw :: proc "contextless" (table: ^interface.Draw_Table, x
 	interface.draw_rectangle(table, x, y + h - 2, cap_w, 2, color)
 }
 
-// Dedicated Cursor Theme picker with live scaled cursor previews.
+// Dedicated Cursor Picker: searchable List_View on the left + live preview pane on the right (like Font_Picker).
 cursor_picker_draw :: proc "contextless" (
 	frame: ^interface.Frame,
 	area: interface.Area,
@@ -2699,83 +2737,105 @@ cursor_picker_draw :: proc "contextless" (
 		return false
 	}
 	table := frame.table
-	gap := 10
-	card_w := max((area.width - gap) / 2, 120)
-	size_px := 20
-	switch choice.pointer_size {
-	case .Standard:
-		size_px = 18
-	case .Large:
-		size_px = 26
-	case .Extra_Large:
-		size_px = 34
+	gap := 8
+	list_w := max(((area.width - gap) * 52) / 100, 160)
+	preview_w := max(area.width - list_w - gap, 120)
+	list_pane := interface.Area{area.x, area.y, list_w, area.height}
+	preview_pane := interface.Area{area.x + list_w + gap, area.y, preview_w, area.height}
+
+	// Search filter input at the top of the list pane.
+	search_h := 28
+	search_area := interface.Area{list_pane.x, list_pane.y, list_pane.width, search_h}
+	search_res := interface.text_input(frame, search_area, interface.identity("cursor_picker_search"), cursor_filter_buffer[:], &cursor_filter_length, "Filter cursor themes...")
+	if search_res.focused {
+		focus_area^ = search_area
+	}
+	query := string(cursor_filter_buffer[:clamp(cursor_filter_length, 0, len(cursor_filter_buffer))])
+
+	view: Cursor_Picker_View
+	view.active = choice.pointer_theme
+	for entry, idx in system_cursor_entries {
+		matches := len(query) == 0
+		if !matches {
+			if _, _, ok := interface.list_view_find_match_ci(entry.name, query); ok {
+				matches = true
+			} else if _, _, ok := interface.list_view_find_match_ci(entry.subtitle, query); ok {
+				matches = true
+			}
+		}
+		if matches {
+			view.indices[view.match_count] = idx
+			view.match_count += 1
+		}
 	}
 
-	Theme_Card :: struct {
-		theme:    settings.Pointer_Theme,
-		title:    string,
-		subtitle: string,
-		fill:     graphics.Color,
-		outline:  graphics.Color,
-		id_name:  string,
-	}
-	cards := [2]Theme_Card{
-		{.Of_The_Owner, "Posy", "High-contrast ergonomic cursors", graphics.Color(0xFFFFFFFF), graphics.Color(0xFF111318), "cursor_theme_posy"},
-		{.Of_The_System, "System", "Classic crisp dark-fill pointers", graphics.Color(0xFF181B22), graphics.Color(0xFFFFFFFF), "cursor_theme_system"},
-	}
-
-	for card, idx in cards {
-		cx := area.x + idx * (card_w + gap)
-		cw := idx == 1 ? max(area.width - (card_w + gap), 100) : card_w
-		card_area := interface.Area{cx, area.y, cw, area.height}
-		selected := choice.pointer_theme == card.theme
-		res := interface.element_interact(frame, interface.identity(card.id_name), card_area, .Button)
-		interface.element_name(frame, card_area, card.title)
-		if res.focused {
-			focus_area^ = card_area
-		}
-
-		bg := selected ? graphics.colors.card_top : (res.under_pointer ? graphics.colors.card_top : graphics.colors.card_bottom)
-		border := selected ? graphics.colors.chosen : graphics.colors.edge
-		interface.draw_bordered_box(table, card_area.x, card_area.y, card_area.width, card_area.height, bg, border)
-		if res.focus_ring_shown {
-			interface.draw_focus_ring(table, card_area)
-		}
-
-		// Live preview stage on the top half of the card.
-		stage := interface.Area{card_area.x + 10, card_area.y + 10, max(card_area.width - 20, 40), 50}
-		interface.draw_bordered_box(table, stage.x, stage.y, stage.width, stage.height, graphics.colors.recess, graphics.colors.edge)
-		preview_y := stage.y + max((stage.height - size_px) / 2, 4)
-		cursor_preview_arrow_draw(table, stage.x + 18, preview_y, size_px, card.fill, card.outline)
-		cursor_preview_ibeam_draw(table, stage.x + 68, preview_y, size_px, card.outline)
-		// Crosshair preview
-		cross_x := stage.x + 112
-		cross_y := stage.y + stage.height / 2
-		arm := clamp(size_px / 2, 6, 14)
-		interface.draw_rectangle(table, cross_x - arm, cross_y - 1, arm * 2 + 1, 2, card.outline)
-		interface.draw_rectangle(table, cross_x - 1, cross_y - arm, 2, arm * 2 + 1, card.outline)
-
-		// Title, Active pill, and subtitle below the stage.
-		ty := stage.y + stage.height + 8
-		interface.draw_text(table, card_area.x + 10, ty, card.title, graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
-		if selected && card_area.width >= 150 {
-			pill_w := 52
-			pill := interface.Area{card_area.x + card_area.width - pill_w - 10, ty - 1, pill_w, 18}
-			interface.draw_bordered_box(table, pill.x, pill.y, pill.width, pill.height, graphics.colors.recess, graphics.colors.chosen)
-			interface.draw_text(table, pill.x + 8, pill.y + 2, "Active", graphics.colors.chosen, interface.FONT_INTERFACE)
-		}
-		sub := interface.text_fit(table, interface.FONT_INTERFACE, card.subtitle, max(card_area.width - 20, 0))
-		interface.draw_text(table, card_area.x + 10, ty + 20, sub, graphics.colors.dim, interface.FONT_INTERFACE)
-
-		if res.activated && !locked && !selected {
-			if changed, changed_ok, _ := with_value(choice, .Pointer_Theme, int(card.theme)); changed_ok {
+	list_area := interface.Area{list_pane.x, list_pane.y + search_h + 6, list_pane.width, max(list_pane.height - search_h - 6, 40)}
+	style := interface.LIST_VIEW_STYLE_DEFAULT
+	style.highlight_query = query
+	activated_idx, _ := interface.list_view_draw(frame, list_area, &cursor_list_state, view.match_count, cursor_picker_row_at, &view, style, focused = !search_res.focused)
+	if activated_idx >= 0 && activated_idx < view.match_count && !locked {
+		picked := system_cursor_entries[view.indices[activated_idx]].theme
+		if picked != choice.pointer_theme {
+			if changed, changed_ok, _ := with_value(choice, .Pointer_Theme, int(picked)); changed_ok {
 				given: settings.Given
 				given.values[.Pointer_Theme] = true
 				change(changed, choice.zone_offset_minutes, given)
 			}
-			draw_again = true
+		}
+		draw_again = true
+	}
+
+	// Choose preview entry: hovered > focused > active.
+	preview_entry := system_cursor_entries[0]
+	if cursor_list_state.hovered_index >= 0 && cursor_list_state.hovered_index < view.match_count {
+		preview_entry = system_cursor_entries[view.indices[cursor_list_state.hovered_index]]
+	} else if cursor_list_state.focused_index >= 0 && cursor_list_state.focused_index < view.match_count {
+		preview_entry = system_cursor_entries[view.indices[cursor_list_state.focused_index]]
+	} else {
+		for entry in system_cursor_entries {
+			if entry.theme == choice.pointer_theme {
+				preview_entry = entry
+				break
+			}
 		}
 	}
+
+	size_px := 20
+	size_label := "Standard (18 px)"
+	switch choice.pointer_size {
+	case .Standard:
+		size_px = 18
+		size_label = "Standard (18 px)"
+	case .Large:
+		size_px = 26
+		size_label = "Large (26 px)"
+	case .Extra_Large:
+		size_px = 34
+		size_label = "Extra Large (34 px)"
+	}
+
+	// Right-hand live preview card.
+	interface.draw_bordered_box(table, preview_pane.x, preview_pane.y, preview_pane.width, preview_pane.height, graphics.colors.card_bottom, graphics.colors.edge)
+	px := preview_pane.x + 12
+	py := preview_pane.y + 10
+	pw := max(preview_pane.width - 24, 40)
+	interface.draw_text(table, px, py, interface.text_fit(table, interface.FONT_INTERFACE_BOLD, preview_entry.name, pw), graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+	interface.draw_text(table, px, py + 20, interface.text_fit(table, interface.FONT_CAPTION, preview_entry.subtitle, pw), graphics.colors.dim, interface.FONT_CAPTION)
+
+	stage_y := py + 42
+	stage_h := max(preview_pane.height - 82, 54)
+	stage := interface.Area{px, stage_y, pw, stage_h}
+	interface.draw_bordered_box(table, stage.x, stage.y, stage.width, stage.height, graphics.colors.recess, graphics.colors.edge)
+	icon_y := stage.y + max((stage.height - size_px) / 2, 4)
+	cursor_preview_arrow_draw(table, stage.x + 18, icon_y, size_px, preview_entry.fill, preview_entry.outline)
+	cursor_preview_ibeam_draw(table, stage.x + 70, icon_y, size_px, preview_entry.outline)
+	cross_x := stage.x + 118
+	cross_y := stage.y + stage.height / 2
+	arm := clamp(size_px / 2, 6, 14)
+	interface.draw_rectangle(table, cross_x - arm, cross_y - 1, arm * 2 + 1, 2, preview_entry.outline)
+	interface.draw_rectangle(table, cross_x - 1, cross_y - arm, 2, arm * 2 + 1, preview_entry.outline)
+
+	interface.draw_text(table, px, stage.y + stage.height + 8, interface.text_fit(table, interface.FONT_CAPTION, size_label, pw), graphics.colors.dim, interface.FONT_CAPTION)
 	return draw_again
 }
 
