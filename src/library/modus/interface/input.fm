@@ -512,7 +512,7 @@ element_interact :: proc "contextless" (frame: ^Frame, element: Element_Identity
 			state.pressed = element
 			state.focus = element
 		}
-		if input.released && state.pressed == element {
+		if input.released && state.pressed == element && kind != .Text_Input {
 			result.activated = true
 		}
 	}
