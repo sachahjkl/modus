@@ -146,6 +146,8 @@ let module_recipe = (description, folder) => linux_build({
   } with { for name in description.imports:
              "import_${name}" = field(modules, name).module },
   description = description,
+  folder = "src/modules/system/console",
+  mode = "debug",
   run = ["modustool", "module-build", "/inputs/module"],
 })
 ```
@@ -176,7 +178,8 @@ module_build({
 
 - **`module_build` is a name of the evaluation.** It gives a recipe whose builder is `module_builder_hash()`, the BLAKE3 key of the context `"modus builder module v1"`, as `inputs_tree_builder_hash()` names the builder of the inputs tree. Its first-level trees and output entries are its inputs; the other fields are its arguments.
 - **A cache miss starts an isolated builder.** The module builder key identifies the contract, not the file. The signed boot image selects the implementation named `formula_builder`. The service checks its file hash, module format and `build` export before sharing any store. An image without that implementation can still use a cached output. A local build on that image gives `Builder_Absent`.
-- **The prepared build.** A prepared module recipe names the source tree `sources` and the executable `toolchain` by hash. The tree contains the generated build program and its closed import graph at the exact paths of the host build. The argument record names the module and the build mode. The service refuses a different toolchain before the call. The builder reads the tree from its read-only store, checks every hash and emits the validated `module` and a `debug` object with the procedure ranges from the same compilation. No reference output enters the builder.
+- **The catalog build.** Lex names the module folder, the source trees, the mode and the builder identity. The builder derives the program from the description and module text. It reads import names, hashes and memory costs from the resolved module files. The host and the builder use the same generator over borrowed texts. Only the builder selects the compiler source paths. An import is the output entry of a separate recipe, never a reference file from the host.
+- **The compiler and tool must match the signed builder.** The builder checks the hashes of `compiler`, `standard_library` and `tool` before compilation. It emits `module` and `debug` from one compilation. The reference modules stay outside the builder.
 - **The compiler is an input.** The trees `compiler` and `standard_library` hold the pinned Formula sources and library. A change to either tree changes each module recipe. The native comparison uses those same trees. The recipe identifies the sources, not a proof of the bootstrap seed.
 - **Why not `linux_build` with no seed.** A guest recipe names its kernel and its initial archive by their hashes, which only the seed gives. A recipe that names no kernel is not a guest recipe.
 - **The imports are first-level inputs** named `import_<name>`, and the children `child_<name>`, each the entry `module` of the recipe of that module; the outside source is the input `outside_source`, the tree of `src/outside/<name>`.

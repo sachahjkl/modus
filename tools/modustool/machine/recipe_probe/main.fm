@@ -1,6 +1,8 @@
 #module recipe_probe
 
 #import "modus:system"
+lex :: #import "modus:contract/declaration_eval"
+#import "modus:contract/modus_source"
 #import "modus:contract/blake3"
 #import "modus:contract/debug_object"
 #import "lex:lex_evaluator"
@@ -15,7 +17,6 @@ pr :: #import "modus:contract/plans_recipes"
 #import "std:os"
 #import "std:strings"
 
-Source :: struct { path: string, data: []u8 }
 connection: system.Call_Connection
 service: []u8
 spec: pr.Recipe_Spec
@@ -38,64 +39,49 @@ call :: proc "contextless" (name: string, args: []isolated.Argument, result: []u
 	return count
 }
 
-put :: proc(kind: object_cache.Cache_Object_Kind, bytes: []u8) -> blake3.Hash {
-	size := u64(len(bytes))
-	handle := system.memory_create((size + system.PAGE_SIZE - 1) / system.PAGE_SIZE) or { fail("create input") }
-	defer system.close(handle)
-	address := system.memory_map(handle, {.Write}) or { fail("map input") }
-	defer system.memory_unmap(address)
-	copy(([^]u8)(address)[:size], bytes)
-	args := [3]isolated.Argument{{integer = u64(kind)}, {integer = u64(handle)}, {integer = size}}
-	hash: blake3.Hash
-	if call("put_memory", args[:], hash[:]) != 1 do fail("put count")
-	if kind == .Blob && hash != blake3.hash(bytes) do fail("source hash")
-	return hash
-}
-
-put_folder :: proc(arena: ^memory.Arena, rows: []Source, start: int) -> blake3.Hash {
-	entries := memory.arena_allocate_slice(arena, tree_hash.Tree_Entry, len(rows)) or { fail("reserve entries") }
-	n := 0
-	for i := 0; i < len(rows); {
-		name, _, folder := strings.cut_byte(rows[i].path[start:], '/')
-		end := i + 1
-		kind := tree_hash.Tree_Entry_Kind.Object
-		hash: blake3.Hash
-		if folder {
-			kind = .Tree
-			child := start + len(name) + 1
-			for end < len(rows) && strings.has_prefix(rows[end].path, rows[i].path[:child]) do end += 1
-			hash = put_folder(arena, rows[i:end], child)
-		} else {
-			hash = put(.Blob, rows[i].data)
-		}
-		entries[n] = tree_hash.tree_entry_make(kind, name, hash) or { fail("entry name") }
-		n += 1
-		i = end
-	}
-	buffer := memory.arena_allocate_bytes(arena, tree_hash.tree_encoded_size(entries[:n]), 8) or { fail("reserve tree") }
-	written := tree_hash.tree_encode(entries[:n], buffer) or { fail("encode tree") }
-	return put(.Tree, buffer[:written])
-}
-
 workspace: lex_evaluator.Declaration_Workspace
 evaluation: [pr.MAX_RECIPE_ARG_BYTES]u8
 
-register :: proc(sources, toolchain: blake3.Hash, release: bool) -> pr.Recipe_Reference {
-	source :: `module_build({ mode = build_mode, name = description.name, sources = here(), toolchain = compiler })`
-	bindings := [?]lex_evaluator.Declaration_Binding{
-		{name = "description", kind = .Lex_Source, source = transmute(string)description_bytes},
-		{name = "compiler", kind = .Module_Ref, hash = toolchain},
-		{name = "build_mode", kind = .Text, text = "release" if release else "debug"},
-	}
-	config := lex_evaluator.Declaration_Config{bindings = bindings[:], has_here = true, here_hash = sources}
-	length := lex_evaluator.declaration_evaluate_to_buffer(&workspace, source, "", config, evaluation[:]) or { fail("evaluate module_build") }
-	hash := pr.recipe_spec_of_output(evaluation[:length], &spec) or issue { fail("module_build recipe", u64(issue)) }
-	args := [1]isolated.Argument{{table = {records = evaluation[:length], count = u64(length)}}}
-	reference: pr.Recipe_Reference
-	if call("register_evaluation", args[:], ([^]u8)(&reference)[:size_of(reference)]) != 1 || blake3.Hash(reference.recipe_hash) != hash do fail("registered recipe hash")
-	return reference
+catalog: []u8
+names: pr.Entry_Name_Table
+
+catalog_object :: proc "contextless" (_: rawptr, kind: tree_hash.Tree_Entry_Kind, hash: blake3.Hash) -> ([]u8, bool) {
+	return modus_source.find_object(catalog, .Blob if kind == .Object else .Tree_Node, hash)
 }
 
+catalog_path :: proc "contextless" (_: rawptr, path: string) -> (string, bool) {
+	header := modus_source.header_read(catalog) or { return "", false }
+	source, entry := lex_evaluator.tree_file_read({load_object = catalog_object}, header.source_tree_root, path)
+	return source, entry.lookup == .Found
+}
+
+catalog_recipe :: proc(path: string, change_compiler: bool = false) -> pr.Recipe_Reference {
+	header := modus_source.header_read(catalog) or { fail("catalog header") }
+	config := lex_evaluator.Declaration_Config{has_here = true, here_hash = header.source_tree_root, loader = {load_path = catalog_path, load_object = catalog_object}}
+	source, _ := lex_evaluator.tree_file_read(config.loader, config.here_hash, "lexicon.lex")
+	if len(source) == 0 do fail("lexicon.lex")
+	if change_compiler {
+		// Use a real tree with the wrong identity. The closure walk must succeed.
+		room := os.arena_reserve(len(source)) or { fail("reserve changed catalog") }
+		changed := strings.replace_all(source, "vendor/formula_compiler", "src/runtime", memory.arena_allocator(&room)) or { fail("change compiler tree") }
+		if changed == source do fail("missing compiler input")
+		source = changed
+	}
+	length := lex_evaluator.declaration_evaluate_to_buffer(&workspace, source, path, config, evaluation[:]) or { fail("evaluate catalog") }
+	out, reader, issue := lex.output_read_header(evaluation[:length])
+	if issue != .None || out.status != .Ok {
+		system.log(.Error, "Lex line ", u64(out.line), " column ", u64(out.column), " kind ", u64(out.failure_kind))
+		if reason, ok := lex.output_read_string(&reader); ok == .None do system.log_text(reason)
+		fail(path)
+	}
+	spec.entry_names = &names
+	hash := pr.recipe_spec_of_output(evaluation[:length], &spec) or refusal { fail("catalog spec", u64(refusal)) }
+	args := [1]isolated.Argument{{table = {records = evaluation[:length], count = u64(length)}}}
+	reference: pr.Recipe_Reference
+	if call("register_evaluation", args[:], ([^]u8)(&reference)[:size_of(reference)]) != 1 || blake3.Hash(reference.recipe_hash) != hash do fail("catalog hash")
+	system.log_text(path)
+	return reference
+}
 lookup :: proc(reference: ^pr.Recipe_Reference, expected: blake3.Hash = {}) {
 	args := [1]isolated.Argument{{record = ([^]u8)(reference)[:size_of(pr.Recipe_Reference)]}}
 	row: pr.Realisation_Row
@@ -143,7 +129,7 @@ check_output :: proc(output: blake3.Hash, name: string, reference: []u8) {
 		defer system.memory_unmap(address)
 		bytes := ([^]u8)(address)[:size]
 		if name == "module" {
-			if !memory.bytes_equal(bytes, reference) do fail("math differs from host")
+			if !memory.bytes_equal(bytes, reference) do fail("module differs from host")
 		} else {
 			if debug_object.check(bytes) != .None || !debug_object.describes_module(bytes, blake3.hash(reference)) do fail("debug object")
 			tables := debug_object.tables(bytes) or { fail("debug tables") }
@@ -164,43 +150,57 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	connection = system.service_connection(&ring, 1, "recipes") or status { fail("connect recipes", u64(status)) }
 	service = system.image_find(image, "recipes")
-	reference := system.image_find(image, "math")
-	compiler := system.image_find(image, "formula_builder")
-	if len(compiler) == 0 || len(reference) == 0 || len(service) == 0 do fail("missing module")
 	system.ready()
-	// Each source path can contribute one tree entry for each component.
-	arena := os.arena_reserve(16 << 20) or { fail("reserve source tree") }
-	sources := put_folder(&arena, files[:], 0)
-	// A valid tree with a damaged build program must leave no realisation.
-	broken := [?]Source{{"build/tool/work/src/mod_build_math_gen.fm", transmute([]u8)string("#module broken\n#run invalid(")}}
-	damaged := put_folder(&arena, broken[:], 0)
-	os.arena_release(arena)
-	toolchain := blake3.hash(compiler)
-	pools := lex_evaluator.declaration_pools_of_scale(0)
+	// The catalog has one syntax tree for each module description.
+	pools := lex_evaluator.declaration_pools_of_scale(2)
 	room := os.arena_reserve(lex_evaluator.declaration_workspace_bytes(pools)) or { fail("reserve Lex workspace") }
 	if !lex_evaluator.declaration_workspace_carve(&workspace, room.buffer, pools) do fail("Lex workspace")
-	missing := register(blake3.hash(transmute([]u8)string("absent tree")), toolchain, build_release)
-	_ = build(&missing, .Prefer_Cache, .Input_Absent)
-	lookup(&missing)
-	wrong := register(sources, blake3.hash(transmute([]u8)string("other compiler")), build_release)
-	_ = build(&wrong, .Prefer_Cache, .Builder_Absent)
+	resource := system.image_resource_find(image, modus_source.RESOURCE_NAME)
+	if resource == nil do fail("source resource")
+	catalog = image[resource.offset:][:resource.size]
+	wrong := catalog_recipe("outputs.catalog.release_modules.calendar" if build_release else "outputs.catalog.modules.calendar", true)
+	_ = build(&wrong, .Prefer_Cache, .Builder_Failed)
 	lookup(&wrong)
-	invalid := register(damaged, toolchain, build_release)
-	_ = build(&invalid, .Prefer_Cache, .Builder_Failed)
-	lookup(&invalid)
-	recipe := register(sources, toolchain, build_release)
-	lookup(&recipe)
-	_ = build(&recipe, .Cache_Only, .Cache_Miss)
-	system.log_text("recipe_probe: cache miss")
-	first := build(&recipe, .Prefer_Cache, .None)
-	if first.outcome != pr.Recipe_Build_Outcome_Word(pr.Recipe_Build_Outcome.Built_Locally) do fail("no local build")
-	check_output(blake3.Hash(first.output_hash), "module", reference)
-	check_output(blake3.Hash(first.output_hash), "debug", reference)
-	lookup(&recipe, blake3.Hash(first.output_hash))
-	again := build(&recipe, .Cache_Only, .None)
-	if again.outcome != pr.Recipe_Build_Outcome_Word(pr.Recipe_Build_Outcome.From_Cache) || first.output_hash != again.output_hash do fail("cache hit")
-	other := register(sources, toolchain, !build_release)
+	system.log_text("refused a different compiler tree")
+	agenda := catalog_recipe("outputs.catalog.release_modules.agenda" if build_release else "outputs.catalog.modules.agenda")
+	lookup(&agenda)
+	_ = build(&agenda, .Prefer_Cache, .Input_Absent)
+	lookup(&agenda)
+	system.log_text("agenda refused without calendar")
+	calendar: pr.Recipe_Reference
+	paths := os.arena_reserve(system.PAGE_SIZE) or { fail("recipe paths") }
+	for name in ([?]string{"calendar", "agenda", "math"}) {
+		reference := system.image_find(image, name)
+		if len(reference) == 0 do fail("missing reference")
+		path := strings.concatenate({"outputs.catalog.", "release_modules." if build_release else "modules.", name}, memory.arena_allocator(&paths)) or { fail("catalog path") }
+		recipe := catalog_recipe(path)
+		if name == "calendar" do calendar = recipe
+		if name == "agenda" {
+			if agenda.recipe_hash != recipe.recipe_hash do fail("agenda changed after building calendar")
+			matched := false
+			for &input in spec.inputs[:spec.input_count] {
+				if string(input.name_bytes[:input.name_length]) != "import_calendar" do continue
+				matched = input.source == .Output_Entry && input.hash == blake3.Hash(calendar.recipe_hash) && pr.recipe_input_entry_name(&names, &input) == "module"
+			}
+			if !matched do fail("calendar entry")
+			imported := module.record(reference, .Imports, 1, module.Import) or { fail("missing calendar import") }
+			if imported.hash != blake3.hash(system.image_find(image, "calendar")) || module.count(reference, .Import_Slots) < 2 do fail("calendar binding")
+		}
+		lookup(&recipe)
+		_ = build(&recipe, .Cache_Only, .Cache_Miss)
+		system.log_text("recipe_probe: cache miss")
+		first := build(&recipe, .Prefer_Cache, .None)
+		if first.outcome != pr.Recipe_Build_Outcome_Word(pr.Recipe_Build_Outcome.Built_Locally) do fail("no local build")
+		check_output(blake3.Hash(first.output_hash), "module", reference)
+		check_output(blake3.Hash(first.output_hash), "debug", reference)
+		lookup(&recipe, blake3.Hash(first.output_hash))
+		again := build(&recipe, .Cache_Only, .None)
+		if again.outcome != pr.Recipe_Build_Outcome_Word(pr.Recipe_Build_Outcome.From_Cache) || first.output_hash != again.output_hash do fail("cache hit")
+		system.log(.Info, "cache-only hit ", name)
+	}
+	other := catalog_recipe("outputs.catalog.modules.agenda" if build_release else "outputs.catalog.release_modules.agenda")
 	_ = build(&other, .Cache_Only, .Cache_Miss)
-	system.log_text("verified math")
+	lookup(&other)
+	system.log_text("verified catalog")
 	system.stop(.Done)
 }

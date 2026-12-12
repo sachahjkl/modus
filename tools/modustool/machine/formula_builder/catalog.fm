@@ -1,0 +1,172 @@
+#module formula_builder
+
+#import "tool:module_program"
+#import "modus:contract/blake3"
+#import "modus:contract/builder"
+lex :: #import "modus:contract/declaration_eval"
+module :: #import "modus:contract/module"
+#import "modus:contract/modus_source"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
+#import "modus:system"
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "formula_compiler:checker"
+
+Catalog :: struct {
+	rows: []pr.Recipe_Input_Row,
+	pack: []u8,
+	desc: module_program.Module_Desc,
+	arguments: []u8,
+}
+
+input_hash :: proc(c: ^Catalog, name: string, kind: object_cache.Cache_Object_Kind) -> (blake3.Hash, bool) {
+	for &row in c.rows {
+		if system.name_of(row.name[:]) == name && row.kind == pr.Recipe_Object_Kind_Word(kind) do return blake3.Hash(row.hash), true
+	}
+	return {}, false
+}
+
+description :: proc(job: ^Job, r: ^lex.Output_Reader) -> bool {
+	desc := &job.catalog.desc
+	if tag, issue := lex.output_read_tag(r); issue != .None || tag != .Record do return false
+	count := lex.output_read_u32(r) or { return false }
+	for _ in 0 ..< count {
+		field := lex.output_read_string(r) or { return false }
+		start := r.offset
+		tag := lex.output_read_tag(r) or { return false }
+		switch field {
+		case "name", "about":
+			if tag != .Text do return false
+			value := lex.output_read_string(r) or { return false }
+			if field == "name" do desc.name = value
+			else do desc.about = value
+		case "category", "form":
+			if tag != .Member do return false
+			value := lex.output_read_string(r) or { return false }
+			if field == "category" do desc.category = value
+			else do desc.form = value
+		case "imports":
+			if tag != .List do return false
+			n := lex.output_read_u32(r) or { return false }
+			if n > pr.MAX_RECIPE_INPUTS do return false
+			desc.imports = memory.arena_allocate_slice(&job.arena, string, int(n)) or { return false }
+			for &name in desc.imports {
+				if t, issue := lex.output_read_tag(r); issue != .None || t != .Text do return false
+				name = lex.output_read_string(r) or { return false }
+			}
+		case "children", "outside_source", "defines":
+			return false
+		case:
+			r.offset = start
+			if lex.output_skip_value(r, 0) != .None do return false
+		}
+	}
+	return tree_hash.tree_name_validate(transmute([]u8)desc.name) == .None
+}
+
+catalog_parse :: proc(job: ^Job) -> bool {
+	c := &job.catalog
+	r := lex.Output_Reader{bytes = c.arguments}
+	if tag, issue := lex.output_read_tag(&r); issue != .None || tag != .Record do return false
+	if count, issue := lex.output_read_u32(&r); issue != .None || count != 3 do return false
+	for key in ([?]string{"description", "folder", "mode"}) {
+		field := lex.output_read_string(&r) or { return false }
+		if field != key do return false
+		if key == "description" {
+			if !description(job, &r) do return false
+			continue
+		}
+		if tag, issue := lex.output_read_tag(&r); issue != .None || tag != .Text do return false
+		value := lex.output_read_string(&r) or { return false }
+		if key == "folder" {
+			if !strings.has_prefix(value, "src/modules/") do return false
+			for part in strings.split(value, "/", memory.arena_allocator(&job.arena)) or { return false } {
+				if tree_hash.tree_name_validate(transmute([]u8)part) != .None do return false
+			}
+			c.desc.source = value
+		} else {
+			if value != "release" && value != "debug" do return false
+			job.release = value == "release"
+		}
+	}
+	return r.offset == len(r.bytes) && len(c.rows) == 6 + len(c.desc.imports)
+}
+
+dependency :: proc(job: ^Job, name: string, result: ^module_program.Module_Compile_Result, cost: ^module_program.Module_Cost_Info) -> bool {
+	arena := &job.arena
+	key := strings.concatenate({"import_", name}, memory.arena_allocator(arena)) or { return false }
+	hash := input_hash(&job.catalog, key, .Blob) or { return false }
+	file := read_object(job, hash) or { return false }
+	if blake3.hash(file) != hash || module.validate(file) != .None do return false
+	head := module.header(file) or { return false }
+	cost.pages = head.memory_size / module.PAGE_SIZE
+	segments := module.count(file, .Segments)
+	if segments == 0 do return false
+	cost.segment_pages = memory.arena_allocate_slice(arena, u64, int(segments)-1) or { return false }
+	for &pages, i in cost.segment_pages {
+		segment := module.record(file, .Segments, u32(i+1), module.Segment) or { return false }
+		pages = segment.memory_size / module.PAGE_SIZE
+	}
+	result.hash = hash
+	exports := module.count(file, .Exports)
+	if exports == 0 do return false
+	result.exports = memory.arena_allocate_slice(arena, module_program.Discovered_Export, int(exports)-1) or { return false }
+	for &item, i in result.exports {
+		fn := module.function(file, u32(i+1)) or { return false }
+		item.link_name = module.string_at(file, fn.name_offset, fn.name_count)
+	}
+	return true
+}
+
+prepare :: proc(job: ^Job, view: string) -> bool {
+	c := &job.catalog
+	ctx := system.context_record()
+	size := ctx.values[builder.VALUE_SOURCE_SIZE]
+	if size != 0 {
+		address := builder.source_address(ctx.values[builder.VALUE_STORAGE_FILE_SIZE], size) or { return false }
+		c.pack = ([^]u8)(uintptr(address))[:size]
+		_ = modus_source.validate(c.pack) or { return false }
+	}
+	if !catalog_parse(job) do return false
+	arena := &job.arena
+	alloc := memory.arena_allocator(arena)
+	for pin in pins {
+		digest := input_hash(c, pin.name, .Tree) or { return false }
+		if digest != pin.hash do return false
+	}
+	root := input_hash(c, "module", .Tree) or { return false }
+	library := input_hash(c, "library", .Tree) or { return false }
+	standard := input_hash(c, "standard_library", .Tree) or { return false }
+	_ = input_hash(c, "runtime", .Tree) or { return false }
+	rel := strings.trim_prefix(c.desc.source, "src/")
+	folder := strings.concatenate({view, "/", rel, "/"}, alloc) or { return false }
+	if !read_sources(job, root, folder) do return false
+	texts := collections.array_make(string, 0, alloc)
+	for file in collections.to_slice(&job.files) {
+		name := strings.trim_prefix(file.path, folder)
+		if !strings.contains(name, "/") && strings.has_suffix(name, ".fm") do _ = collections.append(&texts, file.source)
+	}
+	if !read_sources(job, library, "build/tool/work/src/library/") || !read_sources(job, standard, "vendor/std/") do return false
+	shared := collections.array_make(string, 0, alloc)
+	for file in collections.to_slice(&job.files) {
+		if strings.has_prefix(file.path, "build/tool/work/src/library/modus/contract/plans_recipes/") && strings.has_suffix(file.path, ".fm") do _ = collections.append(&shared, file.source)
+	}
+	sources := collections.to_slice(&texts)
+	exports, records := module_program.scan_module_exports_and_records(arena, sources, collections.to_slice(&shared))
+	floor := module_program.scan_module_floor_spec(arena, sources, false)
+	imports := memory.arena_allocate_slice(arena, ^module_program.Module_Compile_Result, len(c.desc.imports)) or { return false }
+	costs := memory.arena_allocate_slice(arena, module_program.Module_Cost_Info, len(imports)) or { return false }
+	results := memory.arena_allocate_slice(arena, module_program.Module_Compile_Result, len(imports)) or { return false }
+	for name, i in c.desc.imports {
+		imports[i] = &results[i]
+		if !dependency(job, name, imports[i], &costs[i]) do return false
+	}
+	program := module_program.generate_module_build_fm(arena, c.desc, rel, exports, imports, floor, costs, records)
+	job.name = c.desc.name
+	path := strings.concatenate({view, "/mod_build_", job.name, "_gen.fm"}, alloc) or { return false }
+	system.log(.Info, "generated ", job.name, " imports ", u64(len(imports)), " files ", u64(len(collections.to_slice(&job.files))))
+	return collections.append(&job.files, checker.Source_Override{path = path, source = program}) == .None
+}

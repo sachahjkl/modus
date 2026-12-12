@@ -35,7 +35,8 @@ let
   listed = (description, field_name) => given(description, field_name) |> flat_map((names) => names),
   // Each import and each child is the entry module of the recipe of that
   // module, a first-level input; the outside source is the tree of its folder.
-  module_recipe = (item) =>
+  modules_for = (mode) =>
+  let module_recipe = (item) =>
   let description = item.description in
   module_build(from_entries(flat_map([
     [
@@ -46,6 +47,8 @@ let
       { name = "runtime", value = subtree(here(), "src/runtime") },
       { name = "tool", value = subtree(here(), "tools/modustool") },
       { name = "description", value = description },
+      { name = "folder", value = item.folder },
+      { name = "mode", value = mode },
     ],
     map(listed(description, "imports"), (name) => { name = "import_" + name, value = field(modules, name).module }),
     map(listed(description, "children"), (name) => { name = "child_" + name, value = field(modules, name).module }),
@@ -55,6 +58,8 @@ let
     }),
   ], (list) => list))),
   modules = from_entries(map(module_items, (item) => { name = item.description.name, value = module_recipe(item) })),
+  in modules,
+  modules = modules_for("debug"),
   // A lexicon of this repository takes modus from this tree: it cannot pin
   // the tree that holds its pin.
   repository_lexicon = (folder) => declaration(subtree(here(), folder)) with { inputs.modus = declaration(here()) },
@@ -78,6 +83,7 @@ lexicon {
   outputs       = {
     catalog = described({
       modules = modules,
+      release_modules = modules_for("release"),
       c = {
         builder = modules.c_builder,
         compiler = modules.c_compiler,

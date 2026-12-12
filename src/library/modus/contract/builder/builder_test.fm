@@ -6,6 +6,7 @@ _ft :: #import "std:testing"
 
 #import "std:testing"
 #import "modus:contract/blake3"
+#import "modus:contract/fixed_addresses"
 op :: #import "modus:contract/operation"
 
 @(private = "file")
@@ -83,7 +84,7 @@ a_context_whose_seed_is_not_the_recipe_is_refused :: proc(t: ^testing.T) {
 @(test)
 a_context_with_a_value_more_is_refused :: proc(t: ^testing.T) {
 	recipe := recipe_of_test()
-	for index in ([?]int{0, 1, 2, 3, 5, op.CONTEXT_VALUE_SEED - 1, op.CONTEXT_VALUE_SEED_STRENGTH + 1, op.CONTEXT_VALUES - 1}) {
+	for index in ([?]int{0, 1, 2, 3, VALUE_SOURCE_SIZE + 1, op.CONTEXT_VALUE_SEED - 1, op.CONTEXT_VALUE_SEED_STRENGTH + 1, op.CONTEXT_VALUES - 1}) {
 		holds, values := context_whole(recipe)
 		values[index] = 1
 		refusal, slot := context_check(holds, values, recipe)
@@ -102,11 +103,23 @@ the_context_of_a_builder_is_taken :: proc(t: ^testing.T) {
 	testing.expect(t, transmute(blake3.Hash)seed == recipe, "the seed is the bytes of the recipe hash")
 }
 
+@(test)
+source_mapping_stays_inside_the_storage_range :: proc(t: ^testing.T) {
+	span :: fixed_addresses.RANGE_SPAN
+	for pair in ([?][2]u64{{0, 1}, {1, 0}, {1, span - op.PAGE_SIZE + 1}, {span - 1, 1}, {max(u64), 1}, {1, max(u64)}}) {
+		_, ok := source_address(pair[0], pair[1])
+		testing.expect(t, !ok, "mapping outside the storage range")
+	}
+	address, ok := source_address(1, span - op.PAGE_SIZE)
+	testing.expect(t, ok && address == fixed_addresses.STORAGE_FILE_ADDRESS + op.PAGE_SIZE, "last complete mapping")
+}
+
 run_builder_test :: proc() -> int {
 	state: _ft.T
 	a_context_with_a_slot_more_or_less_is_refused(&state)
 	a_context_whose_seed_is_not_the_recipe_is_refused(&state)
 	a_context_with_a_value_more_is_refused(&state)
+	source_mapping_stays_inside_the_storage_range(&state)
 	the_context_of_a_builder_is_taken(&state)
 	return state.failed
 }

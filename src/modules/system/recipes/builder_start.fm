@@ -43,6 +43,7 @@ builder_load_error: module.Load_Error
 // The places of one build, on the connection to the private store.
 @(private = "file")
 Build_Places :: struct {
+	image_sources: bool,
 	client:  ^storage.Client,
 	objects: storage.Place,
 	build:   storage.Place,
@@ -162,11 +163,11 @@ build_run :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, out_payload:
 	if sandbox.builder_hash == pr.module_builder_hash() {
 		matched := false
 		for &input in sandbox.inputs[:sandbox.input_count] {
-			if string(input.name_bytes[:input.name_length]) == "toolchain" && input.kind == .Blob && input.hash == blake3.hash(file) do matched = true
+			if string(input.name_bytes[:input.name_length]) == "compiler" && input.kind == .Tree do matched = true
 		}
 		if !matched do return 0, .Builder_Absent
 	}
-	places := Build_Places{client = &storage_port.store_client}
+	places := Build_Places{image_sources = sandbox.builder_hash == pr.module_builder_hash() && len(builder_modus_source) > 0, client = &storage_port.store_client}
 	if !storage.connected(places.client) {
 		return 0, .Store_Failed
 	}
@@ -260,6 +261,9 @@ hash_hex :: proc "contextless" (hash: blake3.Hash) -> (text: [2 * blake3.HASH_SI
 
 @(private = "file")
 objects_tree_read :: proc "contextless" (hash: blake3.Hash, into: []u8, data: rawptr) -> (bytes: []u8, refusal: pr.Recipe_Refusal) {
+	if (^Build_Places)(data).image_sources {
+		if node, present := modus_source.find_object(builder_modus_source, .Tree_Node, hash); present do return node, .None
+	}
 	places := (^Build_Places)(data)
 	name := hash_hex(hash)
 	arguments := [2]isolated.Argument{{integer = u64(places.objects)}, {text = name[:]}}
@@ -338,6 +342,9 @@ write_place_large :: proc "contextless" (client: ^storage.Client, target_place: 
 // in the store, it writes the verified boot-image bytes into places.input.
 @(private = "file")
 objects_take :: proc "contextless" (hash: blake3.Hash, data: rawptr) -> pr.Recipe_Refusal {
+	if (^Build_Places)(data).image_sources {
+		if _, present := modus_source.find_object_any_kind(builder_modus_source, hash); present do return .None
+	}
 	places := (^Build_Places)(data)
 	name := hash_hex(hash)
 	TAKING :: "taking"
@@ -345,6 +352,7 @@ objects_take :: proc "contextless" (hash: blake3.Hash, data: rawptr) -> pr.Recip
 	arguments := [3]isolated.Argument{{integer = u64(places.objects)}, {text = name[:]}, {text = transmute([]u8)string(TAKING)}}
 	value, _, status, outcome := storage.call(places.client, "clone", arguments[:], &error)
 	if outcome == .Nothing_Has_That_Name {
+		if places.image_sources do return .Input_Absent
 		if image_bytes, has_image_module := boot_image_module_of_hash(hash); has_image_module {
 			if !write_place_large(places.client, places.input, string(name[:]), image_bytes) {
 				return .Store_Failed
@@ -397,6 +405,34 @@ builder_call :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, file: []u
 	return result, refusal
 }
 
+// Keep the image index order. The closure walk admits only objects reached
+// from this recipe, including descendants of its declared source trees.
+image_inputs: [builder.MAX_INPUT_OBJECTS]modus_source.Object_Entry
+
+image_inputs_make :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -> (memory: system.Handle, size: u64, refusal: pr.Recipe_Refusal) {
+	if sandbox.builder_hash != pr.module_builder_hash() || len(builder_modus_source) == 0 do return 0, 0, .None
+	header := modus_source.header_read(builder_modus_source) or { return 0, 0, .Store_Damaged }
+	count := 0
+	for i in 0 ..< int(header.object_count) {
+		entry := modus_source.object_at(builder_modus_source, i) or { return 0, 0, .Store_Damaged }
+		if !recipes_core.closure_taken(&builder_walk, entry.hash) do continue
+		if count >= len(image_inputs) do return 0, 0, .Store_Full
+		image_inputs[count] = entry
+		count += 1
+	}
+	if count == 0 do return 0, 0, .None
+	items := image_inputs[:count]
+	length := modus_source.encoded_size(nil, items) or { return 0, 0, .Store_Full }
+	pages := (u64(length) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
+	handle, created := system.memory_create(pages)
+	if created != .Succeeded do return 0, 0, .Store_Full
+	defer if refusal != .None do system.close(handle)
+	address, mapped := system.memory_map(handle, {.Write})
+	if mapped != .Succeeded do return 0, 0, .Store_Full
+	defer system.memory_unmap(address)
+	_ = modus_source.encode(([^]u8)(address)[:length], sandbox.recipe_hash, nil, items) or { return 0, 0, .Store_Damaged }
+	return handle, u64(length), .None
+}
 // builder_run starts the call host with the context of a builder, calls
 // build with the bound, and ends the call host, whatever the outcome.
 @(private = "file")
@@ -417,9 +453,18 @@ builder_run :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, file: []u8
 	added.grants[builder.GRANT_OUTPUT_REGION] = {output_share.region_memory, {.Read, .Write}}
 	added.grants[builder.GRANT_STORAGE_SERVICE] = {places.client.service, {.Read}}
 	added.grants[builder.GRANT_LOG] = {builder_log, {.Write}}
-	mappings := [1]system.Mapping{{memory = builder_image_memory, address = storage.FILE_ADDRESS, first = storage_file_entry_first, page_count = storage_file_entry_pages}}
-	added.mappings = mappings[:]
+	mappings := [2]system.Mapping{{memory = builder_image_memory, address = storage.FILE_ADDRESS, first = storage_file_entry_first, page_count = storage_file_entry_pages}, {}}
+	added.mappings = mappings[:1]
 	values: [op.CONTEXT_VALUES]u64
+	source, size, issue := image_inputs_make(sandbox)
+	if issue != .None do return 0, issue
+	defer if source != 0 do system.close(source)
+	if source != 0 {
+		address := builder.source_address(storage_file_size, size) or { return 0, .Store_Full }
+		mappings[1] = {memory = source, address = address}
+		added.mappings = mappings[:]
+		values[builder.VALUE_SOURCE_SIZE] = size
+	}
 	seed := builder.seed_values(sandbox.recipe_hash)
 	for index in 0 ..< op.CONTEXT_VALUE_SEED_COUNT {
 		values[op.CONTEXT_VALUE_SEED + index] = seed[index]

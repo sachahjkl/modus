@@ -30,13 +30,13 @@ The host supplies the public test key and signature. The process on modus verifi
 
 Run `nix develop -c modustool machine recipes --debug --jobs=2`. For the release build, replace `--debug` with `--release`.
 
-The host prepares the build program and its source tree from the catalog. On modus, Lex reads the name from `math/module.lex`. The process registers the evaluation with `recipes`. The recipe names the source tree, the hash of the signed image's Formula builder, the module name and the build mode.
+The host packs the catalog and its source trees into the signed image. On modus, Lex evaluates the recipes for `calendar`, `agenda` and `math`. Debug builds use `outputs.catalog.modules`. Release builds use `outputs.catalog.release_modules`.
 
-The test checks that a missing tree, a different builder and a damaged build program leave no realisation. On an empty cache, `Cache_Only` reports a miss. With `Prefer_Cache`, a separate process reads the input store and writes `module` and `debug` to an empty store.
+The test first requests `agenda` without a cached `calendar`. The service must return `Input_Absent` and leave no realisation. The test then builds `calendar`. Its `module` output supplies the import for `agenda`.
+
+For each recipe, `Cache_Only` reports a miss. With `Prefer_Cache`, an isolated Formula process generates the build program and its closed source table. It writes `module` and `debug` to an empty store.
 
 The test compares every module byte with the host file. It checks the debug object's procedure table and module hash. A second `Cache_Only` request must return the same output tree. Changing the mode must give a miss.
-
-This test covers a prepared module without imports. The unprepared catalog recipe has a separate hash. It names source folders and dependencies instead of a generated build program.
 
 ## Historical build with Odin
 

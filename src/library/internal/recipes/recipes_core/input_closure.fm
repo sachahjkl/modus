@@ -176,7 +176,6 @@ seen_add :: proc "contextless" (walk: ^Input_Closure, hash: blake3.Hash) -> ^See
 	return &walk.seen[walk.seen_count - 1]
 }
 
-@(private = "file")
 closure_taken :: proc "contextless" (walk: ^Input_Closure, hash: blake3.Hash) -> bool {
 	seen, _ := seen_find(walk, hash)
 	return seen != nil && seen.taken

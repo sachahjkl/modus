@@ -1068,7 +1068,7 @@ Do not use: system recipe, module derivation, module package.
 
 The module build is the builder of a module recipe, named by the hash of the context `"modus builder module v1"`, and written `module_build({ … })` in Lex.
 
-On a cache miss, the service `recipes` can run a prepared module recipe in a separate process. The signed image supplies `formula_builder`. The recipe must name its hash and the closed source tree. Without a matching builder, the service returns `Builder_Absent`.
+On a cache miss, the service `recipes` can run `formula_builder` from the signed image in a separate process. The builder checks the compiler, standard library and tool trees. It generates the program from the module description and sources. Each import names the `module` output of another recipe.
 
 The design: `src/md/features/module_descriptions.md`, "The module build before the toolchain seed".
 

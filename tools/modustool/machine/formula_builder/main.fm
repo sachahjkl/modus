@@ -5,7 +5,7 @@
 #import "modus:contract/blake3"
 #import "modus:contract/call_outcome"
 #import "modus:contract/debug_object"
-lex :: #import "modus:contract/declaration_eval"
+#import "modus:contract/modus_source"
 #import "modus:contract/errors"
 #import "modus:contract/format_header"
 module :: #import "modus:contract/module"
@@ -18,10 +18,11 @@ pr :: #import "modus:contract/plans_recipes"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
+#import "std:sort"
 
 Job :: struct {
 	input, output: storage.Client,
-	root: blake3.Hash,
+	catalog: Catalog,
 	name: string,
 	release, done: bool,
 	arena: memory.Arena,
@@ -33,6 +34,9 @@ room :: proc "contextless" (data: rawptr, size: int) -> ([]u8, bool) {
 }
 
 read_object :: proc(job: ^Job, hash: blake3.Hash) -> ([]u8, bool) {
+	if len(job.catalog.pack) != 0 {
+		if entry, found := modus_source.find_object_any_kind(job.catalog.pack, hash); found do return entry.bytes, true
+	}
 	key := pr.blob_object_name(hash)
 	bytes, outcome, _ := storage.read_whole(&job.input, storage.ROOT, pr.private_object_name_text(&key), room, rawptr(&job.arena))
 	return bytes, outcome == .Read
@@ -56,6 +60,7 @@ read_sources :: proc(job: ^Job, hash: blake3.Hash, prefix: string) -> bool {
 			child := strings.concatenate([]string{path, "/"}, memory.arena_allocator(&job.arena)) or { return false }
 			if !read_sources(job, entry.hash, child) do return false
 		case .Object:
+			if strings.has_suffix(name, "_test.fm") || strings.contains(name, "_test_") do continue
 			source := read_object(job, entry.hash) or { return false }
 			if blake3.hash(source) != entry.hash do return false
 			if collections.append(&job.files, checker.Source_Override{path = path, source = transmute(string)source}) != .None do return false
@@ -106,19 +111,12 @@ compile :: proc(job: ^Job) -> bool {
 	defer os.arena_release(job.arena)
 	alloc := memory.arena_allocator(&job.arena)
 	job.files = collections.array_make(checker.Source_Override, 0, alloc)
-	if !read_sources(job, job.root, "") do return false
+	view :: "build/tool/work/src"
+	if !prepare(job, view) do return false
 	files := collections.to_slice(&job.files)
 	// Tree order is component order. The compiler compares complete paths.
-	for i in 1 ..< len(files) {
-		item := files[i]
-		j := i
-		for j > 0 && files[j-1].path > item.path {
-			files[j] = files[j-1]
-			j -= 1
-		}
-		files[j] = item
-	}
-	view :: "build/tool/work/src"
+	less :: proc(a, b: checker.Source_Override) -> bool { return a.path < b.path }
+	sort.sort_slice(files, less)
 	root := strings.concatenate([]string{view, "/mod_build_", job.name, "_gen.fm"}, alloc) or { return false }
 	output := strings.concatenate([]string{job.name, ".module"}, alloc) or { return false }
 	bindings := [?]module_build.Binding{
@@ -137,34 +135,12 @@ worker :: proc "c" (parameter: rawptr) -> ! {
 	system.thread_stop()
 }
 
-parse :: proc "contextless" (job: ^Job, args: []u8) -> bool {
-	r := lex.Output_Reader{bytes = args}
-	if tag, issue := lex.output_read_tag(&r); issue != .None || tag != .Record do return false
-	if count, issue := lex.output_read_u32(&r); issue != .None || count != 2 do return false
-	mode := lex.output_read_string(&r) or { return false }
-	if mode != "mode" do return false
-	if tag, issue := lex.output_read_tag(&r); issue != .None || tag != .Text do return false
-	value := lex.output_read_string(&r) or { return false }
-	if value != "release" && value != "debug" do return false
-	job.release = value == "release"
-	key := lex.output_read_string(&r) or { return false }
-	if key != "name" do return false
-	if tag, issue := lex.output_read_tag(&r); issue != .None || tag != .Text do return false
-	job.name = lex.output_read_string(&r) or { return false }
-	return r.offset == len(args) && tree_hash.tree_name_validate(transmute([]u8)job.name) == .None
-}
-
 @(export, link_name = "build")
 build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments: ^system.Bytes_To_Read, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	if inputs == nil || arguments == nil || arguments.bytes == nil || arguments.count > pr.MAX_RECIPE_ARG_BYTES do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2)
 	job: Job
-	if !parse(&job, arguments.bytes[:arguments.count]) do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2)
-	rows := system.table_records(inputs)
-	if len(rows) != 2 do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Objects, 1)
-	for &row in rows {
-		if system.name_of(row.name[:]) == "sources" && row.kind == pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Tree) do job.root = blake3.Hash(row.hash)
-	}
-	if object_cache.hash_is_zero(job.root) do return call_outcome.fail(error, .Argument_Refused, .Absent, .Objects, 1)
+	job.catalog.rows = system.table_records(inputs)
+	job.catalog.arguments = arguments.bytes[:arguments.count]
 	opened: bool
 	job.input, job.output, opened = storage.builder_stores_open(system.context_record())
 	if !opened do return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store, 0)

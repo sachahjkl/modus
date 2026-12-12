@@ -1,5 +1,5 @@
 // Full Multi-Scenario Pure-Formula QEMU/OVMF Machine Harness
-// (`modustool machine <boot|formula|console|desktop|bootstrap_chain|list|all>`):
+// (`modustool machine <boot|formula|recipes|console|desktop|bootstrap_chain|list|all>`):
 //   - Drives live headless QEMU/OVMF instances over COM1 (kernel/service log)
 //     and interactive COM2 (`serial_terminal` stdin/stdout pipes) or QMP TCP
 //     using `formula:linux` pipes + bounded `poll_wait` (zero fixed sleeps!).
@@ -721,7 +721,7 @@ build_console_scenario_volume :: proc(
 	rows := [2]Start_Row_Spec{{name = "console", usable_needed = true}, {}}
 	if recipes {
 		compiler := build_formula_builder(arena, tc, work_dir, release) or { return "", 0, false }
-		probe := build_recipe_probe(arena, tc, work_dir, release, all_mods) or { return "", 0, false }
+		probe := build_recipe_probe(arena, tc, work_dir, release) or { return "", 0, false }
 		if collections.append(&bmods, compiler) != .None || collections.append(&bmods, probe) != .None do return "", 0, false
 		mod_slice = collections.to_slice(&bmods)
 		rows[1].name = probe.name
@@ -730,13 +730,18 @@ build_console_scenario_volume :: proc(
 	// Build the ordinary console before adding the process that compares it.
 	for count in (2 if recipes else 1) ..< len(rows) + 1 {
 		start := encode_start_list_v6(arena, rows[:count]) or { return "", 0, false }
-		resources := [3]Boot_Image_File{
+		resources := [4]Boot_Image_File{
 			{name = "start_list", data = start},
 			{name = "rescue_list", data = start},
 			{name = "image_tree", data = tree},
 		}
 		proof: boot_image.Proof
-		image := boot_image.encode(arena, kbytes, mod_slice, resources[:], &proof, &seed) or { return "", 0, false }
+		resource_count := 3
+		if recipes {
+			resources[resource_count] = catalog_source(arena) or { return "", 0, false }
+			resource_count += 1
+		}
+		image := boot_image.encode(arena, kbytes, mod_slice, resources[:resource_count], &proof, &seed) or { return "", 0, false }
 		if os.write_entire_file(img_path, image) != .None do return "", 0, false
 		if !formula || count == len(rows) do break
 		reference := build_boot_formula(arena, tc, release, kres.module_path, img_path, work_dir)
@@ -971,11 +976,11 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	}
 
 	if recipes {
-		if _, ok := qemu_session_wait_for(arena, &sess, "[recipe_probe] verified math", 0, timeout_ms); !ok {
+		if _, ok := qemu_session_wait_for(arena, &sess, "[recipe_probe] verified catalog", 0, timeout_ms); !ok {
 			print_session_failure(arena, "recipes", &sess)
 			return false
 		}
-		out_str("modustool: [PASS] recipes: math cache miss, isolated build, module and debug verified, cache-only hit\n")
+		out_str("modustool: [PASS] recipes: calendar, agenda and math cache miss, isolated build, module and debug verified, cache-only hit\n")
 	}
 	if formula {
 		if _, ok := qemu_session_wait_for(arena, &sess, "[formula_probe] formula_probe: starting", 0, timeout_ms); !ok {
@@ -1382,7 +1387,7 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 }
 
 // ============================================================================
-// CLI Entrypoint: `modustool machine <boot|formula|console|desktop|bootstrap_chain|list|all>`
+// CLI Entrypoint: `modustool machine <boot|formula|recipes|console|desktop|bootstrap_chain|list|all>`
 // ============================================================================
 
 run_machine_recipes :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {
@@ -1398,7 +1403,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("Available scenarios:\n")
 		out_str("  boot             UEFI -> Ed25519+BLAKE3 -> kernel (0-SIMD) -> usable -> clean shutdown()\n")
 		out_str("  formula          Check the Formula fixed point, recipe cache and FAT32 console volume\n")
-		out_str("  recipes          Build math through the isolated Formula builder and check the cache\n")
+		out_str("  recipes          Build catalog modules with imports and verify cache reuse\n")
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
 		out_str("  bootstrap_chain  Producer -> live HTTP BLAKE3 cache server -> cache_only consumer -> live QEMU boot\n")

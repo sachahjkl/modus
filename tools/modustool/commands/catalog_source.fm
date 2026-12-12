@@ -1,0 +1,85 @@
+#module commands
+
+#import "std:collections"
+#import "std:hash/blake3"
+#import "std:memory"
+#import "std:strings"
+#import "std:sort"
+#import "modus:contract/modus_source"
+#import "modus:contract/tree_hash"
+
+// Package raw repository inputs. Lex selects the recipes and their dependencies on modus.
+Catalog_Source :: struct {
+	arena: ^memory.Arena,
+	objects: collections.Array(modus_source.Object_Entry),
+	roots: []string,
+}
+
+catalog_folder :: proc(source: ^Catalog_Source, folder: string) -> ([32]u8, bool) {
+	arena := source.arena
+	items := list_dir(arena, folder if len(folder) > 0 else ".") or { return {}, false }
+	entries := memory.arena_allocate_slice(arena, tree_hash.Tree_Entry, len(items)) or { return {}, false }
+	n := 0
+	for item in items {
+		path := join_path(arena, folder, item.name) or { return {}, false }
+		if len(folder) == 0 do path = item.name
+		keep := false
+		for root in source.roots {
+			if path == root || (len(path) > len(root) && path[len(root)] == '/' && strings.has_prefix(path, root)) ||
+			   (len(root) > len(path) && root[len(path)] == '/' && strings.has_prefix(root, path)) {
+				keep = true
+				break
+			}
+		}
+		if !keep do continue
+		hash: [32]u8
+		kind := tree_hash.Tree_Entry_Kind.Object
+		if item.is_dir {
+			kind = .Tree
+			hash = catalog_folder(source, path) or { return {}, false }
+		} else {
+			bytes := read_file_bytes(arena, path) or { return {}, false }
+			hash = blake3.hash(bytes)
+			if collections.append(&source.objects, modus_source.Object_Entry{kind = .Blob, hash = hash, bytes = bytes}) != .None do return {}, false
+		}
+		i := n
+		for i > 0 && tree_hash.tree_entry_name(&entries[i-1]) > item.name {
+			entries[i] = entries[i-1]
+			i -= 1
+		}
+		entries[i] = tree_hash.tree_entry_make(kind, item.name, hash) or { return {}, false }
+		n += 1
+	}
+	bytes := memory.arena_allocate_bytes(arena, tree_hash.tree_encoded_size(entries[:n])) or { return {}, false }
+	_ = tree_hash.tree_encode(entries[:n], bytes) or { return {}, false }
+	hash := tree_hash.tree_hash(bytes) or { return {}, false }
+	if collections.append(&source.objects, modus_source.Object_Entry{kind = .Tree_Node, hash = hash, bytes = bytes}) != .None do return {}, false
+	return hash, true
+}
+
+catalog_source :: proc(arena: ^memory.Arena) -> (Boot_Image_File, bool) {
+	alloc := memory.arena_allocator(arena)
+	roots := [?]string{"lexicon.lex", "pins.lex", "vendor/formula_compiler", "vendor/std", "src/library", "src/runtime", "tools/modustool", "src/modules", "src/modulus", "src/bootstrap/hex0"}
+	source := Catalog_Source{arena = arena, roots = roots[:], objects = collections.array_make(modus_source.Object_Entry, 0, alloc)}
+	root := catalog_folder(&source, "") or { return {}, false }
+	objects := collections.to_slice(&source.objects)
+	less :: proc(a, b: modus_source.Object_Entry) -> bool {
+		if a.kind != b.kind do return u8(a.kind) < u8(b.kind)
+		return string(a.hash[:]) < string(b.hash[:])
+	}
+	sort.sort_slice(objects, less)
+	count := 0
+	for item in objects {
+		if count > 0 && objects[count-1].kind == item.kind && objects[count-1].hash == item.hash do continue
+		objects[count] = item
+		count += 1
+	}
+	size := modus_source.encoded_size(nil, objects[:count]) or { return {}, false }
+	data := memory.arena_allocate_bytes(arena, size) or { return {}, false }
+	_ = modus_source.encode(data, root, nil, objects[:count]) or issue {
+		err_fmt(arena, "modustool: cannot encode catalog: {}\n", u32(issue))
+		return {}, false
+	}
+	out_fmt(arena, "modustool: catalog: {} raw objects, {} bytes\n", count, size)
+	return {name = modus_source.RESOURCE_NAME, data = data}, true
+}

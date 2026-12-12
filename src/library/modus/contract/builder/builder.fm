@@ -6,6 +6,7 @@
 #module builder
 
 #import "modus:contract/blake3"
+#import "modus:contract/fixed_addresses"
 #import "modus:contract/isolated"
 op :: #import "modus:contract/operation"
 
@@ -25,6 +26,16 @@ GRANT_LOG :: op.CONTEXT_LOG // The log, with Write.
 // service recipes maps at storage.FILE_ADDRESS. The call host reads the
 // values 0 to 3 (isolated), so this one comes after them.
 VALUE_STORAGE_FILE_SIZE :: 4
+VALUE_SOURCE_SIZE :: 5
+#assert(VALUE_SOURCE_SIZE < op.CONTEXT_VALUE_SEED)
+
+// The catalog mapping immediately follows the last page of the storage file.
+source_address :: proc "contextless" (file_size, source_size: u64) -> (address: u64, ok: bool) {
+	if file_size == 0 || file_size >= fixed_addresses.RANGE_SPAN || source_size == 0 do return 0, false
+	offset := (file_size + op.PAGE_SIZE - 1) &~ u64(op.PAGE_SIZE - 1)
+	if source_size > fixed_addresses.RANGE_SPAN - offset do return 0, false
+	return fixed_addresses.STORAGE_FILE_ADDRESS + offset, true
+}
 #assert(VALUE_STORAGE_FILE_SIZE > isolated.VALUE_FILE_ADDRESS && VALUE_STORAGE_FILE_SIZE > isolated.VALUE_FILE_SIZE)
 #assert(VALUE_STORAGE_FILE_SIZE > isolated.VALUE_REPLACEMENT_OFFSET && VALUE_STORAGE_FILE_SIZE > isolated.VALUE_REPLACEMENT_COUNT)
 #assert(VALUE_STORAGE_FILE_SIZE < op.CONTEXT_VALUE_SEED)
@@ -123,7 +134,7 @@ context_check :: proc "contextless" (holds: [op.CONTEXT_HANDLES]bool, values: [o
 	}
 	for index in 0 ..< op.CONTEXT_VALUES {
 		is_seed := index >= op.CONTEXT_VALUE_SEED && index < op.CONTEXT_VALUE_SEED + op.CONTEXT_VALUE_SEED_COUNT
-		if is_seed || index == op.CONTEXT_VALUE_SEED_STRENGTH || index == VALUE_STORAGE_FILE_SIZE {
+		if is_seed || index == op.CONTEXT_VALUE_SEED_STRENGTH || index == VALUE_STORAGE_FILE_SIZE || index == VALUE_SOURCE_SIZE {
 			continue
 		}
 		if values[index] != 0 {

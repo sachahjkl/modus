@@ -126,6 +126,8 @@ Both a registered recipe and a recipe copied from the command ring use the same 
 
 A local build does not require a network device. On a machine with no network device, the start grant set of `recipes` omits the optional network endpoint. The isolated builder never gets that endpoint. The machine test uses the real private store and a new disk. It compares a module of the catalog with the host file and then requests it again with local building disabled.
 
+For a Formula call, the service can also read canonical trees and blobs from the signed `modus_source` index. It walks the recipe inputs before the call. Only reached objects enter the read-only mapping after the storage file. The child has no handle for the source image. Outputs of imported recipes still come through the input store.
+
 - **The recipes service builds it itself.** Its output is a function of the input table only, so no code of a caller runs and nothing needs a sandbox. A cache miss of such a recipe is a bounded step in the service: at most 256 entries (`MAX_RECIPE_INPUTS`), no network, no clock.
 - **Why it exists.** It joins the outputs of several recipes into one tree, the output of a lexicon with several parts, and it was the first recipe that `recipes.build` realised end to end, before builders ran in call hosts.
 - **Refused: a builder module for it.** A module that only joins hashes would need a start, a sandbox and a store "out" for 32 hashes, and its realisation would depend on the trust of its module hash. The service computes the same bytes with `tree_hash`, which each machine checks.

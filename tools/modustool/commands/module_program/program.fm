@@ -1,0 +1,1291 @@
+#module module_program
+
+#import "std:collections"
+#import "std:format"
+#import "std:hash/blake3"
+#import "std:memory"
+#import "std:strings"
+operation :: #import "modus:contract/operation"
+
+Module_Define :: struct {
+	key:   string,
+	value: string,
+}
+
+Module_Desc :: struct {
+	name:           string,
+	about:          string,
+	source:         string, // Folder relative to repo root (e.g. "src/modules/libraries/math")
+	form:           string, // "Process", "Callable", "Library", "Kernel"
+	category:       string, // Optional explicit category
+	placement:      string, // "Boot_Images", "Boot_Volume", "Data_Disk", "Host_Test"
+	boot_image:     string,
+	target:         string, // "Freestanding" (default), "Modus", "Hex0"
+	outside_source: string,
+	processes:      string,
+	menu:           string,
+	imports:        []string,
+	children:       []string,
+	defines:        []Module_Define,
+}
+
+sb_append_byte :: proc(b: ^strings.Builder, ch: u8) -> bool {
+	return strings.builder_write_byte(b, ch) == .None
+}
+
+sb_append_str :: proc(b: ^strings.Builder, text: string) -> bool {
+	_, err := strings.builder_write_string(b, text)
+	return err == .None
+}
+
+append_quoted_literal :: proc(builder: ^strings.Builder, text: string) -> bool {
+	if !sb_append_byte(builder, '"') do return false
+	bytes := transmute([]u8)text
+	for ch in bytes {
+		switch ch {
+		case '\\':
+			if !sb_append_str(builder, "\\\\") do return false
+		case '"':
+			if !sb_append_str(builder, "\\\"") do return false
+		case '\n':
+			if !sb_append_str(builder, "\\n") do return false
+		case '\r':
+			if !sb_append_str(builder, "\\r") do return false
+		case '\t':
+			if !sb_append_str(builder, "\\t") do return false
+		case:
+			if ch >= 0x20 && ch <= 0x7E {
+				if !sb_append_byte(builder, ch) do return false
+			} else {
+				if !sb_append_str(builder, "\\x") do return false
+				if _, hex_err := strings.builder_write_hex(builder, u64(ch), 2, false); hex_err != .None do return false
+			}
+		}
+	}
+	return sb_append_byte(builder, '"')
+}
+
+split_by_byte :: proc(arena: ^memory.Arena, text: string, sep: u8) -> (parts: []string, ok: bool) {
+	sep_buf := [1]u8{sep}
+	items, err := strings.split(text, transmute(string)(sep_buf[:]), memory.arena_allocator(arena))
+	return items, err == .None
+}
+
+MODULE_RUNTIME_PRELUDE_FM :: `Runtime_Binding :: struct {
+	name: string,
+	code: []u8,
+}
+
+RT_SYSTEM_ENTER :: [?]u8{0x0F, 0x05, 0xC3}
+RT_THREAD_RECORD :: [?]u8{0x65, 0x48, 0x8B, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00, 0xC3}
+RT_PORT_WRITE_8 :: [?]u8{0x89, 0xFA, 0x89, 0xF0, 0xEE, 0xC3}
+RT_PORT_READ_8 :: [?]u8{0x89, 0xFA, 0x31, 0xC0, 0xEC, 0xC3}
+RT_PORT_WRITE_32 :: [?]u8{0x89, 0xFA, 0x89, 0xF0, 0xEF, 0xC3}
+RT_PORT_READ_32 :: [?]u8{0x89, 0xFA, 0xED, 0xC3}
+RT_EXPORT_CALL :: [?]u8{
+	0x55, 0x48, 0x89, 0xE5, 0x53, 0x41, 0x54, 0x48, 0x83, 0xEC, 0x50,
+	0x49, 0x89, 0xFB, 0x49, 0x89, 0xF2, 0x48, 0x89, 0xCB,
+	0x49, 0x8B, 0x42, 0x30, 0x48, 0x89, 0x04, 0x24,
+	0x49, 0x8B, 0x42, 0x38, 0x48, 0x89, 0x44, 0x24, 0x08,
+	0x49, 0x8B, 0x42, 0x40, 0x48, 0x89, 0x44, 0x24, 0x10,
+	0x49, 0x8B, 0x42, 0x48, 0x48, 0x89, 0x44, 0x24, 0x18,
+	0x49, 0x8B, 0x42, 0x50, 0x48, 0x89, 0x44, 0x24, 0x20,
+	0x49, 0x8B, 0x42, 0x58, 0x48, 0x89, 0x44, 0x24, 0x28,
+	0x49, 0x8B, 0x42, 0x60, 0x48, 0x89, 0x44, 0x24, 0x30,
+	0x49, 0x8B, 0x42, 0x68, 0x48, 0x89, 0x44, 0x24, 0x38,
+	0x49, 0x8B, 0x42, 0x70, 0x48, 0x89, 0x44, 0x24, 0x40,
+	0x49, 0x8B, 0x42, 0x78, 0x48, 0x89, 0x44, 0x24, 0x48,
+	0xF3, 0x0F, 0x7E, 0x02, 0xF3, 0x0F, 0x7E, 0x4A, 0x08,
+	0xF3, 0x0F, 0x7E, 0x52, 0x10, 0xF3, 0x0F, 0x7E, 0x5A, 0x18,
+	0xF3, 0x0F, 0x7E, 0x62, 0x20, 0xF3, 0x0F, 0x7E, 0x6A, 0x28,
+	0xF3, 0x0F, 0x7E, 0x72, 0x30, 0xF3, 0x0F, 0x7E, 0x7A, 0x38,
+	0x49, 0x8B, 0x3A, 0x49, 0x8B, 0x72, 0x08, 0x49, 0x8B, 0x52, 0x10,
+	0x49, 0x8B, 0x4A, 0x18, 0x4D, 0x8B, 0x42, 0x20, 0x4D, 0x8B, 0x4A, 0x28,
+	0x41, 0xFF, 0xD3,
+	0x48, 0x89, 0x03, 0x48, 0x89, 0x53, 0x08,
+	0x66, 0x0F, 0xD6, 0x43, 0x10, 0x66, 0x0F, 0xD6, 0x4B, 0x18,
+	0x48, 0x83, 0xC4, 0x50, 0x41, 0x5C, 0x5B, 0x5D, 0xC3,
+}
+RT_ERASE_SECRET_BYTES :: [?]u8{
+	0x48, 0x89, 0xF8, 0x48, 0x85, 0xF6, 0x74, 0x0B,
+	0xC6, 0x07, 0x00, 0x48, 0xFF, 0xC7, 0x48, 0xFF, 0xCE, 0x75, 0xF5, 0xC3,
+}
+RT_ERASE_STACK :: [?]u8{
+	0x48, 0x8D, 0x7C, 0x24, 0xF8,
+	0x48, 0x8D, 0x8C, 0x24, 0x00, 0xC0, 0xFF, 0xFF,
+	0x31, 0xC0, 0x48, 0x89, 0x07, 0x48, 0x83, 0xEF, 0x08,
+	0x48, 0x39, 0xCF, 0x73, 0xF4, 0xC3,
+}
+RT_COPY_NO_OVERLAP :: [?]u8{0x48, 0x89, 0xF8, 0x48, 0x89, 0xD1, 0xF3, 0xA4, 0xC3}
+RT_COPY_OVERLAP :: [?]u8{
+	0x48, 0x89, 0xF8, 0x48, 0x89, 0xD1, 0x48, 0x39, 0xF7, 0x76, 0x18,
+	0x4C, 0x8D, 0x04, 0x16, 0x4C, 0x39, 0xC7, 0x73, 0x0F, 0xFD,
+	0x48, 0x8D, 0x74, 0x16, 0xFF, 0x48, 0x8D, 0x7C, 0x17, 0xFF,
+	0xF3, 0xA4, 0xFC, 0xC3, 0xF3, 0xA4, 0xC3,
+}
+RT_FILL_BYTES :: [?]u8{0x49, 0x89, 0xF8, 0x89, 0xF0, 0x48, 0x89, 0xD1, 0xF3, 0xAA, 0x4C, 0x89, 0xC0, 0xC3}
+
+align_up_16 :: proc(value: int) -> int {
+	return (value + 15) & ~int(15)
+}
+
+sort_u64 :: proc(values: []u64) {
+	for i := 1; i < len(values); i += 1 {
+		key := values[i]
+		j := i - 1
+		for j >= 0 && values[j] > key {
+			values[j + 1] = values[j]
+			j -= 1
+		}
+		values[j + 1] = key
+	}
+}
+`
+
+Discovered_Field :: struct {
+	name:     string,
+	offset:   u32,
+	type_lit: string, // ".Integer", ".Bytes", or ".Text"
+	detail:   u32,    // 0 for 8-byte Integer, byte size for narrower Integer, Bytes, or Text
+	unsigned: bool,
+	kind_lit: string, // e.g. ".Hash" for value_kinds.Hash_Field; empty for .Plain
+}
+
+Discovered_Record :: struct {
+	name:   string,
+	size:   u32,
+	fields: []Discovered_Field,
+}
+
+Discovered_Export :: struct {
+	link_name:          string,
+	proc_name:          string,
+	param_types:        []string, // e.g. ".Integer", ".Text", ".Table", ".Bytes"
+	param_names:        []string,
+	param_directions:   []string,
+	param_record_names: []string, // non-empty for ".Table" parameters
+	param_rights: []u32,
+	result_type:        string,   // e.g. ".Integer", ".Text", ".Table", or ""
+	result_record_name: string,   // non-empty for ".Table" results
+	has_error_record:   bool,
+}
+
+find_discovered_record :: proc(records: []Discovered_Record, name: string) -> ^Discovered_Record {
+	for i in 0 ..< len(records) {
+		if records[i].name == name {
+			return &records[i]
+		}
+	}
+	return nil
+}
+
+parse_record_field_type :: proc(raw_type: string) -> (type_lit: string, size: u32, align: u32, detail: u32, unsigned: bool, kind_lit: string, ok: bool) {
+	t := strings.trim_space(raw_type)
+	if t == "i64" || t == "int" || strings.has_prefix(t, "value_kinds.Size_") || strings.has_prefix(t, "value_kinds.Time_") || strings.has_prefix(t, "value_kinds.Date_") {
+		return ".Integer", 8, 8, 0, false, "", true
+	}
+	if t == "u64" || (strings.has_prefix(t, "plans_recipes_status.") && strings.has_suffix(t, "_Word")) {
+		return ".Integer", 8, 8, 0, true, "", true
+	}
+	if t == "i32" {
+		return ".Integer", 4, 4, 4, false, "", true
+	}
+	if t == "u32" {
+		return ".Integer", 4, 4, 4, true, "", true
+	}
+	if t == "i16" {
+		return ".Integer", 2, 2, 2, false, "", true
+	}
+	if t == "u16" {
+		return ".Integer", 2, 2, 2, true, "", true
+	}
+	if t == "i8" {
+		return ".Integer", 1, 1, 1, false, "", true
+	}
+	if t == "u8" || t == "bool" {
+		return ".Integer", 1, 1, 1, true, "", true
+	}
+	if t == "value_kinds.Hash_Field" {
+		return ".Bytes", 32, 1, 32, false, ".Hash", true
+	}
+	if strings.has_prefix(t, "[") && strings.has_suffix(t, "]u8") {
+		num_str := strings.trim_space(t[1 : len(t) - 3])
+		if len(num_str) > 0 {
+			n: u32 = 0
+			valid := true
+			for ch in transmute([]u8)num_str {
+				if ch < '0' || ch > '9' {
+					valid = false
+					break
+				}
+				n = n * 10 + u32(ch - '0')
+			}
+			if valid && n > 0 && n <= 4096 {
+				return ".Text", n, 1, n, false, "", true
+			}
+		}
+	}
+	return "", 0, 0, 0, false, "", false
+}
+
+scan_module_records :: proc(arena: ^memory.Arena, texts: []string) -> []Discovered_Record {
+	recs := collections.array_make(Discovered_Record, 0, memory.arena_allocator(arena))
+
+	for text in texts {
+		lines := split_by_byte(arena, text, '\n') or { continue }
+
+		i := 0
+		for i < len(lines) {
+			trimmed := strings.trim_space(strip_line_comment(lines[i]))
+			i += 1
+			dc := strings.index_string(trimmed, "::")
+			if dc <= 0 do continue
+			sname := strings.trim_space(trimmed[:dc])
+			after := strings.trim_space(trimmed[dc + 2:])
+			if !strings.has_prefix(after, "struct") || strings.index_byte(after, '{') < 0 do continue
+			if len(sname) == 0 do continue
+			valid_ident := true
+			for ch in transmute([]u8)sname {
+				if !is_ident_char(ch) {
+					valid_ident = false
+					break
+				}
+			}
+			if !valid_ident || find_discovered_record(collections.to_slice(&recs), sname) != nil do continue
+
+			// Collect lines until the matching closing brace of this struct.
+			fields := collections.array_make(Discovered_Field, 0, memory.arena_allocator(arena))
+			offset: u32 = 0
+			max_align: u32 = 1
+			rec_ok := true
+			closed := strings.index_byte(after, '}') >= 0
+			if closed {
+				// Single-line empty or simple struct: skip unless it has fields.
+				rec_ok = false
+			}
+			for !closed && i < len(lines) {
+				fl := strings.trim_space(strip_line_comment(lines[i]))
+				i += 1
+				if fl == "}" || strings.has_prefix(fl, "}") {
+					closed = true
+					break
+				}
+				if len(fl) == 0 do continue
+				if strings.has_suffix(fl, ",") {
+					fl = strings.trim_space(fl[:len(fl) - 1])
+				}
+				colon := strings.index_byte(fl, ':')
+				if colon <= 0 {
+					rec_ok = false
+					continue
+				}
+				names_part := strings.trim_space(fl[:colon])
+				type_part := strings.trim_space(fl[colon + 1:])
+				tlit, fsize, falign, fdet, funsigned, fkind, fok := parse_record_field_type(type_part)
+				if !fok {
+					rec_ok = false
+					continue
+				}
+				fnames, _ := split_by_byte(arena, names_part, ',')
+				for raw_fn in fnames {
+					fn := strings.trim_space(raw_fn)
+					if len(fn) == 0 do continue
+					offset = (offset + falign - 1) & ~(falign - 1)
+					if falign > max_align do max_align = falign
+					cl_fn, _ := memory.arena_clone_string(arena, fn)
+					_ = collections.append(&fields, Discovered_Field{
+						name     = cl_fn,
+						offset   = offset,
+						type_lit = tlit,
+						detail   = fdet,
+						unsigned = funsigned,
+						kind_lit = fkind,
+					})
+					offset += fsize
+				}
+			}
+			if closed && rec_ok && len(collections.to_slice(&fields)) > 0 {
+				total_size := (offset + max_align - 1) & ~(max_align - 1)
+				cl_sn, _ := memory.arena_clone_string(arena, sname)
+				_ = collections.append(&recs, Discovered_Record{
+					name   = cl_sn,
+					size   = total_size,
+					fields = collections.to_slice(&fields),
+				})
+			}
+		}
+	}
+	return collections.to_slice(&recs)
+}
+
+find_matching_paren :: proc(s: string, open_idx: int) -> int {
+	depth := 0
+	for i := open_idx; i < len(s); i += 1 {
+		if s[i] == '(' {
+			depth += 1
+		} else if s[i] == ')' {
+			depth -= 1
+			if depth == 0 do return i
+		}
+	}
+	return -1
+}
+
+split_top_level_commas :: proc(arena: ^memory.Arena, s: string) -> []string {
+	out := collections.array_make(string, 0, memory.arena_allocator(arena))
+	pdepth := 0
+	bdepth := 0
+	start := 0
+	for i := 0; i < len(s); i += 1 {
+		ch := s[i]
+		if ch == '(' do pdepth += 1
+		else if ch == ')' && pdepth > 0 do pdepth -= 1
+		else if ch == '[' do bdepth += 1
+		else if ch == ']' && bdepth > 0 do bdepth -= 1
+		else if ch == ',' && pdepth == 0 && bdepth == 0 {
+			_ = collections.append(&out, strings.trim_space(s[start:i]))
+			start = i + 1
+		}
+	}
+	tail := strings.trim_space(s[start:])
+	if len(tail) > 0 {
+		_ = collections.append(&out, tail)
+	}
+	return collections.to_slice(&out)
+}
+
+extract_table_elem_type :: proc(ptype: string, prefix: string) -> (elem: string, ok: bool) {
+	idx := strings.index_string(ptype, prefix)
+	if idx < 0 do return "", false
+	open := idx + len(prefix)
+	if open >= len(ptype) || ptype[open] != '(' do return "", false
+	close := find_matching_paren(ptype, open)
+	if close <= open + 1 do return "", false
+	return strings.trim_space(ptype[open + 1 : close]), true
+}
+
+parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string, records: []Discovered_Record) -> (ptypes: []string, pnames: []string, pdirs: []string, precs: []string, rights: []u32, rtype: string, rrec: string, has_err: bool) {
+	// Parse isolated service exports whose return mentions Call_Outcome, OR
+	// infallible table/text/record service exports taking `result: ^...` (such as
+	// `storage.usage :: proc "c" (result: ^[]Usage) -> i64` or `date.now :: proc "c" (result: ^Date)`).
+	if !strings.contains(after_proc, "Call_Outcome") && !strings.contains(after_proc, "result: ^") {
+		return nil, nil, nil, nil, nil, "", "", false
+	}
+	lp := strings.index_byte(after_proc, '(')
+	if lp < 0 do return nil, nil, nil, nil, nil, "", "", false
+	rp := find_matching_paren(after_proc, lp)
+	if rp < 0 do return nil, nil, nil, nil, nil, "", "", false
+	plist := strings.trim_space(after_proc[lp + 1 : rp])
+	t_arr := collections.array_make(string, 0, memory.arena_allocator(arena))
+	n_arr := collections.array_make(string, 0, memory.arena_allocator(arena))
+	d_arr := collections.array_make(string, 0, memory.arena_allocator(arena))
+	rights_arr := collections.array_make(u32, 0, memory.arena_allocator(arena))
+	r_arr := collections.array_make(string, 0, memory.arena_allocator(arena))
+	pending_names := collections.array_make(string, 0, memory.arena_allocator(arena))
+	has_result_text := false
+	result_table_rec := ""
+	result_record_rec := ""
+	if len(plist) > 0 {
+		parts := split_top_level_commas(arena, plist)
+		for raw in parts {
+			item := strings.trim_space(raw)
+			if len(item) == 0 do continue
+			colon := strings.index_byte(item, ':')
+			if colon < 0 {
+				_ = collections.append(&pending_names, item)
+				continue
+			}
+			if colon == 0 do continue
+			pname := strings.trim_space(item[:colon])
+			ptype := strings.trim_space(item[colon + 1:])
+			_ = collections.append(&pending_names, pname)
+			group := collections.to_slice(&pending_names)
+			defer collections.clear(&pending_names)
+
+			if len(group) == 1 && (pname == "error" || strings.contains(ptype, "Error_Record")) {
+				has_err = true
+				continue
+			}
+			if len(group) == 1 && pname == "result" && strings.has_prefix(ptype, "^[]") {
+				elem := strings.trim_space(ptype[3:])
+				if elem == "u8" {
+					has_result_text = true
+					continue
+				}
+				if find_discovered_record(records, elem) == nil {
+					return nil, nil, nil, nil, nil, "", "", false
+				}
+				cl_elem, _ := memory.arena_clone_string(arena, elem)
+				result_table_rec = cl_elem
+				continue
+			}
+			if len(group) == 1 && pname == "result" && strings.has_prefix(ptype, "^") {
+				elem := strings.trim_space(ptype[1:])
+				if find_discovered_record(records, elem) != nil {
+					cl_elem, _ := memory.arena_clone_string(arena, elem)
+					result_record_rec = cl_elem
+					continue
+				}
+			}
+			mtype := ""
+			mdir := ".Read"
+			mrec := ""
+			access: u32
+			if ptype == "system.Lent({.Read})" || ptype == "system.Lent({.Read, .Write})" {
+				mtype = ".Handle"
+				needed := operation.Rights{.Read}
+				if strings.contains(ptype, ".Write") do needed += {.Write}
+				access = transmute(u32)needed
+			} else if ptype == "i64" || ptype == "u64" || ptype == "int" || ptype == "u32" || ptype == "i32" || strings.has_prefix(ptype, "value_kinds.") || strings.has_prefix(ptype, "bit_set[") {
+				mtype = ".Integer"
+			} else if ptype == "^string" || ptype == "string" || ptype == "^[]u8" || ptype == "[]u8" {
+				mtype = ".Text"
+			} else if strings.contains(ptype, "Bytes_To_Read") {
+				mtype = ".Bytes"
+				mdir = ".Read"
+			} else if strings.contains(ptype, "Bytes_To_Change") {
+				mtype = ".Bytes"
+				mdir = ".Change"
+			} else if strings.contains(ptype, "Bytes_To_Append") {
+				mtype = ".Bytes"
+				mdir = ".Append"
+			} else if elem, ok := extract_table_elem_type(ptype, "Table_To_Read"); ok {
+				if find_discovered_record(records, elem) == nil do return nil, nil, nil, nil, nil, "", "", false
+				mtype = ".Table"
+				mdir = ".Read"
+				mrec, _ = memory.arena_clone_string(arena, elem)
+			} else if elem, ok := extract_table_elem_type(ptype, "Table_To_Change"); ok {
+				if find_discovered_record(records, elem) == nil do return nil, nil, nil, nil, nil, "", "", false
+				mtype = ".Table"
+				mdir = ".Change"
+				mrec, _ = memory.arena_clone_string(arena, elem)
+			} else if elem, ok := extract_table_elem_type(ptype, "Table_To_Append"); ok {
+				if find_discovered_record(records, elem) == nil do return nil, nil, nil, nil, nil, "", "", false
+				mtype = ".Table"
+				mdir = ".Append"
+				mrec, _ = memory.arena_clone_string(arena, elem)
+			} else if strings.has_prefix(ptype, "^") && find_discovered_record(records, strings.trim_space(ptype[1:])) != nil {
+				mtype = ".Record"
+				mrec, _ = memory.arena_clone_string(arena, strings.trim_space(ptype[1:]))
+			} else {
+				// Skip unsupported export types cleanly so we never emit invalid descriptors.
+				return nil, nil, nil, nil, nil, "", "", false
+			}
+			for gname in group {
+				cl_n, _ := memory.arena_clone_string(arena, gname)
+				_ = collections.append(&t_arr, mtype)
+				_ = collections.append(&n_arr, cl_n)
+				_ = collections.append(&d_arr, mdir)
+				_ = collections.append(&r_arr, mrec)
+				_ = collections.append(&rights_arr, access)
+			}
+		}
+	}
+	res := ".Integer"
+	res_rec := ""
+	if len(result_table_rec) > 0 {
+		res = ".Table"
+		res_rec = result_table_rec
+	} else if len(result_record_rec) > 0 {
+		res = ".Record"
+		res_rec = result_record_rec
+	} else if has_result_text {
+		res = ".Text"
+	}
+	return collections.to_slice(&t_arr), collections.to_slice(&n_arr), collections.to_slice(&d_arr), collections.to_slice(&r_arr), collections.to_slice(&rights_arr), res, res_rec, has_err
+}
+
+Module_Compile_Result :: struct {
+	desc:          Module_Desc,
+	ok:            bool,
+	skipped:       bool,
+	module_bytes:  int,
+	compile_ns:    i64,
+	hash:          blake3.Digest,
+	exports:       []Discovered_Export,
+	records:       []Discovered_Record,
+	error_text:    string,
+}
+
+is_ident_char :: proc "contextless" (ch: u8) -> bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'
+}
+
+scan_module_exports_and_records :: proc(arena: ^memory.Arena, texts, recipe_texts: []string) -> ([]Discovered_Export, []Discovered_Record) {
+	records := scan_module_records(arena, texts)
+	arr := collections.array_make(Discovered_Export, 0, memory.arena_allocator(arena))
+
+	has_export :: proc(arr: ^collections.Array(Discovered_Export), link: string) -> bool {
+		for item in collections.to_slice(arr) {
+			if item.link_name == link do return true
+		}
+		return false
+	}
+
+	for text in texts {
+
+		lines := split_by_byte(arena, text, '\n') or { continue }
+		// Resolve imported record names in the file that declares the export.
+		if strings.contains(text, "modus:contract/plans_recipes") {
+			for line in lines {
+				alias, path, imported := strings.cut(line, `:: #import "modus:contract/plans_recipes"`)
+				if !imported || len(strings.trim_space(path)) != 0 do continue
+				alias = strings.trim_space(alias)
+				if len(alias) == 0 do continue
+				shared := scan_module_records(arena, recipe_texts)
+				all := collections.array_make(Discovered_Record, 0, memory.arena_allocator(arena))
+				for rec in records do _ = collections.append(&all, rec)
+				for rec in shared {
+					qualified := rec
+					qualified.name = strings.concatenate({alias, ".", rec.name}, memory.arena_allocator(arena)) or { return nil, records }
+					if find_discovered_record(collections.to_slice(&all), qualified.name) == nil do _ = collections.append(&all, qualified)
+				}
+				records = collections.to_slice(&all)
+			}
+		}
+
+		pending_export := false
+		pending_link := ""
+		for line, line_idx in lines {
+			trimmed := strings.trim_space(line)
+			if len(trimmed) == 0 || strings.has_prefix(trimmed, "//") do continue
+			if strings.has_prefix(trimmed, "@(") {
+				if strings.contains(trimmed, "export") {
+					pending_export = true
+					pending_link = ""
+					ln_idx := strings.index_string(trimmed, "link_name")
+					if ln_idx >= 0 {
+						q1 := strings.index_byte(trimmed[ln_idx:], '"')
+						if q1 >= 0 {
+							rest := trimmed[ln_idx + q1 + 1:]
+							q2 := strings.index_byte(rest, '"')
+							if q2 > 0 {
+								pending_link = rest[:q2]
+							}
+						}
+					}
+				}
+				continue
+			}
+			// Check for `<ident> :: proc`
+			dc := strings.index_string(trimmed, "::")
+			if dc > 0 {
+				pname := strings.trim_space(trimmed[:dc])
+				after := strings.trim_space(trimmed[dc + 2:])
+				is_proc := strings.has_prefix(after, "proc") && (len(after) == 4 || !is_ident_char(after[4]))
+				if is_proc {
+					valid_ident := len(pname) > 0
+					for ch in transmute([]u8)pname {
+						if !is_ident_char(ch) {
+							valid_ident = false
+							break
+						}
+					}
+					if valid_ident {
+						if pending_export {
+							link := pending_link if len(pending_link) > 0 else pname
+							if !has_export(&arr, link) {
+								cl_link, _ := memory.arena_clone_string(arena, link)
+								cl_proc, _ := memory.arena_clone_string(arena, pname)
+								sig_text := after
+								if strings.index_byte(sig_text, '{') < 0 {
+									sb := strings.builder_make(0, memory.arena_allocator(arena))
+									_ = sb_append_str(&sb, after)
+									for k := line_idx + 1; k < len(lines) && k <= line_idx + 24; k += 1 {
+										next_t := strings.trim_space(lines[k])
+										if len(next_t) == 0 || strings.has_prefix(next_t, "//") do continue
+										_ = sb_append_str(&sb, " ")
+										_ = sb_append_str(&sb, next_t)
+										if strings.index_byte(next_t, '{') >= 0 do break
+									}
+									sig_text = strings.to_string(&sb)
+								}
+
+								ptypes, pnames, pdirs, precs, rights, rtype, rrec, has_err := parse_export_signature(arena, sig_text, records)
+								_ = collections.append(&arr, Discovered_Export{
+									link_name          = cl_link,
+									proc_name          = cl_proc,
+									param_types        = ptypes,
+									param_names        = pnames,
+									param_directions   = pdirs,
+									param_record_names = precs,
+									param_rights       = rights,
+									result_type        = rtype,
+									result_record_name = rrec,
+									has_error_record   = has_err,
+								})
+							}
+						} else if pname == "entry" && !has_export(&arr, "entry") {
+							_ = collections.append(&arr, Discovered_Export{link_name = "entry", proc_name = "entry"})
+						}
+					}
+				}
+			}
+			pending_export = false
+			pending_link = ""
+		}
+	}
+	return collections.to_slice(&arr), records
+}
+
+category_enum_literal :: proc "contextless" (desc: Module_Desc) -> string {
+	switch desc.category {
+	case "Application":    return ".Application"
+	case "System_Tool":    return ".System_Tool"
+	case "Developer_Tool": return ".Developer_Tool"
+	case "Service":        return ".Service"
+	case "Library":        return ".Library"
+	case "Demonstration":  return ".Demonstration"
+	case "Test":           return ".Test"
+	}
+	if strings.has_prefix(desc.source, "src/modules/applications/") do return ".Application"
+	if strings.has_prefix(desc.source, "src/modules/libraries/") do return ".Library"
+	if strings.has_prefix(desc.source, "src/modules/demonstrations/") do return ".Demonstration"
+	if strings.has_prefix(desc.source, "src/modules/tests/") do return ".Test"
+	return ".Service"
+}
+
+Module_Floor_Spec :: struct {
+	working_memory_pages: u64,
+	processes:            u64,
+	threads:              u64,
+	window_width:         u64,
+	window_height:        u64,
+	window_least_width:   u64,
+	window_least_height:  u64,
+	screen_pictures:      u64,
+	wiring_pages:         u64,
+	start_objects:        []u64,
+	start_budgets:        []u64,
+	wiring_derived:       bool,
+}
+
+Module_Cost_Info :: struct {
+	pages:         u64,
+	segment_pages: []u64,
+}
+
+parse_u64_literal :: proc "contextless" (raw: string) -> (val: u64, ok: bool) {
+	s := strings.trim_space(raw)
+	if len(s) == 0 do return 0, false
+	base: u64 = 10
+	i := 0
+	if len(s) >= 2 && s[0] == '0' {
+		if s[1] == 'x' || s[1] == 'X' {
+			base = 16
+			i = 2
+		} else if s[1] == 'o' || s[1] == 'O' {
+			base = 8
+			i = 2
+		} else if s[1] == 'b' || s[1] == 'B' {
+			base = 2
+			i = 2
+		}
+	}
+	if i >= len(s) do return 0, false
+	digits := 0
+	acc: u64 = 0
+	for i < len(s) {
+		ch := s[i]
+		i += 1
+		if ch == '_' do continue
+		d: u64 = 0
+		if ch >= '0' && ch <= '9' {
+			d = u64(ch - '0')
+		} else if ch >= 'a' && ch <= 'f' {
+			d = 10 + u64(ch - 'a')
+		} else if ch >= 'A' && ch <= 'F' {
+			d = 10 + u64(ch - 'A')
+		} else {
+			return 0, false
+		}
+		if d >= base do return 0, false
+		acc = acc * base + d
+		digits += 1
+	}
+	return acc, digits > 0
+}
+
+strip_line_comment :: proc "contextless" (line: string) -> string {
+	in_str := false
+	esc := false
+	for i := 0; i < len(line); i += 1 {
+		ch := line[i]
+		if in_str {
+			if esc {
+				esc = false
+			} else if ch == '\\' {
+				esc = true
+			} else if ch == '"' {
+				in_str = false
+			}
+			continue
+		}
+		if ch == '"' {
+			in_str = true
+			continue
+		}
+		if ch == '/' && i + 1 < len(line) && line[i + 1] == '/' {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+extract_brace_body :: proc(arena: ^memory.Arena, text: string, start_pos: int) -> (body: string, ok: bool) {
+	open_idx := -1
+	i := start_pos
+	for i < len(text) {
+		if text[i] == '/' && i + 1 < len(text) && text[i + 1] == '/' {
+			for i < len(text) && text[i] != '\n' do i += 1
+			continue
+		}
+		if text[i] == '{' {
+			open_idx = i
+			break
+		}
+		if text[i] == '\n' do return "", false
+		i += 1
+	}
+	if open_idx < 0 do return "", false
+	depth := 0
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	j := open_idx + 1
+	for j < len(text) {
+		ch := text[j]
+		if ch == '/' && j + 1 < len(text) && text[j + 1] == '/' {
+			for j < len(text) && text[j] != '\n' do j += 1
+			continue
+		}
+		if ch == '{' {
+			depth += 1
+			_ = sb_append_byte(&b, ch)
+		} else if ch == '}' {
+			if depth == 0 {
+				return strings.to_string(&b), true
+			}
+			depth -= 1
+			_ = sb_append_byte(&b, ch)
+		} else {
+			_ = sb_append_byte(&b, ch)
+		}
+		j += 1
+	}
+	return "", false
+}
+
+resolve_budget_atom :: proc(consts: ^collections.Map(string, u64), raw: string) -> (val: u64, ok: bool) {
+	s := strings.trim_space(raw)
+	if len(s) == 0 do return 0, false
+	if v, pok := parse_u64_literal(s); pok do return v, true
+	return collections.get(consts, s)
+}
+
+scan_module_floor_spec :: proc(arena: ^memory.Arena, texts: []string, root_ring: bool) -> Module_Floor_Spec {
+	spec: Module_Floor_Spec
+
+	consts := collections.map_make(string, u64, 0, memory.arena_allocator(arena))
+	sources := collections.array_make(string, 0, memory.arena_allocator(arena))
+
+	// Pass 1: read all non-test `.fm` sources and collect package-level integer literal constants.
+	for text in texts {
+		_ = collections.append(&sources, text)
+
+		lines := split_by_byte(arena, text, '\n') or { continue }
+		for line in lines {
+			if len(line) == 0 || line[0] == ' ' || line[0] == '\t' do continue
+			code := strings.trim_space(strip_line_comment(line))
+			if len(code) == 0 do continue
+			dc := strings.index_string(code, "::")
+			if dc <= 0 do continue
+			lhs := strings.trim_space(code[:dc])
+			rhs := strings.trim_space(code[dc + 2:])
+			valid_ident := len(lhs) > 0
+			for ch in transmute([]u8)lhs {
+				if !is_ident_char(ch) {
+					valid_ident = false
+					break
+				}
+			}
+			if !valid_ident do continue
+			if v, pok := parse_u64_literal(rhs); pok {
+				cl_k, _ := memory.arena_clone_string(arena, lhs)
+				_ = collections.set(&consts, cl_k, v)
+			}
+		}
+	}
+
+	start_objs := collections.array_make(u64, 0, memory.arena_allocator(arena))
+	start_buds := collections.array_make(u64, 0, memory.arena_allocator(arena))
+	uses_wire := false
+
+	// Pass 2: parse MODULE_BUDGET, MODULE_START_OBJECTS, MODULE_START_BUDGETS, and Wire calls.
+	for text in collections.to_slice(&sources) {
+		if strings.contains(text, "Root_Command.Wire") ||
+		   strings.contains(text, "Wire_Step.List_Page") ||
+		   strings.contains(text, "Wire_Step.Apply") ||
+		   strings.contains(text, "(.Wire") {
+			uses_wire = true
+		}
+
+		// Scan top-level declarations line by line using byte offsets into `text`.
+		pos := 0
+		for pos < len(text) {
+			nl := strings.index_byte(text[pos:], '\n')
+			line_end := pos + nl if nl >= 0 else len(text)
+			line := text[pos:line_end]
+			if len(line) > 0 && line[0] != ' ' && line[0] != '\t' {
+				if strings.has_prefix(line, "MODULE_BUDGET") &&
+				   len(line) > len("MODULE_BUDGET") && !is_ident_char(line[len("MODULE_BUDGET")]) {
+					if body, bok := extract_brace_body(arena, text, pos); bok {
+						items, iok := split_by_byte(arena, body, ',')
+						if iok {
+							for item in items {
+								it := strings.trim_space(item)
+								if len(it) == 0 do continue
+								eq := strings.index_byte(it, '=')
+								if eq <= 0 do continue
+								fk := strings.trim_space(it[:eq])
+								fv := strings.trim_space(it[eq + 1:])
+								if val, vok := resolve_budget_atom(&consts, fv); vok {
+									switch fk {
+									case "working_memory_pages": spec.working_memory_pages = val
+									case "processes":            spec.processes = val
+									case "threads":              spec.threads = val
+									case "window_width":         spec.window_width = val
+									case "window_height":        spec.window_height = val
+									case "window_least_width":   spec.window_least_width = val
+									case "window_least_height":  spec.window_least_height = val
+									case "screen_pictures":      spec.screen_pictures = val
+									case "wiring_pages":         spec.wiring_pages = val
+									}
+								}
+							}
+						}
+					}
+				} else if strings.has_prefix(line, "MODULE_START_OBJECTS") &&
+				   len(line) > len("MODULE_START_OBJECTS") && !is_ident_char(line[len("MODULE_START_OBJECTS")]) {
+					if body, bok := extract_brace_body(arena, text, pos); bok {
+						items, iok := split_by_byte(arena, body, ',')
+						if iok {
+							for item in items {
+								if val, vok := resolve_budget_atom(&consts, item); vok {
+									_ = collections.append(&start_objs, val)
+								}
+							}
+						}
+					}
+				} else if strings.has_prefix(line, "MODULE_START_BUDGETS") &&
+				   len(line) > len("MODULE_START_BUDGETS") && !is_ident_char(line[len("MODULE_START_BUDGETS")]) {
+					if body, bok := extract_brace_body(arena, text, pos); bok {
+						items, iok := split_by_byte(arena, body, ',')
+						if iok {
+							for item in items {
+								if val, vok := resolve_budget_atom(&consts, item); vok {
+									_ = collections.append(&start_buds, val)
+								}
+							}
+						}
+					}
+				}
+			}
+			pos = line_end + 1
+		}
+	}
+
+	spec.start_objects = collections.to_slice(&start_objs)
+	spec.start_budgets = collections.to_slice(&start_buds)
+	if spec.wiring_pages == 0 && uses_wire && root_ring {
+		spec.wiring_derived = true
+	}
+	return spec
+}
+
+generate_module_build_fm :: proc(
+	arena: ^memory.Arena,
+	desc: Module_Desc,
+	rel_src: string,
+	exports: []Discovered_Export,
+	dep_results: []^Module_Compile_Result,
+	floor_spec: Module_Floor_Spec = {},
+	import_costs: []Module_Cost_Info = nil,
+	records: []Discovered_Record = nil,
+	c_load: string = "",
+	c_segments: string = "",
+	c_segment_count: int = 0,
+) -> string {
+	has_entry := false
+	for exp in exports {
+		if exp.link_name == "entry" do has_entry = true
+	}
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&b, "#module build\n\n#import \"base:compiler\"\n#import \"std:binary/module_image\"\nmodule :: #import \"modus:contract/module\"\nwriter :: #import \"std:binary/modus\"\n")
+	if has_entry {
+		_ = sb_append_str(&b, "op :: #import \"modus:contract/operation\"\n#import \"modus:contract/ring\"\n#import \"modus:contract/scale_factor\"\n")
+	}
+	_ = sb_append_str(&b, "\n#run build()\n\n")
+	_ = sb_append_str(&b, MODULE_RUNTIME_PRELUDE_FM)
+	_ = sb_append_str(&b, "\nbuild :: proc() {\n\tw := compiler.workspace_create()\n\tassert(compiler.workspace_set_system(w, .Modus))\n\tassert(compiler.workspace_compile(w, ")
+	_ = append_quoted_literal(&b, rel_src)
+	_ = sb_append_str(&b, "))\n\traw_image := compiler.output_image(w)\n\trodata := compiler.output_rodata_start(w)\n\tdata := compiler.output_data_start(w)\n\tplaces := compiler.output_rebases(w)\n\timage_bytes := compiler.bytes_new(len(raw_image))\n\tcopy(image_bytes, raw_image)\n\trebases_bytes := compiler.bytes_new(8 * len(places))\n\trebases := ([^]u64)(raw_data(rebases_bytes))[:len(places)]\n\tfor place, index in places do rebases[index] = u64(place)\n\tsort_u64(rebases)\n\tcursor := module_image.pages_round(u64(len(image_bytes)))\n")
+
+	// Emit inter-module import table & RIP-relative import slots if this module has imports.
+	if len(dep_results) > 0 {
+		_, _ = format.write(&b, "\timport_hashes := [{}][writer.HASH_SIZE]u8{{\n", len(dep_results))
+		for dep in dep_results {
+			_ = sb_append_str(&b, "\t\t{")
+			for byte_idx in 0 ..< 32 {
+				if byte_idx > 0 do _ = sb_append_str(&b, ", ")
+				_ = sb_append_str(&b, "0x")
+				_, _ = strings.builder_write_hex(&b, u64(dep.hash[byte_idx]), 2, false)
+			}
+			_ = sb_append_str(&b, "},\n")
+		}
+		_ = sb_append_str(&b, "\t}\n")
+
+		total_slots := 0
+		for dep in dep_results {
+			total_slots += len(dep.exports)
+		}
+		if total_slots < 1 do total_slots = 1
+		_, _ = format.write(&b, "\tslots_buffer: [{}]writer.Import_Slot\n\tslots_count := 0\n\tslots_base := cursor\n", total_slots)
+		for dep_idx in 0 ..< len(dep_results) {
+			dep := dep_results[dep_idx]
+			for exp_idx in 0 ..< len(dep.exports) {
+				exp := dep.exports[exp_idx]
+				if exp.link_name == "entry" do continue
+				// Match both the export link_name and any `module_*` foreign stub identifier
+				// declared with `@(link_name = "...")` in `modus:interface` / `modus:text_rendering`.
+				alias := ""
+				switch exp.link_name {
+				case "damage_of_draw_table_20":             alias = "module_damage_of_draw_table"
+				case "execute_draw_table_in_rectangles_20": alias = "module_execute_draw_table_in_rectangles"
+				case "draw_table_to_venus_20":              alias = "module_draw_table_to_venus"
+				case:
+					ab := strings.builder_make(0, memory.arena_allocator(arena))
+					_ = sb_append_str(&ab, "module_")
+					_ = sb_append_str(&ab, exp.link_name)
+					alias = strings.to_string(&ab)
+				}
+				_ = sb_append_str(&b, "\t{\n\t\tslot_assigned := false\n\t\tslot_offset := u64(0)\n\t\tfor p_idx in 0 ..< compiler.procedure_count(w) {\n\t\t\tif compiler.procedure_size(w, p_idx) == 6 && (compiler.procedure_name(w, p_idx) == ")
+				_ = append_quoted_literal(&b, exp.link_name)
+				_ = sb_append_str(&b, " || compiler.procedure_name(w, p_idx) == ")
+				_ = append_quoted_literal(&b, alias)
+				_ = sb_append_str(&b, ") {\n\t\t\t\tstub := compiler.procedure_start(w, p_idx)\n\t\t\t\tassert(stub >= 0 && stub + 6 <= rodata)\n\t\t\t\tif !slot_assigned {\n\t\t\t\t\tslot_offset = slots_base + u64(slots_count) * 8\n")
+				_, _ = format.write(&b, "\t\t\t\t\tslots_buffer[slots_count] = writer.Import_Slot{{memory_offset = slot_offset, import_index = {}, export_index = {}}}\n\t\t\t\t\tslots_count += 1\n\t\t\t\t\tslot_assigned = true\n\t\t\t\t}}\n\t\t\t\tdisp := i64(slot_offset) - i64(stub + 6)\n\t\t\t\trel := u32(i32(disp))\n\t\t\t\timage_bytes[stub + 0] = 0xFF\n\t\t\t\timage_bytes[stub + 1] = 0x25\n\t\t\t\timage_bytes[stub + 2] = u8(rel)\n\t\t\t\timage_bytes[stub + 3] = u8(rel >> 8)\n\t\t\t\timage_bytes[stub + 4] = u8(rel >> 16)\n\t\t\t\timage_bytes[stub + 5] = u8(rel >> 24)\n\t\t\t}}\n\t\t}}\n\t}}\n", dep_idx + 1, exp_idx + 1)
+			}
+		}
+		_ = sb_append_str(&b, "\timport_slots := slots_buffer[:slots_count]\n\tif slots_count > 0 { cursor += module_image.pages_round(u64(slots_count) * 8) }\n")
+	}
+
+	// Bind referenced runtime assembly routines.
+	_ = sb_append_str(&b, `	rt_sys_enter := RT_SYSTEM_ENTER
+	rt_thread_rec := RT_THREAD_RECORD
+	rt_pw8 := RT_PORT_WRITE_8
+	rt_pr8 := RT_PORT_READ_8
+	rt_pw32 := RT_PORT_WRITE_32
+	rt_pr32 := RT_PORT_READ_32
+	rt_exp_call := RT_EXPORT_CALL
+	rt_erase_sec := RT_ERASE_SECRET_BYTES
+	rt_erase_stk := RT_ERASE_STACK
+	rt_copy_no := RT_COPY_NO_OVERLAP
+	rt_copy_ov := RT_COPY_OVERLAP
+	rt_fill := RT_FILL_BYTES
+	rt_bindings := [12]Runtime_Binding{
+		{name = "system_enter", code = rt_sys_enter[:]},
+		{name = "thread_record", code = rt_thread_rec[:]},
+		{name = "port_write_8", code = rt_pw8[:]},
+		{name = "port_read_8", code = rt_pr8[:]},
+		{name = "port_write_32", code = rt_pw32[:]},
+		{name = "port_read_32", code = rt_pr32[:]},
+		{name = "export_call", code = rt_exp_call[:]},
+		{name = "erase_secret_bytes", code = rt_erase_sec[:]},
+		{name = "erase_stack_below_the_caller", code = rt_erase_stk[:]},
+		{name = "copy_bytes_without_overlap", code = rt_copy_no[:]},
+		{name = "copy_bytes_with_overlap", code = rt_copy_ov[:]},
+		{name = "fill_bytes_with_value", code = rt_fill[:]},
+	}
+	bound_base := cursor
+	bound_size := 0
+	rt_proc_count := compiler.procedure_count(w)
+	for rb in rt_bindings {
+		has_stub := false
+		for p_idx in 0 ..< rt_proc_count {
+			if compiler.procedure_size(w, p_idx) == 6 && compiler.procedure_name(w, p_idx) == rb.name {
+				has_stub = true
+				break
+			}
+		}
+		if has_stub {
+			bound_size = align_up_16(bound_size) + len(rb.code)
+		}
+	}
+	bound_bytes: []u8
+	if bound_size > 0 {
+		bound_bytes = compiler.bytes_new(bound_size)
+		bound_at := 0
+		for rb in rt_bindings {
+			has_stub := false
+			for p_idx in 0 ..< rt_proc_count {
+				if compiler.procedure_size(w, p_idx) == 6 && compiler.procedure_name(w, p_idx) == rb.name {
+					has_stub = true
+					break
+				}
+			}
+			if has_stub {
+				bound_at = align_up_16(bound_at)
+				rb_offset := bound_at
+				copy(bound_bytes[rb_offset:rb_offset + len(rb.code)], rb.code)
+				bound_at += len(rb.code)
+				for p_idx in 0 ..< rt_proc_count {
+					if compiler.procedure_size(w, p_idx) == 6 && compiler.procedure_name(w, p_idx) == rb.name {
+						place := compiler.procedure_start(w, p_idx)
+						assert(place >= 0 && place + 5 <= rodata)
+						disp := i64(bound_base + u64(rb_offset)) - i64(place + 5)
+						rel := u32(i32(disp))
+						image_bytes[place + 0] = 0xE9
+						image_bytes[place + 1] = u8(rel)
+						image_bytes[place + 2] = u8(rel >> 8)
+						image_bytes[place + 3] = u8(rel >> 16)
+						image_bytes[place + 4] = u8(rel >> 24)
+					}
+				}
+			}
+		}
+		cursor += module_image.pages_round(u64(bound_size))
+	}
+`)
+	_ = sb_append_str(&b, c_load)
+	_, _ = format.write(&b, "\tsegments: [{}]writer.Segment_Part\n", 5 + c_segment_count)
+	_ = sb_append_str(&b, `	seg_count := 0
+	seg_count = module_image.segment_add(segments[:], seg_count, image_bytes, 0, rodata, {.Read, .Execute})
+	seg_count = module_image.segment_add(segments[:], seg_count, image_bytes, rodata, data, {.Read, .Write, .Read_Only_After_Load})
+	seg_count = module_image.segment_add(segments[:], seg_count, image_bytes, data, len(image_bytes), {.Read, .Write}, true)
+`)
+	if len(dep_results) > 0 {
+		_ = sb_append_str(&b, "\tif slots_count > 0 {\n\t\tsegments[seg_count] = writer.Segment_Part{memory_offset = slots_base, memory_size = module_image.pages_round(u64(slots_count) * 8), flags = {.Read, .Write, .Read_Only_After_Load}}\n\t\tseg_count += 1\n\t}\n")
+	}
+	_ = sb_append_str(&b, "\tif bound_size > 0 {\n\t\tsegments[seg_count] = writer.Segment_Part{memory_offset = bound_base, memory_size = module_image.pages_round(u64(bound_size)), flags = {.Read, .Execute}, data = bound_bytes}\n\t\tseg_count += 1\n\t}\n")
+	_ = sb_append_str(&b, c_segments)
+
+	// Exports table.
+	exp_cap := len(exports)
+	if exp_cap < 1 do exp_cap = 1
+	_, _ = format.write(&b, "\texports_buf: [{}]writer.Export_Part\n\texports_count := 0\n", exp_cap)
+	total_params := 0
+	any_error_record := false
+	for exp in exports {
+		total_params += len(exp.param_types)
+		if exp.has_error_record do any_error_record = true
+	}
+	emitted_recs := collections.array_make(Discovered_Record, 0, memory.arena_allocator(arena))
+	if any_error_record {
+		err_fields := [7]Discovered_Field{
+			{name = "kind", offset = 0, type_lit = ".Integer"},
+			{name = "unit", offset = 8, type_lit = ".Integer"},
+			{name = "operation", offset = 16, type_lit = ".Integer"},
+			{name = "argument", offset = 24, type_lit = ".Integer"},
+			{name = "value", offset = 32, type_lit = ".Integer"},
+			{name = "limit", offset = 40, type_lit = ".Integer"},
+			{name = "found", offset = 48, type_lit = ".Integer"},
+		}
+		err_f_slice, _ := memory.arena_allocate_slice(arena, Discovered_Field, 7)
+		copy(err_f_slice, err_fields[:])
+		_ = collections.append(&emitted_recs, Discovered_Record{name = "Error_Record", size = 56, fields = err_f_slice})
+	}
+	rec_index_of :: proc(emitted: ^collections.Array(Discovered_Record), available: []Discovered_Record, name: string) -> u32 {
+		if len(name) == 0 do return 0
+		slice := collections.to_slice(emitted)
+		for i in 0 ..< len(slice) {
+			if slice[i].name == name do return u32(i + 1)
+		}
+		if found := find_discovered_record(available, name); found != nil {
+			_ = collections.append(emitted, found^)
+			return u32(len(collections.to_slice(emitted)))
+		}
+		return 0
+	}
+	for exp in exports {
+		for rn in exp.param_record_names {
+			_ = rec_index_of(&emitted_recs, records, rn)
+		}
+		_ = rec_index_of(&emitted_recs, records, exp.result_record_name)
+	}
+	emitted_slice := collections.to_slice(&emitted_recs)
+	if len(emitted_slice) > 0 {
+		for rec, ri in emitted_slice {
+			_, _ = format.write(&b, "\trec_fields_{} := [{}]writer.Field_Description{{\n", ri, len(rec.fields))
+			for f in rec.fields {
+				_ = sb_append_str(&b, "\t\t{name = ")
+				_ = append_quoted_literal(&b, f.name)
+				_, _ = format.write(&b, ", offset = {}, type = {}", f.offset, f.type_lit)
+				if f.detail != 0 {
+					_, _ = format.write(&b, ", detail = {}", f.detail)
+				}
+				if f.unsigned {
+					_ = sb_append_str(&b, ", unsigned = true")
+				}
+				if len(f.kind_lit) > 0 {
+					_ = sb_append_str(&b, ", kind = ")
+					_ = sb_append_str(&b, f.kind_lit)
+				}
+				_ = sb_append_str(&b, "},\n")
+			}
+			_ = sb_append_str(&b, "\t}\n")
+		}
+		_, _ = format.write(&b, "\tall_recs := [{}]writer.Record_Description{{\n", len(emitted_slice))
+		for rec, ri in emitted_slice {
+			_ = sb_append_str(&b, "\t\t{name = ")
+			_, local, qualified := strings.cut_byte(rec.name, '.')
+			_ = append_quoted_literal(&b, local if qualified else rec.name)
+			_, _ = format.write(&b, ", size = {}, fields = rec_fields_{}[:]}},\n", rec.size, ri)
+		}
+		_ = sb_append_str(&b, "\t}\n")
+	}
+	if total_params > 0 {
+		_, _ = format.write(&b, "\tall_pt := [{}]writer.Type{{", total_params)
+		first := true
+		for exp in exports {
+			for pt in exp.param_types {
+				if !first do _ = sb_append_str(&b, ", ")
+				first = false
+				_ = sb_append_str(&b, pt)
+			}
+		}
+		_ = sb_append_str(&b, "}\n")
+		_, _ = format.write(&b, "\tall_pn := [{}]string{{", total_params)
+		first = true
+		for exp in exports {
+			for pn in exp.param_names {
+				if !first do _ = sb_append_str(&b, ", ")
+				first = false
+				_ = append_quoted_literal(&b, pn)
+			}
+		}
+		_ = sb_append_str(&b, "}\n")
+		_, _ = format.write(&b, "\tall_pd := [{}]writer.Direction{{", total_params)
+		first = true
+		for exp in exports {
+			for pd in exp.param_directions {
+				if !first do _ = sb_append_str(&b, ", ")
+				first = false
+				_ = sb_append_str(&b, pd)
+			}
+		}
+		_ = sb_append_str(&b, "}\n")
+		_, _ = format.write(&b, "\tall_pdet := [{}]u32{{", total_params)
+		first = true
+		for exp in exports {
+			for pi in 0 ..< len(exp.param_types) {
+				if !first do _ = sb_append_str(&b, ", ")
+				first = false
+				det: u32 = 0
+				if pi < len(exp.param_rights) do det = exp.param_rights[pi]
+				if pi < len(exp.param_record_names) && len(exp.param_record_names[pi]) > 0 {
+					det = rec_index_of(&emitted_recs, records, exp.param_record_names[pi])
+				}
+				_, _ = format.write(&b, "{}", det)
+			}
+		}
+		_ = sb_append_str(&b, "}\n")
+	}
+	param_off := 0
+	for exp in exports {
+		pcount := len(exp.param_types)
+		_ = sb_append_str(&b, "\t{\n\t\tp := compiler.procedure_place(w, ")
+		_ = append_quoted_literal(&b, exp.proc_name)
+		_ = sb_append_str(&b, ")\n\t\tif p >= 0 {\n")
+		_ = sb_append_str(&b, "\t\t\texports_buf[exports_count] = writer.Export_Part{name = ")
+		_ = append_quoted_literal(&b, exp.link_name)
+		_ = sb_append_str(&b, ", code_offset = u64(p)")
+		if pcount > 0 {
+			_, _ = format.write(&b, ", parameters = all_pt[{}:{}], parameter_names = all_pn[{}:{}], parameter_details = all_pdet[{}:{}], parameter_directions = all_pd[{}:{}]", param_off, param_off + pcount, param_off, param_off + pcount, param_off, param_off + pcount, param_off, param_off + pcount)
+		}
+		if len(exp.result_type) > 0 {
+			_ = sb_append_str(&b, ", result = ")
+			_ = sb_append_str(&b, exp.result_type)
+			if len(exp.result_record_name) > 0 {
+				rdet := rec_index_of(&emitted_recs, records, exp.result_record_name)
+				if rdet > 0 {
+					_, _ = format.write(&b, ", result_detail = {}", rdet)
+				}
+			}
+		}
+		if exp.has_error_record {
+			_ = sb_append_str(&b, ", error_record = 1")
+		}
+		_ = sb_append_str(&b, "}\n\t\t\texports_count += 1\n\t\t}\n\t}\n")
+		param_off += pcount
+	}
+
+	_ = sb_append_str(&b, "\tmemory_pages := cursor / module.PAGE_SIZE\n")
+	if has_entry {
+		// Exact Modus contract floor calculation matching `floor_count.odin`:
+		// address space + ready ring + self module + transitive imports + threads
+		// + window surfaces + start objects + start budgets + working memory + wiring.
+		_ = sb_append_str(&b, `	floor_load_pages: u64 = 1 + op.mapping_table_pages_most(1) + op.memory_cost(ring.pages(ring.CAPACITY)) + op.mapping_table_pages_most(ring.pages(ring.CAPACITY))
+	floor_module_pages: u64 = memory_pages
+	{
+		seg_lists: u64 = 0
+		for si in 0 ..< seg_count {
+			seg_lists += op.memory_list_pages(segments[si].memory_size / module.PAGE_SIZE)
+		}
+		whole_list := op.memory_list_pages(memory_pages)
+		floor_load_pages += (seg_lists if seg_lists > whole_list else whole_list) + op.mapping_table_pages_most(memory_pages)
+	}
+`)
+		for ic in import_costs {
+			_, _ = format.write(&b, "\t{{\n\t\timp_pages := u64({})\n\t\tfloor_module_pages += imp_pages\n\t\timp_seg_lists: u64 = 0\n", ic.pages)
+			for sp in ic.segment_pages {
+				_, _ = format.write(&b, "\t\timp_seg_lists += op.memory_list_pages(u64({}))\n", sp)
+			}
+			_ = sb_append_str(&b, "\t\timp_whole := op.memory_list_pages(imp_pages)\n\t\tfloor_load_pages += (imp_seg_lists if imp_seg_lists > imp_whole else imp_whole) + op.mapping_table_pages_most(imp_pages)\n\t}\n")
+		}
+		st_threads := floor_spec.threads
+		if st_threads < 1 do st_threads = 1
+		st_procs := floor_spec.processes
+		if st_procs < 1 do st_procs = 1
+		_, _ = format.write(&b, "\tfloor_threads := u64({})\n", st_threads)
+		_ = sb_append_str(&b, "\tfloor_thread_pages: u64 = (op.STACK_PAGES + 1 + (op.THREAD_AREA_PAGES - 1)) + (floor_threads - 1) * (op.THREAD_STACK_PAGES + (op.THREAD_AREA_PAGES - 1))\n")
+		_ = sb_append_str(&b, "\tfloor_load_pages += op.memory_list_pages(op.STACK_PAGES) + op.mapping_table_pages_most(op.STACK_PAGES) + op.mapping_table_pages_most(1) + (floor_threads - 1) * (op.memory_list_pages(op.THREAD_STACK_PAGES) + op.mapping_table_pages_most(op.THREAD_STACK_PAGES))\n")
+		_ = sb_append_str(&b, "\tfloor_window_pages: u64 = 0\n")
+		if floor_spec.window_width > 0 && floor_spec.window_height > 0 {
+			_, _ = format.write(&b, "\t{{\n\t\tbw, bh := scale_factor.window_surface_largest(i32({}), i32({}), i32({}), i32({}))\n\t\tpic_bytes := u64(bw) * u64(bh) * 4\n\t\tpic_pages := pic_bytes / module.PAGE_SIZE + u64(pic_bytes % module.PAGE_SIZE != 0)\n\t\tif pic_pages > 0 {{\n\t\t\tfloor_window_pages = pic_pages * 2\n\t\t\tfloor_load_pages += (op.memory_list_pages(pic_pages) + op.mapping_table_pages_most(pic_pages)) * 2\n\t\t}}\n\t}}\n", floor_spec.window_width, floor_spec.window_height, floor_spec.window_least_width, floor_spec.window_least_height)
+		}
+		_ = sb_append_str(&b, "\tfloor_start_obj_pages: u64 = 0\n")
+		for so in floor_spec.start_objects {
+			_, _ = format.write(&b, "\tfloor_start_obj_pages += op.memory_cost(u64({})) + op.mapping_table_pages_most(u64({}))\n", so, so)
+		}
+		children_sum: u64 = 0
+		for sb in floor_spec.start_budgets do children_sum += sb
+		_, _ = format.write(&b, "\tfloor_total_pages: u64 = u64({}) + floor_module_pages + floor_load_pages + floor_thread_pages + floor_window_pages + floor_start_obj_pages + u64({})\n\tfloor_wiring_pages: u64 = u64({})\n\tfloor_processes: u64 = u64({})\n", floor_spec.working_memory_pages, children_sum, floor_spec.wiring_pages, st_procs)
+		if floor_spec.wiring_pages == 0 && floor_spec.wiring_derived {
+			_ = sb_append_str(&b, "\tfloor_wiring_pages = floor_total_pages\n")
+		}
+		_ = sb_append_str(&b, "\tfloor_total_pages += floor_wiring_pages\n")
+	}
+	_ = sb_append_str(&b, "\tparts := writer.Module_Parts{\n\t\tsegments = segments[:seg_count],\n\t\texports = exports_buf[:exports_count],\n\t\trebases = rebases,\n")
+	if len(emitted_slice) > 0 {
+		_ = sb_append_str(&b, "\t\trecords = all_recs[:],\n")
+	}
+	if len(dep_results) > 0 {
+		_ = sb_append_str(&b, "\t\timports = import_hashes[:],\n\t\timport_slots = import_slots,\n")
+	}
+	_ = sb_append_str(&b, "\t\tabout = ")
+	about_text := desc.about
+	if len(about_text) > 150 do about_text = about_text[:150]
+	_ = append_quoted_literal(&b, about_text)
+	_ = sb_append_str(&b, ",\n\t\tcategory = ")
+	_ = sb_append_str(&b, category_enum_literal(desc))
+	_ = sb_append_str(&b, ",\n")
+	if has_entry {
+		_, _ = format.write(&b, "\t\thas_floor = true,\n\t\tfloor = {{pages = floor_total_pages, processes = floor_processes, threads = floor_threads, screen_pictures = u64({}), wiring_pages = floor_wiring_pages}},\n", floor_spec.screen_pictures)
+	}
+	_ = sb_append_str(&b, "\t}\n\tsize, refusal := writer.file_size_needed(parts)\n\tassert(refusal.refusal == .None)\n\tfile := compiler.bytes_new(int(size))\n\t_, refusal = writer.write(parts, file)\n\tassert(refusal.refusal == .None)\n\tassert(module.validate(file) == .None)\n\tassert(compiler.output_write(")
+	out_mod_b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&out_mod_b, desc.name)
+	_ = sb_append_str(&out_mod_b, ".module")
+	_ = append_quoted_literal(&b, strings.to_string(&out_mod_b))
+	_ = sb_append_str(&b, ", file, false))\n}\n")
+	return strings.to_string(&b)
+}

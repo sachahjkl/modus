@@ -16,30 +16,6 @@
 #import "std:sort"
 #import "std:strings"
 
-// One key-value define from `defines = { KEY = val }`.
-Module_Define :: struct {
-	key:   string,
-	value: string,
-}
-
-// One parsed Modus module description from a `module.lex` file.
-Module_Desc :: struct {
-	name:           string,
-	about:          string,
-	source:         string, // Folder relative to repo root (e.g. "src/modules/libraries/math")
-	form:           string, // "Process", "Callable", "Library", "Kernel"
-	category:       string, // Optional explicit category
-	placement:      string, // "Boot_Images", "Boot_Volume", "Data_Disk", "Host_Test"
-	boot_image:     string,
-	target:         string, // "Freestanding" (default), "Modus", "Hex0"
-	outside_source: string,
-	processes:      string,
-	menu:           string,
-	imports:        []string,
-	children:       []string,
-	defines:        []Module_Define,
-}
-
 // ============================================================================
 // Lexer / recursive-descent parser for `module.lex`
 // ============================================================================

@@ -5,6 +5,7 @@ pr :: #import "modus:contract/plans_recipes"
 #import "formula_compiler:checker"
 #import "std:collections"
 #import "std:hash/blake3"
+#import "std:hash/tree"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
@@ -91,40 +92,9 @@ compiler_receipt :: proc(arena: ^memory.Arena, paths: []string, driver: string, 
 	return result, true
 }
 
-build_recipe_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: string, release: bool, catalog: []Module_Desc) -> (Boot_Image_File, bool) {
-	alloc := memory.arena_allocator(arena)
-	description_path := ""
-	paths := collections.array_make(string, 0, alloc)
-	for item in catalog {
-		if item.name != "math" do continue
-		description_path = join_path(arena, item.source, "module.lex") or { return {}, false }
-		source := join_path(arena, WORK_SRC_VIEW, strings.trim_prefix(item.source, "src/")) or { return {}, false }
-		if !probe_paths(arena, &paths, WORK_SRC_VIEW + "/mod_build_math_gen.fm", "Modus") ||
-		   !probe_paths(arena, &paths, source, "Modus") do return {}, false
-	}
-	names := collections.to_slice(&paths)
-	if len(names) == 0 do return {}, false
-	sort_strings(names)
-	cwd := os.working_directory(alloc) or { return {}, false }
-	b := strings.builder_make(0, alloc)
-	_ = sb_append_str(&b, "#module recipe_probe\nbuild_release :: ")
-	_ = sb_append_str(&b, "true" if release else "false")
-	description := join_path(arena, cwd, description_path) or { return {}, false }
-	_ = sb_append_str(&b, "\ndescription_bytes := #load(")
-	_ = append_quoted_literal(&b, description)
-	_ = sb_append_str(&b, ")")
-	_ = sb_append_str(&b, "\nfiles := [?]Source{\n")
-	for name, index in names {
-		if index > 0 && names[index-1] == name do continue
-		full := join_path(arena, cwd, name) or { return {}, false }
-		_ = sb_append_str(&b, "{")
-		_ = append_quoted_literal(&b, name)
-		_ = sb_append_str(&b, ", #load(")
-		_ = append_quoted_literal(&b, full)
-		_ = sb_append_str(&b, ")},\n")
-	}
-	_ = sb_append_str(&b, "}\n")
-	inputs := [?]Boot_Image_File{{name = "sources.fm", data = transmute([]u8)strings.to_string(&b)}}
+build_recipe_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: string, release: bool) -> (Boot_Image_File, bool) {
+	mode := "#module recipe_probe\nbuild_release :: true\n" if release else "#module recipe_probe\nbuild_release :: false\n"
+	inputs := [?]Boot_Image_File{{name = "mode.fm", data = transmute([]u8)mode}}
 	built := build_outside_module(arena, tc, "tools/modustool/machine/recipe_probe", work_dir, ".", release, "vendor/formula_compiler", inputs[:])
 	if !built.ok {
 		err_str(built.error_text)
@@ -134,7 +104,25 @@ build_recipe_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: string
 	return {name = built.module_name, data = data}, true
 }
 build_formula_builder :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: string, release: bool) -> (Boot_Image_File, bool) {
-	built := build_outside_module(arena, tc, "tools/modustool/machine/formula_builder", work_dir, ".", release, "vendor/formula_compiler")
+	alloc := memory.arena_allocator(arena)
+	b := strings.builder_make(0, alloc)
+	_ = sb_append_str(&b, "#module formula_builder\nPin :: struct { name: string, hash: [32]u8 }\npins := [?]Pin{\n")
+	for pair in ([?][2]string{{"compiler", "vendor/formula_compiler"}, {"standard_library", "vendor/std"}, {"tool", "tools/modustool"}}) {
+		digest, _, issue := tree.hash_folder(pair[1], alloc)
+		if issue != .None do return {}, false
+		_ = sb_append_str(&b, "{")
+		_ = append_quoted_literal(&b, pair[0])
+		_ = sb_append_str(&b, ", {")
+		for byte in digest {
+			_ = sb_append_str(&b, "0x")
+			_, _ = strings.builder_write_hex(&b, u64(byte), 2, false)
+			_ = sb_append_str(&b, ",")
+		}
+		_ = sb_append_str(&b, "}},\n")
+	}
+	_ = sb_append_str(&b, "}\n")
+	inputs := [?]Boot_Image_File{{name = "pins.fm", data = transmute([]u8)strings.to_string(&b)}}
+	built := build_outside_module(arena, tc, "tools/modustool/machine/formula_builder", work_dir, ".", release, "vendor/formula_compiler", inputs[:])
 	if !built.ok {
 		err_str(built.error_text)
 		return {}, false
