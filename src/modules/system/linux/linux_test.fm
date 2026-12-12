@@ -1118,6 +1118,10 @@ linux_boot_log_streaming_vt_clamping_and_gui_window_tile_bounds :: proc(t: ^test
 
 	// 3. Linux_Gui_Window titled tile limits + tile-bounded blit clipping.
 	testing.expect_value(t, LINUX_GUI_WINDOW_TITLE, "Modus Linux")
+	testing.expect_value(t, linux_application_title("Starting console"), "")
+	testing.expect_value(t, linux_application_title("Starting Foot extra"), "")
+	testing.expect_value(t, linux_application_title("Starting Foot"), "Foot (Linux)")
+	testing.expect_value(t, linux_application_title("Starting Chromium"), "Chromium (Linux)")
 	limits := gui_window_size_limits()
 	testing.expect_value(t, limits.least_width, display.RESIZABLE_LEAST_WIDTH)
 	testing.expect_value(t, limits.least_height, display.RESIZABLE_LEAST_HEIGHT)

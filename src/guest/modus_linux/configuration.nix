@@ -4,8 +4,17 @@
   pkgs,
   ...
 }: let
-  # Helper launcher for running Chromium inside a Wayland kiosk on virtio-gpu.
+  # Announce the application before Cage selects a mode for the tile.
+  kiosk = name: title: command:
+    pkgs.writeShellScriptBin name ''
+      echo "Starting ${title}" > /dev/hvc0
+      export WLR_RENDERER=pixman
+      exec ${lib.getExe pkgs.cage} -- ${command} "$@"
+    '';
+  modusFoot = kiosk "modus-foot" "Foot" "${lib.getExe pkgs.foot} -f 'DejaVu Sans Mono:size=12'";
   modusBrowser = pkgs.writeShellScriptBin "modus-browser" ''
+    echo "Starting Chromium" > /dev/hvc0
+    export WLR_RENDERER=pixman
     exec ${lib.getExe pkgs.cage} -s -- ${lib.getExe pkgs.chromium} \
       --ozone-platform=wayland \
       --no-sandbox \
@@ -82,6 +91,7 @@ in {
   # Enable DRM/KMS graphics stack for virtio-gpu and Wayland compositors.
   hardware.graphics.enable = true;
 
+  fonts.fontconfig.defaultFonts.monospace = ["DejaVu Sans Mono"];
   fonts.packages = with pkgs; [
     dejavu_fonts
   ];
@@ -185,6 +195,7 @@ in {
       cage
       foot
       modusBrowser
+      modusFoot
       git
       gcc
       gnumake

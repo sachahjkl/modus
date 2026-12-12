@@ -14,6 +14,15 @@
 
 // Plan value: compositor window title for Linux graphical applications.
 LINUX_GUI_WINDOW_TITLE :: "Modus Linux"
+
+// A guest cannot use an arbitrary terminal line as desktop chrome.
+linux_application_title :: proc "contextless" (line: string) -> string {
+	switch line {
+	case "Starting Foot": return "Foot (Linux)"
+	case "Starting Chromium": return "Chromium (Linux)"
+	}
+	return ""
+}
 // Plan value: default logical window size (768x480 -> 960x600 physical
 // at 1.25x scale, matching LINUX_GPU_WIDTH x LINUX_GPU_HEIGHT 1:1).
 LINUX_GUI_OPEN_LOGICAL_WIDTH :: 768
@@ -233,7 +242,7 @@ gui_window_should_present :: proc "contextless" (win: ^Linux_Gui_Window, gpu: ^L
 }
 
 // Give the guest a display mode before a kiosk chooses its first output.
-gui_window_prepare :: proc "contextless" (win: ^Linux_Gui_Window, ctx: ^system.Context, gpu: ^Linux_Virtio_Gpu) -> bool {
+gui_window_prepare :: proc "contextless" (win: ^Linux_Gui_Window, ctx: ^system.Context, gpu: ^Linux_Virtio_Gpu, title: string = LINUX_GUI_WINDOW_TITLE) -> bool {
 	if !gpu.enabled do return false
 	if !win.opened {
 		if ctx == nil || ctx.handles[system.GRANT_DISPLAY] == 0 {
@@ -242,7 +251,7 @@ gui_window_prepare :: proc "contextless" (win: ^Linux_Gui_Window, ctx: ^system.C
 		limits := gui_window_size_limits()
 		open_w := clamp(LINUX_GUI_OPEN_LOGICAL_WIDTH, limits.least_width, limits.largest_width)
 		open_h := clamp(LINUX_GUI_OPEN_LOGICAL_HEIGHT, limits.least_height, limits.largest_height)
-		opened_win := display.open(ctx, open_w, open_h, LINUX_GUI_WINDOW_TITLE) or {
+		opened_win := display.open(ctx, open_w, open_h, title) or {
 			return false
 		}
 		win.window = opened_win

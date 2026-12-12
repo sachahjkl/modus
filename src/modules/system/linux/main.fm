@@ -289,6 +289,10 @@ console_drain :: proc "contextless" (force_flush := false) {
 		for value in buffer[:count] {
 			if guest_os.console_line_put(&console, value) == .Ended {
 				text, _ := guest_os.console_line_text(&console)
+				if !gui_window.opened {
+					title := linux_application_title(string(text))
+					if len(title) > 0 do _ = gui_window_prepare(&gui_window, process_ctx, &workstation_bus.gpu, title)
+				}
 				system.log_fact(.Info, Shell_Line{text = value_kinds.text_field(string(text), 128)})
 				guest_os.console_line_next(&console)
 			}

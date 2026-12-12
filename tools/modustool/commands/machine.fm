@@ -583,7 +583,7 @@ qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: s
 }
 
 @(private = "file")
-qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: string, shift_enter: bool = false) -> bool {
+qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: string) -> bool {
 	for ch in transmute([]u8)text {
 		qkey := ""
 		shifted := false
@@ -607,6 +607,10 @@ qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: str
 			case '.': qkey = "dot"
 			case ',': qkey = "comma"
 			case '>': qkey = "dot"; shifted = true
+			case '<': qkey = "comma"; shifted = true
+			case '&': qkey = "7"; shifted = true
+			case '$': qkey = "4"; shifted = true
+			case '?': qkey = "slash"; shifted = true
 			case '=': qkey = "equal"
 			case '+': qkey = "equal"; shifted = true
 			case '-': qkey = "minus"
@@ -620,7 +624,7 @@ qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: str
 		}
 		if !qmp_send_key_name(arena, sess, qkey, shifted) do return false
 	}
-	return qmp_send_key_name(arena, sess, "ret", shift_enter)
+	return qmp_send_key_name(arena, sess, "ret", false)
 }
 
 // ============================================================================
@@ -1340,7 +1344,15 @@ run_native_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Option
 	return boot_desktop_volume(arena, tc, opts, final_dir, second, count, start)
 }
 
-run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64, graphical: bool) -> bool {
+Linux_Check :: enum {
+	Shell,
+	Foot,
+	Chromium,
+}
+
+run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64, check: Linux_Check) -> bool {
+	graphical := check != .Shell
+	chromium := check == .Chromium
 	if strings.contains(strings.to_string(&sess.com1_log), "svm           off:") {
 		err_str("modustool: the Linux guest needs nested AMD SVM\n")
 		return false
@@ -1360,29 +1372,60 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 		return false
 	}
 	if graphical {
-		if !qmp_type_ascii_line(arena, sess, "WLR_RENDERER=pixman cage -- foot -f monospace -o colors-dark.background=153647 sh -c 'echo Wayland on modus; head -n1 > /dev/hvc0; read x'", true) do return false
-		// The compositor identifies the guest scanout as "Modus Linux".
-		cursor = qemu_session_wait_for(arena, sess, "[compositor] #00000000:087d70 4d6f647573204c696e7578", cursor, timeout_ms) or {
+		if chromium {
+			for command, index in ([?]string{
+				"cd /tmp",
+				"echo '<body bgcolor=222222 text=white>' > keys.html",
+				"echo '<h2>Keyboard test</h2>' >> keys.html",
+				"echo '<input autofocus onfocus=document.bgColor=153647' >> keys.html",
+				"echo 'oninput=if(this.value===\"1234\")document.bgColor=123456>' >> keys.html",
+			}) {
+				text := fmt_arena(arena, "{} && echo done{}", command, index) or { return false }
+				marker := fmt_arena(arena, "[linux] #00000000:8bd899 646f6e653{}\r", index) or { return false }
+				if !qmp_type_ascii_line(arena, sess, text) do return false
+				cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms, max(int)) or {
+					print_session_failure(arena, "linux_chromium", sess)
+					return false
+				}
+			}
+			if !qmp_type_ascii_line(arena, sess, "modus-browser file:///tmp/keys.html; echo cage-exit=$?") do return false
+		} else {
+			if !qmp_type_ascii_line(arena, sess, "modus-foot -o colors-dark.background=153647 sh -c 'echo Wayland on modus; head -n1 > /dev/hvc0; read x'") do return false
+		}
+		title := "4368726f6d69756d20284c696e757829" if chromium else "466f6f7420284c696e757829"
+		opened := fmt_arena(arena, "[compositor] #00000000:087d70 {}", title) or { return false }
+		cursor = qemu_session_wait_for(arena, sess, opened, cursor, timeout_ms) or {
 			print_session_failure(arena, "linux_graphics", sess)
 			return false
 		}
 		folder := screenshot_folder(arena) or { return false }
-		deadline := os.monotonic_nanoseconds() + timeout_ms * 1_000_000
-		for {
-			visible := false
-			if !capture_application(arena, sess, folder, "linux", {0x15, 0x36, 0x47}, &visible) do return false
-			if visible do break
-			if os.monotonic_nanoseconds() >= deadline {
-				err_str("modustool: the guest window opened but the Foot background did not appear\n")
-				return false
+		for background, stage in ([2][3]u8{{0x15, 0x36, 0x47}, {0x12, 0x34, 0x56}}) {
+			if stage == 1 {
+				if !chromium do break
+				for key in ([?]string{"1", "2", "3", "4"}) {
+					if !qmp_send_key_name(arena, sess, key, false) do return false
+				}
+			}
+			deadline := os.monotonic_nanoseconds() + timeout_ms * 1_000_000
+			for {
+				visible := false
+				if !capture_application(arena, sess, folder, "input" if stage == 1 else "linux", background, &visible) do return false
+				if visible do break
+				if os.monotonic_nanoseconds() >= deadline {
+					err_fmt(arena, "modustool: the guest window did not show background {}\n", stage)
+					return false
+				}
 			}
 		}
-		if !qmp_type_ascii_line(arena, sess, "1234") do return false
-		cursor = qemu_session_wait_for(arena, sess, "[linux] #00000000:8bd899 31323334\r", cursor, timeout_ms, max(int)) or {
-			print_session_failure(arena, "linux_graphics", sess)
-			return false
+		if chromium do out_str("modustool: [PASS] Chromium displayed the local page and accepted 1234\n")
+		else {
+			if !qmp_type_ascii_line(arena, sess, "1234") do return false
+			cursor = qemu_session_wait_for(arena, sess, "[linux] #00000000:8bd899 31323334\r", cursor, timeout_ms, max(int)) or {
+				print_session_failure(arena, "linux_graphics", sess)
+				return false
+			}
+			out_str("modustool: [PASS] Foot filled the Linux tile and returned 1234 over hvc0\n")
 		}
-		out_str("modustool: [PASS] Foot filled the Linux tile and returned 1234 over hvc0\n")
 	}
 	// The graphical window puts the terminal between it and the console.
 	if !qmp_send_key_combo(arena, sess, "alt", "tab", graphical) do return false
@@ -1440,7 +1483,16 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		return false
 	}
 
-	if len(guest_disk) > 0 do return run_linux_shell(arena, &sess, timeout_ms, opts.subcommand == "linux_graphics")
+	if len(guest_disk) > 0 {
+		check: Linux_Check
+		switch opts.subcommand {
+		case "linux": check = .Shell
+		case "linux_graphics": check = .Foot
+		case "linux_chromium": check = .Chromium
+		case: return false
+		}
+		return run_linux_shell(arena, &sess, timeout_ms, check)
+	}
 	if rebuild_size > 0 {
 		if !qmp_type_ascii_line(arena, &sess, "start(\"formula_probe\")") do return false
 		if !wait_for_build(arena, &sess, opts, mcnt, timeout_ms) do return false
@@ -1715,9 +1767,55 @@ run_machine_recipes :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	return ok && boot_console_volume(arena, tc, opts, folder, volume, "10240", count, 0, scenario = .Recipes)
 }
 
+// The disk service addresses 4 KiB blocks. Write the header last so that
+// an interrupted copy never advertises an incomplete root filesystem.
+pack_linux_disk :: proc(arena: ^memory.Arena, folder, path: string) -> bool {
+	disk, issue := os.open(path, {.Write, .Create, .Excl})
+	if issue != .None {
+		err_str("modustool: cannot create the Linux disk. Choose a new output path.\n")
+		return false
+	}
+	defer _ = os.close(disk)
+	header: [4096]u8
+	copy(header[:], transmute([]u8)string("MODUSLNX"))
+	offset := i64(len(header))
+	// Stream large files without retaining a second image in memory.
+	buffer: [64 * 1024]u8
+	for name, index in ([?]string{"bzImage", "initrd", "cmdline", "rootfs.img"}) {
+		source := fmt_arena(arena, "{}/{}", folder, name) or { return false }
+		file := os.open(source, {.Read}) or { return false }
+		defer _ = os.close(file)
+		size := os.file_size(file) or { return false }
+		if size <= 0 || size > max(i64) - offset - 4095 do return false
+		write_u64_le(header[:], 8 + 16 * index, u64(offset))
+		write_u64_le(header[:], 16 + 16 * index, u64(size))
+		done := i64(0)
+		for done < size {
+			n, err := os.read_at(file, buffer[:min(i64(len(buffer)), size-done)], done)
+			if n <= 0 || (err != .None && err != .EOF) do return false
+			written := 0
+			for written < n {
+				count, problem := os.write_at(disk, buffer[written:n], offset + done + i64(written))
+				if problem != .None || count <= 0 do return false
+				written += count
+			}
+			done += i64(n)
+		}
+		offset += (size + 4095) &~ i64(4095)
+	}
+	size := os.file_size(disk) or { return false }
+	if size != offset do return false
+	n, err := os.write_at(disk, header[:], 0)
+	return err == .None && n == len(header) && os.sync(disk) == .None
+}
+
 cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	scenario := opts.subcommand
 	if opts.command == .Screenshots do scenario = "desktop"
+	if scenario == "linux_pack" {
+		if len(opts.positional) != 3 do return EXIT_USAGE
+		return EXIT_OK if pack_linux_disk(arena, opts.positional[1], opts.positional[2]) else EXIT_FAILURE
+	}
 	if len(scenario) == 0 || scenario == "list" {
 		out_str("modustool machine <scenario> [--release|--debug] [--clean] [--timeout=N]\n\n")
 		out_str("Available scenarios:\n")
@@ -1731,6 +1829,8 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
 		out_str("  linux <desktop.img> <guest.img>   Check the Linux terminal with a MODUSLNX disk snapshot\n")
 		out_str("  linux_graphics <desktop.img> <guest.img>   Verify Foot under Cage on the desktop\n")
+		out_str("  linux_chromium <desktop.img> <guest.img>   Verify a local page and keyboard input in Chromium\n")
+		out_str("  linux_pack <guest-folder> <new.img>   Pack the Linux guest for the desktop\n")
 		out_str("  bootstrap_chain  Producer -> live HTTP BLAKE3 cache server -> cache_only consumer -> live QEMU boot\n")
 		out_str("  all              Run all machine scenarios in sequence\n")
 		return EXIT_OK
@@ -1757,7 +1857,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_OK if run_machine_boot(arena, tc, opts, true) else EXIT_FAILURE
 	case "console":
 		return EXIT_OK if run_machine_console(arena, tc, opts) else EXIT_FAILURE
-	case "linux", "linux_graphics":
+	case "linux", "linux_graphics", "linux_chromium":
 		if len(opts.positional) != 3 || !is_regular_file(opts.positional[1]) || !is_regular_file(opts.positional[2]) || strings.contains(opts.positional[2], ",") || strings.contains(opts.positional[1], ",") {
 			err_str("modustool: machine linux needs a desktop volume and a MODUSLNX disk without commas in their paths\n")
 			return EXIT_USAGE

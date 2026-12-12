@@ -17,9 +17,15 @@ A terminal login and a DRM device do not prove that the guest can present a wind
 
 The scanout contains only client pixels. Let the desktop compositor supply the title bar and place the window according to the workspace layout. A floating override covers adjacent tiles. Client decoration leaves no title bar because Cage runs a full-screen client inside the scanout.
 
+The guest launcher announces the application over hvc0 before Cage starts. Only known application names select titles. Keep the Linux origin visible. Never forward arbitrary guest text to the compositor as a title. The terminal needs a real fixed-width font in the guest image.
+
+Pack the guest output into a fresh MODUSLNX disk. Copy each payload on a block boundary and publish the header last. Stream the root filesystem because the image exceeds the tool arena.
+
 Cage keeps the mode it selected at startup even after a display change. Shift+Enter in the Linux terminal prepares the window before it submits the command. Ordinary Enter keeps shell commands in the terminal. The first scanout still opens a window for a client that starts independently.
 
 The test sends digits to the focused graphical window. A process in Foot copies one line to hvc0. Only an exact match proves the keys reached the Wayland client. The VirtIO keyboard has its own interrupt.
+
+Run Chromium with normal browser controls on a local page. The field changes the page background when it gains focus and again only when it contains exactly the expected text. This distinguishes a rendered page from a working input path.
 
 ## Current capabilities (audit)
 
@@ -37,7 +43,7 @@ The test sends digits to the focused graphical window. A process in Foot copies 
    - Renders dirty `ghostty_vt` frames directly into Modus's composited `terminal` window (`vt_bridge_render_to_terminal` -> `vt_bridge_build_terminal_batch` -> `vt_terminal_commit_batch` with `Flag.Color` 24-bit RGB, `Flag.Reverse`, `Tone.Strong`/`Tone.Dim`, and cursor highlight), publishing `Clear` + `Edit` + all visible rows in a single atomic ring write-counter release (bounded to `terminal`'s 1024-record batch) so keystrokes never flash a blank intermediate frame, while forwarding interactive keystrokes and window resize events back to `hvc0` + `SIGWINCH`.
 4. **Composited Linux GUI window & shared-framebuffer bridge (`src/modules/system/linux/gui_surface.fm`, `gui_window.fm`):**
    - `Linux_Gui_Surface` validates guest-supplied linear framebuffer geometry (`BGRA8888`/`XRGB8888`, page-aligned backing size, overflow-safe stride) and tracks clamped dirty-rectangle damage with a monotonic present generation counter.
-   - `Linux_Gui_Window` binds `virtio-gpu`'s `Linux_Gui_Surface` to a normal titled Modus compositor window (`"Modus Linux"`, never fullscreen) opened on demand on first scanout 0 `SET_SCANOUT` + `RESOURCE_FLUSH`, blits only the clamped dirty damage rectangle (`gui_window_blit_damage`) into the window canvas, commits via `display.present_rectangle`, and translates compositor keyboard/pointer events into `Linux_Gui_Input_Queue`.
+   - `Linux_Gui_Window` opens a titled tile on a launcher announcement or the first scanout. Unannounced applications use the title `Modus Linux`. Only damaged pixels need a new presentation.
 5. **WSL-style background mode & FreeDesktop `.desktop` app catalog (`src/modules/system/linux/desktop_entries.fm`):**
    - `Linux_Guest_Mode` supports `.Terminal` (interactive `ghostty_vt` terminal window at start) and `.Background` (WSL-style silent background VM with zero terminal window when started without a terminal grant).
    - Freestanding, zero-heap parser for `[Desktop Entry]` files (`Type=Application`, `Name=`, `Exec=` with `%u/%U/%f/%F/%i/%c/%k` field-code stripping, `Comment=`, `Terminal=`, `NoDisplay=`, `Hidden=`) populating a 64-entry `Linux_Desktop_Catalog` with case-insensitive lookup/filter and on-demand `linux_open_terminal` / `linux_launch_app` dispatch (TUI apps -> `ghostty_vt` terminal window; GUI apps -> detached guest process rendered in `Linux_Gui_Window`).
@@ -51,7 +57,7 @@ The test sends digits to the focused graphical window. A process in Foot copies 
 ## Chosen form
 
 - **Composited VT bridge in `linux`.** `Linux_Vt_Bridge` owns a fixed-arena `ghostty_vt.Vt_Emulator` alongside `linux`'s `Pending_Input` queue and renders styled 24-bit RGB / reverse / bold / dim runs directly into Modus's `terminal` ring so full-screen TUIs (`vim`, `htop`, `tmux`) work cleanly inside a tiled `i3` terminal window without changing the minimal `terminal` service.
-- **On-demand composited GUI window in `linux`.** `Linux_Gui_Window` binds `Linux_Gui_Surface` to a normal titled `display.Window` (`"Modus Linux"`) opened lazily on scanout 0 activation, blitting only dirty damage rectangles and presenting with `display.present_rectangle` so Linux GUI apps tile cleanly alongside native Modus windows.
+- **On-demand Linux window.** The compositor gives the graphical window the same placement and decoration as a native application.
 - **WSL-style background VM + `.desktop` catalog.** Running `linux` without a terminal grant enters `.Background` mode silently; `Linux_Desktop_Catalog` parses standard `.desktop` files with zero heap and routes launches to either `Linux_Gui_Window` or a `ghostty_vt` terminal window.
 
 ## Refused forms
