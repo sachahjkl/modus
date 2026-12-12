@@ -165,6 +165,7 @@ qemu_session_start :: proc(
 	qmp_port: u16 = 0,
 	memory_mib: string = "1024",
 	scratch_bytes: int = 16 << 20,
+	guest_disk: string = "",
 ) -> (sess: Qemu_Session, ok: bool) {
 	sess.com1_log = strings.builder_make(0, memory.arena_allocator(arena))
 	sess.com2_log = strings.builder_make(0, memory.arena_allocator(arena))
@@ -180,7 +181,7 @@ qemu_session_start :: proc(
 
 	data_disk, _ := join_path(arena, work_dir, "data_disk.img")
 	scratch_disk, _ := join_path(arena, work_dir, "scratch_disk.img")
-	if !create_zero_disk(data_disk, 64 << 20) || !create_zero_disk(scratch_disk, scratch_bytes) {
+	if !create_zero_disk(data_disk, 64 << 20) || (len(guest_disk) == 0 && !create_zero_disk(scratch_disk, scratch_bytes)) {
 		sess.failure_reason = "cannot create virtual data/scratch disks"
 		return sess, false
 	}
@@ -245,7 +246,12 @@ qemu_session_start :: proc(
 	{
 		b := strings.builder_make(0, memory.arena_allocator(arena))
 		_ = sb_append_str(&b, "if=none,id=scratch,format=raw,file=")
-		_ = sb_append_str(&b, scratch_disk)
+		if len(guest_disk) > 0 {
+			_ = sb_append_str(&b, guest_disk)
+			_ = sb_append_str(&b, ",snapshot=on")
+		} else {
+			_ = sb_append_str(&b, scratch_disk)
+		}
 		_ = collections.append(&qargs, "-drive"); _ = collections.append(&qargs, strings.to_string(&b))
 		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-blk-pci,drive=scratch,disable-legacy=on,addr=0x11")
 	}
@@ -1322,7 +1328,33 @@ run_native_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Option
 	return boot_desktop_volume(arena, tc, opts, final_dir, second, count, start)
 }
 
-boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0) -> bool {
+run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
+	if strings.contains(strings.to_string(&sess.com1_log), "svm           off:") {
+		err_str("modustool: the Linux guest needs nested AMD SVM\n")
+		return false
+	}
+	if !qmp_type_ascii_line(arena, sess, "start(\"linux\")") do return false
+	// Shell_Line carries the hex bytes of the hvc0 line. The automatic
+	// login banner precedes the first prompt, which has no newline.
+	login :: "[linux] #00000000:8bd899 6d6f6475732d6c696e7578206c6f67696e3a20726f6f7420286175746f6d61746963206c6f67696e29"
+	cursor := qemu_session_wait_for(arena, sess, login, 0, timeout_ms) or {
+		print_session_failure(arena, "linux", sess)
+		return false
+	}
+	if !qmp_type_ascii_line(arena, sess, "uname") do return false
+	// Only the command result is the complete word "Linux".
+	cursor = qemu_session_wait_for(arena, sess, "[linux] #00000000:8bd899 4c696e7578\r", cursor, timeout_ms) or {
+		print_session_failure(arena, "linux", sess)
+		return false
+	}
+	if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
+	_ = qemu_session_wait_for(arena, sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, "shutdown()") do return false
+	if !qemu_session_wait_clean_exit(arena, sess, timeout_ms) do return false
+	out_str("modustool: [PASS] machine linux: automatic login, uname on hvc0, clean shutdown\n")
+	return true
+}
+boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "") -> bool {
 
 	// Pick an ephemeral free localhost TCP port for QMP.
 	probe_l := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1) or {
@@ -1338,7 +1370,9 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 
 	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 60) * 1000
 	memory_mib := "26624" if rebuild_size > 0 else "1024"
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20)
+	// Linux receives a quarter of the machine for its kernel, initrd and desktop.
+	if len(guest_disk) > 0 do memory_mib = "8192"
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk)
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -1365,6 +1399,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		return false
 	}
 
+	if len(guest_disk) > 0 do return run_linux_shell(arena, &sess, timeout_ms)
 	if rebuild_size > 0 {
 		if !qmp_type_ascii_line(arena, &sess, "start(\"formula_probe\")") do return false
 		if !wait_for_build(arena, &sess, opts, mcnt, timeout_ms) do return false
@@ -1653,6 +1688,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  recipes          Build catalog modules with imports and verify cache reuse\n")
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
+		out_str("  linux <desktop.img> <guest.img>   Check the Linux terminal with a MODUSLNX disk snapshot\n")
 		out_str("  bootstrap_chain  Producer -> live HTTP BLAKE3 cache server -> cache_only consumer -> live QEMU boot\n")
 		out_str("  all              Run all machine scenarios in sequence\n")
 		return EXIT_OK
@@ -1679,6 +1715,14 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_OK if run_machine_boot(arena, tc, opts, true) else EXIT_FAILURE
 	case "console":
 		return EXIT_OK if run_machine_console(arena, tc, opts) else EXIT_FAILURE
+	case "linux":
+		if len(opts.positional) != 3 || !is_regular_file(opts.positional[1]) || !is_regular_file(opts.positional[2]) || strings.contains(opts.positional[2], ",") || strings.contains(opts.positional[1], ",") {
+			err_str("modustool: machine linux needs a desktop volume and a MODUSLNX disk without commas in their paths\n")
+			return EXIT_USAGE
+		}
+		folder :: WORK_MACHINE_DIR + "/linux"
+		if os.make_directory_all(folder) != .None do return EXIT_FAILURE
+		return EXIT_OK if boot_desktop_volume(arena, tc, opts, folder, opts.positional[1], 0, os.monotonic_nanoseconds(), guest_disk = opts.positional[2]) else EXIT_FAILURE
 	case "desktop":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":

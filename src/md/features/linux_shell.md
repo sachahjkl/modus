@@ -101,6 +101,12 @@ The status line of the window says "Linux starts" until the shell writes its fir
 - **Two answers of the machine that Linux needs.** Linux writes the debug registers (`mov dr7`): each access exits, and the machine keeps their values, so no breakpoint of the guest reaches the processor. Its one-shot tick uses the mode 4 of the timer 8254: a strobe at the end of the count, which raises the line once for each count, as the mode 0 does.
 - **The command line takes two words for a virtual clock.** `printk.time=0`, so the lines of the kernel read the same in each run and the test names them; `initcall_blacklist=jent_mod_init`, because the jitter entropy source measures a clock with no jitter and reads it millions of times ([foreign_systems.md](foreign_systems.md), "The chosen form").
 
+## Test the packed guest independently
+
+The desktop volume and the MODUSLNX disk are independent inputs. The desktop boots read-only. The guest disk uses a temporary QEMU overlay because Linux writes its root file system. No guest write can change the next test. This test needs a host with nested SVM. It is separate from the desktop bootstrap.
+
+A login message alone does not prove that the window accepts keys. The test types a command after automatic login. It checks the answer from hvc0, not the echoed command or the kernel log.
+
 ## State
 
 Built and checked by host tests: the console line and its width, the queue of a paste and its wrap, the input and the output of the virtio console, its size and its interrupt, the memory of the guest from the budget, the wait of an idle guest, the keys, the debug registers and the mode 4 of the timer of the machine, the write of an instruction that writes its own page, and the archive of the test. Built and checked by the machine test part `linux`: the bzImage of Nixpkgs boots from the store to the shell of busybox, the virtio modules load, the test types a command in the terminal window and reads its output on `hvc0`, starts a program that waits for `SIGWINCH`, resizes the window and reads the size that the program prints, and `poweroff` ends the process. Left: several guest processors, which need a local APIC in the machine, the virtio disks and network for a principal, a screen of the guest, and a way to put a guest image in the store (`ROADMAP.md`).
