@@ -49,7 +49,7 @@ void DG_SetWindowTitle(const char *title) {
 int modus_doom_init(const Modus_Doom_Host *host) {
   modus_libc_init(host);
 
-  if (__builtin_setjmp(modus_exit_jump_buffer)) {
+  if (thin_libc_jump_set(modus_exit_jump_buffer)) {
     modus_libc_flush_log();
     return modus_exit_status == 0 ? MODUS_DOOM_QUIT : MODUS_DOOM_ERROR;
   }
@@ -73,7 +73,7 @@ int modus_doom_init(const Modus_Doom_Host *host) {
 }
 
 int modus_doom_tick(void) {
-  if (__builtin_setjmp(modus_exit_jump_buffer)) {
+  if (thin_libc_jump_set(modus_exit_jump_buffer)) {
     modus_libc_flush_log();
     return modus_exit_status == 0 ? MODUS_DOOM_QUIT : MODUS_DOOM_ERROR;
   }

@@ -47,11 +47,11 @@ void modus_libc_init(const Modus_Doom_Host *host) {
 _Noreturn void exit(int status) {
   modus_libc_flush_log();
   if (!modus_exit_jump_ready) {
-    __builtin_trap();
+    asm("ud2");
   }
   modus_exit_jump_ready = false;
   modus_exit_status = status;
-  __builtin_longjmp(modus_exit_jump_buffer, 1);
+  thin_libc_jump(modus_exit_jump_buffer);
 }
 
 _Noreturn void abort(void) {

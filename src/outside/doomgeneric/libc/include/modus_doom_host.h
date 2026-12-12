@@ -62,7 +62,10 @@ extern const Modus_Doom_Host *modus_doom_host;
 void modus_libc_init(const Modus_Doom_Host *host);
 void modus_libc_flush_log(void);
 
+// The jump saves six registers, the stack pointer and the return address.
 #define MODUS_JUMP_BUFFER_WORDS 8
+int thin_libc_jump_set(void **buffer);
+_Noreturn void thin_libc_jump(void **buffer);
 extern void *modus_exit_jump_buffer[MODUS_JUMP_BUFFER_WORDS];
 extern bool  modus_exit_jump_ready;
 extern int   modus_exit_status;

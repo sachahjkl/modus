@@ -50,6 +50,10 @@ outside_c_flags :: proc(arena: ^memory.Arena) -> []string {
 // folder of an outside source, and the C procedures that the module calls.
 outside_source_variable :: proc(arena: ^memory.Arena, work: string) -> (variable: string, entries: []string, ok: bool) {
 	switch work {
+	case "chibicc":
+		list := memory.arena_allocate_slice(arena, string, 1) or { return "", nil, false }
+		list[0] = "compile_record_at"
+		return "CHIBICC_SOURCE", list, true
 	case "doomgeneric":
 		list := memory.arena_allocate_slice(arena, string, 2) or { return "", nil, false }
 		list[0] = "modus_doom_init"
@@ -98,6 +102,7 @@ outside_c_part_build :: proc(arena: ^memory.Arena, tc: Toolchain, work: string, 
 		message, _ := fmt_arena(arena, "the module compiles the C files of {} and the variable {} is not set: run the tool in a shell of the flake", work, variable)
 		return {}, "", message
 	}
+	if work == "doomgeneric" do return native_c_part(arena, tc, folder, entries)
 	if len(tc.clang_bin) == 0 || len(tc.lld_bin) == 0 || len(tc.nasm_bin) == 0 {
 		return {}, "", "an outside source needs clang, ld.lld and nasm on PATH"
 	}
@@ -205,13 +210,19 @@ outside_c_part_build :: proc(arena: ^memory.Arena, tc: Toolchain, work: string, 
 	result, convert_err := elf_to_c_part(arena, elf, entries)
 	if len(convert_err) > 0 do return {}, "", convert_err
 
+	if !fresh && !write_text_file(stamp, build_key) do return {}, "", "cannot write the stamp of the C part"
+	return save_c_part(arena, out_dir, result)
+}
+
+save_c_part :: proc(arena: ^memory.Arena, out_dir: string, result: C_Part) -> (C_Part, string, string) {
+	if os.make_directory_all(out_dir) != .None do return {}, "", "cannot create the C output folder"
 	rebase_bytes := memory.arena_allocate_bytes(arena, 8 * len(result.rebases), 8) or { return {}, "", "arena exhausted" }
 	for rebase, index in result.rebases do write_u64_le(rebase_bytes, 8 * index, rebase)
 	image_path, _ := join_path(arena, out_dir, "c_part.image")
 	rebases_path, _ := join_path(arena, out_dir, "c_part.rebases")
 	if os.write_entire_file(image_path, result.image) != .None do return {}, "", "cannot write the image of the C part"
 	if os.write_entire_file(rebases_path, rebase_bytes) != .None do return {}, "", "cannot write the rebases of the C part"
-	if !fresh && !write_text_file(stamp, build_key) do return {}, "", "cannot write the stamp of the C part"
+
 
 	image_hex := blake3_hex(arena, blake3.hash(result.image)) or { return {}, "", "cannot hash the image of the C part" }
 	return result, image_hex, ""

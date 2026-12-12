@@ -1,0 +1,108 @@
+#module c_units
+
+#import "internal:c_compiler/contract"
+#import "internal:assemble/assembler"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+writer :: #import "std:binary/modus"
+
+File :: struct { name: string, data: []u8 }
+Compile :: #type proc "c" (record: uintptr) -> i64
+Invoke :: #type proc(state: rawptr, call: ^contract.Compile_Call) -> i64
+Result :: struct {
+	image: []u8,
+	rebases: []u64,
+	segments: []writer.Segment_Part,
+	offsets: []u64,
+}
+
+provide :: proc "c" (state: rawptr, size, alignment: u64) -> rawptr {
+	if size > u64(max(int)) || alignment > u64(max(int)) do return nil
+	bytes := memory.arena_allocate_bytes((^memory.Arena)(state), int(size), int(alignment)) or { return nil }
+	return rawptr(raw_data(bytes))
+}
+
+terminated :: proc(arena: ^memory.Arena, s: string) -> (cstring, bool) {
+	bytes := memory.arena_allocate_bytes(arena, len(s)+1, 1) or { return nil, false }
+	copy(bytes, transmute([]u8)s)
+	bytes[len(s)] = 0
+	return cstring(raw_data(bytes)), true
+}
+
+build :: proc(arena: ^memory.Arena, files: []File, entries: []string, invoke: Invoke, state: rawptr) -> (result: Result, location: string, issue: string) {
+	headers := memory.arena_allocate_slice(arena, contract.Readable_File, len(files)) or { return {}, "", "cannot allocate header table" }
+	count := 0
+	for file in files {
+		if !strings.has_suffix(file.name, ".h") do continue
+		name := terminated(arena, file.name) or { return {}, file.name, "cannot copy header name" }
+		headers[count] = {name, raw_data(file.data), u64(len(file.data))}
+		count += 1
+	}
+	// The compiler owns all allocations until the caller copies the assembly.
+	// Use a clean arena for each translation unit, as for a fresh call host.
+	text := strings.builder_make(0, memory.arena_allocator(arena))
+	for file in files {
+		if strings.has_suffix(file.name, ".s") {
+			if _, err := strings.builder_write_string(&text, transmute(string)file.data); err != .None do return {}, file.name, "cannot append assembly"
+			continue
+		}
+		if !strings.has_suffix(file.name, ".c") do continue
+		// The compiler budget includes preprocessed tokens, syntax trees and assembly.
+		work := os.arena_reserve(256 << 20) or { return {}, file.name, "cannot reserve the compiler arena" }
+		defer os.arena_release(work)
+		name := terminated(&work, file.name) or { return {}, file.name, "cannot copy source name" }
+		// Match the diagnostic window of the compiler service.
+		diagnostic: [4096]u8
+		// A non-null empty list leaves the C globals internal to the linked image.
+		no_export: cstring
+		call := contract.Compile_Call{
+			source = raw_data(file.data), source_size = u64(len(file.data)), source_name = name,
+			program_files = raw_data(headers), program_file_count = u64(count),
+			export_names = ([^]cstring)(&no_export), memory_provider = provide, memory_provider_context = &work,
+			diagnostic = &diagnostic[0], diagnostic_capacity = len(diagnostic),
+		}
+		if invoke(state, &call) != 0 {
+			message := transmute(string)diagnostic[:min(call.diagnostic_size, u64(len(diagnostic)))]
+			copy_message := memory.arena_clone_string(arena, message) or { return {}, file.name, "cannot copy compiler diagnostic" }
+			return {}, file.name, copy_message if len(copy_message) > 0 else "compiler refused the source"
+		}
+		if _, err := strings.builder_write_string(&text, transmute(string)call.text[:call.text_size]); err != .None do return {}, file.name, "cannot append unit"
+	}
+	source := strings.to_string(&text)
+	scale := assembler.workspace_scale_of_text(u64(len(source)))
+	for {
+		bounds := assembler.workspace_bounds_of_scale(scale)
+		mark := memory.arena_mark(arena)
+		storage := memory.arena_allocate_bytes(arena, int(assembler.workspace_bytes(bounds)), assembler.WORKSPACE_ALIGNMENT) or { return {}, "", "cannot allocate assembler workspace" }
+		work := assembler.workspace_carve(storage, bounds) or { return {}, "", "cannot lay out assembler workspace" }
+		parts, problem := assembler.assemble(source, &work)
+		if problem.refusal != .None {
+			if next, retry := assembler.workspace_scale_after(problem, scale); retry {
+				scale = next
+				memory.arena_reset(arena, mark)
+				continue
+			}
+			at := int(problem.place.offset)
+			return {}, source[max(0,at-45):min(len(source),at+80)], assembler.refusal_sentence(problem.refusal)
+		}
+		last := parts.segments[len(parts.segments)-1]
+		image := memory.arena_allocate_bytes(arena, int(last.memory_offset)+len(last.data)) or { return {}, "", "cannot allocate C image" }
+		for segment in parts.segments do copy(image[segment.memory_offset:], segment.data)
+		offsets := memory.arena_allocate_slice(arena, u64, len(entries)) or { return {}, "", "cannot allocate entry table" }
+		for entry, index in entries {
+			found := false
+			for label in work.labels[:work.label_count] {
+				if label.global && label.defined && label.section == .Code && label.name == entry {
+					offsets[index] = label.offset
+					found = true
+					break
+				}
+			}
+			if !found do return {}, entry, "missing global code label"
+		}
+		segments := memory.arena_allocate_slice(arena, writer.Segment_Part, len(parts.segments)) or { return {}, "", "cannot store segment layout" }
+		copy(segments, parts.segments)
+		return {image, parts.rebases, segments, offsets}, "", ""
+	}
+}

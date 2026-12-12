@@ -247,6 +247,27 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 	cwd := os.working_directory(alloc) or { return {}, false }
 	b := strings.builder_make(0, alloc)
 	_ = sb_append_str(&b, "#module formula_probe\n#import \"formula_compiler:checker\"\n#import \"tool:boot_image\"\n")
+	_ = sb_append_str(&b, "#import \"tool:c_units\"\n")
+	if len(staged) > 0 {
+		folder := os.lookup_env("DOOMGENERIC_SOURCE", alloc) or { return {}, false }
+		files := c_unit_files(arena, folder) or { return {}, false }
+		compiler_module := c_compiler_module(arena, tc) or { return {}, false }
+		_ = collections.append(&inputs, Boot_Image_File{name = "chibicc.module", data = compiler_module})
+		_ = sb_append_str(&b, "c_compiler_file :: proc() -> []u8 { return #load(\"chibicc.module\") }\n")
+		_ = sb_append_str(&b, "c_inputs :: proc() -> []c_units.File {\nreturn c_files[:]\n}\nc_files := [?]c_units.File{\n")
+		for source, index in files {
+			file := fmt_arena(arena, "c_input_{}", index) or { return {}, false }
+			_ = collections.append(&inputs, Boot_Image_File{name = file, data = source.data})
+			_ = sb_append_str(&b, "{")
+			_ = append_quoted_literal(&b, source.name)
+			_ = sb_append_str(&b, ", #load(")
+			_ = append_quoted_literal(&b, file)
+			_ = sb_append_str(&b, ")},\n")
+		}
+		_ = sb_append_str(&b, "}\n")
+	} else {
+		_ = sb_append_str(&b, "c_compiler_file :: proc() -> []u8 { return nil }\nc_inputs :: proc() -> []c_units.File { return nil }\n")
+	}
 	_ = sb_append_str(&b, "compiler_release :: true\n" if compiler_release else "compiler_release :: false\n")
 	if len(staged) > 0 {
 		if !memory.bytes_equal(staged, compiler) {
@@ -342,6 +363,14 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 			full := join_path(arena, cwd, file) or { return {}, false }
 			_ = sb_append_str(&b, "{path = ")
 			_ = append_quoted_literal(&b, file)
+			if file == OUTSIDE_FOLDER + "/doomgeneric/c_part.image" {
+				_ = sb_append_str(&b, ", source = transmute(string)plan.c_image},\n")
+				continue
+			}
+			if file == OUTSIDE_FOLDER + "/doomgeneric/c_part.rebases" {
+				_ = sb_append_str(&b, ", source = transmute(string)plan.c_rebases},\n")
+				continue
+			}
 			_ = sb_append_str(&b, ", source = transmute(string)#load(")
 			_ = append_quoted_literal(&b, full)
 			_ = sb_append_str(&b, ")},\n")

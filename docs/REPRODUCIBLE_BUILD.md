@@ -64,7 +64,7 @@ Run `nix develop -c modustool machine native_desktop --debug --jobs=2`. Three he
 2. The producer compares the driver with the independent reference before loading it. It checks the compiler fixed point. It then builds the desktop modules, kernel, signed image, EFI program and FAT32 volume.
 3. After the host compares every byte of the volume, the desktop machine boots the producer disk. The test opens Clock, Notes and Files. It checks keyboard focus and clean shutdown.
 
-The host supplies the build programs, source files, desktop resources, public key and test signature. The private key stays on the host. The test checks the image, EFI program and volume against reference hashes. It does not require a Linux guest. The Doom build takes an existing freestanding C image and its relocation table as inputs. This test does not compile C from source.
+The host supplies the build programs, source files, desktop resources, public key and test signature. The private key stays on the host. The test checks the image, EFI program and volume against reference hashes. It does not require a Linux guest. The producer runs the pinned chibicc compiler on each Doom source file. The modus assembler links the units and supplies the C image and rebases. The host still builds chibicc itself with clang.
 
 If the stages disk is available, run `nix develop -c modustool machine desktop_from_driver --debug --jobs=2` to repeat the last two machines. This command checks the driver against the current reference before use.
 

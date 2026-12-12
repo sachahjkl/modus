@@ -39,6 +39,7 @@
 #import "modus:contract/errors"
 #import "modus:contract/value_kinds"
 #import "internal:c_compiler/program_files"
+#import "internal:c_compiler/contract"
 #import "modus:system"
 
 // The bytes of a source that the module takes: 64 MiB, more than one
@@ -73,40 +74,8 @@ UNIT_ARGUMENT_OUTPUT :: 5
 // the argument that an error record of the kernel names for it.
 MEMORY_MAP_ARGUMENT_MEMORY :: 1
 
-// The record Readable_File of thin_libc.h: a file of the table of files.
-Readable_File :: struct {
-	name:  cstring,
-	bytes: [^]u8,
-	size:  u64,
-}
-#assert(size_of(Readable_File) == 3 * 8)
-
-// The record of one call of the C entry: the record Compile_Call of the
-// file src/outside/chibicc/system/compile.c, with the same fields in the
-// same order, each of 8 bytes, so the two layouts agree with no padding.
-Compile_Call :: struct {
-	// Given to the C part.
-	source:                  [^]u8,
-	source_size:             u64,
-	memory_provider:         proc "c" (provider_context: rawptr, size: u64, alignment: u64) -> rawptr,
-	memory_provider_context: rawptr,
-	diagnostic:              [^]u8,
-	diagnostic_capacity:     u64,
-	// A unit of a program of several sources. `compile` gives one source,
-	// so it leaves them zero: the source is "source.c", and each function
-	// of it that is not static is an export.
-	source_name:             cstring,
-	program_files:           [^]Readable_File, // Each other file of the program.
-	program_file_count:      u64,
-	export_names:            [^]cstring, // nil: each function that is not static is an export.
-	export_name_count:       u64,
-	// Given back.
-	text:                    [^]u8,
-	text_size:               u64,
-	error_offset:            i64, // The byte of the source that the diagnostic names; -1: none.
-	diagnostic_size:         u64,
-}
-#assert(size_of(Compile_Call) == 15 * 8)
+Readable_File :: contract.Readable_File
+Compile_Call :: contract.Compile_Call
 
 // What the C entry gives. The values are those of compile.c.
 Compile_Result :: enum i32 {
@@ -117,7 +86,7 @@ Compile_Result :: enum i32 {
 #foreign _ {
 	// The C entry: a procedure of the C part of this module, not of an
 	// import. It gives a word of Compile_Result.
-	chibicc_compile :: proc "c" (call: ^Compile_Call) -> i32 ---
+	compile_record_at :: proc "c" (record_address: uintptr) -> i64 ---
 }
 
 diagnostic: [DIAGNOSTIC_BYTES]u8
@@ -175,11 +144,11 @@ memory_provide :: proc "c" (provider_context: rawptr, size: u64, alignment: u64)
 // compile_result_of_word is the border of the word that the C entry gives:
 // a word that names no member is refused.
 @(private)
-compile_result_of_word :: proc "contextless" (word: i32) -> (result: Compile_Result, known: bool) {
+compile_result_of_word :: proc "contextless" (word: i64) -> (result: Compile_Result, known: bool) {
 	switch word {
-	case i32(Compile_Result.Done):
+	case i64(Compile_Result.Done):
 		return .Done, true
-	case i32(Compile_Result.Refused):
+	case i64(Compile_Result.Refused):
 		return .Refused, true
 	}
 	return .Refused, false
@@ -456,7 +425,7 @@ compile_to_output :: proc "contextless" (source: ^system.Bytes_To_Read, unit: ^U
 	compiler_used = true
 	memory_refused = false
 
-	word := chibicc_compile(&call)
+	word := compile_record_at(uintptr(&call))
 	result := compile_result_of_word(word) or {
 		system.log_fact(.Error, Entry_Word_Refused{word = i64(word)})
 		system.arena_end(&arena)

@@ -21,6 +21,7 @@ Build :: struct {
 	modules: [module_count]boot_image.Boot_Image_File,
 	count: int,
 	kernel, image: []u8,
+	c_image, c_rebases: []u8,
 }
 
 #import "std:hash/blake3"
@@ -137,6 +138,7 @@ build_system :: proc(ctx: ^system.Context) -> string {
 		if plan.compiler_index >= 0 do system.module_space_release(&plan.space, plan.compiler_index, &error)
 	}
 	if reason := compare_compiler(&plan); len(reason) > 0 do return reason
+	if reason := build_c_part(&plan); len(reason) > 0 do return reason
 	if reason := compare_modules(&plan); len(reason) > 0 do return reason
 	kernel_defines := [?]Define{
 		{"TARGET_OS", "Freestanding"},

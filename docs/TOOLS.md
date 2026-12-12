@@ -1212,7 +1212,7 @@ A module of the system can compile in a work of others written in C (`glossary/c
 
 The work of today is `chibicc` (the variable `CHIBICC_SOURCE`), in the module `c_compiler`.
 
-**The build.** The compile step of the module compiles each `.c` file at the top of the folder of the store with `clang`, in the order of the names, into the folder of the objects of the module, after its Odin package and its `.asm` files. The link and the conversion are those of each module. The headers are those of the thin libc only (`-nostdinc`). The build key of the module holds each command of `clang`, and each command names the folder of the store, whose name holds the hash of its content: a change of a patch or of a file of `outside/` builds the module again.
+**The build.** The host uses clang to build chibicc. Both the host and modus run chibicc on the pinned sources of `doomgeneric`. They assemble all units in name order with the memory procedures and the exit jump. The native build verifies the resulting module against the host reference.
 
 A new file of `src/outside/` is read by Nix only when git tracks it. A shell with no variable stops the build of the module:
 
@@ -1347,7 +1347,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `module-hashes write <file>`, `module-hashes compare <file>` | Records the hash of each module of the build in a file, or compares the build with such a record and fails when a module has another hash ("The hashes of the modules of two builds") |
 | `site` | Writes the site in `build/site/` |
 | `machine formula --debug` | Start a headless 18 GiB machine. Rebuild Formula twice. Check the compiler recipe on a cache miss and a hit. Rebuild the console modules, kernel, signed console image, `BOOTX64.EFI` and FAT32 volume on modus. Compare each output with Linux. Boot the disk written by modus in a second machine. Its log is `build/tool/work/machine/formula/native/com1.log`. Read `build/tool/work/machine/formula/com1.log` for the first difference. |
-| `machine native_desktop --debug` | Build Formula from `hex0` on modus. Rebuild the desktop with that driver. Boot the resulting volume and open Clock, Notes and Files. |
+| `machine native_desktop --debug` | Build Formula from `hex0` on modus. Rebuild the desktop with that driver. Boot the resulting volume and open Clock, Notes Files and Doom. Verify the first game frame. |
 | `machine recipes --debug` | Build three catalog recipes on a fresh disk. Check the `calendar` import, both outputs and reuse with `Cache_Only`. |
 | `machine stages --debug` | Build and run `bootstrap` from `hex0` on modus. Verify the Formula driver and eighteen cache hits. |
 | `cache-formula publish --endpoint=IP:PORT --signer-key PATH` | Run the compiler fixed point. Publish the manifest, recipe, module and signed realisation over TCP. The key must match `resources/keys/cache_signing_key.public`. |
@@ -1817,7 +1817,7 @@ A source names an export of an import in a `foreign` block: a name, the paramete
 | Every other file of the folder of each of these packages | The tool lists each folder. A file that the compiler did not read becomes a source with no change of a listed file in one way only: it is in such a folder (a new file, or a file whose build tag now admits the target) |
 | The assembly files that the module links: `src/runtime/memory.asm`, the `.asm` files of its folder, and those of `src/library/modus/system` for a module with an entry | The tool lists them as the build does |
 | The command of the compiler and the command of `llc`, with each flag: the checks of the kernel, the kind of debug information (`-debug-info:same-code`), the direction of the instruction scheduler of `llc` (`-misched-topdown`), the settings of the module, the features of the target | The text of the two commands (`module_compile_command`, `module_object_command`) |
-| The C files of an outside source | The command of `clang` for each one (`module_c_commands`): it names the folder of the store, whose path holds the hash of the source, of the patches and of the files of `src/outside/<work>` |
+| The C files of an outside source | The C image hash and the generated module program, including the global entry offsets. |
 | The host programs `odin`, `llc`, `nasm`, `ld.lld` and `clang` | The path of each file after each link, its size and its time. In the store of Nix the path holds the hash of the package |
 | The tool | One hash over every file of `tools/modustool` and of each package of the repository that it imports, to any depth: an import of the source library (`modus:`), of the kernel parts (`kernel:`), of a package of the tool (`modustool:`), or by a relative path. A change of a file of a package of the tool thus builds each module again. The code that builds a module is in the tool. The executable of the tool is not the identity: two builds of the tool do not give the same file |
 

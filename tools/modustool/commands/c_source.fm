@@ -1,0 +1,91 @@
+#module commands
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "std:os"
+#import "c_units"
+writer :: #import "std:binary/modus"
+
+c_unit_files :: proc(arena: ^memory.Arena, folder: string) -> ([]c_units.File, bool) {
+	alloc := memory.arena_allocator(arena)
+	names := collections.array_make(string, 0, alloc)
+	for path in ([?]string{"", "libc/include", "libc/include/sys"}) {
+		dir := join_path(arena, folder, path) or { return nil, false }
+		entries := list_dir(arena, dir) or { return nil, false }
+		for item in entries {
+			if item.is_dir || (!strings.has_suffix(item.name, ".h") && !strings.has_suffix(item.name, ".c")) do continue
+			name := item.name
+			if len(path) != 0 do name = join_path(arena, path, item.name) or { return nil, false }
+			if collections.append(&names, name) != .None do return nil, false
+		}
+	}
+	ordered := collections.to_slice(&names)
+	sort_strings(ordered)
+	files := collections.array_make(c_units.File, 0, alloc)
+	for name in ordered {
+		path := join_path(arena, folder, name) or { return nil, false }
+		data := read_file_bytes(arena, path) or { return nil, false }
+		if collections.append(&files, c_units.File{name, data}) != .None do return nil, false
+	}
+	for name in ([?]string{"bytes.c", "jump.s"}) {
+		path := join_path(arena, "src/outside/chibicc/self_host", name) or { return nil, false }
+		data := read_file_bytes(arena, path) or { return nil, false }
+		if collections.append(&files, c_units.File{name, data}) != .None do return nil, false
+	}
+	return collections.to_slice(&files), true
+}
+
+native_c_part :: proc(arena: ^memory.Arena, tc: Toolchain, folder: string, entries: []string) -> (C_Part, string, string) {
+	compiler, _, issue := outside_c_part_build(arena, tc, "chibicc", false)
+	if len(issue) > 0 do return {}, "", issue
+	files := c_unit_files(arena, folder) or { return {}, "", "cannot load C sources" }
+	// The combined text, assembler tables and linked image live until the binding is written.
+	work := os.arena_reserve(1 << 30) or { return {}, "", "cannot reserve the C build workspace" }
+	defer os.arena_release(work)
+	result, place, problem := c_units.build(&work, files, entries, invoke_c_unit, &compiler)
+	if len(problem) > 0 {
+		err_fmt(arena, "modustool: {}: {}\n", place, problem)
+		return {}, "", "the native C compiler or assembler refused a unit"
+	}
+	part: C_Part
+	part.image = memory.arena_clone_bytes(arena, result.image) or { return {}, "", "cannot keep the C image" }
+	part.rebases = memory.arena_allocate_slice(arena, u64, len(result.rebases)) or { return {}, "", "cannot keep the C rebases" }
+	copy(part.rebases, result.rebases)
+	part.segments = memory.arena_allocate_slice(arena, C_Part_Segment, len(result.segments)) or { return {}, "", "cannot keep the C segments" }
+	for seg, index in result.segments {
+		flags := SEG_FLAG_READ | SEG_FLAG_EXECUTE if .Execute in seg.flags else SEG_FLAG_READ | SEG_FLAG_WRITE
+		part.segments[index] = {seg.memory_offset, seg.memory_size, seg.memory_offset + u64(len(seg.data)), flags}
+		part.span = seg.memory_offset + seg.memory_size
+	}
+	part.symbols = memory.arena_allocate_slice(arena, C_Part_Symbol, len(entries)) or { return {}, "", "cannot keep the C symbols" }
+	for name, index in entries do part.symbols[index] = {name, result.offsets[index]}
+	return save_c_part(arena, OUTSIDE_FOLDER + "/doomgeneric", part)
+}
+
+c_compiler_module :: proc(arena: ^memory.Arena, tc: Toolchain) -> ([]u8, bool) {
+	part, _, issue := outside_c_part_build(arena, tc, "chibicc", false)
+	if len(issue) > 0 {
+		err_str(issue)
+		return nil, false
+	}
+	segments := memory.arena_allocate_slice(arena, writer.Segment_Part, len(part.segments)) or { return nil, false }
+	for segment, index in part.segments {
+		segments[index] = {
+			memory_offset = segment.start, memory_size = segment.size,
+			flags = transmute(writer.Segment_Flags)segment.flags,
+			data = part.image[segment.start:segment.data_end],
+		}
+	}
+	symbol := part.symbols[0]
+	exports := [?]writer.Export_Part{{name = symbol.name, code_offset = symbol.offset, parameters = {.Integer}, parameter_names = {"record"}, result = .Integer}}
+	parts := writer.Module_Parts{segments = segments, rebases = part.rebases, exports = exports[:], category = .Service}
+	size, refusal := writer.file_size_needed(parts)
+	if refusal.refusal != .None {
+		err_fmt(arena, "modustool: cannot lay out the C compiler: {} at {}\n", u64(refusal.refusal), refusal.index)
+		return nil, false
+	}
+	file := memory.arena_allocate_bytes(arena, int(size)) or { return nil, false }
+	_, refusal = writer.write(parts, file)
+	return file, refusal.refusal == .None
+}

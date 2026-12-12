@@ -4,6 +4,10 @@ A module of the system can compile in a work of others that is written in C. The
 
 The terms Outside source and Thin libc are in [`docs/glossary/communication.md`](../../../docs/glossary/communication.md) and [`docs/glossary/code.md`](../../../docs/glossary/code.md). The guide: [`docs/TOOLS.md`](../../../docs/TOOLS.md), "The outside sources of a module".
 
+## Native translation units
+
+The host and the desktop builder feed the same ordered sources and headers to the pinned chibicc entry. A new mapping for each unit prevents macro definitions, labels and pointers from leaking into the next unit. Each text starts with a unit directive. The modus assembler resolves shared labels after the last unit. Only the requested global code labels enter the Formula binding table. A C pointer parameter stays inside the module, so it needs no integer export.
+
 ## The constraints
 
 - **One build path.** The C objects join the objects of the Odin package and of the `.asm` files in the same link with `lld`, then the same conversion. A second path would give a module that the checks of the system never proved ([third_party_module.md](third_party_module.md), "The constraints").
@@ -74,6 +78,6 @@ The Odin package calls one C procedure in a `foreign` block, the entry of the wo
 
 ## State
 
-The Formula tool builds the C part of `doomgeneric` in `tools/modustool/commands/outside_c.fm`. It compiles each C file with clang, links the objects with `src/runtime/memory.asm` into `build/tool/work/outside/<work>/linked.elf`, and reads the entries from `.symtab`. The image and its RELATIVE rebases go in the build file of the module through `#load`. The build file places the image after the module code and replaces each 6-byte stub of a C entry with a jump into the image. The tool skips `chibicc` until it has its entries in `outside_source_variable`.
+The host builds the pinned `chibicc` entry with clang. Both environments run that entry and assemble its output with `internal:assemble/assembler`. The host writes the image and rebases for the reference build. The native source table binds those two paths to the in-memory results instead. The generated program places the C image after the Formula code and binds each entry by its global label.
 
 Built: the field `outside_source` of the module description, the compile of the C files, the C commands in the build key, the folder of the store of `chibicc` in the flake, its row in the reuse list from the license of `src/outside/chibicc`. Left: an outside source in an outside module (the field `outside_source` of the `module.lex` of a developer, which names only the outside sources of the system today), debug information for the C part (the debug object has no line of a C file), and a host test of a C file.

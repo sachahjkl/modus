@@ -18,6 +18,10 @@ A machine with no host compiles C. The next native stages of the bootstrap ([boo
 
 ## The chosen form
 
+### The linked compiler entry
+
+The module binds the pinned C part through its visible `compile_record_at` entry. The entry and the self-hosted compiler use the same call record. It stays inside the module. Each unit gets fresh compiler state.
+
 ### The export
 
 ```

@@ -1,0 +1,36 @@
+#module contract
+
+// The record Readable_File of thin_libc.h: a file of the table of files.
+Readable_File :: struct {
+	name:  cstring,
+	bytes: [^]u8,
+	size:  u64,
+}
+#assert(size_of(Readable_File) == 3 * 8)
+
+// The record of one call of the C entry: the record Compile_Call of the
+// file src/outside/chibicc/system/compile.c, with the same fields in the
+// same order, each of 8 bytes, so the two layouts agree with no padding.
+Compile_Call :: struct {
+	// Given to the C part.
+	source:                  [^]u8,
+	source_size:             u64,
+	memory_provider:         proc "c" (provider_context: rawptr, size: u64, alignment: u64) -> rawptr,
+	memory_provider_context: rawptr,
+	diagnostic:              [^]u8,
+	diagnostic_capacity:     u64,
+	// A unit of a program of several sources. `compile` gives one source,
+	// so it leaves them zero: the source is "source.c", and each function
+	// of it that is not static is an export.
+	source_name:             cstring,
+	program_files:           [^]Readable_File, // Each other file of the program.
+	program_file_count:      u64,
+	export_names:            [^]cstring, // nil: each function that is not static is an export.
+	export_name_count:       u64,
+	// Given back.
+	text:                    [^]u8,
+	text_size:               u64,
+	error_offset:            i64, // The byte of the source that the diagnostic names; -1: none.
+	diagnostic_size:         u64,
+}
+#assert(size_of(Compile_Call) == 15 * 8)
