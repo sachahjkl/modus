@@ -616,6 +616,27 @@ test_cache_serve_tcp_quic_and_http_live :: proc(t: ^testing.T, arena: ^memory.Ar
 		testing.expect(t, cok)
 		testing.expect(t, strings.has_prefix(css_resp, "HTTP/1.1 200 OK"))
 
+		address := running.status_running.bound_address
+		bad_queries := [?]string{"/search?q=%", "/search?q=%0A", "/search?q=db&q=audio"}
+		for bad in bad_queries {
+			page, got := test_http_get(arena, address, bad)
+			testing.expect(t, got && strings.has_prefix(page, "HTTP/1.1 400"))
+		}
+		escaped, read := test_http_get(arena, address, "/search?q=%22%3Cscript%3E")
+		testing.expect(t, read && strings.contains(escaped, "&quot;&lt;script&gt;") && !strings.contains(escaped, "<script>"))
+		db, db_ok := test_http_get(arena, address, "/search?q=SQLITE3+db")
+		testing.expectf(t, db_ok && strings.contains(db, "/pkgs/sqlite") && strings.contains(db, "3.54.1") && !strings.contains(db, "/pkgs/lua"), "alias: {}", db)
+		images, images_ok := test_http_get(arena, address, "/search?q=png%20encoder")
+		testing.expect(t, images_ok && strings.contains(images, "/pkgs/stb_image_write") && !strings.contains(images, "/pkgs/stb_image\""))
+		object_hex := commands.cache_serve_hash_to_hex(payload_hash)
+		object_url, _ := commands.fmt_arena(arena, "/search?h={}", transmute(string)object_hex[:7])
+		objects, found := test_http_get(arena, address, object_url)
+		testing.expect(t, found && strings.contains(objects, transmute(string)object_hex[:]))
+		recipe_hex := commands.cache_serve_hash_to_hex(recipe_hash)
+		recipe_url, _ := commands.fmt_arena(arena, "/search?q={}", transmute(string)recipe_hex[:])
+		recipes, got_recipe := test_http_get(arena, address, recipe_url)
+		testing.expect(t, got_recipe && strings.contains(recipes, "/realisation/") && strings.contains(recipes, transmute(string)recipe_hex[:]))
+
 		nf_resp, nfok := test_http_get(arena, running.status_running.bound_address, "/does-not-exist")
 		testing.expect(t, nfok)
 		testing.expect(t, strings.has_prefix(nf_resp, "HTTP/1.1 404 Not Found"))

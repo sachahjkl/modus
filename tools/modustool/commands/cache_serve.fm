@@ -219,6 +219,7 @@ Cache_Serve_Quic_Running :: struct {
 }
 
 Cache_Serve_Status_Running :: struct {
+	catalog: Package_Search,
 	server:         ^Cache_Serve_Server,
 	page:           Cache_Serve_Page_Settings,
 	listener:       socket.Tcp_Listener,
@@ -264,7 +265,6 @@ cache_serve_hex_valid :: proc "contextless" (text: string) -> bool {
 	return true
 }
 
-@(private = "file")
 cache_serve_hex_nibble :: proc "contextless" (ch: u8) -> (val: u8, ok: bool) {
 	if ch >= '0' && ch <= '9' do return ch - '0', true
 	if ch >= 'a' && ch <= 'f' do return ch - 'a' + 10, true
@@ -2423,7 +2423,6 @@ cache_serve_quic_stop :: proc(running: ^Cache_Serve_Quic_Running) {
 // HTTP Status, Health & Browse Listener (`--status-listen`)
 // ============================================================================
 
-@(private = "file")
 cs_html_escape_append :: proc(b: ^strings.Builder, text: string) {
 	bytes := transmute([]u8)text
 	for ch in bytes {
@@ -2730,7 +2729,7 @@ cs_status_handle_connection :: proc(running: ^Cache_Serve_Status_Running, stream
 
 	// Route: GET /style.css
 	if target == "/style.css" {
-		css :: "body{font-family:system-ui,sans-serif;max-width:56rem;margin:2rem auto;padding:0 1rem;line-height:1.5}code{font-family:monospace}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:.4rem .6rem;text-align:left}\n"
+		css :: "body{font-family:system-ui,sans-serif;max-width:56rem;margin:2rem auto;padding:0 1rem;line-height:1.5}code{font-family:monospace}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:.4rem .6rem;text-align:left}.search{max-width:48rem;color:#1b2835}.search a{color:#14549e;text-underline-offset:.2em}.search form{display:flex;gap:.5rem;margin-bottom:1rem}.search input,.search button{font:inherit;padding:.65rem .9rem;border:1px solid #7990a6;border-radius:4px}.search input{min-width:0;flex:1}.search button{background:#14549e;color:white;cursor:pointer}.search article{border-top:1px solid #ccd6e0;padding:1rem 0}.search h2,.search article p{margin:0 0 .35rem}.search small{font-size:.9rem;font-weight:400;color:#475c70}.search code{overflow-wrap:anywhere}.search nav{line-height:2}\n"
 		cs_status_write_http(stream, arena, "200 OK", "text/css; charset=utf-8", "max-age=3600", transmute([]u8)string(css))
 		return
 	}
@@ -2760,45 +2759,11 @@ cs_status_handle_connection :: proc(running: ^Cache_Serve_Status_Running, stream
 		return
 	}
 
-	// Route: GET /search or /search?h=<prefix>
-	if target == "/search" || strings.has_prefix(target, "/search?h=") {
-		prefix := ""
-		if strings.has_prefix(target, "/search?h=") {
-			prefix = target[len("/search?h="):]
+	if target == "/search" || strings.has_prefix(target, "/search?") {
+		html := search_page(arena, running, target) or {
+			cs_status_write_http(stream, arena, "400 Bad Request", "", "", nil)
+			return
 		}
-		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>search - modus</title><link rel=\"stylesheet\" href=\"/style.css\"></head><body><h1>Search</h1>")
-		_ = sb_append_str(&b, "<form method=\"get\" action=\"/search\"><input name=\"h\" placeholder=\"hash prefix\"><button type=\"submit\">Search</button></form>")
-		if len(prefix) > 0 && len(prefix) <= 64 {
-			valid := true
-			for idx in 0 ..< len(prefix) {
-				ch := prefix[idx]
-				if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) {
-					valid = false
-					break
-				}
-			}
-			if valid {
-				sync.lock(&running.server.status.lock)
-				objs := collections.to_slice(&running.server.status.object_names)
-				shown := 0
-				_ = sb_append_str(&b, "<ul>")
-				for h in objs {
-					hex := cache_serve_hash_to_hex(h)
-					hs := transmute(string)(hex[:])
-					if strings.has_prefix(hs, prefix) {
-						item, _ := fmt_arena(arena, "<li><a href=\"/blob/{}\"><code>{}</code></a></li>", hs, hs)
-						_ = sb_append_str(&b, item)
-						shown += 1
-						if shown >= CACHE_SERVE_SEARCH_MAX_ROWS do break
-					}
-				}
-				_ = sb_append_str(&b, "</ul>")
-				sync.unlock(&running.server.status.lock)
-			}
-		}
-		_ = sb_append_str(&b, "</body></html>\n")
-		html := strings.to_string(&b)
 		cs_status_write_http(stream, arena, "200 OK", "text/html; charset=utf-8", "no-store", transmute([]u8)html)
 		return
 	}
@@ -2917,10 +2882,12 @@ cache_serve_status_start :: proc(
 	ep_clone, _ := strings.clone(page.endpoint, alloc)
 	site_clone, _ := strings.clone(page.site_address, alloc)
 	running.page = Cache_Serve_Page_Settings{endpoint = ep_clone, site_address = site_clone}
+	running.catalog = search_catalog()
 
 	if spawn_thread {
 		th := threads.thread_spawn(cs_status_worker_entry, rawptr(running)) or {
 			socket.listener_close(&running.listener)
+			os.arena_release(running.catalog.arena)
 			memory.free_string(running.page.endpoint, alloc)
 			memory.free_string(running.page.site_address, alloc)
 			memory.free_slice(([^]u8)(running)[:size_of(Cache_Serve_Status_Running)], alloc)
@@ -2941,6 +2908,7 @@ cache_serve_status_stop :: proc(running: ^Cache_Serve_Status_Running) {
 		running.worker_running = false
 	}
 	socket.listener_close(&running.listener)
+	os.arena_release(running.catalog.arena)
 	if len(running.page.endpoint) > 0 do memory.free_string(running.page.endpoint, alloc)
 	if len(running.page.site_address) > 0 do memory.free_string(running.page.site_address, alloc)
 	memory.free_slice(([^]u8)(running)[:size_of(Cache_Serve_Status_Running)], alloc)

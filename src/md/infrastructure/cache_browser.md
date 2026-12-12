@@ -8,7 +8,7 @@ A hash in a log, a plan or a release note must open to what it names. A reader w
 
 ## Constraints
 
-- **One program, one language.** The browser is pages of `modustool cache-serve`, written in Odin from the same store, with the reader of a request, the style sheet and the bar of the page. A second program in a second language reads the store with its own rules: refused, as for the page ([public_object_cache.md](public_object_cache.md), "One program").
+- **One program, one language.** The browser is pages of `modustool cache-serve`, written in Formula from the same store, with the reader of a request, the style sheet and the bar of the page. A second program in a second language reads the store with its own rules: refused, as for the page ([public_object_cache.md](public_object_cache.md), "One program").
 - **No script.** Each page is complete in its HTML. The search is a form with the method `GET`.
 - **Bounded work for each request.** A page reads the files of the one thing that it shows, and at most a fixed count of other entries. No request lists a folder.
 - **Bounded pages.** A page is at most 1 MiB (`BROWSE_PAGE_BYTES_MOST`). A page that would pass it is replaced by a page that says so; the raw path still gives the bytes.
@@ -27,10 +27,11 @@ The reader of a request parses the target at one border, `status_request_parse`,
 | `/blob/<hash>/raw` | The bytes of a blob, for a download |
 | `/realisation/<recipe hash>` | A realisation, its recipe when the host holds it, its output and its signer |
 | `/releases` | The release pointers that the host holds, newest first |
-| `/search`, `/search?h=<prefix>` | The names of the store that start with a prefix |
+| `/search`, `/search?q=<terms>`, `/search?h=<prefix>` | Packages by name, category, aliases or task, and stored objects and realisations by hash prefix |
 
-- A path with `..`, a `%`, a `/` at the end, an upper-case digit, a query that its form does not take, or a page `1`, `0`, `01` or past the last page, is `404`. The target is never decoded and never joined to a folder: the border decodes the hash to 32 bytes, and the path of the file is made again from those bytes.
-- The border also checks the value of `h`: 1 to 64 digits of `0` to `9` and `a` to `f`. Another value gives the page of the search with one sentence that says what a prefix is. The page shows the prefix only when it passed that check, so no page repeats a byte that the border did not accept.
+- A path with `..`, a `%`, a `/` at the end, an upper-case digit, a query that its form does not take, or a page `1`, `0`, `01` or past the last page, is `404`. The path is never decoded and never joined to a folder: the border decodes the hash to 32 bytes, and the path of the file is made again from those bytes.
+- Decode one form field. Reject malformed escapes and control bytes. Escape every value in HTML. A hexadecimal query also searches the sorted object and recipe names by prefix. Keep the two namespaces separate: a package name is never a cache key.
+- Load the pinned lexpkgs index once when the HTTP listener starts. Match all words in any order, ignoring ASCII case. A package links to its source at that revision. Only a cache record can establish availability. A missing catalog leaves hash lookup usable.
 - An object or a realisation that the host does not hold is `404`, with a page that says so. A request that the reader refuses (a method, a head, a path form) keeps its answer with no body.
 
 ## The kind of an object
@@ -77,7 +78,7 @@ A release pointer is the record that a publisher signs for a name: its key, the 
 
 ## The search
 
-- The server keeps the names of the objects and of the realisations in two sorted arrays in memory. The listing at the start makes them, and each write that adds a name changes them. A search is two binary searches, then at most 20 names of each (`BROWSE_SEARCH_ROWS`), with a sentence when more names match. Refused: a listing of a folder for each search, whose cost grows with the store.
+- The server keeps the names of the objects and of the realisations in two sorted arrays in memory. The listing at the start makes them, and each write that adds a name changes them. A search is two binary searches, then at most 64 names of each (`CACHE_SERVE_SEARCH_MAX_ROWS`). Refused: a listing of a folder for each search, whose cost grows with the store.
 - **The cost of the index** is 32 bytes for each name: a store of a million names holds 32 MiB more. A write that adds a name moves the names after it, at most those 32 MiB; a write of a name that the store holds moves nothing.
 - A row of an object links to its path by its first bytes: the magic of a tree, else a blob. The page of the object then checks it whole.
 

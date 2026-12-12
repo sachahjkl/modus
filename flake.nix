@@ -510,7 +510,7 @@
       pname = "modustool";
       version = "0.4.1";
       src = modustoolSources;
-      nativeBuildInputs = [formula];
+      nativeBuildInputs = [formula pkgs.makeBinaryWrapper];
       buildPhase = ''
         runHook preBuild
         export HOME=$TMPDIR
@@ -520,6 +520,9 @@
       installPhase = ''
         runHook preInstall
         install -D -m 0755 build/tool/modustool $out/bin/modustool
+        wrapProgram $out/bin/modustool \
+          --set LEXPKGS_SOURCE "${sourcePins.lexpkgs}" \
+          --set LEXPKGS_REV "${sourcePins.lexpkgs.rev}"
         runHook postInstall
       '';
       meta = {
