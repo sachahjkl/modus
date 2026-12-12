@@ -268,7 +268,9 @@ stage_call :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, host_file: 
 	values[op.CONTEXT_VALUE_SEED_STRENGTH] = u64(op.Seed_Strength.None)
 	// The caller owns the buffers. The host still pays for page tables:
 	// one leaf page per 512 mapped pages, rounded up for each mapping.
-	pages := u64(system.CALL_HOST_PAGES)
+	// The loader copies all segments, including the zero-filled globals.
+	head, _ := module.header(stage_file)
+	pages := u64(system.CALL_HOST_PAGES) + head.memory_size / system.PAGE_SIZE
 	for size in ([?]int{len(text), len(output), len(work)}) {
 		span := u64(system.PAGE_SIZE * 512)
 		pages += (u64(size) + span - 1) / span

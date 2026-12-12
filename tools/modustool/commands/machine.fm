@@ -645,24 +645,26 @@ stage_source_paths :: proc(arena: ^memory.Arena, dir: string, paths: ^collection
 }
 
 // Seed resolves imports and #load against the same relative names as the host.
-bootstrap_sources :: proc(arena: ^memory.Arena, root: string) -> ([]u8, bool) {
+stage_archive :: proc(arena: ^memory.Arena, root: string, dirs: []string) -> ([]u8, bool) {
 	paths := collections.array_make(string, 0, memory.arena_allocator(arena))
-	for dir in ([?]string{"library", "src"}) {
-		path := join_path(arena, root, dir) or { return nil, false }
+	for dir in dirs {
+		path := dir
+		if len(root) > 0 do path = join_path(arena, root, dir) or { return nil, false }
 		if !stage_source_paths(arena, path, &paths) do return nil, false
 	}
+	strip := len(root) + 1 if len(root) > 0 else 0
 	names := collections.to_slice(&paths)
 	sort_strings(names)
 	files := memory.arena_allocate_slice(arena, []u8, len(names)) or { return nil, false }
 	total := 0
 	for path, index in names {
 		files[index] = read_file_bytes(arena, path) or { return nil, false }
-		total += 16 + len(path) - len(root) - 1 + len(files[index])
+		total += 16 + len(path) - strip + len(files[index])
 	}
 	buf := memory.arena_allocate_bytes(arena, total, 8) or { return nil, false }
 	pos := 0
 	for path, index in names {
-		name := path[len(root)+1:]
+		name := path[strip:]
 		write_u64_le(buf, pos, u64(len(name)))
 		write_u64_le(buf, pos+8, u64(len(files[index])))
 		pos += 16
@@ -681,6 +683,7 @@ stage_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, resources: ^collection
 		"src/bootstrap/M0/M0.hex2", "src/bootstrap/proto/proto.M1",
 		"src/bootstrap/bridge/bridge.hex2", "src/bootstrap/bridge/stage.fm0",
 		"src/bootstrap/seed/seed.hex2", "src/bootstrap/seed/stage.fm1",
+		"src/bootstrap/seed/module.fm1", "src/bootstrap/bootstrap/bootstrap.hex2",
 	}
 	seed: []u8
 	for path in paths {
@@ -693,7 +696,18 @@ stage_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, resources: ^collection
 		if collections.append(resources, Boot_Image_File{name = name, data = bytes}) != .None do return {}, false
 	}
 	if len(tc.formula_source) == 0 do return {}, false
-	archive := bootstrap_sources(arena, tc.formula_source) or { return {}, false }
+	archive := stage_archive(arena, tc.formula_source, {"library", "src"}) or { return {}, false }
+	driver := stage_archive(arena, "", {"vendor/formula_compiler", "vendor/std"}) or { return {}, false }
+	if collections.append(resources, Boot_Image_File{name = "driver_sources", data = driver}) != .None do return {}, false
+	stage := strings.builder_make(0, memory.arena_allocator(arena))
+	for item in ([?][2]string{{"stage/main.fm", "src/bootstrap/bootstrap/main.fm2"}, {"stage/memory.fm2", "src/bootstrap/bootstrap/memory.fm2"}}) {
+		bytes := read_file_bytes(arena, item[1]) or { return {}, false }
+		header: [16]u8
+		write_u64_le(header[:], 0, u64(len(item[0])))
+		write_u64_le(header[:], 8, u64(len(bytes)))
+		if !sb_append_str(&stage, string(header[:])) || !sb_append_str(&stage, item[0]) || !sb_append_str(&stage, string(bytes)) do return {}, false
+	}
+	if collections.append(resources, Boot_Image_File{name = "bootstrap_stage", data = transmute([]u8)strings.to_string(&stage)}) != .None do return {}, false
 	if collections.append(resources, Boot_Image_File{name = "bootstrap_sources", data = archive}) != .None do return {}, false
 	bridge := join_path(arena, tc.formula_source, "bootstrap/bridge") or { return {}, false }
 	for name in ([?]string{"os_linux.fm", "core.fm"}) {
@@ -1084,11 +1098,17 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	}
 
 	if scenario == .Stages {
-		if _, ok := qemu_session_wait_for(arena, &sess, "[bootstrap_chain] verified native stages", 0, timeout_ms); !ok {
-			print_session_failure(arena, "stages", &sess)
-			return false
+		// Reset the stall bound at each compiler boundary.
+		bound := timeout_ms if opts.timeout_seconds > 0 else i64(120_000)
+		offset := 0
+		for marker in ([?]string{"[bootstrap_chain] seed module bytes", "[bootstrap_chain] verified host bootstrap size", "[bootstrap_chain] seed built the bootstrap module", "[bootstrap_chain] driver source bytes", "[bootstrap_chain] verified native stages"}) {
+			offset = qemu_session_wait_for(arena, &sess, marker, offset, bound) or {
+				print_session_failure(arena, "stages", &sess)
+				return false
+			}
+			formula_phase(arena, &since, marker)
 		}
-		out_str("modustool: [PASS] stages: hex0 through seed, bootstrap reference hash, fifteen cache hits\n")
+		out_str("modustool: [PASS] stages: hex0 through bootstrap, Formula driver reference hash, eighteen cache hits\n")
 	}
 	if scenario == .Recipes {
 		if _, ok := qemu_session_wait_for(arena, &sess, "[recipe_probe] verified catalog", 0, timeout_ms); !ok {
@@ -1524,7 +1544,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("Available scenarios:\n")
 		out_str("  boot             UEFI -> Ed25519+BLAKE3 -> kernel (0-SIMD) -> usable -> clean shutdown()\n")
 		out_str("  formula          Check the Formula fixed point, recipe cache and FAT32 console volume\n")
-		out_str("  stages           Build seed from hex0 on modus and verify the bootstrap output\n")
+		out_str("  stages           Build bootstrap from hex0 on modus and verify the Formula driver\n")
 		out_str("  recipes          Build catalog modules with imports and verify cache reuse\n")
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")

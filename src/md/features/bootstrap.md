@@ -50,6 +50,14 @@ Bridge accepts the same leading `#stage` line as proto. Its stage driver emits t
 
 Seed reads a closed, sorted sequence of files from the pinned src and library trees. Each record has two little-endian 64-bit lengths, then the relative path and contents. Directory reads select only direct Formula children. A load can also read a text file. The root is `src/bootstrap`, as in the host build. The output is a Linux executable for hash comparison only.
 
+### Native bootstrap compiler
+
+Seed builds two entry points from the same pinned checker, IR and backend. The reference entry builds a host executable. The stage entry compiles only the driver for modus. It uses the seed language subset because seed cannot parse the full driver or the error propagation syntax in module_build.
+
+Hex2 links the stage header and entry first. Seed uses this template to write a module with separate code, constants and globals. Relative displacements survive loading. Pointers inside constant aggregates require explicit rebases. The template supplies no compiler code.
+
+The bootstrap compiler borrows the driver files under the same vendor paths as the independent host build. Its memory comes from the work argument. A short output reports its full size. The comparison reads the complete driver module back from the recipe store before accepting its digest.
+
 ### Formula on modus
 
 The host check has two independent roots. It runs the stage0 programs through `cc_amd64`. Separately, Formula's Linux bootstrap builds the compiler from its own seed. Two release generations must match. The rebuilt compiler and the installed compiler must produce identical system files. This check does not connect the stage0 programs to Formula on modus.

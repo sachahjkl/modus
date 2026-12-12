@@ -26,8 +26,9 @@ pr :: #import "modus:contract/plans_recipes"
 #import "modus:contract/value_kinds"
 #import "modus:system"
 
-SEED_TEXT_BYTES :: 1657463
-BOOTSTRAP_BYTES :: 6074368
+SEED_TEXT_BYTES :: 1668153
+BOOTSTRAP_BYTES :: 6078464
+DRIVER_BYTES :: 4022272
 // The pinned compiler source archive and the bootstrap read each fit in 16 MiB.
 MODULE_BUDGET :: system.Stated_Budget{working_memory_pages = 4096}
 
@@ -378,8 +379,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	seed_driver, _ := put("stage.fm1")
 	seed_adapter, _ := put("seed.hex2")
 	seed_inputs[0] = {"00", .Blob, seed_driver}
-	seed_inputs[len(SEED_FILES)-1] = {pr.STAGE_INPUT_NAME, .Blob, native_bridge}
-	seed_body_recipe := register(.Blob, seed_inputs[:len(SEED_FILES)])
+	writer, _ := put("module.fm1")
+	seed_inputs[len(SEED_FILES)-1] = {"11", .Blob, writer}
+	seed_body_recipe := register(.Blob, seed_inputs[:])
 	seed_body := built("bridge compiles native seed", seed_body_recipe, .Build_Only, .Built_Locally)
 	system.log(.Info, "seed body bytes ", output_size(seed_body))
 	seed_module_recipe := register(.Blob, {{"00_header", .Blob, module_header}, {"01_adapter", .Blob, seed_adapter}, {"02_body", .Blob, seed_body}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
@@ -391,6 +393,21 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	bootstrap_recipe := register(.Blob, {{"files", .Blob, archive}, {pr.STAGE_INPUT_NAME, .Blob, seed_module}})
 	bootstrap := built("seed compiles bootstrap", bootstrap_recipe, .Build_Only, .Built_Locally)
 	if size := output_size(bootstrap); size != BOOTSTRAP_BYTES do wrong("bootstrap size differs from the reference", size)
+	system.log_text("verified host bootstrap size")
+
+	entry_source, _ := put("bootstrap.hex2")
+	template_recipe := register(.Blob, {{"00_header", .Blob, module_header}, {"01_entry", .Blob, entry_source}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
+	template := built("hex2 links the bootstrap entry", template_recipe, .Build_Only, .Built_Locally)
+	stage_files, _ := put("bootstrap_stage")
+	native_bootstrap_recipe := register(.Blob, {{"00_entry", .Blob, template}, {"01_files", .Blob, archive}, {"02_stage", .Blob, stage_files}, {pr.STAGE_INPUT_NAME, .Blob, seed_module}})
+	native_bootstrap := built("seed builds the bootstrap module", native_bootstrap_recipe, .Build_Only, .Built_Locally)
+	system.log_text("seed built the bootstrap module")
+	refused_as_asked("truncated driver archive", register(.Blob, {{"files", .Blob, bad_source}, {pr.STAGE_INPUT_NAME, .Blob, native_bootstrap}}), .Builder_Failed)
+	driver_files, driver_size := put("driver_sources")
+	system.log(.Info, "driver source bytes ", driver_size)
+	driver_recipe := register(.Blob, {{"files", .Blob, driver_files}, {pr.STAGE_INPUT_NAME, .Blob, native_bootstrap}})
+	driver_module := built("bootstrap compiles the Formula driver", driver_recipe, .Build_Only, .Built_Locally)
+	if size := output_size(driver_module); size != DRIVER_BYTES do wrong("driver size differs from the reference", size)
 
 	cached_checks := [?]struct {
 		recipe:   blake3.Hash,
@@ -411,6 +428,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{seed_body_recipe, seed_body},
 		{seed_module_recipe, seed_module},
 		{bootstrap_recipe, bootstrap},
+		{template_recipe, template},
+		{native_bootstrap_recipe, native_bootstrap},
+		{driver_recipe, driver_module},
 	}
 	for item, idx in cached_checks {
 		substituted := built("cache_only stage substitution", item.recipe, .Cache_Only, .From_Cache)
@@ -425,8 +445,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	// 7. Check the whole native chain from its realisations in recipes, then
 	// verify that a missing realisation and a one-byte mismatch both fail naming the stage.
-	// The host references are stage0-posix 1.9.1 and Formula's proto output for
-	// the concatenation of bootstrap/bridge/os_linux.fm and bootstrap/bridge/core.fm.
+	// The driver reference comes from the installed Formula compiler.
+	// Keep the vendor paths and debug mode identical to machine formula.
 	chain_stages := [?]pr.Bootstrap_Chain_Stage {
 		{name = "hex0", recipe_hash = itself, kind = .Equals_Hash, expected_hash = seed_hash, expected_bytes = seed_file},
 		{name = "hex1_upstream", recipe_hash = hex1_upstream_recipe, kind = .Equals_Hash, expected_hash = {0x58, 0x0b, 0x8b, 0x77, 0x1a, 0x6d, 0xc2, 0xb9, 0x1f, 0xeb, 0x34, 0x77, 0x5e, 0xa7, 0x15, 0x26, 0x23, 0xcc, 0x09, 0x6b, 0x37, 0x01, 0x33, 0x82, 0xf1, 0x66, 0xf2, 0xfa, 0x9c, 0x6d, 0x1e, 0x40}},
@@ -443,10 +463,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{name = "bridge_text", recipe_hash = bridge_recipe, kind = .Equals_Hash, expected_hash = {0x68, 0xc4, 0x86, 0x6e, 0x00, 0xd7, 0x19, 0x1c, 0x0e, 0x11, 0xee, 0x64, 0x50, 0xf6, 0x80, 0xba, 0x90, 0x97, 0x7f, 0xab, 0x3d, 0x9a, 0xd9, 0xd3, 0xa8, 0x90, 0x4a, 0xe9, 0xa8, 0x7e, 0x7d, 0x8b}},
 		{name = "native_body", recipe_hash = body_recipe, kind = .Present},
 		{name = "native_bridge", recipe_hash = native_recipe, kind = .Present},
-		{name = "seed_text", recipe_hash = seed_recipe, kind = .Equals_Hash, expected_hash = {0x0f, 0xd2, 0xd0, 0xec, 0x2f, 0x0d, 0x12, 0x34, 0xab, 0x9d, 0x12, 0x93, 0x11, 0x71, 0x24, 0x86, 0xb7, 0xc7, 0x7d, 0x71, 0x7e, 0xec, 0x6b, 0xc8, 0xbd, 0xde, 0x84, 0x53, 0x38, 0xa8, 0xf4, 0x6e}},
+		{name = "seed_text", recipe_hash = seed_recipe, kind = .Equals_Hash, expected_hash = {0x79, 0x58, 0x7d, 0xcc, 0x02, 0xe2, 0x89, 0x03, 0x26, 0x28, 0x40, 0x29, 0x77, 0x5c, 0x24, 0x10, 0xcc, 0x73, 0xfb, 0xf4, 0x40, 0x5b, 0x55, 0x4c, 0x3f, 0x77, 0x58, 0xb4, 0x2b, 0x2c, 0xb2, 0x6e}},
 		{name = "seed_body", recipe_hash = seed_body_recipe, kind = .Present},
 		{name = "seed_module", recipe_hash = seed_module_recipe, kind = .Present},
-		{name = "bootstrap", recipe_hash = bootstrap_recipe, kind = .Equals_Hash, expected_hash = {0xb2, 0x84, 0x80, 0xcb, 0xa3, 0x56, 0xf5, 0x8d, 0xcc, 0x03, 0x7a, 0x88, 0xb3, 0xcf, 0x0d, 0xa1, 0x1e, 0x4f, 0x37, 0x4d, 0x91, 0x6f, 0xb5, 0x90, 0xc2, 0x6c, 0xf3, 0xdc, 0x8c, 0x03, 0xfe, 0x1e}},
+		{name = "bootstrap", recipe_hash = bootstrap_recipe, kind = .Equals_Hash, expected_hash = {0xd2, 0xa4, 0x25, 0xf6, 0xe8, 0x40, 0xa4, 0xca, 0x13, 0xcc, 0x38, 0x9e, 0x38, 0x32, 0x70, 0xe9, 0xc3, 0x5a, 0xbb, 0xf6, 0x95, 0x88, 0x37, 0x38, 0x6d, 0x95, 0xa2, 0x0b, 0x3c, 0xcb, 0x48, 0xd7}},
+		{name = "entry", recipe_hash = template_recipe, kind = .Present},
+		{name = "native_bootstrap", recipe_hash = native_bootstrap_recipe, kind = .Present},
+		{name = "driver", recipe_hash = driver_recipe, kind = .Equals_Hash, expected_hash = {0x8e, 0x15, 0x1b, 0xa6, 0x7d, 0x61, 0x21, 0xfc, 0x58, 0x86, 0xca, 0x93, 0x24, 0x88, 0x63, 0x2f, 0xa7, 0x31, 0xa6, 0xde, 0x2e, 0x18, 0xd0, 0xad, 0xdd, 0x82, 0xa2, 0x6e, 0xe3, 0xb4, 0x6e, 0x24}},
 	}
 	chain_reader := pr.Bootstrap_Chain_Reader{lookup_realisation = chain_lookup_realisation, read_output = chain_read_output}
 	resolved_hashes: [len(chain_stages)]blake3.Hash
@@ -457,6 +480,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	system.log_fact(.Info, Chain_Checked{stages = u64(chain_report.stages_checked)})
 	system.log(.Info, "verified seed text bytes ", u64(SEED_TEXT_BYTES))
 	system.log(.Info, "verified bootstrap bytes ", u64(BOOTSTRAP_BYTES))
+	system.log(.Info, "verified Formula driver bytes ", u64(DRIVER_BYTES))
 
 	missing_recipe := blake3.hash(transmute([]u8)string("unbuilt bootstrap stage"))
 	missing_stages := [1]pr.Bootstrap_Chain_Stage{{name = "unbuilt_stage", recipe_hash = missing_recipe, kind = .Present}}

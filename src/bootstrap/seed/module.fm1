@@ -1,0 +1,103 @@
+#module seed
+
+// Module v9: retain the function and export contract of the hex2 template.
+// The new segment table follows the payload. Code and constants use separate
+// pages because only constants contain pointers that the loader rebases.
+stage_segment :: proc(file: [^]u8, at: int, offset: int, size: int, base: int, span: int, flags: int) {
+	put_u64_le(file, at, u64(offset))
+	put_u64_le(file, at + 8, u64(size))
+	put_u64_le(file, at + 16, u64(base))
+	put_u64_le(file, at + 24, u64(span))
+	put_u32_le(file, at + 32, u64(flags))
+}
+
+stage_write :: proc(cg: ^Codegen, template: [^]u8, prefix: int, entry: int) -> bool {
+	c := cg.c
+	text := prefix - entry
+	constants := align_up(text + cg.code.len, 4096)
+	globals := constants + align_up(cg.rodata.len, 4096)
+	total := globals + align_up(int(cg.data_size), 4096)
+	patch_all_relocs(cg, u64(text), u64(constants), u64(globals), 0)
+
+	segments := align_up(prefix + cg.code.len + cg.rodata.len, 8)
+	rebases := segments + 4 * 36
+	file := ([^]u8)(arena_alloc(&c.arena, rebases + int(cg.reloc_count) * 8, 8))
+	mem_copy(file, template, prefix)
+	mem_zero(([^]u8)(uintptr(file) + uintptr(segments)), 4 * 36)
+	put_u64_le(file, 32, u64(total))
+	put_u64_le(file, 64, u64(segments))
+	put_u32_le(file, 72, 4)
+	stage_segment(file, segments + 36, entry, text + cg.code.len, 0, constants, 5)
+	stage_segment(file, segments + 72, prefix + cg.code.len, cg.rodata.len, constants, globals - constants, 11)
+	stage_segment(file, segments + 108, 0, 0, globals, total - globals, 3)
+	put_u32_le(file, prefix - 4, u64(cg.entry_off))
+	mem_copy(([^]u8)(uintptr(file) + uintptr(prefix)), cg.code.data, cg.code.len)
+	mem_copy(([^]u8)(uintptr(file) + uintptr(prefix + cg.code.len)), cg.rodata.data, cg.rodata.len)
+	count := 0
+	for i := u32(0); i < cg.reloc_count; i += 1 {
+		r := cg.relocs[i]
+		if r.kind == .Rodata_Address {
+			put_u64_le(file, rebases + count * 8, u64(constants) + u64(r.patch_off))
+			count += 1
+		}
+	}
+	if count > 0 {
+		put_u64_le(file, 128, u64(rebases))
+		put_u32_le(file, 136, u64(count))
+		put_u32_le(file, 140, 8)
+	}
+	return os_write_file("", file, rebases + count * 8, false, &c.arena)
+}
+
+// Native target of the pinned Formula seed (bootstrap/seed/output.fm).
+compile_stage :: proc(c: ^Compiler, template: [^]u8, prefix: int, entry: int) -> bool {
+	cg := (^Codegen)(arena_alloc(&c.arena, size_of(Codegen), 16))
+	mem_zero(([^]u8)(cg), size_of(Codegen))
+	cg.c = c
+	buf_init(&cg.code, &c.arena, 24 * 1024 * 1024)
+	buf_init(&cg.rodata, &c.arena, 8 * 1024 * 1024)
+	cg.reloc_cap = 524288
+	cg.relocs = ([^]Reloc)(arena_alloc(&c.arena, int(cg.reloc_cap) * size_of(Reloc), 8))
+
+	// Reserve 88-byte default Context at data offset 0
+	cg.ctx_data_off = 0
+	cg.data_size = 96
+
+	// Assign .data offsets for all queued globals, .rodata for const aggregates, for the stage
+	for sid := u32(1); sid < c.sym_count; sid += 1 {
+		s := &c.syms[sid]
+		if !s.queued do continue
+		if s.kind == .Global {
+			ensure_type_layout(c, s.type_id)
+			al := c.types[s.type_id].align
+			if al < 8 do al = 8
+			cg.data_size = u32(align_up(int(cg.data_size), int(al)))
+			s.data_off = cg.data_size
+			cg.data_size += c.types[s.type_id].size
+		} else if s.kind == .Const && s.is_const_agg {
+			ensure_type_layout(c, s.type_id)
+			al := c.types[s.type_id].align
+			if al < 1 do al = 1
+			buf_align(&cg.rodata, int(al))
+			s.rodata_off = u32(cg.rodata.len)
+			sz := c.types[s.type_id].size
+			buf_zeros(&cg.rodata, int(sz))
+			dn := c.nodes[s.decl_node]
+			write_const_to_rodata(cg, s.file_id, s.type_id, dn.b, s.rodata_off)
+		}
+	}
+
+	if c.error_count > 0 do return false
+
+	// Emit built-in string equality helper first
+	cg_emit_streq_helper(cg)
+
+	// Emit all reachable procedures
+	for sid := u32(1); sid < c.sym_count; sid += 1 {
+		if c.syms[sid].kind == .Proc && c.syms[sid].queued && !c.syms[sid].is_poly {
+			emit_procedure(cg, sid)
+		}
+	}
+
+	return c.error_count == 0 && stage_write(cg, template, prefix, entry)
+}

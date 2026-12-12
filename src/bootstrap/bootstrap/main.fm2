@@ -1,0 +1,73 @@
+#module stage
+#import "../src/backend/amd64"
+#import "../src/checker"
+#import "../src/codegen"
+#import "../src/ir"
+#import "std:os"
+#import "std:memory"
+
+Buffer :: struct {
+	data: [^]u8,
+	count: int,
+	capacity: int,
+}
+
+main :: proc(argc: int, argv: [^][^]u8) -> int {
+	source := (^Buffer)(argv[0])
+	output := (^Buffer)(argv[1])
+	work := (^Buffer)(argv[2])
+	os.stage_begin(work.data[32 << 20:work.count])
+	// The driver needs more than 288 MiB for code generation. Its checker
+	// tables occupy another 445 MiB in the same 992 MiB work mapping.
+	arena, reserved := os.arena_reserve(384 << 20)
+	if !reserved do return 1
+	p, ok := checker.program_create(&arena)
+	if !ok do return 2
+	checker.run_on_ir = ir.interpret_run
+	checker.run_modify_on_ir = ir.interpret_run_modify
+	machine := amd64.machine_make(.X86_64)
+	p.machine = &machine
+	p.workspace_emit_hook = codegen.compile_workspace_image
+	p.target_os = "Modus"
+	p.demand_driven = true
+	p.thread_count = 1
+	p.scratch_limit = 32 << 20
+	checker.program_add_collection(&p, "std", "vendor/std")
+	table: checker.Source_Table
+	pos := 0
+	count := 0
+	for pos < source.count {
+		if source.count - pos < 16 do return 3
+		header := ([^]int)(uintptr(source.data) + uintptr(pos))
+		n := header[0]
+		size := header[1]
+		pos += 16
+		if n <= 0 || n > source.count - pos do return 3
+		pos += n
+		if size < 0 || size > source.count - pos do return 3
+		pos += size
+		count += 1
+	}
+	files, allocated := memory.arena_allocate_slice(&arena, checker.Source_Override, count)
+	if !allocated do return 3
+	pos = 0
+	for i := 0; i < count; i += 1 {
+		header := ([^]int)(uintptr(source.data) + uintptr(pos))
+		n := header[0]
+		size := header[1]
+		pos += 16
+		files[i].path = transmute(string)(source.data[pos:pos+n])
+		pos += n
+		files[i].source = transmute(string)(source.data[pos:pos+size])
+		pos += size
+	}
+	table.files = files
+	if !checker.source_table_bind(&p, &table) do return 3
+	if !checker.load_program(&p, "vendor/formula_compiler/driver") do return 4
+	if !checker.check_program(&p) do return 5
+	bytes, _, compiled := codegen.compile_modus_bytes(&arena, &p, false, false, false)
+	if !compiled do return 6
+	if len(bytes) <= output.capacity - output.count do copy(output.data[output.count:output.count+len(bytes)], bytes)
+	output.count += len(bytes)
+	return 0
+}
