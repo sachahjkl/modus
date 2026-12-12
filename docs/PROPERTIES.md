@@ -275,7 +275,7 @@ Status: Decided. The detail below is proposed.
 - **Cost**: A build must be deterministic for the hash to mean something. The compiler and the linker must not write times, host names or random identifiers. Old modules need garbage collection.
 - **Reuse**: The Nix store model and its closure concept. Content-addressed derivations in Nix.
 - **Open**: whether the first engine of WebAssembly compiles at run time, under the rule above, or interprets, which needs no such rule (`src/md/features/desktop_to_browser.md`, "I. WebAssembly as a code format"). The hash function. BLAKE3 is the proposal. How names for people map to hashes; the proposal is a signed table in the system description.
-- **State**: `modustool machine formula --debug` compares the Formula builds on Linux and modus. The 27 console modules and the kernel object match byte for byte and by BLAKE3. This check stops before kernel assembly, linking and boot image generation. See [the tool guide](TOOLS.md).
+- **State**: `modustool machine formula --debug` compares the builds on Linux and modus. The console modules, kernel, signed console image, `BOOTX64.EFI` and FAT32 volume match byte for byte and by BLAKE3. See [the tool guide](TOOLS.md).
 
 ## 12. Module metadata in flat tables, read through functions
 

@@ -9,7 +9,7 @@
 #import "base:intrinsics"
 #import "std:collections"
 #import "std:crypto/ed25519"
-#import "std:hash/blake3"
+#import "boot_image"
 #import "std:sys/linux"
 #import "std:memory"
 #import "std:os"
@@ -22,421 +22,42 @@ WORK_BOOT_RUN_DIR :: WORK_ROOT + "/boot_run"
 // Pure-Formula FAT32 UEFI Boot Volume Encoder
 // ============================================================================
 
-VOLUME_SECTOR                  :: 512
-VOLUME_SECTORS_LEAST           :: 131072 // 64 MiB minimum for valid FAT32 cluster count (>= 65525).
-VOLUME_TABLE_SECTORS_LEAST     :: 1024
-VOLUME_TABLE_ENTRIES_OF_SECTOR :: VOLUME_SECTOR / 4
-VOLUME_RESERVED                :: 32
-VOLUME_TABLES                  :: 2
-VOLUME_FIRST_CLUSTER           :: u32(2)
-VOLUME_FOLDER_ENTRIES          :: VOLUME_SECTOR / 32
-VOLUME_CHAIN_END               :: u32(0x0FFF_FFFF)
-VOLUME_ATTRIBUTE_FOLDER        :: u8(0x10)
-VOLUME_ATTRIBUTE_FILE          :: u8(0x20)
-VOLUME_DATE                    :: u64(0x0021) // Deterministic 1980-01-01.
-BOOT_PROGRAM_VOLUME_PATH       :: "EFI/BOOT/BOOTX64.EFI"
-
-Volume_File :: struct {
-	path: string, // Uppercase 8.3 names separated by '/'.
-	data: []u8,
-}
-
-Volume_Layout :: struct {
-	sectors:       int,
-	table_sectors: int,
-}
-
-@(private = "file")
-Volume_Folder :: struct {
-	path:    string,
-	cluster: u32,
-	count:   int,
-}
-
-@(private = "file")
-vol_put :: proc "contextless" (image: []u8, offset: int, value: u64, size: int) {
-	for i in 0 ..< size {
-		image[offset + i] = u8(value >> uint(8 * i))
-	}
-}
-
-@(private = "file")
-vol_copy_str :: proc "contextless" (dst: []u8, offset: int, s: string) {
-	b := transmute([]u8)s
-	for i in 0 ..< len(b) {
-		dst[offset + i] = b[i]
-	}
-}
-
-// Encodes an uppercase 8.3 FAT32 short directory entry name (11 bytes, space-padded).
-volume_name :: proc "contextless" (name: string) -> (short: [11]u8, ok: bool) {
-	for i in 0 ..< 11 {
-		short[i] = ' '
-	}
-	base := name
-	ext := ""
-	dot := -1
-	raw := transmute([]u8)name
-	for i := len(raw) - 1; i >= 0; i -= 1 {
-		if raw[i] == '.' {
-			dot = i
-			break
-		}
-	}
-	if dot >= 0 {
-		base = name[:dot]
-		ext = name[dot + 1:]
-	}
-	if len(base) == 0 || len(base) > 8 || len(ext) > 3 {
-		return short, false
-	}
-	parts := [2]string{base, ext}
-	for part, idx in parts {
-		pb := transmute([]u8)part
-		for i in 0 ..< len(pb) {
-			ch := pb[i]
-			valid := (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-'
-			if !valid do return short, false
-			short[idx * 8 + i] = ch
-		}
-	}
-	return short, true
-}
-
-volume_clusters_of :: proc "contextless" (layout: Volume_Layout) -> int {
-	return layout.sectors - VOLUME_RESERVED - VOLUME_TABLES * layout.table_sectors
-}
-
-volume_cluster_offset :: proc "contextless" (layout: Volume_Layout, cluster: u32) -> int {
-	return (VOLUME_RESERVED + VOLUME_TABLES * layout.table_sectors + int(cluster) - int(VOLUME_FIRST_CLUSTER)) * VOLUME_SECTOR
-}
-
-// Computes the deterministic FAT32 sector and FAT-table layout for `files`.
-volume_layout_of :: proc "contextless" (files: []Volume_File) -> Volume_Layout {
-	clusters := 1 // Root directory cluster.
-	for file in files {
-		slashes := 0
-		for ch in transmute([]u8)file.path {
-			if ch == '/' do slashes += 1
-		}
-		clusters += slashes + (len(file.data) + VOLUME_SECTOR - 1) / VOLUME_SECTOR
-	}
-	least := Volume_Layout{
-		sectors       = VOLUME_SECTORS_LEAST,
-		table_sectors = VOLUME_TABLE_SECTORS_LEAST,
-	}
-	if clusters <= volume_clusters_of(least) {
-		return least
-	}
-	table_sectors := (clusters + int(VOLUME_FIRST_CLUSTER) + VOLUME_TABLE_ENTRIES_OF_SECTOR - 1) / VOLUME_TABLE_ENTRIES_OF_SECTOR
-	if table_sectors < VOLUME_TABLE_SECTORS_LEAST {
-		table_sectors = VOLUME_TABLE_SECTORS_LEAST
-	}
-	return Volume_Layout{
-		sectors       = VOLUME_RESERVED + VOLUME_TABLES * table_sectors + clusters,
-		table_sectors = table_sectors,
-	}
-}
-
-@(private = "file")
-vol_table_set :: proc "contextless" (image: []u8, layout: Volume_Layout, cluster: u32, value: u32) {
-	for table in 0 ..< VOLUME_TABLES {
-		off := (VOLUME_RESERVED + table * layout.table_sectors) * VOLUME_SECTOR + int(cluster) * 4
-		vol_put(image, off, u64(value), 4)
-	}
-}
-
-@(private = "file")
-vol_allocate :: proc "contextless" (image: []u8, layout: Volume_Layout, next: ^u32, limit: u32, count: u32) -> (first: u32, ok: bool) {
-	if count == 0 do return 0, true
-	if limit - next^ < count do return 0, false
-	first = next^
-	for i in u32(0) ..< count {
-		val := VOLUME_CHAIN_END if (i + 1 == count) else (first + i + 1)
-		vol_table_set(image, layout, first + i, val)
-	}
-	next^ += count
-	return first, true
-}
-
-@(private = "file")
-vol_entry_add :: proc "contextless" (image: []u8, layout: Volume_Layout, folder: ^Volume_Folder, short: [11]u8, attribute: u8, cluster: u32, size: int) -> bool {
-	if folder.count == VOLUME_FOLDER_ENTRIES do return false
-	offset := volume_cluster_offset(layout, folder.cluster) + folder.count * 32
-	for i in 0 ..< 11 {
-		image[offset + i] = short[i]
-	}
-	image[offset + 11] = attribute
-	vol_put(image, offset + 16, VOLUME_DATE, 2)
-	vol_put(image, offset + 18, VOLUME_DATE, 2)
-	vol_put(image, offset + 20, u64(cluster >> 16), 2)
-	vol_put(image, offset + 24, VOLUME_DATE, 2)
-	vol_put(image, offset + 26, u64(cluster & 0xFFFF), 2)
-	vol_put(image, offset + 28, u64(size), 4)
-	folder.count += 1
-	return true
-}
-
-// Encodes `files` into a standalone UEFI-bootable FAT32 disk image in `arena`.
-volume_encode :: proc(arena: ^memory.Arena, files: []Volume_File) -> (image: []u8, ok: bool) {
-	if arena == nil do return nil, false
-	layout := volume_layout_of(files)
-	total_bytes := layout.sectors * VOLUME_SECTOR
-	buf := memory.arena_allocate_bytes(arena, total_bytes, 64) or { return nil, false }
-
-	next := VOLUME_FIRST_CLUSTER
-	limit := u32(volume_clusters_of(layout)) + VOLUME_FIRST_CLUSTER
-
-	// Boot sector at sector 0 and backup copy at sector 6, with FSInfo at sectors 1 and 7.
-	boot_sectors := [2]int{0, 6}
-	for sector in boot_sectors {
-		boot := buf[sector * VOLUME_SECTOR : (sector + 1) * VOLUME_SECTOR]
-		boot[0] = 0xEB; boot[1] = 0x58; boot[2] = 0x90
-		vol_copy_str(boot, 3, "KERNEL  ")
-		vol_put(boot, 11, VOLUME_SECTOR, 2)
-		boot[13] = 1
-		vol_put(boot, 14, VOLUME_RESERVED, 2)
-		boot[16] = VOLUME_TABLES
-		boot[21] = 0xF8
-		vol_put(boot, 24, 63, 2)
-		vol_put(boot, 26, 255, 2)
-		vol_put(boot, 32, u64(layout.sectors), 4)
-		vol_put(boot, 36, u64(layout.table_sectors), 4)
-		vol_put(boot, 44, u64(VOLUME_FIRST_CLUSTER), 4)
-		vol_put(boot, 48, 1, 2)
-		vol_put(boot, 50, 6, 2)
-		boot[64] = 0x80
-		boot[66] = 0x29
-		vol_put(boot, 67, 0x4B45_524E, 4)
-		vol_copy_str(boot, 71, "KERNEL     ")
-		vol_copy_str(boot, 82, "FAT32   ")
-		vol_put(boot, 510, 0xAA55, 2)
-
-		info := buf[(sector + 1) * VOLUME_SECTOR : (sector + 2) * VOLUME_SECTOR]
-		vol_put(info, 0, 0x4161_5252, 4)
-		vol_put(info, 484, 0x6141_7272, 4)
-		vol_put(info, 488, 0xFFFF_FFFF, 4)
-		vol_put(info, 492, 0xFFFF_FFFF, 4)
-		vol_put(info, 508, 0xAA55_0000, 4)
-	}
-	vol_table_set(buf, layout, 0, 0x0FFF_FFF8)
-	vol_table_set(buf, layout, 1, VOLUME_CHAIN_END)
-
-	folders := collections.array_make(Volume_Folder, 0, memory.arena_allocator(arena))
-	root_cluster := vol_allocate(buf, layout, &next, limit, 1) or { return nil, false }
-	if collections.append(&folders, Volume_Folder{path = "", cluster = root_cluster, count = 0}) != .None do return nil, false
-
-	for file in files {
-		parent := 0
-		rest := file.path
-		for {
-			slash := strings.index_byte(rest, '/')
-			if slash < 0 do break
-			dir_path := file.path[:len(file.path) - len(rest) + slash]
-			found := -1
-			fslice := collections.to_slice(&folders)
-			for idx in 0 ..< len(fslice) {
-				if fslice[idx].path == dir_path {
-					found = idx
-				}
-			}
-			if found < 0 {
-				short := volume_name(rest[:slash]) or { return nil, false }
-				cluster := vol_allocate(buf, layout, &next, limit, 1) or { return nil, false }
-				fslice_mut := collections.to_slice(&folders)
-				if !vol_entry_add(buf, layout, &fslice_mut[parent], short, VOLUME_ATTRIBUTE_FOLDER, cluster, 0) do return nil, false
-				folder := Volume_Folder{path = dir_path, cluster = cluster, count = 0}
-				dot: [11]u8
-				for i in 0 ..< 11 do dot[i] = ' '
-				dot[0] = '.'
-				if !vol_entry_add(buf, layout, &folder, dot, VOLUME_ATTRIBUTE_FOLDER, cluster, 0) do return nil, false
-				dot[1] = '.'
-				parent_cl := u32(0) if parent == 0 else fslice_mut[parent].cluster
-				if !vol_entry_add(buf, layout, &folder, dot, VOLUME_ATTRIBUTE_FOLDER, parent_cl, 0) do return nil, false
-				if collections.append(&folders, folder) != .None do return nil, false
-				found = folders.count - 1
-			}
-			parent = found
-			rest = rest[slash + 1:]
-		}
-		short := volume_name(rest) or { return nil, false }
-		file_clusters := u32((len(file.data) + VOLUME_SECTOR - 1) / VOLUME_SECTOR)
-		cluster := vol_allocate(buf, layout, &next, limit, file_clusters) or { return nil, false }
-		fslice_mut := collections.to_slice(&folders)
-		if !vol_entry_add(buf, layout, &fslice_mut[parent], short, VOLUME_ATTRIBUTE_FILE, cluster, len(file.data)) do return nil, false
-		if cluster != 0 && len(file.data) > 0 {
-			off := volume_cluster_offset(layout, cluster)
-			_ = memory.bytes_copy(buf[off : off + len(file.data)], file.data)
-		}
-	}
-	return buf, true
-}
+VOLUME_SECTOR :: boot_image.VOLUME_SECTOR
+VOLUME_SECTORS_LEAST :: boot_image.VOLUME_SECTORS_LEAST
+VOLUME_TABLE_SECTORS_LEAST :: boot_image.VOLUME_TABLE_SECTORS_LEAST
+VOLUME_TABLE_ENTRIES_OF_SECTOR :: boot_image.VOLUME_TABLE_ENTRIES_OF_SECTOR
+VOLUME_RESERVED :: boot_image.VOLUME_RESERVED
+VOLUME_TABLES :: boot_image.VOLUME_TABLES
+VOLUME_FIRST_CLUSTER :: boot_image.VOLUME_FIRST_CLUSTER
+VOLUME_FOLDER_ENTRIES :: boot_image.VOLUME_FOLDER_ENTRIES
+VOLUME_CHAIN_END :: boot_image.VOLUME_CHAIN_END
+VOLUME_ATTRIBUTE_FOLDER :: boot_image.VOLUME_ATTRIBUTE_FOLDER
+VOLUME_ATTRIBUTE_FILE :: boot_image.VOLUME_ATTRIBUTE_FILE
+VOLUME_DATE :: boot_image.VOLUME_DATE
+BOOT_PROGRAM_VOLUME_PATH :: boot_image.BOOT_PROGRAM_VOLUME_PATH
+Volume_File :: boot_image.Volume_File
+Volume_Layout :: boot_image.Volume_Layout
+volume_name :: boot_image.volume_name
+volume_clusters_of :: boot_image.volume_clusters_of
+volume_cluster_offset :: boot_image.volume_cluster_offset
+volume_layout_of :: boot_image.volume_layout_of
+volume_encode :: boot_image.volume_encode
 
 // ============================================================================
 // Pure-Formula Signed Modus Boot Image Encoder (`BOTIMAGE` v2 + `SYSDESCR` v2)
 // ============================================================================
 
-BOOT_IMAGE_PAGE_SIZE      :: 4096
-BOOT_IMAGE_HEADER_SIZE    :: 24
-BOOT_IMAGE_ENTRY_SIZE     :: 80
-BOOT_IMAGE_NAME_SIZE      :: 32
-SYS_DESC_HEADER_SIZE      :: 24
-SYS_DESC_ENTRY_SIZE       :: 80
-SYS_DESC_SECURITY_VERSION :: u32(1)
-SYS_DESC_KIND_KERNEL      :: u32(1)
-SYS_DESC_KIND_MODULE      :: u32(2)
-SYS_DESC_KIND_RESOURCE    :: u32(3)
-SYS_DESC_SIGNATURE_LABEL  :: "system description signature 1"
+Boot_Image_File :: boot_image.Boot_Image_File
 
-Boot_Image_File :: struct {
-	name: string,
-	data: []u8,
-}
-
-@(private = "file")
-align_up_page :: proc "contextless" (v: int) -> int {
-	return (v + BOOT_IMAGE_PAGE_SIZE - 1) & ~int(BOOT_IMAGE_PAGE_SIZE - 1)
-}
-
-@(private = "file")
-write_name_32 :: proc "contextless" (dst: []u8, offset: int, name: string) {
-	b := transmute([]u8)name
-	n := len(b)
-	if n > BOOT_IMAGE_NAME_SIZE - 1 do n = BOOT_IMAGE_NAME_SIZE - 1
-	for i in 0 ..< n {
-		dst[offset + i] = b[i]
-	}
-}
-
-// Encodes `files` (first `module_count` as modules, rest as resources) into a
-// canonical Modus `BOTIMAGE` v2 boot image with page-aligned file payloads and
-// BLAKE3 hashes.
-boot_image_encode :: proc(arena: ^memory.Arena, files: []Boot_Image_File, module_count: int) -> (image: []u8, ok: bool) {
-	if arena == nil || module_count < 0 || module_count > len(files) do return nil, false
-	cursor := BOOT_IMAGE_HEADER_SIZE + len(files) * BOOT_IMAGE_ENTRY_SIZE
-	offsets := memory.arena_allocate_slice(arena, int, len(files)) or { return nil, false }
-	for i in 0 ..< len(files) {
-		cursor = align_up_page(cursor)
-		offsets[i] = cursor
-		cursor += len(files[i].data)
-	}
-	buf := memory.arena_allocate_bytes(arena, cursor, 16) or { return nil, false }
-
-	// Image_Header (24 bytes): "BOTIMAGE", version 2, module_count, resource_count, reserved=0.
-	vol_copy_str(buf, 0, "BOTIMAGE")
-	write_u32_le(buf, 8, 2)
-	write_u32_le(buf, 12, u32(module_count))
-	write_u32_le(buf, 16, u32(len(files) - module_count))
-	write_u32_le(buf, 20, 0)
-
-	// Image_Entry table (80 bytes each) + page-aligned payloads.
-	for i in 0 ..< len(files) {
-		entry_off := BOOT_IMAGE_HEADER_SIZE + i * BOOT_IMAGE_ENTRY_SIZE
-		write_name_32(buf, entry_off, files[i].name)
-		digest := blake3.hash(files[i].data)
-		for b_idx in 0 ..< 32 {
-			buf[entry_off + 32 + b_idx] = digest[b_idx]
-		}
-		write_u64_le(buf, entry_off + 64, u64(offsets[i]))
-		write_u64_le(buf, entry_off + 72, u64(len(files[i].data)))
-		if len(files[i].data) > 0 {
-			_ = memory.bytes_copy(buf[offsets[i] : offsets[i] + len(files[i].data)], files[i].data)
-		}
-	}
-	return buf, true
-}
-
-// Encodes a Modus `SYSDESCR` v2 system description covering `kernel_bytes`
-// followed by `files` (modules then resources).
-system_description_encode :: proc(
-	arena:        ^memory.Arena,
-	kernel_bytes: []u8,
-	files:        []Boot_Image_File,
-	module_count: int,
-) -> (desc: []u8, ok: bool) {
-	if arena == nil || module_count < 0 || module_count > len(files) do return nil, false
-	entry_count := 1 + len(files)
-	total := SYS_DESC_HEADER_SIZE + entry_count * SYS_DESC_ENTRY_SIZE
-	buf := memory.arena_allocate_bytes(arena, total, 8) or { return nil, false }
-
-	// Header (24 bytes): "SYSDESCR", version 2, entry_count, security_version=1, reserved=0.
-	vol_copy_str(buf, 0, "SYSDESCR")
-	write_u32_le(buf, 8, 2)
-	write_u32_le(buf, 12, u32(entry_count))
-	write_u32_le(buf, 16, SYS_DESC_SECURITY_VERSION)
-	write_u32_le(buf, 20, 0)
-
-	// Entry 0: kernel.
-	k_off := SYS_DESC_HEADER_SIZE
-	write_name_32(buf, k_off, "kernel")
-	write_u32_le(buf, k_off + 32, SYS_DESC_KIND_KERNEL)
-	write_u32_le(buf, k_off + 36, 0)
-	write_u64_le(buf, k_off + 40, u64(len(kernel_bytes)))
-	k_hash := blake3.hash(kernel_bytes)
-	for i in 0 ..< 32 {
-		buf[k_off + 48 + i] = k_hash[i]
-	}
-
-	// Entries 1..N: modules then resources.
-	for i in 0 ..< len(files) {
-		e_off := SYS_DESC_HEADER_SIZE + (1 + i) * SYS_DESC_ENTRY_SIZE
-		write_name_32(buf, e_off, files[i].name)
-		kind := SYS_DESC_KIND_MODULE if i < module_count else SYS_DESC_KIND_RESOURCE
-		write_u32_le(buf, e_off + 32, kind)
-		write_u32_le(buf, e_off + 36, 0)
-		write_u64_le(buf, e_off + 40, u64(len(files[i].data)))
-		h := blake3.hash(files[i].data)
-		for j in 0 ..< 32 {
-			buf[e_off + 48 + j] = h[j]
-		}
-	}
-	return buf, true
-}
-
-// Builds a complete Ed25519-signed Modus boot image (`BOTIMAGE` v2) ending with
-// `system_description` and `system_description_signature`.
 signed_boot_image_encode :: proc(
-	arena:           ^memory.Arena,
-	kernel_bytes:    []u8,
-	modules:         []Boot_Image_File,
-	extra_resources: []Boot_Image_File,
-	seed:            ed25519.Seed,
-) -> (image: []u8, ok: bool) {
-	if arena == nil do return nil, false
-	base_files := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
-	for m in modules {
-		if collections.append(&base_files, m) != .None do return nil, false
-	}
-	for r in extra_resources {
-		if collections.append(&base_files, r) != .None do return nil, false
-	}
-	desc := system_description_encode(arena, kernel_bytes, collections.to_slice(&base_files), len(modules)) or { return nil, false }
-
-	// 64-byte signed message: 32-byte zero-padded label + 32-byte BLAKE3(description).
-	signed_msg: [64]u8
-	label := transmute([]u8)string(SYS_DESC_SIGNATURE_LABEL)
-	for i in 0 ..< len(label) {
-		signed_msg[i] = label[i]
-	}
-	desc_hash := blake3.hash(desc)
-	for i in 0 ..< 32 {
-		signed_msg[32 + i] = desc_hash[i]
-	}
-
-	sig := ed25519.sign(seed, signed_msg[:])
-	pub := ed25519.public_key(seed)
-	if !ed25519.verify(pub, signed_msg[:], sig) {
-		return nil, false
-	}
-
-	sig_slice := memory.arena_allocate_bytes(arena, 64, 1) or { return nil, false }
-	for i in 0 ..< 64 {
-		sig_slice[i] = sig[i]
-	}
-
-	if collections.append(&base_files, Boot_Image_File{name = "system_description", data = desc}) != .None do return nil, false
-	if collections.append(&base_files, Boot_Image_File{name = "system_description_signature", data = sig_slice}) != .None do return nil, false
-	return boot_image_encode(arena, collections.to_slice(&base_files), len(modules))
+	arena: ^memory.Arena,
+	kernel: []u8,
+	modules, resources: []Boot_Image_File,
+	seed: ed25519.Seed,
+) -> ([]u8, bool) {
+	proof: boot_image.Proof
+	signing_seed := seed
+	return boot_image.encode(arena, kernel, modules, resources, &proof, &signing_seed)
 }
 
 // Reads a 32-byte hex-encoded Ed25519 seed from `key_path`.

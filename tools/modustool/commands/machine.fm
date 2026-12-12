@@ -20,6 +20,7 @@
 #module commands
 
 #import "base:intrinsics"
+#import "boot_image"
 #import "std:collections"
 #import "std:hash/blake3"
 #import "std:sys/linux"
@@ -695,37 +696,46 @@ build_console_scenario_volume :: proc(
 		}
 	}
 
-	probe: Boot_Image_File
-	if formula {
-		if len(collections.to_slice(&bmods)) != mres.built_count {
-			err_str("modustool: the console image lacks a built module\n")
-			return "", 0, false
-		}
-		probe = build_formula_probe(arena, tc, work_dir, release, all_mods, collections.to_slice(&bmods)) or { return "", 0, false }
-	}
-	c_rows := [2]Start_Row_Spec{{name = "console", usable_needed = true}, {name = probe.name}}
-	count := 1
-	if len(probe.name) > 0 {
-		_ = collections.append(&bmods, probe)
-		count += 1
-	}
-	start_bytes, sok1 := encode_start_list_v6(arena, c_rows[:count])
-	tree_bytes, tok1 := encode_empty_image_tree_v2(arena)
-	if !sok1 || !tok1 do return "", 0, false
-	extra_res := [3]Boot_Image_File{
-		{name = "start_list", data = start_bytes},
-		{name = "rescue_list", data = start_bytes},
-		{name = "image_tree", data = tree_bytes},
-	}
-
-	kbytes, kok := read_file_bytes(arena, kres.module_path)
-	seed, seed_ok := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key")
-	if !kok || !seed_ok do return "", 0, false
-
 	mod_slice := collections.to_slice(&bmods)
-	signed_img := signed_boot_image_encode(arena, kbytes, mod_slice, extra_res[:], seed) or { return "", 0, false }
-	img_path, _ := join_path(arena, work_dir, "boot_console.image")
-	if os.write_entire_file(img_path, signed_img) != .None do return "", 0, false
+	if formula && len(mod_slice) != mres.built_count {
+		err_str("modustool: the console image lacks a built module\n")
+		return "", 0, false
+	}
+	kbytes := read_file_bytes(arena, kres.module_path) or { return "", 0, false }
+	seed := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key") or { return "", 0, false }
+	tree := encode_empty_image_tree_v2(arena) or { return "", 0, false }
+	rows := [2]Start_Row_Spec{{name = "console", usable_needed = true}, {}}
+	img_path := join_path(arena, work_dir, "boot_console.image") or { return "", 0, false }
+	// Build the ordinary console before adding the process that compares it.
+	for count in 1 ..< len(rows) + 1 {
+		start := encode_start_list_v6(arena, rows[:count]) or { return "", 0, false }
+		resources := [3]Boot_Image_File{
+			{name = "start_list", data = start},
+			{name = "rescue_list", data = start},
+			{name = "image_tree", data = tree},
+		}
+		proof: boot_image.Proof
+		image := boot_image.encode(arena, kbytes, mod_slice, resources[:], &proof, &seed) or { return "", 0, false }
+		if os.write_entire_file(img_path, image) != .None do return "", 0, false
+		if !formula || count == len(rows) do break
+		reference := build_boot_formula(arena, tc, release, kres.module_path, img_path, work_dir)
+		if !reference.ok do return "", 0, false
+		efi := read_file_bytes(arena, reference.efi_path) or { return "", 0, false }
+		key_path := join_path(arena, work_dir, "system_key.bin") or { return "", 0, false }
+		key := read_file_bytes(arena, key_path) or { return "", 0, false }
+		files := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi}}
+		volume := volume_encode(arena, files[:]) or { return "", 0, false }
+		inputs := [?]Boot_Image_File{
+			{name = "console.img", data = volume},
+			{name = "start_list", data = start}, {name = "image_tree", data = tree},
+			{name = "test.signature", data = proof.signature[:]}, {name = "system_key.bin", data = key},
+			{name = "console.image", data = image}, {name = "BOOTX64.EFI", data = efi},
+		}
+		probe := build_formula_probe(arena, tc, work_dir, release, all_mods, mod_slice, inputs[:]) or { return "", 0, false }
+		if collections.append(&bmods, probe) != .None do return "", 0, false
+		mod_slice = collections.to_slice(&bmods)
+		rows[1].name = probe.name
+	}
 
 	bres := build_boot_formula(arena, tc, release, kres.module_path, img_path, work_dir)
 	if !bres.ok do return "", 0, false
@@ -925,11 +935,11 @@ run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options,
 			}
 			offset = next
 		}
-		if _, ok := qemu_session_wait_for(arena, &sess, "[formula_probe] formula_probe: kernel_formula.o matches", offset, bound); !ok {
+		if _, ok := qemu_session_wait_for(arena, &sess, "[formula_probe] formula_probe: FAT32 matches", offset, bound); !ok {
 			print_session_failure(arena, "formula", &sess)
 			return false
 		}
-		out_fmt(arena, "modustool: {} console modules and kernel_formula.o match Linux byte for byte and by BLAKE3\n", mcnt - 1)
+		out_fmt(arena, "modustool: {} console modules, kernel.module, signed image, BOOTX64.EFI and FAT32 match Linux byte for byte and by BLAKE3\n", mcnt - 1)
 	}
 	if !qemu_session_send_serial_line(&sess, "shutdown()") {
 		sess.failure_reason = "cannot write shutdown() to COM2"
@@ -1319,7 +1329,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("modustool machine <scenario> [--release|--debug] [--clean] [--timeout=N]\n\n")
 		out_str("Available scenarios:\n")
 		out_str("  boot             UEFI -> Ed25519+BLAKE3 -> kernel (0-SIMD) -> usable -> clean shutdown()\n")
-		out_str("  formula          Rebuild the console modules and kernel_formula.o on modus\n")
+		out_str("  formula          Rebuild the console through BOOTX64.EFI on modus\n")
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
 		out_str("  bootstrap_chain  Producer -> live HTTP BLAKE3 cache server -> cache_only consumer -> live QEMU boot\n")

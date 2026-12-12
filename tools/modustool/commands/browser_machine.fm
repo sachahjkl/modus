@@ -13,6 +13,7 @@
 //     both the desktop (`boot`) and COM2 console (`console-boot`) images.
 #module commands
 
+#import "boot_image"
 #import "std:collections"
 #import "std:format"
 #import "std:hash/blake3"
@@ -476,7 +477,7 @@ browser_machine_border_faults :: proc(
 @(private = "file")
 boot_image_entry_name :: proc "contextless" (buf: []u8, offset: int) -> string {
 	end := 0
-	for end < BOOT_IMAGE_NAME_SIZE && buf[offset + end] != 0 {
+	for end < boot_image.BOOT_IMAGE_NAME_SIZE && buf[offset + end] != 0 {
 		end += 1
 	}
 	return transmute(string)buf[offset : offset + end]
@@ -486,21 +487,21 @@ boot_image_entry_name :: proc "contextless" (buf: []u8, offset: int) -> string {
 // inside a signed `BOTIMAGE` v2 image when both `system_description` and
 // `system_description_signature` resources exist.
 browser_machine_trust_hash_hex :: proc(arena: ^memory.Arena, image: []u8) -> (hex: string, found: bool) {
-	if len(image) < BOOT_IMAGE_HEADER_SIZE do return "", false
+	if len(image) < boot_image.BOOT_IMAGE_HEADER_SIZE do return "", false
 	if transmute(string)image[0:8] != "BOTIMAGE" do return "", false
 	version := read_u32_le(image, 8)
 	if version != 2 do return "", false
 	module_count := int(read_u32_le(image, 12))
 	resource_count := int(read_u32_le(image, 16))
 	total_entries := module_count + resource_count
-	table_end := BOOT_IMAGE_HEADER_SIZE + total_entries * BOOT_IMAGE_ENTRY_SIZE
+	table_end := boot_image.BOOT_IMAGE_HEADER_SIZE + total_entries * boot_image.BOOT_IMAGE_ENTRY_SIZE
 	if module_count < 0 || resource_count < 0 || table_end > len(image) do return "", false
 
 	desc_bytes: []u8
 	has_desc := false
 	has_sig := false
 	for i in module_count ..< total_entries {
-		off := BOOT_IMAGE_HEADER_SIZE + i * BOOT_IMAGE_ENTRY_SIZE
+		off := boot_image.BOOT_IMAGE_HEADER_SIZE + i * boot_image.BOOT_IMAGE_ENTRY_SIZE
 		name := boot_image_entry_name(image, off)
 		data_off := read_u64_le(image, off + 64)
 		data_size := read_u64_le(image, off + 72)

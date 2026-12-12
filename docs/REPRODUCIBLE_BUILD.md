@@ -12,7 +12,9 @@ The host builds the console image and records the exact build programs, their in
 
 Read `build/tool/work/machine/formula/com1.log` for the file names. If a byte differs, the log gives its offset and both values. Source paths matter: a runtime check can include the path of its source file.
 
-The comparison covers the console modules and `kernel_formula.o`. The test process itself, the two assembly objects, the kernel link and the signed boot image are outside this comparison.
+The test compares the console modules, `kernel_formula.o`, `processor.asm.o`, `kernel.module`, the signed console image and `BOOTX64.EFI`. Formula assembles `src/modulus/processor.asm` and links both objects directly into the kernel module. The host checks the relocated instructions with `llvm-objdump`.
+
+The host supplies the public test key and signature. The process on modus verifies the signature against the description it builds from its own outputs. It then builds the signed image and embeds it in the EFI program. A second image runs the test process so the reference never contains itself. Both builders put the EFI file at `EFI/BOOT/BOOTX64.EFI` on a FAT32 volume. The test compares the entire volume, including unused sectors.
 
 ## Historical build with Odin
 

@@ -1,0 +1,237 @@
+#module processor
+
+#import "std:arch/amd64"
+#import "std:collections"
+#import "std:strings"
+
+// Fixed forms used at the privilege, extended state and guest boundaries.
+// The compiler assembler has no operands for segment or vector registers.
+fixed :: proc(line: string) -> string {
+	switch line {
+	case "ret": return "\xc3"
+	case "retfq": return "\x48\xcb"
+	case "iretq": return "\x48\xcf"
+	case "rep movsq": return "\xf3\x48\xa5"
+	case "mov ds, ax": return "\x8e\xd8"
+	case "mov es, ax": return "\x8e\xc0"
+	case "mov ss, ax": return "\x8e\xd0"
+	case "mov fs, ax": return "\x8e\xe0"
+	case "mov gs, ax": return "\x8e\xe8"
+	case "mov ds, si": return "\x8e\xde"
+	case "mov es, si": return "\x8e\xc6"
+	case "mov fs, si": return "\x8e\xe6"
+	case "mov gs, si": return "\x8e\xee"
+	case "mov ax, ds": return "\x66\x8c\xd8"
+	case "mov cx, es": return "\x66\x8c\xc1"
+	case "mov cx, fs": return "\x66\x8c\xe1"
+	case "mov cx, gs": return "\x66\x8c\xe9"
+	case "movzx r10d, dl": return "\x44\x0f\xb6\xd2"
+	case "xsaveopt64 [rdi]": return "\x48\x0f\xae\x37"
+	case "xsave64 [rdi]": return "\x48\x0f\xae\x27"
+	case "fxsave64 [rdi]": return "\x48\x0f\xae\x07"
+	case "xrstor64 [rdi]": return "\x48\x0f\xae\x2f"
+	case "fxrstor64 [rdi]": return "\x48\x0f\xae\x0f"
+	case "xrstor64 [r8]": return "\x49\x0f\xae\x28"
+	case "fxrstor64 [r8]": return "\x49\x0f\xae\x08"
+	case "fnstcw [r9]": return "\x41\xd9\x39"
+	case "stmxcsr [r9 + 8]": return "\x41\x0f\xae\x59\x08"
+	case "movq [r9 + 16], xmm0": return "\x66\x41\x0f\xd6\x41\x10"
+	case "movq [r9 + 24], xmm1": return "\x66\x41\x0f\xd6\x49\x18"
+	case "vextractf128 xmm1, ymm0, 1": return "\xc4\xe3\x7d\x19\xc1\x01"
+	case "vzeroupper": return "\xc5\xf8\x77"
+	case "vmrun": return "\x0f\x01\xd8"
+	case "vmload": return "\x0f\x01\xda"
+	case "vmsave": return "\x0f\x01\xdb"
+	case "stgi": return "\x0f\x01\xdc"
+	case "clgi": return "\x0f\x01\xdd"
+	case "fninit": return "\xdb\xe3"
+	}
+	return ""
+}
+
+operand :: proc(a: ^Assembly, text: string) -> (amd64.Assembler_Operand, bool) {
+	if len(text) == 0 do return {}, true
+	if reg, width, ok := amd64.assembler_general_register_parse(text); ok {
+		return {kind = .General_Register, register = reg, width = width}, true
+	}
+	control, debug, index := amd64.assembler_system_register_parse(text)
+	if control || debug {
+		return {kind = .Control_Register if control else .Debug_Register, register = index}, true
+	}
+	if strings.has_prefix(text, "[") && strings.has_suffix(text, "]") {
+		base, offset, has := strings.cut(text[1:len(text)-1], " + ")
+		reg, width, ok := amd64.assembler_general_register_parse(base)
+		if !ok || width != 8 do return {}, false
+		n := 0
+		if has do n = number(a, offset) or { return {}, false }
+		if n != int(i32(n)) do return {}, false
+		return {kind = .Memory, base_register = reg, index_register = amd64.NO_REGISTER, displacement = i32(n)}, true
+	}
+	value := number(a, text) or { return {}, false }
+	return {kind = .Immediate, immediate = i64(value)}, true
+}
+
+physical :: proc(a: ^Assembly, b: ^amd64.Byte_Buffer, line: string) -> bool {
+	prefix, suffix, _ := strings.cut(line, "AP(")
+	name, tail, closed := strings.cut_byte(suffix, ')')
+	if !closed || !a.in_data do return false
+	op := ""
+	selector := 0
+	switch prefix {
+	case "lgdt [": op = "\x0f\x01\x16"
+	case "jmp dword 0x08:": op = "\x66\xea"; selector = 8
+	case "jmp 0x18:": op = "\xea"; selector = 24
+	case "mov eax, [": op = "\xa1"
+	case "mov rsp, [abs ": op = "\x48\x8b\x24\x25"
+	case "mov rdi, [abs ": op = "\x48\x8b\x3c\x25"
+	case "mov rax, [abs ": op = "\x48\x8b\x04\x25"
+	case "ldmxcsr [abs ": op = "\x0f\xae\x14\x25"
+	case "dd ":
+	case: return false
+	}
+	if tail != ("" if selector != 0 || prefix == "dd " else "]") do return false
+	amd64.buffer_append_bytes(b, transmute([]u8)op)
+	short := a.bits == 16 && selector == 0
+	ref := Reference{name, int(b.length), .Physical}
+	if short do ref.kind = .Physical_16
+	if collections.append(&a.references, ref) != .None do return false
+	if short do amd64.emit_u16(b, 0)
+	else do amd64.emit_u32(b, 0)
+	if selector != 0 do amd64.emit_u16(b, u16(selector))
+	return true
+}
+
+emit :: proc(a: ^Assembly, b: ^amd64.Byte_Buffer, line: string) -> bool {
+	if len(line) == 0 do return false
+	if code := fixed(line); len(code) > 0 {
+		amd64.buffer_append_bytes(b, transmute([]u8)code)
+		return true
+	}
+	if strings.contains(line, "AP(") do return physical(a, b, line)
+	op, args, _ := strings.cut_byte(line, ' ')
+	left, right, two := strings.cut(args, ", ")
+	if line == "align 8" {
+		for b.length % 8 != 0 do amd64.emit_u8(b, 0x90)
+		return true
+	}
+	if op == "dq" && strings.has_prefix(args, "stub_") {
+		if !a.in_data || collections.append(&a.references, Reference{args, int(b.length), .Pointer}) != .None do return false
+		amd64.emit_u64(b, 0)
+		return true
+	}
+	if op == "db" || op == "dw" || op == "dd" || op == "dq" {
+		value := number(a, args) or { return false }
+		if value < 0 || (op == "db" && value > 0xff) || (op == "dw" && value > 0xffff) || (op == "dd" && value > 0xffff_ffff) do return false
+		switch op {
+		case "db": amd64.emit_u8(b, u8(value))
+		case "dw": amd64.emit_u16(b, u16(value))
+		case "dd": amd64.emit_u32(b, u32(value))
+		case "dq": amd64.emit_u64(b, u64(value))
+		}
+		return true
+	}
+	if op[0] == 'j' || op == "call" {
+		if a.in_data && line != "jmp rax" do return false
+		if reg, width, ok := amd64.assembler_general_register_parse(args); ok {
+			if op != "jmp" || width != 8 do return false
+			amd64.emit_rex(b, false, 0, 0, reg)
+			amd64.emit_u8(b, 0xff)
+			amd64.emit_modrm(b, 3, 4, reg)
+			return true
+		}
+		if op == "jmp" || op == "call" {
+			amd64.emit_u8(b, 0xe9 if op == "jmp" else 0xe8)
+		} else {
+			cc := amd64.assembler_condition_parse(op[1:]) or { return false }
+			amd64.emit_u8(b, 0x0f)
+			amd64.emit_u8(b, 0x80 + cc)
+		}
+		name := qualified(a, args) or { return false }
+		if collections.append(&a.references, Reference{name, int(b.length), .Branch}) != .None do return false
+		amd64.emit_u32(b, 0)
+		return true
+	}
+	if line == "cmp byte [user_access_guard], 0" {
+		amd64.emit_u16(b, 0x3d80)
+		if collections.append(&a.references, Reference{"user_access_guard", int(b.length), .Address}) != .None do return false
+		amd64.emit_u32(b, 0)
+		amd64.emit_u8(b, 0)
+		return true
+	}
+	if op == "lea" && strings.has_prefix(right, "[rel ") && strings.has_suffix(right, "]") {
+		dest, width, ok := amd64.assembler_general_register_parse(left)
+		if !ok || width != 8 do return false
+		place := amd64.emit_lea_rip(b, dest)
+		return collections.append(&a.references, Reference{right[5:len(right)-1], int(place), .Branch}) == .None
+	}
+	if strings.contains(args, "[gs:abs ") {
+		prefix, offset, _ := strings.cut(args, "[gs:abs ")
+		num, rest, ok := strings.cut_byte(offset, ']')
+		if !ok do return false
+		disp := number(a, num) or { return false }
+		amd64.emit_u8(b, 0x65)
+		if op == "push" && prefix == "qword " && len(rest) == 0 {
+			amd64.emit_u16(b, 0x34ff)
+		} else {
+			store := len(prefix) == 0
+			reg_text := strings.trim_prefix(rest, ", ") if store else strings.trim_suffix(prefix, ", ")
+			reg, width, valid := amd64.assembler_general_register_parse(reg_text)
+			if !valid || op != "mov" || width != 8 do return false
+			amd64.emit_rex(b, true, reg, 0, 0)
+			amd64.emit_u8(b, 0x89 if store else 0x8b)
+			amd64.emit_modrm(b, 0, reg, 4)
+		}
+		amd64.emit_u8(b, 0x25)
+		amd64.emit_u32(b, u32(disp))
+		return true
+	}
+	if strings.has_prefix(left, "qword [") || strings.has_prefix(left, "byte [") {
+		mem := operand(a, strings.trim_prefix(strings.trim_prefix(left, "qword "), "byte ")) or { return false }
+		n := number(a, right) or { return false }
+		if op == "test" && strings.has_prefix(left, "byte ") {
+			amd64.emit_u8(b, 0xf6)
+			amd64.assembler_emit_memory_operand(b, 0, mem)
+			amd64.emit_u8(b, u8(n))
+		} else if (op == "mov" || op == "cmp") && strings.has_prefix(left, "qword ") {
+			amd64.assembler_emit_memory_prefix_rex(b, true, false, 0, mem)
+			amd64.emit_u8(b, 0xc7 if op == "mov" else 0x81)
+			amd64.assembler_emit_memory_operand(b, 0 if op == "mov" else 7, mem)
+			amd64.emit_u32(b, u32(n))
+		} else do return false
+		return true
+	}
+	x := operand(a, left) or { return false }
+	y := operand(a, right) or { return false }
+	if op == "push" && x.kind == .Immediate {
+		if i64(i8(x.immediate)) == x.immediate {
+			amd64.emit_u8(b, 0x6a)
+			amd64.emit_u8(b, u8(x.immediate))
+		} else {
+			if i64(i32(x.immediate)) != x.immediate do return false
+			amd64.emit_u8(b, 0x68)
+			amd64.emit_u32(b, u32(x.immediate))
+		}
+		return true
+	}
+	if op == "mov" && x.kind == .General_Register && y.kind == .Immediate {
+		if x.width == 2 do amd64.emit_u8(b, 0x66)
+		else if x.width != 4 do return false
+		amd64.emit_u8(b, 0xb8 + x.register)
+		if x.width == 2 do amd64.emit_u16(b, u16(y.immediate))
+		else do amd64.emit_u32(b, u32(y.immediate))
+		return true
+	}
+	if op == "test" && x.kind == .General_Register && y.kind == .General_Register {
+		amd64.assembler_emit_alu(b, 0x85, 0, x, y)
+		return true
+	}
+	// The initial real-mode block has a 16-bit default operand width.
+	if a.bits == 16 && line == "xor ax, ax" {
+		amd64.emit_u16(b, 0xc031)
+		return true
+	}
+	if a.bits == 16 && line == "or eax, 1" do amd64.emit_u8(b, 0x66)
+	before := b.length
+	amd64.assembler_emit_instruction(b, op, 2 if two else (1 if len(args) > 0 else 0), x, y, 8)
+	return b.length > before
+}

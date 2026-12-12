@@ -34,7 +34,15 @@ The host supplies the same build programs, source files, collections and configu
 
 Keep the paths relative to the repository. A checked operation can embed a source path in the read-only segment. Removing the source view prefix changes the length of that segment in the cryptography module.
 
-The kernel comparison ends at `kernel_formula.o`. The reference build still uses NASM for the two assembly files and `ld.lld` for the kernel link. A matching object says nothing about those steps.
+The same linker runs on the host and in the comparison process. It maps the allocated sections of the Formula and processor objects directly to module segments. There is no dynamic loader, so an undefined symbol must resolve to one definition in these inputs. A relative reference needs no work at boot. An absolute pointer in data needs a rebase. The loader removes write access from relocated constants.
+
+The kernel imports no symbol of the memory runtime. Linking that object adds unreachable code. The processor source stays separate because it changes stacks and instruction modes. The host and the process assemble the same source with the AMD64 encoder of Formula. Fixed-width relative branches let the assembler resolve labels without iterating on branch sizes. The startup code for other processors runs at a fixed physical address. Its absolute addresses are offsets from the start of the copied block, not rebases.
+
+The comparison checks the Formula object and the processor object separately, then links the native results. The host disassembles the relocated text with its original symbol boundaries.
+
+The reference is the ordinary console image. Putting the comparison process in that image would make it contain its own reference. A second image starts the comparison process. It keeps the native module bytes and links the kernel before building the system description. The host supplies only the test signature and public key. The process verifies that signature against its own description before it writes the image. No signing key enters the machine.
+
+Both builders put the EFI file in the same FAT32 layout. The volume uses a fixed date. The comparison includes directory entries, allocation tables and unused sectors.
 
 The compiler of a module and the builder of an image have different inputs. The latter also needs the module descriptions, import hashes, resources and image layout. A matching module does not prove that the image matches. A fixed point of the compiler does not prove its origin either.
 

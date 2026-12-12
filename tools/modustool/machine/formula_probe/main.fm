@@ -1,6 +1,18 @@
 #module formula_probe
 
 #import "modus:system"
+#import "tool:kernel_link"
+#import "tool:processor"
+#import "tool:boot_image"
+#import "std:memory"
+#import "std:strings"
+
+Build :: struct {
+	arena: memory.Arena,
+	modules: [module_count]boot_image.Boot_Image_File,
+	count: int,
+	kernel, image: []u8,
+}
 #import "formula:backend/amd64"
 #import "formula:checker"
 #import "formula:codegen"
@@ -29,7 +41,7 @@ receive :: proc(data: rawptr, name: string, bytes: []u8, executable: bool) -> bo
 Define :: struct { key, value: string }
 kernel_reference := #load("kernel_formula.o")
 
-compare :: proc(build, name: string, reference: []u8, kernel: bool, defines: []Define = nil) -> string {
+compare :: proc(plan: ^Build, build, name: string, reference: []u8, kernel: bool, defines: []Define = nil) -> string {
 	system.log_text(name)
 	arena, reserved := os.arena_reserve(256 << 20)
 	if !reserved do return "cannot reserve the compiler arena"
@@ -59,13 +71,10 @@ compare :: proc(build, name: string, reference: []u8, kernel: bool, defines: []D
 	// arena can use 128 MiB from this process budget.
 	p.scratch_limit = 128 << 20
 	for c in collections do checker.program_add_collection(&p, c.key, c.value)
-	sources := load_sources()
+	sources := load_sources(plan)
 	table := checker.Source_Table{files = sources[:]}
 	if !checker.source_table_bind(&p, &table) do return "cannot bind the sources"
-	bytes, allocated := os.memory_allocate(len(reference))
-	if !allocated do return "cannot reserve the module output"
-	defer _ = os.memory_free(bytes)
-	bytes = bytes[:len(reference)]
+	bytes := memory.arena_allocate_bytes(&plan.arena, len(reference), 8) or { return "cannot reserve the build output" }
 	output := Output{name = name, bytes = bytes}
 	p.output_write = receive
 	p.output_data = rawptr(&output)
@@ -74,6 +83,31 @@ compare :: proc(build, name: string, reference: []u8, kernel: bool, defines: []D
 		return "cannot run the build"
 	}
 	if !output.written do return "the build produced no module"
+	if reason := verify(bytes, reference); len(reason) > 0 do return reason
+	if name == "BOOTX64.EFI" {
+		system.log_text("console.img")
+		files := [1]boot_image.Volume_File{{path = boot_image.BOOT_PROGRAM_VOLUME_PATH, data = bytes}}
+		volume := boot_image.volume_encode(&plan.arena, files[:]) or { return "cannot build the FAT32 volume" }
+		return verify(volume, #load("console.img"))
+	}
+	if !kernel {
+		plan.modules[plan.count] = {name = strings.trim_suffix(name, ".module"), data = bytes}
+		plan.count += 1
+		system.log(.Info, "verified ", name)
+		return ""
+	}
+	system.log_text("kernel.module")
+	code, issue := processor.assemble(&plan.arena, transmute(string)#load("processor.asm"))
+	if len(issue) > 0 do return issue
+	if mismatch := verify(code, #load("processor.asm.o")); len(mismatch) > 0 do return mismatch
+	module, reason := kernel_link.link(&plan.arena, bytes, code)
+	plan.kernel = module
+	if len(reason) > 0 do return reason
+	return verify(module, #load("kernel.module"))
+}
+
+verify :: proc(bytes, reference: []u8) -> string {
+	if len(bytes) != len(reference) do return "the output sizes differ"
 	for byte, index in bytes {
 		if byte != reference[index] {
 			system.log(.Warning, "first difference at offset ", u64(index), ": native ", u64(byte), ", reference ", u64(reference[index]))
@@ -81,8 +115,34 @@ compare :: proc(build, name: string, reference: []u8, kernel: bool, defines: []D
 		}
 	}
 	if blake3.hash(bytes) != blake3.hash(reference) do return "the output hashes differ"
-	if !kernel do system.log(.Info, "verified ", name)
 	return ""
+}
+
+build_console :: proc() -> string {
+	// Keep the module set, linker sections, signed image and PE output together.
+	// Each output is bounded by the matching reference in the comparison.
+	plan: Build
+	plan.arena = os.arena_reserve((128 << 20) + len(#load("console.img"))) or { return "cannot reserve the console outputs" }
+	defer os.arena_release(plan.arena)
+	if reason := compare_modules(&plan); len(reason) > 0 do return reason
+	if reason := compare(&plan, kernel_build, "kernel_formula.o", kernel_reference, true); len(reason) > 0 do return reason
+	system.log_text("console.image")
+	start := #load("start_list")
+	resources := [3]boot_image.Boot_Image_File{
+		{name = "start_list", data = start}, {name = "rescue_list", data = start},
+		{name = "image_tree", data = #load("image_tree")},
+	}
+	proof: boot_image.Proof
+	copy(proof.key[:], #load("system_key.bin")[:32])
+	copy(proof.signature[:], #load("test.signature"))
+	plan.image = boot_image.encode(&plan.arena, plan.kernel, plan.modules[:], resources[:], &proof) or { return "cannot verify the system description" }
+	if reason := verify(plan.image, #load("console.image")); len(reason) > 0 do return reason
+	defines := [?]Define{
+		{"TARGET_OS", "Freestanding"}, {"SELF_TEST", "0"},
+		{"KERNEL_MODULE", "../../../../../boot/kernel"}, {"BOOT_IMAGE", "../../../../../boot/image"},
+		{"SYSTEM_KEY", "../../../../../boot/key"},
+	}
+	return compare(&plan, boot_build, "BOOTX64.EFI", #load("BOOTX64.EFI"), false, defines[:])
 }
 
 @(export, link_name = "entry")
@@ -103,16 +163,12 @@ run_builds :: proc "c" (parameter: rawptr) -> ! {
 	_ = parameter
 	system.log_text("formula_probe: starting")
 	context = Context{}
-	reason := compare_modules()
-	if len(reason) == 0 {
-		system.log_text("formula_probe: all console modules match")
-		reason = compare(kernel_build, "kernel_formula.o", kernel_reference, true)
-	}
+	reason := build_console()
 	if len(reason) > 0 {
 		system.log_text(reason)
 		system.log_text("formula_probe: comparison failed")
 		system.stop(.Failed)
 	}
-	system.log_text("formula_probe: kernel_formula.o matches")
+	system.log_text("formula_probe: FAT32 matches")
 	system.thread_stop()
 }

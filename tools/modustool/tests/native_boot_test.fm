@@ -1,0 +1,85 @@
+#module native_boot_test
+
+#import "../commands/processor"
+#import "../commands/kernel_link"
+#import "../commands/boot_image"
+#import "std:crypto/ed25519"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+
+fixture :: `bits 64
+section .text
+global entry
+entry:
+call kernel_interrupt
+ret
+section .data
+AP_BASE equ 0x8000
+ap_start_begin:
+dq 0
+`
+
+interrupt :: `bits 64
+section .text
+global kernel_interrupt
+kernel_interrupt:
+ret
+section .data
+AP_BASE equ 0x8000
+ap_start_begin:
+dq 0
+`
+
+@(test)
+test_processor :: proc(t: ^testing.T) {
+	arena := os.arena_reserve(8 << 20) or { testing.expect(t, false, "reserve the test arena"); return }
+	defer os.arena_release(arena)
+	bad := [?]string{
+		"entry:", "jmp missing", "global missing", "bogus", "mov rax, [bad]",
+		"%macro M 0", "%assign n 0\n%rep 2", "dd AP(missing)", "db 256",
+		"%assign n 0\n%rep 2\ndb n\n%assign n n + 2\n%endrep",
+	}
+	for instruction in bad {
+		parts := [2]string{fixture, instruction}
+		source, err := strings.join(parts[:], "", memory.arena_allocator(&arena))
+		if !testing.expect(t, err == .None, "build the test source") do return
+		code, issue := processor.assemble(&arena, source)
+		testing.expectf(t, len(code) == 0 && len(issue) > 0, "refuse {}", instruction)
+	}
+	first, issue := processor.assemble(&arena, fixture)
+	if !testing.expect(t, len(issue) == 0, "assemble the caller") do return
+	second, problem := processor.assemble(&arena, interrupt)
+	if !testing.expect(t, len(problem) == 0, "assemble the interrupt entry") do return
+	for size in 0 ..< len(first) {
+		mark := memory.arena_mark(&arena)
+		output, reason := kernel_link.link(&arena, first[:size], second)
+		testing.expect(t, len(output) == 0 && len(reason) > 0, "refuse a truncated ELF object")
+		memory.arena_reset(&arena, mark)
+	}
+	duplicate, refusal := kernel_link.link(&arena, first, first)
+	testing.expect(t, len(duplicate) == 0 && len(refusal) > 0, "refuse two kernel entries")
+	module, reason := kernel_link.link(&arena, first, second)
+	testing.expectf(t, len(module) > 0 && len(reason) == 0, "resolve an external call: {}", reason)
+	testing.expect(t, first[64] == 0xe8 && first[65] == 0, "leave the original displacement untouched")
+}
+
+@(test)
+test_image_proof :: proc(t: ^testing.T) {
+	arena := os.arena_reserve(8 << 20) or { testing.expect(t, false, "reserve the test arena"); return }
+	defer os.arena_release(arena)
+	seed: ed25519.Seed
+	proof: boot_image.Proof
+	kernel := [?]u8{1, 2}
+	data := [?]u8{3, 4}
+	modules := [1]boot_image.Boot_Image_File{{name = "root", data = data[:]}}
+	reference, signed := boot_image.encode(&arena, kernel[:], modules[:], nil, &proof, &seed)
+	if !testing.expect(t, signed, "sign the reference") do return
+	data[0] += 1
+	refused, accepted := boot_image.encode(&arena, kernel[:], modules[:], nil, &proof)
+	testing.expect(t, !accepted && len(refused) == 0, "refuse a changed module")
+	data[0] -= 1
+	actual, ok := boot_image.encode(&arena, kernel[:], modules[:], nil, &proof)
+	testing.expect(t, ok && transmute(string)actual == transmute(string)reference, "reproduce the signed image from the public proof")
+}

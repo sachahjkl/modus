@@ -1,0 +1,135 @@
+#module processor
+
+#import "std:arch/amd64"
+#import "std:binary/elf"
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+
+// ELF64 section indices. The empty section and symbol are both index zero.
+TEXT :: 1
+DATA :: 2
+SYMBOLS :: 3
+STRINGS :: 4
+TEXT_REFERENCES :: 5
+DATA_REFERENCES :: 6
+SECTION_NAMES :: 7
+SECTION_COUNT :: 8
+RECORD_SIZE :: 24
+
+is_global :: proc(a: ^Assembly, name: string) -> bool {
+	for global in collections.to_slice(&a.globals) {
+		if global == name do return true
+	}
+	return false
+}
+
+object_file :: proc(a: ^Assembly) -> ([]u8, string) {
+	labels := collections.to_slice(&a.labels)
+	refs := collections.to_slice(&a.references)
+	for name in collections.to_slice(&a.globals) {
+		if _, ok := find(a, name); !ok do return nil, name
+	}
+	base := number(a, "AP_BASE") or { return nil, "missing AP_BASE" }
+	start := find(a, "ap_start_begin") or { return nil, "missing processor startup block" }
+	text_count, data_count := 0, 0
+	for ref in refs {
+		switch ref.kind {
+		case .Physical, .Physical_16:
+			target := find(a, ref.name) or { return nil, ref.name }
+			address := base + target.offset - start.offset
+			if !target.data || address < base || address > 0xffff do return nil, ref.name
+			// The initial descriptor must be reachable in real mode.
+			a.data.data[ref.offset] = u8(address)
+			a.data.data[ref.offset + 1] = u8(address >> 8)
+		case .Branch:
+			if ref.name == "kernel_interrupt" {
+				text_count += 1
+				continue
+			}
+			target := find(a, ref.name) or { return nil, ref.name }
+			if target.data do return nil, ref.name
+			amd64.patch_u32(&a.text, u32(ref.offset), u32(target.offset - ref.offset - 4))
+		case .Address: text_count += 1
+		case .Pointer: data_count += 1
+		}
+	}
+	// Three initial symbols: null, text and data. The only import follows
+	// all local and global definitions.
+	import_name :: "kernel_interrupt"
+	import_index := 3 + len(labels)
+	name_size := 1 + len(import_name) + 1
+	for label in labels do name_size += len(label.name) + 1
+	names :: "\x00.text\x00.data\x00.symtab\x00.strtab\x00.rela.text\x00.rela.data\x00.shstrtab\x00"
+	text := 64
+	data := elf.align_up(text + int(a.text.length), 8)
+	symbols := elf.align_up(data + int(a.data.length), 8)
+	strings_at := symbols + RECORD_SIZE * (import_index + 1)
+	text_refs := elf.align_up(strings_at + name_size, 8)
+	data_refs := text_refs + text_count * RECORD_SIZE
+	section_names := data_refs + data_count * RECORD_SIZE
+	headers := elf.align_up(section_names + len(names), 8)
+	file := memory.arena_allocate_slice(a.arena, u8, headers + SECTION_COUNT * 64) or { return nil, "cannot reserve the processor object" }
+	copy(file, transmute([]u8)string("\x7fELF\x02\x01\x01"))
+	elf.put_u16(file, 16, elf.ET_REL)
+	elf.put_u16(file, 18, int(elf.ELF_MACHINE_X86_64))
+	elf.put_u32(file, 20, 1)
+	elf.put_u64(file, 40, headers)
+	elf.put_u16(file, 52, 64)
+	elf.put_u16(file, 58, 64)
+	elf.put_u16(file, 60, SECTION_COUNT)
+	elf.put_u16(file, 62, SECTION_NAMES)
+	copy(file[text:], a.text.data[:a.text.length])
+	copy(file[data:], a.data.data[:a.data.length])
+	copy(file[section_names:], transmute([]u8)names)
+	for i in TEXT ..< DATA + 1 {
+		file[symbols + i * RECORD_SIZE + 4] = 3
+		elf.put_u16(file, symbols + i * RECORD_SIZE + 6, i)
+	}
+	first_global, next, name := 3, 3, 1
+	for pass in 0 ..< 2 {
+		for label in labels {
+			if is_global(a, label.name) != (pass == 1) do continue
+			at := symbols + next * RECORD_SIZE
+			elf.put_u32(file, at, name)
+			file[at + 4] = u8(pass << 4)
+			elf.put_u16(file, at + 6, DATA if label.data else TEXT)
+			elf.put_u64(file, at + 8, label.offset)
+			name = elf.put_cstring(file, strings_at + name, label.name) - strings_at
+			next += 1
+		}
+		if pass == 0 do first_global = next
+	}
+	elf.put_u32(file, symbols + import_index * RECORD_SIZE, name)
+	file[symbols + import_index * RECORD_SIZE + 4] = 0x10
+	_ = elf.put_cstring(file, strings_at + name, import_name)
+	t, d := text_refs, data_refs
+	for ref in refs {
+		switch ref.kind {
+		case .Physical, .Physical_16:
+		case .Branch:
+			if ref.name != import_name do continue
+			elf.put_rela(file, t, ref.offset, import_index, elf.R_X86_64_PC32, -4)
+			t += RECORD_SIZE
+		case .Address:
+			target := find(a, ref.name) or { return nil, ref.name }
+			if !target.data do return nil, ref.name
+			// The comparison immediate follows the four-byte displacement.
+			elf.put_rela(file, t, ref.offset, DATA, elf.R_X86_64_PC32, target.offset - 5)
+			t += RECORD_SIZE
+		case .Pointer:
+			target := find(a, ref.name) or { return nil, ref.name }
+			if target.data do return nil, ref.name
+			elf.put_rela(file, d, ref.offset, TEXT, elf.R_X86_64_64, target.offset)
+			d += RECORD_SIZE
+		}
+	}
+	elf.section_header(file, headers + TEXT*64, strings.index_string(names, ".text"), elf.SHT_PROGBITS, elf.SHF_ALLOC | elf.SHF_EXECINSTR, 0, text, int(a.text.length), 0, 0, 16, 0)
+	elf.section_header(file, headers + DATA*64, strings.index_string(names, ".data"), elf.SHT_PROGBITS, elf.SHF_ALLOC | elf.SHF_WRITE, 0, data, int(a.data.length), 0, 0, 8, 0)
+	elf.section_header(file, headers + SYMBOLS*64, strings.index_string(names, ".symtab"), elf.SHT_SYMTAB, 0, 0, symbols, strings_at-symbols, STRINGS, first_global, 8, RECORD_SIZE)
+	elf.section_header(file, headers + STRINGS*64, strings.index_string(names, ".strtab"), elf.SHT_STRTAB, 0, 0, strings_at, name_size, 0, 0, 1, 0)
+	elf.section_header(file, headers + TEXT_REFERENCES*64, strings.index_string(names, ".rela.text"), elf.SHT_RELA, elf.SHF_INFO_LINK, 0, text_refs, data_refs-text_refs, SYMBOLS, TEXT, 8, RECORD_SIZE)
+	elf.section_header(file, headers + DATA_REFERENCES*64, strings.index_string(names, ".rela.data"), elf.SHT_RELA, elf.SHF_INFO_LINK, 0, data_refs, section_names-data_refs, SYMBOLS, DATA, 8, RECORD_SIZE)
+	elf.section_header(file, headers + SECTION_NAMES*64, strings.index_string(names, ".shstrtab"), elf.SHT_STRTAB, 0, 0, section_names, len(names), 0, 0, 1, 0)
+	return file, ""
+}

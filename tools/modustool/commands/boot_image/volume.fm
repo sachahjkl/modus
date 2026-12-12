@@ -1,0 +1,255 @@
+#module boot_image
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+
+VOLUME_SECTOR                  :: 512
+VOLUME_SECTORS_LEAST           :: 131072 // 64 MiB minimum for valid FAT32 cluster count (>= 65525).
+VOLUME_TABLE_SECTORS_LEAST     :: 1024
+VOLUME_TABLE_ENTRIES_OF_SECTOR :: VOLUME_SECTOR / 4
+VOLUME_RESERVED                :: 32
+VOLUME_TABLES                  :: 2
+VOLUME_FIRST_CLUSTER           :: u32(2)
+VOLUME_FOLDER_ENTRIES          :: VOLUME_SECTOR / 32
+VOLUME_CHAIN_END               :: u32(0x0FFF_FFFF)
+VOLUME_ATTRIBUTE_FOLDER        :: u8(0x10)
+VOLUME_ATTRIBUTE_FILE          :: u8(0x20)
+VOLUME_DATE                    :: u64(0x0021) // Deterministic 1980-01-01.
+BOOT_PROGRAM_VOLUME_PATH       :: "EFI/BOOT/BOOTX64.EFI"
+
+Volume_File :: struct {
+	path: string, // Uppercase 8.3 names separated by '/'.
+	data: []u8,
+}
+
+Volume_Layout :: struct {
+	sectors:       int,
+	table_sectors: int,
+}
+
+@(private = "file")
+Volume_Folder :: struct {
+	path:    string,
+	cluster: u32,
+	count:   int,
+}
+
+@(private = "file")
+vol_put :: proc "contextless" (image: []u8, offset: int, value: u64, size: int) {
+	for i in 0 ..< size {
+		image[offset + i] = u8(value >> uint(8 * i))
+	}
+}
+
+@(private = "file")
+vol_copy_str :: proc "contextless" (dst: []u8, offset: int, s: string) {
+	b := transmute([]u8)s
+	for i in 0 ..< len(b) {
+		dst[offset + i] = b[i]
+	}
+}
+
+// Encodes an uppercase 8.3 FAT32 short directory entry name (11 bytes, space-padded).
+volume_name :: proc "contextless" (name: string) -> (short: [11]u8, ok: bool) {
+	for i in 0 ..< 11 {
+		short[i] = ' '
+	}
+	base := name
+	ext := ""
+	dot := -1
+	raw := transmute([]u8)name
+	for i := len(raw) - 1; i >= 0; i -= 1 {
+		if raw[i] == '.' {
+			dot = i
+			break
+		}
+	}
+	if dot >= 0 {
+		base = name[:dot]
+		ext = name[dot + 1:]
+	}
+	if len(base) == 0 || len(base) > 8 || len(ext) > 3 {
+		return short, false
+	}
+	parts := [2]string{base, ext}
+	for part, idx in parts {
+		pb := transmute([]u8)part
+		for i in 0 ..< len(pb) {
+			ch := pb[i]
+			valid := (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-'
+			if !valid do return short, false
+			short[idx * 8 + i] = ch
+		}
+	}
+	return short, true
+}
+
+volume_clusters_of :: proc "contextless" (layout: Volume_Layout) -> int {
+	return layout.sectors - VOLUME_RESERVED - VOLUME_TABLES * layout.table_sectors
+}
+
+volume_cluster_offset :: proc "contextless" (layout: Volume_Layout, cluster: u32) -> int {
+	return (VOLUME_RESERVED + VOLUME_TABLES * layout.table_sectors + int(cluster) - int(VOLUME_FIRST_CLUSTER)) * VOLUME_SECTOR
+}
+
+// Computes the deterministic FAT32 sector and FAT-table layout for `files`.
+volume_layout_of :: proc "contextless" (files: []Volume_File) -> Volume_Layout {
+	clusters := 1 // Root directory cluster.
+	for file in files {
+		slashes := 0
+		for ch in transmute([]u8)file.path {
+			if ch == '/' do slashes += 1
+		}
+		clusters += slashes + (len(file.data) + VOLUME_SECTOR - 1) / VOLUME_SECTOR
+	}
+	least := Volume_Layout{
+		sectors       = VOLUME_SECTORS_LEAST,
+		table_sectors = VOLUME_TABLE_SECTORS_LEAST,
+	}
+	if clusters <= volume_clusters_of(least) {
+		return least
+	}
+	table_sectors := (clusters + int(VOLUME_FIRST_CLUSTER) + VOLUME_TABLE_ENTRIES_OF_SECTOR - 1) / VOLUME_TABLE_ENTRIES_OF_SECTOR
+	if table_sectors < VOLUME_TABLE_SECTORS_LEAST {
+		table_sectors = VOLUME_TABLE_SECTORS_LEAST
+	}
+	return Volume_Layout{
+		sectors       = VOLUME_RESERVED + VOLUME_TABLES * table_sectors + clusters,
+		table_sectors = table_sectors,
+	}
+}
+
+@(private = "file")
+vol_table_set :: proc "contextless" (image: []u8, layout: Volume_Layout, cluster: u32, value: u32) {
+	for table in 0 ..< VOLUME_TABLES {
+		off := (VOLUME_RESERVED + table * layout.table_sectors) * VOLUME_SECTOR + int(cluster) * 4
+		vol_put(image, off, u64(value), 4)
+	}
+}
+
+@(private = "file")
+vol_allocate :: proc "contextless" (image: []u8, layout: Volume_Layout, next: ^u32, limit: u32, count: u32) -> (first: u32, ok: bool) {
+	if count == 0 do return 0, true
+	if limit - next^ < count do return 0, false
+	first = next^
+	for i in u32(0) ..< count {
+		val := VOLUME_CHAIN_END if (i + 1 == count) else (first + i + 1)
+		vol_table_set(image, layout, first + i, val)
+	}
+	next^ += count
+	return first, true
+}
+
+@(private = "file")
+vol_entry_add :: proc "contextless" (image: []u8, layout: Volume_Layout, folder: ^Volume_Folder, short: [11]u8, attribute: u8, cluster: u32, size: int) -> bool {
+	if folder.count == VOLUME_FOLDER_ENTRIES do return false
+	offset := volume_cluster_offset(layout, folder.cluster) + folder.count * 32
+	for i in 0 ..< 11 {
+		image[offset + i] = short[i]
+	}
+	image[offset + 11] = attribute
+	vol_put(image, offset + 16, VOLUME_DATE, 2)
+	vol_put(image, offset + 18, VOLUME_DATE, 2)
+	vol_put(image, offset + 20, u64(cluster >> 16), 2)
+	vol_put(image, offset + 24, VOLUME_DATE, 2)
+	vol_put(image, offset + 26, u64(cluster & 0xFFFF), 2)
+	vol_put(image, offset + 28, u64(size), 4)
+	folder.count += 1
+	return true
+}
+
+// Encodes `files` into a standalone UEFI-bootable FAT32 disk image in `arena`.
+volume_encode :: proc(arena: ^memory.Arena, files: []Volume_File) -> (image: []u8, ok: bool) {
+	if arena == nil do return nil, false
+	layout := volume_layout_of(files)
+	total_bytes := layout.sectors * VOLUME_SECTOR
+	buf := memory.arena_allocate_bytes(arena, total_bytes, 64) or { return nil, false }
+
+	next := VOLUME_FIRST_CLUSTER
+	limit := u32(volume_clusters_of(layout)) + VOLUME_FIRST_CLUSTER
+
+	// Boot sector at sector 0 and backup copy at sector 6, with FSInfo at sectors 1 and 7.
+	boot_sectors := [2]int{0, 6}
+	for sector in boot_sectors {
+		boot := buf[sector * VOLUME_SECTOR : (sector + 1) * VOLUME_SECTOR]
+		boot[0] = 0xEB; boot[1] = 0x58; boot[2] = 0x90
+		vol_copy_str(boot, 3, "KERNEL  ")
+		vol_put(boot, 11, VOLUME_SECTOR, 2)
+		boot[13] = 1
+		vol_put(boot, 14, VOLUME_RESERVED, 2)
+		boot[16] = VOLUME_TABLES
+		boot[21] = 0xF8
+		vol_put(boot, 24, 63, 2)
+		vol_put(boot, 26, 255, 2)
+		vol_put(boot, 32, u64(layout.sectors), 4)
+		vol_put(boot, 36, u64(layout.table_sectors), 4)
+		vol_put(boot, 44, u64(VOLUME_FIRST_CLUSTER), 4)
+		vol_put(boot, 48, 1, 2)
+		vol_put(boot, 50, 6, 2)
+		boot[64] = 0x80
+		boot[66] = 0x29
+		vol_put(boot, 67, 0x4B45_524E, 4)
+		vol_copy_str(boot, 71, "KERNEL     ")
+		vol_copy_str(boot, 82, "FAT32   ")
+		vol_put(boot, 510, 0xAA55, 2)
+
+		info := buf[(sector + 1) * VOLUME_SECTOR : (sector + 2) * VOLUME_SECTOR]
+		vol_put(info, 0, 0x4161_5252, 4)
+		vol_put(info, 484, 0x6141_7272, 4)
+		vol_put(info, 488, 0xFFFF_FFFF, 4)
+		vol_put(info, 492, 0xFFFF_FFFF, 4)
+		vol_put(info, 508, 0xAA55_0000, 4)
+	}
+	vol_table_set(buf, layout, 0, 0x0FFF_FFF8)
+	vol_table_set(buf, layout, 1, VOLUME_CHAIN_END)
+
+	folders := collections.array_make(Volume_Folder, 0, memory.arena_allocator(arena))
+	root_cluster := vol_allocate(buf, layout, &next, limit, 1) or { return nil, false }
+	if collections.append(&folders, Volume_Folder{path = "", cluster = root_cluster, count = 0}) != .None do return nil, false
+
+	for file in files {
+		parent := 0
+		rest := file.path
+		for {
+			slash := strings.index_byte(rest, '/')
+			if slash < 0 do break
+			dir_path := file.path[:len(file.path) - len(rest) + slash]
+			found := -1
+			fslice := collections.to_slice(&folders)
+			for idx in 0 ..< len(fslice) {
+				if fslice[idx].path == dir_path {
+					found = idx
+				}
+			}
+			if found < 0 {
+				short := volume_name(rest[:slash]) or { return nil, false }
+				cluster := vol_allocate(buf, layout, &next, limit, 1) or { return nil, false }
+				fslice_mut := collections.to_slice(&folders)
+				if !vol_entry_add(buf, layout, &fslice_mut[parent], short, VOLUME_ATTRIBUTE_FOLDER, cluster, 0) do return nil, false
+				folder := Volume_Folder{path = dir_path, cluster = cluster, count = 0}
+				dot: [11]u8
+				for i in 0 ..< 11 do dot[i] = ' '
+				dot[0] = '.'
+				if !vol_entry_add(buf, layout, &folder, dot, VOLUME_ATTRIBUTE_FOLDER, cluster, 0) do return nil, false
+				dot[1] = '.'
+				parent_cl := u32(0) if parent == 0 else fslice_mut[parent].cluster
+				if !vol_entry_add(buf, layout, &folder, dot, VOLUME_ATTRIBUTE_FOLDER, parent_cl, 0) do return nil, false
+				if collections.append(&folders, folder) != .None do return nil, false
+				found = folders.count - 1
+			}
+			parent = found
+			rest = rest[slash + 1:]
+		}
+		short := volume_name(rest) or { return nil, false }
+		file_clusters := u32((len(file.data) + VOLUME_SECTOR - 1) / VOLUME_SECTOR)
+		cluster := vol_allocate(buf, layout, &next, limit, file_clusters) or { return nil, false }
+		fslice_mut := collections.to_slice(&folders)
+		if !vol_entry_add(buf, layout, &fslice_mut[parent], short, VOLUME_ATTRIBUTE_FILE, cluster, len(file.data)) do return nil, false
+		if cluster != 0 && len(file.data) > 0 {
+			off := volume_cluster_offset(layout, cluster)
+			_ = memory.bytes_copy(buf[off : off + len(file.data)], file.data)
+		}
+	}
+	return buf, true
+}

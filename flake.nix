@@ -63,7 +63,7 @@
 
     # Zero-Odin build tools for `tools/modustool`: pure-Formula `formula` and
     # `lex`, `chibicc` and plain `clang`/`as`/`ld` for `bootstrap-verify`,
-    # `nasm`/`ld.lld`/`llvm-objdump` for kernel linking and 0-SIMD proof, and
+    # NASM and LLD for C modules and host tests, llvm-objdump for the kernel, and
     # QEMU/OVMF/TPM/crypto utilities.
     buildTools = [
       formula

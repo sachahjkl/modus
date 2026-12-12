@@ -311,7 +311,7 @@ modustool run
 |---|---|
 | `build` | Build `kernel.module` (0-SIMD verified), all freestanding `src/modules/` in parallel with BLAKE3 caching, signed `build/boot.image`, `BOOTX64.EFI`, and UEFI FAT32 `build/boot_volume.img` purely with Formula (zero Odin) |
 | `boot-run` | Assemble a pure-Formula Ed25519+BLAKE3 signed UEFI FAT32 image and verify live headless QEMU/OVMF boot (5/5 milestones) |
-| `machine formula --debug` | Rebuild the console modules and the kernel object on modus. Compare the bytes and BLAKE3 hashes with the Linux build. |
+| `machine formula --debug` | Rebuild the console modules, kernel, signed image, `BOOTX64.EFI` and FAT32 volume on modus. Compare the bytes and BLAKE3 hashes with Linux. |
 | `bootstrap-verify` | Prove the full zero-Odin bootstrap chain (`hex0..cc_amd64` -> `chibicc == clang` Formula v0.4.0 -> byte-identical Modus + Lex Object Cache + live QEMU/OVMF boot) |
 | `module` | `module <name> with_checks\|without_checks with_debug_information\|without_debug_information [compile\|convert]`: build one module of the table, or run one of its two steps alone (the parallel build runs it for each step) |
 | `module-build` | `module-build <folder> [--system <folder>] [--out <folder>]`: build one module from a folder of another project, with its file `module.lex` ("Build a module of your own", below) |

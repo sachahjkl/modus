@@ -3,8 +3,7 @@
 //     symlink view (`build/tool/work/src`) directly over native `src/`.
 //   - Builds `BOOTX64.EFI` with Formula (`formula:pe`) and validates its PE32+ header.
 //   - Builds `kernel.module` with Formula (`--no-simd`, `formula:elf` ET_REL) +
-//     `nasm` + `ld.lld` + pure-Formula 0-SIMD disassembly proof + pure-Formula
-//     ELF64 -> Modus v9 `.module` conversion and validation.
+//     the Formula processor assembler and kernel linker.
 //   - Compiles freestanding `src/modules/` in dependency levels using a
 //     `formula:threads` multi-threaded worker pool with `formula:crypto` BLAKE3
 //     content hashing and v9 `.module` validation.
@@ -12,6 +11,8 @@
 //     `build/boot_volume.img`.
 #module commands
 
+#import "kernel_link"
+#import "processor"
 #import "std:collections"
 #import "std:hash/blake3"
 #import "std:format"
@@ -823,7 +824,6 @@ Kernel_Build_Stats :: struct {
 	formula_ns:       i64,
 	link_ns:          i64,
 	simd_check_ns:    i64,
-	convert_ns:       i64,
 	total_ns:         i64,
 	insns_scanned:    int,
 	insns_refused:    int,
@@ -834,8 +834,8 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	stats: Kernel_Build_Stats
 	t_total := os.monotonic_nanoseconds()
 
-	if len(tc.formula_bin) == 0 || len(tc.nasm_bin) == 0 || len(tc.lld_bin) == 0 || len(tc.objdump_bin) == 0 {
-		err_str("modustool: kernel build requires `formula`, `nasm`, `ld.lld`, and `llvm-objdump` on PATH\n")
+	if len(tc.formula_bin) == 0 || len(tc.objdump_bin) == 0 {
+		err_str("modustool: kernel build requires `formula` and `llvm-objdump` on PATH\n")
 		return stats
 	}
 
@@ -878,59 +878,42 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 		return stats
 	}
 
-	// 2. Assemble `src/modulus/processor.asm` and `src/runtime/memory.asm -DWITHOUT_VECTOR_REGISTERS`.
 	t_link := os.monotonic_nanoseconds()
-	proc_obj, _ := join_path(arena, obj_dir, "processor.asm.o")
-	mem_obj, _ := join_path(arena, obj_dir, "memory.asm.o")
-	kern_obj, _ := join_path(arena, obj_dir, "kernel_formula.o")
-	nasm1 := [5]string{"-f", "elf64", "-o", proc_obj, "src/modulus/processor.asm"}
-	n1, n1_ok := run_capture(arena, tc.nasm_bin, nasm1[:])
-	if !n1_ok || n1.exit_code != 0 {
-		err_str("modustool: nasm failed on src/modulus/processor.asm\n")
-		if len(n1.stderr_bytes) > 0 do err_str(transmute(string)n1.stderr_bytes)
+	source := read_text_file(arena, "src/modulus/processor.asm") or { return stats }
+	code, issue := processor.assemble(arena, source)
+	if len(issue) > 0 {
+		err_fmt(arena, "modustool: cannot assemble processor.asm: {}\n", issue)
 		return stats
 	}
-	nasm2 := [6]string{"-f", "elf64", "-DWITHOUT_VECTOR_REGISTERS", "-o", mem_obj, "src/runtime/memory.asm"}
-	n2, n2_ok := run_capture(arena, tc.nasm_bin, nasm2[:])
-	if !n2_ok || n2.exit_code != 0 {
-		err_str("modustool: nasm failed on src/runtime/memory.asm\n")
-		if len(n2.stderr_bytes) > 0 do err_str(transmute(string)n2.stderr_bytes)
-		return stats
-	}
-
-	// 3. Link `kernel_formula.o` + `processor.asm.o` + `memory.asm.o` with `ld.lld`.
-	ver_script, _ := join_path(arena, kern_dir, "exports.version")
-	if !write_text_file(ver_script, "{ global: entry; local: *; };\n") {
-		err_str("modustool: cannot write exports.version\n")
-		return stats
-	}
-	linked_elf, _ := join_path(arena, kern_dir, "linked.elf")
-	vs_b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&vs_b, "--version-script=")
-	_ = sb_append_str(&vs_b, ver_script)
-	lld_args := [15]string{
-		"-shared", "-nostdlib", "-Bsymbolic", "--gc-sections", "--build-id=none",
-		"-z", "now", "-z", "relro",
-		strings.to_string(&vs_b),
-		"-o", linked_elf,
-		kern_obj, proc_obj, mem_obj,
-	}
-	lres, lran := run_capture(arena, tc.lld_bin, lld_args[:])
+	proc_obj := join_path(arena, obj_dir, "processor.asm.o") or { return stats }
+	if os.write_entire_file(proc_obj, code) != .None do return stats
+	kern_obj := join_path(arena, obj_dir, "kernel_formula.o") or { return stats }
+	kernel := read_file_bytes(arena, kern_obj) or { return stats }
+	inspection: [2][]u8
+	mod_bytes, reason := kernel_link.link(arena, kernel, code, &inspection)
 	stats.link_ns = os.monotonic_nanoseconds() - t_link
-	if !lran || lres.exit_code != 0 {
-		err_str("modustool: ld.lld failed linking kernel:\n")
-		if len(lres.stderr_bytes) > 0 do err_str(transmute(string)lres.stderr_bytes)
+	if len(reason) > 0 {
+		err_fmt(arena, "modustool: cannot link the kernel: {}\n", reason)
 		return stats
 	}
 
 	// 4. Disassemble and prove 0 forbidden x87/MMX/SSE/AVX/AMX/opmask instructions.
 	t_simd := os.monotonic_nanoseconds()
 	simd_mark := memory.arena_mark(arena)
-	od_args := [4]string{"-d", "--no-show-raw-insn", "--x86-asm-syntax=att", linked_elf}
+	names := [?]string{"kernel.check", "processor.check"}
+	paths: [len(names)]string
+	for name, index in names {
+		paths[index] = join_path(arena, kern_dir, name) or { return stats }
+		if os.write_entire_file(paths[index], inspection[index]) != .None {
+			err_str("modustool: cannot write the relocated kernel for disassembly\n")
+			return stats
+		}
+	}
+	od_args := [5]string{"-d", "--no-show-raw-insn", "--x86-asm-syntax=att", paths[0], paths[1]}
 	ores, oran := run_capture(arena, tc.objdump_bin, od_args[:])
 	if !oran || ores.exit_code != 0 {
 		memory.arena_reset(arena, simd_mark)
-		err_str("modustool: llvm-objdump failed on linked.elf\n")
+		err_str("modustool: cannot disassemble the kernel objects\n")
 		return stats
 	}
 	vc := vector_check_listing(arena, transmute(string)ores.stdout_bytes)
@@ -952,17 +935,6 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	}
 	memory.arena_reset(arena, simd_mark)
 
-	// 5. Convert linked.elf -> v9 `kernel.module` in pure Formula & validate.
-	t_conv := os.monotonic_nanoseconds()
-	elf_bytes := read_file_bytes(arena, linked_elf) or {
-		err_str("modustool: cannot read linked.elf\n")
-		return stats
-	}
-	mod_bytes, cerr := elf_to_v9_kernel_module(arena, elf_bytes)
-	if len(cerr) > 0 {
-		err_fmt(arena, "modustool: ELF -> v9 kernel.module conversion failed: {}\n", cerr)
-		return stats
-	}
 	hdr_info := validate_v9_module(mod_bytes) or {
 		err_str("modustool: kernel.module failed v9 header validation\n")
 		return stats
@@ -972,14 +944,13 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 		err_str("modustool: cannot write kernel.module\n")
 		return stats
 	}
-	stats.convert_ns = os.monotonic_nanoseconds() - t_conv
 	stats.total_ns = os.monotonic_nanoseconds() - t_total
 	stats.ok = true
 	stats.module_path = out_path
 	stats.module_bytes = len(mod_bytes)
 	stats.blake3_prefix = blake3_short_hex(arena, mod_bytes)
 
-	out_fmt(arena, "modustool: [PASS] kernel.module: {} bytes ({} segs, {} rebases, {} insns scanned, 0 forbidden SIMD, blake3={}) in {} [formula {}, nasm+lld {}, simd-check {}]\n", len(mod_bytes), int(hdr_info.segment_count), int(hdr_info.rebase_count), vc.instructions, stats.blake3_prefix, format_duration_ms(arena, stats.total_ns), format_duration_ms(arena, stats.formula_ns), format_duration_ms(arena, stats.link_ns), format_duration_ms(arena, stats.simd_check_ns))
+	out_fmt(arena, "modustool: [PASS] kernel.module: {} bytes ({} segs, {} rebases, {} insns scanned, 0 forbidden SIMD, blake3={}) in {} [formula {}, assembly+link {}, simd-check {}]\n", len(mod_bytes), int(hdr_info.segment_count), int(hdr_info.rebase_count), vc.instructions, stats.blake3_prefix, format_duration_ms(arena, stats.total_ns), format_duration_ms(arena, stats.formula_ns), format_duration_ms(arena, stats.link_ns), format_duration_ms(arena, stats.simd_check_ns))
 	return stats
 }
 

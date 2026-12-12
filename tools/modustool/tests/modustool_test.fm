@@ -11,6 +11,7 @@
 #collection sysmod "../../../src/modules/system"
 
 #import "../commands"
+#import "../commands/boot_image"
 #import "modus:contract/gpt_disk"
 #import "std:crypto"
 #import "std:crypto/ed25519"
@@ -493,7 +494,7 @@ test_signed_boot_image_encode_and_ed25519_verify :: proc(t: ^testing.T, arena: ^
 
 	img, ok := commands.signed_boot_image_encode(arena, kernel_bytes, mods[:], nil, seed)
 	testing.expect(t, ok)
-	testing.expect(t, len(img) >= commands.BOOT_IMAGE_HEADER_SIZE + 3 * commands.BOOT_IMAGE_ENTRY_SIZE)
+	testing.expect(t, len(img) >= boot_image.BOOT_IMAGE_HEADER_SIZE + 3 * boot_image.BOOT_IMAGE_ENTRY_SIZE)
 	// Check BOTIMAGE v2 header: 1 module, 2 resources (system_description + signature).
 	testing.expect(t, string(img[0:8]) == "BOTIMAGE")
 	testing.expect_value(t, commands.read_u32_le(img, 8), u32(2))
@@ -502,8 +503,8 @@ test_signed_boot_image_encode_and_ed25519_verify :: proc(t: ^testing.T, arena: ^
 	testing.expect_value(t, commands.read_u32_le(img, 20), u32(0))
 
 	// Extract system_description (entry 1) and signature (entry 2) and verify Ed25519 signature.
-	desc_entry := commands.BOOT_IMAGE_HEADER_SIZE + 1 * commands.BOOT_IMAGE_ENTRY_SIZE
-	sig_entry := commands.BOOT_IMAGE_HEADER_SIZE + 2 * commands.BOOT_IMAGE_ENTRY_SIZE
+	desc_entry := boot_image.BOOT_IMAGE_HEADER_SIZE + 1 * boot_image.BOOT_IMAGE_ENTRY_SIZE
+	sig_entry := boot_image.BOOT_IMAGE_HEADER_SIZE + 2 * boot_image.BOOT_IMAGE_ENTRY_SIZE
 	desc_off := int(commands.read_u64_le(img, desc_entry + 64))
 	desc_sz := int(commands.read_u64_le(img, desc_entry + 72))
 	sig_off := int(commands.read_u64_le(img, sig_entry + 64))
@@ -516,7 +517,7 @@ test_signed_boot_image_encode_and_ed25519_verify :: proc(t: ^testing.T, arena: ^
 	testing.expect_value(t, commands.read_u32_le(desc, 12), u32(2)) // kernel + root
 
 	msg: [64]u8
-	label := transmute([]u8)string(commands.SYS_DESC_SIGNATURE_LABEL)
+	label := transmute([]u8)string(boot_image.SYS_DESC_SIGNATURE_LABEL)
 	for i in 0 ..< len(label) do msg[i] = label[i]
 	dh := blake3.hash(desc)
 	for i in 0 ..< 32 do msg[32 + i] = dh[i]
@@ -767,7 +768,7 @@ test_browser_machine :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, tfound)
 	testing.expect_value(t, len(trust_hex), 64)
 
-	unsigned, uok := commands.boot_image_encode(arena, mods[:], 1)
+	unsigned, uok := boot_image.boot_image_encode(arena, mods[:], 1)
 	testing.expect(t, uok)
 	_, ufound := commands.browser_machine_trust_hash_hex(arena, unsigned)
 	testing.expect(t, !ufound)
