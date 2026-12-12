@@ -7,6 +7,57 @@
 #import "std:strings"
 #import "std:temporal"
 
+// The test desktop splits into equal console and game tiles. Count color
+// changes on a scanline: stretching 320 samples cannot create 320 edges.
+verify_gameplay :: proc(arena: ^memory.Arena, folder: string) -> bool {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	width, height := 0, 0
+	reference: []u8
+	for name, index in ([?]string{"level", "up", "down", "center"}) {
+		path := fmt_arena(arena, "{}/{}.png", folder, name) or { return false }
+		data := read_file_bytes(arena, path) or { return false }
+		img, issue := png.decode(data, memory.arena_allocator(arena))
+		if issue != .None do return false
+		if index == 0 {
+			width, height = img.width, img.height
+			reference = img.pixels
+			edges := 0
+			for y in height/4 ..< height*2/3 {
+				count := 0
+				for x in width/2+8 ..< width-8 {
+					i := 4 * (y*width + x)
+					if reference[i] != reference[i-4] || reference[i+1] != reference[i-3] || reference[i+2] != reference[i-2] do count += 1
+				}
+				edges = max(edges, count)
+			}
+			out_fmt(arena, "modustool: scene edges on one row: {}\n", edges)
+			if edges < 320 do return false
+			continue
+		}
+		if img.width != width || img.height != height do return false
+		// Track the static wall beside the entrance. Avoid the animated
+		// foreground, status bar and the pointer on the tile boundary.
+		best, shift := -1, 0
+		for delta in -height/8 ..= height/8 {
+			score := 0
+			for y := height/3; y < height/2; y += 3 {
+				for x := width*9/16; x < width*11/16; x += 3 {
+					i := 4 * (y*width + x)
+					j := i + 4*delta*width
+					if reference[i] == img.pixels[j] && reference[i+1] == img.pixels[j+1] && reference[i+2] == img.pixels[j+2] do score += 1
+				}
+			}
+			if score > best {
+				best, shift = score, delta
+			}
+		}
+		out_fmt(arena, "modustool: {} wall displacement: {} pixels\n", name, shift)
+		if (index == 1 && shift <= 0) || (index == 2 && shift >= 0) || (index == 3 && shift != 0) do return false
+	}
+	return true
+}
+
 screenshot_folder :: proc(arena: ^memory.Arena) -> (string, bool) {
 	alloc := memory.arena_allocator(arena)
 	home := os.lookup_env("HOME", alloc) or { return "", false }
@@ -18,15 +69,7 @@ screenshot_folder :: proc(arena: ^memory.Arena) -> (string, bool) {
 	return folder, os.make_directory(folder) == .None
 }
 
-capture_application :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder, name: string, background: [3]u8 = {}, visible: ^bool = nil) -> bool {
-	mark := memory.arena_mark(arena)
-	defer memory.arena_reset(arena, mark)
-	path := fmt_arena(arena, "{}/{}.png", folder, name) or { return false }
-	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&b, `{"execute":"screendump","arguments":{"format":"png","filename":`)
-	_ = append_quoted_literal(&b, path)
-	_ = sb_append_str(&b, "}}\r\n")
-	if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)strings.to_string(&b)) != .None do return false
+qmp_action_reply :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, action: string) -> bool {
 	// QMP ends each reply with a newline. A TCP read can split the reply.
 	response := strings.builder_make(0, memory.arena_allocator(arena))
 	for {
@@ -36,9 +79,22 @@ capture_application :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder, n
 		_ = sb_append_byte(&response, byte[0])
 	}
 	if !strings.contains(strings.to_string(&response), `"return"`) {
-		err_fmt(arena, "modustool: QEMU could not capture {}: {}\n", name, strings.to_string(&response))
+		err_fmt(arena, "modustool: QEMU could not complete {}: {}\n", action, strings.to_string(&response))
 		return false
 	}
+	return true
+}
+
+capture_application :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder, name: string, background: [3]u8 = {}, visible: ^bool = nil) -> bool {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	path := fmt_arena(arena, "{}/{}.png", folder, name) or { return false }
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&b, `{"execute":"screendump","arguments":{"format":"png","filename":`)
+	_ = append_quoted_literal(&b, path)
+	_ = sb_append_str(&b, "}}\r\n")
+	if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)strings.to_string(&b)) != .None do return false
+	if !qmp_action_reply(arena, sess, name) do return false
 	data := read_file_bytes(arena, path) or { return false }
 	img, issue := png.decode(data, memory.arena_allocator(arena))
 	if issue != .None do return false

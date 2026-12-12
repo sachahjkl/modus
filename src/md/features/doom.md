@@ -23,7 +23,9 @@ The Doom module pairs a small Odin shell with freestanding C `doomgeneric` sourc
 
 ### Direct 640 x 400 surface and SSE2 palette blit
 
-The shell opens a fixed 640 x 400 window directly through `display.open` and writes 32-bit BGRA pixels into `window.canvas`. Each 8-bit indexed Doom pixel maps through the active 256-entry 32-bit BGRA palette table.
+The renderer samples columns and spans on a 640 × 400 grid. The view and the output window have independent dimensions. WAD patches, menus, wipes and the status bar keep their 320 × 200 coordinate space. A coverage mask distinguishes opaque overlay pixels from the scene, even for palette index zero. A wipe takes a logical snapshot. A normal frame retains all four scene samples per logical pixel.
+
+Vertical pointer motion shifts the horizon. Recompute the floor and ceiling projection when the horizon changes. Keep the foreground overlay centered. Clamp the offset to one third of the view height so both planes retain visible rows. Level entry resets the horizon. This changes only the view; mouse motion never adds forward movement.
 
 On `amd64`, the blit converts pixels in groups of four using `#simd[4]u32` stores from `base:intrinsics`, with a scalar twin for tail pixels, non-`amd64` targets, and host reference tests. Host tests compare both forms across widths 0 to 67, unaligned offsets, and guard words.
 
@@ -71,7 +73,7 @@ Some machines lack a virtio sound device, such as the browser machine or default
 
 ### Machine verification
 
-QEMU machine tests use `qmp_key_state_command` in `tools/modustool/commands/run.fm` to hold movement and fire keys down across multiple 35 Hz tics, verifying live rendering, input response, and pointer-lock release via `Super`. Browser machine verification boots the same module in WebAssembly with `Lock pointer` relative motion.
+The headless test enters a level and measures color changes along a row of the game tile. A nearest-neighbor enlargement of 320 pixels cannot produce 320 transitions. The test compares the same wall in four views. Its displacement must change sign and return to zero. Super releases pointer lock before the test switches to the console.
 
 ## The refused forms
 

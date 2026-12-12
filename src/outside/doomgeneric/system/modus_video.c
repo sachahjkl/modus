@@ -1,6 +1,5 @@
 // Modus video backend for doomgeneric.
-// Hands the 320x200 8-bit indexed Doom framebuffer and active 256-entry
-// 0x00RRGGBB palette directly to Odin's SIMD blitter with zero intermediate copy.
+// The world has four independent samples per logical WAD pixel.
 #include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -22,6 +21,34 @@
 int fb_scaling = 2;
 int usemouse = 1;
 byte *I_VideoBuffer = NULL;
+
+byte scene_pixels[RENDER_WIDTH * RENDER_HEIGHT];
+byte scene_coverage[SCREENWIDTH * SCREENHEIGHT];
+
+void I_BeginView(int x, int y, int width, int height) {
+  // A later HUD patch clears coverage only for its opaque pixels.
+  for (int row = y; row < y + height; ++row)
+    memset(scene_coverage + row * SCREENWIDTH + x, 1, width);
+}
+
+static void compose_frame(void) {
+  for (int y = 0; y < SCREENHEIGHT; ++y) {
+    byte *row = scene_pixels + 2 * y * RENDER_WIDTH;
+    for (int x = 0; x < SCREENWIDTH; ++x) {
+      int index = y * SCREENWIDTH + x;
+      if (scene_coverage[index]) {
+        // Wipes read the last frame in the original WAD coordinate space.
+        I_VideoBuffer[index] = row[x * 2];
+      } else {
+        byte color = I_VideoBuffer[index];
+        row[x * 2] = row[x * 2 + 1] = color;
+        row[x * 2 + RENDER_WIDTH] = row[x * 2 + RENDER_WIDTH + 1] = color;
+      }
+    }
+  }
+  memset(scene_coverage, 0, sizeof(scene_coverage));
+}
+
 boolean screensaver_mode = false;
 boolean screenvisible = true;
 float mouse_acceleration = 2.0f;
@@ -62,12 +89,20 @@ void I_UpdateNoBlit(void) {
 
 void I_FinishUpdate(void) {
   if (modus_doom_host && modus_doom_host->draw_indexed && I_VideoBuffer) {
-    modus_doom_host->draw_indexed(modus_doom_host->ctx, I_VideoBuffer, modus_palette_bgra);
+    static int reported_scene;
+    int scene = scene_coverage[(SCREENHEIGHT / 2) * SCREENWIDTH + SCREENWIDTH / 2];
+    compose_frame();
+    modus_doom_host->draw_indexed(modus_doom_host->ctx, scene_pixels, modus_palette_bgra);
+    if (scene && !reported_scene) {
+      printf("scene %dx%d\n", RENDER_WIDTH, RENDER_HEIGHT);
+      reported_scene = 1;
+    }
   }
   DG_DrawFrame();
 }
 
 void I_ReadScreen(byte *scr) {
+  compose_frame();
   memcpy(scr, I_VideoBuffer, SCREENWIDTH * SCREENHEIGHT);
 }
 

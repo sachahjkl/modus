@@ -178,8 +178,7 @@ events_drain :: proc "contextless" (s: ^Doom_State) {
 				mouse_input_set_buttons(&s.mouse, ev.buttons)
 			}
 		case .Pointer_Delta:
-			// Modern horizontal mouselook (disable legacy vertical mouse-walk) with responsive turn gain.
-			mouse_input_add(&s.mouse, ev.dx * 3, 0, ev.buttons)
+			mouse_input_add(&s.mouse, ev.dx * 3, ev.dy, ev.buttons)
 		case .Pointer_Lock_Changed:
 			if !ev.pointer_locked {
 				mouse_input_clear(&s.mouse)
@@ -508,8 +507,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	state.window = window
 	_, _ = display.resizable_set(&state.window, {
-		least_width    = DOOM_WIDTH,
-		least_height   = DOOM_HEIGHT,
+		least_width    = DOOM_WIDTH / 2,
+		least_height   = DOOM_HEIGHT / 2,
 		largest_width  = LARGEST_WIDTH,
 		largest_height = LARGEST_HEIGHT,
 	})

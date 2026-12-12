@@ -1344,6 +1344,52 @@ run_native_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Option
 	return boot_desktop_volume(arena, tc, opts, final_dir, second, count, start)
 }
 
+check_gameplay :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder: string, start: int, timeout_ms: i64) -> bool {
+	for key in ([?]string{"esc", "ret", "ret", "ret"}) {
+		if !qmp_send_key_name(arena, sess, key, false) do return false
+	}
+	cursor := qemu_session_wait_for(arena, sess, "[doom] #00000000:8aa449 7363656e652036343078343030", start, timeout_ms) or {
+		print_session_failure(arena, "doom", sess)
+		_ = capture_application(arena, sess, folder, "menu")
+		return false
+	}
+	// Every measurement follows a completed presentation. Use progress
+	// markers instead of assuming a frame rate on the host.
+	frame :: "[doom] #00000000:926465 "
+	for name, index in ([?]string{"level", "up", "down", "center"}) {
+		if index == 1 {
+			if !game_pointer(arena, sess, `{"type":"rel","data":{"axis":"x","value":160}}`) do return false
+			if !game_pointer(arena, sess, `{"type":"btn","data":{"button":"left","down":true}}`) do return false
+			cursor = qemu_session_wait_for(arena, sess, "[doom] #00000000:3cee78 6163717569726564", cursor, timeout_ms) or {
+				print_session_failure(arena, "doom", sess)
+				return false
+			}
+			if !game_pointer(arena, sess, `{"type":"btn","data":{"button":"left","down":false}}`) do return false
+		}
+		if index > 0 {
+			motion := `{"type":"rel","data":{"axis":"y","value":-60}}`
+			if index == 2 do motion = `{"type":"rel","data":{"axis":"y","value":120}}`
+			if !game_pointer(arena, sess, motion) do return false
+		}
+		cursor = qemu_session_wait_for(arena, sess, frame, cursor, timeout_ms) or { return false }
+		if !capture_application(arena, sess, folder, name) do return false
+	}
+	if !qmp_send_key_name(arena, sess, "meta_l", false) do return false
+	_ = qemu_session_wait_for(arena, sess, "[doom] #00000000:3cee78 72656c6561736564", cursor, timeout_ms) or {
+		print_session_failure(arena, "doom", sess)
+		return false
+	}
+	return verify_gameplay(arena, folder)
+}
+
+game_pointer :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, event: string) -> bool {
+	prefix :: `{"execute":"input-send-event","arguments":{"events":[`
+	for part in ([?]string{prefix, event, "]}}\r\n"}) {
+		if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)part) != .None do return false
+	}
+	return qmp_action_reply(arena, sess, "pointer input")
+}
+
 Linux_Check :: enum {
 	Shell,
 	Foot,
@@ -1500,7 +1546,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	}
 
 	folder := ""
-	if opts.command == .Screenshots {
+	if opts.command == .Screenshots || opts.subcommand == "doom" {
 		folder = screenshot_folder(arena) or {
 			err_str("modustool: cannot create the screenshot directory\n")
 			return false
@@ -1525,26 +1571,30 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	}
 	cursor := len(strings.to_string(&sess.com1_log))
 	for step in app_steps {
+		if opts.subcommand == "doom" && !strings.contains(step.cmd, "doom") do continue
 		if !qmp_type_ascii_line(arena, &sess, step.cmd) {
 			sess.failure_reason = "QMP send-key failed"
 			print_session_failure(arena, "desktop", &sess)
 			return false
 		}
-		next_cur := qemu_session_wait_for(arena, &sess, step.expect, cursor, 20000) or {
+		start := cursor
+		next_cur := qemu_session_wait_for(arena, &sess, step.expect, cursor, timeout_ms) or {
 			print_session_failure(arena, "desktop", &sess)
 			return false
 		}
 		cursor = next_cur
 		out_fmt(arena, "  [Desktop] {} => matched `{}`\n", step.cmd, step.expect)
 		if len(folder) > 0 && len(step.picture) > 0 {
-			// Doom reports its own first frame before the compositor shows it.
+			// The compositor and the application can report the same frame in either order.
 			if step.picture == "doom" {
-				cursor = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:087d70 646f6f6d", cursor, timeout_ms) or {
+				shown := qemu_session_wait_for(arena, &sess, "[compositor] #00000000:087d70 646f6f6d", start, timeout_ms) or {
 					print_session_failure(arena, "screenshots", &sess)
 					return false
 				}
+				cursor = max(cursor, shown)
 			}
 			if !capture_application(arena, &sess, folder, step.picture) do return false
+			if opts.subcommand == "doom" && !check_gameplay(arena, &sess, folder, cursor, timeout_ms) do return false
 		}
 		if step.refocus_back {
 			// Alt+Tab returns keyboard focus from the newly launched window back to console.
@@ -1568,6 +1618,10 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	}
 
 	elapsed := os.monotonic_nanoseconds() - t0
+	if opts.subcommand == "doom" {
+		out_str("modustool: [PASS] gameplay, pointer lock and clean shutdown\n")
+		return true
+	}
 	out_fmt(arena, "modustool: [PASS] machine desktop: {} modules, compositor + clock/notes/files/doom + clean shutdown() exit {} in {}\n", mcnt, sess.exit_code, format_duration_ms(arena, elapsed))
 	return true
 }
@@ -1830,6 +1884,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  linux <desktop.img> <guest.img>   Check the Linux terminal with a MODUSLNX disk snapshot\n")
 		out_str("  linux_graphics <desktop.img> <guest.img>   Verify Foot under Cage on the desktop\n")
 		out_str("  linux_chromium <desktop.img> <guest.img>   Verify a local page and keyboard input in Chromium\n")
+		out_str("  doom <desktop.img>   Check scene detail and vertical mouse look in Freedoom\n")
 		out_str("  linux_pack <guest-folder> <new.img>   Pack the Linux guest for the desktop\n")
 		out_str("  bootstrap_chain  Producer -> live HTTP BLAKE3 cache server -> cache_only consumer -> live QEMU boot\n")
 		out_str("  all              Run all machine scenarios in sequence\n")
@@ -1857,6 +1912,11 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_OK if run_machine_boot(arena, tc, opts, true) else EXIT_FAILURE
 	case "console":
 		return EXIT_OK if run_machine_console(arena, tc, opts) else EXIT_FAILURE
+	case "doom":
+		if len(opts.positional) != 2 || !is_regular_file(opts.positional[1]) do return EXIT_USAGE
+		folder :: WORK_MACHINE_DIR + "/doom"
+		if os.make_directory_all(folder) != .None do return EXIT_FAILURE
+		return EXIT_OK if boot_desktop_volume(arena, tc, opts, folder, opts.positional[1], 0, os.monotonic_nanoseconds()) else EXIT_FAILURE
 	case "linux", "linux_graphics", "linux_chromium":
 		if len(opts.positional) != 3 || !is_regular_file(opts.positional[1]) || !is_regular_file(opts.positional[2]) || strings.contains(opts.positional[2], ",") || strings.contains(opts.positional[1], ",") {
 			err_str("modustool: machine linux needs a desktop volume and a MODUSLNX disk without commas in their paths\n")

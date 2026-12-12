@@ -3,9 +3,9 @@
 build_target :: #import "base:target"
 #import "modus:graphics"
 
-// Format property: vanilla Doom software renderer framebuffer dimensions.
-DOOM_WIDTH :: 320
-DOOM_HEIGHT :: 200
+// Match the scene sampled by the C renderer, independent of the window.
+DOOM_WIDTH :: 640
+DOOM_HEIGHT :: 400
 
 // Plan value: logical window dimensions (exact 2x of 320x200).
 WINDOW_WIDTH :: 640

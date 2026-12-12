@@ -1,0 +1,353 @@
+--- a/doomgeneric/i_video.h
++++ b/doomgeneric/i_video.h
+@@ -28,1 +28,9 @@
+-#define SCREENHEIGHT 200
++#define SCREENHEIGHT 200
++// WAD artwork uses logical pixels. Only the world projection is doubled.
++#define RENDER_WIDTH (2 * SCREENWIDTH)
++#define RENDER_HEIGHT (2 * SCREENHEIGHT)
++extern int renderheight;
++extern int viewlook;
++extern byte scene_pixels[RENDER_WIDTH * RENDER_HEIGHT];
++extern byte scene_coverage[SCREENWIDTH * SCREENHEIGHT];
++void I_BeginView(int x, int y, int width, int height);
+--- a/doomgeneric/r_bsp.c
++++ b/doomgeneric/r_bsp.c
+@@ -81,1 +81,1 @@
+-#define MAXSEGS		32
++#define MAXSEGS (RENDER_WIDTH / 2 + 2) // Alternating solid columns and two ends.
+--- a/doomgeneric/r_plane.h
++++ b/doomgeneric/r_plane.h
+@@ -37,2 +37,2 @@
+-extern short		floorclip[SCREENWIDTH];
+-extern short		ceilingclip[SCREENWIDTH];
++extern short		floorclip[RENDER_WIDTH];
++extern short		ceilingclip[RENDER_WIDTH];
+@@ -40,2 +40,2 @@
+-extern fixed_t		yslope[SCREENHEIGHT];
+-extern fixed_t		distscale[SCREENWIDTH];
++extern fixed_t		yslope[RENDER_HEIGHT];
++extern fixed_t		distscale[RENDER_WIDTH];
+--- a/doomgeneric/r_state.h
++++ b/doomgeneric/r_state.h
+@@ -109,1 +109,1 @@
+-extern angle_t		xtoviewangle[SCREENWIDTH+1];
++extern angle_t		xtoviewangle[RENDER_WIDTH+1];
+--- a/doomgeneric/r_things.h
++++ b/doomgeneric/r_things.h
+@@ -33,2 +33,2 @@
+-extern short		negonearray[SCREENWIDTH];
+-extern short		screenheightarray[SCREENWIDTH];
++extern short		negonearray[RENDER_WIDTH];
++extern short		screenheightarray[RENDER_WIDTH];
+--- a/doomgeneric/r_draw.c
++++ b/doomgeneric/r_draw.c
+@@ -60,1 +60,2 @@
+-int		viewheight;
++int		viewheight;
++int renderheight;
+@@ -116,1 +117,1 @@
+-    if ((unsigned)dc_x >= SCREENWIDTH
++    if ((unsigned)dc_x >= RENDER_WIDTH
+@@ -118,1 +119,1 @@
+-	|| dc_yh >= SCREENHEIGHT) 
++	|| dc_yh >= RENDER_HEIGHT)
+@@ -141,1 +142,1 @@
+-	dest += SCREENWIDTH; 
++	dest += RENDER_WIDTH;
+@@ -181,3 +182,3 @@
+-	dest[SCREENWIDTH] = colormap[source[(frac+fracstep)>>25]]; 
+-	dest[SCREENWIDTH*2] = colormap[source[(frac+fracstep2)>>25]]; 
+-	dest[SCREENWIDTH*3] = colormap[source[(frac+fracstep3)>>25]];
++	dest[RENDER_WIDTH] = colormap[source[(frac+fracstep)>>25]];
++	dest[RENDER_WIDTH*2] = colormap[source[(frac+fracstep2)>>25]];
++	dest[RENDER_WIDTH*3] = colormap[source[(frac+fracstep3)>>25]];
+@@ -187,4 +188,4 @@
+-	dest[SCREENWIDTH*4] = colormap[source[frac>>25]]; 
+-	dest[SCREENWIDTH*5] = colormap[source[(frac+fracstep)>>25]]; 
+-	dest[SCREENWIDTH*6] = colormap[source[(frac+fracstep2)>>25]]; 
+-	dest[SCREENWIDTH*7] = colormap[source[(frac+fracstep3)>>25]]; 
++	dest[RENDER_WIDTH*4] = colormap[source[frac>>25]];
++	dest[RENDER_WIDTH*5] = colormap[source[(frac+fracstep)>>25]];
++	dest[RENDER_WIDTH*6] = colormap[source[(frac+fracstep2)>>25]];
++	dest[RENDER_WIDTH*7] = colormap[source[(frac+fracstep3)>>25]];
+@@ -193,1 +194,1 @@
+-	dest += SCREENWIDTH*8; 
++	dest += RENDER_WIDTH*8;
+@@ -200,1 +201,1 @@
+-	dest += SCREENWIDTH; 
++	dest += RENDER_WIDTH;
+@@ -224,1 +225,1 @@
+-    if ((unsigned)dc_x >= SCREENWIDTH
++    if ((unsigned)dc_x >= RENDER_WIDTH
+@@ -226,1 +227,1 @@
+-	|| dc_yh >= SCREENHEIGHT)
++	|| dc_yh >= RENDER_HEIGHT)
+@@ -246,2 +247,2 @@
+-	dest += SCREENWIDTH;
+-	dest2 += SCREENWIDTH;
++	dest += RENDER_WIDTH;
++	dest2 += RENDER_WIDTH;
+@@ -258,1 +259,1 @@
+-#define FUZZOFF	(SCREENWIDTH)
++#define FUZZOFF	(RENDER_WIDTH)
+@@ -295,2 +296,2 @@
+-    if (dc_yh == viewheight-1) 
+-	dc_yh = viewheight - 2; 
++    if (dc_yh == renderheight-1)
++	dc_yh = renderheight - 2;
+@@ -305,2 +306,2 @@
+-    if ((unsigned)dc_x >= SCREENWIDTH
+-	|| dc_yl < 0 || dc_yh >= SCREENHEIGHT)
++    if ((unsigned)dc_x >= RENDER_WIDTH
++	|| dc_yl < 0 || dc_yh >= RENDER_HEIGHT)
+@@ -334,1 +335,1 @@
+-	dest += SCREENWIDTH;
++	dest += RENDER_WIDTH;
+@@ -356,2 +357,2 @@
+-    if (dc_yh == viewheight-1) 
+-	dc_yh = viewheight - 2; 
++    if (dc_yh == renderheight-1)
++	dc_yh = renderheight - 2;
+@@ -370,2 +371,2 @@
+-    if ((unsigned)x >= SCREENWIDTH
+-	|| dc_yl < 0 || dc_yh >= SCREENHEIGHT)
++    if ((unsigned)x >= RENDER_WIDTH
++	|| dc_yl < 0 || dc_yh >= RENDER_HEIGHT)
+@@ -401,2 +402,2 @@
+-	dest += SCREENWIDTH;
+-	dest2 += SCREENWIDTH;
++	dest += RENDER_WIDTH;
++	dest2 += RENDER_WIDTH;
+@@ -436,1 +437,1 @@
+-    if ((unsigned)dc_x >= SCREENWIDTH
++    if ((unsigned)dc_x >= RENDER_WIDTH
+@@ -438,1 +439,1 @@
+-	|| dc_yh >= SCREENHEIGHT)
++	|| dc_yh >= RENDER_HEIGHT)
+@@ -462,1 +463,1 @@
+-	dest += SCREENWIDTH;
++	dest += RENDER_WIDTH;
+@@ -485,1 +486,1 @@
+-    if ((unsigned)x >= SCREENWIDTH
++    if ((unsigned)x >= RENDER_WIDTH
+@@ -487,1 +488,1 @@
+-	|| dc_yh >= SCREENHEIGHT)
++	|| dc_yh >= RENDER_HEIGHT)
+@@ -513,2 +514,2 @@
+-	dest += SCREENWIDTH;
+-	dest2 += SCREENWIDTH;
++	dest += RENDER_WIDTH;
++	dest2 += RENDER_WIDTH;
+@@ -601,2 +602,2 @@
+-	|| ds_x2>=SCREENWIDTH
+-	|| (unsigned)ds_y>SCREENHEIGHT)
++	|| ds_x2>=RENDER_WIDTH
++	|| (unsigned)ds_y>RENDER_HEIGHT)
+@@ -730,2 +731,2 @@
+-	|| ds_x2>=SCREENWIDTH
+-	|| (unsigned)ds_y>SCREENHEIGHT)
++	|| ds_x2>=RENDER_WIDTH
++	|| (unsigned)ds_y>RENDER_HEIGHT)
+@@ -789,2 +790,2 @@
+-    for (i=0 ; i<width ; i++) 
+-	columnofs[i] = viewwindowx + i;
++    for (i=0 ; i<2*width ; i++)
++        columnofs[i] = 2*viewwindowx + i;
+@@ -799,2 +800,2 @@
+-    for (i=0 ; i<height ; i++) 
+-	ylookup[i] = I_VideoBuffer + (i+viewwindowy)*SCREENWIDTH; 
++    for (i=0 ; i<2*height ; i++)
++        ylookup[i] = scene_pixels + (i+2*viewwindowy)*RENDER_WIDTH;
+--- a/doomgeneric/r_main.c
++++ b/doomgeneric/r_main.c
+@@ -98,1 +98,1 @@
+-angle_t			xtoviewangle[SCREENWIDTH+1];
++angle_t			xtoviewangle[RENDER_WIDTH+1];
+@@ -667,1 +667,13 @@
+-void R_ExecuteSetViewSize (void)
++static void R_SetHorizon(void)
++{
++    int i;
++    centery = renderheight / 2 + viewlook * renderheight / (3 * SCREENHEIGHT);
++    centeryfrac = centery * FRACUNIT;
++    for (i = 0; i < renderheight; ++i)
++    {
++        fixed_t distance = (i - centery) * FRACUNIT + FRACUNIT / 2;
++        yslope[i] = FixedDiv((viewwidth << detailshift) / 2 * FRACUNIT, abs(distance));
++    }
++}
++
++void R_ExecuteSetViewSize (void)
+@@ -670,1 +681,0 @@
+-    fixed_t	dy;
+@@ -690,1 +701,2 @@
+-    viewwidth = scaledviewwidth>>detailshift;
++    renderheight = viewheight * 2;
++    viewwidth = (scaledviewwidth * 2) >> detailshift;
+@@ -692,1 +704,1 @@
+-    centery = viewheight/2;
++    centery = renderheight/2;
+@@ -723,1 +735,1 @@
+-	screenheightarray[i] = viewheight;
++	screenheightarray[i] = renderheight;
+@@ -725,7 +736,0 @@
+-    // planes
+-    for (i=0 ; i<viewheight ; i++)
+-    {
+-	dy = ((i-viewheight/2)<<FRACBITS)+FRACUNIT/2;
+-	dy = abs(dy);
+-	yslope[i] = FixedDiv ( (viewwidth<<detailshift)/2*FRACUNIT, dy);
+-    }
+@@ -865,1 +870,3 @@
+-    R_SetupFrame (player);
++    R_SetupFrame (player);
++    R_SetHorizon();
++    I_BeginView(viewwindowx, viewwindowy, scaledviewwidth, viewheight);
+--- a/doomgeneric/r_plane.c
++++ b/doomgeneric/r_plane.c
+@@ -52,1 +52,1 @@
+-#define MAXOPENINGS	SCREENWIDTH*256
++#define MAXOPENINGS	RENDER_WIDTH*256
+@@ -62,2 +62,2 @@
+-short			floorclip[SCREENWIDTH];
+-short			ceilingclip[SCREENWIDTH];
++short			floorclip[RENDER_WIDTH];
++short			ceilingclip[RENDER_WIDTH];
+@@ -69,2 +69,2 @@
+-int			spanstart[SCREENHEIGHT];
+-int			spanstop[SCREENHEIGHT];
++int			spanstart[RENDER_HEIGHT];
++int			spanstop[RENDER_HEIGHT];
+@@ -78,2 +78,2 @@
+-fixed_t			yslope[SCREENHEIGHT];
+-fixed_t			distscale[SCREENWIDTH];
++fixed_t			yslope[RENDER_HEIGHT];
++fixed_t			distscale[RENDER_WIDTH];
+@@ -83,4 +83,4 @@
+-fixed_t			cachedheight[SCREENHEIGHT];
+-fixed_t			cacheddistance[SCREENHEIGHT];
+-fixed_t			cachedxstep[SCREENHEIGHT];
+-fixed_t			cachedystep[SCREENHEIGHT];
++fixed_t			cachedheight[RENDER_HEIGHT];
++fixed_t			cacheddistance[RENDER_HEIGHT];
++fixed_t			cachedxstep[RENDER_HEIGHT];
++fixed_t			cachedystep[RENDER_HEIGHT];
+@@ -128,1 +128,1 @@
+-     || y > viewheight)
++     || y > renderheight)
+@@ -186,1 +186,1 @@
+-	floorclip[i] = viewheight;
++	floorclip[i] = renderheight;
+@@ -246,1 +246,1 @@
+-    check->minx = SCREENWIDTH;
++    check->minx = RENDER_WIDTH;
+@@ -293,1 +293,1 @@
+-	if (pl->top[x] != 0xff)
++	if (pl->top[x+1] != 0xffff)
+@@ -402,2 +402,2 @@
+-		dc_yl = pl->top[x];
+-		dc_yh = pl->bottom[x];
++		dc_yl = pl->top[x+1];
++		dc_yh = pl->bottom[x+1];
+@@ -431,2 +431,2 @@
+-	pl->top[pl->maxx+1] = 0xff;
+-	pl->top[pl->minx-1] = 0xff;
++	pl->top[pl->maxx+2] = 0xffff;
++	pl->top[pl->minx] = 0xffff;
+@@ -438,4 +438,4 @@
+-	    R_MakeSpans(x,pl->top[x-1],
+-			pl->bottom[x-1],
+-			pl->top[x],
+-			pl->bottom[x]);
++	    R_MakeSpans(x,pl->top[x],
++			pl->bottom[x],
++			pl->top[x+1],
++			pl->bottom[x+1]);
+--- a/doomgeneric/r_defs.h
++++ b/doomgeneric/r_defs.h
+@@ -431,1 +431,1 @@
+-  // leave pads for [minx-1]/[maxx+1]
++  // The span walker reads one sentinel column at each end.
+@@ -433,9 +433,2 @@
+-  byte		pad1;
+-  // Here lies the rub for all
+-  //  dynamic resize/change of resolution.
+-  byte		top[SCREENWIDTH];
+-  byte		pad2;
+-  byte		pad3;
+-  // See above.
+-  byte		bottom[SCREENWIDTH];
+-  byte		pad4;
++  unsigned short top[RENDER_WIDTH + 2];
++  unsigned short bottom[RENDER_WIDTH + 2];
+--- a/doomgeneric/r_segs.c
++++ b/doomgeneric/r_segs.c
+@@ -229,2 +229,2 @@
+-		ceilingplane->top[rw_x] = top;
+-		ceilingplane->bottom[rw_x] = bottom;
++		ceilingplane->top[rw_x+1] = top;
++		ceilingplane->bottom[rw_x+1] = bottom;
+@@ -247,2 +247,2 @@
+-		floorplane->top[rw_x] = top;
+-		floorplane->bottom[rw_x] = bottom;
++		floorplane->top[rw_x+1] = top;
++		floorplane->bottom[rw_x+1] = bottom;
+@@ -285,1 +285,1 @@
+-	    ceilingclip[rw_x] = viewheight;
++	    ceilingclip[rw_x] = renderheight;
+--- a/doomgeneric/r_things.c
++++ b/doomgeneric/r_things.c
+@@ -75,2 +75,2 @@
+-short		negonearray[SCREENWIDTH];
+-short		screenheightarray[SCREENWIDTH];
++short		negonearray[RENDER_WIDTH];
++short		screenheightarray[RENDER_WIDTH];
+@@ -295,1 +295,1 @@
+-    for (i=0 ; i<SCREENWIDTH ; i++)
++    for (i=0 ; i<RENDER_WIDTH ; i++)
+@@ -835,2 +835,2 @@
+-static short		clipbot[SCREENWIDTH];
+-static short		cliptop[SCREENWIDTH];
++static short		clipbot[RENDER_WIDTH];
++static short		cliptop[RENDER_WIDTH];
+@@ -934,1 +934,1 @@
+-	    clipbot[x] = viewheight;
++	    clipbot[x] = renderheight;
+@@ -978,1 +978,6 @@
+-	R_DrawPlayerSprites ();
++    {
++        // The foreground follows the viewport, not the world horizon.
++        centery = renderheight / 2;
++        centeryfrac = centery * FRACUNIT;
++        R_DrawPlayerSprites ();
++    }
+--- a/doomgeneric/v_video.c
++++ b/doomgeneric/v_video.c
+@@ -189,1 +189,3 @@
+-                *dest = *source++;
++                if (dest_screen == I_VideoBuffer)
++                    scene_coverage[dest - dest_screen] = 0;
++                *dest = *source++;
+--- a/doomgeneric/g_game.c
++++ b/doomgeneric/g_game.c
+@@ -206,1 +206,2 @@
+-int             mousey;         
++int mousey;
++int viewlook;
+@@ -537,1 +538,5 @@
+-    forward += mousey; 
++    // Relative input has four units per pointer pixel. Keep the horizon
++    // inside the middle two thirds of the scene at every view size.
++    viewlook += mousey / 4;
++    if (viewlook > SCREENHEIGHT) viewlook = SCREENHEIGHT;
++    if (viewlook < -SCREENHEIGHT) viewlook = -SCREENHEIGHT;
+@@ -664,1 +669,2 @@
+-    mousex = mousey = 0;
++    mousex = mousey = 0;
++    viewlook = 0;
+--- a/doomgeneric/hu_lib.c
++++ b/doomgeneric/hu_lib.c
+@@ -158,1 +158,1 @@
+-		R_VideoErase(yoffset + viewwindowx + viewwidth, viewwindowx);
++		R_VideoErase(yoffset + viewwindowx + scaledviewwidth, viewwindowx);

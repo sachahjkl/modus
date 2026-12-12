@@ -1,0 +1,2 @@
+# Removed lines must match whitespace in the pinned upstream source.
+src/outside/doomgeneric/patches/*.patch whitespace=-blank-at-eol

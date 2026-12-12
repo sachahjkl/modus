@@ -329,6 +329,7 @@ modustool run
 | `volume` | `volume <name>`: build one boot volume (the build runs it for each boot volume that it must build, several at once) |
 | `run` | Build, then start the machine under QEMU, with the log of the kernel on the terminal of the host |
 | `test` | Build, start the machine, act as the input (keys, pointer), check the log, save pictures |
+| `machine doom <desktop.img>` | Start a Freedoom level. Check the 640 × 400 scene and vertical mouse movement from screenshots. |
 | `screenshots` | Boot the desktop without a window. Capture Clock, Notes, Files and Doom in `~/Projects/kernel-devlog/<UTC-date>_<time>/`. Decode each PNG and check shutdown. |
 | `film [terminal \| palette \| heron \| boot \| desktop \| console \| program]` | Build, start the machine, film a scenario while it types, write `build/films/<name>.mp4`, `build/films/<name>.webm` and the film cues `build/films/<name>.cues`, and `docs/films/<name>.webm` when a news entry names the film (not a test; no argument: the terminal) |
 | `font` | Convert the BDF file of the font to `src/library/modus/graphics/font.fm` |
