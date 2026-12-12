@@ -1558,9 +1558,12 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		expect:       string,
 		refocus_back: bool,
 	}
+	trame_presented :: "[trame_demo] display: Trame on Modus: the first picture of "
 	app_steps := [?]App_Check{
 		{picture = "clock", cmd = "start(\"clock\")", expect = "[compositor] #00000000:087d70 636c6f636b", refocus_back = true},
-		{cmd = "stop(\"clock\")", expect = "[root] #00000000:41956a 02i636c6f636b"},
+		{picture = "trame", cmd = "start(\"trame_demo\")", expect = trame_presented, refocus_back = true},
+		{picture = "trame_wide", cmd = "stop(\"clock\")", expect = "[root] #00000000:41956a 02i636c6f636b"},
+		{cmd = "stop(\"trame_demo\")", expect = "[root] #00000000:41956a 02i7472616d655f64656d6f"},
 		{picture = "notes", cmd = "start(\"notes\")", expect = "[compositor] #00000000:087d70 6e6f746573", refocus_back = true},
 		{cmd = "stop(\"notes\")", expect = "[root] #00000000:41956a 02i6e6f746573"},
 		{picture = "files", cmd = "start(\"files\")", expect = "[compositor] #00000000:087d70 66696c6573", refocus_back = true},
@@ -1583,6 +1586,15 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			return false
 		}
 		cursor = next_cur
+		// Closing Clock gives its space to Trame. The two processes can
+		// report completion in either order.
+		if step.picture == "trame_wide" {
+			resized := qemu_session_wait_for(arena, &sess, trame_presented, start, timeout_ms) or {
+				print_session_failure(arena, "desktop", &sess)
+				return false
+			}
+			cursor = max(cursor, resized)
+		}
 		out_fmt(arena, "  [Desktop] {} => matched `{}`\n", step.cmd, step.expect)
 		if len(folder) > 0 && len(step.picture) > 0 {
 			// The compositor and the application can report the same frame in either order.
@@ -1622,7 +1634,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		out_str("modustool: [PASS] gameplay, pointer lock and clean shutdown\n")
 		return true
 	}
-	out_fmt(arena, "modustool: [PASS] machine desktop: {} modules, compositor + clock/notes/files/doom + clean shutdown() exit {} in {}\n", mcnt, sess.exit_code, format_duration_ms(arena, elapsed))
+	out_fmt(arena, "modustool: [PASS] machine desktop: {} modules, compositor + clock/trame_demo/notes/files/doom + clean shutdown() exit {} in {}\n", mcnt, sess.exit_code, format_duration_ms(arena, elapsed))
 	return true
 }
 

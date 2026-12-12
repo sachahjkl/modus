@@ -312,7 +312,7 @@ modustool run
 | `build` | Build `kernel.module` (0-SIMD verified), all freestanding `src/modules/` in parallel with BLAKE3 caching, signed `build/boot.image`, `BOOTX64.EFI`, and UEFI FAT32 `build/boot_volume.img` purely with Formula (zero Odin) |
 | `boot-run` | Assemble a pure-Formula Ed25519+BLAKE3 signed UEFI FAT32 image and verify live headless QEMU/OVMF boot (5/5 milestones) |
 | `machine formula --debug` | Rebuild Formula twice. Rebuild the console modules, kernel, signed image, `BOOTX64.EFI` and FAT32 volume on modus. Check the reference hashes and compare the final disk byte for byte. Boot the volume written by modus. |
-| `machine native_desktop --debug` | Build Formula from `hex0` on modus. Boot the first desktop and rebuild it. Compare both disks byte for byte. Boot the second desktop and check Clock, Notes, Files and the first frame of Doom. |
+| `machine native_desktop --debug` | Build Formula from `hex0` on modus. Boot the first desktop and rebuild it. Compare both disks byte for byte. Boot the second desktop and check Clock, two sizes of Trame, Notes, Files and the first frame of Doom. |
 | `machine linux <desktop.img> <guest.img>` | Boot a desktop volume with a temporary overlay on a MODUSLNX disk. Check automatic login, the result of `uname` over hvc0 and clean shutdown. Requires nested AMD SVM. |
 | `machine linux_pack <guest-folder> <new.img>` | Pack the kernel, initrd, command line and root filesystem from `nix build .#modus-linux-guest`. Use `result` as the guest folder. |
 | `machine linux_graphics <desktop.img> <guest.img>` | Run `modus-foot` on the packed guest. Check the title, tiled terminal and keyboard input. Requires nested AMD SVM. |
@@ -330,7 +330,7 @@ modustool run
 | `run` | Build, then start the machine under QEMU, with the log of the kernel on the terminal of the host |
 | `test` | Build, start the machine, act as the input (keys, pointer), check the log, save pictures |
 | `machine doom <desktop.img>` | Start a Freedoom level. Check the 640 × 400 scene and vertical mouse movement from screenshots. |
-| `screenshots` | Boot the desktop without a window. Capture Clock, Notes, Files and Doom in `~/Projects/kernel-devlog/<UTC-date>_<time>/`. Decode each PNG and check shutdown. |
+| `screenshots` | Boot the desktop without a window. Capture Clock, Trame, Notes, Files and Doom in `~/Projects/kernel-devlog/<UTC-date>_<time>/`. Decode each PNG and check shutdown. |
 | `film [terminal \| palette \| heron \| boot \| desktop \| console \| program]` | Build, start the machine, film a scenario while it types, write `build/films/<name>.mp4`, `build/films/<name>.webm` and the film cues `build/films/<name>.cues`, and `docs/films/<name>.webm` when a news entry names the film (not a test; no argument: the terminal) |
 | `font` | Convert the BDF file of the font to `src/library/modus/graphics/font.fm` |
 | `pointers` | Convert the pointer manifests of `resources/pointers/` to pointer theme files in `build/pointers/`, and print a table of each theme (`build` does it too) |

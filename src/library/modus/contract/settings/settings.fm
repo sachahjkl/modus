@@ -281,6 +281,26 @@ Pointer_Size :: enum u32 {
 	Extra_Large = 2,
 }
 
+// The nominal size of the pointer in logical pixels. The compositor asks
+// for it in pixels of the screen at the scale: the smallest size of the
+// theme that is at least that one. The theme of the system has 24, 30, 33
+// and 48 (resources/pointers/system.manifest): a scale with no size of its
+// own gets the next larger one, 30 at 1.125 and 48 at 1.5 to 1.875.
+POINTER_NOMINAL_SIZE :: 24
+
+// pointer_percent_of gives the size of the pointer picture of a setting.
+pointer_percent_of :: proc "contextless" (size: Pointer_Size) -> int {
+	switch size {
+	case .Standard:
+		return 100
+	case .Large:
+		return 150
+	case .Extra_Large:
+		return 200
+	}
+	return 100
+}
+
 // Scroll direction for pointer wheel and trackpad gestures.
 Scroll_Direction :: enum u32 {
 	Classic = 0,

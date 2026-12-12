@@ -8,6 +8,26 @@
 #import "modus:display"
 #import "modus:graphics"
 
+// The search field consumes editing keys and Enter before the list sees
+// navigation keys. Other lists on the same page must leave those keys alone.
+picker_list_draw :: proc "contextless" (frame: ^Frame, area: Area, state: ^List_View_State, count, active: int, row_at: List_View_Row_Proc, user: rawptr, style: List_View_Style, search: Element_Result, search_id: Element_Identity) -> int {
+	if search.changed {
+		state.scroll_px = 0
+		state.focused_index = 0
+	} else if !search.focused && active >= 0 {
+		state.focused_index = active
+	}
+	picked, _ := list_view_draw(frame, area, state, count, row_at, user, style, focused = search.focused)
+	if picked >= 0 {
+		frame.state.focus = search_id
+		return picked
+	}
+	if search.activated && count > 0 {
+		return state.focused_index
+	}
+	return -1
+}
+
 LIST_VIEW_DEFAULT_ROW_HEIGHT :: 28 // A row with a label and a subtitle on one line, with 6 pixels above and below.
 LIST_VIEW_BAR_WIDTH :: 8 // The scroll bar, across, inside the border.
 LIST_VIEW_THUMB_MINIMUM :: 16 // The shortest thumb, so that a long list keeps a thumb to grab.

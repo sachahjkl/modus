@@ -220,9 +220,9 @@ drain_events :: proc(w: ^platform.Window, st: ^Modus_Window_State) -> bool {
 		}
 	}
 	if pending_resize_w > 0 && pending_resize_h > 0 {
+		// Only Surface_Answer can install the new canvas. A repaint here
+		// renders the old size again during a drag.
 		_ = display.surface_resize(&st.win, pending_resize_w, pending_resize_h)
-		sync_window_size(w, st)
-		w.paint_requested = true
 	}
 	return got_any
 }

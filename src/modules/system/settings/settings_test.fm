@@ -11,6 +11,7 @@ module_file_writer :: #import "std:binary/modus"
 #import "modus:contract/scale_factor"
 #import "modus:contract/settings"
 #import "modus:graphics"
+#import "modus:display"
 #import "modus:interface"
 #import "modus:layout"
 
@@ -863,6 +864,48 @@ settings_phase2b_overhaul_tests :: proc(t: ^testing.T) {
 	}
 }
 
+@(private = "file")
+settings_picker_focus :: proc(t: ^testing.T) {
+	sync.spin_lock_acquire(&layout_tree_lock)
+	defer sync.spin_lock_release(&layout_tree_lock)
+	cursor_list_state = {}
+	cursor_filter_length = 0
+	records: [2048]interface.Draw_Record
+	text: [16384]u8
+	table := interface.Draw_Table{records = records[:], text = text[:]}
+	state: interface.Interface_State
+	input: interface.Input
+	fonts: interface.Font_Picker_State
+	choice := settings.choice_default()
+	choice.pointer_theme = .Of_The_System
+	focus: interface.Area
+	for step in 0 ..< 5 {
+		interface.input_clear(&input)
+		switch step {
+		case 1:
+			state.focus = interface.identity("cursor_picker_search")
+			_ = interface.input_add(&input, {kind = .Key, code = display.KEY_UP, pressed = true})
+		case 2:
+			_ = interface.input_add(&input, {kind = .Key, code = display.KEY_ENTER, pressed = true})
+		case 3:
+			_ = interface.input_add(&input, {kind = .Key, character = 'z', pressed = true})
+			_ = interface.input_add(&input, {kind = .Key, code = display.KEY_ENTER, pressed = true})
+		case 4:
+			cursor_filter_length = 0
+			_ = interface.input_add(&input, {kind = .Pointer, x = 20, y = 325, buttons = display.BUTTON_LEFT})
+		}
+		frame := interface.frame_begin(&table, &state, &input)
+		_, font_changed := interface.font_picker_draw(&frame, {0, 0, 640, 220}, &fonts, system_font_entries[:], FONT_ENTRY_PAPER_MONO_ID)
+		picked, chosen := cursor_picker_draw(&frame, {0, 250, 640, 180}, choice, &focus)
+		interface.frame_end(&frame)
+		testing.expect(t, !font_changed && fonts.list.focused_index == 1 && !table.refused)
+		testing.expect(t, chosen == (step == 2 || step == 4))
+		if step == 0 do testing.expect_value(t, cursor_list_state.focused_index, 1)
+		if step == 2 do testing.expect_value(t, picked, settings.Pointer_Theme.Of_The_Owner)
+		if step == 4 do testing.expect_value(t, picked, settings.Pointer_Theme.Of_The_System)
+	}
+}
+
 run_settings_tests :: proc() -> int {
 	t: testing.T
 	settings_layout_refuses_each_size_out_of_range(&t)
@@ -880,5 +923,6 @@ run_settings_tests :: proc() -> int {
 	settings_resize_coalescing_and_width_cache(&t)
 	settings_nine_categories_keyboard_and_volume(&t)
 	settings_phase2b_overhaul_tests(&t)
+	settings_picker_focus(&t)
 	return t.failed
 }

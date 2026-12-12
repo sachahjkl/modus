@@ -21,18 +21,6 @@ live_audio_muted: bool
 // The label of the keyboard layout that the tray shows ("US", "FR").
 live_keyboard_label: string = "US"
 
-// live_pointer_percent_of gives the size of the pointer picture of a setting.
-live_pointer_percent_of :: proc "contextless" (size: settings.Pointer_Size) -> int {
-	switch size {
-	case .Standard:
-		return 100
-	case .Large:
-		return 150
-	case .Extra_Large:
-		return 200
-	}
-	return 100
-}
 
 // live_settings_take applies a choice of the settings page. It draws again
 // only what a changed value touches.
@@ -45,7 +33,7 @@ live_settings_take :: proc "contextless" (choice: settings.Choice) {
 		damage_whole_screen()
 	}
 	live_focus_follows_pointer = choice.focus_policy == .Follow_Pointer
-	percent := live_pointer_percent_of(choice.pointer_size)
+	percent := settings.pointer_percent_of(choice.pointer_size)
 	if percent != live_pointer_percent {
 		live_pointer_percent = percent
 		pointer_invalidate() // Damage old cursor rect and rebuild scaled cursor immediately.

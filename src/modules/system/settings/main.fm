@@ -2696,9 +2696,9 @@ cursor_picker_row_at :: proc "contextless" (user: rawptr, index: int) -> (row: i
 	}
 }
 
-// Draws a geometric cursor arrow preview scaled by pointer_size_px (16..36).
+// The preview uses logical pixels. The display applies the screen scale.
 cursor_preview_arrow_draw :: proc "contextless" (table: ^interface.Draw_Table, x, y, size_px: int, fill, outline: graphics.Color) {
-	h := clamp(size_px, 14, 36)
+	h := size_px
 	for row in 0 ..< h {
 		span := (row * 10) / 14 + 1
 		if row > (h * 7) / 10 {
@@ -2717,7 +2717,7 @@ cursor_preview_arrow_draw :: proc "contextless" (table: ^interface.Draw_Table, x
 
 // Draws a geometric text I-beam preview scaled by pointer_size_px.
 cursor_preview_ibeam_draw :: proc "contextless" (table: ^interface.Draw_Table, x, y, size_px: int, color: graphics.Color) {
-	h := clamp(size_px, 14, 34)
+	h := size_px
 	cap_w := max(h / 3, 6)
 	mid_x := x + cap_w / 2
 	interface.draw_rectangle(table, x, y, cap_w, 2, color)
@@ -2730,11 +2730,10 @@ cursor_picker_draw :: proc "contextless" (
 	frame: ^interface.Frame,
 	area: interface.Area,
 	choice: settings.Choice,
-	locked: bool,
 	focus_area: ^interface.Area,
-) -> (draw_again: bool) {
+) -> (picked: settings.Pointer_Theme, chosen: bool) {
 	if area.width <= 0 || area.height <= 0 {
-		return false
+		return choice.pointer_theme, false
 	}
 	table := frame.table
 	gap := 8
@@ -2746,7 +2745,8 @@ cursor_picker_draw :: proc "contextless" (
 	// Search filter input at the top of the list pane.
 	search_h := 28
 	search_area := interface.Area{list_pane.x, list_pane.y, list_pane.width, search_h}
-	search_res := interface.text_input(frame, search_area, interface.identity("cursor_picker_search"), cursor_filter_buffer[:], &cursor_filter_length, "Filter cursor themes...")
+	search_id := interface.identity("cursor_picker_search")
+	search_res := interface.text_input(frame, search_area, search_id, cursor_filter_buffer[:], &cursor_filter_length, "Search pointers")
 	if search_res.focused {
 		focus_area^ = search_area
 	}
@@ -2754,6 +2754,7 @@ cursor_picker_draw :: proc "contextless" (
 
 	view: Cursor_Picker_View
 	view.active = choice.pointer_theme
+	active_index := -1
 	for entry, idx in system_cursor_entries {
 		matches := len(query) == 0
 		if !matches {
@@ -2764,6 +2765,7 @@ cursor_picker_draw :: proc "contextless" (
 			}
 		}
 		if matches {
+			if entry.theme == view.active do active_index = view.match_count
 			view.indices[view.match_count] = idx
 			view.match_count += 1
 		}
@@ -2772,17 +2774,10 @@ cursor_picker_draw :: proc "contextless" (
 	list_area := interface.Area{list_pane.x, list_pane.y + search_h + 6, list_pane.width, max(list_pane.height - search_h - 6, 40)}
 	style := interface.LIST_VIEW_STYLE_DEFAULT
 	style.highlight_query = query
-	activated_idx, _ := interface.list_view_draw(frame, list_area, &cursor_list_state, view.match_count, cursor_picker_row_at, &view, style, focused = !search_res.focused)
-	if activated_idx >= 0 && activated_idx < view.match_count && !locked {
-		picked := system_cursor_entries[view.indices[activated_idx]].theme
-		if picked != choice.pointer_theme {
-			if changed, changed_ok, _ := with_value(choice, .Pointer_Theme, int(picked)); changed_ok {
-				given: settings.Given
-				given.values[.Pointer_Theme] = true
-				change(changed, choice.zone_offset_minutes, given)
-			}
-		}
-		draw_again = true
+	activated_idx := interface.picker_list_draw(frame, list_area, &cursor_list_state, view.match_count, active_index, cursor_picker_row_at, &view, style, search_res, search_id)
+	if activated_idx >= 0 && activated_idx < view.match_count {
+		picked = system_cursor_entries[view.indices[activated_idx]].theme
+		chosen = true
 	}
 
 	// Choose preview entry: hovered > focused > active.
@@ -2800,19 +2795,9 @@ cursor_picker_draw :: proc "contextless" (
 		}
 	}
 
-	size_px := 20
-	size_label := "Standard (18 px)"
-	switch choice.pointer_size {
-	case .Standard:
-		size_px = 18
-		size_label = "Standard (18 px)"
-	case .Large:
-		size_px = 26
-		size_label = "Large (26 px)"
-	case .Extra_Large:
-		size_px = 34
-		size_label = "Extra Large (34 px)"
-	}
+	size_px := settings.POINTER_NOMINAL_SIZE * settings.pointer_percent_of(choice.pointer_size) / 100
+	size_labels := [settings.Pointer_Size]string{.Standard = "Standard", .Large = "Large", .Extra_Large = "Extra large"}
+	size_label := size_labels[choice.pointer_size]
 
 	// Right-hand live preview card.
 	interface.draw_bordered_box(table, preview_pane.x, preview_pane.y, preview_pane.width, preview_pane.height, graphics.colors.card_bottom, graphics.colors.edge)
@@ -2827,16 +2812,16 @@ cursor_picker_draw :: proc "contextless" (
 	stage := interface.Area{px, stage_y, pw, stage_h}
 	interface.draw_bordered_box(table, stage.x, stage.y, stage.width, stage.height, graphics.colors.recess, graphics.colors.edge)
 	icon_y := stage.y + max((stage.height - size_px) / 2, 4)
-	cursor_preview_arrow_draw(table, stage.x + 18, icon_y, size_px, preview_entry.fill, preview_entry.outline)
-	cursor_preview_ibeam_draw(table, stage.x + 70, icon_y, size_px, preview_entry.outline)
-	cross_x := stage.x + 118
+	cursor_preview_arrow_draw(table, stage.x + stage.width / 6 - size_px / 4, icon_y, size_px, preview_entry.fill, preview_entry.outline)
+	cursor_preview_ibeam_draw(table, stage.x + stage.width / 2 - size_px / 6, icon_y, size_px, preview_entry.outline)
+	cross_x := stage.x + stage.width * 5 / 6
 	cross_y := stage.y + stage.height / 2
 	arm := clamp(size_px / 2, 6, 14)
 	interface.draw_rectangle(table, cross_x - arm, cross_y - 1, arm * 2 + 1, 2, preview_entry.outline)
 	interface.draw_rectangle(table, cross_x - 1, cross_y - arm, 2, arm * 2 + 1, preview_entry.outline)
 
 	interface.draw_text(table, px, stage.y + stage.height + 8, interface.text_fit(table, interface.FONT_CAPTION, size_label, pw), graphics.colors.dim, interface.FONT_CAPTION)
-	return draw_again
+	return picked, chosen
 }
 
 // window_gap_format writes a 0..64 pixel value into dst and returns its length.
@@ -3760,7 +3745,13 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 							outcome.draw_again = true
 						}
 					} else if setting == .Pointer_Theme {
-						if cursor_picker_draw(&frame, control_area, choice, locked, &focus_area) {
+						picked, chosen := cursor_picker_draw(&frame, control_area, choice, &focus_area)
+						if chosen && !locked && picked != choice.pointer_theme {
+							if changed, changed_ok, _ := with_value(choice, .Pointer_Theme, int(picked)); changed_ok {
+								given: settings.Given
+								given.values[.Pointer_Theme] = true
+								change(changed, choice.zone_offset_minutes, given)
+							}
 							outcome.draw_again = true
 						}
 					} else if setting == .Window_Gap {

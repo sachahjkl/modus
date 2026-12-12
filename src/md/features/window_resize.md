@@ -60,6 +60,8 @@ The budget of the process pays the pixels of its surface: a surface that the bud
 
 ### The new surface
 
+Trame requests the last size in a batch. Only the answer installs a new canvas. Drawing at request time duplicates work on the old canvas during a drag.
+
 - The process reads `Resized` from `display.next_event`. The border (`display.event_of_record`) refuses a size of 0 or past `SURFACE_LIMIT`.
 - `next_event` keeps the request in the window. The process calls `display.surface_resize(&window, width, height)` with the size of the event; another size, or no request, gives `Bad_Operation`. It gives the compositor a budget of the surface of the new size and sends `Surface_Resize` ("The compositor makes each surface" above). At `Resize_Taken` it maps the surface that the answer names, lets the old one go, and draws into the new one; at `Resize_Refused` it keeps the old surface and its size.
 - A budget of the process that cannot give the budget of the surface gives the status `No_Budget` and its error record. The window keeps its old surface and its size, the display package writes one line, and it sends `Resize_Declined`, the other answer. The compositor then takes a drag of the window again.

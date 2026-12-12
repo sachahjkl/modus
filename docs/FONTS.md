@@ -253,6 +253,8 @@ The titles of the cards (the card of `src/library/modus/interface`) are drawn in
 
 ## 7. The setting
 
+In Settings, open Display to choose a font. Open Pointer to choose a pointer theme. Type in the search field to filter the list. Use the arrow keys to preview a result. Press Enter to apply it. You can also click a row.
+
 The principal chooses the font, the order of the stripes, the pointer theme, the grid fit, the layout of the keyboard, the appearance, the scale factor, the time zone and the language list in the process `settings`. The choice is one shared page whose values only `settings` writes; every window reads it and draws again when it changes, and the choice survives a stop of the machine.
 
 The settings are the smallest form that keeps the properties:

@@ -2,7 +2,6 @@
 // modus:interface (zero-heap, inspired by Trame's font_picker.fm).
 #module interface
 
-#import "modus:display"
 #import "modus:graphics"
 
 // Responsive split threshold: horizontal split at or above 480 px, stacked below.
@@ -355,10 +354,6 @@ font_picker_draw :: proc "contextless" (
 		state.query_caret = clamp(frame.state.text_caret, 0, state.query_len)
 		state.query_anchor = clamp(frame.state.text_anchor, 0, state.query_len)
 	}
-	if search_res.changed {
-		state.list.scroll_px = 0
-		state.list.focused_index = 0
-	}
 
 	query := string(state.query[:state.query_len])
 
@@ -369,8 +364,10 @@ font_picker_draw :: proc "contextless" (
 		active_id = active_id,
 	}
 	matched_count := 0
+	active_index := -1
 	for entry, i in fonts {
 		if font_picker_matches(entry, query) {
+			if entry.id == active_id do active_index = matched_count
 			if view.cached_count < FONT_PICKER_INDEX_CACHE {
 				view.cached[view.cached_count] = i
 				view.cached_count += 1
@@ -386,25 +383,7 @@ font_picker_draw :: proc "contextless" (
 	style := LIST_VIEW_STYLE_DEFAULT
 	style.highlight_query = query
 
-	activated_idx, _ := list_view_draw(frame, list_area, &state.list, matched_count, font_picker_row_at, &view, style, focused = !search_res.focused)
-
-	// Allow Up/Down navigation while the search field holds focus, and Enter to confirm.
-	if search_res.focused && matched_count > 0 {
-		for &key in frame.input.keys[:frame.input.key_count] {
-			if key.taken || key.modifiers & (display.MODIFIER_CONTROL | display.MODIFIER_ALT) != 0 {
-				continue
-			}
-			if key.code == display.KEY_UP || key.code == display.KEY_DOWN || key.code == display.KEY_PAGE_UP || key.code == display.KEY_PAGE_DOWN {
-				page_rows := max((list_area.height - 2) / list_view_row_height(style), 1)
-				state.list.focused_index = list_view_key_target(state.list.focused_index, key.code, page_rows, matched_count)
-				list_view_scroll_to_row(&state.list, state.list.focused_index, max(list_area.height - 2, 0), list_view_row_height(style), matched_count)
-				key.taken = true
-			}
-		}
-		if search_res.activated && activated_idx < 0 {
-			activated_idx = clamp(state.list.focused_index, 0, matched_count - 1)
-		}
-	}
+	activated_idx := picker_list_draw(frame, list_area, &state.list, matched_count, active_index, font_picker_row_at, &view, style, search_res, search_id)
 
 	if activated_idx >= 0 && activated_idx < matched_count {
 		if src_idx := font_picker_source_index(&view, activated_idx); src_idx >= 0 && src_idx < len(fonts) {

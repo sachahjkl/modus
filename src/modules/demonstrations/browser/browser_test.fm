@@ -6,6 +6,8 @@
 #import "std:sync"
 #import "std:testing"
 #import "modus:contract/html_css"
+#import "modus:display"
+#import "modus:interface"
 
 // The tests share the globals of the module: the workspace of the
 // document, the states of the origins, the head of an answer. One test at
@@ -467,6 +469,36 @@ input_press_focuses_without_sending :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, form_fields[3].multiline && !form_fields[0].multiline, "only the textarea is multiline")
 	testing.expect_value(t, string(form_fields[3].text[:form_fields[3].count]), "hi")
+	// Send the same press, release and Enter events that reach the window.
+	records: [512]interface.Draw_Record
+	text: [4096]u8
+	table := interface.Draw_Table{records = records[:], text = text[:]}
+	scroll = 0
+	for index in ([2]int{3, 0}) {
+		field := &form_fields[index]
+		box := &document_layout.boxes[field.box]
+		input: interface.Input
+		state: interface.Interface_State
+		for step in 0 ..< 3 {
+			interface.input_clear(&input)
+			if step < 2 {
+				_ = interface.input_add(&input, {kind = .Pointer, x = int(box.x) + 1, y = int(box.y) + 1, buttons = step == 0 ? display.BUTTON_LEFT : 0})
+			} else {
+				_ = interface.input_add(&input, {kind = .Key, code = display.KEY_ENTER, pressed = true})
+			}
+			frame := interface.frame_begin(&table, &state, &input)
+			act: Act
+			fields_draw(&frame, {0, 0, 800, 600}, &act)
+			interface.frame_end(&frame)
+			testing.expect_value(t, state.focus, interface.identity_with(interface.identity("browser form field"), index))
+			if step == 2 && index == 0 {
+				testing.expect_value(t, act.kind, Act_Kind.Send_Form)
+				testing.expect_value(t, act.node, field.form)
+			} else {
+				testing.expect_value(t, act.kind, Act_Kind.None)
+			}
+		}
+	}
 	submits, plain := 0, 0
 	for index in 0 ..< int(document_tree.node_count) {
 		node := &document_tree.nodes[index]
