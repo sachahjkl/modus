@@ -50,6 +50,8 @@ The second generation runs as a recipe in the comparison process. Its builder ha
 
 Both builders put the EFI file in the same FAT32 layout. The volume uses a fixed date. The comparison includes directory entries, allocation tables and unused sectors.
 
+Only the comparison image starts `formula_probe`. It grants the process the scratch disk, never the data disk. QEMU creates an empty scratch disk of the reference volume size. The process writes the verified native volume through the block ring and flushes it. After shutdown the tool compares the disk with the reference and starts a second machine directly from the disk. Its data and scratch disks live in a separate folder so startup cannot truncate the boot volume.
+
 A machine run measures elapsed time on the host from preparation through shutdown. The host timestamps the transitions between stages. Native intervals use the clock of modus, including the cost of checking each output. Worker durations overlap, so their sum is not the elapsed time. The comparison never rejects a build for its speed.
 
 The compiler of a module and the builder of an image have different inputs. The latter also needs the module descriptions, import hashes, resources and image layout. A matching module does not prove that the image matches. A fixed point of the compiler does not prove its origin either.

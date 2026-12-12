@@ -140,7 +140,7 @@ cstr_dup :: proc(arena: ^memory.Arena, s: string) -> (ptr: [^]u8, ok: bool) {
 }
 
 @(private = "file")
-create_zero_disk :: proc(disk_path: string, size_mib: int) -> bool {
+create_zero_disk :: proc(disk_path: string, size_bytes: int) -> bool {
 	// Write a sparse or zero-filled raw disk via open + ftruncate.
 	if len(disk_path) == 0 || len(disk_path) >= 1024 do return false
 	cpath: [1024]u8
@@ -150,7 +150,7 @@ create_zero_disk :: proc(disk_path: string, size_mib: int) -> bool {
 	fd := linux.file_open(&cpath[0], linux.O_RDWR | linux.O_CREAT | linux.O_TRUNC | linux.O_CLOEXEC, 0o644)
 	if fd < 0 do return false
 	defer _ = linux.file_close(i32(fd))
-	return linux.file_truncate(i32(fd), i64(size_mib) * 1024 * 1024) == 0
+	return linux.file_truncate(i32(fd), i64(size_bytes)) == 0
 }
 
 @(private = "file")
@@ -162,6 +162,7 @@ qemu_session_start :: proc(
 	desktop_mode: bool,
 	qmp_port: u16 = 0,
 	memory_mib: string = "1024",
+	scratch_bytes: int = 16 << 20,
 ) -> (sess: Qemu_Session, ok: bool) {
 	sess.com1_log = strings.builder_make(0, memory.arena_allocator(arena))
 	sess.com2_log = strings.builder_make(0, memory.arena_allocator(arena))
@@ -177,7 +178,7 @@ qemu_session_start :: proc(
 
 	data_disk, _ := join_path(arena, work_dir, "data_disk.img")
 	scratch_disk, _ := join_path(arena, work_dir, "scratch_disk.img")
-	if !create_zero_disk(data_disk, 64) || !create_zero_disk(scratch_disk, 16) {
+	if !create_zero_disk(data_disk, 64 << 20) || !create_zero_disk(scratch_disk, scratch_bytes) {
 		sess.failure_reason = "cannot create virtual data/scratch disks"
 		return sess, false
 	}
@@ -632,8 +633,9 @@ build_console_scenario_volume :: proc(
 	release: bool,
 	jobs: int,
 	clean: bool,
-	formula: bool = false,
+	native_reference: ^[]u8 = nil,
 ) -> (vol_path: string, mod_count: int, ok: bool) {
+	formula := native_reference != nil
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
 	since := os.monotonic_nanoseconds()
 	if !prepare_source_view(arena, clean) do return "", 0, false
@@ -734,6 +736,7 @@ build_console_scenario_volume :: proc(
 		key := read_file_bytes(arena, key_path) or { return "", 0, false }
 		files := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi}}
 		volume := volume_encode(arena, files[:]) or { return "", 0, false }
+		native_reference^ = volume
 		inputs := [?]Boot_Image_File{
 			{name = "console.img", data = volume},
 			{name = "start_list", data = start}, {name = "image_tree", data = tree},
@@ -907,12 +910,31 @@ run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options,
 	work_dir := WORK_MACHINE_DIR + "/formula" if formula else WORK_MACHINE_DIR + "/boot"
 	// The default per-process share is one quarter of the available pages.
 	memory_mib := "10240" if formula else "1024"
-	vol, mcnt, vok := build_console_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, formula)
-	since := os.monotonic_nanoseconds()
+	reference: []u8
+	vol, mcnt, vok := build_console_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, &reference if formula else nil)
 	if !vok do return false
+	if !boot_console_volume(arena, tc, opts, work_dir, vol, memory_mib, mcnt, len(reference)) do return false
+	if formula {
+		native := join_path(arena, work_dir, "scratch_disk.img") or { return false }
+		disk := read_file_bytes(arena, native) or { return false }
+		if !memory.bytes_equal(disk, reference) {
+			err_str("modustool: the native disk differs from the reference volume\n")
+			return false
+		}
+		second := join_path(arena, work_dir, "native") or { return false }
+		if os.make_directory_all(second) != .None do return false
+		if !boot_console_volume(arena, tc, opts, second, native, "1024", mcnt - 1, 0) do return false
+		out_fmt(arena, "modustool: [PASS] booted {} bytes written by modus, {} modules, clean shutdown\n", len(disk), mcnt - 1)
+	}
+	out_fmt(arena, "modustool: [PASS] machine {} in {}\n", "formula" if formula else "boot", format_duration_ms(arena, os.monotonic_nanoseconds() - t0))
+	return true
+}
 
+boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol, memory_mib: string, mcnt, native_size: int) -> bool {
+	formula := native_size > 0
+	since := os.monotonic_nanoseconds()
 	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 45) * 1000
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, false, memory_mib = memory_mib)
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, false, memory_mib = memory_mib, scratch_bytes = native_size if formula else 16 << 20)
 	if !sok {
 		print_session_failure(arena, "boot", &sess)
 		return false
@@ -970,9 +992,8 @@ run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options,
 		return false
 	}
 
-	elapsed := os.monotonic_nanoseconds() - t0
 	if formula do formula_phase(arena, &since, "shutdown")
-	out_fmt(arena, "modustool: [PASS] machine {}: {} modules, usable + clean shutdown() exit {} in {}\n", "formula" if formula else "boot", mcnt, sess.exit_code, format_duration_ms(arena, elapsed))
+	out_fmt(arena, "modustool: {} modules, usable + clean shutdown() exit {}\n", mcnt, sess.exit_code)
 	return true
 }
 

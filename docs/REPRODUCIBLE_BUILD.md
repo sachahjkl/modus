@@ -18,6 +18,8 @@ Each Lex module recipe uses the compiler sources in `vendor/formula_compiler` an
 
 The process keeps the verified driver loaded. It calls that driver for each console module, the kernel object and the EFI program. Each build program must write exactly one output with the requested name.
 
+The comparison process writes the verified volume to the scratch disk and flushes it. After shutdown the tool compares `build/tool/work/machine/formula/scratch_disk.img` with the Linux volume. A fresh machine boots that disk read-only. It must reach the console and shut down cleanly.
+
 The comparison process uses the Lex recipe engine with a private memory store. It checks an empty cache, a local build and a cache hit after clearing the index. Changing the build mode must give a miss. The test compares the stored module with the first generation. It does not publish this local realisation.
 
 The test compares `formula.module`, the console modules, `kernel_formula.o`, `processor.asm.o`, `kernel.module`, the signed console image and `BOOTX64.EFI`. Formula assembles `src/modulus/processor.asm` and links both objects directly into the kernel module. The host checks the relocated instructions with `llvm-objdump`.

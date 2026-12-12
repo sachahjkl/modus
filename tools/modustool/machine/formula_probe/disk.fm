@@ -1,0 +1,50 @@
+#module formula_probe
+
+#import "modus:contract/block"
+#import "modus:contract/ring"
+#import "modus:contract/call_outcome"
+#import "modus:system"
+
+// One outstanding command lets the next transfer reuse the same device region.
+disk_call :: proc(link: ^ring.Ring, command: block.Command, values: [7]u64 = {}) -> (ring.Record, bool) {
+	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
+	for !system.send(&link.commands, ring.Record{kind = u32(command), values = values}) {
+		wait: system.Wait
+		system.wait_room(&wait, &link.commands)
+		if system.wait_end(&wait, deadline) >= deadline do return {}, false
+	}
+	for {
+		if reply, ok := system.receive(&link.completions); ok do return reply, reply.kind == u32(call_outcome.Call_Outcome.Succeeded)
+		wait: system.Wait
+		system.wait_records(&wait, &link.completions)
+		if system.wait_end(&wait, deadline) >= deadline do return {}, false
+	}
+}
+
+write_volume :: proc(handle: system.Handle, volume: []u8) -> string {
+	link, opened := system.ring_open(handle)
+	if opened != .Succeeded do return "cannot open the scratch disk ring"
+	defer system.ring_close(&link)
+	info := disk_call(&link, .Info) or { return "cannot read the scratch disk size" }
+	blocks := u64(len(volume) / block.BLOCK_SIZE)
+	if len(volume) % block.BLOCK_SIZE != 0 || blocks == 0 || info.values[0] != blocks || info.values[1] == 0 do return "scratch disk size differs from the volume"
+	per_request := min(blocks, info.values[1])
+	size := per_request * block.BLOCK_SIZE
+	region, created := system.memory_create((size + system.PAGE_SIZE - 1) / system.PAGE_SIZE, 0, {.Contiguous})
+	if created != .Succeeded do return "cannot create the disk transfer region"
+	defer system.close(region)
+	address, mapped := system.memory_map(region, {.Write})
+	if mapped != .Succeeded do return "cannot map the disk transfer region"
+	defer system.memory_unmap(address)
+	given, offered := system.give(handle, region, {.Read, .Write})
+	if offered != .Succeeded do return "cannot give the transfer region to the block service"
+	if _, ok := disk_call(&link, .Attach, {0 = u64(given)}); !ok do return "cannot attach the disk transfer region"
+	buffer := ([^]u8)(address)[:size]
+	for first := u64(0); first < blocks; first += per_request {
+		count := min(per_request, blocks - first)
+		copy(buffer, volume[first * block.BLOCK_SIZE:][:count * block.BLOCK_SIZE])
+		if _, ok := disk_call(&link, .Write, {0 = first, 1 = count}); !ok do return "cannot write the native volume"
+	}
+	if _, ok := disk_call(&link, .Flush); !ok do return "cannot flush the native volume"
+	return ""
+}

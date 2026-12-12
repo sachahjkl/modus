@@ -312,6 +312,8 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// It measures the block service on the disk of the measures, which
 	// holds no data of a process: its writes destroy nothing.
 	{name = "disk", scope = .Session, grants = {.Scratch_Disk}},
+	// Only the comparison image contains the writer of the native boot volume.
+	{name = "formula_probe", scope = .Session, grants = {.Scratch_Disk}},
 	// The client of the test of the IOMMU: its device service on the disk
 	// of the measures is the test device service iommu_device.
 	{name = "iommu", scope = .Session, grants = {.Scratch_Disk}},

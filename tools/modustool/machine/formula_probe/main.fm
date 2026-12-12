@@ -1,6 +1,7 @@
 #module formula_probe
 
 #import "modus:system"
+#import "modus:contract/block"
 module :: #import "modus:contract/module"
 op :: #import "modus:contract/operation"
 #import "formula_compiler:module_build"
@@ -11,6 +12,7 @@ op :: #import "modus:contract/operation"
 #import "std:strings"
 
 Build :: struct {
+	disk: system.Handle,
 	compile: Compile,
 	space: system.Module_Space,
 	compiler_index: int,
@@ -79,7 +81,8 @@ compare :: proc(plan: ^Build, build, name: string, reference: []u8, kernel: bool
 		volume := boot_image.volume_encode(&plan.arena, files[:]) or { return "cannot build the FAT32 volume" }
 		mismatch := verify(volume, #load("console.img"))
 		system.log(.Info, "time FAT32 us ", (system.nanoseconds() - start) / 1000)
-		return mismatch
+		if len(mismatch) > 0 do return mismatch
+		return write_volume(plan.disk, volume)
 	}
 	if !kernel {
 		plan.modules[plan.count] = {name = strings.trim_suffix(name, ".module"), data = bytes}
@@ -111,10 +114,10 @@ verify :: proc(bytes, reference: []u8) -> string {
 	return ""
 }
 
-build_console :: proc() -> string {
+build_console :: proc(ctx: ^system.Context) -> string {
 	// Keep the module set, linker sections, signed image and PE output together.
 	// Each output is bounded by the matching reference in the comparison.
-	plan: Build
+	plan := Build{disk = ctx.handles[block.GRANT_RING]}
 	plan.arena = os.arena_reserve((128 << 20) + len(#load("console.img"))) or { return "cannot reserve the console outputs" }
 	defer os.arena_release(plan.arena)
 	plan.compiler_index = -1
@@ -155,10 +158,9 @@ build_console :: proc() -> string {
 
 @(export, link_name = "entry")
 entry :: proc "c" (ctx: ^system.Context) -> ! {
-	_ = ctx
 	// Generic instantiation in the kernel exceeds the 256 KiB entry stack.
 	// Use the 8 MiB stack of a host compiler thread for the same workload.
-	worker, status := system.thread_start(run_builds, nil, 2048)
+	worker, status := system.thread_start(run_builds, rawptr(ctx), 2048)
 	if status != .Succeeded {
 		system.log_text("formula_probe: comparison failed")
 		system.stop(.Failed)
@@ -168,10 +170,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 }
 
 run_builds :: proc "c" (parameter: rawptr) -> ! {
-	_ = parameter
 	system.log_text("formula_probe: starting")
 	context = Context{}
-	reason := build_console()
+	reason := build_console((^system.Context)(parameter))
 	if len(reason) > 0 {
 		system.log_text(reason)
 		system.log_text("formula_probe: comparison failed")
