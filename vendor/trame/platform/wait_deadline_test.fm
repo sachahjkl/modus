@@ -1,0 +1,73 @@
+#module platform
+
+#import "std:testing"
+fmt :: #import "std:format"
+
+@(test)
+wait_deadline_multiple_callers_and_gate :: proc(t: ^testing.T) {
+	a_hits, b_hits: int
+	inc :: proc(u: rawptr) { (^int)(u)^ += 1 }
+	pa, pb := rawptr(&a_hits), rawptr(&b_hits)
+	defer {
+		wait_deadline_clear(pa)
+		wait_deadline_clear(pb)
+	}
+
+	// Two concurrent callers keyed by distinct user pointers must not clobber each other;
+	// wait_deadline_bound must return the earliest deadline.
+	wait_deadline_set(5000, inc, pa)
+	wait_deadline_set(500, inc, pb)
+	testing.expect(t, wait_deadline_pending(), "both deadlines pending")
+	bound := wait_deadline_bound(0)
+	testing.expectf(t, bound >= 1 && bound <= 600, "bound tracks earliest deadline: {}", bound)
+	testing.expect_value(t, wait_deadline_bound(100), 100)
+
+	// Clearing b leaves a intact.
+	wait_deadline_clear(pb)
+	testing.expect(t, wait_deadline_pending(), "a still pending after clearing b")
+	bound_a := wait_deadline_bound(0)
+	testing.expectf(t, bound_a > 1000, "bound now tracks a: {}", bound_a)
+
+	// Replacing a and setting b both due immediately: both fire when Idle.
+	wait_deadline_set(0, inc, pa)
+	wait_deadline_set(0, inc, pb)
+
+	// While frame_gate is non-Idle, wait_deadline_bound must NOT clamp to 1 ms (no busy-spin)
+	// and wait_deadline_run must not fire.
+	tok, ok := frame_gate_begin(frame_gate(), .Full)
+	testing.expect(t, ok, "frame gate begun")
+	testing.expect_value(t, wait_deadline_bound(250), 250)
+	testing.expect_value(t, wait_deadline_bound(0), 0)
+	wait_deadline_run()
+	testing.expect_value(t, a_hits, 0)
+	testing.expect_value(t, b_hits, 0)
+	testing.expect(t, wait_deadline_pending(), "deadlines kept while non-Idle")
+	frame_gate_end(frame_gate(), tok)
+
+	// Back to Idle: wait_deadline_run fires both due deadlines once.
+	wait_deadline_run()
+	testing.expect_value(t, a_hits, 1)
+	testing.expect_value(t, b_hits, 1)
+	testing.expect(t, !wait_deadline_pending(), "no deadlines remain")
+}
+
+@(test)
+wait_deadline_fires_in_blocking_poll_events :: proc(t: ^testing.T) {
+	w := open_window_offscreen("wd", {64, 64})
+	if !testing.expect(t, w != nil, "offscreen window") { return }
+	defer destroy_window(w)
+
+	hits: int
+	inc :: proc(u: rawptr) { (^int)(u)^ += 1 }
+	ph := rawptr(&hits)
+	defer wait_deadline_clear(ph)
+
+	wait_deadline_set(1, inc, ph)
+	// Non-blocking poll must not fire wait_deadline.
+	_ = poll_events(w, false, 0)
+	// Blocking poll with no timeout must bound by the 1 ms deadline and run it.
+	for i := 0; i < 10 && hits == 0; i += 1 {
+		_ = poll_events(w, true, 0)
+	}
+	testing.expect_value(t, hits, 1)
+}

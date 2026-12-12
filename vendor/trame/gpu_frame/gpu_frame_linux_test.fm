@@ -1,0 +1,17 @@
+#+build linux
+#module gpu_frame
+
+#import "std:testing"
+
+// Linux dev_t decoding (sysmacros makedev layout): standard DRM devices and high major/minor values (> 4095 / > 255).
+@(test)
+drm_dev_major_minor :: proc(t: ^testing.T) {
+	makedev :: proc(maj, min: u64) -> u64 {
+		return ((maj & 0xfff) << 8) | ((maj & ~u64(0xfff)) << 32) | (min & 0xff) | ((min & ~u64(0xff)) << 12)
+	}
+	for pair in ([?][2]u64{{226, 0}, {226, 128}, {1, 3}, {4096, 256}, {0x12345, 0x6789a}}) {
+		dev := makedev(pair[0], pair[1])
+		testing.expect_value(t, drm_major(dev), i64(pair[0]))
+		testing.expect_value(t, drm_minor(dev), i64(pair[1]))
+	}
+}

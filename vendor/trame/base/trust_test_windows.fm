@@ -1,0 +1,36 @@
+#+build windows
+#module base
+
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+win :: #import "std:sys/windows"
+
+// Only an administrator's folders, by a full path: System32 (not its folders that users write), Program Files.
+@(test)
+trusted_programs_on_windows :: proc(t: ^testing.T) {
+	buf: [260]u16
+	n := win.GetSystemDirectoryW(win.wstring(&buf[0]), len(buf))
+	system, _ := utf16_to_utf8(buf[:n], context.temp_allocator)
+	testing.expect(t, trusted_program((strings.concatenate([]string{system, `\cmd.exe`}, context.temp_allocator) or_else "")), "System32's cmd.exe")
+	testing.expect(t, trusted_program((strings.to_upper((strings.concatenate([]string{system, `\cmd.exe`}, context.temp_allocator) or_else ""), context.temp_allocator) or_else "")), "in another case")
+	testing.expect(t, !trusted_program((strings.concatenate([]string{system, `\Tasks\x.exe`}, context.temp_allocator) or_else "")), "a folder of System32 that users write")
+	testing.expect(t, !trusted_program((strings.concatenate([]string{system, `\..\Temp\x.exe`}, context.temp_allocator) or_else "")), "a climb out of it")
+	// a folder of System32 by another of its names: its 8.3 name, its index stream; and a stream of a trusted folder
+	testing.expect(t, !trusted_program((strings.concatenate([]string{system, `\TASKS_~1\x.exe`}, context.temp_allocator) or_else "")), "an 8.3 name")
+	testing.expect(t, !trusted_program((strings.concatenate([]string{system, `\Tasks::$INDEX_ALLOCATION\x.exe`}, context.temp_allocator) or_else "")), "an index stream")
+	testing.expect(t, !trusted_program((strings.concatenate([]string{system, `:x.exe`}, context.temp_allocator) or_else "")), "a stream of the folder")
+	testing.expect(t, !trusted_program((strings.concatenate([]string{system, `\spool\drivers\color\x.exe`}, context.temp_allocator) or_else "")), "a folder that users write")
+	testing.expect(t, trusted_program((strings.concatenate([]string{system, `\WindowsPowerShell\v1.0\powershell.exe`}, context.temp_allocator) or_else "")), "PowerShell")
+	wow: [260]u16
+	if m := win.GetSystemWow64DirectoryW(win.wstring(&wow[0]), len(wow)); m > 0 {
+		wow64, _ := utf16_to_utf8(wow[:m], context.temp_allocator)
+		testing.expect(t, trusted_program((strings.concatenate([]string{wow64, `\cmd.exe`}, context.temp_allocator) or_else "")), "SysWOW64's cmd.exe")
+		testing.expect(t, !trusted_program((strings.concatenate([]string{wow64, `\Tasks\x.exe`}, context.temp_allocator) or_else "")), "SysWOW64's Tasks, which users write too")
+	}
+	testing.expect(t, !trusted_program("cmd.exe"), "a bare name")
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	testing.expect(t, !trusted_program((strings.concatenate([]string{tmp, `\x.exe`}, context.temp_allocator) or_else "")), "the user's TEMP")
+	_ = elevated()   // (read once; a CI runner is an administrator: a test build is not restricted by it)
+	testing.expect(t, !restricted(), "a test build")
+}

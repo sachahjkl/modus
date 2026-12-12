@@ -1,0 +1,147 @@
+#module toolbox
+
+endian :: #import "std:bytes"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:testing"
+#import "../paint"
+signing :: #import "../signing"
+update :: #import "../update"
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+
+// Each size drawn by the program; the .ico holds its sizes in order, the small ones as DIBs when asked.
+@(test)
+a_logo_writes_its_files :: proc(t: ^testing.T) {
+	base, _ := os.temp_directory(context.temp_allocator)
+	dir, _ := strings.join([]string{base, fmt.temp("tk_toolbox_logo_{}", os.pid())}, "/", context.temp_allocator)
+	_ = os.remove_all(dir)
+	defer os.remove_all(dir)
+	Drawn :: struct { count: int, pixels: [8][2]int }
+	drawn: Drawn
+	ico := fmt.temp("{}/res/x.ico", dir)
+	why := write_logo({draw = proc(pixels, size: int, user: rawptr) -> paint.Canvas {
+		d := (^Drawn)(user)
+		if d.count < len(d.pixels) { d.pixels[d.count] = {pixels, size} }
+		d.count += 1
+		return paint.canvas_make(pixels, pixels)
+	}, user = &drawn, dir = dir, master = 64, sizes = {16, 32}, ico = ico, ico_sizes = {16, 48}, ico_png_from = 32})
+	testing.expect_value(t, why, "")
+	testing.expect_value(t, drawn.count, 5)
+	// (each drawn at the master's size or more, by steps of LOGO_SHRINK_STEP, and told the size it is for)
+	testing.expect_value(t, drawn.pixels[0], [2]int{64, 64})
+	testing.expect_value(t, drawn.pixels[1], [2]int{64, 16})
+	testing.expect_value(t, drawn.pixels[2], [2]int{128, 32})
+	testing.expect_value(t, drawn.pixels[4], [2]int{192, 48})
+	small, _ := os.read_entire_file(fmt.temp("{}/logo_16.png", dir), context.temp_allocator)
+	width, _ := endian.get_u32(small[16:], .Big)
+	testing.expect_value(t, width, 16)
+	for name in ([]string{"logo.png", "logo_16.png", "logo_32.png"}) {
+		testing.expectf(t, os.exists(fmt.temp("{}/{}", dir, name)), "{}", name)
+	}
+	data, err := os.read_entire_file(ico, context.temp_allocator)
+	testing.expect(t, err == .None, "the .ico, its folder made")
+	count, _ := endian.get_u16(data[4:], .Little)
+	testing.expect_value(t, count, 2)
+	testing.expect_value(t, data[6], 16)
+	testing.expect_value(t, data[6 + 16], 48)
+	png_at, _ := endian.get_u32(data[6 + 16 + 12:], .Little)
+	testing.expect_value(t, string(data[png_at + 1:png_at + 4]), "PNG")
+	dib_at, _ := endian.get_u32(data[6 + 12:], .Little)
+	testing.expect(t, string(data[dib_at + 1:dib_at + 4]) != "PNG", "16 px: a DIB")
+}
+
+// A shrink reaches its size exactly, from any width; a picture already that size is given back as it is.
+@(test)
+a_logo_shrinks_to_its_size :: proc(t: ^testing.T) {
+	c := logo_shrink(paint.canvas_make(1000, 1000), 24)
+	testing.expect_value(t, c.width, 24)
+	testing.expect_value(t, c.height, 24)
+	paint.canvas_destroy(&c)
+	same := paint.canvas_make(16, 16)
+	kept := logo_shrink(same, 16)
+	testing.expect(t, raw_data(kept.pixels) == raw_data(same.pixels), "no copy of a picture at its size")
+	paint.canvas_destroy(&kept)
+	// (without a master nor a draw_size, a size is drawn at its size)
+	at := logo_picture({draw = proc(pixels, size: int, _: rawptr) -> paint.Canvas { return paint.canvas_make(pixels, pixels) }}, 20)
+	testing.expect_value(t, at.width, 20)
+	paint.canvas_destroy(&at)
+}
+
+// A manifest signed by the key of the environment is the one the program reads; a program not named as a release's is refused.
+@(test)
+an_update_manifest_is_signed :: proc(t: ^testing.T) {
+	seed: [32]byte
+	for i in 0 ..< 32 { seed[i] = byte(i + 1) }
+	public, _ := signing.public_key_of(seed[:], context.temp_allocator)
+	product := update.Product{name = "app", sign_context = "app-update-v1\n", public_key = public}
+	base, _ := os.temp_directory(context.temp_allocator)
+	dir := fmt.temp("{}/tk_toolbox_update_{}", base, os.pid())
+	_ = os.make_directory_all(dir)
+	defer os.remove_all(dir)
+	program := fmt.temp("{}/{}", dir, update.expected_file_name(product, "1.2.3", update.PLATFORM_LINUX_X64, context.temp_allocator))
+	data, _ := memory.make_slice(u8, int(update.MIN_BINARY), context.temp_allocator)
+	copy(data, "\x7fELF")
+	_ = os.write_entire_file(program, data)
+	os.set_env(UPDATE_KEY_ENV, signing.key_encode(seed[:], context.temp_allocator))
+	defer os.unset_env(UPDATE_KEY_ENV)
+	out := fmt.temp("{}/{}", dir, update.manifest_name(update.PLATFORM_LINUX_X64, "", context.temp_allocator))
+	testing.expect_value(t, update_manifest(product, program, "1.2.3", "", out), "")
+	manifest, _ := os.read_entire_file(out, context.temp_allocator)
+	sig, _ := os.read_entire_file(fmt.temp("{}.sig", out), context.temp_allocator)
+	m, err := update.verify(product, manifest, string(sig), {platform = update.PLATFORM_LINUX_X64}, context.temp_allocator)
+	testing.expect_value(t, err, update.Error.None)
+	testing.expect_value(t, m.version, "1.2.3")
+	testing.expect(t, update_manifest(product, program, "1.2.4", "", out) != "", "named for another version")
+	// (here, not in a test of its own: both read the key from the process's environment)
+	an_earlier_feed_brings_the_new_program(t, public, dir)
+}
+
+// A product that changed its name keeps its earlier feed: the new program under the earlier file name and the earlier
+// product's manifest of it, which an install of the earlier name checks as it always did (src/md/features/identity-change.md).
+@(private = "file")
+an_earlier_feed_brings_the_new_program :: proc(t: ^testing.T, public, dir: string) {
+	tower := update.Product{name = "tower", sign_context = "tower-update-v1\n", public_key = public}
+	earlier := update.Product{name = "opencode-native", sign_context = "opencode-native-update-v1\n", public_key = public}
+	program := fmt.temp("{}/{}", dir, update.expected_file_name(tower, "2.0.0", update.PLATFORM_LINUX_X64, context.temp_allocator))
+	data, _ := memory.make_slice(u8, int(update.MIN_BINARY), context.temp_allocator)
+	copy(data, "\x7fELF tower")
+	_ = os.write_entire_file(program, data)
+	feed := fmt.temp("{}/earlier", dir)
+	// a new name whose versions do not continue above the earlier ones: refused, nothing written
+	testing.expect(t, update_earlier(tower, earlier, program, "2.0.0", "2.0.0", "stable", feed) != "", "not above the last earlier version")
+	testing.expect(t, update_earlier(tower, earlier, program, "2.0.0", "", "stable", feed) != "", "no last earlier version")
+	testing.expect(t, !os.exists(feed), "nothing written")
+	testing.expect_value(t, update_earlier(tower, earlier, program, "2.0.0", "1.9.3", "stable", feed), "")
+
+	name := update.manifest_name(update.PLATFORM_LINUX_X64, "stable", context.temp_allocator)
+	manifest, _ := os.read_entire_file(fmt.temp("{}/{}", feed, name), context.temp_allocator)
+	sig, _ := os.read_entire_file(fmt.temp("{}/{}.sig", feed, name), context.temp_allocator)
+	// what an install of version 1.4.0 under the earlier name checks
+	target := update.Release_Target{platform = update.PLATFORM_LINUX_X64, channel = "stable", current = "1.4.0"}
+	m, err := update.check_release(earlier, manifest, string(sig), target, context.temp_allocator)
+	testing.expect_value(t, err, update.Error.None)
+	testing.expect_value(t, m.file, "opencode-native-2.0.0-linux-x64")
+	got, _ := os.read_entire_file(fmt.temp("{}/{}", feed, m.file), context.temp_allocator)
+	testing.expect_value(t, update.check_binary(m, got), update.Error.None)
+	testing.expect(t, string(got) == string(data), "the program named is the new product's")
+	// the earlier context signs it: no signature of one product is valid for the other
+	_, err = update.verify(tower, manifest, string(sig), target, context.temp_allocator)
+	testing.expect_value(t, err, update.Error.Bad_Signature)
+	// an install already at a version above it is offered nothing
+	late := target
+	late.current = "2.1.0"
+	_, err = update.check_release(earlier, manifest, string(sig), late, context.temp_allocator)
+	testing.expect_value(t, err, update.Error.Not_Newer)
+	testing.expect(t, update_earlier(tower, earlier, program, "2.0.1", "1.9.3", "stable", feed) != "", "named for another version")
+}
+
+// A key goes nowhere a commit could take it: the toolkit's work tree is one, the temporary folder is not.
+@(test)
+a_key_is_kept_out_of_work_trees :: proc(t: ^testing.T) {
+	base, _ := os.temp_directory(context.temp_allocator)
+	testing.expect(t, !in_git_tree(fmt.temp("{}/no-such-key", base)), "the temporary folder")
+	testing.expect(t, in_git_tree("src/toolbox/no-such-key"), "a work tree")
+}

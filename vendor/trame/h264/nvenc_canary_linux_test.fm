@@ -1,0 +1,118 @@
+#+build linux
+#module h264
+
+// Each structure given to NVIDIA's driver for a picture on the card, with bytes after it that must stay as they are: a
+// driver that writes more than the header's size would break the stack of a program.
+//   GPU_FRAME_LIVE=1 formula test src/h264 --collection trame=src --collection vendor=vendor   (opt-in: it needs the driver)
+
+fmt :: #import "std:format"
+#import "std:log"
+#import "std:os"
+strconv :: #import "std:text/strconv"
+#import "std:strings"
+#import "std:testing"
+#import "../gpu_frame"
+
+@(private = "file") CANARY :: 0xA5
+@(private = "file") LIVE_MEMORY_MAX :: u64(8) * 1024 * 1024 * 1024
+@(private = "file") Guarded :: struct($T: typeid) { value: T, after: [256]u8 }
+
+@(private = "file")
+has_memory_bound :: proc() -> bool {
+	data := os.read_entire_file("/proc/self/cgroup", context.temp_allocator) or { return false }
+	rest := string(data)
+	path := ""
+	for len(rest) > 0 {
+		nl := strings.index_byte(rest, '\n')
+		line := nl >= 0 ? rest[:nl] : rest
+		rest = nl >= 0 ? rest[nl + 1:] : ""
+		if strings.has_prefix(line, "0::") { path = strings.trim_space(line[3:]); break }
+	}
+	if path == "" { return false }
+	cur := strings.trim_right(path, "/")
+	for {
+		if raw, rerr := os.read_entire_file(fmt.temp("/sys/fs/cgroup{}/memory.max", cur), context.temp_allocator); rerr == .None {
+			s := strings.trim_space(string(raw))
+			if v, ok := strconv.parse_u64(s); ok && v > 0 && v <= LIVE_MEMORY_MAX { return true }
+		}
+		if cur == "" { break }
+		slash := strings.last_index_byte(cur, '/')
+		if slash <= 0 { cur = "" } else { cur = cur[:slash] }
+	}
+	return false
+}
+
+@(private = "file")
+guard :: proc(g: ^Guarded($T)) { for &b in g.after { b = CANARY } }
+
+@(private = "file")
+expect_guard :: proc(t: ^testing.T, g: ^Guarded($T), loc := #caller_location) {
+	for b in g.after { if b != CANARY { testing.expect(t, false, "driver wrote past struct size", loc); return } }
+}
+
+@(test)
+nvenc_structures_hold :: proc(t: ^testing.T) {
+	if v, _ := os.lookup_env("GPU_FRAME_LIVE", context.temp_allocator); v != "1" { log.info("skipped: GPU_FRAME_LIVE is not 1"); return }
+	if !has_memory_bound() {
+		testing.expect(t, false, "GPU_FRAME_LIVE=1 refused: no cgroup memory bound <= 8 GiB (use systemd-run --user --scope -p MemoryMax=6G -p MemorySwapMax=0)")
+		return
+	}
+	e, err := open(640, 360, 30, {backend = .Hardware})
+	testing.expect_value(t, err, Error.None)
+	if err != .None { return }
+	defer close(e)
+	n, is := e.system.(^Nvenc_Encoder)
+	testing.expect(t, is)
+	if !is { return }
+	d, d_ok := gpu_frame.device_open(0)
+	testing.expect(t, d_ok)
+	if !d_ok { return }
+	defer gpu_frame.device_release(d)
+	target, target_ok := gpu_frame.target_make(d, 640, 360)
+	testing.expect(t, target_ok)
+	if !target_ok { return }
+	defer gpu_frame.target_free(target)
+	cuda_push(n)
+	defer cuda_pop()
+
+	uuid: Guarded([16]u8)
+	guard(&uuid)
+	testing.expect_value(t, cuda.device_get_uuid(&uuid.value, n.device), i32(CUDA_SUCCESS))
+	testing.expect(t, uuid.value == d.uuid, "CUDA and Vulkan do not name the card alike")
+	expect_guard(t, &uuid)
+
+	memory: rawptr
+	desc: Guarded(CUDA_External_Memory_Desc)
+	guard(&desc)
+	desc.value = {type = CUDA_EXTERNAL_MEMORY_OPAQUE_FD, fd = target.fd, size = target.bytes, flags = CUDA_EXTERNAL_MEMORY_DEDICATED}
+	testing.expect_value(t, cuda.import_external_memory(&memory, &desc.value), i32(CUDA_SUCCESS))
+	target.fd = -1
+	expect_guard(t, &desc)
+	defer _ = cuda.destroy_external_memory(memory)
+
+	pointer: u64
+	buffer: Guarded(CUDA_External_Buffer_Desc)
+	guard(&buffer)
+	buffer.value = {size = u64(target.pitch * target.rows * 3 / 2)}
+	testing.expect_value(t, cuda.external_memory_get_buffer(&pointer, memory, &buffer.value), i32(CUDA_SUCCESS))
+	expect_guard(t, &buffer)
+	defer _ = cuda.mem_free(pointer)
+
+	resource: Guarded(NV_Register_Resource)
+	guard(&resource)
+	resource.value = {
+		version = NV_ENC_REGISTER_RESOURCE_VER, resource_type = NV_ENC_INPUT_RESOURCE_TYPE_CUDADEVICEPTR, width = 640, height = 360,
+		pitch = u32(target.pitch), resource = rawptr(uintptr(pointer)), buffer_format = NV_ENC_BUFFER_FORMAT_NV12,
+	}
+	testing.expect_value(t, nvenc_api.register_resource(n.session, &resource.value), NV_Status(NV_ENC_SUCCESS))
+	expect_guard(t, &resource)
+	defer _ = nvenc_api.unregister_resource(n.session, resource.value.registered)
+
+	mapped: Guarded(NV_Map_Input_Resource)
+	guard(&mapped)
+	mapped.value = {version = NV_ENC_MAP_INPUT_RESOURCE_VER, registered = resource.value.registered}
+	testing.expect_value(t, nvenc_api.map_input_resource(n.session, &mapped.value), NV_Status(NV_ENC_SUCCESS))
+	testing.expect(t, mapped.value.mapped != nil && mapped.value.mapped_format == NV_ENC_BUFFER_FORMAT_NV12)
+	expect_guard(t, &mapped)
+	testing.expect_value(t, nvenc_api.unmap_input_resource(n.session, mapped.value.mapped), NV_Status(NV_ENC_SUCCESS))
+}

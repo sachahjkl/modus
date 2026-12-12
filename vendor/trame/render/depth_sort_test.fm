@@ -1,0 +1,160 @@
+#module render
+
+#import "std:testing"
+#import "std:memory"
+
+// Day-one tests for Step 3 (front-to-back opaque depth pass + back-to-front translucent pass):
+// 1. Pure planner tests: verifies front-to-back opaque order, rank assignment, Slug run remapping, and skip when unoccluded.
+// 2. Pixel-exact GPU sandwich test: interleaved translucent / opaque / translucent / translucent / opaque / translucent
+//    and scissor changes, compared pixel-for-pixel (0 diffs) against plain painter's order (depth pass inactive).
+
+@(private = "file")
+make_quad :: proc(x0, y0, x1, y1: f32, col: [4]f32, plain: bool) -> Rect_Inst {
+	return Rect_Inst{
+		dst = {x0, y0, x1, y1},
+		colors = {col, col, col, col},
+		soft = 1,
+		use_tex = KIND_SHAPE,
+		tex_size = 1,
+		flags = plain ? FLAG_PLAIN : 0,
+	}
+}
+
+@(test)
+depth_plan_reorders_opaque_front_to_back_and_keeps_translucent_order :: proc(t: ^testing.T) {
+	plan: Depth_Plan
+	defer depth_plan_destroy(&plan)
+
+	insts := [5]Rect_Inst{
+		make_quad(0, 0, 100, 100, {1, 0, 0, 0.5}, true),   // 0: translucent (alpha < 1) -> rank 1
+		make_quad(10, 10, 90, 90, {0, 0, 1, 1}, true),     // 1: opaque O1 -> rank 2
+		make_quad(20, 20, 80, 80, {0, 1, 0, 0.5}, false),  // 2: translucent -> rank 3
+		make_quad(30, 30, 70, 70, {1, 1, 1, 1}, true),     // 3: opaque O2 -> rank 4
+		make_quad(40, 40, 60, 60, {1, 0, 1, 0.5}, false),  // 4: translucent -> rank 5
+	}
+	batches := [1]Batch{{clip = {0, 0, 100, 100}, first = 0, count = len(insts)}}
+	out := depth_plan_build(&plan, {insts = insts[:], batches = batches[:]})
+	testing.expect(t, plan.active, "depth plan must activate")
+	testing.expect_value(t, plan.opaque_count, 2)
+	testing.expect_value(t, len(out.batches), 2)
+	testing.expect_value(t, plan.batch_mode.data[0], Depth_Mode.Opaque)
+	testing.expect_value(t, plan.batch_mode.data[1], Depth_Mode.Translucent)
+	// Pass 1: O2 (rank 4) first, then O1 (rank 2).
+	testing.expect_value(t, out.insts[0].clip >> 16, u32(4))
+	testing.expect_value(t, out.insts[0].colors[0], [4]f32{1, 1, 1, 1})
+	testing.expect_value(t, out.insts[1].clip >> 16, u32(2))
+	testing.expect_value(t, out.insts[1].colors[0], [4]f32{0, 0, 1, 1})
+	// Pass 2: original order T0 (rank 1), T1 (rank 3), T2 (rank 5).
+	testing.expect_value(t, out.insts[2].clip >> 16, u32(1))
+	testing.expect_value(t, out.insts[3].clip >> 16, u32(3))
+	testing.expect_value(t, out.insts[4].clip >> 16, u32(5))
+}
+
+@(test)
+depth_plan_skips_when_single_opaque_is_first :: proc(t: ^testing.T) {
+	plan: Depth_Plan
+	defer depth_plan_destroy(&plan)
+
+	// One background opaque quad followed only by translucent quads cannot occlude anything.
+	insts := [2]Rect_Inst{
+		make_quad(0, 0, 100, 100, {0.1, 0.1, 0.1, 1}, true),
+		make_quad(10, 10, 50, 50, {1, 0, 0, 0.5}, false),
+	}
+	batches := [1]Batch{{clip = {0, 0, 100, 100}, first = 0, count = len(insts)}}
+	_ = depth_plan_build(&plan, {insts = insts[:], batches = batches[:]})
+	testing.expect(t, !plan.active, "unoccluding run must not activate depth pass")
+}
+
+@(test)
+depth_pass_matches_painters_order_pixel_for_pixel :: proc(t: ^testing.T) {
+	W :: 128
+	H :: 128
+	r: Renderer
+	if !init_offscreen(&r, {W, H}, software = true) { return }
+	defer destroy(&r)
+	set_depth_pass(&r, true)
+
+	build_scene :: proc(plain_opaque: bool) -> ([7]Rect_Inst, [3]Batch) {
+		insts := [7]Rect_Inst{
+			// Batch 0: translucent T0 under O1, then O1, then T1 and T2 (same rank!) between O1 and O2
+			make_quad(0, 0, 128, 128, {0.9, 0.1, 0.1, 0.5}, false),
+			make_quad(16, 16, 112, 112, {0.1, 0.2, 0.85, 1}, plain_opaque),
+			make_quad(24, 24, 104, 104, {0.1, 0.85, 0.2, 0.5}, false),
+			make_quad(32, 32, 96, 96, {0.9, 0.85, 0.1, 0.5}, false),
+			// Batch 1 (narrower scissor): opaque O2 covering part of T1/T2/O1
+			make_quad(20, 20, 108, 108, {0.95, 0.95, 0.95, 1}, plain_opaque),
+			// Batch 2 (full scissor): translucent T3 over O2 and O3 covering a corner of T3
+			make_quad(44, 44, 84, 84, {0.85, 0.1, 0.85, 0.5}, false),
+			make_quad(64, 64, 90, 90, {0.15, 0.7, 0.75, 1}, plain_opaque),
+		}
+		batches := [3]Batch{
+			{clip = {0, 0, 128, 128}, first = 0, count = 4},
+			{clip = {48, 48, 80, 80}, first = 4, count = 1},
+			{clip = {0, 0, 128, 128}, first = 5, count = 2},
+		}
+		return insts, batches
+	}
+
+	clear := [4]f32{0.05, 0.05, 0.08, 1}
+
+	// Render WITH depth pass (FLAG_PLAIN set on opaque quads -> depth_plan_build activates).
+	insts_d, batches_d := build_scene(true)
+	frame_begin(&r, clear)
+	frame_submit(&r, {insts = insts_d[:], batches = batches_d[:]})
+	frame_end(&r)
+	testing.expect_value(t, frame_stats(&r).opaque_insts, 3)
+	got := read_pixels(&r)
+	defer memory.free(got, context.allocator)
+
+	// Render WITHOUT depth pass (FLAG_PLAIN cleared -> plain painter's order reference).
+	insts_p, batches_p := build_scene(false)
+	frame_begin(&r, clear)
+	frame_submit(&r, {insts = insts_p[:], batches = batches_p[:]})
+	frame_end(&r)
+	testing.expect_value(t, frame_stats(&r).opaque_insts, 0)
+	ref := read_pixels(&r)
+	defer memory.free(ref, context.allocator)
+
+	testing.expect_value(t, len(got), len(ref))
+	diffs := 0
+	max_diff := 0
+	first_x, first_y := -1, -1
+	for i := 0; i < len(got); i += 4 {
+		d := max(abs(int(got[i]) - int(ref[i])), abs(int(got[i + 1]) - int(ref[i + 1])), abs(int(got[i + 2]) - int(ref[i + 2])), abs(int(got[i + 3]) - int(ref[i + 3])))
+		if d > 0 {
+			if first_x < 0 { px := i / 4; first_x, first_y = px % W, px / W }
+			diffs += 1
+			if d > max_diff { max_diff = d }
+		}
+	}
+	testing.expectf(t, diffs == 0, "depth pass vs painter's order: {} pixels differ (max diff {}, first at {},{})", diffs, max_diff, first_x, first_y)
+}
+
+@(test)
+depth_pass_handles_empty_batches_between_draws :: proc(t: ^testing.T) {
+	W :: 64
+	H :: 64
+	r: Renderer
+	if !init_offscreen(&r, {W, H}, software = true) { return }
+	defer destroy(&r)
+	set_depth_pass(&r, true)
+
+	// Two opaque quads separated by an empty batch (as push_clip / pop_clip produce): later quad must stay in front.
+	insts := [3]Rect_Inst{
+		make_quad(0, 0, 64, 64, {1, 0, 0, 1}, true),
+		make_quad(8, 8, 56, 56, {0, 0, 1, 1}, true),
+		make_quad(16, 16, 48, 48, {0, 1, 0, 1}, true),
+	}
+	batches := [3]Batch{
+		{clip = {0, 0, 64, 64}, first = 0, count = 2},
+		{clip = {0, 0, 64, 64}, first = 2, count = 0},   // empty batch
+		{clip = {0, 0, 64, 64}, first = 2, count = 1},
+	}
+	frame_begin(&r, {0, 0, 0, 1})
+	frame_submit(&r, {insts = insts[:], batches = batches[:]})
+	frame_end(&r)
+	px := read_pixels(&r)
+	defer memory.free(px, context.allocator)
+	c := px[(32 * W + 32) * 4:][:4]
+	testing.expectf(t, c[0] < 5 && c[1] > 250 && c[2] < 5, "center must be green (topmost quad), got {}", c)
+}

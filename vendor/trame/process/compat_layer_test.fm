@@ -1,0 +1,36 @@
+#module process
+
+#import "std:testing"
+
+@(test)
+compat_layer_strip_handles_absent_sole_multi_and_case :: proc(t: ^testing.T) {
+	// Absent: environment unchanged.
+	env_absent := []string{"PATH=/usr/bin", "HOME=/home/u"}
+	got_absent := env_strip_compat_token(env_absent)
+	testing.expect_value(t, len(got_absent), 2)
+	testing.expect_value(t, got_absent[0], "PATH=/usr/bin")
+	testing.expect_value(t, got_absent[1], "HOME=/home/u")
+
+	// Sole token DetectorsAppHealth: variable removed completely.
+	env_sole := []string{"PATH=/bin", "__COMPAT_LAYER=DetectorsAppHealth", "USER=sacha"}
+	got_sole := env_strip_compat_token(env_sole)
+	testing.expect_value(t, len(got_sole), 2)
+	testing.expect_value(t, got_sole[0], "PATH=/bin")
+	testing.expect_value(t, got_sole[1], "USER=sacha")
+
+	// Multi-token: strips only DetectorsAppHealth and preserves order/casing of other user layers.
+	env_multi := []string{"__COMPAT_LAYER=RunAsInvoker DetectorsAppHealth HighDpiAware"}
+	got_multi := env_strip_compat_token(env_multi)
+	testing.expect_value(t, len(got_multi), 1)
+	testing.expect_value(t, got_multi[0], "__COMPAT_LAYER=RunAsInvoker HighDpiAware")
+
+	// Case-insensitivity for both key name and token value, plus duplicate tokens.
+	env_case := []string{"__compat_layer=detectorsapphealth   RunAsInvoker\tDETECTORSAPPHEALTH"}
+	got_case := env_strip_compat_token(env_case)
+	testing.expect_value(t, len(got_case), 1)
+	testing.expect_value(t, got_case[0], "__compat_layer=RunAsInvoker")
+
+	// Unrelated tokens and substring non-matches are never stripped.
+	testing.expect_value(t, strip_compat_layer_value("HighDpiAware DetectorsAppHealthExtra"), "HighDpiAware DetectorsAppHealthExtra")
+	testing.expect_value(t, strip_compat_layer_value("   DetectorsAppHealth  "), "")
+}

@@ -1,0 +1,68 @@
+#+build linux
+#module instance
+
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:os"
+
+// Options that give no wait wait WAIT_MS_DEFAULT; a name nobody owns is not running, and asks to quit go nowhere, at once:
+// no owner is no socket, and the default wait is for an owner that starts or closes.
+@(test)
+no_wait_given_is_the_default_and_nobody_answers_at_once :: proc(t: ^testing.T) {
+	testing.expect_value(t, wait_of({}), WAIT_MS_DEFAULT)
+	testing.expect_value(t, wait_of({wait_ms = 5}), 5)
+	testing.expect_value(t, wait_of({wait_ms = -1}), 0)   // (once)
+	o := Instance_Options{name = fmt.temp("tk_instance_nobody_{}", i64(time.instant_to_unix_nanoseconds(time.instant_now())))}
+	start := time.monotonic_now()
+	testing.expect(t, !running(o), "nobody owns it")
+	testing.expect(t, !quit(o), "nobody takes the quit")
+	testing.expectf(t, time.monotonic_since(start) < time.Duration(WAIT_MS_DEFAULT) * time.Millisecond, "no owner, no wait: {}", i64(time.monotonic_since(start)))
+}
+
+// A listener nobody serves, whose backlog is full: a blocking connect would wait there for ever.
+@(test)
+a_full_backlog_does_not_hold_a_start :: proc(t: ^testing.T) {
+	name := fmt.temp("tk_instance_backlog_{}", i64(time.instant_to_unix_nanoseconds(time.instant_now())))
+	path := path_of(name, ".sock")
+	addr, ok := address_of(path)
+	testing.expect(t, ok)
+	listener, err := linux.socket(.UNIX, .STREAM, {.CLOEXEC}, .HOPOPT)
+	testing.expect_value(t, err, linux.Errno.NONE)
+	defer linux.close(listener)
+	testing.expect_value(t, linux.bind(listener, &addr), linux.Errno.NONE)
+	defer linux.unlink((strings.clone_to_cstring(path, context.temp_allocator) or_else nil))
+	testing.expect_value(t, linux.listen(listener, 0), linux.Errno.NONE)
+	full := collections.array_make(i32, 0, context.temp_allocator)
+	defer for s in collections.to_slice(&full) { linux.close(s) }
+	for {
+		s, serr := linux.socket(.UNIX, .STREAM, {.CLOEXEC, .NONBLOCK}, .HOPOPT)
+		testing.expect_value(t, serr, linux.Errno.NONE)
+		collections.append(&full, s)
+		if linux.connect(s, &addr) != .NONE { break }
+	}
+	testing.expect_value(t, forward_once(name, "", nil, FORWARD_MIN_MS), Reply.No_Window)
+}
+
+// The runtime directory is used only when it is this user's alone: another user could have made it first, in /tmp.
+@(test)
+a_directory_others_can_reach_is_not_used :: proc(t: ^testing.T) {
+	base := fmt.temp("/tmp/tk_instance_test_{}", i64(time.instant_to_unix_nanoseconds(time.instant_now())))
+	dir := (strings.clone_to_cstring(base, context.temp_allocator) or_else nil)
+	testing.expect(t, !dir_is_ours(dir), "absent")
+	linux.mkdir(dir, {.IRUSR, .IWUSR, .IXUSR})
+	defer (proc (_p: cstring) -> linux.Errno { _s := linux.directory_remove(([^]u8)(_p)); return linux.Errno(-_s) if _s < 0 else .NONE })(dir)
+	testing.expect(t, dir_is_ours(dir), "this user's alone")
+	(proc (_p: cstring, _m: linux.Mode) -> linux.Errno { _s := linux.file_mode_set(([^]u8)(_p), transmute(u32)_m); return linux.Errno(-_s) if _s < 0 else .NONE })(dir, {.IRUSR, .IWUSR, .IXUSR, .IRGRP, .IXGRP})
+	testing.expect(t, !dir_is_ours(dir), "the group can reach it")
+	(proc (_p: cstring, _m: linux.Mode) -> linux.Errno { _s := linux.file_mode_set(([^]u8)(_p), transmute(u32)_m); return linux.Errno(-_s) if _s < 0 else .NONE })(dir, {.IRUSR, .IWUSR, .IXUSR, .IWOTH})
+	testing.expect(t, !dir_is_ours(dir), "others can write to it")
+	(proc (_p: cstring, _m: linux.Mode) -> linux.Errno { _s := linux.file_mode_set(([^]u8)(_p), transmute(u32)_m); return linux.Errno(-_s) if _s < 0 else .NONE })(dir, {.IRUSR, .IWUSR, .IXUSR})
+	link := (strings.clone_to_cstring(fmt.temp("{}_link", base), context.temp_allocator) or_else nil)
+	(proc (_t: cstring, _l: cstring) -> linux.Errno { _s := linux.file_symlink(([^]u8)(_t), ([^]u8)(_l)); return linux.Errno(-_s) if _s < 0 else .NONE })(dir, link)
+	defer linux.unlink(link)
+	testing.expect(t, !dir_is_ours(link), "a link is not the directory")
+}

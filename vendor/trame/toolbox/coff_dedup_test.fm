@@ -1,0 +1,379 @@
+#module toolbox
+
+endian :: #import "std:bytes"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:strings"
+#import "std:testing"
+testkit :: #import "../testkit"
+#import "std:collections"
+#import "std:memory"
+
+@(private = "file")
+Test_Member :: struct {
+	name: string,
+	syms: []string,
+	body: string,   // ("": its name)
+}
+
+// A COFF-style archive: "!<arch>\n", the first linker member "/", the second (Microsoft's) when asked, the long names
+// "//", then members whose bodies are their names, odd and even lengths both (the 2-byte alignment).
+@(private = "file")
+test_archive :: proc(members: []Test_Member, gnu_longnames: bool = false, second: bool = false) -> []byte {
+	longnames := collections.array_make(byte, 0, context.temp_allocator)
+	fields, _ := memory.make_slice(string, len(members), context.temp_allocator)
+	for m, i in members {
+		if len(m.name) <= 15 { fields[i] = fmt.temp("{}/", m.name); continue }
+		fields[i] = fmt.temp("/{}", longnames.count)
+		collections.append_slice(&longnames, transmute([]u8)(m.name))
+		if gnu_longnames { collections.append_slice(&longnames, []byte{'/', '\n'}) } else { collections.append(&longnames, 0) }
+	}
+	count, strings_size := 0, 0
+	for m in members { count += len(m.syms); for s in m.syms { strings_size += len(s) + 1 } }
+	first_size := 4 + count * 4 + strings_size
+	second_size := 4 + 4 * len(members) + 4 + 2 * count + strings_size
+	even :: proc(n: int) -> int { return n + (n & 1) }
+	pos := 8 + even(60 + first_size)
+	if second { pos += even(60 + second_size) }
+	if longnames.count > 0 { pos += even(60 + longnames.count) }
+	offsets, _ := memory.make_slice(u32, len(members), context.temp_allocator)
+	for m, i in members {
+		offsets[i] = u32(pos)
+		pos += even(60 + len(test_body(m)))
+	}
+	out := collections.array_make(byte, int(pos), context.temp_allocator)
+	header :: proc(out: ^collections.Array(byte), name: string, size: int) {
+		h: [60]byte
+		for &c in h { c = ' ' }
+		copy(h[0:16], name)
+		copy(h[48:58], fmt.temp("{}", size))
+		h[58], h[59] = '`', '\n'
+		collections.append_slice(out, h[:])
+	}
+	u32_of :: proc(out: ^collections.Array(byte), v: u32, order: endian.Byte_Order) {
+		b: [4]byte
+		endian.put_u32(b[:], v, order)
+		collections.append_slice(out, b[:])
+	}
+	pad :: proc(out: ^collections.Array(byte)) { if out.count & 1 != 0 { collections.append(out, '\n') } }
+	collections.append_slice(&out, transmute([]u8)("!<arch>\n"))
+	header(&out, "/", first_size)
+	u32_of(&out, u32(count), .Big)
+	for m, i in members { for _ in m.syms { u32_of(&out, offsets[i], .Big) } }
+	for m in members { for s in m.syms { collections.append_slice(&out, transmute([]u8)(s)); collections.append(&out, 0) } }
+	pad(&out)
+	if second {
+		Entry :: struct { name: string, index: int }
+		entries := collections.array_make(Entry, 0, context.temp_allocator)
+		for m, i in members { for s in m.syms { collections.append(&entries, Entry{s, i + 1}) } }
+		slice.stable_sort_by(collections.to_slice(&entries), proc(a, b: Entry) -> bool { return a.name < b.name })
+		header(&out, "/", second_size)
+		u32_of(&out, u32(len(members)), .Little)
+		for o in offsets { u32_of(&out, o, .Little) }
+		u32_of(&out, u32(count), .Little)
+		for e in collections.to_slice(&entries) { b: [2]byte; endian.put_u16(b[:], u16(e.index), .Little); collections.append_slice(&out, b[:]) }
+		for e in collections.to_slice(&entries) { collections.append_slice(&out, transmute([]u8)(e.name)); collections.append(&out, 0) }
+		pad(&out)
+	}
+	if longnames.count > 0 {
+		header(&out, "//", longnames.count)
+		collections.append_slice(&out, collections.to_slice(&longnames))
+		pad(&out)
+	}
+	for m, i in members {
+		header(&out, fields[i], len(test_body(m)))
+		collections.append_slice(&out, transmute([]u8)(test_body(m)))
+		pad(&out)
+	}
+	return collections.to_slice(&out)
+}
+
+@(private = "file")
+test_body :: proc(m: Test_Member) -> string { return m.body != "" ? m.body : m.name }
+
+// A member and its symbols, copied: a literal's slices live in the frame that made them.
+@(private = "file")
+member :: proc(name: string, syms: ..string) -> Test_Member {
+	cloned, _ := slice.clone(syms, context.temp_allocator)
+	return {name = name, syms = cloned}
+}
+
+@(private = "file")
+vt_sample :: proc() -> []Test_Member {
+	out, _ := memory.make_slice(Test_Member, 2, context.temp_allocator)
+	out[0] = member("C:\\zig\\cache\\ghostty-vt-static_zcu.obj", "ghostty_terminal_new")
+	out[1] = member("C:\\zig\\cache\\compiler_rt.obj", "__floatuntidf", "__udivti3", "__xmm@80000000000000000000000000000000", ".weak.__floatuntidf.default")
+	return out
+}
+
+@(private = "file")
+rust_sample :: proc() -> []Test_Member {
+	out, _ := memory.make_slice(Test_Member, 4, context.temp_allocator)
+	// (a crate's member: never taken out, even with a constant pool libghostty-vt has too)
+	out[0] = member("tower_native-abc.cgu.0.rcgu.o", "tower_mermaid_render", "__xmm@80000000000000000000000000000000")
+	// (builtins libghostty-vt defines: taken out)
+	out[1] = member("compiler_builtins-aaa.cgu.165.rcgu.o", "__floatuntidf", ".weak.__floatuntidf.default")
+	out[2] = member("compiler_builtins-aaa.cgu.007.rcgu.o", "__udivti3")
+	// (a builtin it does not define, beside a shared constant pool: kept)
+	out[3] = member("compiler_builtins-aaa.cgu.042.rcgu.o", "__rust_i128_addo", "__xmm@80000000000000000000000000000000")
+	return out
+}
+
+// The members of rust_sample a dedup keeps.
+@(private = "file")
+rust_kept :: proc() -> []Test_Member {
+	all := rust_sample()
+	out, _ := memory.make_slice(Test_Member, 2, context.temp_allocator)
+	out[0], out[1] = all[0], all[3]
+	return out
+}
+
+// Tower's rule (its commit 6fea2a4): a compiler_builtins member goes when one of its symbols is libghostty-vt's;
+// constant pools, weak records and import thunks do not count; a crate's member never goes.
+@(test)
+coff_dedup_finds_only_overlapping_compiler_builtins_members :: proc(t: ^testing.T) {
+	members, ok := coff_overlapping_builtins(test_archive(rust_sample()), test_archive(vt_sample()), context.temp_allocator)
+	testing.expect(t, ok, "both archives read")
+	testing.expect(t, slice.equal(members, []string{"compiler_builtins-aaa.cgu.007.rcgu.o", "compiler_builtins-aaa.cgu.165.rcgu.o"}), fmt.temp("[len={}]", len(members)))
+}
+
+@(test)
+coff_dedup_handles_gnu_longnames_and_empty_overlap :: proc(t: ^testing.T) {
+	vt := test_archive({{name = "compiler_rt.obj", syms = {"__floatuntidf"}}}, gnu_longnames = true)
+	rust := test_archive({{name = "compiler_builtins-long-name-gnu-style.rcgu.o", syms = {"__rust_probestack"}}}, gnu_longnames = true)
+	members, ok := coff_overlapping_builtins(rust, vt, context.temp_allocator)
+	testing.expect(t, ok, "GNU long names read")
+	testing.expect_value(t, len(members), 0)
+}
+
+// What a linker reads of an archive, as it reads it: the bodies of the objects in order, the first linker member's
+// symbols with the body at their offset, and the second's (Microsoft's) with the body its index names, its names sorted.
+@(private = "file")
+Test_Read :: struct {
+	bodies: collections.Array(string),
+	first:  collections.Array(string),   // "symbol=body"
+	second: collections.Array(string),   // "symbol=body", in the member's order
+}
+
+@(private = "file")
+test_read :: proc(data: []byte) -> (r: Test_Read, ok: bool) {
+	r.bodies = collections.array_make(string, 0, context.temp_allocator)
+	r.first = collections.array_make(string, 0, context.temp_allocator)
+	r.second = collections.array_make(string, 0, context.temp_allocator)
+	body_at := collections.map_make(u32, string, 16, context.temp_allocator)
+	linkers := collections.array_make([]byte, 0, context.temp_allocator)
+	pos := 8
+	for pos + 60 <= len(data) {
+		h := data[pos:pos + 60]
+		size := 0
+		for c in h[48:58] { if c >= '0' && c <= '9' { size = size * 10 + int(c - '0') } }
+		body := data[pos + 60:pos + 60 + size]
+		name := strings.trim_right(string(h[0:16]), " ")
+		switch name {
+		case "/":  collections.append(&linkers, body)
+		case "//":
+		case:
+			collections.set(&body_at, u32(pos), string(body))
+			collections.append(&r.bodies, string(body))
+		}
+		pos += 60 + size
+		pos += pos & 1
+	}
+	if linkers.count == 0 { return }
+	strings_of :: proc(b: []byte, n: int) -> []string {
+		out, _ := memory.make_slice(string, n, context.temp_allocator)
+		at := 0
+		for i in 0 ..< n {
+			end := at
+			for b[end] != 0 { end += 1 }
+			out[i] = string(b[at:end])
+			at = end + 1
+		}
+		return out
+	}
+	f := linkers.data[0]
+	n, _ := endian.get_u32(f[0:4], .Big)
+	names := strings_of(f[4 + 4 * int(n):], int(n))
+	for i in 0 ..< int(n) {
+		o, _ := endian.get_u32(f[4 + 4 * i:], .Big)
+		body_val, _ := collections.get(&body_at, o)
+		collections.append(&r.first, fmt.temp("{}={}", names[i], body_val))
+	}
+	if linkers.count > 1 {
+		s := linkers.data[1]
+		m, _ := endian.get_u32(s[0:4], .Little)
+		k, _ := endian.get_u32(s[4 + 4 * int(m):], .Little)
+		at := 8 + 4 * int(m)
+		names2 := strings_of(s[at + 2 * int(k):], int(k))
+		for i in 0 ..< int(k) {
+			index, _ := endian.get_u16(s[at + 2 * i:], .Little)
+			o, _ := endian.get_u32(s[4 + 4 * (int(index) - 1):], .Little)
+			body_val, _ := collections.get(&body_at, o)
+			collections.append(&r.second, fmt.temp("{}={}", names2[i], body_val))
+		}
+	}
+	return r, true
+}
+
+// The archive written reads as one an archiver would write from the members kept: the same objects, the same symbols
+// at them in both linker members, the second sorted; nothing left to take out.
+@(test)
+coff_dedup_writes_the_archive_without_them :: proc(t: ^testing.T) {
+	for second in ([]bool{false, true}) {
+		rust := test_archive(rust_sample(), second = second)
+		vt := test_archive(vt_sample())
+		remove, _ := coff_overlapping_builtins(rust, vt, context.temp_allocator)
+		out, why := coff_archive_without(rust, remove, context.temp_allocator)
+		if !testing.expect_value(t, why, "") { continue }
+		got, gok := test_read(out)
+		want, _ := test_read(test_archive(rust_kept(), second = second))
+		if !testing.expect(t, gok, "the archive written reads") { continue }
+		testing.expectf(t, slice.equal(collections.to_slice(&got.bodies), collections.to_slice(&want.bodies)), "{}: the objects kept, in order: [len={}]", second, got.bodies.count)
+		testing.expectf(t, slice.equal(collections.to_slice(&got.first), collections.to_slice(&want.first)), "{}: the first linker member: [len={}]", second, got.first.count)
+		testing.expectf(t, slice.equal(collections.to_slice(&got.second), collections.to_slice(&want.second)), "{}: the second linker member: [len={}]", second, got.second.count)
+		testing.expect_value(t, got.second.count, second ? 4 : 0)
+		names, ok := coff_archive_symbols(out, context.temp_allocator)
+		testing.expect(t, ok && len(names) == 4, "their symbols, at their members")
+		left, _ := coff_overlapping_builtins(out, vt, context.temp_allocator)
+		testing.expect_value(t, len(left), 0)
+		// (the long names stay as they were: a member kept still finds its own)
+		testing.expect_value(t, names[0].member, "tower_native-abc.cgu.0.rcgu.o")
+	}
+}
+
+// An import library's members all bear the DLL's name: the short import objects (windows-sys's raw-dylib, std's) and
+// the NULL_IMPORT_DESCRIPTOR and NULL_THUNK_DATA objects. A symbol is its member's by its offset, never by its name:
+// by the name, every symbol of kernel32.dll pointed at its first member, and radlink found no __imp_ProcessPrng
+// (plume's Windows build, Trame 0.380.1).
+@(test)
+coff_dedup_keeps_import_members_of_one_name :: proc(t: ^testing.T) {
+	for second in ([]bool{false, true}) {
+		all, _ := memory.make_slice(Test_Member, 6, context.temp_allocator)
+		all[0] = member("my_crate-abc.cgu.0.rcgu.o", "crate_fn")
+		all[1] = member("compiler_builtins-aaa.cgu.007.rcgu.o", "__udivti3")
+		all[2] = member("kernel32.dll", "__imp_ProcessPrng", "ProcessPrng"); all[2].body = "import ProcessPrng"
+		all[3] = member("kernel32.dll", "__imp_GetLastError", "GetLastError"); all[3].body = "import GetLastError"
+		all[4] = member("kernel32.dll", "__NULL_IMPORT_DESCRIPTOR"); all[4].body = "null import descriptor"
+		all[5] = member("kernel32.dll", "\x7fkernel32_NULL_THUNK_DATA"); all[5].body = "null thunk data!"
+		kept, _ := memory.make_slice(Test_Member, 5, context.temp_allocator)
+		kept[0] = all[0]
+		copy(kept[1:], all[2:])
+		rust := test_archive(all, second = second)
+		vt := test_archive(vt_sample())
+		remove, _ := coff_overlapping_builtins(rust, vt, context.temp_allocator)
+		testing.expect(t, slice.equal(remove, []string{"compiler_builtins-aaa.cgu.007.rcgu.o"}), fmt.temp("[len={}]", len(remove)))
+		out, why := coff_archive_without(rust, remove, context.temp_allocator)
+		if !testing.expect_value(t, why, "") { continue }
+		got, _ := test_read(out)
+		want, _ := test_read(test_archive(kept, second = second))
+		testing.expectf(t, slice.equal(collections.to_slice(&got.bodies), collections.to_slice(&want.bodies)), "{}: the members kept: [len={}]", second, got.bodies.count)
+		testing.expectf(t, slice.equal(collections.to_slice(&got.first), collections.to_slice(&want.first)), "{}: each symbol at its own member: [len={}]", second, got.first.count)
+		testing.expectf(t, slice.equal(collections.to_slice(&got.second), collections.to_slice(&want.second)), "{}: the second linker member: [len={}]", second, got.second.count)
+	}
+}
+
+// What an archiver of today writes and this one does not know is refused, not guessed.
+@(test)
+coff_dedup_refuses_a_member_it_does_not_know :: proc(t: ^testing.T) {
+	data := test_archive({{name = "/<ECSYMBOLS>", syms = {"x"}}})
+	_, why := coff_archive_without(data, {"a"}, context.temp_allocator)
+	testing.expect(t, strings.contains(why, "<ECSYMBOLS>"), why)
+	_, why = coff_archive_without(transmute([]byte)string("not an archive"), {"a"}, context.temp_allocator)
+	testing.expect(t, why != "", "not an archive")
+}
+
+// On disk: the copy without the builtins, the original byte for byte as it was; a second run with the same libraries
+// writes nothing; a changed original makes a new copy.
+@(test)
+coff_dedup_file_writes_a_copy :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "coff_dedup")
+	rust_lib, _ := strings.join([]string{dir, "rust.lib"}, "/", context.temp_allocator)
+	vt_lib, _ := strings.join([]string{dir, "vt.lib"}, "/", context.temp_allocator)
+	copy := vt_dedup_copy(rust_lib, fmt.temp("{}/vt_dedup", dir))
+	original := test_archive(rust_sample(), second = true)
+	vt := test_archive(vt_sample(), second = true)
+	_ = os.write_entire_file(rust_lib, original)
+	_ = os.write_entire_file(vt_lib, vt)
+
+	removed, written, why := coff_dedup_file(rust_lib, vt_lib, copy)
+	testing.expect_value(t, why, "")
+	testing.expect_value(t, removed, 2)
+	testing.expect(t, written, "the copy written")
+	after, _ := os.read_entire_file(rust_lib, context.temp_allocator)
+	testing.expect(t, slice.equal(after, original), "the original unchanged, byte for byte")
+	data, _ := os.read_entire_file(copy, context.temp_allocator)
+	got, _ := test_read(data)
+	want, _ := test_read(test_archive(rust_kept(), second = true))
+	testing.expect(t, slice.equal(collections.to_slice(&got.bodies), collections.to_slice(&want.bodies)) && slice.equal(collections.to_slice(&got.second), collections.to_slice(&want.second)), "the copy written")
+	left, lok := coff_overlapping_builtins(data, vt, context.temp_allocator)
+	testing.expect(t, lok && len(left) == 0, "no builtin of libghostty-vt left in the copy")
+	testing.expect(t, os.exists(vt_dedup_stamp_path(copy)), "its stamp beside it")
+	testing.expect(t, !os.exists(fmt.temp("{}.next", copy)), "no file left beside it")
+
+	// (a mark in the copy that a rewrite would lose: the second run must not touch it)
+	marked := (proc(_s: [][]byte, _a: Allocator) -> []byte { _n := 0; for _p in _s do _n += len(_p); _out, _ := memory.make_slice(byte, _n, _a); _i := 0; for _p in _s { for _x in _p { _out[_i] = _x; _i += 1 } }; return _out })([][]byte{data, transmute([]byte)string("mark")}, context.temp_allocator)
+	_ = os.write_entire_file(copy, marked)
+	removed, written, why = coff_dedup_file(rust_lib, vt_lib, copy)
+	testing.expect_value(t, why, "")
+	testing.expect(t, !written && removed == 0, "the same libraries: nothing written")
+	again, _ := os.read_entire_file(copy, context.temp_allocator)
+	testing.expect(t, slice.equal(again, marked), "the copy not rewritten")
+
+	changed, _ := memory.make_slice(Test_Member, 5, context.temp_allocator)
+	copy_slice(changed, rust_sample())
+	changed[4] = member("other_crate-def.cgu.0.rcgu.o", "other_fn")
+	_ = os.write_entire_file(rust_lib, test_archive(changed, second = true))
+	removed, written, why = coff_dedup_file(rust_lib, vt_lib, copy)
+	testing.expect_value(t, why, "")
+	testing.expect(t, written && removed == 2, "a changed original: a new copy")
+	data, _ = os.read_entire_file(copy, context.temp_allocator)
+	names, _ := coff_archive_symbols(data, context.temp_allocator)
+	found := false
+	for s in names { if s.name == "other_fn" { found = true } }
+	testing.expect(t, found, "the new copy is made of the new original")
+
+	_, _, why = coff_dedup_file(rust_lib, "no/such/vt.lib", copy)
+	testing.expect(t, why != "", "a library missing says so")
+}
+
+// Which libraries: only on Windows with Feature.Vt; the program's own when it carries the crates, else the toolkit's
+// trame_native.lib when it links a Rust part (libghostty-vt alone has nothing to strip).
+@(test)
+vt_dedup_names_the_rust_libraries :: proc(t: ^testing.T) {
+	p := Project{toolkit = "ext/trame", features = {.Mermaid}}
+	testing.expect_value(t, len(vt_dedup_libs(p, .Windows)), 0)
+	p.features += {.Vt}
+	testing.expect_value(t, len(vt_dedup_libs(p, .Linux)), 0)
+	testing.expect(t, slice.equal(vt_dedup_libs(p, .Windows), []string{"ext/trame/" + TRAME_NATIVE_WINDOWS_LIB}))
+	p.native_carried = true
+	testing.expect_value(t, len(vt_dedup_libs(p, .Windows)), 0)
+	p.link.rust_libs = {"build/native/tower_native.lib"}
+	testing.expect(t, slice.equal(vt_dedup_libs(p, .Windows), []string{"build/native/tower_native.lib"}))
+	testing.expect_value(t, len(vt_dedup_libs(p, .Linux)), 0)
+}
+
+// The link names each copy made through the collection trame_vt_dedup and the define <STEM>_LIB its foreign import reads;
+// a copy not made yet is not named (the original links), and nothing off Windows.
+@(test)
+vt_dedup_flags_name_the_copies :: proc(t: ^testing.T) {
+	testing.expect_value(t, vt_dedup_copy("ext/trame/" + TRAME_NATIVE_WINDOWS_LIB), "build/vt_dedup/trame_native.lib")
+	testing.expect_value(t, vt_dedup_stamp_path("build/vt_dedup/trame_native.lib"), "build/vt_dedup/trame_native.stamp")
+	testing.expect_value(t, vt_dedup_define("ext/trame/" + TRAME_NATIVE_WINDOWS_LIB), "TRAME_NATIVE_LIB")
+	testing.expect_value(t, vt_dedup_define("build/native/tower_native.lib"), "TOWER_NATIVE_LIB")
+
+	dir := testkit.temp_folder(t, "vt_dedup_flags")
+	p := Project{toolkit = "ext/trame", features = {.Mermaid, .Vt}}
+	testing.expect_value(t, len(vt_dedup_flags(p, .Windows, dir)), 0)
+	_ = os.write_entire_file(vt_dedup_copy(TRAME_NATIVE_WINDOWS_LIB, dir), transmute([]byte)string("!<arch>\n"))
+	flags := vt_dedup_flags(p, .Windows, dir)
+	want := []string{
+		fmt.temp("-collection:{}={}", VT_DEDUP_COLLECTION, absolute_slashed(dir)),
+		fmt.temp("-define:TRAME_NATIVE_LIB={}:trame_native.lib", VT_DEDUP_COLLECTION),
+	}
+	testing.expect(t, slice.equal(flags, want), fmt.temp("[len={}]", len(flags)))
+	testing.expect_value(t, len(vt_dedup_flags(p, .Linux, dir)), 0)
+	p.features -= {.Vt}
+	testing.expect_value(t, len(vt_dedup_flags(p, .Windows, dir)), 0)
+}

@@ -1,0 +1,143 @@
+#module toolbox
+
+endian :: #import "std:bytes"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:testing"
+crash :: #import "../crash"
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+
+@(private = "file") FAKE_BUILD :: "5F00000012345"
+@(private = "file") FAKE_BASE :: u64(0x7FF600000000)
+@(private = "file") FAKE_MAP :: ` x
+
+ Timestamp is 5f000000 (Thu Jul 02 2020)
+
+ Preferred load address is 0000000140000000
+
+  Address         Publics by Value              Rva+Base               Lib:Object
+
+ 0000:00000000       __guard_flags              0000000000000100     <absolute>
+ 0001:00000000       runtime::bounds_trap       0000000140001000 f   a.obj
+ 0001:00000100       page::[dom.fm]::walk       0000000140001100 f   a.obj
+`
+
+@(private = "file")
+crash_folder :: proc(t: ^testing.T, name: string) -> string {
+	base, _ := os.temp_directory(context.temp_allocator)
+	dir, _ := strings.join([]string{base, fmt.temp("tk_toolbox_crash_{}_{}", name, os.pid())}, "/", context.temp_allocator)
+	_ = os.remove_all(dir)
+	testing.expect(t, os.make_directory_all(dir) == .None, dir)
+	return dir
+}
+
+// The headers a PE file starts with: its link stamp 0x5F000000 and its image size 0x12345.
+@(private = "file")
+fake_pe :: proc() -> []u8 {
+	b, _ := memory.make_slice(u8, 0x100, context.temp_allocator)
+	b[0], b[1] = 'M', 'Z'
+	endian.put_u32(b[0x3C:], 0x40, .Little)
+	copy(b[0x40:], "PE\x00\x00")
+	endian.put_u32(b[0x48:], 0x5F000000, .Little)
+	endian.put_u32(b[0x40 + 80:], 0x12345, .Little)
+	return b
+}
+
+// A 64-bit ELF file with a load segment at 0 and a GNU build id note "deadbeef".
+@(private = "file")
+fake_elf :: proc() -> []u8 {
+	b, _ := memory.make_slice(u8, 0xC4, context.temp_allocator)
+	copy(b, "\x7fELF")
+	b[4], b[5] = 2, 1
+	endian.put_u64(b[0x20:], 0x40, .Little)
+	endian.put_u16(b[0x36:], 56, .Little)
+	endian.put_u16(b[0x38:], 2, .Little)
+	endian.put_u32(b[0x40:], 1, .Little)          // PT_LOAD, vaddr 0
+	endian.put_u32(b[0x78:], 4, .Little)          // PT_NOTE
+	endian.put_u64(b[0x78 + 8:], 0xB0, .Little)
+	endian.put_u64(b[0x78 + 32:], 20, .Little)
+	endian.put_u32(b[0xB0:], 4, .Little)
+	endian.put_u32(b[0xB4:], 4, .Little)
+	endian.put_u32(b[0xB8:], 3, .Little)          // NT_GNU_BUILD_ID
+	copy(b[0xBC:], "GNU\x00\xde\xad\xbe\xef")
+	return b
+}
+
+@(test)
+a_build_is_named_by_its_file :: proc(t: ^testing.T) {
+	dir := crash_folder(t, "build_id")
+	defer os.remove_all(dir)
+	pe, elf, other := fmt.temp("{}/x.exe", dir), fmt.temp("{}/x", dir), fmt.temp("{}/x.txt", dir)
+	_ = os.write_entire_file(pe, fake_pe())
+	_ = os.write_entire_file(elf, fake_elf())
+	_ = os.write_entire_file(other, transmute([]u8)("not a program"))
+	id, ok := crash_build_id(pe)
+	testing.expect(t, ok)
+	testing.expect_value(t, id, FAKE_BUILD)
+	id, ok = crash_build_id(elf)
+	testing.expect(t, ok)
+	testing.expect_value(t, id, "deadbeef")
+	_, ok = crash_build_id(other)
+	testing.expect(t, !ok)
+}
+
+// A Windows release's report, named from its map after the link renamed it by the build: the program's frames (a return address
+// one byte back), not the system's.
+@(test)
+a_report_is_named_from_the_map :: proc(t: ^testing.T) {
+	_ctx_0 := context; _ctx_0.allocator = context.temp_allocator; context = _ctx_0
+	dir := crash_folder(t, "symbolize")
+	defer os.remove_all(dir)
+	exe := fmt.temp("{}/x.exe", dir)
+	_ = os.write_entire_file(exe, fake_pe())
+	_ = os.write_entire_file(fmt.temp("{}/x.map", dir), transmute([]u8)(FAKE_MAP))
+	_ = os.write_entire_file(fmt.temp("{}/x-0000000012.map", dir), transmute([]u8)("an older link's"))
+	named, why := crash_publish_symbols(exe)
+	testing.expect_value(t, why, "")
+	testing.expect_value(t, filepath.base_name(named), "x-" + FAKE_BUILD + ".map")
+	testing.expect(t, !os.exists(fmt.temp("{}/x.map", dir)) && !os.exists(fmt.temp("{}/x-0000000012.map", dir)), "the map renamed, the older one gone")
+
+	r := crash.Report{program = "x", build = FAKE_BUILD, kind = crash.KIND_EXCEPTION, complete = true}
+	frames := collections.array_make(crash.Frame, 0, context.allocator)
+	collections.append_slice(&frames, []crash.Frame{crash.Frame{FAKE_BASE + 0x1010, "x.exe", 0x1010, ""}, crash.Frame{FAKE_BASE + 0x1104, "x.exe", 0x1104, ""}, crash.Frame{0x7FFA00000010, "kernel32.dll", 0x10, ""}})
+	collections.append(&r.threads, crash.Thread{id = 1, crashed = true, frames = frames})
+	collections.append_slice(&r.modules, []crash.Module{crash.Module{FAKE_BASE, 0x12345, "x.exe", `C:\x\x.exe`}, crash.Module{0x7FFA00000000, 0x1000, "kernel32.dll", `C:\Windows\System32\kernel32.dll`}})
+	report := fmt.temp("{}/crash-20261113-170300-1.txt", dir)
+	_ = os.write_entire_file(report, transmute([]u8)(crash.report_text(r)))
+
+	for symbols in ([2]string{named, dir}) {
+		text, swhy := crash_symbolize(report, symbols)
+		testing.expect_value(t, swhy, "")
+		got, ok := crash.report_parse(text)
+		testing.expect(t, ok, text)
+		if !testing.expect(t, got.threads.count == 1 && got.threads.data[0].frames.count == 3, text) { continue }
+		testing.expect_value(t, got.threads.data[0].frames.data[0].symbol, "runtime.bounds_trap+0x10")
+		testing.expect_value(t, got.threads.data[0].frames.data[1].symbol, "page.walk+0x3 (dom.fm)")
+		testing.expect_value(t, got.threads.data[0].frames.data[2].symbol, "")
+		testing.expect(t, got.extra.count >= 1 && got.extra.data[0].key == "symbols", "it says from what")
+	}
+
+	_, why = crash_symbolize(report, fmt.temp("{}/none", dir))
+	testing.expect(t, why != "", "no symbols: why")
+	elf := fmt.temp("{}/x-elf", dir)
+	_ = os.write_entire_file(elf, fake_elf())
+	_, why = crash_symbolize(report, elf)
+	testing.expect(t, why != "", "an executable of another build is refused")
+}
+
+// A Formula procedure's linker name, as the reports name it: its package and procedure, and its file when the name holds one.
+@(test)
+formula_symbol_names_a_procedure :: proc(t: ^testing.T) {
+	name, file := formula_symbol("browser::[main.fm]::app_turn")
+	testing.expect_value(t, name, "browser.app_turn")
+	testing.expect_value(t, file, "main.fm")
+	name, file = formula_symbol("ui::button")
+	testing.expect_value(t, name, "ui.button")
+	testing.expect_value(t, file, "")
+	name, file = formula_symbol("memcpy")
+	testing.expect_value(t, name, "memcpy")
+	testing.expect_value(t, file, "")
+}

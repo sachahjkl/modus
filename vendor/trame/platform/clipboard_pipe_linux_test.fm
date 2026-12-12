@@ -1,0 +1,48 @@
+#+build linux
+#module platform
+
+#import "base:runtime"
+#import "std:sys/posix"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:threads"
+
+// A pipe for a read of the clipboard: ours does not wait, the owner's end is a pipe as it is (blocking). Both ends non-blocking,
+// an owner that writes a large picture and stops at EAGAIN gave only what the pipe held.
+@(test)
+a_clipboard_read_pipe_leaves_the_owner_a_blocking_end :: proc(t: ^testing.T) {
+	read, write, ok := wl_read_pipe()
+	if !testing.expect(t, ok) { return }
+	defer { posix.close(read); posix.close(write) }
+	testing.expect(t, posix.fcntl(read, posix.F_GETFL) & WL_O_NONBLOCK != 0, "ours does not wait")
+	testing.expect(t, posix.fcntl(write, posix.F_GETFL) & WL_O_NONBLOCK == 0, "the owner's is blocking")
+}
+
+// What the toolkit sends on the clipboard (a large picture) comes whole to a reader that made the pipe non-blocking, both ends,
+// and drains it slowly: the write was cut at the first EAGAIN.
+@(test)
+a_large_flavour_is_sent_whole_through_a_non_blocking_pipe :: proc(t: ^testing.T) {
+	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+	fds: [2]posix.FD
+	if !testing.expect(t, posix.pipe(&fds) == 0) { return }
+	for fd in fds { posix.fcntl(fd, posix.F_SETFL, int(posix.fcntl(fd, posix.F_GETFL) | WL_O_NONBLOCK)) }
+	data, _ := memory.make_slice(u8, 1 << 20, context.allocator)
+	defer memory.free(data, context.allocator)
+	for i in 0 ..< len(data) { data[i] = u8(i * 7) }
+	wl_fd_send(i32(fds[1]), data)   // (it closes the write end once all is written)
+	got := collections.array_make(u8, len(data), context.allocator)
+	defer { collections.destroy(&got); posix.close(fds[0]) }
+	chunk: [16384]u8
+	start := time.monotonic_now()
+	for time.duration_seconds(time.monotonic_since(start)) < 10 {
+		n := posix.read(fds[0], &chunk[0], len(chunk))
+		if n > 0 { collections.append_slice(&got, chunk[:n]); threads.sleep(2 * time.Millisecond); continue }   // (a reader slower than the writer)
+		if n == 0 { break }   // (the end: the writer closed its end)
+		threads.sleep(time.Millisecond)
+	}
+	testing.expect_value(t, got.count, len(data))
+	testing.expect(t, string(collections.to_slice(&got)) == string(data), "as it was")
+}

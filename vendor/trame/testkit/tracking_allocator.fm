@@ -1,0 +1,112 @@
+#module testkit
+
+#import "std:collections"
+mem :: #import "std:memory"
+#import "std:sync"
+
+// Wraps a backing allocator to record live allocations, totals, peak usage, and bad frees.
+Tracking_Allocator :: struct {
+	mu:                       sync.Mutex,
+	backing_allocator:        Allocator,
+	allocation_map:           collections.Map(rawptr, int),
+	bad_free_array:           collections.Array(rawptr),
+	total_allocation_count:   i64,
+	total_memory_allocated:   i64,
+	current_memory_allocated: i64,
+	peak_memory_allocated:    i64,
+	bad_free_callback:        rawptr,
+	clear_on_free_all:        bool,
+}
+
+tracking_allocator_init :: proc(t: ^Tracking_Allocator, backing: Allocator, internals: Allocator = context.allocator) {
+	// Keep tracker metadata off the tracked backing allocator so arenas or failing allocators cannot corrupt tracking.
+	meta := internals.procedure != nil ? internals : backing
+	t.backing_allocator = backing
+	t.allocation_map = collections.map_make(rawptr, int, 0, meta)
+	t.bad_free_array = collections.array_make(rawptr, 0, meta)
+	t.total_allocation_count = 0
+	t.total_memory_allocated = 0
+	t.current_memory_allocated = 0
+	t.peak_memory_allocated = 0
+	t.bad_free_callback = nil
+	t.clear_on_free_all = true
+}
+
+tracking_allocator_destroy :: proc(t: ^Tracking_Allocator) {
+	collections.destroy(&t.allocation_map)
+	collections.destroy(&t.bad_free_array)
+}
+
+tracking_allocator_proc :: proc(
+	allocator_data: rawptr,
+	mode:           mem.Allocator_Mode,
+	size:           int,
+	alignment:      int,
+	old_memory:     rawptr,
+	old_size:       int,
+	location:       Source_Place,
+) -> (data: []u8, err: mem.Allocator_Error) {
+	t := (^Tracking_Allocator)(allocator_data)
+	if t == nil || t.backing_allocator.procedure == nil do return nil, .Invalid_Argument
+	// Serialize tracker map and counters so worker threads sharing a tracked allocator (e.g. process.run's stderr reader) cannot race.
+	sync.mutex_lock(&t.mu)
+	defer sync.mutex_unlock(&t.mu)
+	cb := transmute(mem.Allocator_Proc)t.backing_allocator.procedure
+	switch mode {
+	case .Allocate, .Allocate_Non_Zeroed:
+		data, err = cb(t.backing_allocator.data, mode, size, alignment, old_memory, old_size, location)
+		if err == .None && raw_data(data) != nil {
+			t.total_allocation_count += 1
+			t.total_memory_allocated += i64(size)
+			t.current_memory_allocated += i64(size)
+			if t.current_memory_allocated > t.peak_memory_allocated {
+				t.peak_memory_allocated = t.current_memory_allocated
+			}
+			_ = collections.set(&t.allocation_map, rawptr(raw_data(data)), size)
+		}
+		return data, err
+	case .Free:
+		if old_memory != nil {
+			if prev_size, found := collections.get(&t.allocation_map, old_memory); found {
+				t.current_memory_allocated -= i64(prev_size)
+				_ = collections.remove(&t.allocation_map, old_memory)
+			} else {
+				_ = collections.append(&t.bad_free_array, old_memory)
+			}
+		}
+		return cb(t.backing_allocator.data, mode, size, alignment, old_memory, old_size, location)
+	case .Free_All:
+		if t.clear_on_free_all {
+			collections.clear(&t.allocation_map)
+			t.current_memory_allocated = 0
+		}
+		return cb(t.backing_allocator.data, mode, size, alignment, old_memory, old_size, location)
+	case .Resize, .Resize_Non_Zeroed:
+		if old_memory != nil {
+			if prev_size, found := collections.get(&t.allocation_map, old_memory); found {
+				t.current_memory_allocated -= i64(prev_size)
+				_ = collections.remove(&t.allocation_map, old_memory)
+			} else {
+				_ = collections.append(&t.bad_free_array, old_memory)
+			}
+		}
+		data, err = cb(t.backing_allocator.data, mode, size, alignment, old_memory, old_size, location)
+		if err == .None && raw_data(data) != nil {
+			t.total_allocation_count += 1
+			t.total_memory_allocated += i64(size)
+			t.current_memory_allocated += i64(size)
+			if t.current_memory_allocated > t.peak_memory_allocated {
+				t.peak_memory_allocated = t.current_memory_allocated
+			}
+			_ = collections.set(&t.allocation_map, rawptr(raw_data(data)), size)
+		}
+		return data, err
+	case .Query_Features, .Query_Info:
+		return cb(t.backing_allocator.data, mode, size, alignment, old_memory, old_size, location)
+	}
+	return nil, .Mode_Not_Implemented
+}
+
+tracking_allocator :: proc(t: ^Tracking_Allocator) -> Allocator {
+	return Allocator{procedure = transmute(rawptr)tracking_allocator_proc, data = t}
+}

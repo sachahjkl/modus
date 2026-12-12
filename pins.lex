@@ -19,8 +19,8 @@
   },
   trame = {
     address = "https://github.com/sachahjkl/trame",
-    commit = "c4e04ff3f9de0747287b746a7c758f1e60737310",
+    commit = "89aead351660a62f1bffe991a212290c12e61188",
     path = "src",
-    tree = blake3:a439d1d4f91b906c084c1f2131b54c145dab4aee37d344c3d5d0d6fcb59d31ff,
+    tree = blake3:995ef307862fca3a69c2ca5d1d4e8dfe0a19c8c1f8015071e500db3fe2c5630d,
   },
 }

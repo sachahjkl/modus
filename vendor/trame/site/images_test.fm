@@ -1,0 +1,29 @@
+#module site
+
+#import "std:testing"
+#import "std:collections"
+#import "std:os"
+
+// A page pointed at its pictures in WebP: an <img> of a picture made (from a PNG, or a WebP of its own) gets its WebP and a
+// srcset of its widths (its sizes are the page's), a link that opens it whole its WebP; a picture kept as a PNG, one with a srcset of its own, and a folder whose name only
+// ends like the pictures' are left as they are.
+@(test)
+a_page_takes_its_pictures_in_webp :: proc(t: ^testing.T) {
+	made := collections.map_make(string, Picture, 0, context.temp_allocator)
+	_ = collections.set(&made, "palette", Picture{[]int{720, 1100, 1459}})
+	_ = collections.set(&made, "small", Picture{[]int{600}})
+	_ = collections.set(&made, "kept", Picture{[]int{720, 1200}})   // (published as a WebP)
+	html := `<a class="frame" href="img/palette.png"><img src="img/palette.png" alt="The palette" sizes="(max-width: 1100px) 100vw, 1100px" loading="lazy"></a>` +
+		`<img src="../img/small.png" alt="">` +
+		`<img src="img/logo.png" alt="">` +
+		`<img src="img/palette.png" srcset="mine.webp 1x">` +
+		`<img src="bigimg/palette.png">` +
+		`<img src="img/kept.webp" alt="">`
+	want := `<a class="frame" href="img/palette.webp"><img src="img/palette.webp" srcset="img/palette-720.webp 720w, img/palette-1100.webp 1100w, img/palette.webp 1459w" alt="The palette" sizes="(max-width: 1100px) 100vw, 1100px" loading="lazy"></a>` +
+		`<img src="../img/small.webp" srcset="../img/small.webp 600w" alt="">` +
+		`<img src="img/logo.png" alt="">` +
+		`<img src="img/palette.webp" srcset="mine.webp 1x">` +
+		`<img src="bigimg/palette.png">` +
+		`<img src="img/kept.webp" srcset="img/kept-720.webp 720w, img/kept.webp 1200w" alt="">`
+	testing.expect_value(t, images_html(html, "img", made), want)
+}

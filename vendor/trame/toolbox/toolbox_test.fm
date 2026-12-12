@@ -1,0 +1,248 @@
+#module toolbox
+
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
+testkit :: #import "../testkit"
+#import "std:collections"
+#import "base:target"
+
+@(private = "file") ABC_SHA256 :: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+@(private = "file") EMPTY_SHA256 :: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+// What a run past its limit takes at most, for a command that would take a minute.
+@(private = "file") LIMIT :: 300 * time.Millisecond
+@(private = "file") LIMIT_SLACK :: 20 * time.Second
+
+// A shell command line, on this system's shell.
+@(private = "file")
+shell :: proc(line: string) -> []string {
+	#if target.OS == .Windows {
+		return slice_with({"cmd", "/c"}, line)
+	} else {
+		return slice_with({"sh", "-c"}, line)
+	}
+}
+
+@(private = "file")
+file_url :: proc(path: string) -> string {
+	slashes, _ := strings.replace_all(path, "\\", "/", context.temp_allocator)
+	return strings.has_prefix(slashes, "/") ? fmt.temp("file://{}", slashes) : fmt.temp("file:///{}", slashes)
+}
+
+@(test)
+sha256_of_bytes_and_of_a_file :: proc(t: ^testing.T) {
+	testing.expect_value(t, sha256_hex(transmute([]byte)string("abc")), ABC_SHA256)
+	testing.expect_value(t, sha256_hex(nil), EMPTY_SHA256)
+	dir := testkit.temp_folder(t, "hash")
+	path := fmt.temp("{}/abc.txt", dir)
+	_ = os.write_entire_file(path, transmute([]byte)string("abc"))
+	sum, ok := sha256_file(path)
+	testing.expect(t, ok)
+	testing.expect_value(t, sum, ABC_SHA256)
+	_, ok = sha256_file(fmt.temp("{}/missing.txt", dir))
+	testing.expect(t, !ok, "a file that is not there has no sum")
+}
+
+@(test)
+an_environment_with_and_without :: proc(t: ^testing.T) {
+	testing.expect(t, os.set_env("TK_TOOLBOX_KEPT", "1") == .None)
+	testing.expect(t, os.set_env("TK_TOOLBOX_DROPPED", "1") == .None)
+	testing.expect(t, os.set_env("TK_TOOLBOX_REPLACED", "old") == .None)
+	defer { _ = os.unset_env("TK_TOOLBOX_KEPT"); _ = os.unset_env("TK_TOOLBOX_DROPPED"); _ = os.unset_env("TK_TOOLBOX_REPLACED") }
+	env := env_with({"TK_TOOLBOX_DROPPED"}, "TK_TOOLBOX_REPLACED=new", "TK_TOOLBOX_ADDED=yes")
+	count :: proc(env: []string, entry: string) -> (n: int) {
+		for e in env { if e == entry { n += 1 } }
+		return
+	}
+	named :: proc(env: []string, name: string) -> (n: int) {
+		for e in env { if env_name(e) == name { n += 1 } }
+		return
+	}
+	testing.expect_value(t, count(env, "TK_TOOLBOX_KEPT=1"), 1)
+	testing.expect_value(t, named(env, "TK_TOOLBOX_DROPPED"), 0)
+	testing.expect_value(t, named(env, "TK_TOOLBOX_REPLACED"), 1)
+	testing.expect_value(t, count(env, "TK_TOOLBOX_REPLACED=new"), 1)
+	testing.expect_value(t, count(env, "TK_TOOLBOX_ADDED=yes"), 1)
+	testing.expect_value(t, env_name("=C:=C:\\work"), "")
+	testing.expect_value(t, env_name("PATH=/bin"), "PATH")
+	for e in env { testing.expect(t, e != "", "env_with keeps no empty entry") }
+	for e in env_with(nil) { testing.expect(t, e != "", "env_with(nil) keeps no empty entry") }
+	cleaned := env_merge({"", "A=1", "=C:=C:\\work", ""}, nil, {""})
+	testing.expect_value(t, len(cleaned), 2)
+	if len(cleaned) == 2 {
+		testing.expect_value(t, cleaned[0], "A=1")
+		testing.expect_value(t, cleaned[1], "=C:=C:\\work")
+	}
+	#if target.OS == .Windows {
+		testing.expect_value(t, named(env_with({"tk_toolbox_kept"}), "TK_TOOLBOX_KEPT"), 0)
+	} else {
+		testing.expect_value(t, named(env_with({"tk_toolbox_kept"}), "TK_TOOLBOX_KEPT"), 1)
+	}
+}
+
+@(test)
+the_exit_code_of_a_process :: proc(t: ^testing.T) {
+	testing.expect_value(t, exit_code({exited = false}), -1)
+	testing.expect_value(t, exit_code({exited = true, exit_code = 3}), 3)
+	testing.expect(t, succeeded({exited = true, exit_code = 0, success = true}))
+	testing.expect(t, !succeeded({exited = true, exit_code = 1, success = true}), "Windows says success for any code")
+	testing.expect(t, !succeeded({exited = false}))
+	#if target.OS == .Windows {
+		testing.expect_value(t, exit_code({exited = true, exit_code = 0xFFFF_FFFF}), -1)
+		testing.expect_value(t, exit_code({exited = true, exit_code = 0xC000_0005}), int(i32(-1073741819)))
+	}
+	_, code := capture(shell("exit 7"))
+	testing.expect_value(t, code, 7)
+}
+
+@(test)
+a_command_run :: proc(t: ^testing.T) {
+	testing.expect(t, run(shell("exit 0")))
+	testing.expect(t, !run(shell("exit 3")), "a code of its own is a failure")
+	testing.expect(t, !run({"tk-toolbox-no-such-program"}), "nothing to start")
+	testing.expect(t, !run(nil), "no command")
+
+	dir := testkit.temp_folder(t, "run")
+	log := fmt.temp("{}/log.txt", dir)
+	_ = os.write_entire_file(log, transmute([]byte)string("before\n"))
+	testing.expect(t, run(shell("echo out && echo err 1>&2"), {log = log, echo = true}))
+	data, _ := os.read_entire_file(log, context.temp_allocator)
+	text := string(data)
+	testing.expect(t, strings.has_prefix(text, "before\n> "), text)
+	testing.expect(t, strings.contains(text, "out") && strings.contains(text, "err"), text)
+
+	began := time.monotonic_now()
+	#if target.OS == .Windows {
+		over := run({"ping", "-n", "60", "127.0.0.1"}, {limit = LIMIT, log = log})
+	} else {
+		over := run({"sleep", "60"}, {limit = LIMIT, log = log})
+	}
+	testing.expect(t, !over, "past its limit: a failure")
+	testing.expect(t, time.monotonic_since(began) < LIMIT_SLACK, "stopped, not waited for")
+
+	// o.env == nil inherits this process's environment.
+	testing.expect(t, os.set_env("TK_TOOLBOX_INHERITED", "inherited_value") == .None)
+	defer _ = os.unset_env("TK_TOOLBOX_INHERITED")
+	env_log := fmt.temp("{}/env.txt", dir)
+	#if target.OS == .Windows {
+		env_line := "echo %TK_TOOLBOX_INHERITED%"
+	} else {
+		env_line := "printf '%s' \"$TK_TOOLBOX_INHERITED\""
+	}
+	testing.expect(t, run(shell(env_line), {log = env_log}))
+	env_data, _ := os.read_entire_file(env_log, context.temp_allocator)
+	testing.expect_value(t, strings.trim_space(string(env_data)), "inherited_value")
+	cap_out, cap_code := capture(shell(env_line))
+	testing.expect_value(t, cap_code, 0)
+	testing.expect_value(t, strings.trim_space(cap_out), "inherited_value")
+}
+
+@(test)
+a_command_captured :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "capture")
+	#if target.OS == .Windows {
+		line := "echo %TK_TOOLBOX_SEEN%&& cd"
+	} else {
+		line := "echo $TK_TOOLBOX_SEEN && pwd"
+	}
+	out, code := capture(shell(line), {dir = dir, env = env_with(nil, "TK_TOOLBOX_SEEN=seen")})
+	testing.expect_value(t, code, 0)
+	lines, _ := strings.split_lines(strings.trim_space(out), context.temp_allocator)
+	testing.expect_value(t, len(lines), 2)
+	if len(lines) == 2 {
+		testing.expect_value(t, strings.trim_space(lines[0]), "seen")
+		testing.expect_value(t, filepath.base_name(strings.trim_space(lines[1])), filepath.base_name(dir))
+	}
+	_, code = capture({"tk-toolbox-no-such-program"})
+	testing.expect_value(t, code, -1)
+}
+
+// Offline: a file as pinned is kept, a file: URL is fetched and checked, a file that does not match is refused and removed.
+@(test)
+a_pinned_file :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "pinned")
+	have := fmt.temp("{}/have.txt", dir)
+	_ = os.write_entire_file(have, transmute([]byte)string("abc"))
+	// as pinned: kept, nothing fetched (the address would not answer)
+	testing.expect_value(t, download_pinned("https://invalid.invalid/abc", have, ABC_SHA256, quiet = true), "")
+	data, _ := os.read_entire_file(have, context.temp_allocator)
+	testing.expect_value(t, string(data), "abc")
+
+	src := fmt.temp("{}/src.txt", dir)
+	_ = os.write_entire_file(src, transmute([]byte)string("abc"))
+	got := fmt.temp("{}/sub/got.txt", dir)
+	testing.expect_value(t, download_pinned(file_url(src), got, ABC_SHA256, quiet = true), "")
+	data, _ = os.read_entire_file(got, context.temp_allocator)
+	testing.expect_value(t, string(data), "abc")
+
+	// a file there that is not as pinned is fetched again
+	_ = os.write_entire_file(got, transmute([]byte)string("old"))
+	log := fmt.temp("{}/log.txt", dir)
+	testing.expect_value(t, download_pinned(file_url(src), got, ABC_SHA256, log = log), "")
+	said, _ := os.read_entire_file(log, context.temp_allocator)
+	testing.expect(t, strings.contains(string(said), "downloading file:"), string(said))
+
+	_ = os.write_entire_file(src, transmute([]byte)string("abd"))
+	bad := fmt.temp("{}/bad.txt", dir)
+	why := download_pinned(file_url(src), bad, ABC_SHA256, quiet = true)
+	testing.expect(t, strings.contains(why, "SHA-256 mismatch"), why)
+	testing.expect(t, !os.exists(bad), "the file that does not match is gone")
+	// No sibling .tmp file is left behind after a mismatch, and an existing file is preserved on failed re-download.
+	entries, _ := os.read_directory(dir, context.temp_allocator)
+	for e in entries { testing.expectf(t, !strings.has_suffix(e.name, ".tmp"), "stray temp file left behind: {}", e.name) }
+	keep := fmt.temp("{}/keep.txt", dir)
+	_ = os.write_entire_file(keep, transmute([]byte)string("keep-old"))
+	why = download_pinned(file_url(src), keep, ABC_SHA256, quiet = true)
+	testing.expect(t, strings.contains(why, "SHA-256 mismatch"), why)
+	kept, _ := os.read_entire_file(keep, context.temp_allocator)
+	testing.expect_value(t, string(kept), "keep-old")
+}
+
+// What GitHub's API says of a release: the id of the asset by its name, whatever the order, as an integer or a float.
+@(test)
+a_release_names_its_assets :: proc(t: ^testing.T) {
+	release := `{"tag_name":"v1","assets":[{"id":11,"name":"a.zip"},{"id":705909133,"name":"formula-linux-amd64-dev.tar.gz"},{"id":12.0,"name":"b.zip"}]}`
+	testing.expect_value(t, release_asset_id(release, "formula-linux-amd64-dev.tar.gz"), "705909133")
+	testing.expect_value(t, release_asset_id(release, "b.zip"), "12")
+	testing.expect_value(t, release_asset_id(release, "missing.zip"), "")
+	testing.expect_value(t, release_asset_id("not json", "a.zip"), "")
+}
+
+// Only a file of a GitHub release goes through the API; anything else is not asked of it (and nothing is written).
+@(test)
+only_a_release_goes_through_the_api :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "api")
+	path := fmt.temp("{}/not_a_release.bin", dir)
+	testing.expect(t, !download_through_api("https://example.com/a/b/releases/download/v1/x.zip", path, quiet = true), "another host")
+	testing.expect(t, !download_through_api("https://github.com/owner/repo/archive/refs/tags/v1.zip", path, quiet = true), "not a release's file")
+	testing.expect(t, !os.exists(path), "nothing written")
+}
+
+// A picture's width from its header: a PNG's, and a WebP's of each kind (lossy, lossless, extended); anything else is not one.
+@(test)
+a_picture_says_its_width :: proc(t: ^testing.T) {
+	png := []u8{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0x05, 0xb3, 0, 0, 0x03, 0x98}
+	riff :: proc(kind: string, rest: []u8) -> []u8 {
+		b := collections.array_make(u8, 0, context.temp_allocator)
+		collections.append_slice(&b, transmute([]u8)("RIFF"))
+		collections.append_slice(&b, []u8{0, 0, 0, 0})
+		collections.append_slice(&b, transmute([]u8)("WEBP"))
+		collections.append_slice(&b, transmute([]u8)(kind))
+		collections.append_slice(&b, []u8{0, 0, 0, 0})
+		collections.append_slice(&b, rest)
+		for b.count < 30 { collections.append(&b, 0) }
+		return collections.to_slice(&b)
+	}
+	lossy := riff("VP8 ", {0, 0, 0, 0x9d, 0x01, 0x2a, 0xb3, 0x05, 0x98, 0x03})        // (frame tag, start code, 1459 then 920)
+	lossless := riff("VP8L", {0x2f, 0xb2, 0x05, 0, 0})                                // (1459 - 1 in its first 14 bits)
+	extended := riff("VP8X", {0, 0, 0, 0, 0xb2, 0x05, 0, 0x97, 0x03, 0})               // (flags, then 1459 - 1 and 920 - 1)
+	for c in ([][]u8{png, lossy, lossless, extended}) {
+		w, ok := image_width(c)
+		testing.expect(t, ok && w == 1459, "1459 pixels wide")
+	}
+	_, ok := image_width(transmute([]u8)string("GIF89a and the rest of a picture"))
+	testing.expect(t, !ok, "not a PNG or a WebP")
+}

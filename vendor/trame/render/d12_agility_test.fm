@@ -1,0 +1,62 @@
+#+build windows
+#module render
+
+@(require) #import "base:runtime"
+@(require) hash :: #import "std:crypto/sha256"
+@(require) hex :: #import "std:encoding/base"
+@(require) #import "std:os"
+@(require) filepath :: #import "std:path"
+#import "std:testing"
+@(require) flate :: #import "../flate"
+#import "std:memory"
+#import "std:strings"
+
+// The device of a test comes from the Agility SDK the test program embeds compressed, through its device factory on the user's
+// cache folder (the program has no D3D12Core.dll beside it), and runs shader model 6.9 (WARP 1.0.22 beside the test programs).
+@(test)
+the_device_comes_from_the_embedded_runtime :: proc(t: ^testing.T) {
+	#if HAS_D3D12 {
+		if !testing.expect(t, len(D12_AGILITY_ZLIB) > 0, "the Agility SDK is embedded compressed (tk fetch_d3d12 before the build)") { return }
+		r: Renderer
+		if !testing.expect(t, init_offscreen(&r, {8, 8}, software = true), "a device") { return }
+		defer destroy(&r)
+		if !is_d3d12(&r) { return }
+		dir, why, _, _ := d3d12_runtime()
+		if !testing.expectf(t, dir != "", "the device factory: {}", why) { return }
+		core, _ := strings.join([]string{dir, D12_CORE_DLL}, "/", context.temp_allocator)
+		testing.expect(t, d12_file_sha256_is(core, D12_AGILITY_SHA256), "the cache holds the pinned runtime")
+		testing.expect(t, filepath.base_name(dir) == D12_AGILITY_SHA256, "in the folder its SHA-256 names")
+		beside, _ := strings.join([]string{d12_exe_dir(), D12_CORE_DLL}, "/", context.temp_allocator)
+		testing.expect(t, !os.exists(beside), "nothing beside the program")
+		highest, fits := d12_shader_model(r.d12.device)
+		testing.expectf(t, fits, "shader model {}, the program's {}", d12_model_text(highest), d12_model_text(D12_SHADER_MODEL))
+	}
+}
+
+// Compressing and decompressing the Agility payload with trame:flate roundtrips identically, rejects corrupt bytes, and shrinks
+// the embedded D3D12Core.dll when present in the build.
+@(test)
+agility_zlib_roundtrip_and_rejection :: proc(t: ^testing.T) {
+	#if HAS_D3D12 {
+		sample, _ := memory.make_slice(u8, 64 * 1024, context.temp_allocator)
+		for i in 0 ..< len(sample) { sample[i] = u8((i * 131 + (i >> 6)) & 0xFF) }
+		compressed := flate.deflate(.Zlib, sample, context.temp_allocator)
+		testing.expect(t, len(compressed) > 0 && len(compressed) < len(sample), "zlib shrinks compressible payload")
+		raw, ok := d12_agility_decompress(compressed, os.heap_allocator())
+		defer memory.free(raw, os.heap_allocator())
+		testing.expect(t, ok && len(raw) == len(sample) && string(raw) == string(sample), "roundtrip matches byte for byte")
+
+		_, empty_ok := d12_agility_decompress(nil, context.temp_allocator)
+		testing.expect(t, !empty_ok, "empty payload is refused")
+		bad := []u8{0x78, 0x9C, 0xFF, 0xFF, 0x00}
+		_, bad_ok := d12_agility_decompress(bad, context.temp_allocator)
+		testing.expect(t, !bad_ok, "corrupt payload is refused")
+
+		if len(D12_AGILITY_ZLIB) > 0 {
+			dll, dll_ok := d12_agility_decompress(D12_AGILITY_ZLIB, os.heap_allocator())
+			defer memory.free(dll, os.heap_allocator())
+			testing.expect(t, dll_ok && len(dll) > len(D12_AGILITY_ZLIB), "embedded D3D12Core.dll.zlib inflates larger than compressed")
+			testing.expect_value(t, render_sha256_hex_bytes(dll), D12_AGILITY_SHA256)
+		}
+	}
+}

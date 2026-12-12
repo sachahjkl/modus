@@ -1,0 +1,63 @@
+#+build linux
+#module platform
+
+// open_path and open_url("file://...") on Linux must run xdg-open rather than sending file:// to
+// org.freedesktop.portal.OpenURI.OpenURI (which rejects file: URIs while call_noreply hides the rejection).
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:threads"
+
+@(test)
+open_path_uses_xdg_open_not_openuri_portal :: proc(t: ^testing.T) {
+	sync.mutex_lock(&env_lock); defer sync.mutex_unlock(&env_lock)
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	dir := fmt.temp("{}/trame_open_path_{}", tmp, os.pid())
+	_ = os.remove_all(dir)
+	if !testing.expect(t, os.make_directory_all(dir) == .None, "make temp dir") { return }
+	defer _ = os.remove_all(dir)
+
+	out_file := fmt.temp("{}/opened.txt", dir)
+	bin := fmt.temp("{}/xdg-open", dir)
+	script := fmt.temp("#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\n", out_file)
+	if !testing.expect(t, os.write_entire_file(bin, transmute([]u8)script) == .None, "write mock xdg-open") { return }
+	if !testing.expect(t, os.chmod(bin, {.Read_User, .Write_User, .Execute_User}) == .None, "chmod mock xdg-open") { return }
+
+	old_path, had_path := os.lookup_env("PATH", context.allocator)
+	defer {
+		if had_path {
+			_ = os.set_env("PATH", old_path)
+			memory.free(old_path, context.allocator)
+		} else {
+			_ = os.unset_env("PATH")
+		}
+	}
+	new_path := had_path ? fmt.temp("{}:{}", dir, old_path) : dir
+	_ = os.set_env("PATH", new_path)
+
+	target := fmt.temp("{}/my photo.png", dir)
+	testing.expect(t, open_path(target), "open_path launches xdg-open")
+	file_uri := fmt.temp("FILE://{}", target)
+	testing.expect(t, open_url(file_uri), "open_url with file: URI launches xdg-open")
+
+	// launch_detached runs xdg-open in the background; wait with a bound for both lines to land.
+	deadline := time.monotonic_advance(time.monotonic_now(), 2 * time.Second)
+	got := ""
+	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
+		if data, err := os.read_entire_file(out_file, context.temp_allocator); err == .None {
+			s := string(data)
+			if strings.count(s, "\n") >= 2 { got = s; break }
+		}
+		threads.sleep(5 * time.Millisecond)
+	}
+	// (two detached launches: either may write first)
+	a := fmt.temp("{}\n{}\n", target, file_uri)
+	b := fmt.temp("{}\n{}\n", file_uri, target)
+	testing.expectf(t, got == a || got == b, "xdg-open got both paths, in any order: {:q}", got)
+}

@@ -1,0 +1,35 @@
+#module testkit
+
+#import "std:sync"
+
+// Reusable thread barrier that releases all waiting threads once `thread_count` arrive.
+Barrier :: struct {
+	mutex:         sync.Mutex,
+	cond:          sync.Cond,
+	index:         int,
+	generation_id: int,
+	thread_count:  int,
+}
+
+barrier_init :: proc(b: ^Barrier, thread_count: int) {
+	b.index = 0
+	b.generation_id = 0
+	b.thread_count = thread_count
+}
+
+barrier_wait :: proc(b: ^Barrier) -> bool {
+	sync.mutex_lock(&b.mutex)
+	defer sync.mutex_unlock(&b.mutex)
+	local_gen := b.generation_id
+	b.index += 1
+	if b.index < b.thread_count {
+		for local_gen == b.generation_id {
+			sync.cond_wait(&b.cond, &b.mutex)
+		}
+		return false
+	}
+	b.index = 0
+	b.generation_id += 1
+	sync.cond_broadcast(&b.cond)
+	return true
+}

@@ -1,0 +1,47 @@
+#module toolbox
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+testkit :: #import "../testkit"
+
+@(private = "file")
+LOCK :: `{"nodes": {"trame": {"flake": false, "locked": {"owner": "sachahjkl", "repo": "trame", "rev": "bcd84069b0ad8da2fc8d7ad7fee6d6f1c39dbb8d", "type": "github"}}, "root": {"inputs": {"trame": "trame"}}}, "root": "root", "version": 7}`
+
+// flake.lock's pin is read; a lock without the toolkit pins nothing, and is not checked.
+@(test)
+the_flake_pin_of_the_toolkit_is_read :: proc(t: ^testing.T) {
+	rev, ok := flake_toolkit_pin(LOCK)
+	testing.expect(t, ok)
+	testing.expect_value(t, rev, "bcd84069b0ad8da2fc8d7ad7fee6d6f1c39dbb8d")
+	_, none := flake_toolkit_pin(`{"nodes": {"root": {}}, "root": "root", "version": 7}`)
+	testing.expect(t, !none, "no toolkit input: no pin")
+	_, junk := flake_toolkit_pin("not json")
+	testing.expect(t, !junk)
+	testing.expect_value(t, flake_toolkit_says("bcd84069b0ad8da2fc8d7ad7fee6d6f1c39dbb8d", "bcd84069b0ad8da2fc8d7ad7fee6d6f1c39dbb8d"), "")
+	mismatch := flake_toolkit_says("bcd84069b0ad8da2fc8d7ad7fee6d6f1c39dbb8d", "0a0f39b8e2d1c0b9a8f7e6d5c4b3a2918071605f")
+	testing.expect(t, mismatch != "", "a submodule moved without its pin")
+	testing.expect(t, strings.contains(mismatch, "github:sachahjkl/trame/0a0f39b8e2d1c0b9a8f7e6d5c4b3a2918071605f"), "mismatch points to the trame repository")
+}
+
+// A submodule's checkout: its .git file names its git folder, whose HEAD is a commit, or a branch in its refs.
+@(test)
+the_head_of_a_submodule_is_read :: proc(t: ^testing.T) {
+	root := testkit.temp_folder(t, "flake")
+	sub := fmt.temp("{}/ext/trame", root)
+	git := fmt.temp("{}/.git/modules/ext/trame", root)
+	testing.expect(t, os.make_directory_all(sub) == .None && os.make_directory_all(fmt.temp("{}/refs/heads", git)) == .None)
+	_ = os.write_entire_file(fmt.temp("{}/.git", sub), transmute([]u8)string("gitdir: ../../.git/modules/ext/trame\n"))
+	_ = os.write_entire_file(fmt.temp("{}/HEAD", git), transmute([]u8)string("bcd84069b0ad8da2fc8d7ad7fee6d6f1c39dbb8d\n"))
+	head, ok := checkout_head(sub)
+	testing.expect(t, ok)
+	testing.expect_value(t, head, "bcd84069b0ad8da2fc8d7ad7fee6d6f1c39dbb8d")
+	_ = os.write_entire_file(fmt.temp("{}/HEAD", git), transmute([]u8)string("ref: refs/heads/master\n"))
+	_ = os.write_entire_file(fmt.temp("{}/refs/heads/master", git), transmute([]u8)string("0a0f39b8e2d1c0b9a8f7e6d5c4b3a2918071605f\n"))
+	head, ok = checkout_head(sub)
+	testing.expect(t, ok)
+	testing.expect_value(t, head, "0a0f39b8e2d1c0b9a8f7e6d5c4b3a2918071605f")
+	_ = os.write_entire_file(fmt.temp("{}/flake.lock", root), transmute([]u8)string(LOCK))
+	testing.expect(t, !flake_toolkit_check({}, root), "the lock pins bcd84069, the submodule is at 0a0f39b8")
+}

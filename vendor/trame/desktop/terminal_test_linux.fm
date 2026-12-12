@@ -1,0 +1,20 @@
+#+build linux
+#module desktop
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:testing"
+
+// $TERMINAL first; else the first terminal of the list found on the PATH; else none.
+@(test)
+the_terminal_chosen :: proc(t: ^testing.T) {
+	testing.expect_value(t, terminal_program("/nowhere", "my-term"), "my-term")
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	dir := fmt.temp("{}/tk_terminal_{}", tmp, os.pid())
+	_ = os.make_directory_all(dir)
+	defer os.remove_all(dir)
+	testing.expect_value(t, terminal_program(dir, ""), "")
+	testing.expect(t, os.write_entire_file(fmt.temp("{}/xterm", dir), []u8{}) == .None)
+	testing.expect(t, os.write_entire_file(fmt.temp("{}/kitty", dir), []u8{}) == .None)
+	testing.expect_value(t, terminal_program(fmt.temp("/nowhere:{}", dir), ""), "kitty")
+}

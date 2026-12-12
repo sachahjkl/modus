@@ -1,0 +1,223 @@
+#module render
+
+#import "std:testing"
+thread :: #import "std:threads"
+vk :: #import "vendor:vulkan"
+#import "../platform"
+#import "std:collections"
+#import "std:memory"
+
+_ :: vk
+_ :: thread
+_ :: platform
+
+// Regression tests for Vulkan backend lifetime, synchronization, validation, and resource bugs.
+
+@(test)
+vk_capture_loss_and_secondary_backing_cleanup :: proc(t: ^testing.T) {
+	#if HAS_VULKAN {
+		r: Renderer
+		if !init_offscreen(&r, {32, 32}, software = true) { testing.fail_now(t, "no software device") }
+		defer destroy(&r)
+		if !is_vulkan(&r) { return }
+		testing.expect(t, capture_request(&r), "capture_request")
+		frame_begin(&r, {1, 0, 0, 1})
+		frame_end(&r)
+		// Simulate device loss before the capture copy completes: capture_poll_raw must retire capture_vbuf via garbage, not free immediately.
+		r.lost = true
+		_, status := capture_poll_raw(&r, context.temp_allocator)
+		testing.expect_value(t, status, Capture_Status.Failed)
+		testing.expect(t, r.vk.capture_vbuf.buffer == 0, "capture_vbuf cleared")
+		testing.expect(t, r.vk.garbage.count > 0, "capture_vbuf deferred to garbage")
+		r.lost = false
+		vk_flush(&r, wait = true)
+
+		// A secondary Vk_Window holding a capture buffer must have it freed before vkDestroyDevice.
+		buf, ok := vk_buffer_make(&r, 64, {.TRANSFER_DST}, true)
+		testing.expect(t, ok, "secondary capture buffer created")
+		sec, _ := memory.new(Vk_Window, context.allocator)
+		sec.capture_vbuf = buf
+		collections.append(&r.vk.backings, sec)
+		destroy(&r)
+		testing.expect(t, sec.capture_vbuf.buffer == 0, "secondary capture_vbuf freed before vkDestroyDevice")
+		memory.free(sec, context.allocator)
+	}
+}
+
+@(test)
+vk_surface_destroy_while_resting_unlinks_backing :: proc(t: ^testing.T) {
+	#if HAS_VULKAN {
+		r: Renderer
+		if !init_offscreen(&r, {32, 32}, software = true) { testing.fail_now(t, "no software device") }
+		defer destroy(&r)
+		if !is_vulkan(&r) { return }
+		s: Surface
+		s.valid = true
+		s.vk_backing, _ = memory.new(Vk_Window, context.allocator)
+		collections.append(&r.vk.backings, s.vk_backing)
+		// Release device to simulate rest while the secondary surface is still alive.
+		vk_flush(&r, wait = true)
+		vk.DeviceWaitIdle(r.vk.device)
+		_, backings := vk_release_device(&r.vk, collections.to_slice(&r.textures))
+		r.vk.backings = backings
+		testing.expect(t, r.vk.device == nil, "resting (no device)")
+		surface_destroy(&r, &s)
+		testing.expect_value(t, r.vk.backings.count, 0)
+		testing.expect(t, s.vk_backing == nil, "backing freed and unlinked")
+	}
+}
+
+@(test)
+vk_per_window_present_counters_isolate_garbage :: proc(t: ^testing.T) {
+	#if HAS_VULKAN {
+		r: Renderer
+		if !init_offscreen(&r, {32, 32}, software = true) { testing.fail_now(t, "no software device") }
+		defer destroy(&r)
+		if !is_vulkan(&r) { return }
+		tex, ok := vk_image_make(&r, {16, 16}, 1, .B8G8R8A8_UNORM, {.SAMPLED}, false)
+		testing.expect(t, ok, "dummy image")
+		vk_flush(&r, wait = true)
+		// Two distinct windows: A (active) and B (in backings).
+		id_a := vk_window_id(&r.vk, &r.vk.window)
+		win_b, _ := memory.new(Vk_Window, context.allocator)
+		defer memory.free(win_b, context.allocator)
+		id_b := vk_window_id(&r.vk, win_b)
+		testing.expect(t, id_a != id_b && id_a != 0 && id_b != 0, "distinct window ids")
+		collections.append(&r.vk.backings, win_b)
+		defer collections.clear(&r.vk.backings)
+		// Queue a sized image owned by window B waiting on B's presents.
+		collections.append(&r.vk.garbage, Vk_Garbage{serial = r.vk.done, window_id = id_b, presents = win_b.presents + VK_RETIRED_PRESENTS, texture = tex})
+		// Advancing window A's presents past VK_RETIRED_PRESENTS must NOT collect window B's image.
+		r.vk.window.presents += VK_RETIRED_PRESENTS * 4
+		vk_garbage_collect(&r.vk)
+		testing.expect_value(t, r.vk.garbage.count, 1)
+		// Advancing window B's own presents collects it.
+		win_b.presents += VK_RETIRED_PRESENTS
+		vk_garbage_collect(&r.vk)
+		testing.expect_value(t, r.vk.garbage.count, 0)
+	}
+}
+
+@(test)
+vk_depth_active_clears_when_ensure_depth_fails :: proc(t: ^testing.T) {
+	#if HAS_VULKAN {
+		r: Renderer
+		if !init_offscreen(&r, {32, 32}, software = true) { testing.fail_now(t, "no software device") }
+		defer destroy(&r)
+		if !is_vulkan(&r) { return }
+		r.depth_asked = true
+		// Simulate Frame N having left r.depth.active = true, then vk_ensure_depth failing on Frame N+1.
+		// One instance with a 0-count batch passes the empty-frame early return without starting a zero-extent render pass.
+		r.depth.active = true
+		insts := [1]Rect_Inst{{dst = {0, 0, 32, 32}, colors = {{1, 0, 0, 1}, {1, 0, 0, 1}, {1, 0, 0, 1}, {1, 0, 0, 1}}, soft = 1, use_tex = KIND_SHAPE, tex_size = 1}}
+		batches := [1]Batch{{clip = {0, 0, 32, 32}, first = 0, count = 0}}
+		saved_size := r.size
+		r.size = {0, 0}
+		vk_frame_submit(&r, Frame_Data{insts = insts[:], batches = batches[:]})
+		testing.expect(t, !r.depth.active, "r.depth.active must be cleared when vk_ensure_depth fails")
+		r.size = saved_size
+	}
+}
+
+@(test)
+vk_worker_validation_messages_merge_to_caller :: proc(t: ^testing.T) {
+	#if HAS_VULKAN {
+		captured: Vk_Said
+		worker := thread.create_and_start_with_poly_data(&captured, proc(out: ^Vk_Said) {
+			vk_said = {}
+			msg := "synthetic validation error"
+			vk_said.first_len = copy(vk_said.first[:], msg)
+			vk_said.count = 2
+			out^ = vk_validation_take()
+		})
+		thread.join(worker)
+		thread.destroy(worker)
+		testing.expect_value(t, captured.count, 2)
+		saved := vk_said
+		vk_said = {}
+		vk_validation_merge(captured)
+		testing.expect_value(t, vk_said.count, 2)
+		testing.expect_value(t, string(vk_said.first[:vk_said.first_len]), "synthetic validation error")
+		vk_said = saved
+	}
+}
+
+@(test)
+vk_ring_reserve_resets_used_when_closed :: proc(t: ^testing.T) {
+	#if HAS_VULKAN {
+		r: Renderer
+		if !init_offscreen(&r, {32, 32}, software = true) { testing.fail_now(t, "no software device") }
+		defer destroy(&r)
+		if !is_vulkan(&r) { return }
+		vk_flush(&r, wait = true)
+		testing.expect(t, !r.vk.open, "command buffer closed after flush")
+		// Simulate an upload that advanced s.used without opening the command buffer, then trigger ring growth.
+		payload := [16]u8{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+		_, _, ok1 := vk_upload(&r, &payload[0], len(payload))
+		testing.expect(t, ok1 && !r.vk.open && r.vk.slots[r.vk.cur].used > 0, "upload advanced used while closed")
+		grow := r.vk.slots[r.vk.cur].ring.size + 4096
+		ok2 := vk_ring_reserve(&r, grow)
+		testing.expect(t, ok2, "ring grew cleanly")
+		testing.expect_value(t, r.vk.slots[r.vk.cur].used, 0)
+	}
+}
+
+@(test)
+vk_surface_drop_remake_in_cpu_stage_preserves_other_window :: proc(t: ^testing.T) {
+	#if CPU_FIRST {
+		r: Renderer
+		h_main := platform.Surface_Handles{backend = .Wayland, display = rawptr(uintptr(0x1111)), surface = rawptr(uintptr(0x2222))}
+		h_sec := platform.Surface_Handles{backend = .Wayland, display = rawptr(uintptr(0x3333)), surface = rawptr(uintptr(0x4444))}
+		h_sec_new := platform.Surface_Handles{backend = .Wayland, display = rawptr(uintptr(0x3333)), surface = rawptr(uintptr(0x5555))}
+		r.cpu.active = true
+		r.surface_handles = h_main
+		r.cpu.init.surface = h_main
+		s: Surface
+		s.valid = true
+		s.surface_handles = h_sec
+		exchange(&r, &s)
+		surface_drop(&r)
+		testing.expect_value(t, r.surface_handles.surface, rawptr(nil))
+		surface_remake(&r, h_sec_new)
+		testing.expect_value(t, r.surface_handles.surface, h_sec_new.surface)
+		exchange(&r, &s)
+		testing.expect_value(t, r.surface_handles.surface, h_main.surface)
+		testing.expect_value(t, r.cpu.init.surface.surface, h_main.surface)
+	}
+}
+
+@(test)
+vk_create_video_target_during_cpu_stage :: proc(t: ^testing.T) {
+	#if CPU_FIRST {
+		r: Renderer
+		r.cpu.active = true
+		collections.append(&r.textures, Texture_Data{})
+		defer {
+			cpu_stage_destroy(&r)
+			collections.destroy(&r.textures)
+		}
+		tex := create_video_target(&r, 32, 32)
+		testing.expect(t, tex != 0, "create_video_target succeeds during CPU stage")
+	}
+}
+
+@(test)
+vk_profile_skips_unsubmitted_slot :: proc(t: ^testing.T) {
+	#if HAS_VULKAN {
+		r: Renderer
+		if !init_offscreen(&r, {32, 32}, software = true) { testing.fail_now(t, "no software device") }
+		defer destroy(&r)
+		if !is_vulkan(&r) { return }
+		if !r.vk.can_timestamp { return }
+		testing.expect(t, r.vk.timestamp_mask != 0, "timestamp_mask computed from timestampValidBits")
+		set_gpu_profile(&r, true)
+		cmd := vk_cmd(&r)
+		vkprof_begin(&r, cmd)
+		vkprof_end(&r, cmd)
+		// Slot 0 was recorded into the open (unsubmitted) command buffer: vkprof_collect must skip it without validation error.
+		vkprof_collect(&r)
+		testing.expect(t, r.vk.pf.count[0] >= 2, "unsubmitted slot was not prematurely cleared")
+		vk_flush(&r, wait = true)
+		vkprof_collect(&r)
+	}
+}

@@ -1,0 +1,126 @@
+#+build windows
+#module render
+
+#import "std:testing"
+win :: #import "std:sys/windows"
+#import "vendor:directx/dxgi"
+
+// Verifies that Direct3D 12 present_frame calls IDXGISwapChain1::Present1 with the exact DXGI_PRESENT_PARAMETERS
+// required by the FLIP_SEQUENTIAL rules, without opening a window or GPU device.
+
+@(private = "file")
+Fake_Present_Call :: struct {
+	sync:        u32,
+	flags:       dxgi.PRESENT,
+	dirty_count: u32,
+	rects:       [MAX_DAMAGE_RECTS]dxgi.RECT,
+	has_scroll:  bool,
+}
+
+@(private = "file")
+Fake_SwapChain :: struct {
+	vtable:       ^dxgi.ISwapChain1_VTable,
+	next_hr:      win.HRESULT,
+	retry_hr:     win.HRESULT,
+	retry:        bool,   // (retry_hr is what the next call returns: S_OK is 0, so a flag says it is set)
+	present_seq:  u32,
+	calls:        [8]Fake_Present_Call,
+	call_count:   int,
+}
+
+@(private = "file")
+fake_present1 :: proc "system" (this: ^dxgi.ISwapChain1, sync: u32, flags: dxgi.PRESENT, params: ^dxgi.PRESENT_PARAMETERS) -> win.HRESULT {
+	f := (^Fake_SwapChain)(this)
+	if f.call_count < len(f.calls) {
+		c := &f.calls[f.call_count]
+		c.sync, c.flags = sync, flags
+		if params != nil {
+			c.dirty_count = params.DirtyRectsCount
+			c.has_scroll = params.pScrollRect != nil || params.pScrollOffset != nil
+			n := min(int(params.DirtyRectsCount), MAX_DAMAGE_RECTS)
+			if params.pDirtyRects != nil {
+				for i in 0 ..< n { c.rects[i] = params.pDirtyRects[i] }
+			}
+		}
+		f.call_count += 1
+	}
+	hr := f.next_hr
+	if f.retry { f.next_hr, f.retry = f.retry_hr, false }
+	if hr == 0 { f.present_seq += 1 }
+	return hr
+}
+
+@(private = "file")
+fake_get_last_present_count :: proc "system" (this: ^dxgi.ISwapChain, out: ^u32) -> win.HRESULT {
+	f := (^Fake_SwapChain)(this)
+	if out != nil { out^ = f.present_seq }
+	return 0
+}
+
+@(private = "file")
+fake_get_frame_statistics :: proc "system" (this: ^dxgi.ISwapChain, out: ^dxgi.FRAME_STATISTICS) -> win.HRESULT {
+	return dxgi.ERROR_FRAME_STATISTICS_DISJOINT
+}
+
+@(test)
+d3d_present_frame_hands_dirty_rects_to_present1 :: proc(t: ^testing.T) {
+	vtable := dxgi.ISwapChain1_VTable{
+		Present1 = fake_present1,
+		idxgiswapchain_vtable = {
+			GetLastPresentCount = fake_get_last_present_count,
+			GetFrameStatistics  = fake_get_frame_statistics,
+		},
+	}
+	fake := Fake_SwapChain{vtable = &vtable}
+	r: Renderer
+	defer present_destroy(&r)
+	r.swapchain = (^dxgi.ISwapChain1)(&fake)
+	r.size = {800, 600}
+	r.buffer_size = {800, 600}
+	r.source_size = {800, 600}
+	r.damage.have_region = true
+	r.damage.count = 2
+	r.damage.rects[0] = {10, 20, 120, 80}
+	r.damage.rects[1] = {700, 500, 850, 650}
+
+	// 1. First present returns DXGI_STATUS_OCCLUDED: must be full-frame and NOT mark presented_full.
+	fake.next_hr = dxgi.STATUS_OCCLUDED
+	testing.expect_value(t, present_frame(&r, true), dxgi.STATUS_OCCLUDED)
+	testing.expect_value(t, fake.call_count, 1)
+	testing.expect_value(t, fake.calls[0].dirty_count, u32(0))
+	testing.expect(t, !r.present.presented_full, "occluded first present did not flip")
+
+	// 2. Second present returns S_OK: still full-frame because the first was occluded, now sets presented_full.
+	fake.next_hr = 0
+	testing.expect_value(t, present_frame(&r, true), win.HRESULT(0))
+	testing.expect_value(t, fake.call_count, 2)
+	testing.expect_value(t, fake.calls[1].dirty_count, u32(0))
+	testing.expect(t, r.present.presented_full, "first S_OK present unlocks dirty rects")
+
+	// 3. Third present: dirty rects are clamped to source_size and handed to Present1.
+	r.source_size = {780, 590}   // simulate SetSourceSize smaller than buffer_size
+	r.present.presented_full = true
+	testing.expect_value(t, present_frame(&r, true), win.HRESULT(0))
+	testing.expect_value(t, fake.call_count, 3)
+	testing.expect_value(t, fake.calls[2].dirty_count, u32(2))
+	testing.expect(t, !fake.calls[2].has_scroll, "no scroll rect set")
+	testing.expect_value(t, fake.calls[2].rects[0], dxgi.RECT{10, 20, 120, 80})
+	testing.expect_value(t, fake.calls[2].rects[1], dxgi.RECT{700, 500, 780, 590})
+
+	// 4. Driver rejects dirty rects with DXGI_ERROR_INVALID_CALL: falls back to a full-frame retry.
+	fake.next_hr = dxgi.ERROR_INVALID_CALL
+	fake.retry_hr, fake.retry = 0, true
+	testing.expect_value(t, present_frame(&r, true), win.HRESULT(0))
+	testing.expect_value(t, fake.call_count, 5)
+	testing.expect_value(t, fake.calls[3].dirty_count, u32(2))
+	testing.expect_value(t, fake.calls[4].dirty_count, u32(0))
+
+	// 5. Tearing present sends DirtyRectsCount = 0 even when presented_full and have_region are true.
+	r.present.tearing_ok = true
+	r.swap_flags = {.ALLOW_TEARING}
+	set_present_mode(&r, .Tearing)
+	testing.expect_value(t, present_frame(&r, false), win.HRESULT(0))
+	testing.expect_value(t, fake.call_count, 6)
+	testing.expect_value(t, fake.calls[5].dirty_count, u32(0))
+	testing.expect(t, .ALLOW_TEARING in fake.calls[5].flags, "tearing flag set")
+}

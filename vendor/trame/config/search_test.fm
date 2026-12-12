@@ -1,0 +1,90 @@
+#module config
+
+#import "std:testing"
+#import "std:collections"
+#import "std:os"
+
+@(private = "file")
+SEARCH_DEFS := [4]Def{
+	{name = "appearance.font_size", description = "Size of the interface's text.", kind = .Int, default = {i = 14}},
+	{name = "appearance.glow", description = "Halos around lit buttons.", kind = .Bool, default = {b = true}},
+	{name = "update.auto", description = "Look for a new version at start.", kind = .Bool, default = {b = true}},
+	{name = "update.channel", description = "Which releases this copy follows.", kind = .String, default = {s = "stable"}},
+}
+
+// Two pages, as a settings dialog draws them: what a query shows, and each page's heading before its first row only.
+@(private = "file")
+shown :: proc(p: ^Prefs, query: string) -> (rows: collections.Array(string), headings: collections.Array(string), found: int) {
+	s: Search
+	search_begin(&s, query)
+	rows = collections.array_make(string, 0, context.temp_allocator)
+	headings = collections.array_make(string, 0, context.temp_allocator)
+	pages := [2]struct { title: string, names: []string }{
+		{"Appearance", {"appearance.font_size", "appearance.glow"}},
+		{"Updates", {"update.auto", "update.channel"}},
+	}
+	for page in pages {
+		search_page(&s, page.title)
+		for name in page.names {
+			show, heading := search_shows(&s, p, name)
+			if heading != "" { collections.append(&headings, heading) }
+			if show { collections.append(&rows, name) }
+		}
+	}
+	return rows, headings, s.found
+}
+
+@(test)
+a_search_shows_what_matches_under_its_page :: proc(t: ^testing.T) {
+	p := prefs_make()
+	defer prefs_destroy(&p)
+	register(&p, SEARCH_DEFS[:])
+
+	rows, headings, found := shown(&p, "")
+	testing.expect_value(t, rows.count, 4)    // no search: everything, and no headings (the page says its title)
+	testing.expect_value(t, headings.count, 0)
+	testing.expect_value(t, found, 0)
+
+	rows, headings, found = shown(&p, "  VERSION start ")   // words in any case and order, in the description
+	testing.expect_value(t, rows.count, 1)
+	testing.expect_value(t, rows.data[0], "update.auto")
+	testing.expect_value(t, headings.count, 1)
+	testing.expect_value(t, headings.data[0], "Updates")
+	testing.expect_value(t, found, 1)
+
+	rows, headings, _ = shown(&p, "appearance")   // a page's title: all of it, its heading once
+	testing.expect_value(t, rows.count, 2)
+	testing.expect_value(t, headings.count, 1)
+
+	rows, headings, found = shown(&p, "nothing like this")
+	testing.expect_value(t, rows.count, 0)
+	testing.expect_value(t, headings.count, 0)
+	testing.expect_value(t, found, 0)
+
+	s: Search
+	search_begin(&s, "glow")
+	search_page(&s, "Appearance")
+	show, _ := search_shows(&s, &p, "no.such.preference")
+	testing.expect(t, !show, "a name that is not registered never shows")
+}
+
+// Each word of a query in any of the fields, in any case; a word in none of them, no match.
+@(test)
+every_word_in_one_of_the_fields :: proc(t: ^testing.T) {
+	TITLE, ID, DIR :: "Kernel build", "ses_e3e01578", "/home/sacha/Projects/opencode_native"
+	testing.expect(t, words_match("", TITLE, ID, DIR), "no query")
+	testing.expect(t, words_match("  ", TITLE, ID, DIR), "spaces only")
+	testing.expect(t, words_match("kernel", TITLE, ID, DIR), "the title")
+	testing.expect(t, words_match("SES_E3E", TITLE, ID, DIR), "the id, in another case")
+	testing.expect(t, words_match("kernel  ses_e3e native", TITLE, ID, DIR), "a word in each field")
+	testing.expect(t, words_match("native kernel", TITLE, ID, DIR), "in any order")
+	testing.expect(t, !words_match("kernel classeur", TITLE, ID, DIR), "a word in none of them")
+	testing.expect(t, !words_match("kernel build ses", TITLE), "a field left out is not searched")
+	// between double quotes, the words are one: in that order, spaces and all
+	testing.expect(t, words_match(`"kernel build"`, TITLE, ID, DIR), "a phrase")
+	testing.expect(t, !words_match(`"build kernel"`, TITLE, ID, DIR), "not in that order")
+	testing.expect(t, words_match(`"Session 2 " ses`, "Session 2 about", "ses_2"), "a phrase and a word")
+	testing.expect(t, !words_match(`"Session 2 "`, "Session 12 about"), "its spaces at its ends dropped, not those inside")
+	testing.expect(t, !words_match(`"session 2 a`, "Session 20 about"), "a quote left open runs to the end")
+	testing.expect(t, words_match(`""  kernel`, TITLE), "an empty phrase is no word")
+}

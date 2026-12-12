@@ -1,0 +1,41 @@
+#module crash
+
+#import "std:testing"
+
+// Wrapped negative displacements and displacements at or past the module's size are rejected.
+@(test)
+symbol_displacement_validation :: proc(t: ^testing.T) {
+	mod_size := u64(0x10_0000)
+	testing.expect(t, symbol_displacement_valid(0, mod_size), "zero displacement")
+	testing.expect(t, symbol_displacement_valid(0x1234, mod_size), "in-module displacement")
+	testing.expect(t, symbol_displacement_valid(mod_size - 1, mod_size), "last byte of module")
+	testing.expect(t, !symbol_displacement_valid(mod_size, mod_size), "equal to module size")
+	testing.expect(t, !symbol_displacement_valid(mod_size + 0x100, mod_size), "past module size")
+	testing.expect(t, !symbol_displacement_valid(u64(1) << 63, mod_size), "sign bit set")
+	testing.expect(t, !symbol_displacement_valid(~u64(0) - 0x42, mod_size), "wrapped negative")
+	// Unknown module size (0) still rejects wrapped negative values.
+	testing.expect(t, symbol_displacement_valid(0x50_0000, 0), "positive with unknown module size")
+	testing.expect(t, !symbol_displacement_valid(u64(1) << 63, 0), "wrapped with unknown module size")
+}
+
+// Picks the smaller valid displacement between primary (DbgHelp) and fallback (COFF), rejecting bogus displacements.
+@(test)
+pick_symbol_source_prefers_valid_and_closer :: proc(t: ^testing.T) {
+	mod_size := u64(0x20_0000)
+	wrapped := u64(0xFFFF_FFFF_FFFF_E100)
+	// Wrapped negative DbgHelp displacement must yield to COFF fallback.
+	testing.expect_value(t, pick_symbol_source(true, wrapped, true, 0x18, mod_size), Symbol_Source.Fallback)
+	// Wrapped negative DbgHelp with no COFF fallback yields nothing.
+	testing.expect_value(t, pick_symbol_source(true, wrapped, false, 0, mod_size), Symbol_Source.None)
+	// Out-of-module DbgHelp displacement yields to COFF fallback.
+	testing.expect_value(t, pick_symbol_source(true, mod_size + 0x10, true, 0x20, mod_size), Symbol_Source.Fallback)
+	// Both valid: COFF wins when closer (e.g. static proc vs coarse PDB entry `main`).
+	testing.expect_value(t, pick_symbol_source(true, 0x4_8000, true, 0x12, mod_size), Symbol_Source.Fallback)
+	// Both valid: Primary wins when closer or tied.
+	testing.expect_value(t, pick_symbol_source(true, 0x10, true, 0x20, mod_size), Symbol_Source.Primary)
+	testing.expect_value(t, pick_symbol_source(true, 0x10, true, 0x10, mod_size), Symbol_Source.Primary)
+	// Only primary valid.
+	testing.expect_value(t, pick_symbol_source(true, 0x40, false, 0, mod_size), Symbol_Source.Primary)
+	// Neither valid.
+	testing.expect_value(t, pick_symbol_source(false, 0, false, 0, mod_size), Symbol_Source.None)
+}

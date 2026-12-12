@@ -1,0 +1,30 @@
+#+build !windows
+#module unwatched
+
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+crashsite :: #import "../crashsite"
+
+// Off Windows no runner takes a caught exception for a crash: the body runs on the test's own thread (on Linux a crash
+// names its place: crashsite). A growing arena backs temp_allocator for the body and its cleanups so tests do not leak
+// temporary allocations across the process.
+run :: proc(t: ^testing.T, body: proc(t: ^testing.T), loc := #caller_location) {
+	crashsite.arm()
+	temp := memory.growing_arena_make(os.page_allocator())
+	defer memory.growing_arena_destroy(&temp)
+	_ctx := context
+	_ctx.temp_allocator = memory.growing_arena_allocator(&temp)
+	context = _ctx
+	first := t.cleanups.length
+	body(t)
+	for i := t.cleanups.length - 1; i >= first; i -= 1 {
+		c := t.cleanups.data[i]
+		t.cleanups.data[i] = {}
+		if c.procedure != nil { c.procedure(c.user_data) }
+	}
+	t.cleanups.length = first
+}
+
+// The body is the test's own: testing.fail_now ends it, with the test.
+end_body :: proc(t: ^testing.T) {}

@@ -1,0 +1,507 @@
+#+build linux
+#module dbus
+
+#import "base:runtime"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:sys/posix"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:os"
+#import "base:intrinsics"
+testkit :: #import "../testkit"
+
+// A call that fails at once, or is answered: a limit it never reaches.
+@(private = "file") TEST_CALL_MS :: 2000
+// What a peer that says nothing is waited for.
+@(private = "file") TEST_SILENCE_MS :: 20
+// More than one, and the list must shrink under the walk of it.
+@(private = "file") TEST_EXPIRED :: 3
+
+@(private = "file") TEST_SOCKET :: "/tmp/trame_dbus_silent_test"
+
+// A connection whose other end is the test: what the bus would send is written there beforehand (the serials are known: each
+// call takes the next).
+@(private = "file")
+test_conn :: proc(t: ^testing.T) -> (c: ^Conn, peer: i32) {
+	pair: [2]i32
+	testing.expect_value(t, (proc "contextless" (_d: linux.Address_Family, _t: linux.Socket_Type, _p: linux.Protocol, _sv: ^[2]i32) -> linux.Errno { _s := i64(intrinsics.syscall(uintptr(53), uintptr(u16(_d)), uintptr(i32(_t)), uintptr(i32(_p)), uintptr(_sv))); return linux.Errno(-_s) if _s < 0 else .NONE })(.UNIX, .STREAM, .HOPOPT, &pair), linux.Errno.NONE)
+	c = (mem.new(Conn, context.allocator) or_else nil)
+	c.allocator = context.allocator
+	c.fd, c.serial, c.state = i32(pair[0]), 1, .Ready
+	c.in_buf = collections.array_make(u8, 0, c.allocator)
+	c.waiters = collections.array_make(Waiter, 0, c.allocator)
+	c.reply_arenas = collections.array_make(^mem.Growing_Arena, 0, c.allocator)
+	c.subs = collections.array_make(Subscription, 0, c.allocator)
+	c.pending = collections.array_make(Pending, 0, c.allocator)
+	c.msg_arena = mem.growing_arena_make(os.page_allocator())
+	set_nonblocking(c.fd)
+	return c, pair[1]
+}
+
+@(private = "file")
+says :: proc(peer: i32, reply_to: u32, text: string) {
+	w := writer_make(context.temp_allocator)
+	w_string(&w, text)
+	linux.send(peer, build_message(100 + reply_to, .Method_Return, 0, "", "", "", ":1.1", "", reply_to, "s", collections.to_slice(&w.buf), context.temp_allocator), {.NOSIGNAL})
+}
+
+@(private = "file")
+signal :: proc(peer: i32, member: string) {
+	w := writer_make(context.temp_allocator)
+	w_string(&w, "the signal's body, long enough to take the place of a reply's in the arena")
+	linux.send(peer, build_message(900, .Signal, 0, "/p", "i.f", member, "", "", 0, "s", collections.to_slice(&w.buf), context.temp_allocator), {.NOSIGNAL})
+}
+
+@(private = "file")
+text_of :: proc(m: ^Message) -> string {
+	r := msg_reader(m)
+	return r_string(&r)
+}
+
+// Hello's reply and NameAcquired arrive in one read: the reply is still there when the call returns.
+@(test)
+a_reply_outlives_the_message_after_it :: proc(t: ^testing.T) {
+	c, peer := test_conn(t)
+	defer { conn_close(c); linux.close(peer) }
+	says(peer, 1, "the reply")
+	signal(peer, "NameAcquired")
+	msg, ok := call(c, "d", "/p", "i.f", "m", "", nil, 2000)
+	testing.expect(t, ok)
+	testing.expect_value(t, text_of(&msg), "the reply")
+	testing.expect_value(t, msg.destination, ":1.1")
+}
+
+// An interactive call carries ALLOW_INTERACTIVE_AUTHORIZATION (4); an ordinary call no flag.
+@(test)
+an_interactive_call_lets_the_service_ask :: proc(t: ^testing.T) {
+	c, peer := test_conn(t)
+	defer { conn_close(c); linux.close(peer) }
+	says(peer, 1, "first")
+	_, ok1 := call(c, "d", "/p", "i.f", "m", "", nil, TEST_CALL_MS, interactive = true)
+	// (a reply is routed only to a call that waits for it)
+	says(peer, 2, "second")
+	_, ok2 := call(c, "d", "/p", "i.f", "m", "", nil, TEST_CALL_MS)
+	testing.expect(t, ok1 && ok2)
+	buf: [4096]u8
+	n, err := linux.recv(peer, buf[:], {})
+	testing.expect_value(t, err, linux.Errno.NONE)
+	first, used, parsed := parse_message(buf[:n], context.temp_allocator)
+	testing.expect(t, parsed)
+	testing.expect_value(t, first.flags, u8(FLAG_ALLOW_INTERACTIVE_AUTHORIZATION))
+	second, _, parsed2 := parse_message(buf[used:n], context.temp_allocator)
+	testing.expect(t, parsed2)
+	testing.expect_value(t, second.flags, u8(0))
+}
+
+@(private = "file")
+Nested :: struct {
+	c:     ^Conn,
+	calls: int,
+	inner: string,
+	ok:    bool,
+}
+
+@(private = "file")
+nested_handler :: proc(user: rawptr, msg: ^Message) {
+	n := (^Nested)(user)
+	n.calls += 1
+	body := text_of(msg)
+	m, ok := call(n.c, "d", "/p", "i.f", "inner", "", nil, 2000)
+	n.ok = ok
+	n.inner = text_of(&m)
+	// (the message the handler was given has not moved under the call)
+	if text_of(msg) != body { n.ok = false }
+}
+
+// A handler calls while a call waits, and the outer reply comes first: both get theirs, and no timeout; the handler is not run
+// again on its own message.
+@(test)
+a_call_within_a_call :: proc(t: ^testing.T) {
+	c, peer := test_conn(t)
+	defer { conn_close(c); linux.close(peer) }
+	n := Nested{c = c}
+	collections.append(&c.subs, Subscription{member = "Now", handler = nested_handler, user = &n})
+	signal(peer, "Now")
+	says(peer, 1, "for the outer call")
+	says(peer, 2, "for the inner call")
+	start := time.monotonic_now()
+	msg, ok := call(c, "d", "/p", "i.f", "outer", "", nil, 2000)
+	testing.expect(t, ok, "the outer call has its reply")
+	testing.expect_value(t, text_of(&msg), "for the outer call")
+	testing.expect(t, n.ok, "the inner call has its reply")
+	testing.expect_value(t, n.inner, "for the inner call")
+	testing.expect_value(t, n.calls, 1)
+	testing.expect(t, time.monotonic_since(start) < time.Second, "no timeout")
+	collections.clear(&c.subs)
+}
+
+@(private = "file")
+Drain :: struct { peer: i32, got: int, want: int }
+
+// A socket full for a moment is waited for: the whole of a message goes.
+@(test)
+a_full_socket_is_waited_for :: proc(t: ^testing.T) {
+	c, peer := test_conn(t)
+	defer { conn_close(c); linux.close(peer) }
+	big := (mem.make_slice(u8, 4 * 1024 * 1024, context.allocator) or_else nil)
+	defer mem.free(big, context.allocator)
+	d := Drain{peer = peer, want = len(big)}
+	th := thread.create_and_start_with_poly_data(&d, proc(d: ^Drain) {
+		thread.sleep(100 * time.Millisecond)
+		buf: [64 * 1024]u8
+		for d.got < d.want {
+			n, err := linux.recv(d.peer, buf[:], {})
+			if err != .NONE || n <= 0 { return }
+			d.got += n
+		}
+	})
+	testing.expect(t, send_all(c.fd, big), "sent")
+	thread.join(th)
+	thread.destroy(th)
+	testing.expect_value(t, d.got, len(big))
+}
+
+@(private = "file")
+Heard :: struct { calls: int, status: Call_Status, nil_msg: bool }
+
+@(private = "file")
+heard :: proc(user: rawptr, status: Call_Status, msg: ^Message) {
+	x := (^Heard)(user)
+	x.calls, x.status, x.nil_msg = x.calls + 1, status, msg == nil
+}
+
+// The bus goes away: a call waiting without a deadline hears of it.
+@(test)
+a_lost_bus_runs_what_waits :: proc(t: ^testing.T) {
+	c, peer := test_conn(t)
+	defer conn_close(c)
+	h: Heard
+	testing.expect(t, call_async(c, "d", "/p", "i.f", "m", "", nil, heard, &h, 0))
+	linux.close(peer)
+	dispatch(c)
+	testing.expect_value(t, h.calls, 1)
+	testing.expect_value(t, h.status, Call_Status.Disconnected)
+	testing.expect(t, h.nil_msg)
+}
+
+// What cannot be a message ends the connection: the next message could never be found in what follows.
+@(test)
+a_broken_stream_ends_the_connection :: proc(t: ^testing.T) {
+	c, peer := test_conn(t)
+	defer { conn_close(c); linux.close(peer) }
+	junk := (mem.make_slice(u8, 32, context.temp_allocator) or_else nil)
+	for &b in junk { b = 'x' }
+	linux.send(peer, junk, {.NOSIGNAL})
+	dispatch(c)
+	testing.expect(t, !conn_alive(c))
+	testing.expect_value(t, c.in_buf.count, 0)
+	// (nothing more is read: what would come now starts anywhere)
+	testing.expect_value(t, conn_fd(c), -1)
+}
+
+// A socket at EOF stays readable: a lost connection gives its fd up, or the window loop's poll(2) never sleeps again.
+@(test)
+a_lost_bus_leaves_nothing_to_poll :: proc(t: ^testing.T) {
+	c, peer := test_conn(t)
+	defer conn_close(c)
+	linux.close(peer)
+	dispatch(c)
+	testing.expect(t, !conn_alive(c))
+	testing.expect_value(t, conn_fd(c), -1)
+	dispatch(c)   // (what the loop does anyway)
+	_, ok := call(c, "d", "/p", "i.f", "m", "", nil, TEST_CALL_MS)
+	testing.expect(t, !ok, "no call on a lost connection")
+	testing.expect(t, !call_noreply(c, "d", "/p", "i.f", "m", "", nil))
+	to := Message{sender = ":1.2", serial = 1}
+	testing.expect(t, !reply_return(c, &to, "", nil))
+}
+
+// A send that fails loses the connection, and what waits hears of it at the next dispatch: nothing will wake it otherwise.
+@(test)
+a_failed_send_runs_what_waits :: proc(t: ^testing.T) {
+	c, peer := test_conn(t)
+	defer conn_close(c)
+	h: Heard
+	testing.expect(t, call_async(c, "d", "/p", "i.f", "m", "", nil, heard, &h, 0))
+	linux.close(peer)
+	testing.expect(t, !call_noreply(c, "d", "/p", "i.f", "m", "", nil), "the peer is gone")
+	testing.expect_value(t, conn_fd(c), -1)
+	dispatch(c)
+	testing.expect_value(t, h.calls, 1)
+	testing.expect_value(t, h.status, Call_Status.Disconnected)
+}
+
+// What had arrived whole before the bus went is still routed, the rest is not kept.
+@(test)
+what_came_before_the_end_is_routed :: proc(t: ^testing.T) {
+	c, peer := test_conn(t)
+	defer conn_close(c)
+	h: Heard
+	testing.expect(t, call_async(c, "d", "/p", "i.f", "m", "", nil, heard, &h, 0))
+	says(peer, 1, "the last reply")
+	cut := [4]u8{'l', 2, 0, 1}
+	linux.send(peer, cut[:], {.NOSIGNAL})
+	linux.close(peer)
+	dispatch(c)
+	dispatch(c)   // (the first read stops short of the EOF)
+	testing.expect_value(t, h.calls, 1)
+	testing.expect_value(t, h.status, Call_Status.Ok)
+	testing.expect(t, !conn_alive(c))
+	testing.expect_value(t, c.in_buf.count, 0)
+}
+
+// The handshake runs on the window's thread: a peer that took the connection and says nothing is given up.
+@(test)
+a_silent_peer_is_given_up :: proc(t: ^testing.T) {
+	c, peer := test_conn(t)
+	defer { conn_close(c); linux.close(peer) }
+	buf: [AUTH_LINE_BYTES]u8
+	start := time.monotonic_now()
+	testing.expect_value(t, read_line(c.fd, buf[:], TEST_SILENCE_MS), "")
+	testing.expect(t, time.monotonic_since(start) < time.Second, "within its limit")
+}
+
+// The whole of it: a listener whose backlog took the connection and that nobody serves.
+@(test)
+a_bus_that_never_answers_is_no_bus :: proc(t: ^testing.T) {
+	listener, err := linux.socket(.UNIX, .STREAM, {}, .HOPOPT)
+	testing.expect_value(t, err, linux.Errno.NONE)
+	defer linux.close(listener)
+	linux.unlink(cstring(raw_data(TEST_SOCKET)))
+	defer linux.unlink(cstring(raw_data(TEST_SOCKET)))
+	sa: linux.Sock_Addr_Un
+	sa.sun_family = .UNIX
+	copy(sa.sun_path[:], string(TEST_SOCKET))
+	testing.expect_value(t, linux.bind(listener, &sa), linux.Errno.NONE)
+	testing.expect_value(t, linux.listen(listener, 1), linux.Errno.NONE)
+	start := time.monotonic_now()
+	testing.expect(t, connect_bus_address("unix:path=" + TEST_SOCKET) == nil)
+	testing.expect(t, time.duration_milliseconds(time.monotonic_since(start)) < 2 * HANDSHAKE_MS, "within the handshake's limit")
+}
+
+@(test)
+a_line_of_the_handshake :: proc(t: ^testing.T) {
+	c, peer := test_conn(t)
+	defer conn_close(c)
+	buf: [AUTH_LINE_BYTES]u8
+	both := "OK 1234\r\nthe next line\r\n"
+	linux.send(peer, transmute([]u8)both, {.NOSIGNAL})
+	testing.expect_value(t, read_line(c.fd, buf[:], TEST_CALL_MS), "OK 1234")
+	testing.expect_value(t, read_line(c.fd, buf[:], TEST_CALL_MS), "the next line")
+	cut := "OK 12"
+	linux.send(peer, transmute([]u8)cut, {.NOSIGNAL})
+	linux.close(peer)
+	testing.expect_value(t, read_line(c.fd, buf[:], TEST_CALL_MS), "")   // (a line cut short is no OK)
+}
+
+@(private = "file")
+Reentry :: struct { c: ^Conn, calls: int }
+
+// A handler of an expired call calls: that dispatches, and the expired calls left go from under the walk that ran it.
+@(test)
+a_timed_out_handler_that_calls :: proc(t: ^testing.T) {
+	c, peer := test_conn(t)
+	defer { conn_close(c); linux.close(peer) }
+	re := Reentry{c = c}
+	for i in 0 ..< TEST_EXPIRED {
+		collections.append(&c.pending, Pending{serial = u32(1000 + i), user = &re, deadline = 1, handler = proc(user: rawptr, status: Call_Status, msg: ^Message) {
+			x := (^Reentry)(user)
+			x.calls += 1
+			call(x.c, "d", "/p", "i.f", "m", "", nil, TEST_SILENCE_MS)
+		}})
+	}
+	dispatch(c)
+	testing.expect_value(t, re.calls, TEST_EXPIRED)
+	testing.expect_value(t, c.pending.count, 0)
+}
+
+// A descriptor goes with its call, in the ancillary data, the message saying how many; a connection that did not get the
+// bus's agreement sends nothing.
+@(test)
+a_descriptor_goes_with_its_call :: proc(t: ^testing.T) {
+	c, peer := test_conn(t)
+	defer { conn_close(c); linux.close(peer) }
+	pipe: [2]i32
+	testing.expect_value(t, linux.pipe2(&pipe, {}), linux.Errno.NONE)
+	defer { linux.close(pipe[0]); linux.close(pipe[1]) }
+	w := writer_make(context.temp_allocator)
+	w_u32(&w, 0)   // (the 'h': the first descriptor)
+	fds := [1]i32{i32(pipe[1])}
+	_, refused := call_with_fds(c, "d", "/p", "i.f", "m", "h", collections.to_slice(&w.buf), fds[:], TEST_SILENCE_MS)
+	testing.expect(t, !refused, "no agreement: nothing sent")
+
+	c.unix_fds = true
+	says(peer, 1, "ok")   // (its answer, ready: the call's serial is 1)
+	_, ok := call_with_fds(c, "d", "/p", "i.f", "m", "h", collections.to_slice(&w.buf), fds[:], TEST_CALL_MS)
+	testing.expect(t, ok, "answered")
+
+	buf: [512]u8
+	control: [8]u64   // (8-byte words: a cmsghdr's alignment)
+	iov := posix.iovec{iov_base = &buf[0], iov_len = len(buf)}
+	msg := posix.msghdr{msg_iov = &iov, msg_iovlen = 1, msg_control = &control[0], msg_controllen = size_of(control)}
+	n := (proc "contextless" (_fd: posix.FD, _msg: ^posix.msghdr, _flags: posix.Msg_Flags) -> int { _r := i64(intrinsics.syscall(linux.SYS_RECVMSG, uintptr(i64(_fd)), uintptr(_msg), uintptr(u32(transmute(i32)_flags)))); return -1 if _r < 0 else int(_r) })(posix.FD(peer), &msg, {})
+	if !testing.expect(t, n > 0, "the call came") { return }
+	cmsg := (^posix.cmsghdr)(&control[0])
+	testing.expect(t, msg.msg_controllen > 0 && cmsg.cmsg_level == posix.SOL_SOCKET && cmsg.cmsg_type == posix.SCM_RIGHTS, "a descriptor with it")
+	got := (^i32)(posix.CMSG_DATA(cmsg))^
+	testing.expect(t, got >= 0 && got != i32(pipe[1]), "the receiver's own copy")
+	if got >= 0 { linux.close(i32(got)) }
+	parsed, _, parsed_ok := parse_message(buf[:n], context.temp_allocator)
+	testing.expect(t, parsed_ok && parsed.signature == "h", "the message reads")
+}
+
+// No message has serial 0: it is what a failed send answers, and the spec forbids it.
+@(test)
+the_serial_wraps_past_zero :: proc(t: ^testing.T) {
+	c, peer := test_conn(t)
+	defer { conn_close(c); linux.close(peer) }
+	c.serial = max(u32)
+	testing.expect(t, call_noreply(c, "d", "/p", "i.f", "m", "", nil))
+	testing.expect(t, call_noreply(c, "d", "/p", "i.f", "m", "", nil), "the one after the last")
+	testing.expect_value(t, c.serial, u32(2))
+}
+
+@(private = "file")
+Mock_Bus :: struct {
+	listener: i32,
+	accepts:  int,
+}
+
+// Speaks SASL EXTERNAL, Hello and ordinary method calls over a Unix socket for one test.
+@(private = "file")
+mock_bus_serve :: proc(b: ^Mock_Bus) {
+	for _ in 0 ..< b.accepts {
+		sa: linux.Sock_Addr_Un
+		peer, err := linux.accept(b.listener, &sa, {})
+		if err != .NONE { return }
+		mock_bus_peer(peer)
+		linux.close(peer)
+	}
+}
+
+@(private = "file")
+mock_bus_peer :: proc(peer: i32) {
+	// credentials NUL byte, AUTH EXTERNAL line, then BEGIN line
+	nul: [1]u8
+	if n, err := linux.recv(peer, nul[:], {}); err != .NONE || n != 1 { return }
+	line_buf: [AUTH_LINE_BYTES]u8
+	if !strings.has_prefix(read_line(i32(peer), line_buf[:], TEST_CALL_MS), "AUTH EXTERNAL ") { return }
+	ok_line := "OK 0123456789abcdef\r\n"
+	if !send_all(i32(peer), transmute([]u8)ok_line) { return }
+	if read_line(i32(peer), line_buf[:], TEST_CALL_MS) != "BEGIN" { return }
+
+	in_buf := collections.array_make(u8, 0, context.temp_allocator)
+	chunk: [4096]u8
+	for {
+		n, err := linux.recv(peer, chunk[:], {})
+		if err == .EINTR { continue }
+		if err != .NONE || n <= 0 { return }
+		collections.append_slice(&in_buf, chunk[:n])
+		for in_buf.count >= MIN_MESSAGE_BYTES {
+			msg, total, parsed := parse_message(collections.to_slice(&in_buf), context.temp_allocator)
+			if !parsed {
+				if total < 0 { return }
+				break
+			}
+			copy(collections.to_slice(&in_buf), collections.to_slice(&in_buf)[total:])
+			_ = collections.resize(&in_buf, in_buf.count - total)
+			if msg.type == .Method_Call && (msg.flags & FLAG_NO_REPLY_EXPECTED) == 0 {
+				says(peer, msg.serial, msg.member == "Hello" ? ":1.42" : "ok")
+			}
+		}
+	}
+}
+
+// Every allocation a connection owns (unique_name, waiters, reply arenas, buffers, subscriptions, exported objects)
+// lives on the allocator passed to connect_bus_address, never leaking into context.allocator (e.g. a test's tracking
+// allocator around the process-global session bus), and conn_close frees every block on that same allocator.
+@(test)
+a_connection_stays_on_its_own_allocator :: proc(t: ^testing.T) {
+	listener, err := linux.socket(.UNIX, .STREAM, {}, .HOPOPT)
+	testing.expect_value(t, err, linux.Errno.NONE)
+	defer linux.close(listener)
+	sock_path := fmt.temp("/tmp/trame_dbus_alloc_test_{}", posix.getpid())
+	sock_cstr := (strings.clone_to_cstring(sock_path, context.temp_allocator) or_else nil)
+	linux.unlink(sock_cstr)
+	defer linux.unlink(sock_cstr)
+	sa: linux.Sock_Addr_Un
+	sa.sun_family = .UNIX
+	copy(sa.sun_path[:], sock_path)
+	testing.expect_value(t, linux.bind(listener, &sa), linux.Errno.NONE)
+	testing.expect_value(t, linux.listen(listener, 4), linux.Errno.NONE)
+
+	bus := Mock_Bus{listener = listener, accepts = 2}
+	th := thread.create_and_start_with_poly_data(&bus, mock_bus_serve)
+	defer { thread.join(th); thread.destroy(th) }
+
+	addr := fmt.temp("unix:path={}", sock_path)
+
+	// 1. Heap-allocated connection (as platform.session_bus opens it) under a tracking context.allocator: zero blocks tracked.
+	; {
+		outer: testkit.Tracking_Allocator
+		testkit.tracking_allocator_init(&outer, context.allocator)
+		defer testkit.tracking_allocator_destroy(&outer)
+
+		saved := context.allocator
+		_ctx_0 := context; _ctx_0.allocator = testkit.tracking_allocator(&outer); context = _ctx_0
+		defer { _ctx_1 := context; _ctx_1.allocator = saved; context = _ctx_1 }
+
+		c := connect_bus_address(addr, os.heap_allocator())
+		if !testing.expect(t, c != nil && conn_name(c) == ":1.42", "connected and Hello answered") { return }
+		testing.expect_value(t, outer.allocation_map.count, 0)
+
+		sub := subscribe(c, "org.test", "/p", "i.f", "Sig", nil, nil)
+		testing.expect(t, sub != 0)
+		export_object(c, "/obj", nil, nil)
+		msg, ok := call(c, "org.test", "/p", "i.f", "Ping", "", nil, TEST_CALL_MS)
+		testing.expect(t, ok && text_of(&msg) == "ok")
+		testing.expect_value(t, outer.allocation_map.count, 0)
+		testing.expect_value(t, outer.bad_free_array.count, 0)
+
+		export_remove(c, "/obj")
+		unsubscribe(c, sub)
+		conn_close(c)
+		testing.expect_value(t, outer.allocation_map.count, 0)
+		testing.expect_value(t, outer.bad_free_array.count, 0)
+	}
+
+	// 2. Explicit tracking allocator for Conn while context.allocator is a separate tracking allocator:
+	//    every Conn allocation lands on conn_track, nothing on outer, and conn_close frees every block cleanly.
+	; {
+		outer: testkit.Tracking_Allocator
+		testkit.tracking_allocator_init(&outer, context.allocator)
+		defer testkit.tracking_allocator_destroy(&outer)
+
+		conn_track: testkit.Tracking_Allocator
+		testkit.tracking_allocator_init(&conn_track, context.allocator)
+		defer testkit.tracking_allocator_destroy(&conn_track)
+
+		saved := context.allocator
+		_ctx_2 := context; _ctx_2.allocator = testkit.tracking_allocator(&outer); context = _ctx_2
+		defer { _ctx_3 := context; _ctx_3.allocator = saved; context = _ctx_3 }
+
+		c := connect_bus_address(addr, testkit.tracking_allocator(&conn_track))
+		if !testing.expect(t, c != nil && conn_name(c) == ":1.42", "connected on conn_track") { return }
+		testing.expect(t, conn_track.allocation_map.count > 0)
+		testing.expect_value(t, outer.allocation_map.count, 0)
+
+		// Leave a subscription, an exported object, and a pending async call live so conn_close cleans them all up.
+		testing.expect(t, subscribe(c, "org.test", "/p", "i.f", "Sig", nil, nil) != 0)
+		export_object(c, "/obj", nil, nil)
+		testing.expect(t, call_async(c, "org.test", "/p", "i.f", "Async", "", nil, nil, nil, TEST_CALL_MS))
+		msg, ok := call(c, "org.test", "/p", "i.f", "Ping", "", nil, TEST_CALL_MS)
+		testing.expect(t, ok && text_of(&msg) == "ok")
+		testing.expect_value(t, outer.allocation_map.count, 0)
+
+		conn_close(c)
+		testing.expect_value(t, outer.allocation_map.count, 0)
+		testing.expect_value(t, outer.bad_free_array.count, 0)
+		testing.expect_value(t, conn_track.allocation_map.count, 0)
+		testing.expect_value(t, conn_track.bad_free_array.count, 0)
+	}
+}

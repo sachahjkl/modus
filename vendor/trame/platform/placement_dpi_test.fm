@@ -1,0 +1,24 @@
+#module platform
+
+#import "std:testing"
+
+@(test)
+rect_on_work_dpi_scales_and_centers_across_mixed_dpi :: proc(t: ^testing.T) {
+	from := [4]int{0, 0, 1920, 1040}
+	to   := [4]int{1920, 0, 2560, 1400}
+
+	// Centered 800x600 window on 100% monitor moving to 150% monitor becomes 1200x900 centered on target.
+	win_100 := [4]int{560, 220, 800, 600}
+	got := rect_on_work_dpi(win_100, from, to, 96, 144)
+	testing.expect_value(t, got, [4]int{1920 + 680, 250, 1200, 900})
+
+	// Large window that would overflow after 1.5x scaling is clamped to target work area, never blown up.
+	big := [4]int{60, 40, 1800, 960}
+	got_big := rect_on_work_dpi(big, from, to, 96, 144)
+	testing.expect(t, got_big[2] <= to[2] && got_big[3] <= to[3], "scaled size fits inside target work area")
+	testing.expect(t, got_big[0] >= to[0] && got_big[0] + got_big[2] <= to[0] + to[2], "X stays inside target work area")
+	testing.expect(t, got_big[1] >= to[1] && got_big[1] + got_big[3] <= to[1] + to[3], "Y stays inside target work area")
+
+	// Equal DPI matches rect_on_work identically.
+	testing.expect_value(t, rect_on_work_dpi(win_100, from, to, 96, 96), rect_on_work(win_100, from, to))
+}

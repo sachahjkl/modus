@@ -1,0 +1,84 @@
+#+build linux
+#module platform
+
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/posix"
+#import "std:testing"
+fsx :: #import "../fsx"
+
+// Linux trash uses fsx.create_unique for atomic numbered .trashinfo slots, skips orphan Trash/files entries without
+// leaving placeholder .trashinfo files, preserves dotfiles, and restores files without overwriting existing paths.
+@(test)
+move_to_trash_uses_unique_names_and_puts_back :: proc(t: ^testing.T) {
+	sync.mutex_lock(&env_lock); defer sync.mutex_unlock(&env_lock)
+	root := fmt.temp("{}/trame_platform_trash_{}", fsx.temp_dir(context.temp_allocator), os.pid())
+	fsx.remove_tree(root)
+	defer fsx.remove_tree(root)
+	data := fsx.path_join(root, "data")
+	work := fsx.path_join(root, "work")
+	testing.expect(t, fsx.make_dirs(data) && fsx.make_dirs(work))
+
+	old_data, had_data := os.lookup_env("XDG_DATA_HOME", context.temp_allocator)
+	os.set_env("XDG_DATA_HOME", data)
+	defer if had_data { os.set_env("XDG_DATA_HOME", old_data) } else { os.unset_env("XDG_DATA_HOME") }
+
+	// First trash of notes.txt claims notes.txt and writes a private .trashinfo record.
+	p1 := fsx.path_join(work, "notes.txt")
+	testing.expect(t, os.write_entire_file(p1, transmute([]u8)string("first")) == .None)
+	t1, ok1 := move_to_trash(p1, context.temp_allocator)
+	testing.expect(t, ok1)
+	testing.expect(t, !os.exists(p1))
+	testing.expect_value(t, filepath.base_name(t1), "notes.txt")
+	info1 := fsx.path_join(fsx.path_join(fsx.path_join(data, "Trash"), "info"), "notes.txt.trashinfo")
+	info1_bytes, err1 := os.read_entire_file(info1, context.temp_allocator)
+	testing.expect(t, err1 == .None)
+	testing.expect(t, strings.contains(string(info1_bytes), "[Trash Info]\nPath=") && strings.contains(string(info1_bytes), "DeletionDate="))
+	st: posix.stat_t
+	if testing.expect(t, posix.lstat((strings.clone_to_cstring(info1, context.temp_allocator) or_else nil), &st) == .OK) {
+		others := posix.mode_t{.IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH}
+		testing.expect_value(t, st.st_mode & others, posix.mode_t{})
+	}
+
+	// Second trash of a file with the same name claims the next numbered slot without overwriting the first.
+	testing.expect(t, os.write_entire_file(p1, transmute([]u8)string("second")) == .None)
+	t2, ok2 := move_to_trash(p1, context.temp_allocator)
+	testing.expect(t, ok2)
+	testing.expect_value(t, filepath.base_name(t2), "notes.txt (2)")
+	info2 := fsx.path_join(fsx.path_join(fsx.path_join(data, "Trash"), "info"), "notes.txt (2).trashinfo")
+	testing.expect(t, os.exists(info2))
+
+	// Dotfiles keep their leading dot intact when numbered.
+	dot := fsx.path_join(work, ".bashrc")
+	testing.expect(t, os.write_entire_file(dot, transmute([]u8)string("dot1")) == .None)
+	td1, dok1 := move_to_trash(dot, context.temp_allocator)
+	testing.expect(t, dok1)
+	testing.expect_value(t, filepath.base_name(td1), ".bashrc")
+	testing.expect(t, os.write_entire_file(dot, transmute([]u8)string("dot2")) == .None)
+	td2, dok2 := move_to_trash(dot, context.temp_allocator)
+	testing.expect(t, dok2)
+	testing.expect_value(t, filepath.base_name(td2), ".bashrc (2)")
+
+	// An orphan entry in Trash/files without a .trashinfo is skipped, and no stray placeholder .trashinfo stays behind.
+	files_dir := fsx.path_join(fsx.path_join(data, "Trash"), "files")
+	info_dir := fsx.path_join(fsx.path_join(data, "Trash"), "info")
+	testing.expect(t, os.write_entire_file(fsx.path_join(files_dir, "orphan.txt"), transmute([]u8)string("orphan")) == .None)
+	po := fsx.path_join(work, "orphan.txt")
+	testing.expect(t, os.write_entire_file(po, transmute([]u8)string("real")) == .None)
+	to, oko := move_to_trash(po, context.temp_allocator)
+	testing.expect(t, oko)
+	testing.expect_value(t, filepath.base_name(to), "orphan.txt (2)")
+	testing.expect(t, !os.exists(fsx.path_join(info_dir, "orphan.txt.trashinfo")))
+	testing.expect(t, os.exists(fsx.path_join(info_dir, "orphan.txt (2).trashinfo")))
+
+	// put_back restores the trashed file, removes its .trashinfo, and refuses to overwrite an existing destination.
+	testing.expect(t, put_back(t2, p1))
+	testing.expect(t, !os.exists(info2))
+	got, gerr := os.read_entire_file(p1, context.temp_allocator)
+	testing.expect(t, gerr == .None && string(got) == "second")
+	testing.expect(t, !put_back(t1, p1))
+	testing.expect(t, os.exists(t1) && os.exists(info1))
+}

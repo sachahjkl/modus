@@ -1,0 +1,55 @@
+#module render
+
+#import "std:math"
+#import "std:testing"
+
+@(private = "file")
+frac :: proc(x: f32) -> f32 { return x - math.floor(x) }
+
+@(private = "file")
+bilinear_var :: proc(u: f32) -> f32 { f := frac(u); return f * (1 - f) }
+
+// Forward 1D variance of the 5-tap Kawase downsample centered on an integer texel corner (tc = 0).
+@(private = "file")
+kawase_down_var_1d :: proc(d: f32) -> f32 {
+	return 0.5 * d * d + 0.5 * 0.25 + 0.25 * (bilinear_var(0.5 - d) + bilinear_var(0.5 + d))
+}
+
+// Forward 1D variance of the 9-tap separable tent upsample centered on a quarter texel (tc = 0.25).
+@(private = "file")
+kawase_up_var_1d :: proc(o: f32) -> f32 {
+	return 0.5 * o * o + 0.5 * (3.0 / 16.0) + 0.25 * (bilinear_var(0.75 - o) + bilinear_var(0.75 + o))
+}
+
+@(test)
+kawase_offset_inverses_match_forward_variance :: proc(t: ^testing.T) {
+	// downsample inverse: exact on [0.25, 2.25]
+	for i in 0 ..= 20 {
+		v := 0.25 + f32(i) * 0.1
+		d := kawase_down_offset(v)
+		got := kawase_down_var_1d(d)
+		testing.expectf(t, abs(got - v) < 1e-4, "down_offset({}) = {} gives var {}", v, d, got)
+	}
+	// upsample inverse: exact on [0.1875, 2.1875]
+	for i in 0 ..= 20 {
+		v := 0.1875 + f32(i) * 0.1
+		o := kawase_up_offset(v)
+		got := kawase_up_var_1d(o)
+		testing.expectf(t, abs(got - v) < 1e-4, "up_offset({}) = {} gives var {}", v, o, got)
+	}
+	// combined 2-level pyramid variance: 5 * v_down + 20 * v_up == rem_tex_var across the working octave (3.5..7.0)^2
+	prev_o: f32
+	for i in 0 ..= 40 {
+		rem := KAWASE_MIN_TEX_VAR + f32(i) * 1.0
+		d, o := kawase_offsets(rem)
+		total := 5 * kawase_down_var_1d(d) + 20 * kawase_up_var_1d(o)
+		testing.expectf(t, abs(total - rem) < 1e-3, "kawase_offsets({}) -> ({}, {}) gives var {}", rem, d, o, total)
+		testing.expectf(t, d >= 1.0 && o >= prev_o - 1e-5, "monotone offsets at {}: d={} o={} (prev {})", rem, d, o, prev_o)
+		prev_o = o
+	}
+	// composite bilinear variance
+	testing.expect_value(t, kawase_composite_var_px(1), f32(0))
+	testing.expectf(t, abs(kawase_composite_var_px(0.5) - 0.5) < 1e-5, "scale 0.5")
+	testing.expectf(t, abs(kawase_composite_var_px(0.25) - 2.5) < 1e-5, "scale 0.25")
+	testing.expectf(t, abs(kawase_composite_var_px(0.125) - 10.5) < 1e-5, "scale 0.125")
+}

@@ -1,0 +1,5 @@
+#+build !linux
+#module crashsite
+
+// Off Linux: nothing to arm (Windows: trame:testkit/unwatched names the module and offset).
+arm :: proc() {}

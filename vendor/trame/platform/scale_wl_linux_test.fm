@@ -1,0 +1,417 @@
+#+build linux
+#module platform
+
+// The first frame's scale on Wayland (wl_scale_guess), over a fake compositor that sends wp_fractional_scale's preferred
+// scale only after the surface's first buffer, as many compositors do. A first buffer at the output's integer scale (2)
+// then at 1.875 is the jump a person sees at the start of every program.
+
+#import "base:runtime"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/posix"
+#import "std:testing"
+thread :: #import "std:threads"
+#import "std:collections"
+#import "std:os"
+#import "std:sys/linux"
+
+@(private = "file") SCALE_WINDOWS_MAX :: 4
+@(private = "file") SCALE_LOGICAL :: [2]int{800, 600}
+
+@(private = "file")
+Fake_Scale_Output :: struct {
+	mode:    [2]i32,
+	logical: [2]i32,   // zxdg_output_v1's size
+	scale:   i32,      // wl_output's integer scale
+}
+
+// What the fake compositor says, and when. A window is its role's order (1 is the first window shown).
+@(private = "file")
+Fake_Scale_Setup :: struct {
+	outputs:            []Fake_Scale_Output,
+	compositor_version: u32,                       // 6: wl_surface.preferred_buffer_scale
+	enter:              [SCALE_WINDOWS_MAX]int,    // the output (1-based) each window enters before its first configure
+	buffer_scale:       [SCALE_WINDOWS_MAX]i32,    // wl_surface.preferred_buffer_scale before its first configure
+	pointer_on:         int,                       // the window the pointer enters at its first configure (0: none)
+	preferred:          u32,                       // preferred_scale (120ths) at each surface's first attach (0: never)
+}
+
+@(private = "file")
+Fake_Scale_Server :: struct {
+	listener: posix.FD,
+	setup:    Fake_Scale_Setup,
+}
+
+@(private = "file")
+Fake_Arg :: union { u32, i32, string }
+
+@(private = "file")
+fake_scale_put :: proc(buf: []u8, at: ^int, v: u32) {
+	buf[at^], buf[at^ + 1], buf[at^ + 2], buf[at^ + 3] = u8(v), u8(v >> 8), u8(v >> 16), u8(v >> 24)
+	at^ += 4
+}
+
+@(private = "file")
+fake_scale_send :: proc(fd: posix.FD, obj: u32, opcode: u16, args: ..Fake_Arg) {
+	buf: [256]u8
+	at := 8
+	for a in args {
+		switch v in a {
+		case u32: fake_scale_put(buf[:], &at, v)
+		case i32: fake_scale_put(buf[:], &at, u32(v))
+		case string:
+			fake_scale_put(buf[:], &at, u32(len(v) + 1))
+			copy(buf[at:], v)
+			at += (len(v) + 1 + 3) &~ 3
+		}
+	}
+	head := 0
+	fake_scale_put(buf[:], &head, obj)
+	fake_scale_put(buf[:], &head, u32(at) << 16 | u32(opcode))
+	posix.send(fd, &buf[0], uint(at), {})
+}
+
+@(private = "file")
+fake_scale_u32 :: proc(buf: []u8, at: int) -> u32 {
+	return u32(buf[at]) | u32(buf[at + 1]) << 8 | u32(buf[at + 2]) << 16 | u32(buf[at + 3]) << 24
+}
+
+@(private = "file")
+fake_scale_server_proc :: proc(data: rawptr) {
+	s := (^Fake_Scale_Server)(data)
+	c := (proc "contextless" (_fd: posix.FD, _addr: ^posix.sockaddr, _len: ^posix.socklen_t) -> posix.FD { _r := linux.socket_accept(i32(_fd), rawptr(_addr), (^u32)(_len), 0); return -1 if _r < 0 else posix.FD(_r) })(s.listener, nil, nil)
+	if c < 0 { return }
+	defer posix.close(c)
+	setup := s.setup
+
+	// the registry's names
+	COMPOSITOR :: 1; SEAT :: 2; WM_BASE :: 3; VIEWPORTER :: 4; FRACTIONAL :: 5; XDG_OUTPUT :: 6; OUTPUT_0 :: 10
+
+	registry, seat, wm_base, fractional_manager, xdg_output_manager, pointer: u32
+	output_ids: [4]u32
+	Role :: struct { surface, xdg_surface, toplevel, fractional: u32, configured, attached: bool }
+	roles: [SCALE_WINDOWS_MAX]Role
+	role_count := 0
+	fractions: [16][2]u32   // a surface, its wp_fractional_scale_v1 (asked before the role)
+	fraction_count := 0
+	serial := u32(1)
+
+	for {
+		head: [8]u8
+		if posix.recv(c, &head[0], 8, {.WAITALL}) != 8 { break }
+		obj := fake_scale_u32(head[:], 0)
+		opcode := u16(fake_scale_u32(head[:], 4) & 0xffff)
+		size := int(fake_scale_u32(head[:], 4) >> 16)
+		body: [512]u8
+		if size > 8 {
+			if size - 8 > len(body) { break }
+			if int(posix.recv(c, &body[0], uint(size - 8), {.WAITALL})) != size - 8 { break }
+		}
+		arg0, arg1 := fake_scale_u32(body[:], 0), fake_scale_u32(body[:], 4)
+
+		switch {
+		case obj == 1 && opcode == 0: // wl_display.sync
+			fake_scale_send(c, arg0, 0, u32(0))
+			fake_scale_send(c, 1, 1, arg0)   // wl_display.delete_id
+		case obj == 1 && opcode == 1: // wl_display.get_registry
+			registry = arg0
+			fake_scale_send(c, registry, 0, u32(COMPOSITOR), "wl_compositor", setup.compositor_version)
+			fake_scale_send(c, registry, 0, u32(SEAT), "wl_seat", u32(5))
+			fake_scale_send(c, registry, 0, u32(WM_BASE), "xdg_wm_base", u32(4))
+			fake_scale_send(c, registry, 0, u32(VIEWPORTER), "wp_viewporter", u32(1))
+			fake_scale_send(c, registry, 0, u32(FRACTIONAL), "wp_fractional_scale_manager_v1", u32(1))
+			for _, i in setup.outputs { fake_scale_send(c, registry, 0, u32(OUTPUT_0 + i), "wl_output", u32(2)) }
+			// (after the outputs: the client asks their xdg-outputs when the manager comes)
+			fake_scale_send(c, registry, 0, u32(XDG_OUTPUT), "zxdg_output_manager_v1", u32(3))
+		case obj == registry && opcode == 0: // wl_registry.bind(name, interface, version, id)
+			padded := int((arg1 + 3) &~ 3)
+			id := fake_scale_u32(body[:], 8 + padded + 4)
+			switch {
+			case arg0 == SEAT:
+				seat = id
+				fake_scale_send(c, seat, 0, u32(setup.pointer_on > 0 ? 1 : 0))   // capabilities: the pointer
+			case arg0 == WM_BASE: wm_base = id
+			case arg0 == FRACTIONAL: fractional_manager = id
+			case arg0 == XDG_OUTPUT: xdg_output_manager = id
+			case arg0 >= OUTPUT_0 && int(arg0 - OUTPUT_0) < len(setup.outputs):
+				i := int(arg0 - OUTPUT_0)
+				o := setup.outputs[i]
+				output_ids[i] = id
+				fake_scale_send(c, id, 0, i32(0), i32(0), i32(600), i32(340), i32(0), "fake", fmt.temp("OUT-{}", i), i32(0))   // geometry
+				fake_scale_send(c, id, 1, u32(3), o.mode.x, o.mode.y, i32(60000))   // mode: current and preferred
+				fake_scale_send(c, id, 3, o.scale)
+				fake_scale_send(c, id, 2)   // done
+			}
+		case obj == xdg_output_manager && opcode == 1: // get_xdg_output(id, output)
+			x := i32(0)
+			for oid, i in output_ids[:len(setup.outputs)] {
+				o := setup.outputs[i]
+				if oid == arg1 {
+					fake_scale_send(c, arg0, 0, x, i32(0))                 // logical_position
+					fake_scale_send(c, arg0, 1, o.logical.x, o.logical.y)  // logical_size
+					fake_scale_send(c, arg1, 2)                            // wl_output.done (xdg-output v3)
+				}
+				x += o.logical.x
+			}
+		case obj == seat && opcode == 0: // get_pointer
+			pointer = arg0
+		case obj == fractional_manager && opcode == 1: // get_fractional_scale(id, surface)
+			if fraction_count < len(fractions) {
+				fractions[fraction_count] = {arg1, arg0}
+				fraction_count += 1
+			}
+		case obj == wm_base && opcode == 2: // get_xdg_surface(id, surface)
+			if role_count < len(roles) {
+				r := Role{surface = arg1, xdg_surface = arg0}
+				for f in fractions[:fraction_count] { if f[0] == r.surface { r.fractional = f[1] } }
+				roles[role_count] = r
+				role_count += 1
+			}
+		case:
+			for &r, i in roles[:role_count] {
+				switch {
+				case obj == r.xdg_surface && opcode == 1: // get_toplevel
+					r.toplevel = arg0
+				case obj == r.surface && opcode == 1 && !r.attached: // attach: the first buffer
+					r.attached = true
+					if setup.preferred > 0 && r.fractional != 0 { fake_scale_send(c, r.fractional, 0, setup.preferred) }
+				case obj == r.surface && opcode == 6 && r.toplevel != 0 && !r.configured: // the role's first commit
+					r.configured = true
+					// (what a compositor may say of a surface before its first buffer)
+					if e := setup.enter[i]; e > 0 { fake_scale_send(c, r.surface, 0, output_ids[e - 1]) }
+					if b := setup.buffer_scale[i]; b > 0 { fake_scale_send(c, r.surface, 2, b) }
+					if setup.pointer_on == i + 1 && pointer != 0 {
+						fake_scale_send(c, pointer, 0, serial, r.surface, i32(10 * 256), i32(10 * 256))   // enter
+						fake_scale_send(c, pointer, 5)   // frame
+						serial += 1
+					}
+					fake_scale_send(c, r.toplevel, 0, i32(0), i32(0), u32(0))   // configure: no size, no state
+					fake_scale_send(c, r.xdg_surface, 0, serial)
+					serial += 1
+				}
+			}
+		}
+	}
+}
+
+@(private = "file")
+Fake_Scale_Client :: struct {
+	windows: int,
+	first:   [SCALE_WINDOWS_MAX][2]int,   // each window's size when its first buffer is attached
+	after:   [SCALE_WINDOWS_MAX][2]int,   // and once the compositor's preferred scale came
+	opened:  int,
+}
+
+// Opens windows one after the other, each shown and given its first buffer, over a fake compositor.
+@(private = "file")
+run_fake_scale :: proc(t: ^testing.T, setup: Fake_Scale_Setup, windows: int) -> (cli: Fake_Scale_Client) {
+	sync.mutex_lock(&env_lock); defer sync.mutex_unlock(&env_lock)   // (as run_fake_wayland_drag: one fake compositor at a time)
+	path := fmt.temp("/tmp/trame_scale_{}", posix.getpid())
+	cpath := (strings.clone_to_cstring(path, context.temp_allocator) or_else nil)
+	posix.unlink(cpath)
+	defer posix.unlink(cpath)
+
+	sock := posix.socket(.UNIX, .STREAM)
+	if !testing.expect(t, sock >= 0, "unix socket created") { return }
+	defer posix.close(sock)
+	addr: posix.sockaddr_un
+	addr.sun_family = .UNIX
+	copy(addr.sun_path[:], path)
+	if !testing.expect(t, (proc "contextless" (_fd: posix.FD, _addr: ^posix.sockaddr, _len: posix.socklen_t) -> posix.Result { return .OK if linux.socket_bind(i32(_fd), rawptr(_addr), u32(_len)) == 0 else .FAIL })(sock, (^posix.sockaddr)(&addr), size_of(addr)) == .OK, "unix socket bound") { return }
+	if !testing.expect(t, (proc "contextless" (_fd: posix.FD, _bl: i32) -> posix.Result { return .OK if linux.socket_listen(i32(_fd), _bl) == 0 else .FAIL })(sock, 2) == .OK, "unix socket listening") { return }
+
+	srv := Fake_Scale_Server{listener = sock, setup = setup}
+	server := thread.create_and_start_with_data(rawptr(&srv), fake_scale_server_proc)
+
+	old_wl := posix.getenv("WAYLAND_DISPLAY")
+	old_copy := old_wl != nil ? (strings.clone(string(old_wl), context.temp_allocator) or_else "") : ""
+	had_old := old_wl != nil
+	_ = os.set_env(string("WAYLAND_DISPLAY"), string(cpath))
+	defer {
+		if had_old {
+			_ = os.set_env(string("WAYLAND_DISPLAY"), string((strings.clone_to_cstring(old_copy, context.temp_allocator) or_else nil)))
+		} else {
+			_ = os.unset_env(string("WAYLAND_DISPLAY"))
+		}
+	}
+
+	cli.windows = windows
+	client := thread.create_and_start_with_data(rawptr(&cli), proc(data: rawptr) {
+		_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+		c := (^Fake_Scale_Client)(data)
+		opened: [SCALE_WINDOWS_MAX]^Window
+		for i in 0 ..< c.windows {
+			w := open_window("scale", SCALE_LOGICAL)
+			if w == nil { break }
+			opened[i] = w
+			show_window(w)
+			// (the renderer's first buffer has this size; a null one stands for it)
+			c.first[i] = w.size
+			st := wl_state(w)
+			wl.proxy_marshal_flags(st.surface, WL_SURFACE_ATTACH, nil, wl.proxy_get_version(st.surface), 0, nil, i32(0), i32(0))
+			wl.proxy_marshal_flags(st.surface, WL_SURFACE_COMMIT, nil, wl.proxy_get_version(st.surface), 0)
+			wl.display_roundtrip(wlc.display)
+			c.after[i] = w.size
+			c.opened += 1
+		}
+		for w in opened { if w != nil { destroy_window(w) } }
+		if wlc.display != nil {
+			wl.display_roundtrip(wlc.display)
+			wl.display_disconnect(wlc.display)
+			wlc.display = nil
+		}
+		wlc.link = .Lost
+		collections.destroy(&wlc.windows)
+		collections.destroy(&wlc.outputs)
+		collections.destroy(&wlc.toplevels)
+		wlc = {}
+		mem.free_all(context.temp_allocator)
+	})
+	thread.join(client)
+	thread.destroy(client)
+	thread.join(server)
+	thread.destroy(server)
+	return
+}
+
+@(private = "file")
+scaled :: proc(k: f32) -> [2]int {
+	return {int(f32(SCALE_LOGICAL.x) * k + 0.5), int(f32(SCALE_LOGICAL.y) * k + 0.5)}
+}
+
+@(private = "file") SCREEN_1440P :: Fake_Scale_Output{mode = {2560, 1440}, logical = {2560, 1440}, scale = 1}
+@(private = "file") SCREEN_4K :: Fake_Scale_Output{mode = {3840, 2160}, logical = {2048, 1152}, scale = 2}   // 1.875
+
+// One output of 1.875 (wl_output says 2), the preferred scale after the first buffer: the first buffer is at 1.875, and
+// stays.
+@(test)
+wayland_first_buffer_at_the_output_fractional_scale :: proc(t: ^testing.T) {
+	if !wayland_lib().ok { return }
+	outputs := []Fake_Scale_Output{{mode = {3000, 1800}, logical = {1600, 960}, scale = 2}}
+	c := run_fake_scale(t, {outputs = outputs, compositor_version = 4, preferred = 225}, 1)
+	if !testing.expect_value(t, c.opened, 1) { return }
+	testing.expect_value(t, c.first[0], scaled(1.875))
+	testing.expect_value(t, c.after[0], scaled(1.875))
+}
+
+// Two outputs, the first at 1, the second at 1.875: each sign of the compositor or of the program names the second.
+@(test)
+wayland_first_buffer_scale_of_the_output_named :: proc(t: ^testing.T) {
+	if !wayland_lib().ok { return }
+	two := []Fake_Scale_Output{SCREEN_1440P, SCREEN_4K}
+
+	// the surface entered the second output before its first buffer
+	c := run_fake_scale(t, {outputs = two, compositor_version = 4, enter = {2, 0, 0, 0}, preferred = 225}, 1)
+	if testing.expect_value(t, c.opened, 1) {
+		testing.expect_value(t, c.first[0], scaled(1.875))
+		testing.expect_value(t, c.after[0], scaled(1.875))
+	}
+
+	// wl_surface v6: its integer preferred buffer scale (2) is the second output's only
+	if wl.compositor_interface.version >= 6 {
+		c = run_fake_scale(t, {outputs = two, compositor_version = 6, buffer_scale = {2, 0, 0, 0}}, 1)
+		if testing.expect_value(t, c.opened, 1) { testing.expect_value(t, c.first[0], scaled(1.875)) }
+	} else {
+		testing.fail_now(t, "libwayland-client has no wl_surface v6")
+	}
+
+	// two windows on the first output, one on the second under the pointer: the next window opens by the pointer
+	c = run_fake_scale(t, {outputs = two, compositor_version = 4, enter = {1, 1, 2, 0}, pointer_on = 3}, 4)
+	if testing.expect_value(t, c.opened, 4) {
+		testing.expect_value(t, c.first[0], scaled(1))
+		testing.expect_value(t, c.first[2], scaled(1.875))
+		testing.expect_value(t, c.first[3], scaled(1.875))
+	}
+
+	// the first window got 1.875 from the compositor after its first buffer (no other sign): the second opens at it
+	c = run_fake_scale(t, {outputs = two, compositor_version = 4, preferred = 225}, 2)
+	if testing.expect_value(t, c.opened, 2) {
+		testing.expect_value(t, c.first[0], scaled(1))
+		testing.expect_value(t, c.after[0], scaled(1.875))
+		testing.expect_value(t, c.first[1], scaled(1.875))
+	}
+
+	// no sign but where the program's windows are: the second output, where the one window that entered one is
+	c = run_fake_scale(t, {outputs = two, compositor_version = 4, enter = {2, 0, 0, 0}}, 2)
+	if testing.expect_value(t, c.opened, 2) { testing.expect_value(t, c.first[1], scaled(1.875)) }
+}
+
+// Hiding a window that received preferred_scale on output 1 (1x) and showing it again on output 2 (1.875x) must reset
+// st.scale_given in wl_surface_make so wl_surface_enter updates dpi_scale before the first buffer.
+@(test)
+wayland_hide_show_resets_scale_given :: proc(t: ^testing.T) {
+	if !wayland_lib().ok { return }
+	sync.mutex_lock(&env_lock); defer sync.mutex_unlock(&env_lock)
+	path := fmt.temp("/tmp/trame_scale_res_{}", posix.getpid())
+	cpath := (strings.clone_to_cstring(path, context.temp_allocator) or_else nil)
+	posix.unlink(cpath)
+	defer posix.unlink(cpath)
+
+	sock := posix.socket(.UNIX, .STREAM)
+	if !testing.expect(t, sock >= 0, "unix socket created") { return }
+	defer posix.close(sock)
+	addr: posix.sockaddr_un
+	addr.sun_family = .UNIX
+	copy(addr.sun_path[:], path)
+	if !testing.expect(t, (proc "contextless" (_fd: posix.FD, _addr: ^posix.sockaddr, _len: posix.socklen_t) -> posix.Result { return .OK if linux.socket_bind(i32(_fd), rawptr(_addr), u32(_len)) == 0 else .FAIL })(sock, (^posix.sockaddr)(&addr), size_of(addr)) == .OK, "unix socket bound") { return }
+	if !testing.expect(t, (proc "contextless" (_fd: posix.FD, _bl: i32) -> posix.Result { return .OK if linux.socket_listen(i32(_fd), _bl) == 0 else .FAIL })(sock, 2) == .OK, "unix socket listening") { return }
+
+	two := []Fake_Scale_Output{SCREEN_1440P, SCREEN_4K}
+	srv := Fake_Scale_Server{listener = sock, setup = {outputs = two, compositor_version = 4, enter = {1, 2, 0, 0}, preferred = 120}}
+	server := thread.create_and_start_with_data(rawptr(&srv), fake_scale_server_proc)
+
+	old_wl := posix.getenv("WAYLAND_DISPLAY")
+	old_copy := old_wl != nil ? (strings.clone(string(old_wl), context.temp_allocator) or_else "") : ""
+	had_old := old_wl != nil
+	_ = os.set_env(string("WAYLAND_DISPLAY"), string(cpath))
+	defer {
+		if had_old {
+			_ = os.set_env(string("WAYLAND_DISPLAY"), string((strings.clone_to_cstring(old_copy, context.temp_allocator) or_else nil)))
+		} else {
+			_ = os.unset_env(string("WAYLAND_DISPLAY"))
+		}
+	}
+
+	Res :: struct { first, reshow: [2]int, ok: bool }
+	res: Res
+	client := thread.create_and_start_with_data(rawptr(&res), proc(data: rawptr) {
+		_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
+		r := (^Res)(data)
+		w := open_window("scale_reshow", SCALE_LOGICAL)
+		if w != nil {
+			show_window(w)
+			r.first = w.size
+			st := wl_state(w)
+			wl.proxy_marshal_flags(st.surface, WL_SURFACE_ATTACH, nil, wl.proxy_get_version(st.surface), 0, nil, i32(0), i32(0))
+			wl.proxy_marshal_flags(st.surface, WL_SURFACE_COMMIT, nil, wl.proxy_get_version(st.surface), 0)
+			wl.display_roundtrip(wlc.display)   // receives preferred_scale = 120 -> sets st.scale_given = true
+			hide_window(w)
+			show_window(w)                      // recreates surface on output 2 (1.875x)
+			r.reshow = w.size
+			r.ok = true
+			destroy_window(w)
+		}
+		if wlc.display != nil {
+			wl.display_roundtrip(wlc.display)
+			wl.display_disconnect(wlc.display)
+			wlc.display = nil
+		}
+		wlc.link = .Lost
+		collections.destroy(&wlc.windows)
+		collections.destroy(&wlc.outputs)
+		collections.destroy(&wlc.toplevels)
+		wlc = {}
+		mem.free_all(context.temp_allocator)
+	})
+	thread.join(client)
+	thread.destroy(client)
+	thread.join(server)
+	thread.destroy(server)
+
+	if testing.expect(t, res.ok, "window opened and reshown") {
+		testing.expect_value(t, res.first, scaled(1))
+		testing.expect_value(t, res.reshow, scaled(1.875))
+	}
+}

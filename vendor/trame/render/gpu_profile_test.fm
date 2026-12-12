@@ -1,0 +1,107 @@
+#module render
+
+#import "std:testing"
+#import "std:memory"
+
+// The per-step GPU profile's arithmetic (profile_add, both backends): timestamps in, steps summed by kind, the slowest
+// kept longest first. Made-up timestamps: one tick is one millisecond.
+
+@(private = "file") MS_PER_TICK :: 1.0
+// More steps than the slowest list holds.
+@(private = "file") STEPS :: GPU_PROFILE_SLOWEST + 4
+
+@(test)
+profile_add_sums_steps_by_kind :: proc(t: ^testing.T) {
+	p: Gpu_Profile
+	prev: u64 = 100
+	profile_add(&p, Prof_Rec{kind = .Blur, pixels = 10, bytes = 40}, 103, &prev, MS_PER_TICK)
+	profile_add(&p, Prof_Rec{kind = .Clear, pixels = 5, bytes = 20}, 104, &prev, MS_PER_TICK)
+	profile_add(&p, Prof_Rec{kind = .Blur, pixels = 10, bytes = 40}, 109, &prev, MS_PER_TICK)
+	testing.expect_value(t, p.steps[.Blur], Gpu_Step_Stat{count = 2, ms = 8, pixels = 20, bytes = 80})
+	testing.expect_value(t, p.steps[.Clear], Gpu_Step_Stat{count = 1, ms = 1, pixels = 5, bytes = 20})
+	testing.expect_value(t, prev, u64(109))
+	// a timestamp before the previous one (a clock that went back): the step counts 0 and the reference stays
+	profile_add(&p, Prof_Rec{kind = .Copy}, 105, &prev, MS_PER_TICK)
+	testing.expect_value(t, p.steps[.Copy], Gpu_Step_Stat{count = 1, ms = 0})
+	testing.expect_value(t, prev, u64(109))
+	profile_add(&p, Prof_Rec{kind = .Copy}, 111, &prev, MS_PER_TICK)
+	testing.expect_value(t, p.steps[.Copy].ms, 2)
+}
+
+@(test)
+profile_add_keeps_the_slowest_longest_first :: proc(t: ^testing.T) {
+	p: Gpu_Profile
+	prev: u64
+	// durations 1..STEPS ms in a shuffled order (7 is prime to STEPS: every duration once); each step's width says its duration
+	for i in 0 ..< STEPS {
+		d := u64((i * 7) % STEPS + 1)
+		profile_add(&p, Prof_Rec{kind = .Draw_Layer, w = i32(d), detail = Gpu_Step_Rec{batch = i32(i)}}, prev + d, &prev, MS_PER_TICK)
+	}
+	testing.expect_value(t, p.n_slowest, GPU_PROFILE_SLOWEST)
+	for s, k in p.slowest[:p.n_slowest] {
+		testing.expectf(t, s.ms == f32(STEPS - k), "slowest[{}] is {} ms", k, s.ms)
+		testing.expectf(t, s.w == i32(s.ms) && s.kind == .Draw_Layer, "slowest[{}] is its own step: {}", k, "<Gpu_Step_Rec>")
+	}
+	testing.expect_value(t, p.steps[.Draw_Layer].count, STEPS)
+	testing.expect_value(t, p.steps[.Draw_Layer].ms, f32(STEPS * (STEPS + 1) / 2))
+}
+
+@(test)
+frame_stats_and_gpu_profile_on_offscreen_frames :: proc(t: ^testing.T) {
+	r: Renderer
+	if !init_offscreen(&r, {64, 64}, software = true) { testing.fail_now(t, "no software device") }
+	defer destroy(&r)
+	set_gpu_profile(&r, true)
+	insts := [2]Rect_Inst{
+		{dst = {4, 4, 32, 32}, colors = {{1, 0, 0, 1}, {1, 0, 0, 1}, {1, 0, 0, 1}, {1, 0, 0, 1}}, soft = 1, use_tex = KIND_SHAPE, tex_size = 1},
+		{dst = {20, 20, 60, 60}, colors = {{0, 1, 0, 1}, {0, 1, 0, 1}, {0, 1, 0, 1}, {0, 1, 0, 1}}, soft = 1, use_tex = KIND_SHAPE, tex_size = 1},
+	}
+	batches := [1]Batch{{clip = {0, 0, 64, 64}, first = 0, count = len(insts)}}
+	f := Frame_Data{insts = insts[:], batches = batches[:]}
+	for _ in 0 ..< GPU_QUERY_FRAMES + 2 {
+		frame_begin(&r, {0, 0, 0, 1})
+		frame_submit(&r, f)
+		frame_end(&r)
+	}
+	st := frame_stats(&r)
+	testing.expect_value(t, st.insts, len(insts))
+	testing.expect_value(t, st.batches, 1)
+	testing.expect(t, st.draw_calls >= 1, "expected at least one draw call")
+	testing.expect(t, st.const_bytes > 0, "expected constant buffer upload bytes")
+	testing.expect(t, st.upload_bytes == st.inst_bytes + st.table_bytes + st.const_bytes, "upload_bytes sums parts")
+	px := read_pixels(&r)
+	defer memory.free(px, context.allocator)
+	testing.expect(t, len(px) == 64 * 64 * 4, "offscreen readback succeeded")
+	// one more submit lets wprof_collect / gpu_timing_begin pick up the completed slot
+	frame_begin(&r, {0, 0, 0, 1})
+	frame_submit(&r, f)
+	frame_end(&r)
+	if gpu_timestamps_supported(&r) {
+		p, ok := gpu_profile(&r)
+		testing.expect(t, ok, "gpu_profile must populate when timestamps are supported")
+		testing.expect(t, p.steps[.Draw_Frame].count >= 1, "Draw_Frame pass must be timed")
+	}
+}
+
+@(test)
+profile_skips_cleanly_without_timestamp_feature :: proc(t: ^testing.T) {
+	#if HAS_VULKAN {
+		r: Renderer
+		if !init_offscreen(&r, {32, 32}, software = true) { testing.fail_now(t, "no software device") }
+		defer destroy(&r)
+		if !is_vulkan(&r) { return }
+		// Simulate a queue without timestamps: profiling must not issue invalid commands or drop the frame.
+		r.vk.can_timestamp = false
+		set_gpu_profile(&r, true)
+		insts := [1]Rect_Inst{{dst = {0, 0, 32, 32}, colors = {{0, 0, 1, 1}, {0, 0, 1, 1}, {0, 0, 1, 1}, {0, 0, 1, 1}}, soft = 1, use_tex = KIND_SHAPE, tex_size = 1}}
+		batches := [1]Batch{{clip = {0, 0, 32, 32}, first = 0, count = 1}}
+		frame_begin(&r, {0, 0, 0, 1})
+		frame_submit(&r, Frame_Data{insts = insts[:], batches = batches[:]})
+		frame_end(&r)
+		px := read_pixels(&r)
+		defer memory.free(px, context.allocator)
+		testing.expect(t, len(px) == 32 * 32 * 4 && px[(16 * 32 + 16) * 4 + 2] > 200, "blue rect rendered even without timestamp feature")
+		_, ok := gpu_profile(&r)
+		testing.expect(t, !ok, "no gpu_profile when timestamp feature is absent")
+	}
+}

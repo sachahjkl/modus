@@ -486,6 +486,7 @@ wl_offer_pick_text :: proc() -> string {
 	for m in collections.to_slice(&wlc.offer_mimes) { if m == WL_MIME_TEXT { return m } }
 	for m in collections.to_slice(&wlc.offer_mimes) { if m == WL_MIME_TEXT2 { return m } }
 	for m in collections.to_slice(&wlc.offer_mimes) { if strings.has_prefix(m, "text/plain") { return m } }
+	for m in collections.to_slice(&wlc.offer_mimes) { if m == "UTF8_STRING" { return m } }
 	return ""
 }
 

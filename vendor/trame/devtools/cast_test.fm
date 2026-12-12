@@ -1,0 +1,48 @@
+#module devtools
+
+#import "base:runtime"
+#import "std:strings"
+#import "std:testing"
+#import "../render"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
+
+// A frame still with its encoder when its cast ended: what it finds is no news of the cast that took its place.
+@(test)
+a_frame_of_a_cast_that_ended_says_nothing :: proc(t: ^testing.T) {
+	OLD :: 1
+	CURRENT :: 2
+	srv := (memory.new(Server, context.allocator) or_else nil)
+	defer memory.free(srv, context.allocator)
+	srv.casts = CURRENT
+	srv.cast_session.store(CURRENT, .Release)
+	srv.screencast.phase = .Sent
+	srv.cast_hash.store(1234, .Release)
+	h := os.heap_allocator()
+	raw := render.Capture_Raw{size = {1, 1}, pixels = (memory.make_slice(u8, 4, h) or_else nil)}
+	srv.encoding.store(1, .Release)
+	encode_run(encode_job_new(h, Encode_Job{srv = srv, raw = raw, frame = true, session = OLD, meta = (strings.clone("", h) or_else "")}))
+	testing.expect_value(t, srv.cast_same.load(.Acquire), u64(0))
+	testing.expect_value(t, srv.cast_hash.load(.Acquire), u64(1234))
+	testing.expect_value(t, srv.screencast.phase, Cast_Phase.Sent)
+	testing.expect_value(t, srv.encoding.load(.Acquire), 0)
+}
+
+// A ';' ends a declaration, unless it is in parentheses, a string or a comment.
+@(test)
+a_declaration_ends_at_its_own_semicolon :: proc(t: ^testing.T) {
+	check :: proc(t: ^testing.T, text: string, values: ..string) {
+		props := css_parse(text)
+		if !testing.expectf(t, props.count == len(values), "{}: {} properties", text, props.count) { return }
+		for v, i in values { testing.expect_value(t, props.data[i].value, v) }
+	}
+	check(t, `a: b; c: d`, "b", "d")
+	check(t, `a: url(x;y); c: d`, "url(x;y)", "d")
+	check(t, `content: "x;y"; c: d`, `"x;y"`, "d")
+	check(t, `content: 'it\'s;'; c: d`, `'it\'s;'`, "d")
+	check(t, `a: b /* x;y */ e; c: d`, "b /* x;y */ e", "d")
+	check(t, `a: b; /* c: d; */ e: f`, "b", "d", "f")
+	check(t, `content: "cut \`, `"cut \`)
+	check(t, `a: b /* cut`, "b /* cut")
+}

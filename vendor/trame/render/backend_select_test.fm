@@ -1,0 +1,62 @@
+#module render
+
+@(require) #import "std:os"
+#import "std:testing"
+#import "../platform"
+
+// Runtime gdi_presents state toggles cleanly and restores to its previous value.
+@(test)
+platform_gdi_presents_is_runtime_configurable :: proc(t: ^testing.T) {
+	prev := platform.gdi_presents()
+	defer platform.set_gdi_presents(prev)
+	platform.set_gdi_presents(true)
+	testing.expect(t, platform.gdi_presents(), "set_gdi_presents(true) takes effect at runtime")
+	platform.set_gdi_presents(false)
+	testing.expect(t, !platform.gdi_presents(), "set_gdi_presents(false) takes effect at runtime")
+}
+
+// backend_choose selects a compiled backend, keeps backend_name / graphics_api consistent, and on Windows dual-backend
+// builds forces SM < 6.9 -> Vulkan fallback cleanly when TOOLKIT_FORCE_NO_SM69=1 is set and Vulkan can draw.
+@(test)
+backend_selection_and_forced_sm69_fallback :: proc(t: ^testing.T) {
+	prev_gdi := platform.gdi_presents()
+	defer {
+		active_backend_reset()
+		platform.set_gdi_presents(prev_gdi)
+	}
+
+	#if !HAS_D3D12 {
+		choice, why := backend_choose(software = true)
+		testing.expect_value(t, choice, Backend.Vulkan)
+		testing.expect_value(t, why, "")
+		testing.expect_value(t, backend_name(), "vulkan")
+		testing.expect_value(t, graphics_api(), "Vulkan")
+	} else #if HAS_D3D12 && HAS_VULKAN {
+		// Forced SM < 6.9 via environment variable: must fall back to Vulkan when Vulkan is available, and set gdi_presents.
+		prev_env, had_env := os.lookup_env("TOOLKIT_FORCE_NO_SM69", context.temp_allocator)
+		os.set_env("TOOLKIT_FORCE_NO_SM69", "1")
+		defer {
+			if had_env { os.set_env("TOOLKIT_FORCE_NO_SM69", prev_env) } else { os.unset_env("TOOLKIT_FORCE_NO_SM69") }
+		}
+
+		if vulkan_can_draw(software = true) {
+			choice, why := backend_choose(software = true)
+			testing.expect_value(t, choice, Backend.Vulkan)
+			testing.expect(t, why != "", "fallback reason is reported")
+			testing.expect(t, platform.gdi_presents(), "Vulkan fallback enables GDI presentation")
+			testing.expect_value(t, backend_name(), "vulkan")
+			testing.expect_value(t, graphics_api(), "Vulkan")
+
+			r: Renderer
+			if testing.expect(t, init_offscreen(&r, {16, 16}, software = true), "offscreen renderer starts on Vulkan fallback") {
+				defer destroy(&r)
+				testing.expect_value(t, renderer_backend(&r), Backend.Vulkan)
+				testing.expect_value(t, adapter_info(&r).api, "Vulkan")
+				frame_begin(&r, {0, 1, 0, 1})
+				frame_end(&r)
+				px := read_pixels(&r, context.temp_allocator)
+				testing.expect(t, len(px) >= 4 && px[0] < 5 && px[1] > 250 && px[2] < 5, "Vulkan fallback draws green")
+			}
+		}
+	}
+}

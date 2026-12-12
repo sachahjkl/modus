@@ -1,0 +1,129 @@
+#module rpc
+
+#import "std:encoding/json"
+rand :: #import "std:random"
+#import "std:strings"
+#import "std:testing"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+
+@(private = "file")
+Seen :: struct {
+	texts:  collections.Array(string),
+	faults: collections.Array(Frame_Fault),
+	sizes:  collections.Array(int),
+}
+
+@(private = "file")
+collect :: proc(user: rawptr, message: []u8, fault: Frame_Fault, size: int) {
+	s := (^Seen)(user)
+	cloned, _ := strings.clone(string(message), context.temp_allocator)
+	_ = collections.append(&s.texts, cloned)
+	_ = collections.append(&s.faults, fault)
+	_ = collections.append(&s.sizes, size)
+}
+
+@(private = "file")
+seen_make :: proc() -> Seen {
+	return {collections.array_make(string, 0, context.temp_allocator), collections.array_make(Frame_Fault, 0, context.temp_allocator), collections.array_make(int, 0, context.temp_allocator)}
+}
+
+// Fed in every split of the stream, the lines come out the same: a line split across reads, a \r\n, an empty line.
+@(test)
+lines_are_framed_whatever_the_reads :: proc(t: ^testing.T) {
+	stream := "{\"a\":1}\n\r\n{\"b\":2}\r\n  \n{\"c\":3}"
+	for cut in 0 ..= len(stream) {
+		s := seen_make()
+		f := framer_make(.Lines, 64, context.temp_allocator)
+		framer_feed(&f, transmute([]u8)stream[:cut], collect, &s)
+		framer_feed(&f, transmute([]u8)stream[cut:], collect, &s)
+		framer_finish(&f, collect, &s)
+		testing.expect_value(t, s.texts.count, 3)
+		if s.texts.count == 3 {
+			testing.expect_value(t, s.texts.data[0], `{"a":1}`)
+			testing.expect_value(t, s.texts.data[1], `{"b":2}`)
+			testing.expect_value(t, s.texts.data[2], `{"c":3}`)
+		}
+	}
+}
+
+// A line beyond the maximum is counted and dropped, never held, and the next line still comes.
+@(test)
+a_line_too_long_is_dropped_and_the_next_comes :: proc(t: ^testing.T) {
+	big, _ := strings.repeat("x", 1000, context.temp_allocator)
+	stream, _ := strings.concatenate([]string{"{}\n", big, "\n", "{\"next\":1}\n"}, context.temp_allocator)
+	for step in ([]int{1, 7, 64, 2000}) {
+		s := seen_make()
+		f := framer_make(.Lines, 100, context.temp_allocator)
+		for i := 0; i < len(stream); i += step {
+			framer_feed(&f, transmute([]u8)stream[i:min(i + step, len(stream))], collect, &s)
+			testing.expect(t, f.buf.count <= 100, "never more than the maximum held")
+		}
+		framer_finish(&f, collect, &s)
+		testing.expect_value(t, s.texts.count, 3)
+		if s.texts.count != 3 { continue }
+		testing.expect_value(t, s.faults.data[1], Frame_Fault.Too_Long)
+		testing.expect_value(t, s.sizes.data[1], 1000)
+		testing.expect_value(t, s.texts.data[2], `{"next":1}`)
+	}
+}
+
+// LSP's framing: headers in any case, other headers ignored, a body split anywhere, a body too long skipped by its
+// length, a block without a length dropped.
+@(test)
+content_length_frames_whatever_the_reads :: proc(t: ^testing.T) {
+	body1 := `{"jsonrpc":"2.0","method":"a"}`
+	body2 := `{"x":"\r\n\r\n"}`
+	ys, _ := strings.repeat("y", 20, context.temp_allocator)
+	stream, _ := strings.concatenate([]string{
+		"Content-Length: 30\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n", body1,
+		"content-length:20\r\n\r\n", ys,
+		"X-Other: 1\r\n\r\n",
+		"Content-Length: 16\r\n\r\n", body2,
+	}, context.temp_allocator)
+	for cut in 0 ..= len(stream) {
+		s := seen_make()
+		f := framer_make(.Content_Length, 19, context.temp_allocator)
+		framer_feed(&f, transmute([]u8)stream[:cut], collect, &s)
+		framer_feed(&f, transmute([]u8)stream[cut:], collect, &s)
+		if !testing.expect_value(t, s.texts.count, 4) { return }
+		testing.expect_value(t, s.faults.data[0], Frame_Fault.Too_Long)   // (30 bytes over 19)
+		testing.expect_value(t, s.sizes.data[0], 30)
+		testing.expect_value(t, s.faults.data[1], Frame_Fault.Too_Long)
+		testing.expect_value(t, s.faults.data[2], Frame_Fault.No_Length)
+		testing.expect_value(t, s.texts.data[3], body2)
+	}
+	// (the same with room for the first body: it comes whole)
+	s := seen_make()
+	f := framer_make(.Content_Length, 1024, context.temp_allocator)
+	framer_feed(&f, transmute([]u8)stream, collect, &s)
+	testing.expect_value(t, s.texts.data[0], body1)
+}
+
+// Random bytes in any framing: no panic, nothing held beyond the maximum, and every message parsed or refused as a value.
+@(test)
+random_bytes_never_panic :: proc(t: ^testing.T) {
+	// (the runner seeds the generator of each test: its seed is in the log)
+	ALPHABET :: "{}[]\":,0123456789.eE+-truefalsnul \\\n\r\tContent-Length: \x00\xff\xc3\xa9"
+	rng: rand.Generator
+	for _ in 0 ..< 2000 {
+		n := int(rand.next_bounded_u64(&rng, u64(300)))
+		data, _ := memory.make_slice(u8, int(n), context.temp_allocator)
+		alphabet := ALPHABET
+		for &b in data { b = alphabet[int(rand.next_bounded_u64(&rng, u64(len(alphabet))))] }
+		for framing in Framing {
+			Check :: struct { t: ^testing.T }
+			c := Check{t}
+			f := framer_make(framing, 128, context.temp_allocator)
+			framer_feed(&f, data, proc(user: rawptr, message: []u8, fault: Frame_Fault, size: int) {
+				if fault != .None { return }
+				if !depth_ok(message) { return }
+				v, err := json.parse(message, allocator = context.temp_allocator)
+				if err.kind == .None { _ = read_message(v) }
+			}, &c)
+			testing.expect(t, f.buf.count <= HEADER_MAX + 128)
+		}
+		memory.free_all(context.temp_allocator)
+	}
+}

@@ -1,0 +1,41 @@
+#+build linux
+#module toolbox
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sys/posix"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:threads"
+
+// A wrapper that starts a program and waits: stop_group ends the program too, not only the wrapper.
+@(test)
+a_group_stops_with_what_it_started :: proc(t: ^testing.T) {
+	base, _ := os.temp_directory(context.temp_allocator)
+	pid_file := fmt.temp("{}/tk_toolbox_group_{}", base, os.pid())
+	defer os.remove(pid_file)
+	p, err := start_group({"sh", "-c", fmt.temp("sleep 60 & echo $! > {}; wait", pid_file)})
+	testing.expect(t, err == .None)
+	if err != .None { return }
+	child := 0
+	for _ in 0 ..< 200 {
+		if data, rerr := os.read_entire_file(pid_file, context.temp_allocator); rerr == .None {
+			if n, ok := strconv.parse_int(strings.trim_space(string(data))); ok { child = n; break }
+		}
+		threads.sleep(10 * time.Millisecond)
+	}
+	testing.expect(t, child > 0, "the wrapper started its program")
+	if child <= 0 { stop_group(p); return }
+	stop_group(p)
+	// (the child is the shell's, which is gone: init reaps it; until then it may linger as a zombie, which kill(0) sees)
+	gone := false
+	for _ in 0 ..< 200 {
+		if posix.kill(posix.pid_t(child), .NONE) != 0 { gone = true; break }
+		if stat, serr := os.read_entire_file(fmt.temp("/proc/{}/stat", child), context.temp_allocator); serr == .None && strings.contains(string(stat), ") Z ") { gone = true; break }
+		threads.sleep(10 * time.Millisecond)
+	}
+	testing.expect(t, gone, "the program the wrapper started is stopped too")
+}

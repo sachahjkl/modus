@@ -1,0 +1,14 @@
+#module render
+
+#import "std:testing"
+
+// The question a program's start asks before it picks a backend: on Vulkan-only test machines lavapipe is there (the CI's
+// Linux job, nix develop, and explicit -define:TOOLKIT_RENDER=vulkan Windows runs), so Vulkan can draw. On Windows dual-backend
+// CI runners only WARP (D3D12) is guaranteed to be installed, so this assertion runs on Vulkan-only builds.
+@(test)
+vulkan_can_draw_where_lavapipe_is :: proc(t: ^testing.T) {
+	#if HAS_VULKAN && !HAS_D3D12 {
+		testing.expect(t, vulkan_can_draw(software = true), "a software device (lavapipe) draws")
+		testing.expect(t, vulkan_can_draw(), "a device draws")
+	}
+}

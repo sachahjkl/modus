@@ -1,0 +1,16 @@
+#+build windows
+#module session
+
+#import "base:runtime"
+#import "std:log"
+#import "std:testing"
+unwatched :: #import "../unwatched"
+
+// Ends the test here: its message is logged at the place given. In a body run by unwatched.run, the body ends (its
+// cleanups done on its thread) and run returns on the test's thread with the test failed. Elsewhere testing.fail_now
+// records the failure and stops the test immediately.
+stop_test :: proc(t: ^testing.T, message: string, loc: Source_Place) -> ! {
+	log.error(message)
+	unwatched.end_body(t)
+	testing.fail_now(t, message, loc)
+}

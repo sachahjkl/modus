@@ -1,0 +1,27 @@
+#module testkit
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:testing"
+time :: #import "std:temporal"
+crashsite :: #import "crashsite"
+fsx :: #import "../fsx"
+#import "std:memory"
+
+// A folder for this test, in the system's temporary folder, gone at its end. `what` shows in its name.
+temp_folder :: proc(t: ^testing.T, what: string = "dir", allocator: Allocator = context.allocator) -> string {
+	crashsite.arm()   // (most tests make a folder: a crash names its place, src/md/infrastructure/test-crash-site.md)
+	// (in the system's form, as a program has a path from the system: a test compares what a program would)
+	tmp := fsx.temp_dir(context.temp_allocator)
+	@(static) serial: Atomic(int)
+	dir := fsx.path_join(tmp, fmt.temp("trame-{}-{}-{}-{}", what, os.pid(), i64(time.monotonic_now()), serial.add(1, .Seq_Cst)), allocator = allocator)
+	_ = os.make_directory_all(dir)
+	dir_ptr, _ := memory.new_clone(dir, context.allocator)
+	testing.cleanup(t, proc(p: rawptr) {
+		d := (^string)(p)
+		_ = os.remove_all(d^)
+		memory.free(d^, context.allocator)
+		memory.free(d, context.allocator)
+	}, dir_ptr)
+	return dir
+}

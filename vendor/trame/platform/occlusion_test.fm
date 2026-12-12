@@ -1,0 +1,72 @@
+#module platform
+
+#import "std:testing"
+
+@(test)
+occlusion_single_rect_coverage :: proc(t: ^testing.T) {
+	target := Occlusion_Rect{100, 100, 500, 400}
+	testing.expect(t, !occlusion_rect_covered(target, nil), "no occluders")
+	testing.expect(t, occlusion_rect_covered(target, {{0, 0, 1920, 1080}}), "larger maximized window covers target")
+	testing.expect(t, occlusion_rect_covered(target, {{100, 100, 500, 400}}), "exact match covers target")
+	testing.expect(t, !occlusion_rect_covered(target, {{101, 100, 500, 400}}), "1px uncovered on left")
+	testing.expect(t, !occlusion_rect_covered(target, {{100, 100, 499, 400}}), "1px uncovered on right")
+	testing.expect(t, !occlusion_rect_covered(target, {{100, 101, 500, 400}}), "1px uncovered on top")
+	testing.expect(t, !occlusion_rect_covered(target, {{100, 100, 500, 399}}), "1px uncovered on bottom")
+	testing.expect(t, !occlusion_rect_covered(target, {{600, 0, 900, 900}}), "disjoint window does not cover")
+	testing.expect(t, occlusion_rect_covered({100, 100, 100, 400}, nil), "zero-width target is occluded")
+}
+
+@(test)
+occlusion_multi_rect_union_coverage :: proc(t: ^testing.T) {
+	target := Occlusion_Rect{100, 100, 500, 400}
+
+	// Two side-by-side windows seamlessly meeting at x=300 cover target.
+	testing.expect(t, occlusion_rect_covered(target, {
+		{0, 0, 300, 600},
+		{300, 50, 700, 500},
+	}), "two abutting side-by-side windows cover target")
+
+	// 1px gap between two windows exposes target.
+	testing.expect(t, !occlusion_rect_covered(target, {
+		{0, 0, 299, 600},
+		{300, 50, 700, 500},
+	}), "1px vertical slit between two windows leaves target visible")
+
+	// Four quadrants covering target with overlap.
+	testing.expect(t, occlusion_rect_covered(target, {
+		{50, 50, 310, 260},
+		{290, 50, 550, 260},
+		{50, 240, 310, 450},
+		{290, 240, 550, 450},
+	}), "four overlapping quadrants cover target")
+
+	// Missing 1x1 corner pixel in bottom-right leaves target visible.
+	testing.expect(t, !occlusion_rect_covered(target, {
+		{50, 50, 310, 260},
+		{290, 50, 550, 260},
+		{50, 240, 310, 450},
+		{290, 240, 499, 450},
+	}), "1px gap in one quadrant leaves target visible")
+
+	// Rounded-corner inset prevents false positive on exact-fit non-maximized window.
+	exact_non_max := occlusion_rect_inset(target, 8)
+	testing.expect(t, !occlusion_rect_covered(target, {exact_non_max}), "inset non-maximized window does not falsely occlude")
+}
+
+@(test)
+occlusion_hook_lifecycle :: proc(t: ^testing.T) {
+	n, act := occlusion_hook_register(0)
+	testing.expect(t, n == 1 && act == .Install, "first window installs hooks")
+
+	n, act = occlusion_hook_register(n)
+	testing.expect(t, n == 2 && act == .None, "second window reuses thread hooks")
+
+	n, act = occlusion_hook_unregister(n)
+	testing.expect(t, n == 1 && act == .None, "closing one window keeps hooks while another remains")
+
+	n, act = occlusion_hook_unregister(n)
+	testing.expect(t, n == 0 && act == .Uninstall, "closing last window uninstalls hooks")
+
+	n, act = occlusion_hook_unregister(0)
+	testing.expect(t, n == 0 && act == .None, "extra unregister is a safe no-op")
+}

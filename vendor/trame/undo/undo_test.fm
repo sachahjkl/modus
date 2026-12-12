@@ -1,0 +1,260 @@
+#module undo
+
+#import "std:strings"
+#import "std:testing"
+#import "std:memory"
+#import "std:os"
+
+@(private = "file")
+clone_text :: proc(s: string) -> string {
+	out, _ := strings.clone(s, context.allocator)
+	return out
+}
+
+@(private = "file")
+free_text :: proc(s: ^string) {
+	memory.free(s^, context.allocator)
+	s^ = ""
+}
+
+// Undo goes back through the steps, redo comes forward again, and a new change after an undo makes the redo steps go.
+@(test)
+undo_and_redo_go_through_the_steps :: proc(t: ^testing.T) {
+	s: Stack(string)
+	defer destroy(&s, free_text)
+	model := clone_text("a")
+	defer memory.free(model, context.allocator)
+	edit :: proc(s: ^Stack(string), model: ^string, text: string) {
+		push(s, model^, 0, free_text)   // (the model's text is the step now: a new one is made)
+		model^ = clone_text(text)
+	}
+	edit(&s, &model, "ab")
+	edit(&s, &model, "abc")
+	testing.expect(t, can_undo(&s))
+	testing.expect(t, !can_redo(&s))
+
+	back, ok := undo(&s, model)
+	testing.expect(t, ok)
+	model = back
+	testing.expect_value(t, model, "ab")
+	back, ok = undo(&s, model)
+	model = back
+	testing.expect_value(t, model, "a")
+	testing.expect(t, !can_undo(&s))
+	_, ok = undo(&s, model)
+	testing.expect(t, !ok)   // (nothing left: `now` is not taken)
+
+	again, _ := redo(&s, model)
+	model = again
+	testing.expect_value(t, model, "ab")
+	testing.expect(t, can_redo(&s))
+	edit(&s, &model, "abX")
+	testing.expect(t, !can_redo(&s))   // (the change made "abc" useless)
+	back, _ = undo(&s, model)
+	model = back
+	testing.expect_value(t, model, "ab")
+}
+
+// The oldest steps go past the limit; a step pushed for a change refused after all is dropped.
+@(test)
+the_limit_drops_the_oldest_steps :: proc(t: ^testing.T) {
+	s: Stack(string)
+	defer destroy(&s, free_text)
+	for word in ([]string{"1", "2", "3", "4", "5"}) { push(&s, clone_text(word), 3, free_text) }
+	testing.expect_value(t, s.undo.count, 3)
+	testing.expect_value(t, s.undo.data[0], "3")
+	push(&s, clone_text("refused"), 3, free_text)
+	drop_last(&s, free_text)
+	// (the push trimmed "3" to make room: dropping it again leaves the two after it)
+	testing.expect_value(t, s.undo.count, 2)
+	testing.expect_value(t, s.undo.data[s.undo.count - 1], "5")
+	reset(&s, free_text)
+	testing.expect(t, !can_undo(&s) && !can_redo(&s))
+}
+
+@(test)
+tree_linear_and_branching_preserves_old_futures :: proc(t: ^testing.T) {
+	tr: Tree(string)
+	tree_init(&tr, clone_text("v0"), "Initial", "base")
+	defer tree_destroy(&tr, free_text)
+
+	testing.expect(t, !tree_can_undo(&tr))
+	testing.expect(t, !tree_can_redo(&tr))
+	testing.expect_value(t, tree_node_count(&tr), 1)
+	testing.expect_value(t, tree_branch_count(&tr), 1)
+
+	n1 := tree_commit(&tr, clone_text("v1"), "Step 1")
+	n2 := tree_commit(&tr, clone_text("v2"), "Step 2")
+	testing.expect_value(t, tree_node_count(&tr), 3)
+	testing.expect_value(t, tree_branch_count(&tr), 1)
+	testing.expect(t, tree_can_undo(&tr))
+	testing.expect(t, !tree_can_redo(&tr))
+
+	// Undo back to n1, then commit a new edit: n2 must stay alive as a sibling branch.
+	val, ok := tree_undo(&tr)
+	testing.expect(t, ok && val^ == "v1")
+	testing.expect(t, tree_can_redo(&tr))
+
+	n3 := tree_commit(&tr, clone_text("v1-alt"), "Alt branch")
+	testing.expect(t, n3 != n2)
+	testing.expect_value(t, tree_node_count(&tr), 4)
+	testing.expect_value(t, tree_branch_count(&tr), 2)
+	testing.expect(t, !tree_can_redo(&tr))
+
+	// Redo after undoing from n3 follows active_child (n3).
+	val, ok = tree_undo(&tr)
+	testing.expect(t, ok && val^ == "v1" && tr.current == n1)
+	val, ok = tree_redo(&tr)
+	testing.expect(t, ok && val^ == "v1-alt" && tr.current == n3)
+
+	// Jumping to the preserved old branch n2 switches active_child along root -> n2.
+	val, ok = tree_jump(&tr, n2)
+	testing.expect(t, ok && val^ == "v2" && tr.current == n2)
+	val, ok = tree_undo(&tr)
+	testing.expect(t, ok && val^ == "v1" && tr.current == n1)
+	val, ok = tree_redo(&tr)
+	testing.expect(t, ok && val^ == "v2" && tr.current == n2)
+
+	// Reset clears all branches and leaves a fresh root.
+	tree_reset(&tr, clone_text("fresh"), "Fresh", "", free_text)
+	testing.expect_value(t, tree_node_count(&tr), 1)
+	testing.expect_value(t, tree_branch_count(&tr), 1)
+	cur, ok_cur := tree_current(&tr)
+	testing.expect(t, ok_cur && cur^ == "fresh")
+}
+
+@(test)
+tree_prune_and_ancestry_guards :: proc(t: ^testing.T) {
+	tr: Tree(string)
+	tree_init(&tr, clone_text("root"), "Initial")
+	defer tree_destroy(&tr, free_text)
+
+	n1 := tree_commit(&tr, clone_text("a"), "A")
+	n2 := tree_commit(&tr, clone_text("a1"), "A1")
+	_, _ = tree_undo(&tr)
+	n3 := tree_commit(&tr, clone_text("b1"), "B1")
+	n4 := tree_commit(&tr, clone_text("b2"), "B2")
+
+	// Current is n4 (root -> n1 -> n3 -> n4); sibling subtree is n2.
+	testing.expect_value(t, tree_node_count(&tr), 5)
+	testing.expect_value(t, tree_branch_count(&tr), 2)
+
+	// Cannot prune root or strict ancestors of current (n1, n3).
+	testing.expect(t, !tree_prune(&tr, tr.root, free_text))
+	testing.expect(t, !tree_prune(&tr, n1, free_text))
+	testing.expect(t, !tree_prune(&tr, n3, free_text))
+	testing.expect_value(t, tree_node_count(&tr), 5)
+
+	// Pruning current (n4) moves current to its parent (n3).
+	testing.expect(t, tree_prune(&tr, n4, free_text))
+	testing.expect_value(t, tr.current, n3)
+	testing.expect_value(t, tree_node_count(&tr), 4)
+	testing.expect(t, !tree_can_redo(&tr))
+
+	// Jumping to n2 lets us prune the entire sibling branch n3.
+	_, ok := tree_jump(&tr, n2)
+	testing.expect(t, ok)
+	testing.expect(t, tree_prune(&tr, n3, free_text))
+	testing.expect_value(t, tree_node_count(&tr), 3)
+	testing.expect_value(t, tree_branch_count(&tr), 1)
+
+	// Jumping to a pruned node fails cleanly.
+	_, ok = tree_jump(&tr, n3)
+	testing.expect(t, !ok)
+}
+
+@(test)
+tree_limit_evicts_oldest_non_ancestor_leaf :: proc(t: ^testing.T) {
+	tr: Tree(string)
+	tree_init(&tr, clone_text("r"), "Root")
+	defer tree_destroy(&tr, free_text)
+
+	// Build 3 branches under root: b1 (id 1), b2 (id 2), b3 (id 3). Current is b3.
+	b1 := tree_commit(&tr, clone_text("b1"), "B1", "", limit = 4, free_step = free_text)
+	_, _ = tree_undo(&tr)
+	b2 := tree_commit(&tr, clone_text("b2"), "B2", "", limit = 4, free_step = free_text)
+	_, _ = tree_undo(&tr)
+	b3 := tree_commit(&tr, clone_text("b3"), "B3", "", limit = 4, free_step = free_text)
+	testing.expect_value(t, tree_node_count(&tr), 4)
+
+	// Committing child of b3 with limit = 4 must evict b1 (oldest non-ancestor leaf), never root or b3.
+	b3_child := tree_commit(&tr, clone_text("b3a"), "B3A", "", limit = 4, free_step = free_text)
+	testing.expect_value(t, tree_node_count(&tr), 4)
+	testing.expect(t, !tr.nodes.data[b1].alive)
+	testing.expect(t, tr.nodes.data[tr.root].alive)
+	testing.expect(t, tr.nodes.data[b2].alive)
+	testing.expect(t, tr.nodes.data[b3].alive)
+	testing.expect(t, tr.nodes.data[b3_child].alive)
+
+	// Next commit with limit = 4 evicts b2 (next oldest non-ancestor leaf).
+	b3_grand := tree_commit(&tr, clone_text("b3b"), "B3B", "", limit = 4, free_step = free_text)
+	testing.expect_value(t, tree_node_count(&tr), 4)
+	testing.expect(t, !tr.nodes.data[b2].alive)
+	testing.expect(t, tr.nodes.data[tr.root].alive)
+	testing.expect(t, tr.nodes.data[b3_grand].alive)
+}
+
+@(test)
+tree_place_packs_branches_without_overlap_and_marks_active_path :: proc(t: ^testing.T) {
+	tr: Tree(int)
+	tree_init(&tr, 0, "Initial")
+	defer tree_destroy(&tr)
+
+	n1 := tree_commit(&tr, 1, "Widen")
+	n2 := tree_commit(&tr, 2, "Coral")
+	_, _ = tree_undo(&tr) // back to n1
+	n3 := tree_commit(&tr, 3, "Emerald")
+	_ = tree_commit(&tr, 4, "Radius")
+	_, _ = tree_jump(&tr, n2)
+	n5 := tree_commit(&tr, 5, "Center")
+	n6 := tree_commit(&tr, 6, "Hero")
+	// Step back one so n6 is an active_child descendant of current (n5) — it must still be on_path!
+	_, _ = tree_undo(&tr)
+	testing.expect_value(t, tr.current, n5)
+
+	placed, rows, cols := tree_place(&tr, context.temp_allocator)
+	testing.expect_value(t, len(placed), 7)
+	testing.expect_value(t, rows, 2)
+	testing.expect_value(t, cols, 5)
+
+	// No two placed nodes may occupy the same (col, row) cell.
+	for i in 0 ..< len(placed) {
+		for j in i + 1 ..< len(placed) {
+			same := placed[i].col == placed[j].col && placed[i].row == placed[j].row
+			testing.expect(t, !same, "placed nodes must never overlap")
+		}
+	}
+
+	// Verify active path (root -> n1 -> n2 -> n5 -> n6) is on row 0 and marked on_path,
+	// while the alternate branch (n3 -> n4) is on row 1 and not on_path.
+	for p in placed {
+		if p.id == tr.root || p.id == n1 || p.id == n2 || p.id == n5 || p.id == n6 {
+			testing.expect(t, p.on_path, "active lineage (ancestors + active redo descendant) must be on_path")
+			testing.expect_value(t, p.row, i32(0))
+		} else {
+			testing.expect(t, !p.on_path, "alternate branch must not be on_path")
+			testing.expect_value(t, p.row, i32(1))
+		}
+		if p.id == n5 {
+			testing.expect(t, p.current)
+		} else {
+			testing.expect(t, !p.current)
+		}
+		if p.id == n1 {
+			testing.expect_value(t, p.children, i32(2))
+		}
+	}
+
+	// Jumping to the alternate branch (n3) promotes it onto row 0 and marks it on_path.
+	_, _ = tree_jump(&tr, n3)
+	placed2, rows2, _ := tree_place(&tr, context.temp_allocator)
+	testing.expect_value(t, rows2, 2)
+	for p in placed2 {
+		if p.id == n3 {
+			testing.expect(t, p.on_path && p.current && p.row == 0)
+		}
+		if p.id == n2 {
+			testing.expect(t, !p.on_path && p.row == 1)
+		}
+	}
+}

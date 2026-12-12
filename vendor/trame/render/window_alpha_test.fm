@@ -1,0 +1,22 @@
+#module render
+
+#import "std:testing"
+#import "vendor:directx/dxgi"
+
+// The alpha mode a window's frames are presented with, as data: no swap chain, no window.
+
+@(test)
+a_frame_is_opaque_when_its_ground_is :: proc(t: ^testing.T) {
+	testing.expect(t, frame_opaque({0.05, 0.05, 0.06, 1}), "an opaque theme's page")
+	testing.expect(t, !frame_opaque({0.04, 0.04, 0.05, 0.8}), "a translucent theme's page")
+	testing.expect(t, !frame_opaque({}), "an overlay's clear (transparent)")
+	testing.expect(t, frame_opaque({0, 0, 0, 1}), "black")
+}
+
+@(test)
+an_opaque_frame_is_composed_with_its_alpha_ignored :: proc(t: ^testing.T) {
+	testing.expect_value(t, composition_alpha_mode(true), dxgi.ALPHA_MODE.IGNORE)
+	testing.expect_value(t, composition_alpha_mode(false), dxgi.ALPHA_MODE.PREMULTIPLIED)
+	testing.expect_value(t, composition_alpha_mode(frame_opaque({0.1, 0.1, 0.1, 1})), dxgi.ALPHA_MODE.IGNORE)
+	testing.expect_value(t, composition_alpha_mode(frame_opaque({0.1, 0.1, 0.1, 0.5})), dxgi.ALPHA_MODE.PREMULTIPLIED)
+}

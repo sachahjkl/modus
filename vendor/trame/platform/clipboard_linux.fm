@@ -121,7 +121,7 @@ clip_foreign_mimes :: proc(w: ^Window) -> []string {
 	if w == nil || w.offscreen { return nil }
 	switch w.backend {
 	case .Wayland:
-		if wlc.offer == nil || wlc.data_source != nil { return nil }
+		if wlc.offer == nil || wl_owns_clipboard() { return nil }
 		return collections.to_slice(&wlc.offer_mimes)
 	case .X11:
 		return x11_foreign_targets(w)
@@ -135,7 +135,7 @@ clip_foreign_mimes :: proc(w: ^Window) -> []string {
 clip_foreign_owner :: proc(w: ^Window) -> bool {
 	if w == nil || w.offscreen { return false }
 	switch w.backend {
-	case .Wayland: return wlc.data_source == nil
+	case .Wayland: return !wl_owns_clipboard()
 	case .X11:     return x11c.clip_owner == 0 || (x11_state(w) != nil && x11c.clip_owner != x11_state(w).id)
 	case .None:
 	}
@@ -193,7 +193,7 @@ clipboard_request :: proc(w: ^Window, format: Clipboard_Format) -> u64 {
 clip_request_mimes :: proc(w: ^Window, format: Clipboard_Format) -> []string {
 	out := collections.array_make(string, 0, context.temp_allocator)
 	wayland := w.backend == .Wayland
-	if wayland && (wlc.offer == nil || wlc.data_source != nil) { return nil }
+	if wayland && (wlc.offer == nil || wl_owns_clipboard()) { return nil }
 	#partial switch format {
 	case .Text:
 		if !wayland {
@@ -367,7 +367,7 @@ clip_read_foreign :: proc(w: ^Window, mime: string, allocator: Allocator = conte
 	if w == nil || w.offscreen { return nil }
 	switch w.backend {
 	case .Wayland:
-		if wlc.offer == nil || wlc.data_source != nil { return nil }   // (our own offer: this thread would have to answer itself)
+		if wlc.offer == nil || wl_owns_clipboard() { return nil }   // (our own offer: this thread would have to answer itself)
 		return wl_offer_read(wlc.offer, mime, allocator)
 	case .X11:
 		return x11_selection_read(w, x11c.clipboard, mime, allocator)
