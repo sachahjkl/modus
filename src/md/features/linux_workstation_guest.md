@@ -11,6 +11,10 @@ A principal runs interactive Linux terminal tools (`vim`, `htop`, `tmux`, `bash`
 - **Copy-then-check across guest memory.** Every descriptor, framebuffer dimension, dirty rectangle, and virtio ring index from the guest is copied once and validated before use.
 - **No silent drops.** Full input queues refuse whole keys instead of dropping bytes mid-sequence.
 
+## Check the graphical path
+
+A terminal login and a DRM device do not prove that the guest can present a window. Run a native Wayland client under Cage and inspect the desktop scanout. Foot needs neither X11 nor a network connection. Keep the graphical check separate from the shell check so that a text-only guest remains testable.
+
 ## Current capabilities (audit)
 
 1. **64-bit Linux boot and SMP (`src/modules/system/linux/`, `src/library/modus/contract/guest_os/`):**
