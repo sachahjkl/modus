@@ -1135,7 +1135,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		"kernel: ok",
 		"[start_policy] #00000000:87cf9d",
 		"kernel console. A command is a typed function: try help()",
-		"[compositor] #00000000:ab7a9a 636f6e736f6c65",
+		"[compositor] #00000000:087d70 636f6e736f6c65",
 	}
 	for dw in desktop_waits {
 		if _, ok := qemu_session_wait_for(arena, &sess, dw, 0, timeout_ms); !ok {
@@ -1156,12 +1156,12 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		refocus_back: bool,
 	}
 	app_steps := [6]App_Check{
-		{cmd = "start(\"clock\")", expect = "[compositor] #00000000:ab7a9a 636c6f636b", refocus_back = true},
-		{cmd = "stop(\"clock\")", expect = "[root] #00000000:f798cd 02i636c6f636b"},
-		{cmd = "start(\"notes\")", expect = "[compositor] #00000000:ab7a9a 6e6f746573", refocus_back = true},
-		{cmd = "stop(\"notes\")", expect = "[root] #00000000:f798cd 02i6e6f746573"},
-		{cmd = "start(\"files\")", expect = "[compositor] #00000000:ab7a9a 66696c6573", refocus_back = true},
-		{cmd = "stop(\"files\")", expect = "[root] #00000000:f798cd 02i66696c6573"},
+		{cmd = "start(\"clock\")", expect = "[compositor] #00000000:087d70 636c6f636b", refocus_back = true},
+		{cmd = "stop(\"clock\")", expect = "[root] #00000000:41956a 02i636c6f636b"},
+		{cmd = "start(\"notes\")", expect = "[compositor] #00000000:087d70 6e6f746573", refocus_back = true},
+		{cmd = "stop(\"notes\")", expect = "[root] #00000000:41956a 02i6e6f746573"},
+		{cmd = "start(\"files\")", expect = "[compositor] #00000000:087d70 66696c6573", refocus_back = true},
+		{cmd = "stop(\"files\")", expect = "[root] #00000000:41956a 02i66696c6573"},
 	}
 	cursor := len(strings.to_string(&sess.com1_log))
 	for step in app_steps {
@@ -1184,8 +1184,9 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 				return false
 			}
 			// Wait for compositor focus switch back to `console` (636f6e736f6c65).
-			if fc, fok := qemu_session_wait_for(arena, &sess, "636f6e736f6c65", cursor, 5000); fok {
-				cursor = fc
+			cursor = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or {
+				print_session_failure(arena, "desktop", &sess)
+				return false
 			}
 		}
 	}
