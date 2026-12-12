@@ -1,3 +1,4 @@
+#+build !modus
 #module driver
 
 // The command line of formula: it turns `argv` into one call of `formula:commands`, and writes the help, the version

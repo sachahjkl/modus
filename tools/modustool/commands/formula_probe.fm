@@ -68,7 +68,8 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 	// Source paths are part of debug checks. Keep the store path out of both builds.
 	compiler_dir :: "vendor/formula_compiler"
 	driver :: compiler_dir + "/driver"
-	if !probe_paths(arena, &names, driver, "Modus") do return {}, false
+	compiler_names := collections.array_make(string, 0, alloc)
+	if !probe_paths(arena, &compiler_names, driver, "Modus") do return {}, false
 	compiler_path := join_path(arena, work_dir, "formula.module") or { return {}, false }
 	args := [?]string{"build", driver, "--target", "modus", "--threads", "1", "--cache", "never", "--collection", "std=vendor/std", "-o", compiler_path, "--release"}
 	command := args[:] if release else args[:len(args)-1]
@@ -127,8 +128,6 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 		err_str("modustool: cannot load the native build inputs\n")
 		return {}, false
 	}
-	paths := collections.to_slice(&names)
-	sort_strings(paths)
 	cwd := os.working_directory(alloc) or { return {}, false }
 	b := strings.builder_make(0, alloc)
 	_ = sb_append_str(&b, "#module formula_probe\n#import \"formula_compiler:checker\"\n")
@@ -151,28 +150,40 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 		_ = append_quoted_literal(&b, c.value)
 		_ = sb_append_str(&b, "},\n")
 	}
-	_ = sb_append_str(&b, "}\nload_sources :: proc(plan: ^Build) -> [")
-	count := 0
-	for file, index in paths {
-		if index == 0 || paths[index - 1] != file do count += 1
+	_ = sb_append_str(&b, "}\n")
+	for group in 0 ..< 2 {
+		for_compiler := group == 0
+		paths := collections.to_slice(&compiler_names) if for_compiler else collections.to_slice(&names)
+		sort_strings(paths)
+		if for_compiler {
+			_ = sb_append_str(&b, "compiler_sources :: proc() -> [")
+		} else {
+			_ = sb_append_str(&b, "load_sources :: proc(plan: ^Build) -> [")
+		}
+		count := 0
+		for file, index in paths {
+			if index == 0 || paths[index - 1] != file do count += 1
+		}
+		_, _ = strings.builder_write_i64(&b, i64(count if for_compiler else count + 3))
+		_ = sb_append_str(&b, "]checker.Source_Override {\nreturn {\n")
+		if !for_compiler {
+			// The boot inputs sort before build/ and vendor/.
+			_ = sb_append_str(&b, "{path = \"boot/image\", source = transmute(string)plan.image},\n")
+			_ = sb_append_str(&b, "{path = \"boot/kernel\", source = transmute(string)plan.kernel},\n")
+			_ = sb_append_str(&b, "{path = \"boot/key\", source = transmute(string)#load(\"system_key.bin\")},\n")
+		}
+		for file, index in paths {
+			if index > 0 && paths[index - 1] == file do continue
+			// Root source paths appear in the generated code of a checked operation.
+			full := join_path(arena, cwd, file) or { return {}, false }
+			_ = sb_append_str(&b, "{path = ")
+			_ = append_quoted_literal(&b, file)
+			_ = sb_append_str(&b, ", source = transmute(string)#load(")
+			_ = append_quoted_literal(&b, full)
+			_ = sb_append_str(&b, ")},\n")
+		}
+		_ = sb_append_str(&b, "}\n}\n")
 	}
-	_, _ = strings.builder_write_i64(&b, i64(count + 3))
-	_ = sb_append_str(&b, "]checker.Source_Override {\nreturn {\n")
-	// The boot inputs sort before build/ and vendor/.
-	_ = sb_append_str(&b, "{path = \"boot/image\", source = transmute(string)plan.image},\n")
-	_ = sb_append_str(&b, "{path = \"boot/kernel\", source = transmute(string)plan.kernel},\n")
-	_ = sb_append_str(&b, "{path = \"boot/key\", source = transmute(string)#load(\"system_key.bin\")},\n")
-	for file, index in paths {
-		if index > 0 && paths[index - 1] == file do continue
-		// Root source paths appear in the generated code of a checked operation.
-		full := join_path(arena, cwd, file) or { return {}, false }
-		_ = sb_append_str(&b, "{path = ")
-		_ = append_quoted_literal(&b, file)
-		_ = sb_append_str(&b, ", source = transmute(string)#load(")
-		_ = append_quoted_literal(&b, full)
-		_ = sb_append_str(&b, ")},\n")
-	}
-	_ = sb_append_str(&b, "}\n}\n")
 	_ = sb_append_str(&b, strings.to_string(&steps))
 	_ = collections.append(&inputs, Boot_Image_File{name = "kernel_formula.o", data = kernel})
 	source := read_file_bytes(arena, "src/modulus/processor.asm") or { return {}, false }

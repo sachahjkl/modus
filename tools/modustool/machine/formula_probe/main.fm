@@ -1,6 +1,9 @@
 #module formula_probe
 
 #import "modus:system"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "formula_compiler:module_build"
 #import "std:binary/modus/linker"
 #import "std:arch/amd64/assembler"
 #import "tool:boot_image"
@@ -41,35 +44,31 @@ receive :: proc(data: rawptr, name: string, bytes: []u8, executable: bool) -> bo
 Define :: struct { key, value: string }
 kernel_reference := #load("kernel_formula.o")
 
+Compile :: #type proc "c" (request: u64) -> u64
+
 compare_compiler :: proc(plan: ^Build) -> string {
 	start := system.nanoseconds()
 	system.log_text("formula.module")
-	arena := os.arena_reserve(512 << 20) or { return "cannot reserve the driver arena" }
-	defer os.arena_release(arena)
-	p := checker.program_create(&arena) or { return "cannot reserve the driver tables" }
-	defer checker.program_destroy(&p)
-	checker.run_on_ir = ir.interpret_run
-	checker.run_modify_on_ir = ir.interpret_run_modify
-	machine := amd64.machine_make(.X86_64)
-	p.machine = &machine
-	p.workspace_emit_hook = codegen.compile_workspace_image
-	p.target_os = "Modus"
-	p.release_mode = build_release
-	p.demand_driven = true
-	p.thread_count = 1
-	p.scratch_limit = 128 << 20
-	checker.program_add_collection(&p, "std", "vendor/std")
-	sources := load_sources(plan)
-	table := checker.Source_Table{files = sources[:]}
-	if !checker.source_table_bind(&p, &table) do return "cannot bind the compiler sources"
-	if !checker.load_program(&p, compiler_root) || !checker.check_program(&p) {
-		system.log_text(checker.program_error_text(&p, false))
-		return "cannot check the Formula driver"
-	}
-	bytes, _, compiled := codegen.compile_modus_bytes(&arena, &p, build_release)
-	if !compiled do return "cannot compile the Formula driver"
-	if reason := verify(bytes, #load("formula.module")); len(reason) > 0 do return reason
+	reference := #load("formula.module")
+	first := memory.arena_allocate_bytes(&plan.arena, len(reference), 8) or { return "cannot reserve the first compiler" }
+	sources := compiler_sources()
+	request := module_build.Request{root = compiler_root, library = "vendor/std", files = sources[:], release = build_release, output = first}
+	if module_build.compile(&request) != len(reference) do return "cannot build the first compiler"
+	if reason := verify(first, reference); len(reason) > 0 do return reason
 	system.log(.Info, "time formula.module us ", (system.nanoseconds() - start) / 1000)
+	start = system.nanoseconds()
+	system.log_text("loading the first compiler")
+	space := system.Module_Space{next = op.MODULE_BASE}
+	error: module.Load_Error
+	index := system.module_space_load(&space, first, &error) or { return "cannot load the first compiler" }
+	defer system.module_space_release(&space, index, &error)
+	address := module.export_address(first, uintptr(space.modules[index].base), module.export_find(first, "compile_module")) or { return "missing compile_module export" }
+	compile := transmute(Compile)address
+	second := memory.arena_allocate_bytes(&plan.arena, len(first), 8) or { return "cannot reserve the second compiler" }
+	request.output = second
+	system.log_text("running the first compiler")
+	if reason := compiler_recipe(&plan.arena, first, &request, compile); len(reason) > 0 do return reason
+	system.log(.Info, "time compiler fixed point us ", (system.nanoseconds() - start) / 1000)
 	return ""
 }
 

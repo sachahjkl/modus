@@ -1,0 +1,44 @@
+#module module_build
+
+#import "../backend/amd64"
+#import "../checker"
+#import "../codegen"
+#import "../ir"
+#import "std:os"
+
+// A trusted caller lends the source table and the output buffer for one synchronous build.
+Request :: struct {
+	root: string,
+	library: string,
+	files: []checker.Source_Override,
+	release: bool,
+	output: []u8,
+}
+
+// Returns the required byte count, or zero on refusal. A short buffer stays untouched.
+compile :: proc(request: ^Request) -> int {
+	if request == nil || len(request.root) == 0 || len(request.library) == 0 do return 0
+	// The driver needs more space than a single workspace of a build program.
+	arena := os.arena_reserve(512 << 20) or { return 0 }
+	defer os.arena_release(arena)
+	p := checker.program_create(&arena) or { return 0 }
+	defer checker.program_destroy(&p)
+	checker.run_on_ir = ir.interpret_run
+	checker.run_modify_on_ir = ir.interpret_run_modify
+	machine := amd64.machine_make(.X86_64)
+	p.machine = &machine
+	p.workspace_emit_hook = codegen.compile_workspace_image
+	p.target_os = "Modus"
+	p.release_mode = request.release
+	p.demand_driven = true
+	p.thread_count = 1
+	p.scratch_limit = 128 << 20
+	checker.program_add_collection(&p, "std", request.library)
+	table := checker.Source_Table{files = request.files}
+	if !checker.source_table_bind(&p, &table) do return 0
+	if !checker.load_program(&p, request.root) || !checker.check_program(&p) do return 0
+	bytes, _, compiled := codegen.compile_modus_bytes(&arena, &p, request.release)
+	if !compiled do return 0
+	if len(bytes) <= len(request.output) do copy(request.output, bytes)
+	return len(bytes)
+}

@@ -1,0 +1,10 @@
+#module driver
+
+#import "../module_build"
+
+// The caller already runs in this address space. No host paths or command line enter the build.
+@(export)
+compile_module :: proc "c" (request: u64) -> u64 {
+	context = Context{}
+	return u64(module_build.compile((^module_build.Request)(uintptr(request))))
+}

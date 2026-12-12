@@ -1,0 +1,75 @@
+#module formula_probe
+
+#import "formula_compiler:module_build"
+#import "modus:system"
+pr :: #import "modus:contract/plans_recipes"
+#import "internal:recipes/recipes_core"
+#import "std:hash/blake3"
+#import "std:memory"
+
+Compiler_Build :: struct {
+	compile: Compile,
+	request: ^module_build.Request,
+	recipe: [32]u8,
+	calls: int,
+}
+
+// Fixed-size digests separate the fields even when a source contains zero bytes.
+manifest_hash :: proc(request: ^module_build.Request) -> [32]u8 {
+	hash := blake3.init()
+	root := blake3.hash(request.root)
+	library := blake3.hash(request.library)
+	blake3.update(&hash, root[:])
+	blake3.update(&hash, library[:])
+	for file in request.files {
+		path := blake3.hash(file.path)
+		source := blake3.hash(file.source)
+		blake3.update(&hash, path[:])
+		blake3.update(&hash, source[:])
+	}
+	return blake3.final(&hash)
+}
+
+invoke_compiler :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, staging: []u8, data: rawptr) -> ([]u8, bool) {
+	_ = staging
+	build := (^Compiler_Build)(data)
+	if sandbox.recipe_hash != build.recipe || build.calls != 0 do return nil, false
+	build.calls += 1
+	size := build.compile(u64(uintptr(build.request)))
+	if size != u64(len(build.request.output)) do return nil, false
+	return build.request.output, true
+}
+
+compiler_recipe :: proc(arena: ^memory.Arena, first: []u8, request: ^module_build.Request, compile: Compile) -> string {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	state := memory.arena_allocate(arena, recipes_core.Recipes_State) or { return "cannot reserve the recipe index" }
+	store := memory.arena_allocate(arena, pr.Memory_Private_Store) or { return "cannot reserve the recipe store" }
+	store.large_bytes = memory.arena_allocate_bytes(arena, len(first), 8) or { return "cannot reserve the compiler object" }
+	port := pr.memory_private_store_port(store)
+	recipes_core.state_init(state, port)
+	spec := pr.Recipe_Spec{builder_hash = blake3.hash(first), output_kind = .Blob, input_count = 1, arguments_length = 1}
+	spec.arguments[0] = 1 if request.release else 0
+	spec.inputs[0] = pr.recipe_input_make("sources", .Blob, manifest_hash(request)) or { return "cannot name the source manifest" }
+	build := Compiler_Build{compile = compile, request = request}
+	build.recipe = pr.recipe_hash(&spec) or { return "cannot hash the compiler recipe" }
+	miss := recipes_core.build_recipe(state, &spec, .Cache_Only, {}, nil, invoke_compiler, nil, nil, &build)
+	if miss.refusal != .Cache_Miss || build.calls != 0 do return "the empty cache did not report a miss"
+	system.log_text("compiler recipe: cache miss")
+	built := recipes_core.build_recipe(state, &spec, .Prefer_Cache, {}, nil, invoke_compiler, nil, nil, &build)
+	if built.outcome != .Built_Locally || build.calls != 1 do return "the recipe did not build the second compiler"
+	if reason := verify(request.output, first); len(reason) > 0 do return reason
+	// Forget the index and overwrite the destination before reading the stored result.
+	recipes_core.state_init(state, port)
+	request.output[0] = 0
+	hit := recipes_core.build_recipe(state, &spec, .Cache_Only, {}, nil, nil, nil, nil)
+	if hit.outcome != .From_Cache || hit.output_hash != built.output_hash do return "cannot recover the compiler from the cache"
+	cached := recipes_core.output_read(state, hit.output_hash, request.output) or { return "cannot read the cached compiler" }
+	if reason := verify(cached, first); len(reason) > 0 do return reason
+	// A different build mode must not reuse the object just recovered.
+	spec.arguments[0] = 0 if request.release else 1
+	other := recipes_core.build_recipe(state, &spec, .Cache_Only, {}, nil, nil, nil, nil)
+	if other.refusal != .Cache_Miss do return "the compiler cache ignored the build mode"
+	system.log_text("compiler recipe: verified cache hit")
+	return ""
+}

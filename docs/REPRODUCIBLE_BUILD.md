@@ -14,7 +14,9 @@ Read `build/tool/work/machine/formula/com1.log` for the file names. If a byte di
 
 The host prints elapsed milliseconds for each phase. The comparison process time includes the Linux compiler build, input collection and process build. The serial log gives microseconds for each native build and comparison. Module builds on the host can overlap. Use the wall time for the total.
 
-Each Lex module recipe uses the compiler sources in `vendor/formula_compiler` and the standard library in `vendor/std`. Both pins select the same Formula commit. The host CLI and the native process compile `vendor/formula_compiler/driver` for modus. The process compares the resulting bytes before it builds the console. It does not execute the new driver.
+Each Lex module recipe uses the compiler sources in `vendor/formula_compiler` and the standard library in `vendor/std`. Both pins select the same Formula commit. The host CLI and the native process compile `vendor/formula_compiler/driver` for modus. The process compares the resulting bytes before it builds the console. It loads the verified driver and calls `compile_module` to rebuild the driver from the same source table.
+
+The comparison process uses the Lex recipe engine with a private memory store. It checks an empty cache, a local build and a cache hit after clearing the index. Changing the build mode must give a miss. The test compares the stored module with the first generation. It does not publish this local realisation.
 
 The test compares `formula.module`, the console modules, `kernel_formula.o`, `processor.asm.o`, `kernel.module`, the signed console image and `BOOTX64.EFI`. Formula assembles `src/modulus/processor.asm` and links both objects directly into the kernel module. The host checks the relocated instructions with `llvm-objdump`.
 
