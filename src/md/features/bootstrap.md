@@ -52,6 +52,8 @@ Seed reads a closed, sorted sequence of files from the pinned src and library tr
 
 ### Native bootstrap compiler
 
+The stages machine writes the checked driver realisation to its scratch disk. A second machine receives those exact bytes as a signed input. It checks them against the independent driver reference before it resolves `compile_module`. The reference gives the expected bytes, never the executable input. The scratch disk has exactly the size of the page-aligned driver. A short transfer cannot pass the comparison.
+
 Seed builds two entry points from the same pinned checker, IR and backend. The reference entry builds a host executable. The stage entry compiles only the driver for modus. It uses the seed language subset because seed cannot parse the full driver or the error propagation syntax in module_build.
 
 Hex2 links the stage header and entry first. Seed uses this template to write a module with separate code, constants and globals. Relative displacements survive loading. Pointers inside constant aggregates require explicit rebases. The template supplies no compiler code.
@@ -76,7 +78,9 @@ The kernel imports no symbol of the memory runtime. Linking that object adds unr
 
 The comparison checks the Formula object and the processor object separately, then links the native results. The host disassembles the relocated text with its original symbol boundaries.
 
-The reference is the ordinary console image. Putting the comparison process in that image would make it contain its own reference. A second image starts the comparison process. It keeps the native module bytes and links the kernel before building the system description. The host supplies only the test signature and public key. The process verifies that signature against its own description before it writes the image. No signing key enters the machine.
+The reference is the ordinary console or desktop image. Putting the comparison process in that image would make it contain its own reference. A second image starts the comparison process. It keeps the native module bytes and links the kernel before building the system description. The host supplies only the test signature and public key. The process verifies that signature against its own description before it writes the image. No signing key enters the machine.
+
+The desktop includes the outside module `formula_builder`. Its compiler collections and source paths differ from those of catalog modules. Keep its generated build program and its own collection bindings in the closed source table. Reusing the host binary hides a missing compiler dependency. The image, EFI program and volume enter the comparison as hashes to avoid embedding three copies of the desktop resources. The host compares the flushed disk byte for byte.
 
 The compiler is a separate output. The host builds the pinned Formula driver for modus with its CLI. The comparison process builds the same driver directly from a closed source table. Both builds use the same relative source paths. The process compares the two modules before it builds the console. Only a module identical to the CLI reference can run in the comparison process. The loader maps that module and calls its compile export with the same inputs and a separate output buffer. The second generation must equal the first byte for byte and by BLAKE3.
 

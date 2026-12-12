@@ -82,6 +82,8 @@ The open points of this first layer:
 
 ## An EFI application
 
+A closed build can embed an entire system image. The desktop input occupies 67,084,352 bytes. Its EFI build exhausted a 256 MiB workspace and a 128 MiB interpreter arena independently. The same build passed with 512 MiB and 256 MiB. Keep the small build budgets as a floor. Allow eight times the largest file for the workspace and four times for interpreter storage, rounded up to whole MiB. The input table determines these reservations even when the caller first asks for the output size.
+
 The boot program of modus is an EFI application: a PE32+ file that the firmware loads, not a module. `library/binary/pe` writes it from the image of a workspace, in formula, as `library/binary/elf` writes a Linux executable.
 
 - **The layout.** The headers fill the first 0x400 bytes: the DOS header (`MZ`, the place 0x40 of the PE signature), the COFF header (x86-64, no time stamp, so the same inputs give the same bytes, an executable image with addresses past 2 GiB), the optional header of PE32+ (the base 0x140000000, sections on 0x1000 in memory and on 0x200 in the file, the subsystem EFI_APPLICATION, 10, a dynamic base, NX compatible) and the table of the sections. Then one section for each part of the image, in its order: `.text` (code: run, read), `.rdata` (constant data: read), `.data` (data: read, write); `.bound` (run, read) for the bound code; `.reloc`. The image starts at 0x1000 from the base, and each part of it starts on a page, so the sections follow each other with no gap, as PE asks. A part with no byte has no section.

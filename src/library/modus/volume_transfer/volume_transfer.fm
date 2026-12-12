@@ -1,4 +1,4 @@
-#module formula_probe
+#module volume_transfer
 
 #import "modus:contract/block"
 #import "modus:contract/ring"
@@ -6,7 +6,7 @@
 #import "modus:system"
 
 // One outstanding command lets the next transfer reuse the same device region.
-disk_call :: proc(link: ^ring.Ring, command: block.Command, values: [7]u64 = {}) -> (ring.Record, bool) {
+disk_call :: proc "contextless" (link: ^ring.Ring, command: block.Command, values: [7]u64 = {}) -> (ring.Record, bool) {
 	deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS
 	for !system.send(&link.commands, ring.Record{kind = u32(command), values = values}) {
 		wait: system.Wait
@@ -21,7 +21,7 @@ disk_call :: proc(link: ^ring.Ring, command: block.Command, values: [7]u64 = {})
 	}
 }
 
-write_volume :: proc(handle: system.Handle, volume: []u8) -> string {
+write :: proc "contextless" (handle: system.Handle, volume: []u8) -> string {
 	link, opened := system.ring_open(handle)
 	if opened != .Succeeded do return "cannot open the scratch disk ring"
 	defer system.ring_close(&link)

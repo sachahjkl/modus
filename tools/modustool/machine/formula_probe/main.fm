@@ -1,6 +1,7 @@
 #module formula_probe
 
 #import "modus:system"
+#import "modus:volume_transfer"
 #import "modus:contract/block"
 module :: #import "modus:contract/module"
 op :: #import "modus:contract/operation"
@@ -25,9 +26,10 @@ Build :: struct {
 #import "std:hash/blake3"
 #import "std:os"
 
-// The build and its workspace each reserve 445 MiB of tables. The plan
-// also pays for the interpreter, code generation, page tables and inputs.
-MODULE_BUDGET :: system.Stated_Budget{working_memory_pages = 589824, threads = 2}
+// The desktop EFI build uses two 512 MiB workspaces, two 445 MiB
+// checker tables and four 256 MiB interpreter regions. The remaining
+// memory holds the image, module bytes, code generator and page tables.
+MODULE_BUDGET :: system.Stated_Budget{working_memory_pages = 1048576, threads = 2}
 
 Define :: module_build.Binding
 kernel_reference := #load("kernel_formula.o")
@@ -38,10 +40,16 @@ compare_compiler :: proc(plan: ^Build) -> string {
 	start := system.nanoseconds()
 	system.log_text("formula.module")
 	reference := #load("formula.module")
-	first := memory.arena_allocate_bytes(&plan.arena, len(reference), 8) or { return "cannot reserve the first compiler" }
+	first := stage_driver()
 	sources := compiler_sources()
-	request := module_build.Request{root = compiler_root, library = "vendor/std", files = sources[:], release = build_release, output = first}
-	if module_build.compile(&request) != len(reference) do return "cannot build the first compiler"
+	request := module_build.Request{root = compiler_root, library = "vendor/std", files = sources[:], release = compiler_release}
+	if len(first) == 0 {
+		first = memory.arena_allocate_bytes(&plan.arena, len(reference), 8) or { return "cannot reserve the first compiler" }
+		request.output = first
+		if module_build.compile(&request) != len(reference) do return "cannot build the first compiler"
+	} else {
+		system.log_text("checking the driver from hex0")
+	}
 	if reason := verify(first, reference); len(reason) > 0 do return reason
 	system.log(.Info, "time formula.module us ", (system.nanoseconds() - start) / 1000)
 	start = system.nanoseconds()
@@ -62,27 +70,30 @@ compare_compiler :: proc(plan: ^Build) -> string {
 	return ""
 }
 
-compare :: proc(plan: ^Build, build, name: string, reference: []u8, kernel: bool, defines: []Define = nil) -> string {
+compare :: proc(plan: ^Build, build, name: string, reference: []u8, kernel: bool, defines: []Define = nil, builder: bool = false) -> string {
 	start := system.nanoseconds()
 	system.log_text(name)
 	sources := load_sources(plan)
-	bytes := memory.arena_allocate_bytes(&plan.arena, len(reference), 8) or { return "cannot reserve the build output" }
+	size := efi_size if name == "BOOTX64.EFI" else len(reference)
+	bytes := memory.arena_allocate_bytes(&plan.arena, size, 8) or { return "cannot reserve the build output" }
 	request := module_build.Request{
 		root = build, library = "vendor/std", files = sources[:], release = build_release,
 		output = bytes, output_name = name, collections = collections[:], defines = defines, no_simd = kernel,
 	}
+	if builder do request.collections = builder_collections[:]
 	if plan.compile(u64(uintptr(&request))) != u64(len(bytes)) do return "the rebuilt compiler did not produce the requested output"
-	if reason := verify(bytes, reference); len(reason) > 0 do return reason
+	if name == "BOOTX64.EFI" {
+		if blake3.hash(bytes) != efi_hash do return "the EFI hash differs"
+	} else if reason := verify(bytes, reference); len(reason) > 0 do return reason
 	system.log(.Info, "time ", name, " us ", (system.nanoseconds() - start) / 1000)
 	start = system.nanoseconds()
 	if name == "BOOTX64.EFI" {
-		system.log_text("console.img")
+		system.log_text("FAT32")
 		files := [1]boot_image.Volume_File{{path = boot_image.BOOT_PROGRAM_VOLUME_PATH, data = bytes}}
 		volume := boot_image.volume_encode(&plan.arena, files[:]) or { return "cannot build the FAT32 volume" }
-		mismatch := verify(volume, #load("console.img"))
+		if blake3.hash(volume) != volume_hash do return "the FAT32 hash differs"
 		system.log(.Info, "time FAT32 us ", (system.nanoseconds() - start) / 1000)
-		if len(mismatch) > 0 do return mismatch
-		return write_volume(plan.disk, volume)
+		return volume_transfer.write(plan.disk, volume)
 	}
 	if !kernel {
 		plan.modules[plan.count] = {name = strings.trim_suffix(name, ".module"), data = bytes}
@@ -114,11 +125,11 @@ verify :: proc(bytes, reference: []u8) -> string {
 	return ""
 }
 
-build_console :: proc(ctx: ^system.Context) -> string {
+build_system :: proc(ctx: ^system.Context) -> string {
 	// Keep the module set, linker sections, signed image and PE output together.
 	// Each output is bounded by the matching reference in the comparison.
 	plan := Build{disk = ctx.handles[block.GRANT_RING]}
-	plan.arena = os.arena_reserve((128 << 20) + len(#load("console.img"))) or { return "cannot reserve the console outputs" }
+	plan.arena = os.arena_reserve((128 << 20) + 4 * efi_size + volume_size) or { return "cannot reserve the system outputs" }
 	defer os.arena_release(plan.arena)
 	plan.compiler_index = -1
 	defer {
@@ -136,24 +147,20 @@ build_console :: proc(ctx: ^system.Context) -> string {
 	}
 	if reason := compare(&plan, kernel_build, "kernel_formula.o", kernel_reference, true, kernel_defines[:]); len(reason) > 0 do return reason
 	image_start := system.nanoseconds()
-	system.log_text("console.image")
-	start := #load("start_list")
-	resources := [3]boot_image.Boot_Image_File{
-		{name = "start_list", data = start}, {name = "rescue_list", data = start},
-		{name = "image_tree", data = #load("image_tree")},
-	}
+	system.log_text("signed image")
+	resources := image_resources()
 	proof: boot_image.Proof
 	copy(proof.key[:], #load("system_key.bin")[:32])
 	copy(proof.signature[:], #load("test.signature"))
 	plan.image = boot_image.encode(&plan.arena, plan.kernel, plan.modules[:], resources[:], &proof) or { return "cannot verify the system description" }
-	if reason := verify(plan.image, #load("console.image")); len(reason) > 0 do return reason
+	if blake3.hash(plan.image) != image_hash do return "the signed image hash differs"
 	system.log(.Info, "time signed image us ", (system.nanoseconds() - image_start) / 1000)
 	defines := [?]Define{
 		{"TARGET_OS", "Freestanding"}, {"SELF_TEST", "0"},
 		{"KERNEL_MODULE", "../../../../../boot/kernel"}, {"BOOT_IMAGE", "../../../../../boot/image"},
 		{"SYSTEM_KEY", "../../../../../boot/key"},
 	}
-	return compare(&plan, boot_build, "BOOTX64.EFI", #load("BOOTX64.EFI"), false, defines[:])
+	return compare(&plan, boot_build, "BOOTX64.EFI", nil, false, defines[:])
 }
 
 @(export, link_name = "entry")
@@ -172,7 +179,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 run_builds :: proc "c" (parameter: rawptr) -> ! {
 	system.log_text("formula_probe: starting")
 	context = Context{}
-	reason := build_console((^system.Context)(parameter))
+	reason := build_system((^system.Context)(parameter))
 	if len(reason) > 0 {
 		system.log_text(reason)
 		system.log_text("formula_probe: comparison failed")

@@ -323,6 +323,7 @@ generate_outside_module_build_fm :: proc(
 	b := strings.builder_make(0, memory.arena_allocator(arena))
 	_ = sb_append_str(&b, base[:close_idx])
 	_ = sb_append_str(&b, `	// Emit procedure offset table for companion DEBUGOBJ v2 builder.
+	if !#config(WRITE_PROCEDURE_TABLE, false) do return
 	p_count := compiler.procedure_count(w)
 	pb := compiler.bytes_new(p_count * 96 + 64)
 	pcur := 0
@@ -584,6 +585,7 @@ build_outside_module :: proc(
 	_ = collections.append(&cmd, "--collection")
 	_ = collections.append(&cmd, strings.to_string(&sdk_coll_b))
 	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "TARGET_OS=Freestanding")
+	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "WRITE_PROCEDURE_TABLE=true")
 	for def in desc.defines {
 		db := strings.builder_make(0, memory.arena_allocator(arena))
 		_ = sb_append_str(&db, def.key)

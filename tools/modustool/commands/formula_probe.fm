@@ -23,7 +23,16 @@ probe_collections :: [?]Module_Define{
 
 // Ask the loader for the paths of both the recipe and its workspace.
 // Only the files of these two import graphs travel in the probe.
-probe_paths :: proc(arena: ^memory.Arena, names: ^collections.Array(string), root, target: string) -> bool {
+builder_collections :: [?]Module_Define{
+	{"modus", WORK_SRC_VIEW + "/library/modus"},
+	{"tool", "tools/modustool/commands"},
+	{"internal", "src/library/internal"},
+	{"lex", "src/library/lex"},
+	{"formula_compiler", "vendor/formula_compiler"},
+	{"std", "vendor/std"},
+}
+
+probe_paths :: proc(arena: ^memory.Arena, names: ^collections.Array(string), root, target: string, builder: bool = false) -> bool {
 	scratch := os.arena_reserve(1 << 30) or { return false }
 	defer os.arena_release(scratch)
 	p := checker.program_create(&scratch) or { return false }
@@ -31,7 +40,8 @@ probe_paths :: proc(arena: ^memory.Arena, names: ^collections.Array(string), roo
 	p.target_os = target
 	p.thread_count = 1
 	p.project_root = "."
-	for c in probe_collections do checker.program_add_collection(&p, c.key, c.value)
+	mappings := builder_collections[:] if builder else probe_collections[:]
+	for c in mappings do checker.program_add_collection(&p, c.key, c.value)
 	if !checker.load_program(&p, root) {
 		err_fmt(arena, "modustool: cannot load {}\n", root)
 		for i in 0 ..< int(p.diagnostic_count) do err_fmt(arena, "{}: {}\n", p.diagnostics[i].path, p.diagnostics[i].message)
@@ -39,7 +49,13 @@ probe_paths :: proc(arena: ^memory.Arena, names: ^collections.Array(string), roo
 	}
 	for i in 0 ..< int(p.file_count) {
 		file := p.files[i].path
-		if !strings.has_prefix(file, WORK_SRC_VIEW + "/") && !strings.has_prefix(file, "vendor/") do continue
+		if strings.has_prefix(file, "base:") do continue
+		if !strings.has_prefix(file, WORK_SRC_VIEW + "/") && !strings.has_prefix(file, "vendor/") &&
+		   !(builder && (strings.has_prefix(file, WORK_ROOT + "/outside_build/formula_builder/") ||
+		                  strings.has_prefix(file, "tools/modustool/commands/") || strings.has_prefix(file, "src/library/"))) {
+			err_fmt(arena, "modustool: source outside the declared collections: {}\n", file)
+			return false
+		}
 		name := memory.arena_clone_string(arena, file) or { return false }
 		_ = collections.append(names, name)
 		// Literal loads are outside the import graph. The boot configuration
@@ -50,9 +66,17 @@ probe_paths :: proc(arena: ^memory.Arena, names: ^collections.Array(string), roo
 			if node.kind != .Expr_Directive || checker.node_tok_text(&p, id, node.token) != "#load" do continue
 			if int(node.a) >= len(ast.nodes) || ast.nodes[node.a].kind != .Expr_String do continue
 			rel := checker.eval_const_string_in(&scratch, &p, id, node.a) or { return false }
-			if checker.path_is_absolute(rel) do return false
+			if checker.path_is_absolute(rel) {
+				err_fmt(arena, "modustool: {} loads an absolute path: {}\n", file, rel)
+				return false
+			}
 			asset := checker.path_normalize(arena, checker.path_join(arena, checker.path_folder(file), rel))
-			if !strings.has_prefix(asset, WORK_SRC_VIEW + "/") && !strings.has_prefix(asset, "vendor/") do return false
+			// The generated Doom program links the freestanding C image and its rebases.
+			outside := asset == WORK_ROOT + "/outside/doomgeneric/c_part.image" || asset == WORK_ROOT + "/outside/doomgeneric/c_part.rebases"
+			if !outside && !strings.has_prefix(asset, WORK_SRC_VIEW + "/") && !strings.has_prefix(asset, "vendor/") {
+				err_fmt(arena, "modustool: {} loads a file outside the source view: {}\n", file, asset)
+				return false
+			}
 			if collections.append(names, asset) != .None do return false
 		}
 	}
@@ -131,7 +155,7 @@ build_formula_builder :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: str
 	return {name = built.module_name, data = data}, true
 }
 
-build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: string, release: bool, catalog: []Module_Desc, modules, boot_inputs: []Boot_Image_File) -> (Boot_Image_File, bool) {
+build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: string, release: bool, catalog: []Module_Desc, modules, resources: []Boot_Image_File, image, efi, volume, signature, key: []u8, staged: []u8 = nil) -> (Boot_Image_File, bool) {
 	since := os.monotonic_nanoseconds()
 	alloc := memory.arena_allocator(arena)
 	kernel := read_file_bytes(arena, WORK_KERNEL_DIR + "/objects/kernel_formula.o") or { return {}, false }
@@ -139,7 +163,9 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 	out_fmt(arena, "modustool: Linux kernel_formula.o reference: {} bytes, blake3={}\n", len(kernel), kernel_hash)
 	names := collections.array_make(string, 0, alloc)
 	inputs := collections.array_make(Boot_Image_File, 0, alloc)
-	for input in boot_inputs do _ = collections.append(&inputs, input)
+	_ = collections.append(&inputs, Boot_Image_File{name = "test.signature", data = signature})
+	_ = collections.append(&inputs, Boot_Image_File{name = "system_key.bin", data = key})
+	compiler_release := release && len(staged) == 0
 	// Source paths are part of debug checks. Keep the store path out of both builds.
 	compiler_dir :: "vendor/formula_compiler"
 	driver :: compiler_dir + "/driver"
@@ -147,7 +173,7 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 	if !probe_paths(arena, &compiler_names, driver, "Modus") do return {}, false
 	compiler_path := join_path(arena, work_dir, "formula.module") or { return {}, false }
 	args := [?]string{"build", driver, "--target", "modus", "--threads", "1", "--cache", "never", "--collection", "std=vendor/std", "-o", compiler_path, "--release"}
-	command := args[:] if release else args[:len(args)-1]
+	command := args[:] if compiler_release else args[:len(args)-1]
 	result, ran := run_capture(arena, tc.formula_bin, command)
 	if !ran || result.exit_code != 0 {
 		err_str(transmute(string)result.stderr_bytes)
@@ -155,7 +181,7 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 	}
 	compiler := read_file_bytes(arena, compiler_path) or { return {}, false }
 	if collections.append(&inputs, Boot_Image_File{name = "formula.module", data = compiler}) != .None do return {}, false
-	receipt := compiler_receipt(arena, collections.to_slice(&compiler_names), driver, compiler, release, work_dir) or { return {}, false }
+	receipt := compiler_receipt(arena, collections.to_slice(&compiler_names), driver, compiler, compiler_release, work_dir) or { return {}, false }
 	if collections.append(&inputs, Boot_Image_File{name = "formula.recipe.hash", data = receipt}) != .None do return {}, false
 	formula_phase(arena, &since, "  Linux Formula compiler")
 	if !probe_paths(arena, &names, WORK_SRC_VIEW + "/modus_boot_build.fm", "Freestanding") ||
@@ -163,6 +189,16 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 	steps := strings.builder_make(0, alloc)
 	_ = sb_append_str(&steps, "compare_modules :: proc(plan: ^Build) -> string {\n")
 	for item in modules {
+		if item.name == "formula_builder" {
+			folder :: WORK_ROOT + "/outside_build/formula_builder"
+			if !probe_paths(arena, &names, folder + "/build.fm", "Linux", true) ||
+			   !probe_paths(arena, &names, folder + "/src_mod", "Modus", true) do return {}, false
+			_ = collections.append(&inputs, Boot_Image_File{name = "formula_builder.module", data = item.data})
+			_ = sb_append_str(&steps, "if reason := compare(plan, ")
+			_ = append_quoted_literal(&steps, folder + "/build.fm")
+			_ = sb_append_str(&steps, ", \"formula_builder.module\", #load(\"formula_builder.module\"), false, builder = true); len(reason) > 0 do return reason\n")
+			continue
+		}
 		found := false
 		for desc in catalog {
 			if desc.name != item.name do continue
@@ -197,7 +233,10 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 			_ = sb_append_str(&steps, "}); len(reason) > 0 do return reason\n")
 			break
 		}
-		if !found do return {}, false
+		if !found {
+			err_fmt(arena, "modustool: no catalog entry for {}\n", item.name)
+			return {}, false
+		}
 	}
 	_ = sb_append_str(&steps, "return \"\"\n}\n")
 	if !probe_paths(arena, &names, WORK_SRC_VIEW + "/modus_kernel_build.fm", "Freestanding") ||
@@ -207,7 +246,54 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 	}
 	cwd := os.working_directory(alloc) or { return {}, false }
 	b := strings.builder_make(0, alloc)
-	_ = sb_append_str(&b, "#module formula_probe\n#import \"formula_compiler:checker\"\n")
+	_ = sb_append_str(&b, "#module formula_probe\n#import \"formula_compiler:checker\"\n#import \"tool:boot_image\"\n")
+	_ = sb_append_str(&b, "compiler_release :: true\n" if compiler_release else "compiler_release :: false\n")
+	if len(staged) > 0 {
+		if !memory.bytes_equal(staged, compiler) {
+			err_str("modustool: the staged driver differs from the independent compiler\n")
+			return {}, false
+		}
+		_ = collections.append(&inputs, Boot_Image_File{name = "stage.module", data = staged})
+		_ = sb_append_str(&b, "stage_driver :: proc() -> []u8 { return #load(\"stage.module\") }\n")
+	} else {
+		_ = sb_append_str(&b, "stage_driver :: proc() -> []u8 { return nil }\n")
+	}
+	for data, index in ([][]u8{image, efi, volume}) {
+		label := ([3]string{"image", "efi", "volume"})[index]
+		_ = sb_append_str(&b, label)
+		_ = sb_append_str(&b, "_size :: ")
+		_, _ = strings.builder_write_i64(&b, i64(len(data)))
+		_ = sb_append_str(&b, "\n")
+		_ = sb_append_str(&b, label)
+		_ = sb_append_str(&b, "_hash := [32]u8{")
+		for byte in blake3.hash(data) {
+			_, _ = strings.builder_write_i64(&b, i64(byte))
+			_ = sb_append_byte(&b, ',')
+		}
+		_ = sb_append_str(&b, "}\n")
+	}
+	_ = sb_append_str(&b, "image_resources :: proc() -> [")
+	_, _ = strings.builder_write_i64(&b, i64(len(resources)))
+	_ = sb_append_str(&b, "]boot_image.Boot_Image_File {\nreturn {\n")
+	for resource, index in resources {
+		file := fmt_arena(arena, "resource_{}", index) or { return {}, false }
+		_ = collections.append(&inputs, Boot_Image_File{name = file, data = resource.data})
+		_ = sb_append_str(&b, "{name = ")
+		_ = append_quoted_literal(&b, resource.name)
+		_ = sb_append_str(&b, ", data = #load(")
+		_ = append_quoted_literal(&b, file)
+		_ = sb_append_str(&b, ")},\n")
+	}
+	_ = sb_append_str(&b, "}\n}\nbuilder_collections :: [?]Define{\n")
+	for c in builder_collections {
+		if c.key == "std" do continue
+		_ = sb_append_byte(&b, '{')
+		_ = append_quoted_literal(&b, c.key)
+		_ = sb_append_str(&b, ", ")
+		_ = append_quoted_literal(&b, c.value)
+		_ = sb_append_str(&b, "},\n")
+	}
+	_ = sb_append_str(&b, "}\n")
 	_ = sb_append_str(&b, "build_release :: true\n" if release else "build_release :: false\n")
 	_ = sb_append_str(&b, "compiler_root :: ")
 	_ = append_quoted_literal(&b, driver)

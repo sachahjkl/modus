@@ -52,7 +52,19 @@ compile :: proc(request: ^Request, consume: Consume = nil, data: rawptr = nil) -
 	// The driver needs more space than a single workspace of a build program.
 	build := len(request.output_name) > 0
 	if consume != nil && !build do return 0
-	arena := os.arena_reserve((256 if build else 512) << 20) or { return 0 }
+	// A workspace can embed a whole file. The desktop EFI build needs
+	// 512 MiB of workspace and 256 MiB of scratch for a 64 MiB image.
+	capacity := 512 << 20
+	scratch := 128 << 20
+	if build {
+		largest := 0
+		for file in request.files do largest = max(largest, len(file.source))
+		if largest > (max(int) >> 3) - (1 << 20) do return 0
+		unit := (largest + (1 << 20) - 1) & ~((1 << 20) - 1)
+		capacity = max(256 << 20, 8 * unit)
+		scratch = max(scratch, 4 * unit)
+	}
+	arena := os.arena_reserve(capacity) or { return 0 }
 	defer os.arena_release(arena)
 	p := checker.program_create(&arena) or { return 0 }
 	defer checker.program_destroy(&p)
@@ -66,7 +78,7 @@ compile :: proc(request: ^Request, consume: Consume = nil, data: rawptr = nil) -
 	p.release_mode = request.release
 	p.demand_driven = true
 	p.thread_count = 1
-	p.scratch_limit = 128 << 20
+	p.scratch_limit = scratch
 	checker.program_add_collection(&p, "std", request.library)
 	for item in request.collections {
 		if item.key == "std" || item.key == "base" do return 0

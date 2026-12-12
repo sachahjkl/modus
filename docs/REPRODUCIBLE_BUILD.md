@@ -6,11 +6,11 @@ A module of this system is named by the hash of its bytes, so one source must gi
 
 ## Compare Formula on Linux and modus
 
-Run `nix develop -c modustool machine formula --debug --jobs=2` from the repository root. The test starts one headless machine with 10 GiB of RAM. The job count applies to the host build. The native compiler builds one output at a time.
+Run `nix develop -c modustool machine formula --debug --jobs=2` from the repository root. The test starts one headless machine with 18 GiB of RAM. The job count applies to the host build. The native compiler builds one output at a time.
 
-The host builds the console image and records the exact build programs, their inputs and the reference outputs. The test process reads those inputs from memory on modus. It runs each build program and checks the output name, size, bytes and BLAKE3 hash. A mismatch stops the comparison.
+The host builds the console image and records the exact build programs, their inputs and the reference outputs. The test process reads those inputs from memory on modus. It runs each build program and checks the output name, size and BLAKE3 hash. A mismatch stops the comparison.
 
-Read `build/tool/work/machine/formula/com1.log` for the file names. If a byte differs, the log gives its offset and both values. Source paths matter: a runtime check can include the path of its source file.
+Read `build/tool/work/machine/formula/com1.log` for the file names. If a module byte differs, the log gives its offset and both values. Source paths matter: a runtime check can include the path of its source file.
 
 The host prints elapsed milliseconds for each phase. The comparison process time includes the Linux compiler build, input collection and process build. The serial log gives microseconds for each native build and comparison. Module builds on the host can overlap. Use the wall time for the total.
 
@@ -55,6 +55,20 @@ nix develop -c formula build vendor/formula_compiler/driver --target modus --thr
 ```
 
 The test checks all 4,022,272 bytes against the reference BLAKE3 hash. It requests eighteen outputs again with `Cache_Only`. An undefined label, an incomplete procedure and truncated archives for seed and bootstrap must leave no realisation.
+
+## Build the desktop from hex0
+
+Run `nix develop -c modustool machine native_desktop --debug --jobs=2`. Three headless machines run in order:
+
+1. The stages machine writes the verified Formula driver to `build/tool/work/machine/stages/scratch_disk.img`.
+2. The producer compares the driver with the independent reference before loading it. It checks the compiler fixed point. It then builds the desktop modules, kernel, signed image, EFI program and FAT32 volume.
+3. After the host compares every byte of the volume, the desktop machine boots the producer disk. The test opens Clock, Notes and Files. It checks keyboard focus and clean shutdown.
+
+The host supplies the build programs, source files, desktop resources, public key and test signature. The private key stays on the host. The test checks the image, EFI program and volume against reference hashes. It does not require a Linux guest. The Doom build takes an existing freestanding C image and its relocation table as inputs. This test does not compile C from source.
+
+If the stages disk is available, run `nix develop -c modustool machine desktop_from_driver --debug --jobs=2` to repeat the last two machines. This command checks the driver against the current reference before use.
+
+Read `build/tool/work/machine/native_desktop/producer/com1.log` for the native builds. Read `build/tool/work/machine/native_desktop/com1.log` for the desktop boot.
 
 ## Check a module build on an empty cache
 
