@@ -36,6 +36,14 @@ M0 reads the macro definitions and the Formula-0 compiler as M1 text. Native hex
 
 The first comparison targets the same hex2 text as Formula's host proto. The two source files of the Linux bridge are data for this comparison. The checker reads the whole output and compares its BLAKE3 hash with the independent reference. This tests the compiler before changing the target of its generated programs. It does not execute the Linux bridge.
 
+### Native bridge
+
+The explicit `#stage` directive asks proto for a relocatable body instead of the host executable. Hex2 links the stage header, the bridge adapter and that body. The adapter supplies the five OS functions of the pinned Formula bridge core. Its input and output names refer only to the two lent buffers. The caller supplies the arena. A compiler error returns to the stage entry without publishing any bytes.
+
+The service can retry once for the scratch size and once for the output size. Only a `Too_Small` record for the work argument can request more scratch memory. The bridge arena is 64 MiB. A smaller stage does not pay for it.
+
+The seed comparison orders the pinned files as in Formula's reference build. The output is the host-target hex2 text for seed. Running seed requires a separate target and adapter.
+
 ### Formula on modus
 
 The host check has two independent roots. It runs the stage0 programs through `cc_amd64`. Separately, Formula's Linux bootstrap builds the compiler from its own seed. Two release generations must match. The rebuilt compiler and the installed compiler must produce identical system files. This check does not connect the stage0 programs to Formula on modus.

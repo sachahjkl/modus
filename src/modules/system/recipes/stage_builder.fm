@@ -28,19 +28,18 @@ pr :: #import "modus:contract/plans_recipes"
 // a principal put whole is a text that a stage reads.
 STAGE_TEXT_BYTES_MOST :: recipes_core.PUT_MEMORY_BYTES_MOST
 
-// Plan value: the first memory of the output, for each byte of the text, and
-// at least 64 KiB. hex0 gives a third of its text, a compiler of the chain
-// up to about four times its text. A stage that gives more says its count,
-// and the service calls it a second time with memory of that count: the
-// stage is a pure function, so the second call gives the same bytes.
-STAGE_OUTPUT_BYTES_FOR_EACH_TEXT_BYTE :: 4
+// Plan value: bridge emits 1,657,463 bytes for 356,870 source bytes.
+// Round the ratio up to avoid compiling seed twice. Small inputs start
+// with 64 KiB for the executable preamble. A larger count requests a retry.
+STAGE_OUTPUT_BYTES_FOR_EACH_TEXT_BYTE :: 5
 STAGE_OUTPUT_FIRST_BYTES_LEAST :: 64 * 1024
 
 // Plan value: proto's fixed tables take 0xe0400 bytes even for an empty
 // source. M0 and hex2 use a bump arena proportional to their input.
 STAGE_WORK_BYTES_FOR_EACH_TEXT_BYTE :: 16
 STAGE_WORK_BYTES_LEAST :: u64(1024 * 1024)
-STAGE_WORK_BYTES_MOST :: u64(16 * 1024 * 1024)
+// Cap the initial guess at 16 MiB. A stage can request its exact size.
+STAGE_WORK_FIRST_BYTES_MOST :: u64(16 * 1024 * 1024)
 
 // The memory of the stage build that runs. Its output is a view of the
 // output memory, which stays mapped until the service kept it:
@@ -208,10 +207,11 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 	}
 	text := text_bytes[:text_size]
 
-	// The call, then a second one when the first memory was too small.
-	work_capacity := min(max(text_size * STAGE_WORK_BYTES_FOR_EACH_TEXT_BYTE, STAGE_WORK_BYTES_LEAST), STAGE_WORK_BYTES_MOST)
+	// A stage can report its required arena before it knows the output size.
+	work_capacity := min(max(text_size * STAGE_WORK_BYTES_FOR_EACH_TEXT_BYTE, STAGE_WORK_BYTES_LEAST), STAGE_WORK_FIRST_BYTES_MOST)
 	capacity := min(max(text_size * STAGE_OUTPUT_BYTES_FOR_EACH_TEXT_BYTE, STAGE_OUTPUT_FIRST_BYTES_LEAST), recipes_core.OUTPUT_BYTES_MOST)
-	for attempt in 0 ..< 2 {
+	grew_work, grew_output := false, false
+	for {
 		work_bytes: []u8
 		if stage_build.work_memory, work_bytes, refusal = stage_memory_make(work_capacity); refusal != .None {
 			return nil, refusal
@@ -223,22 +223,29 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 		}
 		stage_build.output_address = raw_data(output_bytes)
 		count: u64
-		if count, refusal = stage_call(sandbox, host_file, stage_file, export, text, output_bytes, work_bytes); refusal != .None {
+		needed: u64
+		if count, refusal = stage_call(sandbox, host_file, stage_file, export, text, output_bytes, work_bytes, &needed); refusal != .None {
 			return nil, refusal
 		}
-		if count <= u64(len(output_bytes)) {
+		if needed == 0 && count <= u64(len(output_bytes)) {
 			return output_bytes[:count], .None
 		}
 		system.memory_unmap(stage_build.output_address)
 		system.close(stage_build.output_memory)
 		system.close(stage_build.work_memory)
 		stage_build.output_address, stage_build.output_memory, stage_build.work_memory = nil, 0, 0
-		if attempt == 1 || count > recipes_core.OUTPUT_BYTES_MOST {
+		if needed != 0 {
+			if grew_work || needed > op.MEMORY_PAGE_LIMIT * system.PAGE_SIZE do return nil, .Memory_Past_Bound
+			work_capacity = needed
+			grew_work = true
+			continue
+		}
+		if grew_output || count > recipes_core.OUTPUT_BYTES_MOST {
 			return nil, .Output_Too_Large
 		}
 		capacity = count
+		grew_output = true
 	}
-	return nil, .Output_Too_Large
 }
 
 @(private = "file")
@@ -252,7 +259,7 @@ stage_input_name :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, index
 // work memory, and ends the call host. It gives the count of the output that
 // the stage gave: the whole answer, also past the capacity.
 @(private = "file")
-stage_call :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, host_file: []u8, stage_file: []u8, export: u32, text: []u8, output: []u8, work: []u8) -> (count: u64, refusal: pr.Recipe_Refusal) {
+stage_call :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, host_file: []u8, stage_file: []u8, export: u32, text: []u8, output: []u8, work: []u8, needed: ^u64) -> (count: u64, refusal: pr.Recipe_Refusal) {
 	values: [op.CONTEXT_VALUES]u64
 	seed := builder.seed_values(sandbox.recipe_hash)
 	for index in 0 ..< op.CONTEXT_VALUE_SEED_COUNT {
@@ -279,6 +286,10 @@ stage_call :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, host_file: 
 	switch {
 	case outcome == .Succeeded:
 		return arguments[1].table.count, .None
+	case outcome == .Argument_Refused && error.kind == i64(errors.Kind.Too_Small) && error.unit == i64(errors.Unit.Bytes) &&
+	     error.argument == 3 && error.value == i64(len(work)) && error.limit > error.value:
+		needed^ = u64(error.limit)
+		return 0, .None
 	case outcome == .Deadline_Passed_During_The_Call:
 		return 0, .Builder_Timed_Out
 	}

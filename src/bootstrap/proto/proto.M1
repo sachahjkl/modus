@@ -914,8 +914,26 @@ JMP %next_tok
 # Top-Level Program Compiler
 # ============================================================================
 :compile_program
+# A stage body has no executable header. The caller links its own entry.
+LOAD_RAX_ST '00'
+LOAD_RDX_ST '08'
+'4829C2' # sub rdx, rax
+'4883FA07'
+JB %host_target
+'813823737461' # "#sta"
+JNE %host_target
+'668178046765' # "ge"
+JNE %host_target
+'8078060A'
+JNE %host_target
+'4883C007'
+STORE_ST_RAX '00'
+'41C6868000000001' # byte [r14+128] = stage target
+JMP %prime_lexer
+:host_target
 LEA_RDI_RIP %str_elf_preamble
 CALL %emit_cstr
+:prime_lexer
 
 # Prime lexer
 CALL %next_tok
@@ -1148,7 +1166,13 @@ INC_RDX
 JMP %str_pool_loop
 
 :str_pool_done
+'4180BE8000000000' # cmp byte [r14+128], 0
+JE %host_end
+LEA_RDI_RIP %stage_end
+JMP %emit_end
+:host_end
 LEA_RDI_RIP %str_elf_postamble
+:emit_end
 CALL %emit_cstr
 RET
 
@@ -2138,6 +2162,8 @@ JMP %emit_ch
 :bi_syscall  '73797363616C6C00' # syscall
 :bi_wincall  '77696E63616C6C00' # wincall
 
+:stage_end
+'0A3A4D4F44554C455F656E640A00'
 :str_elf_preamble
 '3D30303430303030300A' # =00400000
 '3A656C665F73746172740A' # :elf_start

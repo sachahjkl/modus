@@ -38,7 +38,11 @@ M0 expands `src/bootstrap/proto/proto.M1`. The native linker combines that text 
 
 The test reads the 366,325 bytes of `bridge.hex2` and checks their BLAKE3 hash against the host reference. This comparison checks the output of `proto`. The machine does not run the Linux bridge.
 
-The test requests nine outputs again with `Cache_Only`. An undefined label and an incomplete procedure must each leave no realisation.
+With the `#stage` directive, `proto` compiles the same bridge core into a relocatable body. The native `hex2` links the stage header, `src/bootstrap/bridge/bridge.hex2` and that body. The resulting module compiles the twelve seed sources on modus.
+
+The test reads all 1,657,463 bytes of `seed.hex2` and compares their BLAKE3 hash with the host reference. The seed sources include the Linux adapter for this comparison. The machine does not run seed.
+
+The test requests twelve outputs again with `Cache_Only`. An undefined label and an incomplete procedure in either compiler must each leave no realisation.
 
 ## Check a module build on an empty cache
 

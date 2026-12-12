@@ -635,6 +635,7 @@ stage_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, resources: ^collection
 		"src/bootstrap/hex0/hex0.hex0", "src/bootstrap/hex1/hex1.hex0",
 		"src/bootstrap/hex2/hex2.hex1", "src/bootstrap/hex2/module-amd64.hex2",
 		"src/bootstrap/M0/M0.hex2", "src/bootstrap/proto/proto.M1",
+		"src/bootstrap/bridge/bridge.hex2",
 	}
 	seed: []u8
 	for path in paths {
@@ -650,6 +651,13 @@ stage_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, resources: ^collection
 	bridge := join_path(arena, tc.formula_source, "bootstrap/bridge") or { return {}, false }
 	for name in ([?]string{"os_linux.fm", "core.fm"}) {
 		path := join_path(arena, bridge, name) or { return {}, false }
+		bytes := read_file_bytes(arena, path) or { return {}, false }
+		if collections.append(resources, Boot_Image_File{name = "bridge_linux.fm" if name == "os_linux.fm" else name, data = bytes}) != .None do return {}, false
+	}
+	if collections.append(resources, Boot_Image_File{name = "stage_target", data = transmute([]u8)string("#stage\n")}) != .None do return {}, false
+	seed_folder := join_path(arena, tc.formula_source, "bootstrap/seed") or { return {}, false }
+	for name in ([?]string{"os_linux.fm", "ast.fm", "lexer.fm", "parser.fm", "loader.fm", "checker.fm", "checker_body.fm", "x64.fm", "codegen.fm", "codegen_expr.fm", "output.fm", "main.fm"}) {
+		path := join_path(arena, seed_folder, name) or { return {}, false }
 		bytes := read_file_bytes(arena, path) or { return {}, false }
 		if collections.append(resources, Boot_Image_File{name = name, data = bytes}) != .None do return {}, false
 	}
@@ -1033,7 +1041,7 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			print_session_failure(arena, "stages", &sess)
 			return false
 		}
-		out_str("modustool: [PASS] stages: hex0 through proto, cc_amd64 and bridge.hex2 reference hashes, nine cache hits\n")
+		out_str("modustool: [PASS] stages: hex0 through bridge, cc_amd64, bridge.hex2 and seed.hex2 reference hashes, twelve cache hits\n")
 	}
 	if scenario == .Recipes {
 		if _, ok := qemu_session_wait_for(arena, &sess, "[recipe_probe] verified catalog", 0, timeout_ms); !ok {
@@ -1469,7 +1477,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("Available scenarios:\n")
 		out_str("  boot             UEFI -> Ed25519+BLAKE3 -> kernel (0-SIMD) -> usable -> clean shutdown()\n")
 		out_str("  formula          Check the Formula fixed point, recipe cache and FAT32 console volume\n")
-		out_str("  stages           Build proto from hex0 on modus and verify the bridge.hex2 output\n")
+		out_str("  stages           Build bridge from hex0 on modus and verify the seed.hex2 output\n")
 		out_str("  recipes          Build catalog modules with imports and verify cache reuse\n")
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")

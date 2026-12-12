@@ -26,8 +26,9 @@ pr :: #import "modus:contract/plans_recipes"
 #import "modus:contract/value_kinds"
 #import "modus:system"
 
-// The memory objects of the texts that it puts, one at a time: the largest
-// text is under 1 MiB.
+// The largest read is the reference seed text. Keep room for the first
+// one-page size request and the service connection while reading it.
+SEED_TEXT_BYTES :: 1657463
 MODULE_BUDGET :: system.Stated_Budget{working_memory_pages = 512}
 
 // Page tables for mapping the boot image plus the recipes call connection.
@@ -47,6 +48,22 @@ HEX1_UPSTREAM_TEXT_OBJECT :: "hex1_AMD64.hex0"
 CC_AMD64_M1_OBJECT :: "cc_amd64.M1"
 BAD_LABEL_OBJECT :: "bad_label.hex2"
 
+// Input names carry the reference compiler's file order into the recipe.
+SEED_FILES :: [?][2]string{
+	{"00", "os_linux.fm"},
+	{"01", "ast.fm"},
+	{"02", "lexer.fm"},
+	{"03", "parser.fm"},
+	{"04", "loader.fm"},
+	{"05", "checker.fm"},
+	{"06", "checker_body.fm"},
+	{"07", "x64.fm"},
+	{"08", "codegen.fm"},
+	{"09", "codegen_expr.fm"},
+	{"10", "output.fm"},
+	{"11", "main.fm"},
+}
+
 requests: ring.Ring
 next_tag: u32 = 1
 connection: system.Call_Connection
@@ -58,8 +75,7 @@ put_memory_export: u32
 realisations_export: u32
 cache_lookup_export: u32
 read_output_export: u32
-// The bridge comparison reads the complete 366,325-byte reference output.
-chain_actual_buffer: [366325]u8
+chain_actual_buffer: [SEED_TEXT_BYTES]u8
 chain_expected_buffer: [65536]u8
 
 @(private = "file")
@@ -88,7 +104,7 @@ register :: proc "contextless" (output_kind: object_cache.Cache_Object_Kind, inp
 		output_kind  = pr.Recipe_Object_Kind_Word(output_kind),
 		builder_hash = value_kinds.Hash_Field(pr.stage_builder_hash()),
 	}
-	rows: [4]pr.Recipe_Input_Row
+	rows: [len(SEED_FILES) + 1]pr.Recipe_Input_Row
 	if len(inputs) > len(rows) {
 		wrong("a recipe of the test has too many inputs", u64(len(inputs)))
 	}
@@ -324,7 +340,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	// The bridge source is data. No executable from the host enters this chain.
 	proto_source, _ := put("proto.M1")
-	bridge_os, _ := put("os_linux.fm")
+	bridge_os, _ := put("bridge_linux.fm")
 	bridge_core, _ := put("core.fm")
 	bad_source, _ := put("bad.fm")
 	proto_text_recipe := register(.Blob, {{"source", .Blob, proto_source}, {pr.STAGE_INPUT_NAME, .Blob, m0_mod}})
@@ -336,6 +352,26 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	bridge_recipe := register(.Blob, {{"00_os", .Blob, bridge_os}, {"01_core", .Blob, bridge_core}, {pr.STAGE_INPUT_NAME, .Blob, proto_module}})
 	bridge_text := built("proto compiles bridge", bridge_recipe, .Build_Only, .Built_Locally)
 	system.log(.Info, "bridge text bytes ", output_size(bridge_text))
+
+	// Compile the same core for the stage entry instead of the host entry.
+	directive, _ := put("stage_target")
+	adapter, _ := put("bridge.hex2")
+	body_recipe := register(.Blob, {{"00_target", .Blob, directive}, {"01_core", .Blob, bridge_core}, {pr.STAGE_INPUT_NAME, .Blob, proto_module}})
+	body := built("proto compiles the native bridge body", body_recipe, .Build_Only, .Built_Locally)
+	native_recipe := register(.Blob, {{"00_header", .Blob, module_header}, {"01_adapter", .Blob, adapter}, {"02_body", .Blob, body}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
+	native_bridge := built("hex2 links the native bridge", native_recipe, .Build_Only, .Built_Locally)
+	system.log(.Info, "bridge module bytes ", output_size(native_bridge))
+	refused_as_asked("incomplete seed procedure", register(.Blob, {{"source", .Blob, bad_source}, {pr.STAGE_INPUT_NAME, .Blob, native_bridge}}), .Builder_Failed)
+
+	seed_inputs: [len(SEED_FILES) + 1]Input
+	for part, index in SEED_FILES {
+		hash, _ := put(part[1])
+		seed_inputs[index] = {part[0], .Blob, hash}
+	}
+	seed_inputs[len(SEED_FILES)] = {pr.STAGE_INPUT_NAME, .Blob, native_bridge}
+	seed_recipe := register(.Blob, seed_inputs[:])
+	seed_text := built("bridge compiles seed", seed_recipe, .Build_Only, .Built_Locally)
+	if output_size(seed_text) != SEED_TEXT_BYTES do wrong("seed text size differs from the reference", 0)
 
 	cached_checks := [?]struct {
 		recipe:   blake3.Hash,
@@ -350,6 +386,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{proto_text_recipe, proto_text},
 		{proto_recipe, proto_module},
 		{bridge_recipe, bridge_text},
+		{body_recipe, body},
+		{native_recipe, native_bridge},
+		{seed_recipe, seed_text},
 	}
 	for item, idx in cached_checks {
 		substituted := built("cache_only stage substitution", item.recipe, .Cache_Only, .From_Cache)
@@ -380,6 +419,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{name = "proto_text", recipe_hash = proto_text_recipe, kind = .Present},
 		{name = "proto_module", recipe_hash = proto_recipe, kind = .Present},
 		{name = "bridge_text", recipe_hash = bridge_recipe, kind = .Equals_Hash, expected_hash = {0x68, 0xc4, 0x86, 0x6e, 0x00, 0xd7, 0x19, 0x1c, 0x0e, 0x11, 0xee, 0x64, 0x50, 0xf6, 0x80, 0xba, 0x90, 0x97, 0x7f, 0xab, 0x3d, 0x9a, 0xd9, 0xd3, 0xa8, 0x90, 0x4a, 0xe9, 0xa8, 0x7e, 0x7d, 0x8b}},
+		{name = "native_body", recipe_hash = body_recipe, kind = .Present},
+		{name = "native_bridge", recipe_hash = native_recipe, kind = .Present},
+		{name = "seed_text", recipe_hash = seed_recipe, kind = .Equals_Hash, expected_hash = {0x0f, 0xd2, 0xd0, 0xec, 0x2f, 0x0d, 0x12, 0x34, 0xab, 0x9d, 0x12, 0x93, 0x11, 0x71, 0x24, 0x86, 0xb7, 0xc7, 0x7d, 0x71, 0x7e, 0xec, 0x6b, 0xc8, 0xbd, 0xde, 0x84, 0x53, 0x38, 0xa8, 0xf4, 0x6e}},
 	}
 	chain_reader := pr.Bootstrap_Chain_Reader{lookup_realisation = chain_lookup_realisation, read_output = chain_read_output}
 	resolved_hashes: [len(chain_stages)]blake3.Hash
@@ -388,6 +430,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		wrong("bootstrap chain check from realisations failed; status", u64(chain_report.status))
 	}
 	system.log_fact(.Info, Chain_Checked{stages = u64(chain_report.stages_checked)})
+	system.log(.Info, "verified seed text bytes ", u64(SEED_TEXT_BYTES))
 
 	missing_recipe := blake3.hash(transmute([]u8)string("unbuilt bootstrap stage"))
 	missing_stages := [1]pr.Bootstrap_Chain_Stage{{name = "unbuilt_stage", recipe_hash = missing_recipe, kind = .Present}}
