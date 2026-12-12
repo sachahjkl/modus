@@ -70,6 +70,12 @@ module_group_allowed_categories :: proc(group: Module_Group) -> (choices: []mod.
 // system states its own, and a kernel, which is in no group, states none.
 module_category_of_row :: proc(row: Module_Description) -> (category: mod.Module_Category, problem: string) {
 	group := module_group_of_source(row.source) or {
+		if rt.str_has_prefix(row.source, TOOL_SOURCE_FOLDER + "/machine/") {
+			if row.category != .Service {
+				return .None, join("the machine helper ", row.name, " must have the category Service")
+			}
+			return .Service, ""
+		}
 		if row.target == .Hex0 {
 			if row.category != .Service {
 				return .None, join("the bootstrap seed ", row.name, " states the category ", module_category_name(row.category), ": a bootstrap seed has the category Service")

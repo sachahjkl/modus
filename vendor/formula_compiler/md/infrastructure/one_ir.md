@@ -448,6 +448,20 @@ compile_to_wasm ─▶ wasm_compile_function             (step 6)
 
 ## Subtleties
 
+WebAssembly branch depths count enclosing labels, not distinct destinations.
+A dense switch can have many cases with one destination. Its table still
+opens a block per case plus the default. A single-predecessor arm can
+contain another switch before the outer blocks close. Count all reachable
+branch and switch frames in addition to the merge and loop frames.
+
+A loop label encloses the whole dominator subtree of its header. A merge
+below the header can still branch back to it. Closing the loop before
+emitting that merge leaves its back edge without a target.
+
+Static arrays use the same key evaluator as type checking. The parser
+stores the value in the first child and the key in the second. Enum
+indices start at the lowest member, which need not be zero.
+
 - **`#run` needs the IR during the typecheck.** The checker asks the lowering for a procedure before the end of the typecheck. A procedure can be lowered only after its body and the bodies that it calls are checked. A cycle (a `#run` that calls the procedure that contains it) is a diagnostic of the checker, as today.
 - **A polymorphic instance is a symbol with its own tree**, so it lowers on any worker as any procedure ([compiler_architecture.md](compiler_architecture.md), "The job system"). The interpreter can lower it on demand by the same rule.
 - **Determinism.** The lowering of a procedure depends only on its symbol and the `Program`. A lowering on demand for `#run` and a lowering for the code give the same `Ir_Function`. A test compares the two.

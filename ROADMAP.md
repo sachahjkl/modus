@@ -4,8 +4,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 ## Now
 
-- **Restore the browser console build.** Compile the WebAssembly image and open the console from the published site. [Design](src/md/features/browser_machine.md)
-
 - **A pass over every window of the desktop.** Each window is used as a principal uses it, and each defect becomes an entry of this file, so a release shows no defect that a first user finds in ten minutes.
 - **Windows of the system built from the interface library.** Settings, inspect, monitor, manual, unlock and remote use the widgets of the interface library: text fields, tables that scroll and sort, copy, and no demonstration data in a tool of the system.
 

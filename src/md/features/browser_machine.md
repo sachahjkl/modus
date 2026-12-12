@@ -344,6 +344,10 @@ The processor profile of the browser machine comes from these measures, as the p
 
 ## The machine tests
 
+The site workflow boots the console image in Node before publication.
+A valid WebAssembly module can still trap or lose the operation table.
+An exact reply on COM2 checks the kernel, the root service and the console.
+
 The tool runs the scenarios of the machine test on a browser machine, through a headless browser that it starts, with no window on the desktop of the developer.
 
 - **The tool serves the page** from a server on the loopback, with the headers of isolation, and starts Chromium with `--headless=new` on its address. A second engine, Firefox in its headless mode, runs the same parts. A part also runs with no headers of isolation, on one processor.

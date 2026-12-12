@@ -218,7 +218,8 @@ bootstrap_seed_source_description :: proc(about: string) -> (description: Source
 START_GRANT_SETS_TABLE :: "start_grant_sets"
 SYSTEM_PART_NAMES_LIST :: "system_part_names"
 
-SYSTEM_PARTS_THAT_SERVE := [5]string {
+SYSTEM_PARTS_THAT_SERVE := [?]string {
+	"sound",
 	"compositor",
 	"powerbox",
 	"disk_processes",
@@ -238,7 +239,7 @@ slice_has_str :: proc(items: []string, target: string) -> bool {
 
 // system_part_grants_hold says if the row of a part of the system has the
 // grants of its starter: System_Part, with Serve for serving system parts
-// only, and no term.
+// only. The compositor also calls the services of the desktop bar.
 system_part_grants_hold :: proc(row: foundation.Start_Grant_Set_Row) -> bool {
 	expected := rt.arr_make(string)
 	rt.arr_push(&expected, start_grant.GRANT_NAMES[.System_Part])
@@ -246,8 +247,13 @@ system_part_grants_hold :: proc(row: foundation.Start_Grant_Set_Row) -> bool {
 	if slice_has_str(serving[:], row.name) {
 		rt.arr_push(&expected, start_grant.GRANT_NAMES[.Serve])
 	}
+	terms := ""
+	if row.name == "compositor" {
+		rt.arr_push(&expected, start_grant.GRANT_NAMES[.Connect])
+		terms = `callable = {0 = "sound", 1 = "notifications", 2 = "network"}`
+	}
 	exp_slice := rt.arr_slice(&expected)
-	if row.terms != "" || len(row.grants) != len(exp_slice) {
+	if row.terms != terms || len(row.grants) != len(exp_slice) {
 		return false
 	}
 	for grant in exp_slice {

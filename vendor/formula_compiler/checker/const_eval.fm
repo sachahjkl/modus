@@ -4205,35 +4205,12 @@ constant_aggregate_fold :: proc(ev: ^Comptime_Eval, file_index: File_Id, node: u
 				val_node := cur
 				if en.kind == .Field_Init {
 					if en.a == parser.NO_NODE do return {}, false
-					saved_e := p.current_enum_type
-					if t.index_enum != TYPE_INVALID do p.current_enum_type = type_unwrap_distinct(p, t.index_enum)
-					kv := i64(0)
-					kok := false
-					if en.b != parser.NO_NODE {
-						kv, kok = eval_const_int(p, file_index, en.a)
-						val_node = en.b
-					} else {
-						kname := node_tok_text(p, file_index, en.token)
-						if t.index_enum != TYPE_INVALID {
-							kv, kok = lookup_enum_member(p, type_unwrap_distinct(p, t.index_enum), kname)
-						}
-						if !kok {
-							for li := int(p.local_const_count) - 1; li >= 0; li -= 1 {
-								if p.local_const_names[li] == kname {
-									kv, kok = p.local_const_vals[li], true
-									break
-								}
-							}
-						}
-						if !kok {
-							ksym := lookup_module_symbol_in_file(p, f.module_index, file_index, kname)
-							if ksym != 0 && p.symbols[ksym].kind == .Const do kv, kok = eval_const_symbol(p, ksym)
-						}
-						val_node = en.a
-					}
-					p.current_enum_type = saved_e
-					if !kok || kv < 0 do return {}, false
-					elem_idx = u32(kv)
+					key, known := eval_field_init_key_int(p, file_index, cur, t.index_enum)
+					if !known do return {}, false
+					index := key - t.array_low if t.index_enum != 0 else key
+					if index < 0 || index >= i64(t.array_length) do return {}, false
+					elem_idx = u32(index)
+					val_node = en.a
 				}
 				if elem_idx >= t.array_length do return {}, false
 				ev_elem, eok := constant_value_fold(ev, file_index, val_node, t.element_type, next_depth)

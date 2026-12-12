@@ -25,6 +25,13 @@ A principal who opens the window must see each choice, what it does, the value i
 - **Slim status footer.** A 24 px footer bar replaces the static keyboard action bar: a status badge on the left (`Kept in store` or `Session only`), and an interactive `Ctrl+K` pill on the right cleared by 22 px from the bottom-right resize grip.
 - **The window is resizable** from 400 × 320 to 1024 × 800 logical pixels, opening at 784 × 624 logical pixels so the sidebar and content split shows immediately on the desktop.
 
+## Live services
+
+Settings keeps service calls on the discovery worker. The sound, network
+and compositor services can answer at different times. The interface reads
+the last complete snapshot and queues actions. A slow reply must not stall
+input or window resizing.
+
 ## Refused forms
 
 - **A sample card of the text of the system.** The live desktop and the window itself are the preview.

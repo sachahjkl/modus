@@ -20,6 +20,7 @@ Wasm_Cfg :: struct {
 	dom_first:      []u32,
 	dom_next:       []u32,
 	reducible:      bool,
+	label_capacity: int,
 }
 
 Wasm_Label :: struct {
@@ -228,6 +229,7 @@ wasm_cfg_build :: proc(arena: ^memory.Arena, fn: ^ir.Ir_Function) -> Wasm_Cfg {
 				}
 			}
 		case .Branch:
+			cfg.label_capacity += 1
 			for k in 0 ..< 2 {
 				t := fn.operand_b[term] if k == 0 else fn.operand_c[term]
 				if t < n && cfg.rpo_pos[t] != WASM_NO_IDX {
@@ -242,6 +244,8 @@ wasm_cfg_build :: proc(arena: ^memory.Arena, fn: ^ir.Ir_Function) -> Wasm_Cfg {
 		case .Switch:
 			targets := fn.operand_c[term]
 			cnt := fn.extra.items[targets] if (targets != ir.IR_NO_INDEX && targets < fn.extra.count) else u32(0)
+			// Each table slot opens a block, even when slots share a destination.
+			cfg.label_capacity += int(cnt) + 1
 			for k in u32(0) ..< cnt + 1 {
 				t := fn.extra.items[targets + 1 + k] if k < cnt else fn.operand_b[term]
 				if t < n && cfg.rpo_pos[t] != WASM_NO_IDX {
@@ -258,6 +262,8 @@ wasm_cfg_build :: proc(arena: ^memory.Arena, fn: ^ir.Ir_Function) -> Wasm_Cfg {
 	for i in u32(0) ..< po_count {
 		b := cfg.rpo[i]
 		if fwd_counts[b] >= 2 do cfg.is_merge[b] = true
+		if cfg.is_merge[b] do cfg.label_capacity += 1
+		if cfg.is_loop_header[b] do cfg.label_capacity += 1
 	}
 
 	// Build dominator tree children lists in reverse RPO order so `dom_first` iterates ascending RPO!
@@ -288,17 +294,22 @@ wasm_emit_structured_cfg :: proc(ctx: ^Wasm_Ir_Ctx) {
 		return
 	}
 	// Label stack tracks enclosing `block`/`loop` frames for relative `br` depth computation.
-	max_labels := int(cfg.rpo_count) * 2 + 8
+	// An inlined arm can open another switch before the enclosing one closes.
+	max_labels := cfg.label_capacity
 	lbl_raw, _ := memory.arena_allocate_bytes(ctx.mod.arena, max_labels * size_of(Wasm_Label), align_of(Wasm_Label))
 	ctx.labels = ([^]Wasm_Label)(raw_data(lbl_raw))[:max_labels]
 	ctx.label_count = 0
 	wasm_do_tree(ctx, &cfg, 0)
 }
 
-// Ramsey's `do_tree(b)`: wraps merge children of `b` in nested `block`s (descending RPO so the innermost `block`
-// closes first, letting us emit merge children in ascending RPO), wraps loop header `b` in `loop`, emits `b`, and
-// emits each merge child after its closing `end`.
+// Keep the loop open across its merge subtrees: their back edges target
+// this header. Forward branches leave the nested blocks in reverse order.
 wasm_do_tree :: proc(ctx: ^Wasm_Ir_Ctx, cfg: ^Wasm_Cfg, b: u32) {
+	if cfg.is_loop_header[b] {
+		wasm_loop(&ctx.code)
+		ctx.labels[ctx.label_count] = Wasm_Label{target = b, is_loop = true}
+		ctx.label_count += 1
+	}
 	// Collect merge children of `b` (already in ascending RPO order via `dom_first`/`dom_next`).
 	merge_count := u32(0)
 	for c := cfg.dom_first[b]; c != WASM_NO_IDX; c = cfg.dom_next[c] {
@@ -324,28 +335,19 @@ wasm_do_tree :: proc(ctx: ^Wasm_Ir_Ctx, cfg: ^Wasm_Cfg, b: u32) {
 		}
 	}
 
-	// Open `loop` if `b` is a loop header.
-	if cfg.is_loop_header[b] {
-		wasm_loop(&ctx.code)
-		ctx.labels[ctx.label_count] = Wasm_Label{target = b, is_loop = true}
-		ctx.label_count += 1
-	}
-
 	// Emit instructions and terminator of `b`.
 	wasm_emit_block_instructions(ctx, b)
 	wasm_emit_terminator(ctx, cfg, b)
 
-	// Close `loop`.
-	if cfg.is_loop_header[b] {
-		wasm_end(&ctx.code)
-		ctx.label_count -= 1
-	}
-
-	// Close each merge child's `block` and emit that merge child's subtree in ascending RPO order!
+	// Emit merge subtrees in ascending reverse postorder.
 	for i in u32(0) ..< merge_count {
 		wasm_end(&ctx.code)
 		ctx.label_count -= 1
 		wasm_do_tree(ctx, cfg, merges[i])
+	}
+	if cfg.is_loop_header[b] {
+		wasm_end(&ctx.code)
+		ctx.label_count -= 1
 	}
 }
 

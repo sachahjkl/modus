@@ -92,6 +92,7 @@ console.log("machine: " + machine.state + " " + machine.stopCode + " " + trap);
 
 if (machine.state === host.MachineState.Trapped) {
   console.error("console-boot ended with a WebAssembly trap: " + trap);
+  if (machine.trap.stack) console.error(machine.trap.stack);
   process.exit(1);
 }
 if (!typed) {

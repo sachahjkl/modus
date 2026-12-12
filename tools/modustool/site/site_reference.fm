@@ -243,7 +243,19 @@ site_reference_read :: proc(site: ^Site) -> bool {
 	// each process its start grant set: a grant of no member, or a process with no
 	// row, stops the command, as it stops the build.
 	if problem == "" {
-		for item in build.start_grant_sets_problems(reference.start_grant_sets, system_parts, foundation.module_descriptions(), foundation.ROOT_START_GRANT_SETS_FILE) {
+		// Machine images add processes outside the catalog of release modules.
+		builds := rt.arr_make(foundation.Module_Description)
+		rt.arr_push_slice(&builds, foundation.module_descriptions())
+		for probe in ([2]string{"formula_probe", "recipe_probe"}) {
+			folder := foundation.join(foundation.TOOL_SOURCE_FOLDER, "/machine/", probe)
+			descriptions, issue := foundation.module_descriptions_of_folder(folder)
+			if issue.refusal != .None {
+				note(&problems, foundation.module_description_problem_sentence(issue))
+				continue
+			}
+			rt.arr_push_slice(&builds, descriptions)
+		}
+		for item in build.start_grant_sets_problems(reference.start_grant_sets, system_parts, rt.arr_slice(&builds), foundation.ROOT_START_GRANT_SETS_FILE) {
 			note(&problems, item)
 		}
 	}

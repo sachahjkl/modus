@@ -1276,11 +1276,11 @@ Do not use: stage comparison, triple test.
 
 ### Native compiler
 
-The native compiler is the compiler of the Odin that the sources of `src` use, written in C, which the chain of the bootstrap builds from the bootstrap seed.
+The native compiler is the Formula compiler that the bootstrap chain builds and runs inside modus.
 
-It compiles each module of `src` and the `base:` packages that they import into the assembly text of modus, which `assemble` reads, with no LLVM and no C++. `chibicc` builds it in the chain and clang builds it on the host, and the two give the same image of modus. It is not the Odin fork of the flake, which stays the compiler of the tool and of the outside modules, and the optimised build.
+It reads a closed set of sources and produces modules in memory. The native desktop test rebuilds the compiler and the desktop, then compares the boot volumes byte for byte.
 
-The design: `src/md/features/bootstrap.md`, "The last mile: LLVM blocks everything".
+The design: `src/md/features/bootstrap.md`, "The chosen form".
 
 Do not use: bootstrap compiler, Odin backend, second compiler.
 
