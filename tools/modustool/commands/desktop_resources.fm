@@ -454,7 +454,7 @@ encode_default_plan_values_resource :: proc(arena: ^memory.Arena) -> (bytes: []u
 
 // Appends `font_outlines`, `sessions`, and `default_plan_values` to `extra_res`
 // for desktop boot images.
-append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File)) -> bool {
+append_required_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File)) -> bool {
 	if arena == nil || extra_res == nil do return false
 	font_bytes := encode_font_outlines_v1(arena) or { return false }
 	sess_bytes := read_sessions_resource(arena) or { return false }
@@ -462,6 +462,11 @@ append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.A
 	if collections.append(extra_res, Boot_Image_File{name = FONT_OUTLINES_RESOURCE_NAME, data = font_bytes}) != .None do return false
 	if collections.append(extra_res, Boot_Image_File{name = SESSIONS_RESOURCE_NAME, data = sess_bytes}) != .None do return false
 	if collections.append(extra_res, Boot_Image_File{name = DEFAULT_PLAN_RESOURCE_NAME, data = plan_bytes}) != .None do return false
+	return true
+}
+
+append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File)) -> bool {
+	if !append_required_desktop_resources(arena, extra_res) do return false
 
 	// The WAD is optional: without it `doom` finds no `freedoom` tree and reports it.
 	wad_path, has_wad := os.lookup_env(FREEDOOM_WAD_ENV, memory.arena_allocator(arena))

@@ -58,17 +58,20 @@ The test checks all 4,022,272 bytes against the reference BLAKE3 hash. It reques
 
 ## Build the desktop from hex0
 
-Run `nix develop -c modustool machine native_desktop --debug --jobs=2`. Three headless machines run in order:
+Run `nix develop -c modustool machine native_desktop --debug --jobs=2 --timeout=240`. Four headless machines run in order:
 
 1. The stages machine writes the verified Formula driver to `build/tool/work/machine/stages/scratch_disk.img`.
-2. The producer compares the driver with the independent reference before loading it. It checks the compiler fixed point. It then builds the desktop modules, kernel, signed image, EFI program and FAT32 volume.
-3. After the host compares every byte of the volume, the desktop machine boots the producer disk. The test opens Clock, Notes and Files. It checks keyboard focus and clean shutdown.
+2. The producer compares the driver with the independent reference before loading it. It checks the compiler fixed point. It builds the first desktop disk. The host compares every byte with the reference disk.
+3. The first desktop boots from that disk. It takes the resources and signature from its running image and writes a second disk. The host compares both disks byte for byte.
+4. The second desktop boots from the new disk. Both desktops open Clock, Notes, Files and Doom. The test checks keyboard focus, the first game frame and clean shutdown.
 
-The host supplies the build programs, source files, desktop resources, public key and test signature. The private key stays on the host. The test checks the image, EFI program and volume against reference hashes. It does not require a Linux guest. The producer runs the pinned chibicc compiler on each Doom source file. The modus assembler links the units and supplies the C image and rebases. The host still builds chibicc itself with clang.
+Each build compiles 51 modules, the kernel and the EFI program. It copies the signed test module `formula_probe` from the running image. This module contains the build tools and sources. The host supplies the public key and test signature. The private key stays on the host.
 
-If the stages disk is available, run `nix develop -c modustool machine desktop_from_driver --debug --jobs=2` to repeat the last two machines. This command checks the driver against the current reference before use.
+Both builders compile the 84 C files of Doom with chibicc. The modus assembler links the units and supplies the C image and rebases. The host still builds chibicc with clang. No stage needs a Linux guest.
 
-Read `build/tool/work/machine/native_desktop/producer/com1.log` for the native builds. Read `build/tool/work/machine/native_desktop/com1.log` for the desktop boot.
+If the stages disk is available, run `nix develop -c modustool machine desktop_from_driver --debug --jobs=2 --timeout=240`. This checks the driver and runs the last three machines.
+
+Read the logs under `build/tool/work/machine/native_desktop/`: `producer/com1.log` for the first build, `com1.log` for the rebuild and `second/com1.log` for the final boot.
 
 ## Check a module build on an empty cache
 

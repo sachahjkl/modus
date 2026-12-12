@@ -80,7 +80,13 @@ The comparison checks the Formula object and the processor object separately, th
 
 The reference is the ordinary console or desktop image. Putting the comparison process in that image would make it contain its own reference. A second image starts the comparison process. It keeps the native module bytes and links the kernel before building the system description. The host supplies only the test signature and public key. The process verifies that signature against its own description before it writes the image. No signing key enters the machine.
 
-The desktop includes the outside module `formula_builder`. Its compiler collections and source paths differ from those of catalog modules. Keep its generated build program and its own collection bindings in the closed source table. Reusing the host binary hides a missing compiler dependency. The image, EFI program and volume enter the comparison as hashes to avoid embedding three copies of the desktop resources. The host compares the flushed disk byte for byte.
+The desktop includes the outside module `formula_builder`. Its compiler collections and source paths differ from those of catalog modules. Keep its generated build program and its own collection bindings in the closed source table. Reusing the host binary hides a missing compiler dependency. The builder checks the signed image against its input. The host compares the flushed disk byte for byte.
+
+### The second desktop generation
+
+A comparison of two runs on the console does not test the first desktop as a builder. The test desktop therefore carries the build process as one extra signed module. Each generation copies this process from its running image. The process contains its sources and tools, never a copy of the disk that contains it. It rebuilds all 51 desktop modules.
+
+The producer console supplies the target resources, module references and test signature as signed inputs. On the first desktop these inputs come from the running image itself. The test key stays outside the machine. The host checks both flushed disks byte for byte and boots the second disk. This proves a fixed point of the desktop, not a bootstrap of chibicc or of the comparison process.
 
 The compiler is a separate output. The host builds the pinned Formula driver for modus with its CLI. The comparison process builds the same driver directly from a closed source table. Both builds use the same relative source paths. The process compares the two modules before it builds the console. Only a module identical to the CLI reference can run in the comparison process. The loader maps that module and calls its compile export with the same inputs and a separate output buffer. The second generation must equal the first byte for byte and by BLAKE3.
 

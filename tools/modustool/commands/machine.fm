@@ -743,6 +743,7 @@ build_console_scenario_volume :: proc(
 	clean: bool,
 	native_reference: ^[]u8 = nil,
 	desktop_probe: Boot_Image_File = {},
+	desktop_reference: []u8 = nil,
 	scenario: Console_Test = .None,
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	formula := native_reference != nil
@@ -848,6 +849,7 @@ build_console_scenario_volume :: proc(
 	}
 	img_path := join_path(arena, work_dir, "boot_console.image") or { return "", 0, false }
 	if len(desktop_probe.data) > 0 {
+		if collections.append(&extra, Boot_Image_File{name = "desktop_reference", data = desktop_reference}) != .None do return "", 0, false
 		if collections.append(&bmods, desktop_probe) != .None do return "", 0, false
 		mod_slice = collections.to_slice(&bmods)
 		rows[1].name = desktop_probe.name
@@ -906,7 +908,7 @@ build_console_scenario_volume :: proc(
 
 @(private = "file")
 Desktop_Rebuild :: struct {
-	driver, reference: []u8,
+	driver: []u8,
 	probe: Boot_Image_File,
 }
 
@@ -1009,6 +1011,16 @@ build_desktop_scenario_volume :: proc(
 	compiler := build_formula_builder(arena, tc, work_dir, release) or { return "", 0, false }
 	if collections.append(&bmods, compiler) != .None do return "", 0, false
 	mod_slice = collections.to_slice(&bmods)
+	if rebuild != nil {
+		key_path := join_path(arena, work_dir, "system_key.bin") or { return "", 0, false }
+		if !ensure_boot_system_key(arena, key_path) do return "", 0, false
+		key := read_file_bytes(arena, key_path) or { return "", 0, false }
+		catalog, issue := discover_all_modules(arena)
+		if len(issue) != 0 do return "", 0, false
+		rebuild.probe = build_formula_probe(arena, tc, work_dir, release, catalog, mod_slice, collections.to_slice(&extra_res), nil, nil, nil, nil, key, rebuild.driver) or { return "", 0, false }
+		if collections.append(&bmods, rebuild.probe) != .None do return "", 0, false
+		mod_slice = collections.to_slice(&bmods)
+	}
 	proof: boot_image.Proof
 	signed_img := boot_image.encode(arena, kbytes, mod_slice, collections.to_slice(&extra_res), &proof, &seed) or { return "", 0, false }
 	img_path, _ := join_path(arena, work_dir, "boot_desktop.image")
@@ -1024,14 +1036,7 @@ build_desktop_scenario_volume :: proc(
 	defer _ = os.memory_free(vslab)
 	varena := memory.arena_make(vslab)
 	vbytes := volume_encode(&varena, vfiles[:]) or { return "", 0, false }
-	if rebuild != nil {
-		key_path := join_path(arena, work_dir, "system_key.bin") or { return "", 0, false }
-		key := read_file_bytes(arena, key_path) or { return "", 0, false }
-		catalog, issue := discover_all_modules(arena)
-		if len(issue) != 0 do return "", 0, false
-		rebuild.probe = build_formula_probe(arena, tc, work_dir, release, catalog, mod_slice, collections.to_slice(&extra_res), signed_img, efi_bytes, vbytes, proof.signature[:], key, rebuild.driver) or { return "", 0, false }
-		rebuild.reference = memory.arena_clone_bytes(arena, vbytes) or { return "", 0, false }
-	}
+
 	vpath, _ := join_path(arena, work_dir, "boot_desktop_volume.img")
 	if os.write_entire_file(vpath, vbytes) != .None do return "", 0, false
 	return vpath, len(mod_slice), true
@@ -1064,7 +1069,7 @@ run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options,
 	t0 := os.monotonic_nanoseconds()
 	work_dir := WORK_MACHINE_DIR + "/formula" if formula else WORK_MACHINE_DIR + "/boot"
 	// The default per-process share is one quarter of the available pages.
-	memory_mib := "18432" if formula else "1024"
+	memory_mib := "26624" if formula else "1024"
 	reference: []u8
 	vol, mcnt, vok := build_console_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, &reference if formula else nil)
 	if !vok do return false
@@ -1082,6 +1087,30 @@ run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options,
 		out_fmt(arena, "modustool: [PASS] booted {} bytes written by modus, {} modules, clean shutdown\n", len(disk), mcnt - 1)
 	}
 	out_fmt(arena, "modustool: [PASS] machine {} in {}\n", "formula" if formula else "boot", format_duration_ms(arena, os.monotonic_nanoseconds() - t0))
+	return true
+}
+
+wait_for_build :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: Cli_Options, mcnt: int, timeout_ms: i64) -> bool {
+	if _, ok := qemu_session_wait_for(arena, sess, "[formula_probe] formula_probe: starting", 0, timeout_ms); !ok {
+		print_session_failure(arena, "formula", sess)
+		return false
+	}
+	// A slow module can use the whole hang bound. Progress starts a new
+	// wait for the next module. The probe itself has no reference.
+	bound := timeout_ms if opts.timeout_seconds > 0 else i64(120_000)
+	offset := 0
+	for _ in 0 ..< mcnt - 1 {
+		next, matched := qemu_session_wait_for(arena, sess, "[formula_probe] verified ", offset, bound)
+		if !matched {
+			print_session_failure(arena, "formula", sess)
+			return false
+		}
+		offset = next
+	}
+	if _, ok := qemu_session_wait_for(arena, sess, "[formula_probe] formula_probe: FAT32 flushed", offset, bound); !ok {
+		print_session_failure(arena, "formula", sess)
+		return false
+	}
 	return true
 }
 
@@ -1134,29 +1163,9 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		out_str("modustool: [PASS] recipes: calendar, agenda and math cache miss, isolated build, module and debug verified, cache-only hit\n")
 	}
 	if formula {
-		if _, ok := qemu_session_wait_for(arena, &sess, "[formula_probe] formula_probe: starting", 0, timeout_ms); !ok {
-			print_session_failure(arena, "formula", &sess)
-			return false
-		}
-		formula_phase(arena, &since, "QEMU launch and boot")
-		// A slow module can use the whole hang bound. Progress starts a new
-		// wait for the next module. The probe itself has no reference.
-		bound := timeout_ms if opts.timeout_seconds > 0 else i64(120_000)
-		offset := 0
-		for _ in 0 ..< mcnt - 1 {
-			next, matched := qemu_session_wait_for(arena, &sess, "[formula_probe] verified ", offset, bound)
-			if !matched {
-				print_session_failure(arena, "formula", &sess)
-				return false
-			}
-			offset = next
-		}
-		if _, ok := qemu_session_wait_for(arena, &sess, "[formula_probe] formula_probe: FAT32 matches", offset, bound); !ok {
-			print_session_failure(arena, "formula", &sess)
-			return false
-		}
+		if !wait_for_build(arena, &sess, opts, mcnt, timeout_ms) do return false
 		formula_phase(arena, &since, "native builds and comparisons")
-		out_fmt(arena, "modustool: Formula fixed point, {} modules, kernel.module, signed image, BOOTX64.EFI and FAT32 match the reference hashes\n", mcnt - 1)
+		out_fmt(arena, "modustool: Formula fixed point, {} modules and signed image verified; FAT32 volume written\n", mcnt - 1)
 	}
 	if !qemu_session_send_serial_line(&sess, "shutdown()") {
 		sess.failure_reason = "cannot write shutdown() to COM2"
@@ -1275,26 +1284,45 @@ run_native_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Option
 		if !run_machine_stages(arena, tc, opts) do return false
 		memory.arena_reset(arena, mark)
 	}
+	mark := memory.arena_mark(arena)
 	driver := read_file_bytes(arena, WORK_MACHINE_DIR + "/stages/scratch_disk.img") or { return false }
 	if len(driver) == 0 do return false
 	rebuild := Desktop_Rebuild{driver = driver}
 	folder :: WORK_MACHINE_DIR + "/native_desktop"
 	_, count, ready := build_desktop_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, &rebuild)
 	if !ready do return false
+	// Each machine owns its input files. Keep no arena pointers across boots.
+	memory.arena_reset(arena, mark)
 	producer :: folder + "/producer"
-	vol, _, ok := build_console_scenario_volume(arena, tc, producer, opts.release, opts.jobs, false, desktop_probe = rebuild.probe)
-	if !ok || !boot_console_volume(arena, tc, opts, producer, vol, "18432", count + 1, len(rebuild.reference)) do return false
-	native :: producer + "/scratch_disk.img"
-	disk := read_file_bytes(arena, native) or { return false }
-	if !memory.bytes_equal(disk, rebuild.reference) {
+	probe := read_file_bytes(arena, folder + "/formula_probe.module") or { return false }
+	target := read_file_bytes(arena, folder + "/boot_desktop.image") or { return false }
+	reference := read_file_bytes(arena, folder + "/boot_desktop_volume.img") or { return false }
+	size := len(reference)
+	vol, _, ok := build_console_scenario_volume(arena, tc, producer, opts.release, opts.jobs, false, desktop_probe = {"formula_probe", probe}, desktop_reference = target)
+	if !ok || !boot_console_volume(arena, tc, opts, producer, vol, "26624", count, size) do return false
+	first :: producer + "/scratch_disk.img"
+	second :: folder + "/scratch_disk.img"
+	disk := read_file_bytes(arena, first) or { return false }
+	if !memory.bytes_equal(disk, reference) {
 		err_str("modustool: the native disk differs from the desktop reference\n")
 		return false
 	}
-	out_fmt(arena, "modustool: booting {} desktop bytes written by modus from hex0\n", len(disk))
-	return boot_desktop_volume(arena, tc, opts, folder, native, count, start)
+	out_fmt(arena, "modustool: booting {} desktop bytes written by modus\n", size)
+	memory.arena_reset(arena, mark)
+	if !boot_desktop_volume(arena, tc, opts, folder, first, count, start, size) do return false
+	first_bytes := read_file_bytes(arena, first) or { return false }
+	second_bytes := read_file_bytes(arena, second) or { return false }
+	if !memory.bytes_equal(first_bytes, second_bytes) {
+		err_str("modustool: the second desktop disk differs from the first\n")
+		return false
+	}
+	out_fmt(arena, "modustool: [PASS] desktop fixed point: {} bytes, two identical generations\n", size)
+	final_dir :: folder + "/second"
+	if os.make_directory_all(final_dir) != .None do return false
+	return boot_desktop_volume(arena, tc, opts, final_dir, second, count, start)
 }
 
-boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64) -> bool {
+boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0) -> bool {
 
 	// Pick an ephemeral free localhost TCP port for QMP.
 	probe_l := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1) or {
@@ -1309,7 +1337,8 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	}
 
 	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 60) * 1000
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port)
+	memory_mib := "26624" if rebuild_size > 0 else "1024"
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20)
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -1334,6 +1363,12 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		sess.failure_reason = "cannot connect QMP TCP monitor"
 		print_session_failure(arena, "desktop", &sess)
 		return false
+	}
+
+	if rebuild_size > 0 {
+		if !qmp_type_ascii_line(arena, &sess, "start(\"formula_probe\")") do return false
+		if !wait_for_build(arena, &sess, opts, mcnt, timeout_ms) do return false
+		if _, ok := qemu_session_wait_for(arena, &sess, "[formula_probe] rebuilding from the running desktop", 0, timeout_ms); !ok do return false
 	}
 
 	App_Check :: struct {
@@ -1593,7 +1628,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("Available scenarios:\n")
 		out_str("  boot             UEFI -> Ed25519+BLAKE3 -> kernel (0-SIMD) -> usable -> clean shutdown()\n")
 		out_str("  formula          Check the Formula fixed point, recipe cache and FAT32 console volume\n")
-		out_str("  native_desktop   Build the desktop from hex0 on modus and boot its FAT32 volume\n")
+		out_str("  native_desktop   Build from hex0, rebuild on the first desktop and boot the identical second disk\n")
 		out_str("  desktop_from_driver   Recheck the stages disk and rebuild the desktop from its driver\n")
 		out_str("  stages           Build bootstrap from hex0 on modus and verify the Formula driver\n")
 		out_str("  recipes          Build catalog modules with imports and verify cache reuse\n")

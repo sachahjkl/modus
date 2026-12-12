@@ -14,6 +14,7 @@
 
 #collection modus  "../../../src/library/modus"
 #collection lex    "../../../src/library/lex"
+#collection internal "../../../src/library/internal"
 #collection sysmod "../../../src/modules/system"
 
 #import "../commands"

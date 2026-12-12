@@ -1,5 +1,7 @@
 #module native_boot_test
 
+#collection modus "../../../src/library/modus"
+
 #import "std:arch/amd64/assembler"
 #import "std:binary/modus/linker"
 #import "../commands/boot_image"

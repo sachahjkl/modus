@@ -7,6 +7,7 @@
 
 #collection modus  "../../../src/library/modus"
 #collection lex    "../../../src/library/lex"
+#collection internal "../../../src/library/internal"
 #collection sysmod "../../../src/modules/system"
 
 #import "../commands"
@@ -471,7 +472,7 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 	desk_res := collections.array_make(commands.Boot_Image_File, 0, memory.arena_allocator(arena))
 	_ = collections.append(&desk_res, commands.Boot_Image_File{name = "start_list", data = dummy_sl[:]})
 	_ = collections.append(&desk_res, commands.Boot_Image_File{name = "rescue_list", data = dummy_sl[:]})
-	testing.expect(t, commands.append_desktop_resources(arena, &desk_res))
+	testing.expect(t, commands.append_required_desktop_resources(arena, &desk_res))
 	desk_slice := collections.to_slice(&desk_res)
 	testing.expect_value(t, len(desk_slice), 5)
 	testing.expect_value(t, desk_slice[2].name, "font_outlines")
@@ -526,7 +527,11 @@ test_floor_spec_scanner :: proc(t: ^testing.T, arena: ^memory.Arena) {
 @(private = "file")
 run_one_fm :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(^testing.T, ^memory.Arena)) {
 	mark := memory.arena_mark(arena)
+	before := t.failed
 	fn(t, arena)
+	if t.failed != before {
+		commands.err_fmt(arena, "{}:{}: {}\n", t.last_file, t.last_line, t.last_message)
+	}
 	memory.arena_reset(arena, mark)
 }
 

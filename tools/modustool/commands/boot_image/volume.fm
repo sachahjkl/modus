@@ -1,5 +1,6 @@
 #module boot_image
 
+#import "modus:contract/block"
 #import "std:collections"
 #import "std:memory"
 #import "std:strings"
@@ -110,12 +111,16 @@ volume_layout_of :: proc "contextless" (files: []Volume_File) -> Volume_Layout {
 	if clusters <= volume_clusters_of(least) {
 		return least
 	}
-	table_sectors := (clusters + int(VOLUME_FIRST_CLUSTER) + VOLUME_TABLE_ENTRIES_OF_SECTOR - 1) / VOLUME_TABLE_ENTRIES_OF_SECTOR
+	// The disk service transfers whole blocks. Count the last partial block
+	// as free clusters before sizing the two FATs.
+	sectors_per_block :: block.BLOCK_SIZE / VOLUME_SECTOR
+	table_sectors := (clusters + sectors_per_block - 1 + int(VOLUME_FIRST_CLUSTER) + VOLUME_TABLE_ENTRIES_OF_SECTOR - 1) / VOLUME_TABLE_ENTRIES_OF_SECTOR
 	if table_sectors < VOLUME_TABLE_SECTORS_LEAST {
 		table_sectors = VOLUME_TABLE_SECTORS_LEAST
 	}
+	sectors := VOLUME_RESERVED + VOLUME_TABLES * table_sectors + clusters
 	return Volume_Layout{
-		sectors       = VOLUME_RESERVED + VOLUME_TABLES * table_sectors + clusters,
+		sectors       = (sectors + sectors_per_block - 1) / sectors_per_block * sectors_per_block,
 		table_sectors = table_sectors,
 	}
 }

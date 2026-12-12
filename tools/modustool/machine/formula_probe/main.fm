@@ -20,17 +20,17 @@ Build :: struct {
 	arena: memory.Arena,
 	modules: [module_count]boot_image.Boot_Image_File,
 	count: int,
-	kernel, image: []u8,
+	kernel, image, target: []u8,
+	self: []u8,
 	c_image, c_rebases: []u8,
 }
 
 #import "std:hash/blake3"
 #import "std:os"
 
-// The desktop EFI build uses two 512 MiB workspaces, two 445 MiB
-// checker tables and four 256 MiB interpreter regions. The remaining
-// memory holds the image, module bytes, code generator and page tables.
-MODULE_BUDGET :: system.Stated_Budget{working_memory_pages = 1048576, threads = 2}
+// The EFI workspaces and interpreter regions scale with the signed
+// image. The test desktop also carries the compiler and source table.
+MODULE_BUDGET :: system.Stated_Budget{working_memory_pages = 1572864, threads = 2}
 
 Define :: module_build.Binding
 kernel_reference := #load("kernel_formula.o")
@@ -76,15 +76,19 @@ compare :: proc(plan: ^Build, build, name: string, reference: []u8, kernel: bool
 	system.log_text(name)
 	sources := load_sources(plan)
 	size := efi_size if name == "BOOTX64.EFI" else len(reference)
-	bytes := memory.arena_allocate_bytes(&plan.arena, size, 8) or { return "cannot reserve the build output" }
 	request := module_build.Request{
 		root = build, library = "vendor/std", files = sources[:], release = build_release,
-		output = bytes, output_name = name, collections = collections[:], defines = defines, no_simd = kernel,
+		output_name = name, collections = collections[:], defines = defines, no_simd = kernel,
 	}
 	if builder do request.collections = builder_collections[:]
+	// The EFI program contains this process. Query its size after the image exists.
+	if rebuild_desktop && name == "BOOTX64.EFI" do size = int(plan.compile(u64(uintptr(&request))))
+	if size <= 0 do return "missing build reference or output size"
+	bytes := memory.arena_allocate_bytes(&plan.arena, size, 8) or { return "cannot reserve the build output" }
+	request.output = bytes
 	if plan.compile(u64(uintptr(&request))) != u64(len(bytes)) do return "the rebuilt compiler did not produce the requested output"
 	if name == "BOOTX64.EFI" {
-		if blake3.hash(bytes) != efi_hash do return "the EFI hash differs"
+		if !rebuild_desktop && blake3.hash(bytes) != efi_hash do return "the EFI hash differs"
 	} else if reason := verify(bytes, reference); len(reason) > 0 do return reason
 	system.log(.Info, "time ", name, " us ", (system.nanoseconds() - start) / 1000)
 	start = system.nanoseconds()
@@ -92,7 +96,7 @@ compare :: proc(plan: ^Build, build, name: string, reference: []u8, kernel: bool
 		system.log_text("FAT32")
 		files := [1]boot_image.Volume_File{{path = boot_image.BOOT_PROGRAM_VOLUME_PATH, data = bytes}}
 		volume := boot_image.volume_encode(&plan.arena, files[:]) or { return "cannot build the FAT32 volume" }
-		if blake3.hash(volume) != volume_hash do return "the FAT32 hash differs"
+		if !rebuild_desktop && blake3.hash(volume) != volume_hash do return "the FAT32 hash differs"
 		system.log(.Info, "time FAT32 us ", (system.nanoseconds() - start) / 1000)
 		return volume_transfer.write(plan.disk, volume)
 	}
@@ -126,11 +130,31 @@ verify :: proc(bytes, reference: []u8) -> string {
 	return ""
 }
 
+resource_bytes :: proc(image: []u8, name: string) -> []u8 {
+	entry := system.image_resource_find(image, name)
+	if entry == nil do return nil
+	return image[entry.offset:][:entry.size]
+}
+
 build_system :: proc(ctx: ^system.Context) -> string {
 	// Keep the module set, linker sections, signed image and PE output together.
 	// Each output is bounded by the matching reference in the comparison.
 	plan := Build{disk = ctx.handles[block.GRANT_RING]}
-	plan.arena = os.arena_reserve((128 << 20) + 4 * efi_size + volume_size) or { return "cannot reserve the system outputs" }
+	capacity := (128 << 20) + 4 * efi_size + volume_size
+	if rebuild_desktop {
+		address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
+		if status != .Succeeded do return "cannot map the running image"
+		running := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+		plan.self = system.image_find(running, "formula_probe")
+		if len(plan.self) == 0 do return "cannot find the running build process"
+		plan.target = resource_bytes(running, "desktop_reference")
+		if len(plan.target) == 0 {
+			plan.target = running
+			system.log_text("rebuilding from the running desktop")
+		}
+		capacity = (128 << 20) + 5 * len(plan.target)
+	}
+	plan.arena = os.arena_reserve(capacity) or { return "cannot reserve the system outputs" }
 	defer os.arena_release(plan.arena)
 	plan.compiler_index = -1
 	defer {
@@ -150,12 +174,18 @@ build_system :: proc(ctx: ^system.Context) -> string {
 	if reason := compare(&plan, kernel_build, "kernel_formula.o", kernel_reference, true, kernel_defines[:]); len(reason) > 0 do return reason
 	image_start := system.nanoseconds()
 	system.log_text("signed image")
-	resources := image_resources()
+	resources := image_resources(&plan)
 	proof: boot_image.Proof
 	copy(proof.key[:], #load("system_key.bin")[:32])
-	copy(proof.signature[:], #load("test.signature"))
+	copy(proof.signature[:], target_signature(&plan))
+	if rebuild_desktop {
+		if plan.count + 1 != len(plan.modules) do return "incomplete desktop"
+		plan.modules[plan.count] = {name = "formula_probe", data = plan.self}
+	}
 	plan.image = boot_image.encode(&plan.arena, plan.kernel, plan.modules[:], resources[:], &proof) or { return "cannot verify the system description" }
-	if blake3.hash(plan.image) != image_hash do return "the signed image hash differs"
+	if rebuild_desktop {
+		if reason := verify(plan.image, plan.target); len(reason) > 0 do return reason
+	} else if blake3.hash(plan.image) != image_hash do return "the signed image hash differs"
 	system.log(.Info, "time signed image us ", (system.nanoseconds() - image_start) / 1000)
 	defines := [?]Define{
 		{"TARGET_OS", "Freestanding"}, {"SELF_TEST", "0"},
@@ -187,6 +217,6 @@ run_builds :: proc "c" (parameter: rawptr) -> ! {
 		system.log_text("formula_probe: comparison failed")
 		system.stop(.Failed)
 	}
-	system.log_text("formula_probe: FAT32 matches")
+	system.log_text("formula_probe: FAT32 flushed")
 	system.thread_stop()
 }

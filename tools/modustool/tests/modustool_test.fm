@@ -8,11 +8,13 @@
 
 #collection modus  "../../../src/library/modus"
 #collection lex    "../../../src/library/lex"
+#collection internal "../../../src/library/internal"
 #collection sysmod "../../../src/modules/system"
 
 #import "../commands"
 #import "../commands/boot_image"
 #import "modus:contract/gpt_disk"
+#import "modus:contract/block"
 #import "std:crypto"
 #import "std:crypto/ed25519"
 #import "std:hash/blake3"
@@ -452,6 +454,18 @@ test_fat32_volume_encode_and_refusals :: proc(t: ^testing.T, arena: ^memory.Aren
 	layout := commands.volume_layout_of(files[:])
 	testing.expect_value(t, layout.sectors, commands.VOLUME_SECTORS_LEAST)
 	testing.expect_value(t, layout.table_sectors, commands.VOLUME_TABLE_SECTORS_LEAST)
+
+	// Cross a FAT sector boundary while the last disk block is partial.
+	large := os.memory_allocate(65 << 20) or { testing.expect(t, false); return }
+	defer os.memory_free(large)
+	for tail in 0 ..< 16 {
+		extended := [1]commands.Volume_File{{path = commands.BOOT_PROGRAM_VOLUME_PATH, data = large[:len(large)-tail*commands.VOLUME_SECTOR]}}
+		grown := commands.volume_layout_of(extended[:])
+		clusters := commands.volume_clusters_of(grown)
+		testing.expect(t, grown.sectors * commands.VOLUME_SECTOR % block.BLOCK_SIZE == 0)
+		testing.expect(t, clusters >= len(extended[0].data) / commands.VOLUME_SECTOR + 3)
+		testing.expect(t, grown.table_sectors * commands.VOLUME_SECTOR / 4 >= clusters + 2)
+	}
 
 	vol_slab, alloc_ok := os.memory_allocate(layout.sectors * commands.VOLUME_SECTOR + 2 * 1024 * 1024)
 	testing.expect(t, alloc_ok)
