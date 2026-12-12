@@ -181,6 +181,7 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 	_ = append_quoted_literal(&b, WORK_SRC_VIEW + "/modus_kernel_build.fm")
 	_ = sb_append_str(&b, "\ncollections :: [?]Define{\n")
 	for c in probe_collections {
+		if c.key == "std" do continue
 		_ = sb_append_byte(&b, '{')
 		_ = append_quoted_literal(&b, c.key)
 		_ = sb_append_str(&b, ", ")

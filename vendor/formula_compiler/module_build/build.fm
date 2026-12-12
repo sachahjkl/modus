@@ -5,6 +5,9 @@
 #import "../codegen"
 #import "../ir"
 #import "std:os"
+#import "std:memory"
+
+Binding :: struct { key, value: string }
 
 // A trusted caller lends the source table and the output buffer for one synchronous build.
 Request :: struct {
@@ -13,13 +16,39 @@ Request :: struct {
 	files: []checker.Source_Override,
 	release: bool,
 	output: []u8,
+	output_name: string,
+	collections, defines: []Binding,
+	no_simd: bool,
+}
+
+Capture :: struct {
+	request: ^Request,
+	arena: ^memory.Arena,
+	bytes: []u8,
+	size: int,
+	refused: bool,
+}
+
+receive :: proc(data: rawptr, name: string, bytes: []u8, executable: bool) -> bool {
+	result := (^Capture)(data)
+	if result.refused || executable || name != result.request.output_name || len(bytes) == 0 || result.size != 0 {
+		result.refused = true
+		return false
+	}
+	result.size = len(bytes)
+	if result.size <= len(result.request.output) {
+		result.bytes = memory.arena_allocate_bytes(result.arena, result.size) or { result.refused = true; return false }
+		copy(result.bytes, bytes)
+	}
+	return true
 }
 
 // Returns the required byte count, or zero on refusal. A short buffer stays untouched.
 compile :: proc(request: ^Request) -> int {
 	if request == nil || len(request.root) == 0 || len(request.library) == 0 do return 0
 	// The driver needs more space than a single workspace of a build program.
-	arena := os.arena_reserve(512 << 20) or { return 0 }
+	build := len(request.output_name) > 0
+	arena := os.arena_reserve((256 if build else 512) << 20) or { return 0 }
 	defer os.arena_release(arena)
 	p := checker.program_create(&arena) or { return 0 }
 	defer checker.program_destroy(&p)
@@ -29,15 +58,29 @@ compile :: proc(request: ^Request) -> int {
 	p.machine = &machine
 	p.workspace_emit_hook = codegen.compile_workspace_image
 	p.target_os = "Modus"
+	p.no_simd = request.no_simd
 	p.release_mode = request.release
 	p.demand_driven = true
 	p.thread_count = 1
 	p.scratch_limit = 128 << 20
 	checker.program_add_collection(&p, "std", request.library)
+	for item in request.collections {
+		if item.key == "std" || item.key == "base" do return 0
+		checker.program_add_collection(&p, item.key, item.value)
+	}
+	for item in request.defines do checker.program_add_define(&p, item.key, item.value)
+	capture := Capture{arena = &arena, request = request}
+	p.output_data = rawptr(&capture)
+	p.output_write = receive
 	table := checker.Source_Table{files = request.files}
 	if !checker.source_table_bind(&p, &table) do return 0
 	if !checker.load_program(&p, request.root) || !checker.check_program(&p) do return 0
-	bytes, _, compiled := codegen.compile_modus_bytes(&arena, &p, request.release)
+	if capture.refused do return 0
+	if build {
+		if capture.size <= len(request.output) do copy(request.output, capture.bytes)
+		return capture.size
+	}
+	bytes, _, compiled := codegen.compile_modus_bytes(&arena, &p, request.release, request.no_simd)
 	if !compiled do return 0
 	if len(bytes) <= len(request.output) do copy(request.output, bytes)
 	return len(bytes)

@@ -11,15 +11,15 @@ op :: #import "modus:contract/operation"
 #import "std:strings"
 
 Build :: struct {
+	compile: Compile,
+	space: system.Module_Space,
+	compiler_index: int,
 	arena: memory.Arena,
 	modules: [module_count]boot_image.Boot_Image_File,
 	count: int,
 	kernel, image: []u8,
 }
-#import "formula_compiler:backend/amd64"
-#import "formula_compiler:checker"
-#import "formula_compiler:codegen"
-#import "formula_compiler:ir"
+
 #import "std:hash/blake3"
 #import "std:os"
 
@@ -27,21 +27,7 @@ Build :: struct {
 // also pays for the interpreter, code generation, page tables and inputs.
 MODULE_BUDGET :: system.Stated_Budget{working_memory_pages = 589824, threads = 2}
 
-Output :: struct {
-	name: string,
-	bytes: []u8,
-	written: bool,
-}
-
-receive :: proc(data: rawptr, name: string, bytes: []u8, executable: bool) -> bool {
-	output := (^Output)(data)
-	if output.written || executable || name != output.name || len(bytes) != len(output.bytes) do return false
-	copy(output.bytes, bytes)
-	output.written = true
-	return true
-}
-
-Define :: struct { key, value: string }
+Define :: module_build.Binding
 kernel_reference := #load("kernel_formula.o")
 
 Compile :: #type proc "c" (request: u64) -> u64
@@ -58,12 +44,14 @@ compare_compiler :: proc(plan: ^Build) -> string {
 	system.log(.Info, "time formula.module us ", (system.nanoseconds() - start) / 1000)
 	start = system.nanoseconds()
 	system.log_text("loading the first compiler")
-	space := system.Module_Space{next = op.MODULE_BASE}
+	space := &plan.space
+	space.next = op.MODULE_BASE
 	error: module.Load_Error
-	index := system.module_space_load(&space, first, &error) or { return "cannot load the first compiler" }
-	defer system.module_space_release(&space, index, &error)
+	index := system.module_space_load(space, first, &error) or { return "cannot load the first compiler" }
+	plan.compiler_index = index
 	address := module.export_address(first, uintptr(space.modules[index].base), module.export_find(first, "compile_module")) or { return "missing compile_module export" }
 	compile := transmute(Compile)address
+	plan.compile = compile
 	second := memory.arena_allocate_bytes(&plan.arena, len(first), 8) or { return "cannot reserve the second compiler" }
 	request.output = second
 	system.log_text("running the first compiler")
@@ -75,46 +63,13 @@ compare_compiler :: proc(plan: ^Build) -> string {
 compare :: proc(plan: ^Build, build, name: string, reference: []u8, kernel: bool, defines: []Define = nil) -> string {
 	start := system.nanoseconds()
 	system.log_text(name)
-	arena, reserved := os.arena_reserve(256 << 20)
-	if !reserved do return "cannot reserve the compiler arena"
-	defer os.arena_release(arena)
-	p, created := checker.program_create(&arena)
-	if !created do return "cannot reserve the compiler tables"
-	defer checker.program_destroy(&p)
-	checker.run_on_ir = ir.interpret_run
-	checker.run_modify_on_ir = ir.interpret_run_modify
-	machine := amd64.machine_make(.X86_64)
-	p.machine = &machine
-	p.workspace_emit_hook = codegen.compile_workspace_image
-	p.target_os = "Linux"
-	for def in defines do checker.program_add_define(&p, def.key, def.value)
-	if kernel {
-		p.no_simd = true
-		checker.program_add_define(&p, "TARGET_OS", "Freestanding")
-		checker.program_add_define(&p, "TEST_BUILD_CHECKS_LOCK_ORDER", "false")
-		checker.program_add_define(&p, "TEST_BUILD_CHECKS_FRAME_SUMS", "false")
-		checker.program_add_define(&p, "TEST_BUILD_CHECKS_PLACEMENT", "false")
-		checker.program_add_define(&p, "KERNEL_EDGE_COUNTERS", "false")
-	}
-	p.release_mode = build_release
-	p.demand_driven = true
-	p.thread_count = 1
-	// Each of the four interpreter arenas and the procedure
-	// arena can use 128 MiB from this process budget.
-	p.scratch_limit = 128 << 20
-	for c in collections do checker.program_add_collection(&p, c.key, c.value)
 	sources := load_sources(plan)
-	table := checker.Source_Table{files = sources[:]}
-	if !checker.source_table_bind(&p, &table) do return "cannot bind the sources"
 	bytes := memory.arena_allocate_bytes(&plan.arena, len(reference), 8) or { return "cannot reserve the build output" }
-	output := Output{name = name, bytes = bytes}
-	p.output_write = receive
-	p.output_data = rawptr(&output)
-	if !checker.load_program(&p, build) || !checker.check_program(&p) {
-		system.log_text(checker.program_error_text(&p, false))
-		return "cannot run the build"
+	request := module_build.Request{
+		root = build, library = "vendor/std", files = sources[:], release = build_release,
+		output = bytes, output_name = name, collections = collections[:], defines = defines, no_simd = kernel,
 	}
-	if !output.written do return "the build produced no module"
+	if plan.compile(u64(uintptr(&request))) != u64(len(bytes)) do return "the rebuilt compiler did not produce the requested output"
 	if reason := verify(bytes, reference); len(reason) > 0 do return reason
 	system.log(.Info, "time ", name, " us ", (system.nanoseconds() - start) / 1000)
 	start = system.nanoseconds()
@@ -162,9 +117,21 @@ build_console :: proc() -> string {
 	plan: Build
 	plan.arena = os.arena_reserve((128 << 20) + len(#load("console.img"))) or { return "cannot reserve the console outputs" }
 	defer os.arena_release(plan.arena)
+	plan.compiler_index = -1
+	defer {
+		error: module.Load_Error
+		if plan.compiler_index >= 0 do system.module_space_release(&plan.space, plan.compiler_index, &error)
+	}
 	if reason := compare_compiler(&plan); len(reason) > 0 do return reason
 	if reason := compare_modules(&plan); len(reason) > 0 do return reason
-	if reason := compare(&plan, kernel_build, "kernel_formula.o", kernel_reference, true); len(reason) > 0 do return reason
+	kernel_defines := [?]Define{
+		{"TARGET_OS", "Freestanding"},
+		{"TEST_BUILD_CHECKS_LOCK_ORDER", "false"},
+		{"TEST_BUILD_CHECKS_FRAME_SUMS", "false"},
+		{"TEST_BUILD_CHECKS_PLACEMENT", "false"},
+		{"KERNEL_EDGE_COUNTERS", "false"},
+	}
+	if reason := compare(&plan, kernel_build, "kernel_formula.o", kernel_reference, true, kernel_defines[:]); len(reason) > 0 do return reason
 	image_start := system.nanoseconds()
 	system.log_text("console.image")
 	start := #load("start_list")

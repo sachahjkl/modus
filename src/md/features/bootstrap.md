@@ -44,6 +44,8 @@ The reference is the ordinary console image. Putting the comparison process in t
 
 The compiler is a separate output. The host builds the pinned Formula driver for modus with its CLI. The comparison process builds the same driver directly from a closed source table. Both builds use the same relative source paths. The process compares the two modules before it builds the console. Only a module identical to the CLI reference can run in the comparison process. The loader maps that module and calls its compile export with the same inputs and a separate output buffer. The second generation must equal the first byte for byte and by BLAKE3.
 
+The first generation remains mapped after the fixed point. It interprets the build programs for the modules, kernel and EFI program. Only the initial compiler build calls the embedded compiler. Each call supplies its own closed source table and requests one named output.
+
 The second generation runs as a recipe in the comparison process. Its builder hash names the verified first generation. A manifest hashes each path and its bytes separately in source table order. It also covers the source root, standard library path and build mode. The test starts with an empty private store. Cache-only must miss. Prefer-cache must invoke the loaded compiler exactly once. A fresh index over the same store must recover the output without a builder. This test grants no execution of an arbitrary recipe inside the recipes service.
 
 Both builders put the EFI file in the same FAT32 layout. The volume uses a fixed date. The comparison includes directory entries, allocation tables and unused sectors.
