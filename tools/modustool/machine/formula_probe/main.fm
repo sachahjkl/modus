@@ -1,0 +1,118 @@
+#module formula_probe
+
+#import "modus:system"
+#import "formula:backend/amd64"
+#import "formula:checker"
+#import "formula:codegen"
+#import "formula:ir"
+#import "std:hash/blake3"
+#import "std:os"
+
+// The build and its workspace each reserve 445 MiB of tables. The plan
+// also pays for the interpreter, code generation, page tables and inputs.
+MODULE_BUDGET :: system.Stated_Budget{working_memory_pages = 589824, threads = 2}
+
+Output :: struct {
+	name: string,
+	bytes: []u8,
+	written: bool,
+}
+
+receive :: proc(data: rawptr, name: string, bytes: []u8, executable: bool) -> bool {
+	output := (^Output)(data)
+	if output.written || executable || name != output.name || len(bytes) != len(output.bytes) do return false
+	copy(output.bytes, bytes)
+	output.written = true
+	return true
+}
+
+Define :: struct { key, value: string }
+kernel_reference := #load("kernel_formula.o")
+
+compare :: proc(build, name: string, reference: []u8, kernel: bool, defines: []Define = nil) -> string {
+	system.log_text(name)
+	arena, reserved := os.arena_reserve(256 << 20)
+	if !reserved do return "cannot reserve the compiler arena"
+	defer os.arena_release(arena)
+	p, created := checker.program_create(&arena)
+	if !created do return "cannot reserve the compiler tables"
+	defer checker.program_destroy(&p)
+	checker.run_on_ir = ir.interpret_run
+	checker.run_modify_on_ir = ir.interpret_run_modify
+	machine := amd64.machine_make(.X86_64)
+	p.machine = &machine
+	p.workspace_emit_hook = codegen.compile_workspace_image
+	p.target_os = "Linux"
+	for def in defines do checker.program_add_define(&p, def.key, def.value)
+	if kernel {
+		p.no_simd = true
+		checker.program_add_define(&p, "TARGET_OS", "Freestanding")
+		checker.program_add_define(&p, "TEST_BUILD_CHECKS_LOCK_ORDER", "false")
+		checker.program_add_define(&p, "TEST_BUILD_CHECKS_FRAME_SUMS", "false")
+		checker.program_add_define(&p, "TEST_BUILD_CHECKS_PLACEMENT", "false")
+		checker.program_add_define(&p, "KERNEL_EDGE_COUNTERS", "false")
+	}
+	p.release_mode = build_release
+	p.demand_driven = true
+	p.thread_count = 1
+	// Each of the four interpreter arenas and the procedure
+	// arena can use 128 MiB from this process budget.
+	p.scratch_limit = 128 << 20
+	for c in collections do checker.program_add_collection(&p, c.key, c.value)
+	sources := load_sources()
+	table := checker.Source_Table{files = sources[:]}
+	if !checker.source_table_bind(&p, &table) do return "cannot bind the sources"
+	bytes, allocated := os.memory_allocate(len(reference))
+	if !allocated do return "cannot reserve the module output"
+	defer _ = os.memory_free(bytes)
+	bytes = bytes[:len(reference)]
+	output := Output{name = name, bytes = bytes}
+	p.output_write = receive
+	p.output_data = rawptr(&output)
+	if !checker.load_program(&p, build) || !checker.check_program(&p) {
+		system.log_text(checker.program_error_text(&p, false))
+		return "cannot run the build"
+	}
+	if !output.written do return "the build produced no module"
+	for byte, index in bytes {
+		if byte != reference[index] {
+			system.log(.Warning, "first difference at offset ", u64(index), ": native ", u64(byte), ", reference ", u64(reference[index]))
+			return "the output differs from the Linux reference"
+		}
+	}
+	if blake3.hash(bytes) != blake3.hash(reference) do return "the output hashes differ"
+	if !kernel do system.log(.Info, "verified ", name)
+	return ""
+}
+
+@(export, link_name = "entry")
+entry :: proc "c" (ctx: ^system.Context) -> ! {
+	_ = ctx
+	// Generic instantiation in the kernel exceeds the 256 KiB entry stack.
+	// Use the 8 MiB stack of a host compiler thread for the same workload.
+	worker, status := system.thread_start(run_builds, nil, 2048)
+	if status != .Succeeded {
+		system.log_text("formula_probe: comparison failed")
+		system.stop(.Failed)
+	}
+	system.thread_wait(worker)
+	system.stop(.Done)
+}
+
+run_builds :: proc "c" (parameter: rawptr) -> ! {
+	_ = parameter
+	system.log_text("formula_probe: starting")
+	context = Context{}
+	reason := compare_modules()
+	if len(reason) == 0 {
+		system.log_text("formula_probe: all console modules match")
+		reason = compare(kernel_build, "kernel_formula.o", kernel_reference, true)
+	}
+	if len(reason) > 0 {
+		system.log_text(reason)
+		system.log_text("formula_probe: comparison failed")
+		system.stop(.Failed)
+	}
+	system.log_text("formula_probe: kernel_formula.o matches")
+	system.thread_stop()
+}

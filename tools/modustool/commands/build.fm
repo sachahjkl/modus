@@ -2694,6 +2694,21 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 	stamp_path, _ := join_path(worker_arena, out_dir, FORMULA_STAMP_FILE)
 	stamp_key := compute_module_stamp_key(worker_arena, desc, view_dir, build_fm_src, ctx.release, ctx.toolchain_fp, ctx.lib_tree_hash, c_key)
 
+	bfile_builder := strings.builder_make(0, memory.arena_allocator(worker_arena))
+	_ = sb_append_str(&bfile_builder, WORK_SRC_VIEW)
+	_ = sb_append_str(&bfile_builder, "/mod_build_")
+	_ = sb_append_str(&bfile_builder, desc.name)
+	_ = sb_append_str(&bfile_builder, "_gen.fm")
+	build_fm_path := strings.to_string(&bfile_builder)
+	// The native comparison consumes the exact build program even on a cache hit.
+	previous, found_build := read_text_file(worker_arena, build_fm_path)
+	if (!found_build || previous != build_fm_src) && !write_text_file(build_fm_path, build_fm_src) {
+		res.ok = false
+		res.error_text = "cannot write module build.fm"
+		res.compile_ns = os.monotonic_nanoseconds() - t0
+		return
+	}
+
 	// Incremental BLAKE3 cache check: skip invoking `formula` when inputs and output match.
 	if !ctx.clean && len(stamp_key) == 64 && is_regular_file(stamp_path) && is_regular_file(mod_file_path) {
 		if stamp_txt, sok := read_text_file(worker_arena, stamp_path); sok {
@@ -2715,20 +2730,6 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 				}
 			}
 		}
-	}
-
-	bfile_builder := strings.builder_make(0, memory.arena_allocator(worker_arena))
-	_ = sb_append_str(&bfile_builder, WORK_SRC_VIEW)
-	_ = sb_append_str(&bfile_builder, "/mod_build_")
-	_ = sb_append_str(&bfile_builder, desc.name)
-	_ = sb_append_str(&bfile_builder, "_gen.fm")
-	build_fm_path := strings.to_string(&bfile_builder)
-
-	if !write_text_file(build_fm_path, build_fm_src) {
-		res.ok = false
-		res.error_text = "cannot write module build.fm"
-		res.compile_ns = os.monotonic_nanoseconds() - t0
-		return
 	}
 
 	cmd := collections.array_make(string, 0, memory.arena_allocator(worker_arena))

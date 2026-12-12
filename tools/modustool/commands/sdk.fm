@@ -314,7 +314,8 @@ generate_outside_module_build_fm :: proc(
 	exports: []Discovered_Export,
 	dep_results: []^Module_Compile_Result,
 ) -> string {
-	base := generate_module_build_fm(arena, desc, src_dir_name, exports, dep_results)
+	floor := scan_module_floor_spec(arena, desc.source, desc.name)
+	base := generate_module_build_fm(arena, desc, src_dir_name, exports, dep_results, floor)
 	// Inject procedure-table dump (`<name>.procs.txt`) right before the final `}` of `build()`.
 	close_idx := strings.last_index_byte(base, '}')
 	if close_idx < 0 do return base
@@ -405,6 +406,8 @@ build_outside_module :: proc(
 	out_override: string,
 	system_root: string,
 	release: bool,
+	compiler_source: string = "",
+	inputs: []Boot_Image_File = nil,
 ) -> Outside_Build_Result {
 	res: Outside_Build_Result
 	t0 := os.monotonic_nanoseconds()
@@ -535,6 +538,13 @@ build_outside_module :: proc(
 		return res
 	}
 
+	for input in inputs {
+		full, joined := join_path(arena, stage_src, input.name)
+		if !joined || os.write_entire_file(full, input.data) != .None {
+			res.error_text = "cannot stage a compiler input"
+			return res
+		}
+	}
 	exports := scan_module_exports(arena, stage_src)
 	build_fm_src := generate_outside_module_build_fm(arena, desc, "src_mod", exports, collections.to_slice(&dep_results))
 	build_fm_path, _ := join_path(arena, stage_root, "build.fm")
@@ -543,9 +553,17 @@ build_outside_module :: proc(
 		return res
 	}
 
-	// Compile strictly against `std:` and `modus:` ONLY (never `internal:`, `driver:`, `modulus:`).
+	// The compiler probe binds the compiler library from the same source as its reference.
 	cmd := collections.array_make(string, 0, memory.arena_allocator(arena))
 	_ = collections.append(&cmd, "build"); _ = collections.append(&cmd, build_fm_path)
+	if len(compiler_source) > 0 {
+		mapping := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&mapping, "formula=")
+		_ = sb_append_str(&mapping, compiler_source)
+		_ = sb_append_str(&mapping, "/src")
+		_ = collections.append(&cmd, "--collection")
+		_ = collections.append(&cmd, strings.to_string(&mapping))
+	}
 	if release do _ = collections.append(&cmd, "--release")
 	if len(tc.formula_library) > 0 {
 		lb := strings.builder_make(0, memory.arena_allocator(arena))

@@ -1,0 +1,144 @@
+#module commands
+
+#import "formula:checker"
+#import "std:collections"
+#import "std:hash/blake3"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+
+probe_collections :: [?]Module_Define{
+	{"modus", WORK_SRC_VIEW + "/library/modus"},
+	{"internal", WORK_SRC_VIEW + "/library/internal"},
+	{"modulus", WORK_SRC_VIEW + "/modulus"},
+	{"driver", WORK_SRC_VIEW + "/library/driver"},
+	{"lex", WORK_SRC_VIEW + "/library/lex"},
+	{"trame", "vendor/trame"},
+	{"vendor", "vendor/trame_vendor"},
+	{"std", "vendor/std"},
+}
+
+// Ask the loader for the paths of both the recipe and its workspace.
+// Only the files of these two import graphs travel in the probe.
+probe_paths :: proc(arena: ^memory.Arena, names: ^collections.Array(string), root, target: string) -> bool {
+	scratch := os.arena_reserve(1 << 30) or { return false }
+	defer os.arena_release(scratch)
+	p := checker.program_create(&scratch) or { return false }
+	defer checker.program_destroy(&p)
+	p.target_os = target
+	p.thread_count = 1
+	p.project_root = "."
+	for c in probe_collections do checker.program_add_collection(&p, c.key, c.value)
+	if !checker.load_program(&p, root) {
+		err_fmt(arena, "modustool: cannot load {}\n", root)
+		for i in 0 ..< int(p.diagnostic_count) do err_fmt(arena, "{}: {}\n", p.diagnostics[i].path, p.diagnostics[i].message)
+		return false
+	}
+	for i in 0 ..< int(p.file_count) {
+		file := p.files[i].path
+		if !strings.has_prefix(file, WORK_SRC_VIEW + "/") && !strings.has_prefix(file, "vendor/") do continue
+		name := memory.arena_clone_string(arena, file) or { return false }
+		_ = collections.append(names, name)
+	}
+	return true
+}
+
+build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: string, release: bool, catalog: []Module_Desc, modules: []Boot_Image_File) -> (Boot_Image_File, bool) {
+	alloc := memory.arena_allocator(arena)
+	kernel := read_file_bytes(arena, WORK_KERNEL_DIR + "/objects/kernel_formula.o") or { return {}, false }
+	kernel_hash := blake3_hex(arena, blake3.hash(kernel)) or { return {}, false }
+	out_fmt(arena, "modustool: Linux kernel_formula.o reference: {} bytes, blake3={}\n", len(kernel), kernel_hash)
+	names := collections.array_make(string, 0, alloc)
+	inputs := collections.array_make(Boot_Image_File, 0, alloc)
+	steps := strings.builder_make(0, alloc)
+	_ = sb_append_str(&steps, "compare_modules :: proc() -> string {\n")
+	for item in modules {
+		found := false
+		for desc in catalog {
+			if desc.name != item.name do continue
+			found = true
+			build := strings.builder_make(0, alloc)
+			_ = sb_append_str(&build, "mod_build_")
+			_ = sb_append_str(&build, item.name)
+			_ = sb_append_str(&build, "_gen.fm")
+			name := strings.to_string(&build)
+			root := join_path(arena, WORK_SRC_VIEW, name) or { return {}, false }
+			src := join_path(arena, WORK_SRC_VIEW, strings.trim_prefix(desc.source, "src/")) or { return {}, false }
+			if !probe_paths(arena, &names, root, "Linux") || !probe_paths(arena, &names, src, "Modus") do return {}, false
+			output := strings.builder_make(0, alloc)
+			_ = sb_append_str(&output, item.name)
+			_ = sb_append_str(&output, ".module")
+			file := strings.to_string(&output)
+			_ = collections.append(&inputs, Boot_Image_File{name = file, data = item.data})
+			_ = sb_append_str(&steps, "if reason := compare(")
+			_ = append_quoted_literal(&steps, root)
+			_ = sb_append_str(&steps, ", ")
+			_ = append_quoted_literal(&steps, file)
+			_ = sb_append_str(&steps, ", #load(")
+			_ = append_quoted_literal(&steps, file)
+			_ = sb_append_str(&steps, "), false, {")
+			for def in desc.defines {
+				_ = sb_append_byte(&steps, '{')
+				_ = append_quoted_literal(&steps, def.key)
+				_ = sb_append_str(&steps, ", ")
+				_ = append_quoted_literal(&steps, def.value)
+				_ = sb_append_str(&steps, "},")
+			}
+			_ = sb_append_str(&steps, "}); len(reason) > 0 do return reason\n")
+			break
+		}
+		if !found do return {}, false
+	}
+	_ = sb_append_str(&steps, "return \"\"\n}\n")
+	if !probe_paths(arena, &names, WORK_SRC_VIEW + "/modus_kernel_build.fm", "Freestanding") ||
+	   !probe_paths(arena, &names, WORK_SRC_VIEW + "/modulus", "Freestanding") {
+		err_str("modustool: cannot load the native build inputs\n")
+		return {}, false
+	}
+	// The console imports this font with #load, outside the module graph.
+	_ = collections.append(&names, WORK_SRC_VIEW + "/library/modus/lucide/assets/lucide_icons.ttf")
+	paths := collections.to_slice(&names)
+	sort_strings(paths)
+	cwd := os.working_directory(alloc) or { return {}, false }
+	b := strings.builder_make(0, alloc)
+	_ = sb_append_str(&b, "#module formula_probe\n#import \"formula:checker\"\n")
+	_ = sb_append_str(&b, "build_release :: true\n" if release else "build_release :: false\n")
+	_ = sb_append_str(&b, "kernel_build :: ")
+	_ = append_quoted_literal(&b, WORK_SRC_VIEW + "/modus_kernel_build.fm")
+	_ = sb_append_str(&b, "\ncollections :: [?]Define{\n")
+	for c in probe_collections {
+		_ = sb_append_byte(&b, '{')
+		_ = append_quoted_literal(&b, c.key)
+		_ = sb_append_str(&b, ", ")
+		_ = append_quoted_literal(&b, c.value)
+		_ = sb_append_str(&b, "},\n")
+	}
+	_ = sb_append_str(&b, "}\nload_sources :: proc() -> [")
+	count := 0
+	for file, index in paths {
+		if index == 0 || paths[index - 1] != file do count += 1
+	}
+	_, _ = strings.builder_write_i64(&b, i64(count))
+	_ = sb_append_str(&b, "]checker.Source_Override {\nreturn {\n")
+	for file, index in paths {
+		if index > 0 && paths[index - 1] == file do continue
+		// Root source paths appear in the generated code of a checked operation.
+		full := join_path(arena, cwd, file) or { return {}, false }
+		_ = sb_append_str(&b, "{path = ")
+		_ = append_quoted_literal(&b, file)
+		_ = sb_append_str(&b, ", source = transmute(string)#load(")
+		_ = append_quoted_literal(&b, full)
+		_ = sb_append_str(&b, ")},\n")
+	}
+	_ = sb_append_str(&b, "}\n}\n")
+	_ = sb_append_str(&b, strings.to_string(&steps))
+	_ = collections.append(&inputs, Boot_Image_File{name = "kernel_formula.o", data = kernel})
+	_ = collections.append(&inputs, Boot_Image_File{name = "sources.fm", data = transmute([]u8)strings.to_string(&b)})
+	built := build_outside_module(arena, tc, "tools/modustool/machine/formula_probe", work_dir, ".", release, tc.formula_source, collections.to_slice(&inputs))
+	if !built.ok {
+		err_str(built.error_text)
+		return {}, false
+	}
+	data := read_file_bytes(arena, built.module_path) or { return {}, false }
+	return Boot_Image_File{name = built.module_name, data = data}, true
+}

@@ -4,7 +4,19 @@ A module of this system is named by the hash of its bytes, so one source must gi
 
 **Why it matters.** A module is named by the hash of its bytes, and a system is a list of such hashes (`PROPERTIES.md`, "11. Reproducible system"). If one source can give two different modules, the hash names a build, not a source: a third party cannot build the system again and compare, and the signed list of the system (`TRUSTED_BOOT.md`) proves less. So a nondeterministic compiler is a fault of the system, found and closed here.
 
-**The state of today, in short.**
+## Compare Formula on Linux and modus
+
+Run `nix develop -c modustool machine formula --debug --jobs=2` from the repository root. The test starts one headless machine with 10 GiB of RAM. The job count applies to the host build. The native compiler builds one output at a time.
+
+The host builds the console image and records the exact build programs, their inputs and the reference outputs. The test process reads those inputs from memory on modus. It runs each build program and checks the output name, size, bytes and BLAKE3 hash. A mismatch stops the comparison.
+
+Read `build/tool/work/machine/formula/com1.log` for the file names. If a byte differs, the log gives its offset and both values. Source paths matter: a runtime check can include the path of its source file.
+
+The comparison covers the console modules and `kernel_formula.o`. The test process itself, the two assembly objects, the kernel link and the signed boot image are outside this comparison.
+
+## Historical build with Odin
+
+The following measurements and commands refer to the former Odin build. They explain the earlier sources of variation.
 
 - The flake pins one commit of a fork of Odin: the release `dev-2026-11a` and the option `-debug-info:<none|full|same-code>` (`flake.nix`, `odinRelease`). The fork applies no patch file. With no such option on the command line, the fork gives the output of the release (section 8).
 - The build of a module asks for the kind of debug information `same-code`, which adds no instruction, and `llc` schedules the machine instructions top-down (section 8).

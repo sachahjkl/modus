@@ -14,7 +14,7 @@ A recipe proves that an output follows from its inputs and its builder. It does 
 - [`docs/PROPERTIES.md`](../../../docs/PROPERTIES.md), "Objective", rule 2: reuse proven software where it fits. stage0 and GNU Mes exist and are proven.
 - [`docs/PROPERTIES.md`](../../../docs/PROPERTIES.md), "Objective", rule 3: no foreign interface in the system. A stage of the chain that runs as a module has no POSIX call: its port replaces each call of the host with the call form of the system.
 - [`docs/PROPERTIES.md`](../../../docs/PROPERTIES.md), "25. Take the gold, leave the debt": a port brings no compatibility layer, and a rewrite needs a reason that the foundations give.
-- **Zero-Odin host build via Formula v0.4.0 and pure-Formula Lex.** The repository contains zero `.odin` files and zero Odin or patched LLVM dependencies. `flake.nix` pins Formula `v0.4.0` (built from freestanding C11 `bootstrap/formula.c` with zero libc) and pure-Formula `lex`. `modustool bootstrap-verify` proves the full zero-Odin chain end to end: upstream `stage0-posix` (`hex0-seed == hex0 -> hex1 -> hex2-0 -> catm -> M0 -> cc_amd64`) and Modus's v9 `src/bootstrap/hex0/hex0.hex0`, Formula `v0.4.0` built by both `clang` and `chibicc` plus its `stage1 -> stage2 == stage3` self-hosting fixed point, byte-for-byte BLAKE3 identity across `clang`-Formula and `chibicc`-Formula Modus builds (`kernel.module` 0-SIMD, `BOOTX64.EFI`, `math`, `entropy`, `store_library`, `root`), pure-Formula `lex` evaluation with content-addressed Lex Object Cache hit verification (0 rebuilds on warm pass), and live headless QEMU/OVMF boot of the `chibicc`-Formula-built Modus image.
+- The host and native builds use the same Formula sources and module writer. The host compiler is a reference, not a proof of the seed.
 
 ## The decision: the trust root is a seed that runs on modus
 
@@ -23,6 +23,24 @@ The trust root of modus is the bootstrap seed: a module small enough to read, wh
 A guest Linux is not the trust root. The chain of stage0, Mes, tcc, gcc and LLVM in the guest builder was the objective before this decision. It put the Linux kernel of the guest and the initial archive of the guest, both built by the compilers of the flake, under each stage. The native chain puts the kernel of modus there for its first run only ("The seed, and who runs it", below), and the chain then builds that kernel too.
 
 ## The chosen form
+
+### Formula on modus
+
+The compiler takes borrowed files in strict path order. A missing file stays absent. Explicit collections replace discovery on the host. A nested workspace inherits this input. The caller owns the output buffer. A refusal must leave that buffer intact.
+
+The comparison runs an external SDK process on the console machine. It uses the library of Formula directly, without a guest or a file system. The process needs a separate budget because the checker reserves its tables before reading the first file. The build and its nested workspace each need a program arena. The interpreter and procedure arenas hold only temporary values.
+
+The host supplies the same build programs, source files, collections and configuration values that it used. It also supplies the reference outputs. The compiler on modus executes each build program, including its nested workspace. The receiver accepts one file with the expected name and size. Each comparison checks all bytes and both BLAKE3 hashes.
+
+Keep the paths relative to the repository. A checked operation can embed a source path in the read-only segment. Removing the source view prefix changes the length of that segment in the cryptography module.
+
+The kernel comparison ends at `kernel_formula.o`. The reference build still uses NASM for the two assembly files and `ld.lld` for the kernel link. A matching object says nothing about those steps.
+
+The compiler of a module and the builder of an image have different inputs. The latter also needs the module descriptions, import hashes, resources and image layout. A matching module does not prove that the image matches. A fixed point of the compiler does not prove its origin either.
+
+The current Formula seed chain is hex0, hex2, m0, proto, bridge, seed and bootstrap. It needs no C compiler. Each stage needs a native execution and a byte comparison before it can replace the corresponding reference. The earlier C and Odin work below records the previous design.
+
+## Historical design of the C and Odin chain
 
 ### Two tiers
 
@@ -110,7 +128,7 @@ Each arrow is a recipe. Its builder is the stage before it, its inputs are the s
 - **Why the stage assembler is not a second writer.** [first_compiler.md](first_compiler.md) refuses a second writer of the module format because two writers drift apart. The stage assembler and the module template of `hex2` run only in the chain. The check of the chain gives each text of the C stage to both the stage assembler and `assemble`, and refuses a different byte. So a drift is a failed check, not two formats.
 - **The stages of stage0 keep their source.** The port of each stage changes its input and its output only, as the patches of `chibicc` do. Each change is a patch beside the upstream source, so a reader sees what the system changed.
 
-### The last mile: LLVM blocks everything
+### Historical constraints of the Odin backend
 
 The compiler of modus today is the Odin fork and LLVM 18. Both are C++. The Odin compiler is 167,645 lines of C++14, of which the LLVM backend is 42,599 lines (upstream `master`, measured on 2026-11-30); the rest is its front end, about 125,000 lines. So a backend of Odin with no LLVM inside the upstream compiler still needs a C++ compiler. LLVM also blocks the reproducibility: the build uses LLVM 18.1.8 with one upstream commit, because the stock LLVM 22.1.8 gives other bytes from one input in two passes ([infrastructure/llvm_of_the_build.md](../infrastructure/llvm_of_the_build.md)).
 
@@ -209,7 +227,7 @@ The guest builder stays for the recipes of tier 1: a module recipe compiles with
 - **The writer of the PE file of the boot program** in the image recipe.
 - **Where the native chain runs in the checks**: in the machine test part `bootstrap` of each full check, or in the release workflow only, decided by the measure of its time.
 
-## State
+## Historical results of the earlier chain
 
 Built: the seed `hex0` (`src/bootstrap/hex0/hex0.hex0` with `src/bootstrap/hex0/module.lex`, `target = .Hex0`), 619 bytes (141 bytes of code, BLAKE3 `651d5b42915284b289fb7ffd3793efcb59d482c8d598293d46e081745de0e21b`), a module of each boot image that checks itself on its own source on the host; the single-RX-segment native stages `hex1` (`src/bootstrap/hex1/hex1.hex0`, 1,042 bytes, 390 bytes of code, BLAKE3 `3055a019ffb1bbf53e8d445cf220403e4c31d7b98e26b06bb816fb021479aff1`, built by `hex0`), `hex2` (`src/bootstrap/hex2/hex2.hex1`, 1,617 bytes, 965 bytes of code, BLAKE3 `859b49b887c232adea345f45f0933f8ebce9284fb832c6f37d388d5d868491f2`, built by `hex1`), and `M0` (`src/bootstrap/M0/M0.hex2`, 2,424 bytes, 1,771 bytes of code, BLAKE3 `70ad7b01da6db0150fa9b587630f09ac0193170de57fe90f942765b521fe1f5c`, built by `hex2` over `src/bootstrap/hex2/module-amd64.hex2`). `hex1` and `hex2` each reproduce themselves to the same bytes, and the native chain matches upstream stage0-posix 1.9.1 byte for byte through `hex1_AMD64` (622 bytes, BLAKE3 `580b8b771a6dc2b91feb34775ea7152623cc096b37013382f166f2fa9c6d1e40`), `hex2_AMD64`, `catm_AMD64`, `M0_AMD64` (1,684 bytes, BLAKE3 `080eca455a46f2cab998f0ff78b401077294ad612d829397309df7be23fa5a8e`), `M0(cc_amd64.M1)` -> `cc_amd64.hex2` (59,252 bytes, BLAKE3 `3edec77416d339b927eadb29c27a85e29d38a12271b788ea4fa115bd7876b1cd`), and `hex2(ELF-amd64.hex2 + cc_amd64.hex2)` -> `cc_amd64` (17,309 bytes, BLAKE3 `e91376dee1ac7aa4ef6dc5b86c3e73f08b71fc78b5e069f5e80035955eb971e4`). The realisation-based chain checker (`plans_recipes.bootstrap_chain_check`) reads each stage's realisation and stored output bytes, verifies BLAKE3 digests and fixed points, and fails naming the stage and exact first differing byte on any missing realisation or one-byte change. The stage builder of `recipes` lends a fresh zeroed `work` buffer beside `source` and `output`, and the machine test part `bootstrap_chain` runs `hex0 -> hex1 -> hex2 -> M0 -> cc_amd64.hex2 -> cc_amd64` live on modus in call hosts with no grant and no clock, verifying fixed points, upstream hashes, `.Cache_Only` substitution of all 6 native stages without rebuilding, error-record refusals, and the 10-stage realisation check (including fault injection).
 
@@ -220,5 +238,3 @@ Built: `modustool self-host`, the fixed point of the tool. `modustool c-self-hos
 Built: the `chibicc -> Formula -> modus` determinism proof (`tools/modustool/commands/bootstrap.fm`, `bootstrap_formula_chain_test.odin`). Self-hosted Stage 1 `chibicc.modus` compiles all 56 C and header files of `FORMULA_SOURCE/src/formula.c` into 18,071,076 bytes of modus assembly text matching clang-built Stage 0 `chibicc.modus` byte for byte (BLAKE3 `335d0ac8c1d51862228304d7400fef20882c7006b67fab5ea34a081cbdc28134`, refusing syntax errors with a diagnostic naming `formula/formula.c`). `chibicc`-built Formula (`build/chibicc/formula`) compiles modus's `math.module` (12,761 bytes, BLAKE3 `1ff4ceacbe8a8ffe22e40fab13698a3b240e307345dec967d005024a1344054b`), `entropy.module` (106,792 bytes, BLAKE3 `ba579faae3db3d4e4316def6baa412e608f01395f5555d394548c3ea09e6dd29`), `store_library.module` (8,329 bytes, BLAKE3 `f6e0f511d5dca2352e7196daa9cb273f7cbf9e85a002b9e0126fe2af7b7f1cce`), `kernel.module` (`--no-simd`, passing `kernel_has_no_vector_instruction` and `module.validate`, 4,686,654 bytes, BLAKE3 `876794769a6a60c8d76d2bf0e944879806cc083262c27af5d80b7c0c06f9845f`), and `BOOTX64.EFI` (5,392,384 bytes, BLAKE3 `9bbe09d202289797c798aa527fa207090fc4ee8b08a804741df23c58ecc370f7`) to the exact same bytes as `clang`-built Formula.
 
 Built, and to go stage by stage: the reference runs on the host (`tools/modustool/commands/bootstrap.fm`, run by the host tests of that package in a shell of the flake). They run upstream stage0-posix `Release_1.9.1` from the 229-byte `hex0-seed` to M2-Planet with the hashes of `amd64.answers` and a fixed point of M2-Planet; GNU Mes 0.28 with nyacc 1.00.2-lb1; and TinyCC `0.9.26-1147-gee75a10c` to `tcc-boot5 == tcc-boot6`. Each archive is pinned by SHA-256 in `flake.nix`. The full fixed point of TinyCC runs only with `MODUS_REFERENCE_STAGE5_FULL=1`.
-
-Left, in the order of `ROADMAP.md`: the remaining stages of stage0 after `M0` as modules; `mescc` and `chibicc` from the seed, with the stage assembler; the fixed point of the whole system; the toolchain seed replaced by the output of the chain.

@@ -1,5 +1,5 @@
 // Full Multi-Scenario Pure-Formula QEMU/OVMF Machine Harness
-// (`modustool machine <boot|console|desktop|bootstrap_chain|list|all>`):
+// (`modustool machine <boot|formula|console|desktop|bootstrap_chain|list|all>`):
 //   - Drives live headless QEMU/OVMF instances over COM1 (kernel/service log)
 //     and interactive COM2 (`serial_terminal` stdin/stdout pipes) or QMP TCP
 //     using `formula:linux` pipes + bounded `poll_wait` (zero fixed sleeps!).
@@ -122,7 +122,9 @@ Qemu_Session :: struct {
 }
 
 @(private = "file")
-MACHINE_FATAL_MARKERS :: [3]string{
+MACHINE_FATAL_MARKERS :: [5]string{
+	"kernel: process formula_probe stopped:",
+	"formula_probe: comparison failed",
 	"boot program: stop",
 	"kernel: cannot start the root service",
 	"kernel: panic",
@@ -158,6 +160,7 @@ qemu_session_start :: proc(
 	volume_path: string,
 	desktop_mode: bool,
 	qmp_port: u16 = 0,
+	memory_mib: string = "1024",
 ) -> (sess: Qemu_Session, ok: bool) {
 	sess.com1_log = strings.builder_make(0, memory.arena_allocator(arena))
 	sess.com2_log = strings.builder_make(0, memory.arena_allocator(arena))
@@ -191,7 +194,7 @@ qemu_session_start :: proc(
 	}
 	_ = collections.append(&qargs, "-accel"); _ = collections.append(&qargs, "tcg")
 	_ = collections.append(&qargs, "-cpu"); _ = collections.append(&qargs, "max")
-	_ = collections.append(&qargs, "-m"); _ = collections.append(&qargs, "1024")
+	_ = collections.append(&qargs, "-m"); _ = collections.append(&qargs, memory_mib)
 	_ = collections.append(&qargs, "-smp"); _ = collections.append(&qargs, "2")
 	_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "isa-debug-exit,iobase=0xf4,iosize=0x04")
 	_ = collections.append(&qargs, "-no-reboot")
@@ -622,6 +625,7 @@ build_console_scenario_volume :: proc(
 	release: bool,
 	jobs: int,
 	clean: bool,
+	formula: bool = false,
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
 	if !prepare_source_view(arena, clean) do return "", 0, false
@@ -637,7 +641,9 @@ build_console_scenario_volume :: proc(
 	// Expand with any built modules from `WORK_MODULES_DIR` required as transitive imports.
 	want_map := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
 	for n in names do _ = collections.set(&want_map, strings.trim_space(n), true)
-	if all_mods, derr := discover_all_modules(arena); len(derr) == 0 {
+	all_mods, derr := discover_all_modules(arena)
+	if len(derr) > 0 do return "", 0, false
+	{
 		for {
 			added := false
 			for m in all_mods {
@@ -689,9 +695,21 @@ build_console_scenario_volume :: proc(
 		}
 	}
 
-	// Resources: single-row console `start_list`, `rescue_list`, and empty `image_tree`.
-	c_rows := [1]Start_Row_Spec{{name = "console", needs_screen = false, usable_needed = true}}
-	start_bytes, sok1 := encode_start_list_v6(arena, c_rows[:])
+	probe: Boot_Image_File
+	if formula {
+		if len(collections.to_slice(&bmods)) != mres.built_count {
+			err_str("modustool: the console image lacks a built module\n")
+			return "", 0, false
+		}
+		probe = build_formula_probe(arena, tc, work_dir, release, all_mods, collections.to_slice(&bmods)) or { return "", 0, false }
+	}
+	c_rows := [2]Start_Row_Spec{{name = "console", usable_needed = true}, {name = probe.name}}
+	count := 1
+	if len(probe.name) > 0 {
+		_ = collections.append(&bmods, probe)
+		count += 1
+	}
+	start_bytes, sok1 := encode_start_list_v6(arena, c_rows[:count])
 	tree_bytes, tok1 := encode_empty_image_tree_v2(arena)
 	if !sok1 || !tok1 do return "", 0, false
 	extra_res := [3]Boot_Image_File{
@@ -862,14 +880,16 @@ print_session_failure :: proc(arena: ^memory.Arena, scenario: string, sess: ^Qem
 	}
 }
 
-run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {
+run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, formula: bool = false) -> bool {
 	t0 := os.monotonic_nanoseconds()
-	work_dir := WORK_MACHINE_DIR + "/boot"
-	vol, mcnt, vok := build_console_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean)
+	work_dir := WORK_MACHINE_DIR + "/formula" if formula else WORK_MACHINE_DIR + "/boot"
+	// The default per-process share is one quarter of the available pages.
+	memory_mib := "10240" if formula else "1024"
+	vol, mcnt, vok := build_console_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, formula)
 	if !vok do return false
 
 	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 45) * 1000
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, false)
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, false, memory_mib = memory_mib)
 	if !sok {
 		print_session_failure(arena, "boot", &sess)
 		return false
@@ -892,6 +912,25 @@ run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options)
 		}
 	}
 
+	if formula {
+		// A slow module can use the whole hang bound. Progress starts a new
+		// wait for the next module. The probe itself has no reference.
+		bound := timeout_ms if opts.timeout_seconds > 0 else i64(120_000)
+		offset := 0
+		for _ in 0 ..< mcnt - 1 {
+			next, matched := qemu_session_wait_for(arena, &sess, "[formula_probe] verified ", offset, bound)
+			if !matched {
+				print_session_failure(arena, "formula", &sess)
+				return false
+			}
+			offset = next
+		}
+		if _, ok := qemu_session_wait_for(arena, &sess, "[formula_probe] formula_probe: kernel_formula.o matches", offset, bound); !ok {
+			print_session_failure(arena, "formula", &sess)
+			return false
+		}
+		out_fmt(arena, "modustool: {} console modules and kernel_formula.o match Linux byte for byte and by BLAKE3\n", mcnt - 1)
+	}
 	if !qemu_session_send_serial_line(&sess, "shutdown()") {
 		sess.failure_reason = "cannot write shutdown() to COM2"
 		print_session_failure(arena, "boot", &sess)
@@ -903,7 +942,7 @@ run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options)
 	}
 
 	elapsed := os.monotonic_nanoseconds() - t0
-	out_fmt(arena, "modustool: [PASS] machine boot: {} modules, usable + clean shutdown() exit {} in {}\n", mcnt, sess.exit_code, format_duration_ms(arena, elapsed))
+	out_fmt(arena, "modustool: [PASS] machine {}: {} modules, usable + clean shutdown() exit {} in {}\n", "formula" if formula else "boot", mcnt, sess.exit_code, format_duration_ms(arena, elapsed))
 	return true
 }
 
@@ -1271,7 +1310,7 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 }
 
 // ============================================================================
-// CLI Entrypoint: `modustool machine <boot|console|desktop|bootstrap_chain|list|all>`
+// CLI Entrypoint: `modustool machine <boot|formula|console|desktop|bootstrap_chain|list|all>`
 // ============================================================================
 
 cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
@@ -1280,10 +1319,11 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("modustool machine <scenario> [--release|--debug] [--clean] [--timeout=N]\n\n")
 		out_str("Available scenarios:\n")
 		out_str("  boot             UEFI -> Ed25519+BLAKE3 -> kernel (0-SIMD) -> usable -> clean shutdown()\n")
+		out_str("  formula          Rebuild the console modules and kernel_formula.o on modus\n")
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
 		out_str("  bootstrap_chain  Producer -> live HTTP BLAKE3 cache server -> cache_only consumer -> live QEMU boot\n")
-		out_str("  all              Run all four machine scenarios in sequence\n")
+		out_str("  all              Run all machine scenarios in sequence\n")
 		return EXIT_OK
 	}
 
@@ -1296,6 +1336,8 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	switch scenario {
 	case "boot":
 		return EXIT_OK if run_machine_boot(arena, tc, opts) else EXIT_FAILURE
+	case "formula":
+		return EXIT_OK if run_machine_boot(arena, tc, opts, true) else EXIT_FAILURE
 	case "console":
 		return EXIT_OK if run_machine_console(arena, tc, opts) else EXIT_FAILURE
 	case "desktop":
@@ -1312,9 +1354,10 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		memory.arena_reset(arena, mark)
 		ok4 := run_machine_bootstrap_chain(arena, tc, opts)
 		memory.arena_reset(arena, mark)
-		return EXIT_OK if (ok1 && ok2 && ok3 && ok4) else EXIT_FAILURE
+		native_ok := run_machine_boot(arena, tc, opts, true)
+		return EXIT_OK if (ok1 && ok2 && ok3 && ok4 && native_ok) else EXIT_FAILURE
 	case:
-		err_fmt(arena, "modustool: unknown machine scenario `{}` (expected boot, console, desktop, bootstrap_chain, list, or all)\n", scenario)
+		err_fmt(arena, "modustool: unknown machine scenario `{}` (expected boot, formula, console, desktop, bootstrap_chain, list, or all)\n", scenario)
 		return EXIT_USAGE
 	}
 }

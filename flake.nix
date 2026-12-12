@@ -13,7 +13,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     formula = {
-      url = "github:sachahjkl/formula/e87081cc48905bbeab10e013c5283ff938acaad0";
+      url = "github:sachahjkl/formula/c77fdc3a50e6249903d13cb4b2ee6376a5da4455";
       inputs = {
         nixpkgs.follows = "nixpkgs";
         git-hooks.follows = "git-hooks";
@@ -531,17 +531,6 @@
       };
     };
 
-    # Development shell launcher: compiles `build/tool/modustool` via Formula
-    # when absent and executes it.
-    modustool = pkgs.writeShellScriptBin "modustool" ''
-      system="''${MODUS_SYSTEM:-$PWD}"
-      if [ ! -x "$system/build/tool/modustool" ]; then
-        mkdir -p "$system/build/tool"
-        (cd "$system" && formula build tools/modustool/build.fm --release --out build/tool) || exit 1
-      fi
-      exec "$system/build/tool/modustool" "$@"
-    '';
-
     checkFiles = lib.fileset.unions [
       ./flake.nix
       ./flake.lock
@@ -924,7 +913,7 @@
 
     devShells.${system} = {
       default = pkgs.mkShell ({
-          packages = buildTools ++ [modustool browserMachineHost pkgs.chromium pkgs.ffmpeg pkgs.sops] ++ preCommitCheck.enabledPackages;
+          packages = buildTools ++ [modustoolBinary browserMachineHost pkgs.chromium pkgs.ffmpeg pkgs.sops] ++ preCommitCheck.enabledPackages;
           shellHook = ''
             ${preCommitCheck.shellHook}
             export FORMULA_BIN="''${FORMULA_BIN:-${formula}/bin/formula}"
@@ -957,7 +946,7 @@
         // outsideSources);
 
       module = pkgs.mkShell ({
-          packages = buildTools ++ [modustool];
+          packages = buildTools ++ [modustoolBinary];
           FORMULA_BIN = "${formula}/bin/formula";
           FORMULA_LIBRARY = "${formula}/share/formula/library";
           LEX_BIN = "${lex}/bin/lex";
