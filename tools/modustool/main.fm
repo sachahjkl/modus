@@ -16,8 +16,8 @@ site_rt :: #import "site/rt"
 MAIN_ARENA_BYTES :: 1024 * 1024 * 1024
 
 // Command summary table shown in the site's reference page for modustool.
-site_tool_commands :: proc() -> [29]site_foundation.Command {
-	return [29]site_foundation.Command{
+site_tool_commands :: proc() -> [30]site_foundation.Command {
+	return [30]site_foundation.Command{
 		{name = "help", about = "show the commands of modustool"},
 		{name = "version", about = "show modustool and system release version"},
 		{name = "check", about = "run static repository checks"},
@@ -30,6 +30,7 @@ site_tool_commands :: proc() -> [29]site_foundation.Command {
 		{name = "cache-formula", about = "publish or verify the compiler fixed point"},
 		{name = "cache-modules", about = "publish or verify isolated module builds"},
 		{name = "cache-serve", about = "serve the Modus TCP/QUIC object cache and HTTP status page"},
+		{name = "screenshots", about = "capture the four desktop applications in QEMU"},
 		{name = "machine", about = "run live headless QEMU/OVMF machine scenarios"},
 		{name = "browser-machine", about = "build and boot the WebAssembly browser machine"},
 		{name = "install", about = "write a bootable GPT + FAT32 ESP + Modus Store disk image"},
@@ -97,6 +98,7 @@ print_help :: proc() {
 	commands.out_str("  cache-modules publish|verify --endpoint=IP:PORT [--signer-key PATH]\n")
 	commands.out_str("  cache-serve --dir DIR [--listen ADDR] [--status-listen ADDR] [--endpoint ADDR] [--site URL] [--authorized-key PATH]...\n")
 	commands.out_str("                                       Serve Modus TCP/QUIC object cache with Ed25519 verification & HTTP status\n")
+	commands.out_str("  screenshots [--debug|--release] [--jobs=N]\n")
 	commands.out_str("  machine <boot|formula|recipes|stages|console|desktop|bootstrap_chain|list|all> [--timeout=N]\n")
 	commands.out_str("                                       Run live headless QEMU/OVMF machine scenarios\n")
 	commands.out_str("  browser-machine [build|console|boot [IMG]|console-boot [IMG]]\n")
@@ -193,7 +195,7 @@ main :: proc() -> int {
 		return commands.cmd_cache_build(&arena, opts)
 	case .Cache_Serve:
 		return commands.cmd_cache_serve(&arena, opts)
-	case .Machine:
+	case .Machine, .Screenshots:
 		return commands.cmd_machine(&arena, opts)
 	case .Browser_Machine:
 		return commands.cmd_browser_machine(&arena, opts)

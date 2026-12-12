@@ -53,6 +53,7 @@ Cli_Command :: enum u8 {
 	Cache_Serve,
 	Cache_Formula,
 	Cache_Modules,
+	Screenshots,
 	Machine,
 	Browser_Machine,
 	Install,
@@ -550,6 +551,8 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		opts.command = .Cache_Formula
 	case "cache-serve":
 		opts.command = .Cache_Serve
+	case "screenshots":
+		opts.command = .Screenshots
 	case "machine":
 		opts.command = .Machine
 	case "browser-machine":

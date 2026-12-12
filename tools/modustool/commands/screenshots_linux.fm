@@ -1,0 +1,47 @@
+#module commands
+
+#import "std:memory"
+#import "std:media/image/png"
+#import "std:net/socket"
+#import "std:os"
+#import "std:strings"
+#import "std:temporal"
+
+screenshot_folder :: proc(arena: ^memory.Arena) -> (string, bool) {
+	alloc := memory.arena_allocator(arena)
+	home := os.lookup_env("HOME", alloc) or { return "", false }
+	now := temporal.plain_date_time_from_instant_utc(temporal.instant_now())
+	d, t := now.date, now.time
+	root := join_path(arena, home, "Projects/kernel-devlog") or { return "", false }
+	if os.make_directory_all(root) != .None do return "", false
+	folder := fmt_arena(arena, "{}/{}-{:02}-{:02}_{:02}{:02}{:02}", root, d.year, int(d.month), int(d.day), int(t.hour), int(t.minute), int(t.second)) or { return "", false }
+	return folder, os.make_directory(folder) == .None
+}
+
+capture_application :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder, name: string) -> bool {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	path := fmt_arena(arena, "{}/{}.png", folder, name) or { return false }
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&b, `{"execute":"screendump","arguments":{"format":"png","filename":`)
+	_ = append_quoted_literal(&b, path)
+	_ = sb_append_str(&b, "}}\r\n")
+	if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)strings.to_string(&b)) != .None do return false
+	// QMP ends each reply with a newline. A TCP read can split the reply.
+	response := strings.builder_make(0, memory.arena_allocator(arena))
+	for {
+		byte: [1]u8
+		if n, issue := socket.tcp_read(sess.qmp_stream, byte[:]); issue != .None || n != 1 do return false
+		if byte[0] == '\n' do break
+		_ = sb_append_byte(&response, byte[0])
+	}
+	if !strings.contains(strings.to_string(&response), `"return"`) {
+		err_fmt(arena, "modustool: QEMU could not capture {}: {}\n", name, strings.to_string(&response))
+		return false
+	}
+	data := read_file_bytes(arena, path) or { return false }
+	img, issue := png.decode(data, memory.arena_allocator(arena))
+	if issue != .None do return false
+	out_fmt(arena, "modustool: {} ({} x {})\n", path, img.width, img.height)
+	return true
+}

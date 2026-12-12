@@ -195,7 +195,7 @@ The repository holds no picture of the same window with the pointer theme Posy's
 
 </details>
 
-`modustool screenshots` takes these pictures from the machine test of the full check.
+Run `nix develop -c modustool screenshots` for fresh desktop pictures. The command keeps each run in a dated folder under `~/Projects/kernel-devlog/`.
 
 ## What works
 
@@ -325,7 +325,7 @@ modustool run
 | `volume` | `volume <name>`: build one boot volume (the build runs it for each boot volume that it must build, several at once) |
 | `run` | Build, then start the machine under QEMU, with the log of the kernel on the terminal of the host |
 | `test` | Build, start the machine, act as the input (keys, pointer), check the log, save pictures |
-| `screenshots` | `test`, then copy the pictures to `docs/screenshots/`. The pictures are compressed PNG files; `screenshots compress` compresses, with no machine, each PNG file of `docs/screenshots/` and `resources/` that is not compressed yet |
+| `screenshots` | Boot the desktop without a window. Capture Clock, Notes, Files and Doom in `~/Projects/kernel-devlog/<UTC-date>_<time>/`. Decode each PNG and check shutdown. |
 | `film [terminal \| palette \| heron \| boot \| desktop \| console \| program]` | Build, start the machine, film a scenario while it types, write `build/films/<name>.mp4`, `build/films/<name>.webm` and the film cues `build/films/<name>.cues`, and `docs/films/<name>.webm` when a news entry names the film (not a test; no argument: the terminal) |
 | `font` | Convert the BDF file of the font to `src/library/modus/graphics/font.fm` |
 | `pointers` | Convert the pointer manifests of `resources/pointers/` to pointer theme files in `build/pointers/`, and print a table of each theme (`build` does it too) |
