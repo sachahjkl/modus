@@ -30,6 +30,12 @@ The seed returns one integer. Later stages return a pair. The Formula call host 
 
 The signed image carries the seed module and the source texts as separate resources. The stage test lends each text to the recipe service by hash. Each new executable comes from the previous build. Only the test knows the reference hashes of the upstream outputs. The final ELF file is comparison data. The machine never executes it.
 
+### Native proto
+
+M0 reads the macro definitions and the Formula-0 compiler as M1 text. Native hex2 joins the expansion to the stage header. The compiler borrows the input, writes to the append buffer and uses the work buffer for its tables. It needs no file names or system calls. A syntax error unwinds to the stage entry without committing an output count.
+
+The first comparison targets the same hex2 text as Formula's host proto. The two source files of the Linux bridge are data for this comparison. The checker reads the whole output and compares its BLAKE3 hash with the independent reference. This tests the compiler before changing the target of its generated programs. It does not execute the Linux bridge.
+
 ### Formula on modus
 
 The host check has two independent roots. It runs the stage0 programs through `cc_amd64`. Separately, Formula's Linux bootstrap builds the compiler from its own seed. Two release generations must match. The rebuilt compiler and the installed compiler must produce identical system files. This check does not connect the stage0 programs to Formula on modus.

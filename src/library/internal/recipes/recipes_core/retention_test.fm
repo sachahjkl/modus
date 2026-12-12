@@ -25,7 +25,7 @@ retention_test_make :: proc() -> ^Retention_Test {
 	test := (^Retention_Test)(_rt.heap_alloc(size_of(Retention_Test)))
 	test.state = (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
 	test.store = recipes_test_state_init(test.state)
-	test.registry = (^Recipe_Registry)(_rt.heap_alloc(size_of(Recipe_Registry)))
+	test.registry = test_registry_make()
 	test.workspace = (^Retention_Workspace)(_rt.heap_alloc(size_of(Retention_Workspace)))
 	return test
 }

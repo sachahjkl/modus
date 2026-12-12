@@ -124,6 +124,8 @@ One recipe runs no module: a recipe whose builder hash is `inputs_tree_builder_h
 
 Both a registered recipe and a recipe copied from the command ring use the same local builder dispatch. The service resolves the module builder key only against the signed image. A recipe cannot supply a different implementation by naming a file in its own input tree. Cache lookup precedes this resolution. An image that lacks the builder can still read a realisation.
 
+A registration keeps a stable address. The service reserves an arena up to its page budget and commits space for one more record when needed. The registry checks for an existing hash before it requests memory. A refused extension leaves all registered inputs visible to retention.
+
 A local build does not require a network device. On a machine with no network device, the start grant set of `recipes` omits the optional network endpoint. The isolated builder never gets that endpoint. The machine test uses the real private store and a new disk. It compares a module of the catalog with the host file and then requests it again with local building disabled.
 
 For a Formula call, the service can also read canonical trees and blobs from the signed `modus_source` index. It walks the recipe inputs before the call. Only reached objects enter the read-only mapping after the storage file. The child has no handle for the source image. Outputs of imported recipes still come through the input store.

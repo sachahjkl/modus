@@ -75,7 +75,7 @@ collatz_source :: proc(buf: ^[256]u8) -> string {
 // and the record is zero.
 @(test)
 a_refused_evaluation_registers_nothing_and_says_why :: proc(t: ^testing.T) {
-	registry := (^Recipe_Registry)(_rt.heap_alloc(size_of(Recipe_Registry)))
+	registry := test_registry_make()
 	defer _rt.heap_free(registry)
 	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
 	defer _rt.heap_free(spec)
@@ -132,7 +132,7 @@ a_refused_evaluation_registers_nothing_and_says_why :: proc(t: ^testing.T) {
 // stop of layer 2, with its error record.
 @(test)
 the_output_of_an_evaluation_is_registered_under_its_hash :: proc(t: ^testing.T) {
-	registry := (^Recipe_Registry)(_rt.heap_alloc(size_of(Recipe_Registry)))
+	registry := test_registry_make()
 	defer _rt.heap_free(registry)
 	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
 	defer _rt.heap_free(spec)

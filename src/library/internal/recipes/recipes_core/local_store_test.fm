@@ -390,7 +390,7 @@ the_index_forgets_and_the_store_remembers :: proc(t: ^testing.T) {
 the_retention_rule_keeps_inputs_and_removes_nothing_in_vain :: proc(t: ^testing.T) {
 	state := (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
 	defer _rt.heap_free(state)
-	registry := (^Recipe_Registry)(_rt.heap_alloc(size_of(Recipe_Registry)))
+	registry := test_registry_make()
 	defer _rt.heap_free(registry)
 	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
 	defer _rt.heap_free(spec)

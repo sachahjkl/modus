@@ -634,7 +634,7 @@ stage_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, resources: ^collection
 	paths := [?]string{
 		"src/bootstrap/hex0/hex0.hex0", "src/bootstrap/hex1/hex1.hex0",
 		"src/bootstrap/hex2/hex2.hex1", "src/bootstrap/hex2/module-amd64.hex2",
-		"src/bootstrap/M0/M0.hex2",
+		"src/bootstrap/M0/M0.hex2", "src/bootstrap/proto/proto.M1",
 	}
 	seed: []u8
 	for path in paths {
@@ -646,6 +646,14 @@ stage_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, resources: ^collection
 		}
 		if collections.append(resources, Boot_Image_File{name = name, data = bytes}) != .None do return {}, false
 	}
+	if len(tc.formula_source) == 0 do return {}, false
+	bridge := join_path(arena, tc.formula_source, "bootstrap/bridge") or { return {}, false }
+	for name in ([?]string{"os_linux.fm", "core.fm"}) {
+		path := join_path(arena, bridge, name) or { return {}, false }
+		bytes := read_file_bytes(arena, path) or { return {}, false }
+		if collections.append(resources, Boot_Image_File{name = name, data = bytes}) != .None do return {}, false
+	}
+	if collections.append(resources, Boot_Image_File{name = "bad.fm", data = transmute([]u8)string("main :: proc(\n")}) != .None do return {}, false
 	if len(tc.stage0_posix_source) == 0 do return {}, false
 	folder := join_path(arena, tc.stage0_posix_source, "AMD64") or { return {}, false }
 	for name in ([?]string{"ELF-amd64.hex2", "M0_AMD64.hex2", "hex1_AMD64.hex0", "cc_amd64.M1"}) {
@@ -1025,7 +1033,7 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			print_session_failure(arena, "stages", &sess)
 			return false
 		}
-		out_str("modustool: [PASS] stages: hex0, hex1, hex2, M0, cc_amd64 reference hashes and cache reuse\n")
+		out_str("modustool: [PASS] stages: hex0 through proto, cc_amd64 and bridge.hex2 reference hashes, nine cache hits\n")
 	}
 	if scenario == .Recipes {
 		if _, ok := qemu_session_wait_for(arena, &sess, "[recipe_probe] verified catalog", 0, timeout_ms); !ok {
@@ -1461,7 +1469,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("Available scenarios:\n")
 		out_str("  boot             UEFI -> Ed25519+BLAKE3 -> kernel (0-SIMD) -> usable -> clean shutdown()\n")
 		out_str("  formula          Check the Formula fixed point, recipe cache and FAT32 console volume\n")
-		out_str("  stages           Run hex0, hex1, hex2 and M0 as isolated native recipes\n")
+		out_str("  stages           Build proto from hex0 on modus and verify the bridge.hex2 output\n")
 		out_str("  recipes          Build catalog modules with imports and verify cache reuse\n")
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")

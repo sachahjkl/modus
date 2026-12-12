@@ -58,7 +58,8 @@ put_memory_export: u32
 realisations_export: u32
 cache_lookup_export: u32
 read_output_export: u32
-chain_actual_buffer: [65536]u8
+// The bridge comparison reads the complete 366,325-byte reference output.
+chain_actual_buffer: [366325]u8
 chain_expected_buffer: [65536]u8
 
 @(private = "file")
@@ -151,6 +152,7 @@ refused_as_asked :: proc "contextless" (what: string, recipe: blake3.Hash, expec
 	before := realisation_count()
 	_, refusal := build(recipe, .Build_Only)
 	if refusal != expected {
+		system.log_text(what)
 		wrong("a recipe of the stage builder was not refused as the test asks; the refusal", u64(refusal))
 	}
 	if after := realisation_count(); after != before {
@@ -320,8 +322,22 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	cc_elf := built("hex2 builds cc_amd64", cc_elf_recipe, .Build_Only, .Built_Locally)
 	system.log_fact(.Info, Stage_Output{size = output_size(cc_elf), hash = value_kinds.Hash_Field(cc_elf)}, "hex2 gives cc_amd64 of stage0-posix")
 
-	// 5c. Verify cache-only substitution (From_Cache without rebuilding) on every native stage.
-	cached_checks := [6]struct {
+	// The bridge source is data. No executable from the host enters this chain.
+	proto_source, _ := put("proto.M1")
+	bridge_os, _ := put("os_linux.fm")
+	bridge_core, _ := put("core.fm")
+	bad_source, _ := put("bad.fm")
+	proto_text_recipe := register(.Blob, {{"source", .Blob, proto_source}, {pr.STAGE_INPUT_NAME, .Blob, m0_mod}})
+	proto_text := built("M0 expands proto", proto_text_recipe, .Build_Only, .Built_Locally)
+	proto_recipe := register(.Blob, {{"00_header", .Blob, module_header}, {"01_body", .Blob, proto_text}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
+	proto_module := built("hex2 links proto", proto_recipe, .Build_Only, .Built_Locally)
+	system.log(.Info, "proto module bytes ", output_size(proto_module))
+	refused_as_asked("incomplete procedure", register(.Blob, {{"source", .Blob, bad_source}, {pr.STAGE_INPUT_NAME, .Blob, proto_module}}), .Builder_Failed)
+	bridge_recipe := register(.Blob, {{"00_os", .Blob, bridge_os}, {"01_core", .Blob, bridge_core}, {pr.STAGE_INPUT_NAME, .Blob, proto_module}})
+	bridge_text := built("proto compiles bridge", bridge_recipe, .Build_Only, .Built_Locally)
+	system.log(.Info, "bridge text bytes ", output_size(bridge_text))
+
+	cached_checks := [?]struct {
 		recipe:   blake3.Hash,
 		expected: blake3.Hash,
 	}{
@@ -331,6 +347,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{m0_recipe, m0_mod},
 		{cc_hex2_recipe, cc_hex2},
 		{cc_elf_recipe, cc_elf},
+		{proto_text_recipe, proto_text},
+		{proto_recipe, proto_module},
+		{bridge_recipe, bridge_text},
 	}
 	for item, idx in cached_checks {
 		substituted := built("cache_only stage substitution", item.recipe, .Cache_Only, .From_Cache)
@@ -345,7 +364,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	// 7. Check the whole native chain from its realisations in recipes, then
 	// verify that a missing realisation and a one-byte mismatch both fail naming the stage.
-	// Reference digests come from the separate stage0-posix 1.9.1 host build.
+	// The host references are stage0-posix 1.9.1 and Formula's proto output for
+	// the concatenation of bootstrap/bridge/os_linux.fm and bootstrap/bridge/core.fm.
 	chain_stages := [?]pr.Bootstrap_Chain_Stage {
 		{name = "hex0", recipe_hash = itself, kind = .Equals_Hash, expected_hash = seed_hash, expected_bytes = seed_file},
 		{name = "hex1_upstream", recipe_hash = hex1_upstream_recipe, kind = .Equals_Hash, expected_hash = {0x58, 0x0b, 0x8b, 0x77, 0x1a, 0x6d, 0xc2, 0xb9, 0x1f, 0xeb, 0x34, 0x77, 0x5e, 0xa7, 0x15, 0x26, 0x23, 0xcc, 0x09, 0x6b, 0x37, 0x01, 0x33, 0x82, 0xf1, 0x66, 0xf2, 0xfa, 0x9c, 0x6d, 0x1e, 0x40}},
@@ -357,6 +377,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{name = "m0", recipe_hash = m0_recipe, kind = .Present},
 		{name = "cc_amd64_hex2", recipe_hash = cc_hex2_recipe, kind = .Equals_Hash, expected_hash = {0x3e, 0xde, 0xc7, 0x74, 0x16, 0xd3, 0x39, 0xb9, 0x27, 0xea, 0xdb, 0x29, 0xc2, 0x7a, 0x85, 0xe2, 0x9d, 0x38, 0xa1, 0x22, 0x71, 0xb7, 0x88, 0xea, 0x4f, 0xa1, 0x15, 0xbd, 0x78, 0x76, 0xb1, 0xcd}},
 		{name = "cc_amd64_elf", recipe_hash = cc_elf_recipe, kind = .Equals_Hash, expected_hash = {0xe9, 0x13, 0x76, 0xde, 0xe1, 0xac, 0x7a, 0xa4, 0xef, 0x6d, 0xc5, 0xb8, 0x6c, 0x3e, 0x73, 0xf0, 0x8b, 0x71, 0xfc, 0x78, 0xb5, 0xe0, 0x69, 0xf5, 0xe8, 0x00, 0x35, 0x95, 0x5e, 0xb9, 0x71, 0xe4}},
+		{name = "proto_text", recipe_hash = proto_text_recipe, kind = .Present},
+		{name = "proto_module", recipe_hash = proto_recipe, kind = .Present},
+		{name = "bridge_text", recipe_hash = bridge_recipe, kind = .Equals_Hash, expected_hash = {0x68, 0xc4, 0x86, 0x6e, 0x00, 0xd7, 0x19, 0x1c, 0x0e, 0x11, 0xee, 0x64, 0x50, 0xf6, 0x80, 0xba, 0x90, 0x97, 0x7f, 0xab, 0x3d, 0x9a, 0xd9, 0xd3, 0xa8, 0x90, 0x4a, 0xe9, 0xa8, 0x7e, 0x7d, 0x8b}},
 	}
 	chain_reader := pr.Bootstrap_Chain_Reader{lookup_realisation = chain_lookup_realisation, read_output = chain_read_output}
 	resolved_hashes: [len(chain_stages)]blake3.Hash
@@ -391,6 +414,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	system.log_fact(.Info, Chain_Faults_Caught{missing_status = u64(missing_report.status), mismatch_offset = u64(mutated_report.first_different_byte)})
 
 	system.call_connection_end(&connection)
+	system.log(.Info, "checked stages ", u64(chain_report.stages_checked), " cache hits ", u64(len(cached_checks)))
 	system.log_text("verified native stages")
 	system.log_fact(.Info, Done{})
 	system.stop(.Done)

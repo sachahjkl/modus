@@ -37,7 +37,7 @@ store_test_spec :: proc(spec: ^pr.Recipe_Spec) {
 a_realisation_in_the_store_answers_a_build_after_a_start_with_no_rebuild :: proc(t: ^testing.T) {
 	state := (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
 	defer _rt.heap_free(state)
-	registry := (^Recipe_Registry)(_rt.heap_alloc(size_of(Recipe_Registry)))
+	registry := test_registry_make()
 	defer _rt.heap_free(registry)
 	store := recipes_test_state_init(state)
 	defer _rt.heap_free(store)
@@ -109,7 +109,7 @@ the_recipe_hash_is_deterministic_and_names_each_part :: proc(t: ^testing.T) {
 a_damaged_realisation_in_the_store_is_refused_and_builds_nothing :: proc(t: ^testing.T) {
 	state := (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
 	defer _rt.heap_free(state)
-	registry := (^Recipe_Registry)(_rt.heap_alloc(size_of(Recipe_Registry)))
+	registry := test_registry_make()
 	defer _rt.heap_free(registry)
 	store := recipes_test_state_init(state)
 	defer _rt.heap_free(store)
@@ -164,7 +164,7 @@ a_damaged_realisation_in_the_store_is_refused_and_builds_nothing :: proc(t: ^tes
 an_absent_or_damaged_output_builds_again :: proc(t: ^testing.T) {
 	state := (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
 	defer _rt.heap_free(state)
-	registry := (^Recipe_Registry)(_rt.heap_alloc(size_of(Recipe_Registry)))
+	registry := test_registry_make()
 	defer _rt.heap_free(registry)
 	store := recipes_test_state_init(state)
 	defer _rt.heap_free(store)
@@ -219,7 +219,7 @@ an_absent_or_damaged_output_builds_again :: proc(t: ^testing.T) {
 a_store_that_refuses_the_realisation_records_nothing :: proc(t: ^testing.T) {
 	state := (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
 	defer _rt.heap_free(state)
-	registry := (^Recipe_Registry)(_rt.heap_alloc(size_of(Recipe_Registry)))
+	registry := test_registry_make()
 	defer _rt.heap_free(registry)
 	store := recipes_test_state_init(state)
 	defer _rt.heap_free(store)

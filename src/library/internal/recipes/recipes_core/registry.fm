@@ -10,9 +10,6 @@
 #import "modus:contract/object_cache"
 pr :: #import "modus:contract/plans_recipes"
 
-// The recipes that the service holds at once.
-MAX_REGISTERED_RECIPES :: 16
-
 // The builds that the history keeps: the newest ones.
 MAX_BUILD_HISTORY :: 32
 
@@ -25,7 +22,8 @@ Registered_Recipe :: struct {
 
 // The registered recipes and the history of the builds.
 Recipe_Registry :: struct {
-	recipes:      [MAX_REGISTERED_RECIPES]Registered_Recipe,
+	recipes:      []Registered_Recipe,
+	grow:         proc "contextless" (current: []Registered_Recipe, minimum: int) -> ([]Registered_Recipe, bool),
 	history:      [MAX_BUILD_HISTORY]pr.Recipe_Build_Row,
 	builds_total: u64,
 }
@@ -58,7 +56,11 @@ register_recipe :: proc "contextless" (registry: ^Recipe_Registry, spec: ^pr.Rec
 		}
 	}
 	if free < 0 {
-		return {}, .Recipe_Limit_Reached
+		if registry.grow == nil do return {}, .Recipe_Limit_Reached
+		free = len(registry.recipes)
+		grown := registry.grow(registry.recipes, free + 1) or { return {}, .Recipe_Limit_Reached }
+		if len(grown) <= free do return {}, .Recipe_Limit_Reached
+		registry.recipes = grown
 	}
 	// Field by field: a literal of the slot would be a value of about
 	// 90 KiB on the stack.

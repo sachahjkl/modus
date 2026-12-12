@@ -32,9 +32,13 @@ Run `nix develop -c modustool machine stages --debug --jobs=2`.
 
 The host decodes the text of `hex0` and signs an image with that module and the source texts. On modus, the recipe service runs each stage in a separate process. The test checks that `hex0`, `hex1` and `hex2` reproduce themselves. It builds M0 with `hex2` and uses M0 to expand `cc_amd64.M1`.
 
-The test checks four BLAKE3 hashes against stage0-posix 1.9.1: upstream hex1, upstream M0, the expanded text and the linked ELF file. It requests six outputs again with `Cache_Only`. An undefined label must leave no realisation.
+The test checks four BLAKE3 hashes against stage0-posix 1.9.1: upstream hex1, upstream M0, the expanded text and the linked ELF file. The machine never executes that ELF file.
 
-The ELF file is a comparison output. The native Formula chain needs a separate port of `proto`.
+M0 expands `src/bootstrap/proto/proto.M1`. The native linker combines that text with the stage header. The resulting `proto` module runs on modus. It compiles `bootstrap/bridge/os_linux.fm` and `bootstrap/bridge/core.fm` from the pinned Formula source.
+
+The test reads the 366,325 bytes of `bridge.hex2` and checks their BLAKE3 hash against the host reference. This comparison checks the output of `proto`. The machine does not run the Linux bridge.
+
+The test requests nine outputs again with `Cache_Only`. An undefined label and an incomplete procedure must each leave no realisation.
 
 ## Check a module build on an empty cache
 

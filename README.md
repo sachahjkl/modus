@@ -313,7 +313,7 @@ modustool run
 | `boot-run` | Assemble a pure-Formula Ed25519+BLAKE3 signed UEFI FAT32 image and verify live headless QEMU/OVMF boot (5/5 milestones) |
 | `machine formula --debug` | Rebuild Formula twice. Rebuild the console modules, kernel, signed image, `BOOTX64.EFI` and FAT32 volume on modus. Compare the bytes and BLAKE3 hashes with Linux. Boot the volume written by modus. |
 | `machine recipes --debug` | Build `calendar`, `agenda` and `math` from Lex inputs on modus. Verify imports, both outputs and cache hits. |
-| `machine stages --debug` | Run `hex0`, `hex1`, `hex2` and M0 on modus. Check fixed points, reference hashes and six cache hits. |
+| `machine stages --debug` | Build and run `proto` from `hex0` on modus. Check reference hashes, refusals and nine cache hits. |
 | `cache-formula verify --endpoint=IP:PORT` | Check the signed compiler realisation against the last machine run. |
 | `bootstrap-verify` | Check `hex0` through `cc_amd64` on the host. Separately, rebuild Formula, compare the system files, check the Lex cache and boot the rebuilt image. |
 | `module` | `module <name> with_checks\|without_checks with_debug_information\|without_debug_information [compile\|convert]`: build one module of the table, or run one of its two steps alone (the parallel build runs it for each step) |

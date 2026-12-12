@@ -36,12 +36,10 @@ STAGE_TEXT_BYTES_MOST :: recipes_core.PUT_MEMORY_BYTES_MOST
 STAGE_OUTPUT_BYTES_FOR_EACH_TEXT_BYTE :: 4
 STAGE_OUTPUT_FIRST_BYTES_LEAST :: 64 * 1024
 
-// Plan value: the caller-lent work buffer for scratch tables and bump arenas
-// of a stage (src/md/features/bootstrap.md, "The stage form"). Sixteen times
-// the text, at least 256 KiB (covers hex1's 2 KiB table and hex2's label
-// list) and at most 16 MiB (fits within the budget of recipes).
+// Plan value: proto's fixed tables take 0xe0400 bytes even for an empty
+// source. M0 and hex2 use a bump arena proportional to their input.
 STAGE_WORK_BYTES_FOR_EACH_TEXT_BYTE :: 16
-STAGE_WORK_BYTES_LEAST :: u64(256 * 1024)
+STAGE_WORK_BYTES_LEAST :: u64(1024 * 1024)
 STAGE_WORK_BYTES_MOST :: u64(16 * 1024 * 1024)
 
 // The memory of the stage build that runs. Its output is a view of the

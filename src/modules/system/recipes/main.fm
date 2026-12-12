@@ -38,6 +38,17 @@ Recipes_Status :: struct {
 
 // Package-level BSS state so large staging buffers never live on the stack.
 service_state: recipes_core.Recipes_State
+recipe_arena: system.Arena
+
+@(private = "file")
+grow_recipes :: proc "contextless" (current: []recipes_core.Registered_Recipe, minimum: int) -> ([]recipes_core.Registered_Recipe, bool) {
+	if recipe_arena.memory == 0 {
+		// Reserve only addresses. The service budget pays for each committed page.
+		budget := system.budget_read() or { return nil, false }
+		recipe_arena = system.arena_create(system.arena_reservation_pages(budget.pages)) or { return nil, false }
+	}
+	return system.arena_grow(&recipe_arena, current, minimum)
+}
 service_ring: ring.Ring
 service_region_base: [^]u8
 service_region_bytes: u64
@@ -281,6 +292,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	recipes_core.state_init(&service_state, store_port)
 	// The retention rule of the store never removes an input of a
 	// registered recipe, nor what a guest build of the queue names.
+	service_registry.grow = grow_recipes
 	service_state.registry = &service_registry
 	guest_queue_keeper = {queue = &guest_queue, registry = &service_registry}
 	service_state.retention_keep = recipes_core.guest_queue_keeps
