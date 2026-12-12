@@ -94,7 +94,7 @@ print_help :: proc() {
 	commands.out_str("  cache-formula publish|verify --endpoint=IP:PORT [--signer-key PATH]\n")
 	commands.out_str("  cache-serve --dir DIR [--listen ADDR] [--status-listen ADDR] [--endpoint ADDR] [--site URL] [--authorized-key PATH]...\n")
 	commands.out_str("                                       Serve Modus TCP/QUIC object cache with Ed25519 verification & HTTP status\n")
-	commands.out_str("  machine <boot|formula|recipes|console|desktop|bootstrap_chain|list|all> [--timeout=N]\n")
+	commands.out_str("  machine <boot|formula|recipes|stages|console|desktop|bootstrap_chain|list|all> [--timeout=N]\n")
 	commands.out_str("                                       Run live headless QEMU/OVMF machine scenarios\n")
 	commands.out_str("  browser-machine [build|console|boot [IMG]|console-boot [IMG]]\n")
 	commands.out_str("                                       Build and boot the WebAssembly browser machine\n")

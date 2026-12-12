@@ -88,3 +88,16 @@
 77 6F 72 6B                                     # "work"
 
 :MODULE_code
+# Formula passes the result address before the four stage arguments.
+# Keep the body offsets relative to the first instruction after this entry.
+57                      ; push rdi
+48 89 F7                ; mov rdi, rsi
+48 89 D6                ; mov rsi, rdx
+48 89 CA                ; mov rdx, rcx
+4C 89 C1                ; mov rcx, r8
+E8 0C 00 00 00          ; call body
+59                      ; pop rcx
+48 89 01                ; mov [rcx], rax
+48 89 51 08             ; mov [rcx+8], rdx
+48 89 C8                ; mov rax, rcx
+C3                      ; ret

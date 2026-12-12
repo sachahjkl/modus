@@ -12,10 +12,7 @@
 // 3. The seed, given the text of hex1 of stage0-posix, gives the bytes that
 //    the upstream hex0-seed gives on the host.
 //
-// **Start**: the machine test part bootstrap starts it in the console. **What
-// a reader sees**: no window; one line of the log for each output, then
-// "bootstrap_chain: each stage gave the bytes of the host", or a line
-// "bootstrap_chain: WRONG: ...". It stops itself with Done, or Failed.
+// Run with modustool machine stages. Only the seed is supplied as a module.
 #module bootstrap_chain
 
 #import "modus:contract/blake3"
@@ -27,7 +24,6 @@ module :: #import "modus:contract/module"
 pr :: #import "modus:contract/plans_recipes"
 #import "modus:contract/ring"
 #import "modus:contract/value_kinds"
-#import "modus:storage"
 #import "modus:system"
 
 // The memory objects of the texts that it puts, one at a time: the largest
@@ -39,11 +35,7 @@ BOOT_IMAGE_AND_CONNECTION_PAGES :: 32
 // Boot image page tables and recipes call connection mapped before exit.
 MODULE_START_OBJECTS :: [?]system.Start_Object{BOOT_IMAGE_AND_CONNECTION_PAGES}
 
-// Format property: the bytes that storage.read_range gives in one call fit
-// the call region of 64 KiB with its argument record.
-STORE_PIECE_BYTES :: 57_344
-
-// The objects of the private store that the machine test writes.
+// Signed texts remain outside every stage until its recipe names them.
 SEED_SOURCE_OBJECT :: "hex0.hex0"
 HEX1_SOURCE_OBJECT :: "hex1.hex0"
 HEX2_SOURCE_OBJECT :: "hex2.hex1"
@@ -58,7 +50,7 @@ BAD_LABEL_OBJECT :: "bad_label.hex2"
 requests: ring.Ring
 next_tag: u32 = 1
 connection: system.Call_Connection
-store_client: storage.Client
+source_image: []u8
 recipes_file: []u8
 register_export: u32
 build_export: u32
@@ -72,6 +64,7 @@ chain_expected_buffer: [65536]u8
 @(private = "file")
 wrong :: proc "contextless" (text: string, value: u64) -> ! {
 	system.log_fact(.Error, Wrong{value = value}, text)
+	system.log(.Error, "stage refused: ", text, " ", value)
 	system.stop(.Failed)
 }
 
@@ -166,17 +159,12 @@ refused_as_asked :: proc "contextless" (what: string, recipe: blake3.Hash, expec
 	system.log_fact(.Info, Refused_As_Asked{refusal = u64(refusal)}, what)
 }
 
-// put reads an object of the private store into a new memory object, gives
-// it to recipes.put_memory, and gives its hash: the hash that recipes
-// computed, checked against the hash of the bytes that were read.
 @(private = "file")
 put :: proc "contextless" (name: string) -> (hash: blake3.Hash, size: u64) {
 	error: errors.Error_Record
-	object_size, size_status := storage.size(&store_client, storage.ROOT, name, &error)
-	if size_status != .Ok || object_size <= 0 {
-		wrong("an object of the private store is missing; the status", u64(size_status))
-	}
-	size = u64(object_size)
+	entry := system.image_resource_find(source_image, name)
+	if entry == nil || entry.size == 0 do wrong("missing stage source", 0)
+	size = entry.size
 	pages := (size + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 	memory, create_status := system.memory_create(pages)
 	if create_status != .Succeeded {
@@ -189,15 +177,7 @@ put :: proc "contextless" (name: string) -> (hash: blake3.Hash, size: u64) {
 	}
 	bytes := ([^]u8)(address)[:pages * system.PAGE_SIZE]
 	defer system.memory_unmap(address)
-	read := u64(0)
-	for read < size {
-		want := min(u64(STORE_PIECE_BYTES), size - read)
-		piece, read_status := storage.read_range(&store_client, storage.ROOT, name, read, bytes[read:][:want], &error)
-		if read_status != .Ok || len(piece) == 0 {
-			wrong("a read of the private store failed; the status", u64(read_status))
-		}
-		read += u64(len(piece))
-	}
+	copy(bytes[:size], source_image[entry.offset:][:size])
 	hash = blake3.hash(bytes[:size])
 	arguments := [3]isolated.Argument{{integer = u64(object_cache.Cache_Object_Kind.Blob)}, {integer = u64(memory)}, {integer = size}}
 	references: [1]Object_Reference
@@ -227,11 +207,6 @@ built :: proc "contextless" (what: string, recipe: blake3.Hash, mode: pr.Build_M
 
 @(export, link_name = "entry")
 entry :: proc "c" (ctx: ^system.Context) -> ! {
-	opened_store, store_ok := storage.open(ctx)
-	if !store_ok {
-		wrong("no private store", 0)
-	}
-	store_client = opened_store
 	opened, ring_status := system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true)
 	if ring_status != .Succeeded {
 		wrong("no root ring; the status", u64(ring_status))
@@ -243,6 +218,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		wrong("the boot image does not map; the status", u64(map_status))
 	}
 	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	source_image = image
 	seed_file := system.image_find(image, "hex0")
 	if seed_file == nil {
 		wrong("the boot image holds no seed hex0", 0)
@@ -369,17 +345,18 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	// 7. Check the whole native chain from its realisations in recipes, then
 	// verify that a missing realisation and a one-byte mismatch both fail naming the stage.
+	// Reference digests come from the separate stage0-posix 1.9.1 host build.
 	chain_stages := [?]pr.Bootstrap_Chain_Stage {
 		{name = "hex0", recipe_hash = itself, kind = .Equals_Hash, expected_hash = seed_hash, expected_bytes = seed_file},
-		{name = "hex1_upstream", recipe_hash = hex1_upstream_recipe, kind = .Present},
+		{name = "hex1_upstream", recipe_hash = hex1_upstream_recipe, kind = .Equals_Hash, expected_hash = {0x58, 0x0b, 0x8b, 0x77, 0x1a, 0x6d, 0xc2, 0xb9, 0x1f, 0xeb, 0x34, 0x77, 0x5e, 0xa7, 0x15, 0x26, 0x23, 0xcc, 0x09, 0x6b, 0x37, 0x01, 0x33, 0x82, 0xf1, 0x66, 0xf2, 0xfa, 0x9c, 0x6d, 0x1e, 0x40}},
 		{name = "hex1", recipe_hash = hex1_recipe, kind = .Present},
 		{name = "hex1_fixed_point", recipe_hash = hex1_fp_recipe, kind = .Equals_Stage, target_index = 2},
 		{name = "hex2", recipe_hash = hex2_recipe, kind = .Present},
 		{name = "hex2_fixed_point", recipe_hash = hex2_fp_recipe, kind = .Equals_Stage, target_index = 4},
-		{name = "m0_upstream", recipe_hash = m0_upstream_recipe, kind = .Present},
+		{name = "m0_upstream", recipe_hash = m0_upstream_recipe, kind = .Equals_Hash, expected_hash = {0x08, 0x0e, 0xca, 0x45, 0x5a, 0x46, 0xf2, 0xca, 0xb9, 0x98, 0xf0, 0xff, 0x78, 0xb4, 0x01, 0x07, 0x72, 0x94, 0xad, 0x61, 0x2d, 0x82, 0x93, 0x97, 0x30, 0x9d, 0xf7, 0xbe, 0x23, 0xfa, 0x5a, 0x8e}},
 		{name = "m0", recipe_hash = m0_recipe, kind = .Present},
-		{name = "cc_amd64_hex2", recipe_hash = cc_hex2_recipe, kind = .Present},
-		{name = "cc_amd64_elf", recipe_hash = cc_elf_recipe, kind = .Present},
+		{name = "cc_amd64_hex2", recipe_hash = cc_hex2_recipe, kind = .Equals_Hash, expected_hash = {0x3e, 0xde, 0xc7, 0x74, 0x16, 0xd3, 0x39, 0xb9, 0x27, 0xea, 0xdb, 0x29, 0xc2, 0x7a, 0x85, 0xe2, 0x9d, 0x38, 0xa1, 0x22, 0x71, 0xb7, 0x88, 0xea, 0x4f, 0xa1, 0x15, 0xbd, 0x78, 0x76, 0xb1, 0xcd}},
+		{name = "cc_amd64_elf", recipe_hash = cc_elf_recipe, kind = .Equals_Hash, expected_hash = {0xe9, 0x13, 0x76, 0xde, 0xe1, 0xac, 0x7a, 0xa4, 0xef, 0x6d, 0xc5, 0xb8, 0x6c, 0x3e, 0x73, 0xf0, 0x8b, 0x71, 0xfc, 0x78, 0xb5, 0xe0, 0x69, 0xf5, 0xe8, 0x00, 0x35, 0x95, 0x5e, 0xb9, 0x71, 0xe4}},
 	}
 	chain_reader := pr.Bootstrap_Chain_Reader{lookup_realisation = chain_lookup_realisation, read_output = chain_read_output}
 	resolved_hashes: [len(chain_stages)]blake3.Hash
@@ -414,7 +391,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	system.log_fact(.Info, Chain_Faults_Caught{missing_status = u64(missing_report.status), mismatch_offset = u64(mutated_report.first_different_byte)})
 
 	system.call_connection_end(&connection)
-	storage.close(&store_client)
+	system.log_text("verified native stages")
 	system.log_fact(.Info, Done{})
 	system.stop(.Done)
 }

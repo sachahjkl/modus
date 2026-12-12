@@ -55,7 +55,7 @@ F8 00 00 00 00 00 00 00 02 00 00 00 0C 00 00 00 # 0070  4 Exports: at 248, 2 rec
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 00C0
 00 00 00 00                                     # 00D0
 8C 02 00 00 00 00 00 00                         # 00D4  record 1: file_offset: 652
-C5 03 00 00 00 00 00 00                         # 00DC  file_size: 965 bytes of code
+E3 03 00 00 00 00 00 00                         # 00DC  file_size: 995 bytes of code
 00 00 00 00 00 00 00 00                         # 00E4  memory_offset: 0
 00 10 00 00 00 00 00 00                         # 00EC  memory_size: 4096, one page
 05 00 00 00                                     # 00F4  flags: Read | Execute
@@ -104,7 +104,7 @@ C5 03 00 00 00 00 00 00                         # 00DC  file_size: 965 bytes of 
 6F 75 74 70 75 74                               # 0282  "output"
 77 6F 72 6B                                     # 0288  "work"
 
-## The code: 965 bytes (0x03C5), starting at file offset 0x028C.
+## The code: 995 bytes at file offset 0x028C.
 ##
 ## Frame slots (relative to rbp, below 5 callee-saved pushes at rbp-8..-40):
 ##   [rbp-48]  src_start        [rbp-56]  src_end
@@ -117,6 +117,20 @@ C5 03 00 00 00 00 00 00                         # 00DC  file_size: 965 bytes of 
 ##   rbx  source cursor         r12  work bump pointer
 ##   r13  ip (starts 0x600000)  r14  label list head
 ##   r15  nibble accumulator (1 = empty, >= 0x100 = byte ready)
+
+# Formula passes the result address before the four stage arguments.
+# Keep the body offsets relative to the first instruction after this entry.
+57                      ; push rdi
+48 89 F7                ; mov rdi, rsi
+48 89 D6                ; mov rsi, rdx
+48 89 CA                ; mov rdx, rcx
+4C 89 C1                ; mov rcx, r8
+E8 0C 00 00 00          ; call body
+59                      ; pop rcx
+48 89 01                ; mov [rcx], rax
+48 89 51 08             ; mov [rcx+8], rdx
+48 89 C8                ; mov rax, rcx
+C3                      ; ret
 
 # hex2(source, output, work, error) (0x000)
 55                         ; 0000  push rbp
@@ -393,4 +407,4 @@ B8 01 00 00 00             ; 03AF  mov eax, 1
 5D                         ; 03C3  pop rbp
 C3                         ; 03C4  ret
 
-# The end of the file: 1617 bytes.
+# The end of the file: 1647 bytes.

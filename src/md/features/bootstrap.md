@@ -24,6 +24,12 @@ A guest Linux is not the trust root. The chain of stage0, Mes, tcc, gcc and LLVM
 
 ## The chosen form
 
+### Native stage inputs
+
+The seed returns one integer. Later stages return a pair. The Formula call host passes the address of that pair before the declared arguments. Each stage entry stores the outcome and count there. The stage body keeps its register convention.
+
+The signed image carries the seed module and the source texts as separate resources. The stage test lends each text to the recipe service by hash. Each new executable comes from the previous build. Only the test knows the reference hashes of the upstream outputs. The final ELF file is comparison data. The machine never executes it.
+
 ### Formula on modus
 
 The host check has two independent roots. It runs the stage0 programs through `cc_amd64`. Separately, Formula's Linux bootstrap builds the compiler from its own seed. Two release generations must match. The rebuilt compiler and the installed compiler must produce identical system files. This check does not connect the stage0 programs to Formula on modus.

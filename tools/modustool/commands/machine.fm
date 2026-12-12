@@ -1,5 +1,5 @@
 // Full Multi-Scenario Pure-Formula QEMU/OVMF Machine Harness
-// (`modustool machine <boot|formula|recipes|console|desktop|bootstrap_chain|list|all>`):
+// (`modustool machine <boot|formula|recipes|stages|console|desktop|bootstrap_chain|list|all>`):
 //   - Drives live headless QEMU/OVMF instances over COM1 (kernel/service log)
 //     and interactive COM2 (`serial_terminal` stdin/stdout pipes) or QMP TCP
 //     using `formula:linux` pipes + bounded `poll_wait` (zero fixed sleeps!).
@@ -127,6 +127,7 @@ MACHINE_FATAL_MARKERS :: [?]string{
 	"kernel: process formula_probe stopped:",
 	"formula_probe: comparison failed",
 	"recipe_probe: failed",
+	"stage refused:",
 	"boot program: stop",
 	"kernel: cannot start the root service",
 	"kernel: panic",
@@ -627,6 +628,35 @@ formula_phase :: proc(arena: ^memory.Arena, since: ^i64, phase: string) {
 }
 
 @(private = "file")
+Console_Test :: enum { None, Recipes, Stages }
+
+stage_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, resources: ^collections.Array(Boot_Image_File)) -> (Boot_Image_File, bool) {
+	paths := [?]string{
+		"src/bootstrap/hex0/hex0.hex0", "src/bootstrap/hex1/hex1.hex0",
+		"src/bootstrap/hex2/hex2.hex1", "src/bootstrap/hex2/module-amd64.hex2",
+		"src/bootstrap/M0/M0.hex2",
+	}
+	seed: []u8
+	for path in paths {
+		bytes := read_file_bytes(arena, path) or { return {}, false }
+		name := path[strings.last_index_byte(path, '/')+1:]
+		if name == "hex0.hex0" {
+			seed = decode_hex0_bytes(arena, string(bytes)) or { return {}, false }
+			if _, issue := validate_v9_module(seed); issue != .None do return {}, false
+		}
+		if collections.append(resources, Boot_Image_File{name = name, data = bytes}) != .None do return {}, false
+	}
+	if len(tc.stage0_posix_source) == 0 do return {}, false
+	folder := join_path(arena, tc.stage0_posix_source, "AMD64") or { return {}, false }
+	for name in ([?]string{"ELF-amd64.hex2", "M0_AMD64.hex2", "hex1_AMD64.hex0", "cc_amd64.M1"}) {
+		path := join_path(arena, folder, name) or { return {}, false }
+		bytes := read_file_bytes(arena, path) or { return {}, false }
+		if collections.append(resources, Boot_Image_File{name = name, data = bytes}) != .None do return {}, false
+	}
+	if collections.append(resources, Boot_Image_File{name = "bad_label.hex2", data = transmute([]u8)string("%missing\n")}) != .None do return {}, false
+	return {name = "hex0", data = seed}, len(seed) != 0
+}
+
 build_console_scenario_volume :: proc(
 	arena: ^memory.Arena,
 	tc: Toolchain,
@@ -635,7 +665,7 @@ build_console_scenario_volume :: proc(
 	jobs: int,
 	clean: bool,
 	native_reference: ^[]u8 = nil,
-	recipes: bool = false,
+	scenario: Console_Test = .None,
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	formula := native_reference != nil
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
@@ -645,7 +675,12 @@ build_console_scenario_volume :: proc(
 	kres := build_kernel_formula(arena, tc, release)
 	if !kres.ok do return "", 0, false
 	if formula do formula_phase(arena, &since, "Linux kernel")
-	selection := CONSOLE_SCENARIO_MODULES + ",recipes" if recipes else CONSOLE_SCENARIO_MODULES
+	selection := CONSOLE_SCENARIO_MODULES
+	switch scenario {
+	case .None:
+	case .Recipes: selection = CONSOLE_SCENARIO_MODULES + ",recipes"
+	case .Stages: selection = CONSOLE_SCENARIO_MODULES + ",recipes,bootstrap_chain"
+	}
 	mres := build_modules_formula(arena, tc, release, jobs, selection, clean, verbose = formula)
 	if formula do formula_phase(arena, &since, "Linux modules")
 	if !mres.ok do return "", 0, false
@@ -719,7 +754,14 @@ build_console_scenario_volume :: proc(
 	seed := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key") or { return "", 0, false }
 	tree := encode_empty_image_tree_v2(arena) or { return "", 0, false }
 	rows := [2]Start_Row_Spec{{name = "console", usable_needed = true}, {}}
-	if recipes {
+	extra := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
+	if scenario == .Stages {
+		seed_module := stage_inputs(arena, tc, &extra) or { return "", 0, false }
+		if collections.append(&bmods, seed_module) != .None do return "", 0, false
+		mod_slice = collections.to_slice(&bmods)
+		rows[1].name = "bootstrap_chain"
+	}
+	if scenario == .Recipes {
 		compiler := build_formula_builder(arena, tc, work_dir, release) or { return "", 0, false }
 		probe := build_recipe_probe(arena, tc, work_dir, release) or { return "", 0, false }
 		if collections.append(&bmods, compiler) != .None || collections.append(&bmods, probe) != .None do return "", 0, false
@@ -728,20 +770,23 @@ build_console_scenario_volume :: proc(
 	}
 	img_path := join_path(arena, work_dir, "boot_console.image") or { return "", 0, false }
 	// Build the ordinary console before adding the process that compares it.
-	for count in (2 if recipes else 1) ..< len(rows) + 1 {
+	for count in (2 if scenario != .None else 1) ..< len(rows) + 1 {
 		start := encode_start_list_v6(arena, rows[:count]) or { return "", 0, false }
-		resources := [4]Boot_Image_File{
+		base := [?]Boot_Image_File{
 			{name = "start_list", data = start},
 			{name = "rescue_list", data = start},
 			{name = "image_tree", data = tree},
 		}
 		proof: boot_image.Proof
-		resource_count := 3
-		if recipes {
-			resources[resource_count] = catalog_source(arena) or { return "", 0, false }
-			resource_count += 1
+		if scenario == .Recipes {
+			catalog := catalog_source(arena) or { return "", 0, false }
+			if collections.append(&extra, catalog) != .None do return "", 0, false
 		}
-		image := boot_image.encode(arena, kbytes, mod_slice, resources[:resource_count], &proof, &seed) or { return "", 0, false }
+		more := collections.to_slice(&extra)
+		resources := memory.arena_allocate_slice(arena, Boot_Image_File, len(base) + len(more)) or { return "", 0, false }
+		copy(resources, base[:])
+		copy(resources[len(base):], more)
+		image := boot_image.encode(arena, kbytes, mod_slice, resources, &proof, &seed) or { return "", 0, false }
 		if os.write_entire_file(img_path, image) != .None do return "", 0, false
 		if !formula || count == len(rows) do break
 		reference := build_boot_formula(arena, tc, release, kres.module_path, img_path, work_dir)
@@ -948,7 +993,7 @@ run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options,
 	return true
 }
 
-boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol, memory_mib: string, mcnt, native_size: int, recipes: bool = false) -> bool {
+boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol, memory_mib: string, mcnt, native_size: int, scenario: Console_Test = .None) -> bool {
 	formula := native_size > 0
 	since := os.monotonic_nanoseconds()
 	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 45) * 1000
@@ -975,7 +1020,14 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		}
 	}
 
-	if recipes {
+	if scenario == .Stages {
+		if _, ok := qemu_session_wait_for(arena, &sess, "[bootstrap_chain] verified native stages", 0, timeout_ms); !ok {
+			print_session_failure(arena, "stages", &sess)
+			return false
+		}
+		out_str("modustool: [PASS] stages: hex0, hex1, hex2, M0, cc_amd64 reference hashes and cache reuse\n")
+	}
+	if scenario == .Recipes {
 		if _, ok := qemu_session_wait_for(arena, &sess, "[recipe_probe] verified catalog", 0, timeout_ms); !ok {
 			print_session_failure(arena, "recipes", &sess)
 			return false
@@ -1387,13 +1439,19 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 }
 
 // ============================================================================
-// CLI Entrypoint: `modustool machine <boot|formula|recipes|console|desktop|bootstrap_chain|list|all>`
+// CLI Entrypoint: `modustool machine <boot|formula|recipes|stages|console|desktop|bootstrap_chain|list|all>`
 // ============================================================================
+
+run_machine_stages :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {
+	folder :: WORK_MACHINE_DIR + "/stages"
+	volume, count, ok := build_console_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, scenario = .Stages)
+	return ok && boot_console_volume(arena, tc, opts, folder, volume, "1024", count, 0, scenario = .Stages)
+}
 
 run_machine_recipes :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {
 	folder :: WORK_MACHINE_DIR + "/recipes"
-	volume, count, ok := build_console_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, recipes = true)
-	return ok && boot_console_volume(arena, tc, opts, folder, volume, "10240", count, 0, recipes = true)
+	volume, count, ok := build_console_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, scenario = .Recipes)
+	return ok && boot_console_volume(arena, tc, opts, folder, volume, "10240", count, 0, scenario = .Recipes)
 }
 
 cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
@@ -1403,6 +1461,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("Available scenarios:\n")
 		out_str("  boot             UEFI -> Ed25519+BLAKE3 -> kernel (0-SIMD) -> usable -> clean shutdown()\n")
 		out_str("  formula          Check the Formula fixed point, recipe cache and FAT32 console volume\n")
+		out_str("  stages           Run hex0, hex1, hex2 and M0 as isolated native recipes\n")
 		out_str("  recipes          Build catalog modules with imports and verify cache reuse\n")
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
@@ -1420,6 +1479,8 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	switch scenario {
 	case "boot":
 		return EXIT_OK if run_machine_boot(arena, tc, opts) else EXIT_FAILURE
+	case "stages":
+		return EXIT_OK if run_machine_stages(arena, tc, opts) else EXIT_FAILURE
 	case "recipes":
 		return EXIT_OK if run_machine_recipes(arena, tc, opts) else EXIT_FAILURE
 	case "formula":
@@ -1441,10 +1502,13 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		ok4 := run_machine_bootstrap_chain(arena, tc, opts)
 		memory.arena_reset(arena, mark)
 		native_ok := run_machine_boot(arena, tc, opts, true)
+		memory.arena_reset(arena, mark)
+		stages_ok := run_machine_stages(arena, tc, opts)
+		memory.arena_reset(arena, mark)
 		recipes_ok := run_machine_recipes(arena, tc, opts)
-		return EXIT_OK if (ok1 && ok2 && ok3 && ok4 && native_ok && recipes_ok) else EXIT_FAILURE
+		return EXIT_OK if (ok1 && ok2 && ok3 && ok4 && native_ok && stages_ok && recipes_ok) else EXIT_FAILURE
 	case:
-		err_fmt(arena, "modustool: unknown machine scenario `{}` (expected boot, formula, recipes, console, desktop, bootstrap_chain, list, or all)\n", scenario)
+		err_fmt(arena, "modustool: unknown machine scenario `{}` (expected boot, formula, recipes, stages, console, desktop, bootstrap_chain, list, or all)\n", scenario)
 		return EXIT_USAGE
 	}
 }

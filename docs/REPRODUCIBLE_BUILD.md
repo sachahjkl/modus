@@ -26,6 +26,16 @@ The test compares `formula.module`, the console modules, `kernel_formula.o`, `pr
 
 The host supplies the public test key and signature. The process on modus verifies the signature against the description it builds from its own outputs. It then builds the signed image and embeds it in the EFI program. A second image runs the test process so the reference never contains itself. Both builders put the EFI file at `EFI/BOOT/BOOTX64.EFI` on a FAT32 volume. The test compares the entire volume, including unused sectors.
 
+## Check the native bootstrap stages
+
+Run `nix develop -c modustool machine stages --debug --jobs=2`.
+
+The host decodes the text of `hex0` and signs an image with that module and the source texts. On modus, the recipe service runs each stage in a separate process. The test checks that `hex0`, `hex1` and `hex2` reproduce themselves. It builds M0 with `hex2` and uses M0 to expand `cc_amd64.M1`.
+
+The test checks four BLAKE3 hashes against stage0-posix 1.9.1: upstream hex1, upstream M0, the expanded text and the linked ELF file. It requests six outputs again with `Cache_Only`. An undefined label must leave no realisation.
+
+The ELF file is a comparison output. The native Formula chain needs a separate port of `proto`.
+
 ## Check a module build on an empty cache
 
 Run `nix develop -c modustool machine recipes --debug --jobs=2`. For the release build, replace `--debug` with `--release`.
