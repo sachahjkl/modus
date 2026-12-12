@@ -739,7 +739,8 @@ settings_phase2b_overhaul_tests :: proc(t: ^testing.T) {
 	testing.expect_value(t, font_picker_active_id(.Vector), u32(0))
 	testing.expect_value(t, font_picker_active_id(.Spleen), FONT_ENTRY_SPLEEN_ID)
 	testing.expect_value(t, font_picker_font_of_id(0), settings.Font.Vector)
-	testing.expect_value(t, font_picker_font_of_id(1), settings.Font.Vector)
+	testing.expect_value(t, font_picker_active_id(.Paper_Mono), FONT_ENTRY_PAPER_MONO_ID)
+	testing.expect_value(t, font_picker_font_of_id(FONT_ENTRY_PAPER_MONO_ID), settings.Font.Paper_Mono)
 	testing.expect_value(t, font_picker_font_of_id(FONT_ENTRY_SPLEEN_ID), settings.Font.Spleen)
 
 	// 2. Window Manager continuous Window Gap parser & formatter (0..64 px).

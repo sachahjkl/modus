@@ -224,6 +224,7 @@ the_place_of_a_word :: proc(t: ^testing.T) {
 	testing.expect_value(t, value_name_of(.Scale, u32(scale_factor.Scale.Eight_Eighths)), "1")
 	testing.expect_value(t, value_name_of(.Scale, u32(scale_factor.Scale.Sixteen_Eighths)), "2")
 	testing.expect_value(t, value_name_of(.Font, u32(Font.Spleen)), "spleen")
+	testing.expect_value(t, value_name_of(.Font, u32(Font.Paper_Mono)), "paper_mono")
 }
 
 // Two choices with the same values and other counts do not differ; one
@@ -358,16 +359,12 @@ the_arguments_of_set_refuse_a_value_past_the_enum :: proc(t: ^testing.T) {
 		arguments.scale_presence, arguments.scale = .Given, scale_factor.Scale(word)
 		push_case(&past, &past_count, Case{arguments, .Scale, .Bad_Value})
 	}
-	// The member None of the subpixel order, 2, written as a Font, which has
-	// two members: a member of another enum is no member of this one.
-	another := nothing_given()
-	another.font_presence, another.font = .Given, Font(Subpixel_Order.None)
 	for presence in ([?]u64{2, max(u64)}) {
 		wrong := nothing_given()
 		wrong.grid_fit_presence, wrong.grid_fit = module.Presence(presence), .Off
 		push_case(&past, &past_count, Case{wrong, .Grid_Fit, .Bad_Value})
 	}
-	push_case(&past, &past_count, Case{another, .Font, .Bad_Value})
+
 	// A good value before a bad one changes nothing either.
 	mixed := nothing_given()
 	mixed.font_presence, mixed.font, mixed.appearance_presence, mixed.appearance = .Given, .Spleen, .Given, Appearance(3)
@@ -380,6 +377,10 @@ the_arguments_of_set_refuse_a_value_past_the_enum :: proc(t: ^testing.T) {
 	}
 	// The successes come last: one setting, the others kept, and the count,
 	// the zone and the appearance in force kept.
+	mono := nothing_given()
+	mono.font_presence, mono.font = .Given, .Paper_Mono
+	selected, _, issue := choice_of_arguments(current, mono)
+	testing.expect(t, issue == .None && selected.font == .Paper_Mono)
 	layout := nothing_given()
 	layout.keyboard_layout_presence, layout.keyboard_layout = .Given, .French
 	changed, _, problem := choice_of_arguments(current, layout)
@@ -633,7 +634,7 @@ a_kept_word_that_its_border_refuses_holds_as_no_choice :: proc(t: ^testing.T) {
 		testing.expect_value(t, empty_layers.values[setting], chosen_values.Layer.Contract_Default)
 	}
 	buffer: [chosen_values.HEADER_SIZE + 8 * chosen_values.ENTRY_SIZE]u8
-	for refused in ([?]u64{2, 255, u64(max(u32)), u64(max(u32)) + 1, max(u64)}) {
+	for refused in ([?]u64{u64(max(Font)) + 1, 255, u64(max(u32)), u64(max(u32)) + 1, max(u64)}) {
 		entries := [2]chosen_values.Change{{name = "font", kind = .Choose, value = refused}, {name = "appearance", kind = .Choose, value = u64(Appearance.Light)}}
 		written, problem := chosen_values.write_record({}, entries[:], buffer[:])
 		testing.expect_value(t, problem, chosen_values.Record_Problem.None)
