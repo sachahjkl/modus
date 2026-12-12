@@ -1058,7 +1058,7 @@ Do not use: module manifest, module row, module table, build file (for this), mo
 
 A module recipe is the recipe of one module in the lexicon of modus, whose output is the tree of its module file and its debug object.
 
-Its inputs are the module folder, the source library, the runtime, the tool, and the entry `module` of each import recipe; its argument is its module description, and its builder is `module_build`, realised by substitution until the toolchain seed adds the guest build. `modus.catalog.modules.console` is one. A release signs one realisation per module recipe, so changing one module re-signs only it and its importers.
+Its inputs are the compiler, the standard library, the module folder, the source library, the runtime, the tool, and the entry `module` of each import recipe; its argument is its module description, and its builder is `module_build`. `modus.catalog.modules.console` is one. A release signs one realisation per module recipe, so changing one module re-signs only it and its importers.
 
 The design: `src/md/features/module_descriptions.md`, "One recipe for each module".
 
@@ -1068,7 +1068,7 @@ Do not use: system recipe, module derivation, module package.
 
 The module build is the builder of a module recipe, named by the hash of the context `"modus builder module v1"`, and written `module_build({ … })` in Lex.
 
-No machine runs it yet: the service `recipes` holds no builder of that hash, so a module recipe is realised by a realisation of the local store or of a cache, and a recipe with neither is refused with `Builder_Absent`. When the toolchain seed exists, it runs the module build of the tool in the guest builder, with the seed as an input. It is not the build of the tool on the host, `modustool build`, which writes the module files that a realisation names.
+On a cache miss, the service `recipes` can run a prepared module recipe in a separate process. The signed image supplies `formula_builder`. The recipe must name its hash and the closed source tree. Without a matching builder, the service returns `Builder_Absent`.
 
 The design: `src/md/features/module_descriptions.md`, "The module build before the toolchain seed".
 

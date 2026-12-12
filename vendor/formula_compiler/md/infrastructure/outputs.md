@@ -23,6 +23,8 @@ The modus driver exports a synchronous module build instead of a command line. T
 
 A named build output selects a build program instead of a direct compiler invocation. It receives explicit collection paths and defines. It must write the requested file exactly once. Stage that write until the whole check succeeds: later code can still refuse the build. The callback rejects host executables and every other output.
 
+A native builder can consume the complete named output and the workspaces in one callback. The compiler calls it after the check and before it releases the workspace arenas. This preserves the procedure ranges for a debug object without compiling twice. The caller cannot retain borrowed slices after the callback returns.
+
 The ELF64 linker takes an ordered list of objects and an entry symbol. It returns a module and can retain relocated copies for disassembly. It never changes the input objects. Section permissions and the relocation set belong to the module format. The caller chooses the sources and the entry.
 
 The design of modus refuses a second writer of the module format: "Two writers drift apart" (`src/md/features/first_compiler.md` of modus).

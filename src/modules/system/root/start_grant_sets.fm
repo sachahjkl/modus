@@ -59,6 +59,7 @@ Start_Grant_Set_Terms :: struct {
 	display_window:   bool, // With the grant Terminal: also give a compositor display ring (GRANT_DISPLAY) for on-demand GUI windows.
 	guest_disk:       bool, // With the grant Terminal: also attach Scratch_Disk (block ring on slot 11, service on slot 10) when present.
 	guest_net:        bool, // With the grant Terminal: also attach Network_Device (frame ring on slot 12, service on slot 13) when present.
+	optional_network: bool, // A local service can start without its remote cache.
 }
 
 STORE_BLOCKS_DEFAULT :: 64
@@ -314,6 +315,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	{name = "disk", scope = .Session, grants = {.Scratch_Disk}},
 	// Only the comparison image contains the writer of the native boot volume.
 	{name = "formula_probe", scope = .Session, grants = {.Scratch_Disk}},
+	{name = "recipe_probe", scope = .Session, grants = {.Connect, .Image, .Acts_For_Principal}, terms = {callable = {0 = "recipes"}}},
 	// The client of the test of the IOMMU: its device service on the disk
 	// of the measures is the test device service iommu_device.
 	{name = "iommu", scope = .Session, grants = {.Scratch_Disk}},
@@ -344,7 +346,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// pays. Network gives one scoped UDP client endpoint to the object cache
 	// (port 5010), used only by recipes itself and never passed to a builder
 	// or a guest.
-	{name = "recipes", scope = .Session, grants = {.Serve, .Store, .Image, .Network}, terms = {store_blocks = 16384, store_unversioned = true, on_demand = true, log_gives = true, store_gives = true}},
+	{name = "recipes", scope = .Session, grants = {.Serve, .Store, .Image, .Network}, terms = {optional_network = true, store_blocks = 16384, store_unversioned = true, on_demand = true, log_gives = true, store_gives = true}},
 	// The holder of the role Lexicons: the pins of each lexicon in its
 	// private store (src/md/features/declarations.md).
 	{name = "lexicons", scope = .Session, grants = {.Serve, .Store}, terms = {on_demand = true}},

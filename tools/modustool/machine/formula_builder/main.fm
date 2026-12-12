@@ -1,0 +1,177 @@
+#module formula_builder
+
+#import "formula_compiler:checker"
+#import "formula_compiler:module_build"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/debug_object"
+lex :: #import "modus:contract/declaration_eval"
+#import "modus:contract/errors"
+#import "modus:contract/format_header"
+module :: #import "modus:contract/module"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
+#import "modus:storage"
+#import "modus:system"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+
+Job :: struct {
+	input, output: storage.Client,
+	root: blake3.Hash,
+	name: string,
+	release, done: bool,
+	arena: memory.Arena,
+	files: collections.Array(checker.Source_Override),
+}
+
+room :: proc "contextless" (data: rawptr, size: int) -> ([]u8, bool) {
+	return memory.arena_allocate_bytes((^memory.Arena)(data), size, 8)
+}
+
+read_object :: proc(job: ^Job, hash: blake3.Hash) -> ([]u8, bool) {
+	key := pr.blob_object_name(hash)
+	bytes, outcome, _ := storage.read_whole(&job.input, storage.ROOT, pr.private_object_name_text(&key), room, rawptr(&job.arena))
+	return bytes, outcome == .Read
+}
+
+read_sources :: proc(job: ^Job, hash: blake3.Hash, prefix: string) -> bool {
+	bytes := read_object(job, hash) or { return false }
+	checked := tree_hash.tree_hash(bytes) or { return false }
+	if checked != hash do return false
+	offset := int(tree_hash.HEADER_SIZE)
+	for offset < len(bytes) {
+		entry, next, ok := tree_hash.tree_entry_next(bytes, offset)
+		if !ok do return false
+		offset = next
+		name := tree_hash.tree_entry_name(&entry)
+		path := strings.concatenate([]string{prefix, name}, memory.arena_allocator(&job.arena)) or { return false }
+		switch entry.kind {
+		case .Part:
+			if !read_sources(job, entry.hash, prefix) do return false
+		case .Tree:
+			child := strings.concatenate([]string{path, "/"}, memory.arena_allocator(&job.arena)) or { return false }
+			if !read_sources(job, entry.hash, child) do return false
+		case .Object:
+			source := read_object(job, entry.hash) or { return false }
+			if blake3.hash(source) != entry.hash do return false
+			if collections.append(&job.files, checker.Source_Override{path = path, source = transmute(string)source}) != .None do return false
+		}
+	}
+	return true
+}
+
+// Publish both objects only after the build program has finished checking.
+consume :: proc(data: rawptr, bytes: []u8, workspaces: []checker.Workspace_State) -> bool {
+	job := (^Job)(data)
+	if module.validate(bytes) != .None || len(workspaces) != 1 do return false
+	ws := &workspaces[0]
+	if ws.sub == nil || !ws.output.ok do return false
+	count, names := 0, 0
+	for sid in ws.output.proc_syms {
+		s := &ws.sub.symbols[sid]
+		if s.is_foreign || s.code_size == 0 do continue
+		if len(s.name) == 0 || len(s.name) > int(max(u16)) do return false
+		count += 1
+		names += len(s.name)
+	}
+	size := size_of(debug_object.Header) + count * size_of(debug_object.Procedure) + size_of(debug_object.File) + size_of(debug_object.Type) + names
+	debug := memory.arena_allocate_bytes(&job.arena, size, 8) or { return false }
+	header := (^debug_object.Header)(raw_data(debug))
+	header^ = {module_hash = blake3.hash(bytes), procedure_count = u32(count), file_count = 1, type_count = 1, string_size = u32(names)}
+	if !format_header.header_write(debug, .Debug_Object) do return false
+	procs := ([^]debug_object.Procedure)(raw_data(debug[size_of(debug_object.Header):]))[:count]
+	text := debug[size-names:]
+	index, cursor := 0, 0
+	for sid in ws.output.proc_syms {
+		s := &ws.sub.symbols[sid]
+		if s.is_foreign || s.code_size == 0 do continue
+		procs[index] = {start = u32(s.code_offset), size = u32(s.code_size), name_offset = u32(cursor), name_count = u16(len(s.name))}
+		copy(text[cursor:], transmute([]u8)s.name)
+		cursor += len(s.name)
+		index += 1
+	}
+	if debug_object.check(debug) != .None do return false
+	if _, status := storage.write_whole(&job.output, storage.ROOT, "module", bytes); status != .Ok do return false
+	_, status := storage.write_whole(&job.output, storage.ROOT, "debug", debug)
+	return status == .Ok
+}
+
+compile :: proc(job: ^Job) -> bool {
+	// The builder has one call. Its source arena shares the compiler's page budget.
+	job.arena = os.arena_reserve(256 << 20) or { return false }
+	defer os.arena_release(job.arena)
+	alloc := memory.arena_allocator(&job.arena)
+	job.files = collections.array_make(checker.Source_Override, 0, alloc)
+	if !read_sources(job, job.root, "") do return false
+	files := collections.to_slice(&job.files)
+	// Tree order is component order. The compiler compares complete paths.
+	for i in 1 ..< len(files) {
+		item := files[i]
+		j := i
+		for j > 0 && files[j-1].path > item.path {
+			files[j] = files[j-1]
+			j -= 1
+		}
+		files[j] = item
+	}
+	view :: "build/tool/work/src"
+	root := strings.concatenate([]string{view, "/mod_build_", job.name, "_gen.fm"}, alloc) or { return false }
+	output := strings.concatenate([]string{job.name, ".module"}, alloc) or { return false }
+	bindings := [?]module_build.Binding{
+		{"modus", view + "/library/modus"}, {"internal", view + "/library/internal"},
+		{"modulus", view + "/modulus"}, {"driver", view + "/library/driver"},
+		{"lex", view + "/library/lex"}, {"trame", "vendor/trame"}, {"vendor", "vendor/trame_vendor"},
+	}
+	request := module_build.Request{root = root, files = files, release = job.release, library = "vendor/std", collections = bindings[:], output_name = output}
+	return module_build.compile(&request, consume, rawptr(job)) > 0
+}
+
+worker :: proc "c" (parameter: rawptr) -> ! {
+	context = Context{}
+	job := (^Job)(parameter)
+	job.done = compile(job)
+	system.thread_stop()
+}
+
+parse :: proc "contextless" (job: ^Job, args: []u8) -> bool {
+	r := lex.Output_Reader{bytes = args}
+	if tag, issue := lex.output_read_tag(&r); issue != .None || tag != .Record do return false
+	if count, issue := lex.output_read_u32(&r); issue != .None || count != 2 do return false
+	mode := lex.output_read_string(&r) or { return false }
+	if mode != "mode" do return false
+	if tag, issue := lex.output_read_tag(&r); issue != .None || tag != .Text do return false
+	value := lex.output_read_string(&r) or { return false }
+	if value != "release" && value != "debug" do return false
+	job.release = value == "release"
+	key := lex.output_read_string(&r) or { return false }
+	if key != "name" do return false
+	if tag, issue := lex.output_read_tag(&r); issue != .None || tag != .Text do return false
+	job.name = lex.output_read_string(&r) or { return false }
+	return r.offset == len(args) && tree_hash.tree_name_validate(transmute([]u8)job.name) == .None
+}
+
+@(export, link_name = "build")
+build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments: ^system.Bytes_To_Read, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if inputs == nil || arguments == nil || arguments.bytes == nil || arguments.count > pr.MAX_RECIPE_ARG_BYTES do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2)
+	job: Job
+	if !parse(&job, arguments.bytes[:arguments.count]) do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2)
+	rows := system.table_records(inputs)
+	if len(rows) != 2 do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Objects, 1)
+	for &row in rows {
+		if system.name_of(row.name[:]) == "sources" && row.kind == pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Tree) do job.root = blake3.Hash(row.hash)
+	}
+	if object_cache.hash_is_zero(job.root) do return call_outcome.fail(error, .Argument_Refused, .Absent, .Objects, 1)
+	opened: bool
+	job.input, job.output, opened = storage.builder_stores_open(system.context_record())
+	if !opened do return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store, 0)
+	// Use the compiler worker stack, not the small call host stack.
+	thread, status := system.thread_start(worker, rawptr(&job), 2048)
+	if status != .Succeeded do return status, 0
+	system.thread_wait(thread)
+	if !job.done do return .Succeeded, 0
+	return .Succeeded, 1
+}

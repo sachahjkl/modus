@@ -9,6 +9,8 @@
 
 Binding :: struct { key, value: string }
 
+Consume :: #type proc(data: rawptr, bytes: []u8, workspaces: []checker.Workspace_State) -> bool
+
 // A trusted caller lends the source table and the output buffer for one synchronous build.
 Request :: struct {
 	root: string,
@@ -27,6 +29,7 @@ Capture :: struct {
 	bytes: []u8,
 	size: int,
 	refused: bool,
+	keep: bool,
 }
 
 receive :: proc(data: rawptr, name: string, bytes: []u8, executable: bool) -> bool {
@@ -36,7 +39,7 @@ receive :: proc(data: rawptr, name: string, bytes: []u8, executable: bool) -> bo
 		return false
 	}
 	result.size = len(bytes)
-	if result.size <= len(result.request.output) {
+	if result.keep || result.size <= len(result.request.output) {
 		result.bytes = memory.arena_allocate_bytes(result.arena, result.size) or { result.refused = true; return false }
 		copy(result.bytes, bytes)
 	}
@@ -44,10 +47,11 @@ receive :: proc(data: rawptr, name: string, bytes: []u8, executable: bool) -> bo
 }
 
 // Returns the required byte count, or zero on refusal. A short buffer stays untouched.
-compile :: proc(request: ^Request) -> int {
+compile :: proc(request: ^Request, consume: Consume = nil, data: rawptr = nil) -> int {
 	if request == nil || len(request.root) == 0 || len(request.library) == 0 do return 0
 	// The driver needs more space than a single workspace of a build program.
 	build := len(request.output_name) > 0
+	if consume != nil && !build do return 0
 	arena := os.arena_reserve((256 if build else 512) << 20) or { return 0 }
 	defer os.arena_release(arena)
 	p := checker.program_create(&arena) or { return 0 }
@@ -69,7 +73,7 @@ compile :: proc(request: ^Request) -> int {
 		checker.program_add_collection(&p, item.key, item.value)
 	}
 	for item in request.defines do checker.program_add_define(&p, item.key, item.value)
-	capture := Capture{arena = &arena, request = request}
+	capture := Capture{arena = &arena, request = request, keep = consume != nil}
 	p.output_data = rawptr(&capture)
 	p.output_write = receive
 	table := checker.Source_Table{files = request.files}
@@ -77,6 +81,8 @@ compile :: proc(request: ^Request) -> int {
 	if !checker.load_program(&p, request.root) || !checker.check_program(&p) do return 0
 	if capture.refused do return 0
 	if build {
+		if capture.size == 0 do return 0
+		if consume != nil && !consume(data, capture.bytes, p.workspaces[:p.workspace_count]) do return 0
 		if capture.size <= len(request.output) do copy(request.output, capture.bytes)
 		return capture.size
 	}

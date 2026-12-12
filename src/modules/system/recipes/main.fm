@@ -174,7 +174,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			}
 			return
 		}
-		staged_result = recipes_core.build_with_builders(&service_state, &copied_spec, mode, nil)
+		staged_result = recipes_core.build_with_start(&service_state, &copied_spec, mode, &builder_start)
 		intrinsics.mem_copy_non_overlapping(rawptr(&service_region_base[result_offset]), &staged_result, size_of(pr.Recipe_Build_Result))
 		if staged_result.refusal == .Verify_Disagreement {
 			system.log_fact(.Warning, Realisation_Disagreement{disagreements = service_state.counters.verify_disagreements})

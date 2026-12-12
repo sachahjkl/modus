@@ -1,0 +1,206 @@
+#module recipe_probe
+
+#import "modus:system"
+#import "modus:contract/blake3"
+#import "modus:contract/debug_object"
+#import "lex:lex_evaluator"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+
+Source :: struct { path: string, data: []u8 }
+connection: system.Call_Connection
+service: []u8
+spec: pr.Recipe_Spec
+
+fail :: proc "contextless" (message: string, detail: u64 = 0) -> ! {
+	system.log(.Error, message, " ", detail)
+	system.log_text("recipe_probe: failed")
+	system.stop(.Failed)
+}
+
+call :: proc "contextless" (name: string, args: []isolated.Argument, result: []u8 = nil) -> i64 {
+	error: errors.Error_Record
+	export := module.export_find(service, name)
+	if export == 0 do fail(name)
+	count, outcome := system.call_isolated(&connection, service, export, args, &error, false, result)
+	if outcome != .Succeeded {
+		system.log(.Error, "call outcome ", u64(outcome), " error kind ", error.kind, " found ", error.found)
+		fail(name)
+	}
+	return count
+}
+
+put :: proc(kind: object_cache.Cache_Object_Kind, bytes: []u8) -> blake3.Hash {
+	size := u64(len(bytes))
+	handle := system.memory_create((size + system.PAGE_SIZE - 1) / system.PAGE_SIZE) or { fail("create input") }
+	defer system.close(handle)
+	address := system.memory_map(handle, {.Write}) or { fail("map input") }
+	defer system.memory_unmap(address)
+	copy(([^]u8)(address)[:size], bytes)
+	args := [3]isolated.Argument{{integer = u64(kind)}, {integer = u64(handle)}, {integer = size}}
+	hash: blake3.Hash
+	if call("put_memory", args[:], hash[:]) != 1 do fail("put count")
+	if kind == .Blob && hash != blake3.hash(bytes) do fail("source hash")
+	return hash
+}
+
+put_folder :: proc(arena: ^memory.Arena, rows: []Source, start: int) -> blake3.Hash {
+	entries := memory.arena_allocate_slice(arena, tree_hash.Tree_Entry, len(rows)) or { fail("reserve entries") }
+	n := 0
+	for i := 0; i < len(rows); {
+		name, _, folder := strings.cut_byte(rows[i].path[start:], '/')
+		end := i + 1
+		kind := tree_hash.Tree_Entry_Kind.Object
+		hash: blake3.Hash
+		if folder {
+			kind = .Tree
+			child := start + len(name) + 1
+			for end < len(rows) && strings.has_prefix(rows[end].path, rows[i].path[:child]) do end += 1
+			hash = put_folder(arena, rows[i:end], child)
+		} else {
+			hash = put(.Blob, rows[i].data)
+		}
+		entries[n] = tree_hash.tree_entry_make(kind, name, hash) or { fail("entry name") }
+		n += 1
+		i = end
+	}
+	buffer := memory.arena_allocate_bytes(arena, tree_hash.tree_encoded_size(entries[:n]), 8) or { fail("reserve tree") }
+	written := tree_hash.tree_encode(entries[:n], buffer) or { fail("encode tree") }
+	return put(.Tree, buffer[:written])
+}
+
+workspace: lex_evaluator.Declaration_Workspace
+evaluation: [pr.MAX_RECIPE_ARG_BYTES]u8
+
+register :: proc(sources, toolchain: blake3.Hash, release: bool) -> pr.Recipe_Reference {
+	source :: `module_build({ mode = build_mode, name = description.name, sources = here(), toolchain = compiler })`
+	bindings := [?]lex_evaluator.Declaration_Binding{
+		{name = "description", kind = .Lex_Source, source = transmute(string)description_bytes},
+		{name = "compiler", kind = .Module_Ref, hash = toolchain},
+		{name = "build_mode", kind = .Text, text = "release" if release else "debug"},
+	}
+	config := lex_evaluator.Declaration_Config{bindings = bindings[:], has_here = true, here_hash = sources}
+	length := lex_evaluator.declaration_evaluate_to_buffer(&workspace, source, "", config, evaluation[:]) or { fail("evaluate module_build") }
+	hash := pr.recipe_spec_of_output(evaluation[:length], &spec) or issue { fail("module_build recipe", u64(issue)) }
+	args := [1]isolated.Argument{{table = {records = evaluation[:length], count = u64(length)}}}
+	reference: pr.Recipe_Reference
+	if call("register_evaluation", args[:], ([^]u8)(&reference)[:size_of(reference)]) != 1 || blake3.Hash(reference.recipe_hash) != hash do fail("registered recipe hash")
+	return reference
+}
+
+lookup :: proc(reference: ^pr.Recipe_Reference, expected: blake3.Hash = {}) {
+	args := [1]isolated.Argument{{record = ([^]u8)(reference)[:size_of(pr.Recipe_Reference)]}}
+	row: pr.Realisation_Row
+	count := call("cache_lookup", args[:], ([^]u8)(&row)[:size_of(row)])
+	if object_cache.hash_is_zero(expected) {
+		if count != 0 do fail("unexpected realisation")
+	} else if count != 1 || row.recipe_hash != reference.recipe_hash || blake3.Hash(row.output_hash) != expected {
+		fail("wrong realisation")
+	}
+}
+
+build :: proc(reference: ^pr.Recipe_Reference, mode: pr.Build_Mode, expected: pr.Recipe_Refusal) -> pr.Recipe_Build_Row {
+	args := [2]isolated.Argument{{record = ([^]u8)(reference)[:size_of(pr.Recipe_Reference)]}, {integer = u64(mode)}}
+	row: pr.Recipe_Build_Row
+	error: errors.Error_Record
+	count, outcome := system.call_isolated(&connection, service, module.export_find(service, "build"), args[:], &error, false, ([^]u8)(&row)[:size_of(row)], deadline = system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
+	if expected != .None {
+		if outcome == .Succeeded || error.found != i64(expected) do fail("unexpected refusal", u64(error.found))
+		return {}
+	}
+	if outcome != .Succeeded || count != 1 || row.recipe_hash != reference.recipe_hash {
+		system.log(.Error, "build outcome ", u64(outcome), " error kind ", error.kind)
+		fail("build refusal", u64(error.found))
+	}
+	return row
+}
+
+check_output :: proc(output: blake3.Hash, name: string, reference: []u8) {
+	key := pr.blob_object_name(output)
+	text := pr.private_object_name_text(&key)
+	pages := u64(1)
+	for attempt in 0 ..< 2 {
+		handle := system.memory_create(pages) or { fail("create output") }
+		defer system.close(handle)
+		args := [3]isolated.Argument{{table = {records = transmute([]u8)text, count = u64(len(text))}}, {text = transmute([]u8)name}, {integer = u64(handle)}}
+		error: errors.Error_Record
+		size, outcome := system.call_isolated(&connection, service, module.export_find(service, "read_output"), args[:], &error)
+		if outcome != .Succeeded {
+			if attempt == 1 || error.kind != i64(errors.Kind.Too_Small) || error.limit <= 0 do fail("read output", u64(error.kind))
+			pages = (u64(error.limit) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
+			continue
+		}
+		if size <= 0 || u64(size) > pages * system.PAGE_SIZE do fail("output size")
+		address := system.memory_map(handle, {}) or { fail("map output") }
+		defer system.memory_unmap(address)
+		bytes := ([^]u8)(address)[:size]
+		if name == "module" {
+			if !memory.bytes_equal(bytes, reference) do fail("math differs from host")
+		} else {
+			if debug_object.check(bytes) != .None || !debug_object.describes_module(bytes, blake3.hash(reference)) do fail("debug object")
+			tables := debug_object.tables(bytes) or { fail("debug tables") }
+			if len(tables.procedures) == 0 do fail("missing procedures")
+		}
+		system.log(.Info, name, " bytes ", size)
+		return
+	}
+	fail("output unavailable")
+}
+
+@(export, link_name = "entry")
+entry :: proc "c" (ctx: ^system.Context) -> ! {
+	context = Context{}
+	system.log_text("recipe_probe: starting")
+	ring := system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true) or { fail("root ring") }
+	address := system.memory_map(ctx.handles[system.GRANT_IMAGE], {}) or { fail("image") }
+	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	connection = system.service_connection(&ring, 1, "recipes") or status { fail("connect recipes", u64(status)) }
+	service = system.image_find(image, "recipes")
+	reference := system.image_find(image, "math")
+	compiler := system.image_find(image, "formula_builder")
+	if len(compiler) == 0 || len(reference) == 0 || len(service) == 0 do fail("missing module")
+	system.ready()
+	// Each source path can contribute one tree entry for each component.
+	arena := os.arena_reserve(16 << 20) or { fail("reserve source tree") }
+	sources := put_folder(&arena, files[:], 0)
+	// A valid tree with a damaged build program must leave no realisation.
+	broken := [?]Source{{"build/tool/work/src/mod_build_math_gen.fm", transmute([]u8)string("#module broken\n#run invalid(")}}
+	damaged := put_folder(&arena, broken[:], 0)
+	os.arena_release(arena)
+	toolchain := blake3.hash(compiler)
+	pools := lex_evaluator.declaration_pools_of_scale(0)
+	room := os.arena_reserve(lex_evaluator.declaration_workspace_bytes(pools)) or { fail("reserve Lex workspace") }
+	if !lex_evaluator.declaration_workspace_carve(&workspace, room.buffer, pools) do fail("Lex workspace")
+	missing := register(blake3.hash(transmute([]u8)string("absent tree")), toolchain, build_release)
+	_ = build(&missing, .Prefer_Cache, .Input_Absent)
+	lookup(&missing)
+	wrong := register(sources, blake3.hash(transmute([]u8)string("other compiler")), build_release)
+	_ = build(&wrong, .Prefer_Cache, .Builder_Absent)
+	lookup(&wrong)
+	invalid := register(damaged, toolchain, build_release)
+	_ = build(&invalid, .Prefer_Cache, .Builder_Failed)
+	lookup(&invalid)
+	recipe := register(sources, toolchain, build_release)
+	lookup(&recipe)
+	_ = build(&recipe, .Cache_Only, .Cache_Miss)
+	system.log_text("recipe_probe: cache miss")
+	first := build(&recipe, .Prefer_Cache, .None)
+	if first.outcome != pr.Recipe_Build_Outcome_Word(pr.Recipe_Build_Outcome.Built_Locally) do fail("no local build")
+	check_output(blake3.Hash(first.output_hash), "module", reference)
+	check_output(blake3.Hash(first.output_hash), "debug", reference)
+	lookup(&recipe, blake3.Hash(first.output_hash))
+	again := build(&recipe, .Cache_Only, .None)
+	if again.outcome != pr.Recipe_Build_Outcome_Word(pr.Recipe_Build_Outcome.From_Cache) || first.output_hash != again.output_hash do fail("cache hit")
+	other := register(sources, toolchain, !build_release)
+	_ = build(&other, .Cache_Only, .Cache_Miss)
+	system.log_text("verified math")
+	system.stop(.Done)
+}

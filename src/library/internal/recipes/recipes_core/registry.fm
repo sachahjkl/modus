@@ -103,6 +103,13 @@ build_registered :: proc "contextless" (state: ^Recipes_State, registry: ^Recipe
 		history_add(registry, &result, mode)
 		return result
 	}
+	result = build_with_start(state, spec, mode, start, policy)
+	history_add(registry, &result, mode)
+	return result
+}
+
+// The ring supplies a copied spec. It does not own a registry entry.
+build_with_start :: proc "contextless" (state: ^Recipes_State, spec: ^pr.Recipe_Spec, mode: pr.Build_Mode, start: ^Builder_Start, policy: object_cache.Substitution_Policy = {}) -> (result: pr.Recipe_Build_Result) {
 	if start != nil && start.invoke != nil && spec.builder_hash != pr.inputs_tree_builder_hash() {
 		start.refusal = .None
 		result = build_recipe(state, spec, mode, policy, nil, start.invoke, nil, nil, start)
@@ -112,7 +119,6 @@ build_registered :: proc "contextless" (state: ^Recipes_State, registry: ^Recipe
 	} else {
 		result = build_with_inputs_tree(state, spec, mode, policy)
 	}
-	history_add(registry, &result, mode)
 	return result
 }
 

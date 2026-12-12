@@ -26,6 +26,18 @@ The test compares `formula.module`, the console modules, `kernel_formula.o`, `pr
 
 The host supplies the public test key and signature. The process on modus verifies the signature against the description it builds from its own outputs. It then builds the signed image and embeds it in the EFI program. A second image runs the test process so the reference never contains itself. Both builders put the EFI file at `EFI/BOOT/BOOTX64.EFI` on a FAT32 volume. The test compares the entire volume, including unused sectors.
 
+## Check a module build on an empty cache
+
+Run `nix develop -c modustool machine recipes --debug --jobs=2`. For the release build, replace `--debug` with `--release`.
+
+The host prepares the build program and its source tree from the catalog. On modus, Lex reads the name from `math/module.lex`. The process registers the evaluation with `recipes`. The recipe names the source tree, the hash of the signed image's Formula builder, the module name and the build mode.
+
+The test checks that a missing tree, a different builder and a damaged build program leave no realisation. On an empty cache, `Cache_Only` reports a miss. With `Prefer_Cache`, a separate process reads the input store and writes `module` and `debug` to an empty store.
+
+The test compares every module byte with the host file. It checks the debug object's procedure table and module hash. A second `Cache_Only` request must return the same output tree. Changing the mode must give a miss.
+
+This test covers a prepared module without imports. The unprepared catalog recipe has a separate hash. It names source folders and dependencies instead of a generated build program.
+
 ## Historical build with Odin
 
 The following measurements and commands refer to the former Odin build. They explain the earlier sources of variation.

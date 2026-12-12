@@ -312,10 +312,11 @@ generate_outside_module_build_fm :: proc(
 	desc: Module_Desc,
 	src_dir_name: string,
 	exports: []Discovered_Export,
+	records: []Discovered_Record,
 	dep_results: []^Module_Compile_Result,
 ) -> string {
 	floor := scan_module_floor_spec(arena, desc.source, desc.name)
-	base := generate_module_build_fm(arena, desc, src_dir_name, exports, dep_results, floor)
+	base := generate_module_build_fm(arena, desc, src_dir_name, exports, dep_results, floor, records = records)
 	// Inject procedure-table dump (`<name>.procs.txt`) right before the final `}` of `build()`.
 	close_idx := strings.last_index_byte(base, '}')
 	if close_idx < 0 do return base
@@ -545,8 +546,8 @@ build_outside_module :: proc(
 			return res
 		}
 	}
-	exports := scan_module_exports(arena, stage_src)
-	build_fm_src := generate_outside_module_build_fm(arena, desc, "src_mod", exports, collections.to_slice(&dep_results))
+	exports, records := scan_module_exports_and_records(arena, stage_src, public_sdk_dir)
+	build_fm_src := generate_outside_module_build_fm(arena, desc, "src_mod", exports, records, collections.to_slice(&dep_results))
 	build_fm_path, _ := join_path(arena, stage_root, "build.fm")
 	if !write_text_file(build_fm_path, build_fm_src) {
 		res.error_text = "cannot write outside module build.fm"
@@ -561,6 +562,8 @@ build_outside_module :: proc(
 		_ = collections.append(&cmd, "tool=tools/modustool/commands")
 		_ = collections.append(&cmd, "--collection")
 		_ = collections.append(&cmd, "internal=src/library/internal")
+		_ = collections.append(&cmd, "--collection")
+		_ = collections.append(&cmd, "lex=src/library/lex")
 		mapping := strings.builder_make(0, memory.arena_allocator(arena))
 		_ = sb_append_str(&mapping, "formula_compiler=")
 		_ = sb_append_str(&mapping, compiler_source)

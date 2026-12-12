@@ -9,7 +9,7 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 ## Next
 
-- **Native builds on a Lex cache miss.** Run the pinned Formula compiler on the inputs of a module recipe. Compare its output with the host build before publishing a signed realisation. [Design](src/md/features/module_descriptions.md)
+- **Prepare catalog recipes on modus.** Generate the build program and its source tree from the pinned catalog inputs, imports and children. Verify the resulting modules before publishing signed realisations. [Design](src/md/features/module_descriptions.md)
 
 - **Boot images as recipes over the module recipes.** Each boot image is a recipe over the module recipes that its placement selects, described in `images.lex` in place of the table of the tool, so an image is named by what it holds and rebuilt only when one of its modules changes. [Design](src/md/features/module_descriptions.md)
 - **Development modules from the catalog.** `development = { modules = [modus.catalog.modules.host.module] }` gives `lexicons.enter` the module that the entry of a recipe names, which the service `recipes` realises first. [Design](src/md/features/lexicon_inputs.md)

@@ -444,6 +444,36 @@ a_started_builder_gives_a_realisation :: proc(t: ^testing.T) {
 	testing.expect_value(t, memory.calls, 1)
 }
 
+@(test)
+module_recipe_uses_the_same_start_on_the_ring_and_in_the_registry :: proc(t: ^testing.T) {
+	state := (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
+	defer _rt.heap_free(state)
+	store := recipes_test_state_init(state)
+	defer _rt.heap_free(store)
+	registry := (^Recipe_Registry)(_rt.heap_alloc(size_of(Recipe_Registry)))
+	defer _rt.heap_free(registry)
+	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
+	defer _rt.heap_free(spec)
+	spec^ = {builder_hash = pr.module_builder_hash(), output_kind = .Tree}
+	hash := register_recipe(registry, spec) or { testing.expect(t, false); return }
+	memory := Memory_Start{refusal = .Builder_Absent}
+	start := Builder_Start{invoke = memory_invoke, data = &memory}
+	miss := build_with_start(state, spec, .Cache_Only, &start)
+	testing.expect(t, miss.refusal == .Cache_Miss && memory.calls == 0)
+	absent := build_with_start(state, spec, .Prefer_Cache, &start)
+	testing.expect(t, absent.refusal == .Builder_Absent && realisation_rows(state, nil) == 0)
+	objects := memory_objects_make()
+	defer memory_objects_destroy(objects)
+	entries := [2]tree_hash.Tree_Entry{entry_of(.Object, "debug", object_hash(7)), entry_of(.Object, "module", object_hash(8))}
+	output := tree_add(objects, entries[:])
+	memory.refusal = .None
+	memory.output = objects.tree_bytes[0]
+	built := build_with_start(state, spec, .Prefer_Cache, &start)
+	testing.expect(t, built.refusal == .None && built.output_hash == output && memory.calls == 2)
+	again := build_registered(state, registry, hash, .Cache_Only, nil)
+	testing.expect(t, again.refusal == .None && again.output_hash == output && memory.calls == 2)
+}
+
 run_builder_start_test :: proc() -> int {
 	state: testing.T
 	the_walk_over_the_inputs_refuses_what_is_absent_damaged_or_too_large(&state)
@@ -452,5 +482,6 @@ run_builder_start_test :: proc() -> int {
 	a_refused_freeze_names_its_cause(&state)
 	a_refused_build_names_its_cause_and_keeps_nothing(&state)
 	a_started_builder_gives_a_realisation(&state)
+	module_recipe_uses_the_same_start_on_the_ring_and_in_the_registry(&state)
 	return state.failed
 }

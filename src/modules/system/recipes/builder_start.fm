@@ -129,18 +129,20 @@ builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, staging
 	return staging[:length], true
 }
 
-// builder_file gives the module of the boot image whose hash is the hash of
-// the builder, and the number of its export build.
+// Only the signed image binds the logical module builder key to code.
+// All other builders keep their exact file identity.
 @(private = "file")
 builder_file :: proc "contextless" (hash: blake3.Hash) -> (file: []u8, export: u32, found: bool) {
+	formula := hash == pr.module_builder_hash()
 	for &entry in system.image_entries(builder_image) {
-		if entry.hash != hash || entry.offset > u64(len(builder_image)) || entry.size > u64(len(builder_image)) - entry.offset {
+		if formula {
+			if system.name_of(entry.name[:]) != "formula_builder" do continue
+		} else if entry.hash != hash {
 			continue
 		}
+		if entry.offset > u64(len(builder_image)) || entry.size > u64(len(builder_image)) - entry.offset do return nil, 0, false
 		file = builder_image[entry.offset:][:entry.size]
-		if blake3.hash(file) != hash || module.validate(file) != .None {
-			return nil, 0, false
-		}
+		if blake3.hash(file) != entry.hash || module.validate(file) != .None do return nil, 0, false
 		export = module.export_find(file, builder.BUILD_EXPORT)
 		return file, export, export != 0
 	}
@@ -152,9 +154,17 @@ build_run :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, out_payload:
 	if builder_image == nil || storage_file_size == 0 || builder_log == 0 {
 		return 0, .Builder_Needs_Sandbox
 	}
+	if sandbox.builder_hash == pr.module_builder_hash() && sandbox.output_kind != .Tree do return 0, .Bad_Output_Kind
 	file, export, found := builder_file(sandbox.builder_hash)
 	if !found {
 		return 0, .Builder_Absent
+	}
+	if sandbox.builder_hash == pr.module_builder_hash() {
+		matched := false
+		for &input in sandbox.inputs[:sandbox.input_count] {
+			if string(input.name_bytes[:input.name_length]) == "toolchain" && input.kind == .Blob && input.hash == blake3.hash(file) do matched = true
+		}
+		if !matched do return 0, .Builder_Absent
 	}
 	places := Build_Places{client = &storage_port.store_client}
 	if !storage.connected(places.client) {
@@ -398,6 +408,9 @@ builder_run :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, file: []u8
 		processes = 2,
 		no_clock  = true,
 	}
+	// Formula reserves separate arenas for sources, the build program and its workspace.
+	// Keep the service share for storage calls even on a smaller machine.
+	if sandbox.builder_hash == pr.module_builder_hash() do added.pages = min(added.pages, u64(4 << 30) / system.PAGE_SIZE)
 	added.grants[builder.GRANT_INPUT_RING] = {input_share.ring_memory, {.Read, .Write}}
 	added.grants[builder.GRANT_INPUT_REGION] = {input_share.region_memory, {.Read, .Write}}
 	added.grants[builder.GRANT_OUTPUT_RING] = {output_share.ring_memory, {.Read, .Write}}
@@ -425,6 +438,7 @@ builder_run :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, file: []u8
 	if context_refusal, _ := builder.context_check(holds, values, sandbox.recipe_hash); context_refusal != .None {
 		return 0, .Sandbox_Violation
 	}
+
 
 	connection, start_status := system.call_host_start(builder_image, builder_image_memory, file, "builder", values, &builder_load_error, added = &added)
 	if start_status != .Succeeded {
