@@ -117,9 +117,24 @@ This split enables a repeatable verification harness for every driver port:
 - **Host fuzzing and fault-injection replay** directly over the pure state machine: malformed completion entries, `0xFFFF_FFFF` surprise-unplug register reads, timeouts, and reset sequences.
 - **QEMU emulated hardware suites** (`nvme`, `xhci`, `igb`/`e1000e`, `virtio-gpu`) run with `-trace` and strict zero-IOMMU-fault assertions.
 
-## First bare-metal target: `house-desktop`
+## First boot target: Acer Swift 3 SF314-54
 
-Following Property 7 (fixed hardware first), the first real-hardware target profile is `house-desktop`:
+The first physical test answers whether the firmware can start the release
+image and hand the display to the desktop. It must not depend on a working
+internal disk driver. Boot from removable media with no grant to write the
+internal disk. Show progress on the firmware framebuffer: a laptop can lack
+a serial console. A visible desktop and an accepted keystroke are separate
+observations. A missing input device must not hide a successful display test.
+
+The model name identifies the test machine, not its devices. Match the PCI,
+USB and ACPI inventory of this unit before selecting drivers. In particular,
+a firmware keyboard does not prove that the system can read the keyboard
+after it leaves firmware services.
+
+## Driver target: `house-desktop`
+
+The known device groups of `house-desktop` make it the reference machine
+for testing driver isolation and accelerated graphics:
 
 - **Processor:** AMD Ryzen 7 5800X 8-Core Processor (16 threads, `AuthenticAMD`, Matisse/Vermeer).
 - **IOMMU:** AMD-Vi `00:00.2` AMD Starship/Matisse IOMMU `[1022:1481]`.
