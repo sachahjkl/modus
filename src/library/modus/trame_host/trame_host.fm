@@ -17,6 +17,7 @@
 Modus_Window_State :: struct {
 	win:          display.Window,
 	last_buttons: u32,
+	resize_started: u64,
 	last_x:       f32,
 	last_y:       f32,
 }
@@ -145,6 +146,7 @@ drain_events :: proc(w: ^platform.Window, st: ^Modus_Window_State) -> bool {
 		case .Resized:
 			if ev.width > 0 && ev.height > 0 {
 				// Coalesce burst of drag-resize events into one surface_resize below.
+				st.resize_started = system.nanoseconds()
 				pending_resize_w = ev.width
 				pending_resize_h = ev.height
 			}
@@ -265,5 +267,13 @@ driver_show_pixels :: proc(w: ^platform.Window, bgra: []u8, size: [2]int, opaque
 		src_row := src_u32[y * size.x : y * size.x + copy_w]
 		copy(dst_row, src_row)
 	}
-	return display.present(&st.win)
+	// Include the surface round trip, layout, rendering and submission.
+	measuring := st.resize_started != 0 && st.win.resized_picture_due
+	shown := display.present(&st.win)
+	if measuring && shown {
+		elapsed := system.nanoseconds() - st.resize_started
+		st.resize_started = 0
+		system.log(.Info, "Trame resize ", u64(st.win.view_width), "x", u64(st.win.view_height), " ns ", elapsed)
+	}
+	return shown
 }

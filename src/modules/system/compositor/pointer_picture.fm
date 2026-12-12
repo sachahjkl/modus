@@ -121,44 +121,7 @@ pointer_rebuild_scaled :: proc "contextless" (chosen: pointer_pictures.Chosen) {
 	if dst_w == src_w && dst_h == src_h {
 		return
 	}
-	// Bilinear resample in premultiplied 0xAARRGGBB using 8-bit fixed-point fractions.
-	for dy in 0 ..< dst_h {
-		sy_fp := (dy * src_h * 256) / dst_h
-		y0 := min(sy_fp >> 8, src_h - 1)
-		y1 := min(y0 + 1, src_h - 1)
-		fy := u32(sy_fp & 0xFF)
-		iy := 256 - fy
-		row0 := y0 * src_w
-		row1 := y1 * src_w
-		dst_row := dy * dst_w
-		for dx in 0 ..< dst_w {
-			sx_fp := (dx * src_w * 256) / dst_w
-			x0 := min(sx_fp >> 8, src_w - 1)
-			x1 := min(x0 + 1, src_w - 1)
-			fx := u32(sx_fp & 0xFF)
-			ix := 256 - fx
-
-			p00 := u32(chosen.pixels[row0 + x0])
-			p10 := u32(chosen.pixels[row0 + x1])
-			p01 := u32(chosen.pixels[row1 + x0])
-			p11 := u32(chosen.pixels[row1 + x1])
-
-			w00 := ix * iy
-			w10 := fx * iy
-			w01 := ix * fy
-			w11 := fx * fy
-
-			a := (((p00 >> 24) & 0xFF) * w00 + ((p10 >> 24) & 0xFF) * w10 + ((p01 >> 24) & 0xFF) * w01 + ((p11 >> 24) & 0xFF) * w11 + 32768) >> 16
-			r := (((p00 >> 16) & 0xFF) * w00 + ((p10 >> 16) & 0xFF) * w10 + ((p01 >> 16) & 0xFF) * w01 + ((p11 >> 16) & 0xFF) * w11 + 32768) >> 16
-			g := (((p00 >> 8) & 0xFF) * w00 + ((p10 >> 8) & 0xFF) * w10 + ((p01 >> 8) & 0xFF) * w01 + ((p11 >> 8) & 0xFF) * w11 + 32768) >> 16
-			b := ((p00 & 0xFF) * w00 + (p10 & 0xFF) * w10 + (p01 & 0xFF) * w01 + (p11 & 0xFF) * w11 + 32768) >> 16
-			// Keep premultiplied invariant (r, g, b <= a) after rounding.
-			r = min(r, a)
-			g = min(g, a)
-			b = min(b, a)
-			pointer_scaled_pixels[dst_row + dx] = graphics.Color((a << 24) | (r << 16) | (g << 8) | b)
-		}
-	}
+	graphics.scale_premultiplied(chosen.pixels, src_w, src_h, pointer_scaled_pixels[:], dst_w, dst_h)
 	pointer_scaled_width = dst_w
 	pointer_scaled_height = dst_h
 	pointer_scaled_hot_x = clamp((int(chosen.picture.hot_spot_x) * dst_w + src_w / 2) / src_w, 0, dst_w - 1)

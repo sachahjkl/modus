@@ -896,7 +896,7 @@ settings_picker_focus :: proc(t: ^testing.T) {
 		}
 		frame := interface.frame_begin(&table, &state, &input)
 		_, font_changed := interface.font_picker_draw(&frame, {0, 0, 640, 220}, &fonts, system_font_entries[:], FONT_ENTRY_PAPER_MONO_ID)
-		picked, chosen := cursor_picker_draw(&frame, {0, 250, 640, 180}, choice, &focus)
+		picked, chosen := cursor_picker_draw({.Of_The_Owner, .Of_The_System}, &frame, {0, 250, 640, 180}, choice, &focus)
 		interface.frame_end(&frame)
 		testing.expect(t, !font_changed && fonts.list.focused_index == 1 && !table.refused)
 		testing.expect(t, chosen == (step == 2 || step == 4))

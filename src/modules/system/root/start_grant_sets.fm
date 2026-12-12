@@ -297,7 +297,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// and get(), reads module descriptions from the boot image to discover
 	// module settings dynamically, and connects to the role and module
 	// setters on behalf of the principal.
-	{name = "settings", scope = .Session, grants = {.Settings, .Serve, .Store, .Image, .Connect, .Acts_For_Principal}, terms = {callable = {0 = "compositor", 1 = "monitor", 2 = "browser", 3 = "sound", 4 = "notifications", 5 = "network"}}},
+	{name = "settings", scope = .Session, grants = {.Read_Only_Trees, .Settings, .Serve, .Store, .Image, .Connect, .Acts_For_Principal}, terms = {read_only_trees = {0 = "pointer_themes"}, callable = {0 = "compositor", 1 = "monitor", 2 = "browser", 3 = "sound", 4 = "notifications", 5 = "network"}}},
 	// It reads the real-time clock, writes the date page, and serves now().
 	{name = "date", scope = .Machine, grants = {.Clock, .Serve}},
 	// The start policy: its root ring starts and stops the processes of

@@ -467,6 +467,7 @@ append_required_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^coll
 
 append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File)) -> bool {
 	if !append_required_desktop_resources(arena, extra_res) do return false
+	if !append_pointer_themes(arena, extra_res) do return false
 
 	// The WAD is optional: without it `doom` finds no `freedoom` tree and reports it.
 	wad_path, has_wad := os.lookup_env(FREEDOOM_WAD_ENV, memory.arena_allocator(arena))
@@ -519,7 +520,7 @@ image_tree_is_reserved_boot_record :: proc(name: string) -> bool {
 image_tree_object_path_of :: proc(resource_name: string) -> (object_path: string, include: bool) {
 	if image_tree_is_reserved_boot_record(resource_name) do return "", false
 	switch resource_name {
-	case "pointers":
+	case "pointers_posy":
 		return "pointer_themes/posy", true
 	case "pointers_system":
 		return "pointer_themes/system", true

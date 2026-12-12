@@ -1,0 +1,388 @@
+#module commands
+
+#import "std:math"
+#import "std:memory"
+#import "modus:graphics"
+#import "modus:contract/pointer_pictures"
+#import "modus:vector_font"
+
+OUTLINE_COORDINATE_SCALE :: 1000
+
+POINTER_DARK_COLOR :: u32(graphics.COLOR_INK)
+POINTER_LIGHT_COLOR :: u32(graphics.COLOR_WHITE)
+// The edge of an outline is 1 pixel at every size: drawn from the contours,
+// so a larger size has a finer edge, not a thicker one.
+OUTLINE_EDGE_SUBUNITS :: vector_font.SUBUNITS_PER_PIXEL
+
+// The fill and the edge of each form.
+Pointer_Form_Colors :: struct {
+	fill: u32,
+	edge: u32,
+}
+
+POINTER_FORM_COLORS := [pointer_pictures.Pointer_Form]Pointer_Form_Colors {
+	.Dark  = {fill = POINTER_LIGHT_COLOR, edge = POINTER_DARK_COLOR},
+	.Light = {fill = POINTER_DARK_COLOR, edge = POINTER_LIGHT_COLOR},
+}
+
+// An accent of a pointer: a color token of the design rules (the name of
+// its field in graphics.Color_Tokens), with its value for a dark surround
+// and for a light surround: the value of the token in the dark appearance
+// and in the light appearance, whose surfaces are of those colors. An accent
+// inside the fill has the fill around it; an accent with an edge has the
+// edge around it.
+Pointer_Accent :: struct {
+	name:     string,
+	on_dark:  u32,
+	on_light: u32,
+}
+
+// pointer_accents gives the tokens that a manifest can name.
+pointer_accents :: proc() -> [3]Pointer_Accent {
+	dark, light := graphics.DARK_COLOR_TOKENS, graphics.LIGHT_COLOR_TOKENS
+	return {
+		{name = "title", on_dark = dark.title, on_light = light.title}, // The blue of the title bar and of the focus.
+		{name = "stop_process", on_dark = dark.stop_process, on_light = light.stop_process}, // The red of "stop a process".
+		{name = "boot_program", on_dark = dark.boot_program, on_light = light.boot_program}, // The amber of "starts", and of a match.
+	}
+}
+
+// pointer_layer_color gives the color of a layer in a form: an accent takes
+// the value of its token for the color around it.
+pointer_layer_color :: proc(layer: Outline_Layer, form: pointer_pictures.Pointer_Form) -> u32 {
+	colors := POINTER_FORM_COLORS[form]
+	switch layer.paint {
+	case .Fill:
+		return colors.fill
+	case .Edge:
+		return colors.edge
+	case .Accent:
+		around := layer.inside ? colors.fill : colors.edge
+		accents := pointer_accents()
+		accent := accents[layer.accent]
+		value := around == POINTER_DARK_COLOR ? accent.on_dark : accent.on_light
+		// A faded accent: the token mixed into the color around it, so a
+		// sweep of one token needs no color of its own.
+		return graphics.mix(around, value, layer.strength * 255 / 100)
+	case .Clear:
+	}
+	return 0
+}
+
+Outline_Paint :: enum u8 {
+	Fill,
+	Accent,
+	Edge,
+	Clear,
+}
+
+// One piece of a contour: a line to a point, or a quadratic curve with its
+// control point. Coordinates are in thousandths of a unit.
+Outline_Segment :: struct {
+	control: [2]i64,
+	to:      [2]i64,
+	curve:   bool,
+}
+
+// A closed contour: from its start through its segments, and a line back
+// to its start.
+Outline_Contour :: struct {
+	start:       [2]i64,
+	segments:    []Outline_Segment,
+	line:        int, // The line of its statement, for the errors after the parse.
+	from_circle: bool, // A statement "circle" made it: "line" and "curve" add nothing to it.
+}
+
+// The contours of one paint. The contours of one layer are a union.
+//   accent: the place of its token in pointer_accents, for an accent.
+//   inside: a fill or an accent with no edge of its own, inside the fill.
+//   strength: for an accent, the percent of its token over the color around
+//   it: 100 is the token, less fades it into that color.
+Outline_Layer :: struct {
+	paint:    Outline_Paint,
+	accent:   int,
+	inside:   bool,
+	strength: u32,
+	contours: []Outline_Contour,
+	line:     int,
+}
+
+outline_circle :: proc(center_x, center_y, radius: i64, line: int) -> Outline_Contour {
+	diagonal := vector_font.divide_rounded(radius * 7071, 10_000)
+	tangent := vector_font.divide_rounded(radius * 4142, 10_000)
+	// The control point, then the end, of each curve, around from the right.
+	offsets := [16][2]i64 {
+		{radius, tangent},
+		{diagonal, diagonal},
+		{tangent, radius},
+		{0, radius},
+		{-tangent, radius},
+		{-diagonal, diagonal},
+		{-radius, tangent},
+		{-radius, 0},
+		{-radius, -tangent},
+		{-diagonal, -diagonal},
+		{-tangent, -radius},
+		{0, -radius},
+		{tangent, -radius},
+		{diagonal, -diagonal},
+		{radius, -tangent},
+		{radius, 0},
+	}
+	center := [2]i64{center_x, center_y}
+	circle := Outline_Contour {
+		start       = center + [2]i64{radius, 0},
+		segments    = pointer_slice(Outline_Segment, 8),
+		line        = line,
+		from_circle = true,
+	}
+	for index := 0; index < len(offsets); index += 2 {
+		circle.segments[index/2] = {control = center + offsets[index], to = center + offsets[index + 1], curve = true}
+	}
+	return circle
+}
+
+// outline_contour_add adds one contour to an accumulation, in pixels of the
+// size: a unit is size / design pixels.
+@(private = "file")
+outline_contour_add :: proc(target: ^vector_font.Accumulation, item: Outline_Contour, design, size: i64) {
+	// The contours of one layer are a union. The rasterizer adds signed
+	// areas, so two contours in opposite directions would cancel where they
+	// overlap: each contour is added in the direction that gives its control
+	// polygon a positive area.
+	twice_area: i64 = 0
+	from := item.start
+	for segment in item.segments {
+		if segment.curve {
+			twice_area += from.x * segment.control.y - segment.control.x * from.y
+			twice_area += segment.control.x * segment.to.y - segment.to.x * segment.control.y
+		} else {
+			twice_area += from.x * segment.to.y - segment.to.x * from.y
+		}
+		from = segment.to
+	}
+	twice_area += from.x * item.start.y - item.start.x * from.y
+	reverse := twice_area < 0
+	place :: proc(value, design, size: i64) -> i32 {
+		return i32(vector_font.divide_rounded(value * size * vector_font.SUBUNITS_PER_PIXEL, design * OUTLINE_COORDINATE_SCALE))
+	}
+	closing := Outline_Segment {
+		to = item.start,
+	}
+	from = item.start
+	for index in 0 ..= len(item.segments) {
+		segment := index < len(item.segments) ? item.segments[index] : closing
+		x0, y0 := place(from.x, design, size), place(from.y, design, size)
+		x1, y1 := place(segment.to.x, design, size), place(segment.to.y, design, size)
+		if reverse {
+			x0, y0, x1, y1 = x1, y1, x0, y0
+		}
+		if segment.curve {
+			vector_font.quadratic_add(target, x0, y0, place(segment.control.x, design, size), place(segment.control.y, design, size), x1, y1)
+		} else {
+			vector_font.line_add(target, x0, y0, x1, y1)
+		}
+		from = segment.to
+	}
+}
+
+// One point of a contour in subunits, as a real number, for an offset.
+@(private = "file")
+Offset_Point :: [2]f64
+
+@(private = "file")
+cross_of :: proc(first, second: Offset_Point) -> f64 {
+	return first.x * second.y - first.y * second.x
+}
+
+@(private = "file")
+direction_of :: proc(vector: Offset_Point) -> Offset_Point {
+	length := math.sqrt(vector.x * vector.x + vector.y * vector.y)
+	return length == 0 ? Offset_Point{} : vector / length
+}
+
+// outline_contour_offset_add adds one contour moved out by a distance in
+// subunits (inward for a negative distance) to an accumulation. Each side
+// moves along its normal; two sides meet where their moved lines cross, and
+// a curve keeps its control point where its two moved tangents cross: a
+// circle stays a circle. The arithmetic is IEEE double precision, whose
+// operations and square root are exact roundings: each machine makes the
+// same points. A contour that the move turns inside out (a part thinner
+// than twice the distance) adds nothing.
+@(private = "file")
+outline_contour_offset_add :: proc(target: ^vector_font.Accumulation, item: Outline_Contour, design, size: i64, distance: f64) {
+	scale := f64(size * vector_font.SUBUNITS_PER_PIXEL) / f64(design * OUTLINE_COORDINATE_SCALE)
+	point_of :: proc(value: [2]i64, factor: f64) -> Offset_Point {
+		return {f64(value.x) * factor, f64(value.y) * factor}
+	}
+	// The segments with the closing line, with no segment of length 0.
+	Piece :: struct {
+		from, control, to: Offset_Point,
+		curve:             bool,
+	}
+	pieces := pointer_slice(Piece, len(item.segments)+1)
+	count := 0
+	from := point_of(item.start, scale)
+	for index in 0 ..= len(item.segments) {
+		segment := index < len(item.segments) ? item.segments[index] : Outline_Segment{to = item.start}
+		to := point_of(segment.to, scale)
+		control := point_of(segment.control, scale)
+		if to != from || (segment.curve && control != from) {
+			pieces[count] = {from = from, control = control, to = to, curve = segment.curve}
+			count += 1
+		}
+		from = to
+	}
+	pieces = pieces[:count]
+	if count < 2 {
+		return
+	}
+	// The tangent at the start and at the end of each piece, and the area
+	// of the control polygon: its sign says which side is outside.
+	starts := pointer_slice(Offset_Point, count)
+	ends := pointer_slice(Offset_Point, count)
+	area: f64 = 0
+	for piece, index in pieces {
+		if piece.curve {
+			starts[index] = direction_of(piece.control != piece.from ? piece.control - piece.from : piece.to - piece.from)
+			ends[index] = direction_of(piece.control != piece.to ? piece.to - piece.control : piece.to - piece.from)
+			area += cross_of(piece.from, piece.control) + cross_of(piece.control, piece.to)
+		} else {
+			starts[index] = direction_of(piece.to - piece.from)
+			ends[index] = starts[index]
+			area += cross_of(piece.from, piece.to)
+		}
+	}
+	side: f64 = area > 0 ? 1 : -1
+	outward :: proc(tangent: Offset_Point, sign: f64) -> Offset_Point {
+		return {tangent.y * sign, -tangent.x * sign}
+	}
+	// Where the moved line through a with the direction u crosses the moved
+	// line through b with the direction v; b when they are parallel.
+	crossing :: proc(a, u, b, v: Offset_Point) -> (Offset_Point, bool) {
+		turn := cross_of(u, v)
+		if abs(turn) < 1e-9 {
+			return b, false
+		}
+		return a + u * (cross_of(b - a, v) / turn), true
+	}
+	joins := pointer_slice(Offset_Point, count)
+	limit := 4 * abs(distance) // A join no farther than this from its corner.
+	for index in 0 ..< count {
+		before := (index + count - 1) % count
+		corner := pieces[index].from
+		join, _ := crossing(corner + outward(ends[before], side) * distance, ends[before], corner + outward(starts[index], side) * distance, starts[index])
+		if reach := join - corner; reach.x * reach.x + reach.y * reach.y > limit * limit {
+			join = corner + direction_of(reach) * limit
+		}
+		joins[index] = join
+	}
+	// The moved contour, and its area: a sign that differs from the
+	// contour says that the move turned it inside out.
+	moved := pointer_slice(Piece, count)
+	moved_area: f64 = 0
+	for piece, index in pieces {
+		start, end := joins[index], joins[(index + 1) % count]
+		control := (start + end) / 2
+		if piece.curve {
+			if found, ok := crossing(start, starts[index], end, ends[index]); ok {
+				control = found
+			}
+			moved_area += cross_of(start, control) + cross_of(control, end)
+		} else {
+			moved_area += cross_of(start, end)
+		}
+		moved[index] = Piece{from = start, control = control, to = end, curve = piece.curve}
+	}
+	if moved_area * area <= 0 {
+		return
+	}
+	// One direction for every contour of a layer: the union.
+	round :: proc(value: f64) -> i32 {
+		return i32(math.floor_f64(value + 0.5))
+	}
+	for piece in moved {
+		a, b := piece.from, piece.to
+		if side < 0 {
+			a, b = b, a
+		}
+		if piece.curve {
+			vector_font.quadratic_add(target, round(a.x), round(a.y), round(piece.control.x), round(piece.control.y), round(b.x), round(b.y))
+		} else {
+			vector_font.line_add(target, round(a.x), round(a.y), round(b.x), round(b.y))
+		}
+	}
+}
+
+// outline_coverage gives the coverage of the union of the contours of a
+// layer, each moved out by a distance in subunits (0: as they are).
+@(private = "file")
+outline_coverage :: proc(cells: []i32, coverage: []u8, layer: Outline_Layer, design, size: u32, distance: i64) {
+	target, ok := vector_font.accumulation_of(cells, int(size), int(size))
+	if !ok {
+		return // The caller gives (size + 1) * size cells: this does not happen.
+	}
+	for item in layer.contours {
+		if distance == 0 {
+			outline_contour_add(&target, item, i64(design), i64(size))
+		} else {
+			outline_contour_offset_add(&target, item, i64(design), i64(size), f64(distance))
+		}
+	}
+	vector_font.coverage_finish(&target, coverage)
+}
+
+// outline_layer_draw draws one layer in a form over a canvas of size x size
+// premultiplied pixels. A fill or an accent is its contours in the edge
+// color, then the same contours moved in by the edge in its color: the edge
+// is inside the contours, so the contours are the whole shape at every size
+// and the hot spot stays on them. An inside layer and the edge are their
+// contours in their color. A clear layer is the edge around its contours,
+// then its contours transparent.
+outline_layer_draw :: proc(canvas: []u32, cells: []i32, coverage: []u8, layer: Outline_Layer, form: pointer_pictures.Pointer_Form, design, size: u32) {
+	edge := POINTER_FORM_COLORS[form].edge
+	switch {
+	case layer.paint == .Clear:
+		outline_coverage(cells, coverage, layer, design, size, OUTLINE_EDGE_SUBUNITS)
+		outline_paint(canvas, coverage, 0xFF000000 | edge)
+		outline_coverage(cells, coverage, layer, design, size, 0)
+		outline_paint(canvas, coverage, 0)
+	case layer.paint == .Edge || layer.inside:
+		outline_coverage(cells, coverage, layer, design, size, 0)
+		outline_paint(canvas, coverage, 0xFF000000 | pointer_layer_color(layer, form))
+	case:
+		outline_coverage(cells, coverage, layer, design, size, 0)
+		outline_paint(canvas, coverage, 0xFF000000 | edge)
+		outline_coverage(cells, coverage, layer, design, size, -OUTLINE_EDGE_SUBUNITS)
+		outline_paint(canvas, coverage, 0xFF000000 | pointer_layer_color(layer, form))
+	}
+}
+
+// outline_paint puts a premultiplied paint (0: transparent) over each pixel
+// of a canvas with the coverage of the pixel as its weight.
+@(private = "file")
+outline_paint :: proc(canvas: []u32, coverage: []u8, paint: u32) {
+	for &pixel, index in canvas {
+		covered := u32(coverage[index])
+		if covered == 0 {
+			continue
+		}
+		kept := 255 - covered
+		// Each channel and the alpha: the paint with the coverage, over what
+		// the coverage leaves. A channel never passes its alpha, as a
+		// premultiplied pixel needs.
+		result: u32 = 0
+		for shift in ([?]u32{0, 8, 16, 24}) {
+			source := (paint >> shift) & 0xFF
+			before := (pixel >> shift) & 0xFF
+			result |= ((source * covered + before * kept + 127) / 255) << shift
+		}
+		pixel = result
+	}
+}
+
+pointer_slice :: proc($T: typeid, count: int) -> []T {
+	items, issue := memory.make_slice(T, count)
+	assert(issue == .None)
+	return items
+}

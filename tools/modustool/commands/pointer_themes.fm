@@ -1,0 +1,325 @@
+#module commands
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "modus:contract/format_header"
+#import "modus:contract/pointer_pictures"
+
+Made_Picture :: struct {
+	entry: pointer_pictures.Picture_Entry,
+	pixels: []u32,
+}
+
+Pointer_Frame :: struct {
+	delay: u32,
+	layers: []Outline_Layer,
+}
+
+Pointer_Source :: struct {
+	lines: []string,
+	hot_spot: [2]u32,
+	layers: []Outline_Layer,
+	frames: []Pointer_Frame,
+}
+
+// The manifest expresses positions in thousandths of a design pixel.
+pointer_number :: proc(word: string, decimals: int = 0) -> (u32, bool) {
+	precision := decimals
+	if len(word) == 0 do return 0, false
+	value := u32(0)
+	fraction := false
+	for ch in transmute([]u8)word {
+		if ch == '.' && !fraction && precision > 0 {
+			fraction = true
+			continue
+		}
+		if ch < '0' || ch > '9' || value > 1000000 do return 0, false
+		value = value * 10 + u32(ch - '0')
+		if fraction do precision -= 1
+	}
+	if precision < 0 do return 0, false
+	for i in 0 ..< precision do value *= 10
+	return value, true
+}
+
+pointer_point :: proc(words: []string) -> ([2]i64, bool) {
+	if len(words) < 2 do return {}, false
+	x := pointer_number(words[0], 3) or { return {}, false }
+	y := pointer_number(words[1], 3) or { return {}, false }
+	return {i64(x), i64(y)}, true
+}
+
+pointer_outline :: proc(item: ^Pointer_Source) -> bool {
+	if len(item.lines) == 0 do return false
+	// Each layer, contour and frame starts on its own line.
+	frames := pointer_slice(Pointer_Frame, len(item.lines))
+	layers := pointer_slice(Outline_Layer, len(item.lines))
+	contours := pointer_slice(Outline_Contour, len(item.lines))
+	frame_count, layer_count, contour_count := 0, 0, 0
+	current := &item.layers
+	layer: ^Outline_Layer
+	for line, index in item.lines {
+		words, issue := strings.fields(line)
+		if issue != .None do return false
+		if len(words) == 0 || words[0][0] == '#' do continue
+		switch words[0] {
+		case "shape":
+			if len(words) != 5 || words[2] != "hot" do return false
+			item.hot_spot.x = pointer_number(words[3]) or { return false }
+			item.hot_spot.y = pointer_number(words[4]) or { return false }
+			if max(item.hot_spot.x, item.hot_spot.y) >= 24 do return false
+		case "frame":
+			if len(words) != 2 do return false
+			frames[frame_count].delay = pointer_number(words[1]) or { return false }
+			current = &frames[frame_count].layers
+			frame_count += 1
+			layer = nil
+		case "layer":
+			if len(words) < 2 do return false
+			layer = &layers[layer_count]
+			layer_count += 1
+			current^ = layers[layer_count-len(current^)-1:layer_count]
+			layer.strength = 100
+			switch words[1] {
+			case "fill": layer.paint = .Fill
+			case "edge": layer.paint = .Edge
+			case "clear": layer.paint = .Clear
+			case "accent":
+				if len(words) < 3 do return false
+				layer.paint = .Accent
+				layer.accent = -1
+				for token, i in pointer_accents() {
+					if token.name == words[2] do layer.accent = i
+				}
+				if layer.accent < 0 do return false
+				if len(words) > 3 do layer.inside = words[3] == "inside"
+				if len(words) == 6 {
+					if words[4] != "fade" do return false
+					layer.strength = pointer_number(words[5]) or { return false }
+					if layer.strength > 100 do return false
+				}
+			case: return false
+			}
+		case "contour", "circle":
+			if layer == nil || len(words) < 4 do return false
+			point := pointer_point(words[1:]) or { return false }
+			contour := &contours[contour_count]
+			contour_count += 1
+			layer.contours = contours[contour_count-len(layer.contours)-1:contour_count]
+			if words[0] == "circle" {
+				radius := pointer_number(words[3], 3) or { return false }
+				contour^ = outline_circle(point.x, point.y, i64(radius), index)
+				continue
+			}
+			contour.start = point
+			segments := pointer_slice(Outline_Segment, len(words)/3)
+			count := 0
+			for i := 3; i < len(words); {
+				segment := &segments[count]
+				if words[i] == "curve" {
+					segment.curve = true
+					segment.control = pointer_point(words[i+1:]) or { return false }
+					i += 2
+				} else if words[i] != "line" do return false
+				segment.to = pointer_point(words[i+1:]) or { return false }
+				i += 3
+				count += 1
+			}
+			contour.segments = segments[:count]
+		case: return false
+		}
+	}
+	item.frames = frames[:frame_count]
+	return layer_count > 0
+}
+
+// Xcursor integers are little-endian. Keep the original premultiplied samples.
+pointer_xcursor :: proc(file: []u8, size: u32, pictures: ^collections.Array(Made_Picture)) -> bool {
+	if len(file) < 16 || string(file[:4]) != "Xcur" do return false
+	word :: proc(data: []u8, i: int) -> u32 {
+		return u32(data[i]) | u32(data[i+1])<<8 | u32(data[i+2])<<16 | u32(data[i+3])<<24
+	}
+	start, count := int(word(file, 4)), int(word(file, 12))
+	if start < 16 || start + count*12 > len(file) do return false
+	for index in 0 ..< count {
+		offset := start + index*12
+		if word(file, offset) != 0xfffd0002 || word(file, offset+4) != size do continue
+		pos := int(word(file, offset+8))
+		if pos+36 > len(file) || word(file, pos+4) != 0xfffd0002 || word(file, pos+8) != size do return false
+		width, height := word(file, pos+16), word(file, pos+20)
+		if min(width, height) == 0 || max(width, height) > pointer_pictures.PICTURE_SIDE_LIMIT do return false
+		first := pos + int(word(file, pos))
+		if first < pos+36 || first+4*int(width*height) > len(file) do return false
+		pixels := pointer_slice(u32, int(width*height))
+		for &pixel, i in pixels do pixel = word(file, first+i*4)
+		entry := pointer_pictures.Picture_Entry{size, width, height, word(file, pos+24), word(file, pos+28), word(file, pos+32), 0}
+		if collections.append(pictures, Made_Picture{entry, pixels}) != .None do return false
+	}
+	return true
+}
+
+outline_pictures_add :: proc(pictures: ^collections.Array(Made_Picture), item: Pointer_Source, design, size: u32, form: pointer_pictures.Pointer_Form) -> bool {
+	side := int(size)
+	frame_count := max(len(item.frames), 1)
+	cells := pointer_slice(i32, (side + 1) * side)
+	coverage := pointer_slice(u8, side * side)
+	canvases := pointer_slice([]u32, frame_count)
+	for &canvas, frame_index in canvases {
+		canvas = pointer_slice(u32, side * side)
+		for layer in item.layers {
+			outline_layer_draw(canvas, cells, coverage, layer, form, design, size)
+		}
+		if len(item.frames) > 0 {
+			for layer in item.frames[frame_index].layers {
+				outline_layer_draw(canvas, cells, coverage, layer, form, design, size)
+			}
+		}
+	}
+	hot_x, hot_y := item.hot_spot.x * size / design, item.hot_spot.y * size / design
+	left, top, right, bottom := int(hot_x), int(hot_y), int(hot_x), int(hot_y)
+	for canvas in canvases {
+		for y in 0 ..< side {
+			for x in 0 ..< side {
+				if canvas[y * side + x] >> 24 != 0 {
+					left, right = min(left, x), max(right, x)
+					top, bottom = min(top, y), max(bottom, y)
+				}
+			}
+		}
+	}
+	width, height := right - left + 1, bottom - top + 1
+	for canvas, frame_index in canvases {
+		picture := Made_Picture {
+			entry = {nominal_size = size, width = u32(width), height = u32(height), hot_spot_x = hot_x - u32(left), hot_spot_y = hot_y - u32(top), delay_milliseconds = len(item.frames) > 0 ? item.frames[frame_index].delay : 0},
+		}
+		picture.pixels = pointer_slice(u32, width * height)
+		for y in 0 ..< height {
+			copy(picture.pixels[y * width:][:width], canvas[(top + y) * side + left:][:width])
+		}
+		if collections.append(pictures, picture) != .None do return false
+	}
+	return true
+}
+
+pointer_theme_build :: proc(arena: ^memory.Arena, path, source: string) -> ([]u8, bool) {
+	context = Context{allocator = memory.arena_allocator(arena)}
+	data := read_file_bytes(arena, path) or { return nil, false }
+	lines, issue := strings.split(string(data), "\n")
+	if issue != .None do return nil, false
+	head := pointer_pictures.Header{format = format_header.header_of(.Pointer_Pictures)}
+	sources: [pointer_pictures.Pointer_Shape]Pointer_Source
+	sizes: []string
+	credit := 0
+	for raw, index in lines {
+		line := strings.trim_space(raw)
+		if len(line) == 0 || line[0] == '#' do continue
+		key, value, _ := strings.cut(line, " ")
+		switch key {
+		case "theme": copy(head.theme_name[:], value)
+		case "license": copy(head.license[:], value)
+		case "attribution":
+			if credit > 0 {
+				if credit == len(head.attribution) do return nil, false
+				head.attribution[credit] = ' '
+				credit += 1
+			}
+			if len(value) > len(head.attribution)-credit do return nil, false
+			credit += copy(head.attribution[credit:], value)
+		case "sizes":
+			sizes, issue = strings.fields(value)
+			if issue != .None || len(sizes) == 0 do return nil, false
+		case "shape":
+			name, _, _ := strings.cut(value, " ")
+			shape := pointer_pictures.shape_of_name(name) or { return nil, false }
+			if len(sources[shape].lines) > 0 do return nil, false
+			end := index+1
+			for end < len(lines) && !strings.has_prefix(lines[end], "shape ") do end += 1
+			sources[shape].lines = lines[index:end]
+		}
+	}
+	head.form_count = 2 if source == "" else 1
+	head.shape_count = len(sources)
+	shapes := pointer_slice(pointer_pictures.Shape_Entry, int(head.shape_count*head.form_count))
+	images := collections.array_make(Made_Picture, 0, context.allocator)
+	for &shape, index in shapes {
+		number := index % len(sources)
+		item := &sources[pointer_pictures.Pointer_Shape(number)]
+		if len(item.lines) == 0 do return nil, false
+		requested := sizes
+		file: []u8
+		if source == "" {
+			if index < len(sources) && !pointer_outline(item) do return nil, false
+		} else {
+			names, err := strings.fields(item.lines[0])
+			if err != .None do return nil, false
+			for i in 2 ..< len(names) {
+				if names[i] == "sizes" {
+					requested = names[i+1:]
+					break
+				}
+				if file != nil do continue
+				filename := fmt_arena(arena, "{}/{}", source, names[i]) or { return nil, false }
+				if is_regular_file(filename) {
+					file = read_file_bytes(arena, filename) or { return nil, false }
+				}
+			}
+			if file == nil do return nil, false
+		}
+		shape.shape = u32(number)
+		shape.first_picture = u32(len(collections.to_slice(&images)))
+		for word in requested {
+			size := pointer_number(word) or { return nil, false }
+			if size == 0 || size > pointer_pictures.PICTURE_SIDE_LIMIT do return nil, false
+			first := len(collections.to_slice(&images))
+			if source == "" {
+				if !outline_pictures_add(&images, item^, 24, size, pointer_pictures.Pointer_Form(index / len(sources))) do return nil, false
+			} else if !pointer_xcursor(file, size, &images) do return nil, false
+			batch := collections.to_slice(&images)[first:]
+			if len(batch) == 0 do continue
+			if len(batch) == 1 do batch[0].entry.delay_milliseconds = 0
+			if shape.size_count > 0 && shape.frame_count != u32(len(batch)) do return nil, false
+			shape.frame_count = u32(len(batch))
+			shape.size_count += 1
+		}
+	}
+	pictures := collections.to_slice(&images)
+	head.picture_count = u32(len(pictures))
+	head.pixel_offset = pointer_pictures.pixel_offset_for(u64(len(shapes)), u64(len(pictures)))
+	for &image in pictures {
+		image.entry.pixel_offset = head.pixel_size
+		head.pixel_size += u64(len(image.pixels))*4
+	}
+	head.file_size = head.pixel_offset + head.pixel_size
+	bytes := memory.arena_allocate_bytes(arena, int(head.file_size), pointer_pictures.PIXEL_ALIGNMENT) or { return nil, false }
+	pointer_pictures.header(bytes)^ = head
+	for form in 0 ..< int(head.form_count) {
+		copy(pointer_pictures.shape_entries(bytes, pointer_pictures.Pointer_Form(form)), shapes[form*len(sources):][:len(sources)])
+	}
+	entries := pointer_pictures.picture_entries(bytes)
+	for image, i in pictures {
+		entries[i] = image.entry
+		copy(pointer_pictures.pixels_of(bytes, image.entry), image.pixels)
+	}
+	if problem := pointer_pictures.validate(bytes); problem.kind != .None {
+		err_fmt(arena, "modustool: {}: pointer record {}: problem {}\n", path, problem.index, u32(problem.kind))
+		return nil, false
+	}
+	return bytes, true
+}
+
+append_pointer_themes :: proc(arena: ^memory.Arena, files: ^collections.Array(Boot_Image_File)) -> bool {
+	source, has_source := os.lookup_env("POINTER_THEME_SOURCE", memory.arena_allocator(arena))
+	for path, index in ([2]string{"resources/pointers/posy.manifest", "resources/pointers/system.manifest"}) {
+		// Public images omit the non-commercial owner theme.
+		if index == 0 && (!has_source || source == "") do continue
+		bytes := pointer_theme_build(arena, path, source if index == 0 else "") or {
+			err_fmt(arena, "modustool: cannot build {}\n", path)
+			return false
+		}
+		if collections.append(files, Boot_Image_File{name = pointer_pictures.RESOURCE_PREFERENCE[index], data = bytes}) != .None do return false
+		out_fmt(arena, "modustool: {}: {} bytes\n", path, len(bytes))
+	}
+	return true
+}
