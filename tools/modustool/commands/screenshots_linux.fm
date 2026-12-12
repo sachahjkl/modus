@@ -55,6 +55,24 @@ verify_gameplay :: proc(arena: ^memory.Arena, folder: string) -> bool {
 		}
 		out_fmt(arena, "modustool: {} wall displacement: {} pixels\n", name, shift)
 		if (index == 1 && shift <= 0) || (index == 2 && shift >= 0) || (index == 3 && shift != 0) do return false
+		// Track the vertical ribs of the left column over two nearby rows.
+		// Translating the horizon leaves the ribs parallel to the screen edge.
+		if index == 1 || index == 2 {
+			best_cost, lean := width*height*255, 0
+			for dx in -width/160 ..= width/160 {
+				cost := 0
+				for y in height*2/5+shift ..< height*9/20+shift {
+					for x in width*55/100 ..< width*59/100 {
+						i := 4*(y*width+x)
+						j := i+4*((height/20)*width+dx)
+						cost += abs(int(img.pixels[i])-int(img.pixels[j]))
+					}
+				}
+				if cost < best_cost do best_cost,lean = cost,dx
+			}
+			out_fmt(arena, "modustool: {} column lean: {} pixels\n", name, lean)
+			if (index == 1 && lean >= 0) || (index == 2 && lean <= 0) do return false
+		}
 	}
 	return true
 }

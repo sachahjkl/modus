@@ -1,5 +1,5 @@
 // Modus video backend for doomgeneric.
-// The world has four independent samples per logical WAD pixel.
+// The world has sixteen independent samples per logical WAD pixel.
 #include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -12,6 +12,7 @@
 #include "v_video.h"
 #include "d_event.h"
 #include "d_main.h"
+#include "doomstat.h"
 #include "i_video.h"
 #include "i_system.h"
 #include "tables.h"
@@ -33,16 +34,16 @@ void I_BeginView(int x, int y, int width, int height) {
 
 static void compose_frame(void) {
   for (int y = 0; y < SCREENHEIGHT; ++y) {
-    byte *row = scene_pixels + 2 * y * RENDER_WIDTH;
+    byte *row = scene_pixels + RENDER_SCALE * y * RENDER_WIDTH;
     for (int x = 0; x < SCREENWIDTH; ++x) {
       int index = y * SCREENWIDTH + x;
       if (scene_coverage[index]) {
         // Wipes read the last frame in the original WAD coordinate space.
-        I_VideoBuffer[index] = row[x * 2];
+        I_VideoBuffer[index] = row[x * RENDER_SCALE];
       } else {
         byte color = I_VideoBuffer[index];
-        row[x * 2] = row[x * 2 + 1] = color;
-        row[x * 2 + RENDER_WIDTH] = row[x * 2 + RENDER_WIDTH + 1] = color;
+        for (int dy = 0; dy < RENDER_SCALE; ++dy)
+          memset(row + dy * RENDER_WIDTH + x * RENDER_SCALE, color, RENDER_SCALE);
       }
     }
   }
@@ -93,7 +94,7 @@ void I_FinishUpdate(void) {
     int scene = scene_coverage[(SCREENHEIGHT / 2) * SCREENWIDTH + SCREENWIDTH / 2];
     compose_frame();
     modus_doom_host->draw_indexed(modus_doom_host->ctx, scene_pixels, modus_palette_bgra);
-    if (scene && !reported_scene) {
+    if (scene && !demoplayback && !reported_scene) {
       printf("scene %dx%d\n", RENDER_WIDTH, RENDER_HEIGHT);
       reported_scene = 1;
     }

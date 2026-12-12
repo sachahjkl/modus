@@ -72,7 +72,12 @@ int modus_doom_init(const Modus_Doom_Host *host) {
   return MODUS_DOOM_OK;
 }
 
-int modus_doom_tick(void) {
+int modus_due_tics;
+extern int frame_fraction;
+
+int modus_doom_tick(int tics, int fraction) {
+  modus_due_tics = tics;
+  frame_fraction = fraction;
   if (thin_libc_jump_set(modus_exit_jump_buffer)) {
     modus_libc_flush_log();
     return modus_exit_status == 0 ? MODUS_DOOM_QUIT : MODUS_DOOM_ERROR;

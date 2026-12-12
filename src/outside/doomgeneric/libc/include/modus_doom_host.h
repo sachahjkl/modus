@@ -29,6 +29,9 @@ typedef struct {
   Modus_Alloc_Proc               *alloc;
   Modus_Log_Proc                 *log_line;
   Modus_Draw_Indexed_Proc        *draw_indexed;
+  void (*rotate_view)(uint8_t *, uint8_t *, int, int, int *, int *);
+  void (*column)(uint8_t *, const uint8_t *, const uint8_t *, unsigned, unsigned, int);
+  void (*span)(uint8_t *, const uint8_t *, const uint8_t *, unsigned, unsigned, int);
   Modus_Ticks_Ms_Proc            *ticks_ms;
   Modus_Sleep_Ms_Proc            *sleep_ms;
   Modus_Poll_Key_Proc            *poll_key;
@@ -72,6 +75,6 @@ extern int   modus_exit_status;
 
 // C entry points called from Odin.
 int modus_doom_init(const Modus_Doom_Host *host);
-int modus_doom_tick(void);
+int modus_doom_tick(int tics, int fraction);
 
 #endif

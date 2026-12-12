@@ -1377,10 +1377,12 @@ check_kino :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder: string, st
 	return true
 }
 check_gameplay :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder: string, start: int, timeout_ms: i64) -> bool {
+	// The first presentation can belong to the startup wipe.
+	cursor := qemu_session_wait_for(arena, sess, "[doom] Ready for input", start, timeout_ms) or { return false }
 	for key in ([?]string{"esc", "ret", "ret", "ret"}) {
 		if !qmp_send_key_name(arena, sess, key, false) do return false
 	}
-	cursor := qemu_session_wait_for(arena, sess, "[doom] #00000000:8aa449 7363656e652036343078343030", start, timeout_ms) or {
+	cursor = qemu_session_wait_for(arena, sess, "[doom] #00000000:8aa449 7363656e65203132383078383030", cursor, timeout_ms) or {
 		print_session_failure(arena, "doom", sess)
 		_ = capture_application(arena, sess, folder, "menu")
 		return false

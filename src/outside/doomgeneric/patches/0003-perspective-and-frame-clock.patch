@@ -1,0 +1,221 @@
+--- a/doomgeneric/i_video.h
++++ b/doomgeneric/i_video.h
+@@ -30,2 +30,4 @@
+-#define RENDER_WIDTH (2 * SCREENWIDTH)
+-#define RENDER_HEIGHT (2 * SCREENHEIGHT)
++#define RENDER_SCALE 4
++#define RENDER_WIDTH (RENDER_SCALE * SCREENWIDTH)
++#define RENDER_HEIGHT (RENDER_SCALE * SCREENHEIGHT)
++void R_RotateView(void);
+--- a/doomgeneric/r_draw.c
++++ b/doomgeneric/r_draw.c
+@@ -41,1 +41,1 @@
+-#define MAXWIDTH			1120
++#define MAXWIDTH			RENDER_WIDTH
+@@ -42,1 +42,1 @@
+-#define MAXHEIGHT			832
++#define MAXHEIGHT			RENDER_HEIGHT
+@@ -790,1 +790,1 @@
+-    for (i=0 ; i<2*width ; i++)
++    for (i=0 ; i<RENDER_SCALE*width ; i++)
+@@ -791,1 +791,1 @@
+-        columnofs[i] = 2*viewwindowx + i;
++        columnofs[i] = RENDER_SCALE*viewwindowx + i;
+@@ -800,1 +800,1 @@
+-    for (i=0 ; i<2*height ; i++)
++    for (i=0 ; i<RENDER_SCALE*height ; i++)
+@@ -801,1 +801,1 @@
+-        ylookup[i] = scene_pixels + (i+2*viewwindowy)*RENDER_WIDTH;
++        ylookup[i] = scene_pixels + (i+RENDER_SCALE*viewwindowy)*RENDER_WIDTH;
+--- a/doomgeneric/r_main.c
++++ b/doomgeneric/r_main.c
+@@ -25,1 +25,3 @@
+-#include <stdlib.h>
++#include <stdlib.h>
++#include <modus_doom_host.h>
++#include "doomstat.h"
+@@ -553,1 +555,1 @@
+-    focallength = FixedDiv (centerxfrac,
++    focallength = FixedDiv (projection,
+@@ -558,1 +560,1 @@
+-	if (finetangent[i] > FRACUNIT*2)
++	if (finetangent[i] > FRACUNIT*8)
+@@ -560,1 +562,1 @@
+-	else if (finetangent[i] < -FRACUNIT*2)
++	else if (finetangent[i] < -FRACUNIT*8)
+@@ -578,3 +580,4 @@
+-    for (x=0;x<=viewwidth;x++)
+-    {
+-	i = 0;
++    // The inverse table is monotone. Visit each angle once per pitch.
++    i = 0;
++    for (x=viewwidth;x>=0;x--)
++    {
+@@ -667,11 +670,68 @@
+-static void R_SetHorizon(void)
+-{
+-    int i;
+-    centery = renderheight / 2 + viewlook * renderheight / (3 * SCREENHEIGHT);
+-    centeryfrac = centery * FRACUNIT;
+-    for (i = 0; i < renderheight; ++i)
+-    {
+-        fixed_t distance = (i - centery) * FRACUNIT + FRACUNIT / 2;
+-        yslope[i] = FixedDiv((viewwidth << detailshift) / 2 * FRACUNIT, abs(distance));
+-    }
+-}
++static fixed_t from_x, from_y, from_z;
++static angle_t from_angle;
++static int from_pitch, from_level;
++int frame_fraction = FRACUNIT;
++
++void R_SavePose(void)
++{
++    player_t *p = &players[displayplayer];
++    from_level = gamestate == GS_LEVEL && p->mo && leveltime > 0;
++    if (!from_level) return;
++    from_x = p->mo->x;
++    from_y = p->mo->y;
++    from_z = p->viewz;
++    from_angle = p->mo->angle;
++    from_pitch = viewlook;
++}
++
++static int pitch;
++static int source_y[RENDER_HEIGHT], source_step[RENDER_HEIGHT];
++static byte rotated[RENDER_WIDTH * RENDER_HEIGHT];
++
++static void R_SetHorizon(void)
++{
++    static int old_pitch = -999, old_width, old_height, old_detail;
++    int i, h = renderheight / 2, f = centerx << detailshift;
++    int tilt = pitch < 0 ? -pitch : pitch;
++    int angle = tilt * (FINEANGLES / 8) / SCREENHEIGHT;
++    int c = angle ? finecosine[angle] : FRACUNIT;
++    int s = angle ? finesine[angle] : 0;
++    int nearest = c - h * s / f;
++    int farthest = c + h * s / f;
++    int focal = FixedMul(nearest, farthest);
++    if (focal > nearest) focal = nearest;
++    if (pitch < 0) s = -s;
++    projection = centerx * focal;
++    centery = h + (int)(((long long)f * f + h * h) * s * c /
++                        ((long long)f * nearest * farthest) * focal / FRACUNIT);
++    centeryfrac = centery * FRACUNIT;
++    if (old_pitch == pitch && old_width == viewwidth && old_height == renderheight && old_detail == detailshift)
++        return;
++    old_pitch = pitch;
++    old_width = viewwidth;
++    old_height = renderheight;
++    old_detail = detailshift;
++    R_InitTextureMapping();
++    for (i = 0; i < viewwidth; ++i)
++        distscale[i] = FixedDiv(FRACUNIT, abs(finecosine[xtoviewangle[i] >> ANGLETOFINESHIFT]));
++    for (i = 0; i < renderheight; ++i)
++    {
++        fixed_t distance = (i - centery) * FRACUNIT + FRACUNIT / 2;
++        yslope[i] = FixedDiv(projection << detailshift, abs(distance));
++        int y = 2*i+1-2*h;
++        int forward = 2*f*c + y*s;
++        int step = (int)((long long)2*f*focal*FRACUNIT / forward);
++        if (step > FRACUNIT) step = FRACUNIT;
++        int row = centery + (int)(((long long)(y*c-2*f*s)*step + (long long)FRACUNIT*FRACUNIT*2*h) >> 33) - h;
++        source_y[i] = row < 0 ? 0 : row >= renderheight ? renderheight-1 : row;
++        source_step[i] = step;
++    }
++}
++
++void R_RotateView(void)
++{
++    if (!pitch) return;
++    int width = viewwidth << detailshift;
++    byte *origin = scene_pixels + RENDER_SCALE*(viewwindowy*RENDER_WIDTH+viewwindowx);
++    modus_doom_host->rotate_view(origin, rotated, width, renderheight, source_y, source_step);
++}
+@@ -701,2 +761,2 @@
+-    renderheight = viewheight * 2;
+-    viewwidth = (scaledviewwidth * 2) >> detailshift;
++    renderheight = viewheight * RENDER_SCALE;
++    viewwidth = (scaledviewwidth * RENDER_SCALE) >> detailshift;
+@@ -838,1 +898,13 @@
+-    viewz = player->viewz;
++    viewz = player->viewz;
++    pitch = viewlook;
++    if (from_level && leveltime > 1 &&
++        abs((int)(viewx/FRACUNIT) - from_x/FRACUNIT) < 64 &&
++        abs((int)(viewy/FRACUNIT) - from_y/FRACUNIT) < 64 &&
++        abs((int)(viewz/FRACUNIT) - from_z/FRACUNIT) < 64)
++    {
++        viewx = from_x + FixedMul(viewx-from_x,frame_fraction);
++        viewy = from_y + FixedMul(viewy-from_y,frame_fraction);
++        viewz = from_z + FixedMul(viewz-from_z,frame_fraction);
++        viewangle = from_angle + FixedMul((int)(viewangle-viewangleoffset-from_angle),frame_fraction) + viewangleoffset;
++        pitch = from_pitch + (viewlook-from_pitch)*frame_fraction/FRACUNIT;
++    }
+--- a/doomgeneric/r_plane.c
++++ b/doomgeneric/r_plane.c
+@@ -200,1 +200,1 @@
+-    basexscale = FixedDiv (finecosine[angle],centerxfrac);
++    basexscale = FixedDiv (finecosine[angle],projection);
+@@ -201,1 +201,1 @@
+-    baseyscale = -FixedDiv (finesine[angle],centerxfrac);
++    baseyscale = -FixedDiv (finesine[angle],projection);
+--- a/doomgeneric/r_things.c
++++ b/doomgeneric/r_things.c
+@@ -975,1 +975,2 @@
+-    // draw the psprites on top of everything
++    R_RotateView();
++    // draw the psprites on top of everything
+--- a/doomgeneric/d_main.c
++++ b/doomgeneric/d_main.c
+@@ -410,3 +410,11 @@
+-    TryRunTics (); // will run at least one tic
+-
+-    S_UpdateSounds (players[consoleplayer].mo);// move positional sounds
++    // The host advances the simulation separately from presentation.
++    extern void R_SavePose(void);
++    extern boolean singletics;
++    extern int modus_due_tics;
++    singletics = true;
++    while (modus_due_tics > 0) {
++        R_SavePose();
++        TryRunTics();
++        S_UpdateSounds(players[consoleplayer].mo);
++        --modus_due_tics;
++    }
+--- a/doomgeneric/r_draw.c
++++ b/doomgeneric/r_draw.c
+@@ -24,1 +24,2 @@
+-#include "doomdef.h"
++#include "doomdef.h"
++#include <modus_doom_host.h>
+@@ -133,13 +134,1 @@
+-    // Inner loop that does the actual texture mapping,
+-    //  e.g. a DDA-lile scaling.
+-    // This is as fast as it gets.
+-    do 
+-    {
+-	// Re-map color indices from wall texture column
+-	//  using a lighting/special effects LUT.
+-	*dest = dc_colormap[dc_source[(frac>>FRACBITS)&127]];
+-	
+-	dest += RENDER_WIDTH;
+-	frac += fracstep;
+-	
+-    } while (count--); 
++    modus_doom_host->column(dest, dc_source, dc_colormap, frac, fracstep, count+1);
+@@ -626,14 +615,1 @@
+-    do
+-    {
+-	// Calculate current texture index in u,v.
+-        ytemp = (position >> 4) & 0x0fc0;
+-        xtemp = (position >> 26);
+-        spot = xtemp | ytemp;
+-
+-	// Lookup pixel from flat texture tile,
+-	//  re-index using light/colormap.
+-	*dest++ = ds_colormap[ds_source[spot]];
+-
+-        position += step;
+-
+-    } while (count--);
++    modus_doom_host->span(dest, ds_source, ds_colormap, position, step, count+1);

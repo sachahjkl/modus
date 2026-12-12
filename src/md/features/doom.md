@@ -10,7 +10,7 @@ The vector form follows [`docs/SIMD.md`](../../../docs/SIMD.md), "1. The rule of
 - **No host imports.** The Odin shell imports `base:` and `modus:` packages only.
 - **Byte-for-byte identical SIMD.** The SSE2 palette-to-BGRA32 blit keeps a scalar twin that produces the same bytes for every input.
 - **No unbreakable input capture.** Opt-in pointer lock hides the desktop cursor and routes relative motion, while `Super` always releases lock and the bar shows the active lock indicator.
-- **Deterministic timing and silent fallback.** Frame pacing runs on `system.nanoseconds()` at 35 Hz (`28_571_428 ns` per tic), and the module runs silent when no sound device is present.
+- **Independent clocks.** Simulation and sound advance at 35 Hz. A separate frame clock interpolates the camera between tics.
 - **Bounded memory and storage reads.** WAD data streams through `storage.read_range` in 56 KiB chunks inside the storage call region limit, with no hidden copies.
 - **Doom that starts.** A principal starts `doom` from the start menu and plays with no setup: no WAD to find, copy or grant first.
 - **No ambient access** ([`docs/PROPERTIES.md`](../../../docs/PROPERTIES.md), "20. No ambient access: the other holes to close"). `doom` reads the shipped game data through a grant of its start grant set, never through a search of the image.
@@ -21,17 +21,19 @@ The vector form follows [`docs/SIMD.md`](../../../docs/SIMD.md), "1. The rule of
 
 The Doom module pairs a small Odin shell with freestanding C `doomgeneric` sources compiled into the same module. The Odin shell owns the window lifecycle, event loop, timing, storage reads, palette conversion, and optional sound output. The C engine calls a small set of `cdecl` bridge procedures implemented in Odin (`DG_Init`, `DG_DrawFrame`, `DG_SleepMs`, `DG_GetTicksMs`, `DG_GetKey`, and WAD read hooks).
 
-### Direct 640 x 400 surface and SSE2 palette blit
+### Perspective at 1280 × 800
 
-The renderer samples columns and spans on a 640 × 400 grid. The view and the output window have independent dimensions. WAD patches, menus, wipes and the status bar keep their 320 × 200 coordinate space. A coverage mask distinguishes opaque overlay pixels from the scene, even for palette index zero. A wipe takes a logical snapshot. A normal frame retains all four scene samples per logical pixel.
+The renderer samples columns and spans on a 1280 × 800 grid. The view and the output window have independent dimensions. WAD patches, menus, wipes and the status bar keep their 320 × 200 coordinate space. A coverage mask distinguishes opaque overlay pixels from the scene, even for palette index zero. A wipe takes a logical snapshot. A normal frame retains all sixteen scene samples per logical pixel.
 
-Vertical pointer motion shifts the horizon. Recompute the floor and ceiling projection when the horizon changes. Keep the foreground overlay centered. Clamp the offset to one third of the view height so both planes retain visible rows. Level entry resets the horizon. This changes only the view; mouse motion never adds forward movement.
+Pitch rotates the view rays. The BSP needs vertical columns, so draw a wider level view, then reproject it before drawing the foreground. All rays on one output row share the same forward component. This gives one source row and a constant horizontal step. Fit the source frustum to the rotated corners. Limit pitch to one eighth turn either way so every ray stays in the forward half-space. A horizon shift alone keeps walls parallel and fails this projection.
+
+The C engine supplies column and span coordinates. Formula runs the pixel loops and the row reprojection so the native C compiler needs no optimizer. Both sides use the same packed texture coordinates.
 
 On `amd64`, the blit converts pixels in groups of four using `#simd[4]u32` stores from `base:intrinsics`, with a scalar twin for tail pixels, non-`amd64` targets, and host reference tests. Host tests compare both forms across widths 0 to 67, unaligned offsets, and guard words.
 
-### Explicit 35 Hz frame pacing
+### Frame pacing
 
-Doom runs its game simulation at 35 tics per second (`28_571_428 ns` per frame). The shell computes the next frame deadline from `system.nanoseconds()` and waits on the display ring with that deadline, draining all pending key and pointer events before each tic.
+The shell requests up to 120 frames per second. It advances the engine by whole tics and passes the fractional remainder to the renderer. The camera interpolates position, facing and pitch. A level change or a teleport snaps the view to the new pose. Menus and transitions retain the original clock.
 
 ### Chunked 56 KiB WAD reads
 
@@ -105,7 +107,7 @@ Built:
 - Compositor pointer-lock state machine, `Pointer locked (Super)` bar mark, `Super` and `Ctrl+Shift+Escape` release, and game shortcut bypass.
 - Browser machine optional pointer lock, optional `.Sound_Device` silent launch on soundless machines, and `qmp_key_state_command` for held keys.
 - Freedoom Phase 1 in the main and release boot images as `freedoom/freedoom1.wad`, the read-only tree `freedoom` in the start grant set of `doom`, the WAD order (private store, then the shipped WAD), and the part `doom` of the machine test, which starts `doom` from the start menu with an empty data disk.
-- Native `doom` application module (`src/modules/applications/doom/` + `src/outside/doomgeneric/`): pinned `doomgeneric` C engine with limit-removing patch, freestanding thin libc, zero-copy memory-mapped WAD loaded at startup via 56 KiB `storage.read_range` chunks, SSE2 `#simd[4]u32` palette-to-BGRA32 blitter with byte-identical scalar twin, 35 Hz frame pacing, WASD/arrow/mouse pointer-lock input, optional 48 kHz stereo DMX SFX mixing over `timed_stream`, and `doom` QEMU machine test scenario.
+- Native `doom` application module (`src/modules/applications/doom/` + `src/outside/doomgeneric/`): pinned `doomgeneric` C engine with limit-removing patch, freestanding thin libc, zero-copy memory-mapped WAD loaded at startup via 56 KiB `storage.read_range` chunks, SSE2 `#simd[4]u32` palette-to-BGRA32 blitter with byte-identical scalar twin, 35 Hz simulation with interpolated presentation, WASD/arrow/mouse pointer-lock input, optional 48 kHz stereo DMX SFX mixing over `timed_stream`, and `doom` QEMU machine test scenario.
 
 Left:
 - Live QEMU and browser machine execution verification of the Doom module.

@@ -2,7 +2,7 @@
 //
 // **What it is for.** Runs classic Doom directly on modus with no POSIX layer
 // and no guest machine (src/md/features/doom.md). The Odin shell owns the
-// 640x400 window, SSE2 palette blit, 35 Hz frame pacing, 56 KiB chunked WAD
+// 1280x800 scene, SSE2 palette blit, 35 Hz simulation, 56 KiB chunked WAD
 // reads from the private store, opt-in pointer lock, and optional 48 kHz
 // stereo DMX sound mixing.
 //
@@ -46,7 +46,9 @@ TIC_NANOSECONDS :: u64(28_571_428)
 // Plan value: cap catch-up tics per loop iteration so a host pause never spirals.
 MAX_CATCHUP_TICS :: 4
 
-// Plan value: report measured FPS every 35 rendered frames (once per second at 35 Hz).
+// Plan value: target 120 Hz for smooth motion between simulation tics.
+FRAME_NANOSECONDS :: u64(1_000_000_000 / 120)
+// Plan value: average 35 presentations to smooth individual frame times.
 FPS_REPORT_INTERVAL :: u64(35)
 
 // Closed result set crossing the C/Odin border from modus_doom_init / modus_doom_tick.
@@ -61,6 +63,9 @@ Doom_Host :: struct {
 	alloc:               proc "c" (ctx: rawptr, size: u64, alignment: u64) -> rawptr,
 	log_line:            proc "c" (ctx: rawptr, text: [^]u8, length: u64),
 	draw_indexed:        proc "c" (ctx: rawptr, pixels: [^]u8, palette_bgra: [^]u32),
+	rotate_view:         proc "c" (origin, scratch: [^]u8, width, height: i32, rows, steps: [^]i32),
+	column:              proc "c" (dst, source, light: [^]u8, position, step: u32, count: i32),
+	span:                proc "c" (dst, source, light: [^]u8, position, step: u32, count: i32),
 	ticks_ms:            proc "c" (ctx: rawptr) -> u32,
 	sleep_ms:            proc "c" (ctx: rawptr, ms: u32),
 	poll_key:            proc "c" (ctx: rawptr, pressed: ^i32, doom_key: ^u8) -> i32,
@@ -80,7 +85,7 @@ Doom_Host :: struct {
 	sound_mix_tic:       proc "c" (ctx: rawptr),
 	ctx:                 rawptr,
 }
-#assert(size_of(Doom_Host) == 21 * 8)
+#assert(size_of(Doom_Host) == 24 * 8)
 
 Doom_State :: struct {
 	window:              display.Window,
@@ -220,6 +225,45 @@ host_log_line :: proc "c" (ctx: rawptr, text: [^]u8, length: u64) {
 	}
 	bounded := min(int(length), LOG_LINE_FIELD_BYTES - 1)
 	system.log_fact(.Info, Engine_Log{line = value_kinds.text_field(string(text[:bounded]), LOG_LINE_FIELD_BYTES)})
+}
+
+@(private = "file")
+// The engine wraps column coordinates at 128 texels in 16.16 format.
+host_column :: proc "c" (dst, source, light: [^]u8, position, step: u32, count: i32) {
+	p := position
+	for i in 0 ..< int(count) {
+		dst[i*DOOM_WIDTH] = light[source[(p>>16)&127]]
+		p += step
+	}
+}
+
+@(private = "file")
+// Each half of a flat coordinate contains six texel bits and ten fractional bits.
+host_span :: proc "c" (dst, source, light: [^]u8, position, step: u32, count: i32) {
+	p := position
+	for i in 0 ..< int(count) {
+		dst[i] = light[source[(p>>26) | ((p>>4)&0xfc0)]]
+		p += step
+	}
+}
+
+@(private = "file")
+// Sample into a separate image because a later row can read the same source.
+host_rotate_view :: proc "c" (origin, scratch: [^]u8, width, height: i32, rows, steps: [^]i32) {
+	w := int(width)
+	for y in 0 ..< int(height) {
+		src := origin[int(rows[y])*DOOM_WIDTH:]
+		dst := scratch[y*w:]
+		step := int(steps[y])
+		u := w/2*(65536-step)+step/2
+		for x in 0 ..< w {
+			dst[x] = src[u>>16]
+			u += step
+		}
+	}
+	for y in 0 ..< int(height) {
+		copy(origin[y*DOOM_WIDTH:y*DOOM_WIDTH+w],scratch[y*w:y*w+w])
+	}
 }
 
 @(private = "file")
@@ -548,6 +592,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		alloc               = host_alloc,
 		log_line            = host_log_line,
 		draw_indexed        = host_draw_indexed,
+		rotate_view         = host_rotate_view,
+		column              = host_column,
+		span                = host_span,
 		ticks_ms            = host_ticks_ms,
 		sleep_ms            = host_sleep_ms,
 		poll_key            = host_poll_key,
@@ -575,37 +622,30 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.stop(init_result == .Quit ? .Done : .Failed)
 	}
 
-	next_tic_ns := system.nanoseconds() + TIC_NANOSECONDS
+	last := system.nanoseconds()
+	system.log(.Info,"Ready for input")
+	next_frame := last
+	remainder := u64(0)
 	for !state.quit_requested {
 		events_drain(&state)
-		if state.quit_requested {
-			break
-		}
+		if state.quit_requested do break
 		now := system.nanoseconds()
-		if now < next_tic_ns {
-			remaining_ms := (next_tic_ns - now) / 1_000_000
-			if remaining_ms > 0 {
-				_ = display.wait(&state.window, system.time() + remaining_ms)
-				continue
-			}
+		if now < next_frame {
+			_ = display.wait(&state.window, (next_frame+999_999)/1_000_000)
+			continue
 		}
-		tics := 0
-		for tics < MAX_CATCHUP_TICS && !state.quit_requested {
-			step_result, step_known := doom_step_result_of_word(modus_doom_tick())
-			if !step_known || step_result != .Ok {
-				reason := step_result == .Quit ? "quit" : "runtime error"
-				system.log_fact(.Info, Engine_Stopped{reason = value_kinds.text_field(reason, REASON_FIELD_BYTES)})
-				system.stop(step_result == .Quit ? .Done : .Failed)
-			}
-			next_tic_ns += TIC_NANOSECONDS
-			tics += 1
-			if system.nanoseconds() < next_tic_ns {
-				break
-			}
-		}
-		// Resynchronize after long stalls rather than running unbounded catch-up tics.
-		if now_after := system.nanoseconds(); next_tic_ns + TIC_NANOSECONDS * MAX_CATCHUP_TICS < now_after {
-			next_tic_ns = now_after + TIC_NANOSECONDS
+		next_frame = now + FRAME_NANOSECONDS
+		remainder += now-last
+		last = now
+		tics := min(remainder/TIC_NANOSECONDS,u64(MAX_CATCHUP_TICS))
+		remainder %= TIC_NANOSECONDS
+		// The engine uses 16 fractional bits for camera coordinates.
+		fraction := i32(remainder*65536/TIC_NANOSECONDS)
+		step_result, step_known := doom_step_result_of_word(modus_doom_tick(i32(tics),fraction))
+		if !step_known || step_result != .Ok {
+			reason := step_result == .Quit ? "quit" : "runtime error"
+			system.log_fact(.Info, Engine_Stopped{reason = value_kinds.text_field(reason, REASON_FIELD_BYTES)})
+			system.stop(step_result == .Quit ? .Done : .Failed)
 		}
 	}
 
