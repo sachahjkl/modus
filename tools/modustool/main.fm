@@ -15,8 +15,8 @@ site_rt :: #import "site/rt"
 MAIN_ARENA_BYTES :: 1024 * 1024 * 1024
 
 // Command summary table shown in the site's reference page for modustool.
-site_tool_commands :: proc() -> [27]site_foundation.Command {
-	return [27]site_foundation.Command{
+site_tool_commands :: proc() -> [28]site_foundation.Command {
+	return [28]site_foundation.Command{
 		{name = "help", about = "show the commands of modustool"},
 		{name = "version", about = "show modustool and system release version"},
 		{name = "check", about = "run static repository checks"},
@@ -26,6 +26,7 @@ site_tool_commands :: proc() -> [27]site_foundation.Command {
 		{name = "module-build", about = "build an external Formula module against the public SDK"},
 		{name = "sdk-check", about = "build and verify all outside-module SDK examples"},
 		{name = "cache-server", about = "run the BLAKE3 HTTP Lex object cache server"},
+		{name = "cache-formula", about = "publish or verify the compiler fixed point"},
 		{name = "cache-serve", about = "serve the Modus TCP/QUIC object cache and HTTP status page"},
 		{name = "machine", about = "run live headless QEMU/OVMF machine scenarios"},
 		{name = "browser-machine", about = "build and boot the WebAssembly browser machine"},
@@ -90,6 +91,7 @@ print_help :: proc() {
 	commands.out_str("  sdk-check                            Build & verify all 5 outside-module SDK examples\n")
 	commands.out_str("  cache-server [--listen=ADDR] [--dir=DIR] [--max-requests=N]\n")
 	commands.out_str("                                       Run pure-Formula BLAKE3 HTTP Lex object cache server\n")
+	commands.out_str("  cache-formula publish|verify --endpoint=IP:PORT [--signer-key PATH]\n")
 	commands.out_str("  cache-serve --dir DIR [--listen ADDR] [--status-listen ADDR] [--endpoint ADDR] [--site URL] [--authorized-key PATH]...\n")
 	commands.out_str("                                       Serve Modus TCP/QUIC object cache with Ed25519 verification & HTTP status\n")
 	commands.out_str("  machine <boot|formula|console|desktop|bootstrap_chain|list|all> [--timeout=N]\n")
@@ -184,6 +186,8 @@ main :: proc() -> int {
 		return commands.cmd_sdk_check(&arena, opts)
 	case .Cache_Server:
 		return commands.cmd_cache_server(&arena, opts)
+	case .Cache_Formula:
+		return commands.cmd_cache_formula(&arena, opts)
 	case .Cache_Serve:
 		return commands.cmd_cache_serve(&arena, opts)
 	case .Machine:

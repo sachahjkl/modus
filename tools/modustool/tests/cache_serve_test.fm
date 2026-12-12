@@ -17,6 +17,7 @@
 #collection sysmod "../../../src/modules/system"
 
 #import "../commands"
+pr :: #import "modus:contract/plans_recipes"
 m_blake3 :: #import "modus:contract/blake3"
 m_errors :: #import "modus:contract/errors"
 object_cache :: #import "modus:contract/object_cache"
@@ -618,6 +619,24 @@ test_cache_serve_tcp_quic_and_http_live :: proc(t: ^testing.T, arena: ^memory.Ar
 		nf_resp, nfok := test_http_get(arena, running.status_running.bound_address, "/does-not-exist")
 		testing.expect(t, nfok)
 		testing.expect(t, strings.has_prefix(nf_resp, "HTTP/1.1 404 Not Found"))
+	}
+
+	// Cross the frame boundary and read the realisation on a new connection.
+	{
+		manifest := transmute([]u8)string("source hashes")
+		module := memory.arena_allocate_bytes(arena, object_cache.FRAME_PAYLOAD_BYTES + 1, 8) or { testing.expect(t, false); return }
+		module[len(module)-1] = 9
+		spec := pr.Recipe_Spec{builder_hash = m_blake3.hash(module), input_count = 1, output_kind = .Blob}
+		spec.inputs[0] = pr.recipe_input_make("sources", .Blob, m_blake3.hash(manifest)) or { testing.expect(t, false); return }
+		buffer := memory.arena_allocate_bytes(arena, pr.MAX_RECIPE_OBJECT_BYTES, 8) or { testing.expect(t, false); return }
+		size := pr.recipe_object_encode(&spec, buffer) or { testing.expect(t, false); return }
+		recipe := buffer[:size]
+		problem := commands.cache_formula_exchange(arena, running.tcp_bound, auth_pub, &auth_priv, manifest, recipe, module)
+		testing.expectf(t, problem == "", "publish: {}", problem)
+		other := auth_pub
+		other[0] += 1
+		testing.expect(t, len(commands.cache_formula_exchange(arena, running.tcp_bound, other, nil, manifest, recipe, module)) > 0)
+		testing.expect(t, commands.cache_formula_exchange(arena, running.tcp_bound, auth_pub, nil, manifest, recipe, module) == "")
 	}
 }
 

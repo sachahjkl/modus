@@ -1,5 +1,7 @@
 #module commands
 
+pr :: #import "modus:contract/plans_recipes"
+
 #import "formula_compiler:checker"
 #import "std:collections"
 #import "std:hash/blake3"
@@ -56,6 +58,39 @@ probe_paths :: proc(arena: ^memory.Arena, names: ^collections.Array(string), roo
 	return true
 }
 
+// The manifest is a sequence of fixed-width digests, in the order of the closed source table.
+compiler_receipt :: proc(arena: ^memory.Arena, paths: []string, driver: string, compiler: []u8, release: bool, work_dir: string) -> ([]u8, bool) {
+	sort_strings(paths)
+	manifest := memory.arena_allocate_bytes(arena, (len(paths) + 1) * 2 * size_of(blake3.Digest), 8) or { return nil, false }
+	root := blake3.hash(driver)
+	library := blake3.hash("vendor/std")
+	copy(manifest, root[:])
+	copy(manifest[len(root):], library[:])
+	end := len(root) + len(library)
+	for path, index in paths {
+		if index > 0 && paths[index - 1] == path do continue
+		bytes := read_file_bytes(arena, path) or { return nil, false }
+		name := blake3.hash(path)
+		content := blake3.hash(bytes)
+		copy(manifest[end:], name[:])
+		end += len(name)
+		copy(manifest[end:], content[:])
+		end += len(content)
+	}
+	spec := pr.Recipe_Spec{builder_hash = blake3.hash(compiler), output_kind = .Blob, input_count = 1, arguments_length = 1}
+	spec.arguments[0] = 1 if release else 0
+	spec.inputs[0] = pr.recipe_input_make("sources", .Blob, blake3.hash(manifest[:end])) or { return nil, false }
+	encoded := memory.arena_allocate_bytes(arena, pr.MAX_RECIPE_OBJECT_BYTES, 8) or { return nil, false }
+	count := pr.recipe_object_encode(&spec, encoded) or { return nil, false }
+	manifest_path := join_path(arena, work_dir, "formula.manifest") or { return nil, false }
+	recipe_path := join_path(arena, work_dir, "formula.recipe") or { return nil, false }
+	if os.write_entire_file(manifest_path, manifest[:end]) != .None || os.write_entire_file(recipe_path, encoded[:count]) != .None do return nil, false
+	hash := pr.recipe_hash(&spec) or { return nil, false }
+	result := memory.arena_allocate_bytes(arena, len(hash), 8) or { return nil, false }
+	copy(result, hash[:])
+	return result, true
+}
+
 build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: string, release: bool, catalog: []Module_Desc, modules, boot_inputs: []Boot_Image_File) -> (Boot_Image_File, bool) {
 	since := os.monotonic_nanoseconds()
 	alloc := memory.arena_allocator(arena)
@@ -80,6 +115,8 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 	}
 	compiler := read_file_bytes(arena, compiler_path) or { return {}, false }
 	if collections.append(&inputs, Boot_Image_File{name = "formula.module", data = compiler}) != .None do return {}, false
+	receipt := compiler_receipt(arena, collections.to_slice(&compiler_names), driver, compiler, release, work_dir) or { return {}, false }
+	if collections.append(&inputs, Boot_Image_File{name = "formula.recipe.hash", data = receipt}) != .None do return {}, false
 	formula_phase(arena, &since, "  Linux Formula compiler")
 	if !probe_paths(arena, &names, WORK_SRC_VIEW + "/modus_boot_build.fm", "Freestanding") ||
 	   !probe_paths(arena, &names, WORK_SRC_VIEW + "/boot", "Freestanding") do return {}, false

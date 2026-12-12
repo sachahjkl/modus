@@ -8,6 +8,10 @@ The public object cache ran empty: it accepts an upload only from a key of `--au
 
 ## The chosen form
 
+### The compiler fixed point
+
+The machine run records the canonical recipe and the source manifest beside the driver. The host writes the ordered pairs of path and content hashes. The native process recomputes the recipe hash from its own inputs and refuses a mismatch. Publication requires a successful fixed point. Only the publisher reads the signing key. It checks the public key before signing, uploads the manifest, recipe and module, then signs the realisation. A reader verifies the signer, recipe, output kind, hash and each frame against the local reference. An interrupted upload cannot publish a realisation before its objects.
+
 ### The cache signing key
 
 A key of its own, an Ed25519 key pair, separate from the signing key and from the release signing key.

@@ -1,0 +1,133 @@
+#module commands
+
+#import "std:memory"
+#import "std:hash/blake3"
+#import "std:net/socket"
+#import "std:temporal"
+net :: #import "std:net/address"
+cache :: #import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+ed25519 :: #import "modus:cryptography/ed25519"
+crypto_compat :: #import "modus:cryptography/compatibility_crypto"
+
+Cache_Connection :: struct {
+	stream: socket.Tcp_Stream,
+	send, receive: []u8,
+}
+
+cache_exchange :: proc(client: ^Cache_Connection, request: cache.Cache_Request) -> (cache.Cache_Response, bool) {
+	size := cache.encode_request(&request, client.send) or { return {}, false }
+	if socket.tcp_write_all(client.stream, client.send[:size]) != .None do return {}, false
+	header := client.receive[:cache.FRAME_HEADER_SIZE]
+	if ok, _ := cs_tcp_read_exact(client.stream, header, false); !ok do return {}, false
+	kind, _, length, problem := cache.inspect_response_header(header)
+	if problem != .None || kind != request.kind || length > len(client.receive) - len(header) do return {}, false
+	frame := client.receive[:len(header)+length]
+	if ok, _ := cs_tcp_read_exact(client.stream, frame[len(header):], false); !ok do return {}, false
+	reply := cache.decode_response(frame) or { return {}, false }
+	return reply, reply.status == .Ok || reply.status == .Busy
+}
+
+cache_upload_blob :: proc(client: ^Cache_Connection, data: []u8, key: ^ed25519.Private_Key, public: [32]u8) -> bool {
+	hash := blake3.hash(data)
+	request := cache.Cache_Request{kind = .Put_Object, object_kind = .Blob, object_hash = hash, object_size = u64(len(data)), uploader_public_key = public}
+	message := cache.put_object_signing_bytes(.Blob, hash, request.object_size, public) or { return false }
+	ed25519.sign(key, message[:], request.uploader_signature[:])
+	reply := cache_exchange(client, request) or { return false }
+	if reply.status != .Ok do return false
+	if reply.put_state == .Already_Present do return true
+	if reply.put_state != .Accept_Frames do return false
+	for offset := 0; offset < len(data); offset += cache.FRAME_PAYLOAD_BYTES {
+		payload := data[offset:min(len(data), offset + cache.FRAME_PAYLOAD_BYTES)]
+		frame := cache_exchange(client, {kind = .Put_Object_Frame, object_kind = .Blob, object_hash = hash, offset = u64(offset), payload = payload}) or { return false }
+		if frame.status != .Ok do return false
+	}
+	return true
+}
+
+cache_check_blob :: proc(client: ^Cache_Connection, expected: []u8) -> bool {
+	hash := blake3.hash(expected)
+	progress: u64
+	for offset := 0; offset < len(expected); {
+		reply := cache_exchange(client, {kind = .Get_Object, object_kind = .Blob, object_hash = hash, offset = u64(offset)}) or { return false }
+		if reply.status == .Busy {
+			count := cache.object_frame_count(u64(len(expected))) or { return false }
+			if reply.frame_count != count || reply.frames_built <= progress || reply.frames_built > count do return false
+			progress = reply.frames_built
+			continue
+		}
+		if reply.object_kind != .Blob || reply.offset != u64(offset) || reply.object_size != u64(len(expected)) do return false
+		index := u64(offset / cache.FRAME_PAYLOAD_BYTES)
+		if cache.object_frame_verify(.Blob, hash, reply.object_size, index, reply.proof, reply.payload) != .Trust_By_Hash do return false
+		if len(reply.payload) == 0 || len(reply.payload) > len(expected) - offset do return false
+		if !memory.bytes_equal(reply.payload, expected[offset:offset+len(reply.payload)]) do return false
+		offset += len(reply.payload)
+	}
+	return true
+}
+
+// Publish the signed record last. A reader must be able to retrieve every object it names.
+cache_formula_exchange :: proc(arena: ^memory.Arena, address: net.Socket_Address, public: [32]u8, key: ^ed25519.Private_Key, manifest, recipe, module: []u8) -> string {
+	spec: pr.Recipe_Spec
+	digest := pr.recipe_object_decode(recipe, &spec) or { return "cannot decode the compiler recipe" }
+	if spec.input_count != 1 || spec.inputs[0].hash != blake3.hash(manifest) || spec.output_kind != .Blob || spec.builder_hash != blake3.hash(module) do return "compiler files do not match the recipe"
+	client: Cache_Connection
+	client.send = memory.arena_allocate_bytes(arena, cache.FRAME_HEADER_SIZE + cache.MAX_REQUEST_BODY_BYTES, 8) or { return "cannot reserve the request frame" }
+	client.receive = memory.arena_allocate_bytes(arena, cache.FRAME_HEADER_SIZE + cache.MAX_RESPONSE_BODY_BYTES, 8) or { return "cannot reserve the response frame" }
+	client.stream = socket.tcp_connect(address) or { return "cannot connect to the object cache" }
+	defer socket.tcp_close(&client.stream)
+	// Match the TCP server's idle deadline.
+	if socket.tcp_set_timeout(client.stream, 30 * temporal.Second) != .None do return "cannot set the cache timeout"
+	files := [?][]u8{manifest, recipe, module}
+	if key != nil {
+		for bytes in files {
+			if !cache_upload_blob(&client, bytes, key, public) do return "the cache did not accept the compiler object"
+		}
+		record := cache.Realisation_Record{recipe_hash = digest, output_kind = .Blob, output_hash = spec.builder_hash, signer_public_key = public}
+		message := cache.realisation_signing_bytes(&record) or { return "cannot encode the realisation" }
+		ed25519.sign(key, message[:], record.signature[:])
+		put := cache_exchange(&client, {kind = .Put_Realisation, realisation = record}) or { return "the cache did not accept the realisation" }
+		if put.status != .Ok do return "the cache did not store the realisation"
+	}
+	get := cache_exchange(&client, {kind = .Get_Realisation, recipe_hash = digest}) or { return "cannot retrieve the realisation" }
+	record := get.realisation
+	if record.recipe_hash != digest || record.output_hash != spec.builder_hash || record.output_kind != .Blob || record.signer_public_key != public do return "the cache returned another realisation or signer"
+	message := cache.realisation_signing_bytes(&record) or { return "cannot read the signing bytes" }
+	if !cache_serve_verify_ed25519(public, message[:], record.signature) do return "the realisation signature does not match"
+	for bytes in files {
+		if !cache_check_blob(&client, bytes) do return "the cache did not reproduce the compiler objects"
+	}
+	text := blake3_hex(arena, digest) or { return "cannot format the recipe hash" }
+	out_fmt(arena, "modustool: [PASS] signed compiler recipe {}: {} bytes, all frames verified\n", text, len(module))
+	return ""
+}
+
+cmd_cache_formula :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	publish := opts.subcommand == "publish"
+	if len(opts.positional) != 1 || (!publish && opts.subcommand != "verify") || len(opts.signer_keys) != (1 if publish else 0) {
+		err_str("modustool: cache-formula publish|verify --endpoint=IP:PORT [--signer-key PATH]\n")
+		return EXIT_USAGE
+	}
+	address := net.parse_socket_address(opts.cache_endpoint) or { err_str("modustool: give an IP address and port with --endpoint\n"); return EXIT_USAGE }
+	if publish && !run_machine_boot(arena, discover_toolchain(arena), opts, true) do return EXIT_FAILURE
+	folder :: WORK_MACHINE_DIR + "/formula/"
+	manifest := read_file_bytes(arena, folder + "formula.manifest") or { err_str("modustool: run machine formula first\n"); return EXIT_FAILURE }
+	recipe := read_file_bytes(arena, folder + "formula.recipe") or { return EXIT_FAILURE }
+	module := read_file_bytes(arena, folder + "formula.module") or { return EXIT_FAILURE }
+	public := cache_serve_read_public_key_file(arena, "resources/keys/cache_signing_key.public") or { return EXIT_FAILURE }
+	private: ed25519.Private_Key
+	defer ed25519.private_key_clear(&private)
+	if publish {
+		seed := cache_serve_read_private_key_file(arena, opts.signer_keys[0]) or { err_str("modustool: cannot read the cache signing key\n"); return EXIT_FAILURE }
+		defer crypto_compat.zero_explicit(&seed, size_of(seed))
+		if !ed25519.private_key_set_bytes(&private, seed[:]) do return EXIT_FAILURE
+		derived: [32]u8
+		ed25519.private_key_public_bytes(&private, derived[:])
+		if derived != public { err_str("modustool: the key does not match the cache signer\n"); return EXIT_FAILURE }
+	}
+	if reason := cache_formula_exchange(arena, address, public, &private if publish else nil, manifest, recipe, module); len(reason) > 0 {
+		err_fmt(arena, "modustool: {}\n", reason)
+		return EXIT_FAILURE
+	}
+	return EXIT_OK
+}

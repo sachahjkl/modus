@@ -53,6 +53,7 @@ compiler_recipe :: proc(arena: ^memory.Arena, first: []u8, request: ^module_buil
 	spec.inputs[0] = pr.recipe_input_make("sources", .Blob, manifest_hash(request)) or { return "cannot name the source manifest" }
 	build := Compiler_Build{compile = compile, request = request}
 	build.recipe = pr.recipe_hash(&spec) or { return "cannot hash the compiler recipe" }
+	if transmute(string)build.recipe[:] != transmute(string)#load("formula.recipe.hash") do return "the host and native compiler recipes differ"
 	miss := recipes_core.build_recipe(state, &spec, .Cache_Only, {}, nil, invoke_compiler, nil, nil, &build)
 	if miss.refusal != .Cache_Miss || build.calls != 0 do return "the empty cache did not report a miss"
 	system.log_text("compiler recipe: cache miss")

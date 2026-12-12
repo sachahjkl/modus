@@ -1892,7 +1892,6 @@ cache_serve_handle_connection_frame :: proc(
 // TCP Transport Listener
 // ============================================================================
 
-@(private = "file")
 cs_tcp_read_exact :: proc(stream: socket.Tcp_Stream, buf: []u8, allow_eof_at_start: bool) -> (ok: bool, eof: bool) {
 	received := 0
 	for received < len(buf) {
